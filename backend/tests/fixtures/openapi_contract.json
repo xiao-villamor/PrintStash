@@ -21623,7 +21623,8 @@
           "manual",
           "bambu_ams",
           "moonraker_spoolman",
-          "qidi_box"
+          "qidi_box",
+          "creality_cfs"
         ],
         "title": "MaterialSource",
         "type": "string"

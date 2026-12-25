@@ -413,6 +413,26 @@ class TestCompatibilityRank:
             == 1
         )
 
+    @pytest.mark.parametrize("material", ["PLA", "ABS"])
+    def test_ranks_cfs_material_as_unproven(
+        self, db_session: Session, printer: Printer, pla_artifact: File, material: str
+    ) -> None:
+        build_printer_tool(db_session, printer)
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.CREALITY_CFS,
+            slot_key="creality_cfs:1:A",
+            material_type=material,
+        )
+
+        assert (
+            fleet._compatibility_rank(
+                printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
+            )
+            == 1
+        )
+
     def test_ranks_a_multi_material_job_on_a_shared_tool_as_compatible(
         self, db_session: Session, printer: Printer, operator: User
     ) -> None:

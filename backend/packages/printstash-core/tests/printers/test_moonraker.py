@@ -70,6 +70,27 @@ def _client(handler: Any, *, api_key: str | None = API_KEY) -> MoonrakerClient:
     )
 
 
+_CFS_WITH_IDENTITY = {
+    "T1": {
+        "state": "connect",
+        "sn": "SYNTHETIC-SERIAL",
+        "uuid": [19, 103],
+        "vender": ["SYNTHETIC-TAG", "none", "none", "none"],
+        "color_value": ["0FF5500"] * 4,
+        "material_type": ["101001"] * 4,
+    }
+}
+_UNKNOWN_CFS_SLOT = {"state": "unknown", "material_code": None, "color": None}
+_CFS_REPORT = {
+    "T1": [
+        {"state": "loaded", "material_code": "101001", "color": "FF5500"},
+        _UNKNOWN_CFS_SLOT,
+        _UNKNOWN_CFS_SLOT,
+        _UNKNOWN_CFS_SLOT,
+    ]
+}
+
+
 class TestBedMeshMeasurement:
     @pytest.mark.asyncio
     async def test_measurement_holds_controller_lock_until_grid_is_read(self) -> None:
@@ -507,6 +528,23 @@ class TestQueryStatus:
             await client.aclose()
 
         assert {key: result["result"]["status"][key] for key in snapshot} == snapshot
+
+    @pytest.mark.asyncio
+    async def test_polled_status_omits_cfs_hardware_identity(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/spoolman/spool_id":
+                return httpx.Response(404)
+            return httpx.Response(
+                200, json={"result": {"status": {"box": _CFS_WITH_IDENTITY}}}
+            )
+
+        client = _client(handler)
+        try:
+            result = await client.query_status()
+        finally:
+            await client.aclose()
+
+        assert result["result"]["status"]["box"] == _CFS_REPORT
 
     @pytest.mark.asyncio
     async def test_reports_the_active_spool_as_a_loaded_material_slot(self) -> None:
@@ -1969,6 +2007,40 @@ class TestSubscribe:
         with pytest.raises(MoonrakerError, match="authentication failed"):
             await client.subscribe(on_status)
         await client.aclose()
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            pytest.param(_subscribe_result(1, {"box": _CFS_WITH_IDENTITY}), id="first"),
+            pytest.param(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notify_status_update",
+                    "params": [{"box": _CFS_WITH_IDENTITY}, 1.0],
+                },
+                id="pushed",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_live_status_omits_cfs_hardware_identity(
+        self, frame: dict[str, Any]
+    ) -> None:
+        stop = asyncio.Event()
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(_FakeWebSocket([frame])),
+        )
+        seen: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            seen.append(status)
+            stop.set()
+
+        await client.subscribe(on_status, stop_event=stop)
+        await client.aclose()
+
+        assert seen == [{"box": _CFS_REPORT}]
 
     @pytest.mark.asyncio
     async def test_delivers_a_pushed_status_update(self) -> None:

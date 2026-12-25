@@ -20,6 +20,7 @@
 - **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
 - Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
 - Printer cards show the bound smart outlet under **Power** with its latest power reading.
+- Creality K2 printers with a CFS show the material and color loaded in each slot. The printer's **Materials** tab and Prepare print list them by unit and position. A slot whose contents the printer cannot confirm reads as unknown. The readings are for reference and never block a print. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - Moonraker printers with a QIDI Box report whether each Box slot holds a spool. The printer's **Materials** tab and Prepare print show the slots, with the spool number FilaMan recorded for a loaded slot as an unverified reference. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Edit connection** on a printer card now lets administrators assign, change or remove the printer's outlet. Saving waits for a valid reading from the last Shelly outlet selected.
 - Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.

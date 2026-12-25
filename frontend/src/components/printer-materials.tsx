@@ -97,7 +97,11 @@ function parseSlotState(value: string): SlotState {
 }
 
 // Provider feeds the printer desk draws as banks of trays or slots.
-const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>(["bambu_ams", "qidi_box"]);
+const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
+  "bambu_ams",
+  "qidi_box",
+  "creality_cfs",
+]);
 
 function sourceLabel(slot: MaterialSlotRead): string {
   if (slot.stale) return uiText("stale · treated as unknown");

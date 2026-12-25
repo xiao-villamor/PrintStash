@@ -31,6 +31,7 @@ import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import type {
   CompatibilityRead,
+  MaterialSlotRead,
   MetadataRead,
   PrintBatchRead,
   PrintJobRead,
@@ -2171,6 +2172,53 @@ describe("SendToButtons sliced archives", () => {
     );
     expect(screen.getByText("Box 1 slot 2").parentElement).toHaveTextContent(
       "Provider state · Empty",
+    );
+  });
+
+  it("shows what the CFS reports in each slot", async () => {
+    const slot = (position: string, over: Partial<MaterialSlotRead>): MaterialSlotRead => ({
+      label: `CFS 1 slot ${position}`,
+      slot_key: `creality_cfs:1:${position}`,
+      source: "creality_cfs",
+      confidence: "provider_reported",
+      observed_at: "2026-01-01T04:30:00Z",
+      stale: false,
+      state: "loaded",
+      material_type: null,
+      material_brand: null,
+      color_hex: null,
+      spool_id: null,
+      spool_name: null,
+      spool_filament_id: null,
+      tool_key: null,
+      ...over,
+    });
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      printers: [aPrinter({ id: 7, name: "Creality K2", provider: "moonraker" })],
+      materialStates: [
+        {
+          printer_id: 7,
+          updated_at: "2026-01-01T04:30:00Z",
+          provider_sync_enabled: true,
+          slots: [
+            slot("A", { material_type: "PLA", color_hex: "#000000" }),
+            slot("B", { state: "unknown" }),
+          ],
+          tools: [],
+        },
+      ],
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
+
+    expect(screen.getByText("CFS 1 slot A").parentElement).toHaveTextContent(
+      "Provider state · Loaded · PLA · Black",
+    );
+    expect(screen.getByText("CFS 1 slot B").parentElement).toHaveTextContent(
+      "Provider state · Unknown",
     );
   });
 
