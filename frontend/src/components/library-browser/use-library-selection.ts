@@ -1,10 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MatchingItems } from "@/features/library/matching-items";
 import type { LibraryEntry } from "@/features/library/navigation-state";
 import type { CollectionNodeRead } from "@/types";
 import type { LibraryAddress } from "./use-library-address";
 import type { LibraryPages } from "./use-library-pages";
 import type { LibraryListing } from "./use-library-snapshot";
-import { useMatchingSelection } from "./use-matching-selection";
 import { useModelSelection } from "./use-model-selection";
 import { useMultipartSelection } from "./use-multipart-selection";
 
@@ -51,23 +51,14 @@ export function useLibrarySelection(
     };
   }, [entry]);
   const displays = (origin: LibraryEntry) => displayedEntry.current === origin;
-  const { cancelMatching, ...matching } = useMatchingSelection(
-    entry,
-    params,
-    ({ models, multipart }) => {
-      selectModels(models, collectionRows.values());
-      selectMultipart(multipart);
-    },
-  );
 
   const start = useCallback(() => setStarted(true), []);
   const clear = useCallback(() => {
-    cancelMatching();
     clearModels();
     clearMultipart();
     setCollectionRows(new Map());
     setStarted(false);
-  }, [cancelMatching, clearModels, clearMultipart]);
+  }, [clearModels, clearMultipart]);
   const clearItems = useCallback(() => {
     clearModelItems();
     clearMultipartItems();
@@ -89,14 +80,19 @@ export function useLibrarySelection(
     setCollectionRows(new Map(collections.map((collection) => [collection.id, collection])));
   }
 
+  function selectMatches({ models, multipart }: MatchingItems) {
+    selectModels(models, collectionRows.values());
+    selectMultipart(multipart);
+  }
+
   const selectedCollections = useMemo(() => [...collectionRows.values()], [collectionRows]);
   const count =
     pickedModels.modelIds.size + collectionRows.size + pickedMultipart.multipartRows.size;
   return {
     ...pickedModels,
     ...pickedMultipart,
-    ...matching,
-    cancelMatching,
+    entry,
+    params,
     active: started || count > 0,
     count,
     collectionRows,
@@ -107,6 +103,7 @@ export function useLibrarySelection(
     clearItems,
     toggleCollection,
     selectVisible,
+    selectMatches,
     keepCollections: setCollectionRows,
   };
 }
