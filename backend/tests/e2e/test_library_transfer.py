@@ -142,10 +142,12 @@ def _add_file(session, model_id: int, tmp_path: Path, filename: str) -> File:
     content = f"solid {filename}".encode()
     staged = tmp_path / f"{model_id}-{filename}"
     staged.write_bytes(content)
+    model = session.get_one(Model, model_id)
     return ingestion.persist_artifact(
         session,
         ingestion.ArtifactCommand(
-            model=session.get(Model, model_id),
+            model=model,
+            design=ingestion.SourceDesign(model.hash),
             staged_path=staged,
             original_filename=filename,
             file_type=FileType.STL,

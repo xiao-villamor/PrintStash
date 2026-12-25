@@ -96,7 +96,7 @@ def resolve_source_model(
         .where(
             File.model_id == editable[0].id,
             File.original_filename == filename,
-            File.file_type.in_(SOURCE_FILE_TYPES),  # type: ignore[union-attr]
+            col(File.file_type).in_(SOURCE_FILE_TYPES),
             live(File),
         )
         .distinct()

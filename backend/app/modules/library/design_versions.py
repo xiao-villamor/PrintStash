@@ -17,17 +17,18 @@ of them. This module owns the three decisions every writer shares:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Protocol, TypedDict
 
 from printstash_core.library import DesignHistoryError, validate_parents
-from sqlalchemy import Select, case, delete, func, update
+from sqlalchemy import case, delete, func, update
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db.affected import affected
 from app.db.models import (
     CollectionRole,
     DesignSourceHash,
@@ -198,12 +199,13 @@ def place_artifact(
 
 
 def _lock_model(session: Session, model_id: int) -> None:
-    locked = session.execute(
-        update(Model)  # pyright: ignore[reportCallIssue]
-        .where(Model.id == model_id)  # pyright: ignore[reportArgumentType]
-        .values(next_design_version_number=Model.next_design_version_number)
+    locked = affected(
+        session,
+        update(Model)
+        .where(col(Model.id) == model_id)
+        .values(next_design_version_number=col(Model.next_design_version_number)),
     )
-    if locked.rowcount != 1:  # pyright: ignore[reportAttributeAccessIssue]
+    if locked != 1:
         raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
 
 
@@ -239,10 +241,10 @@ def _allocate_number(session: Session, model_id: int) -> int:
         else_=Model.next_design_version_number,
     )
     next_value = session.execute(
-        update(Model)  # pyright: ignore[reportCallIssue]
-        .where(Model.id == model_id)  # pyright: ignore[reportArgumentType]
+        update(Model)
+        .where(col(Model.id) == model_id)
         .values(next_design_version_number=reserved + 1)
-        .returning(Model.next_design_version_number)  # pyright: ignore[reportArgumentType]
+        .returning(col(Model.next_design_version_number))
     ).scalar_one()
     return int(next_value) - 1
 
@@ -283,7 +285,7 @@ def _create_first(session: Session, model_id: int, sha256: str) -> DesignVersion
     )
     assert version.id is not None
     session.execute(
-        update(DesignSourceHash)  # pyright: ignore[reportCallIssue]
+        update(DesignSourceHash)
         .where(
             col(DesignSourceHash.model_id) == model_id,
             col(DesignSourceHash.design_version_id).is_(None),
@@ -297,7 +299,7 @@ def _create_first(session: Session, model_id: int, sha256: str) -> DesignVersion
             )
         )
     session.execute(
-        update(ShareLink)  # pyright: ignore[reportCallIssue]
+        update(ShareLink)
         .where(
             col(ShareLink.model_id) == model_id,
             col(ShareLink.design_version_id).is_(None),
@@ -416,16 +418,17 @@ def activate(
         if model.active_design_version_id == version_id:
             session.rollback()
             return model
-        claimed = session.execute(
-            update(Model)  # pyright: ignore[reportCallIssue]
+        claimed = affected(
+            session,
+            update(Model)
             .where(
-                Model.id == model_id,  # pyright: ignore[reportArgumentType]
-                Model.active_design_version_id == expected_active_version_id,  # pyright: ignore[reportArgumentType]
+                col(Model.id) == model_id,
+                col(Model.active_design_version_id) == expected_active_version_id,
             )
             .values(active_design_version_id=version_id, updated_at=utcnow())
-            .execution_options(synchronize_session=False)
+            .execution_options(synchronize_session=False),
         )
-        if claimed.rowcount != 1:  # pyright: ignore[reportAttributeAccessIssue]
+        if claimed != 1:
             raise OperationError(
                 "design_version_active_changed", kind=ErrorKind.CONFLICT
             )
@@ -577,7 +580,7 @@ def remove_version(
     return intents
 
 
-def _first(session: Session, statement: Select[Any]) -> bool:
+def _first[T](session: Session, statement: SelectOfScalar[T]) -> bool:
     return session.exec(statement.limit(1)).first() is not None
 
 
@@ -624,9 +627,43 @@ def preflight(
     return DesignVersionPreflightRead(status="conflict")
 
 
+class PortableVersion(TypedDict):
+    """One Design Version in the portable archive shape."""
+
+    source_id: int
+    number: int
+    label: str | None
+    notes: str | None
+    origin: str
+    archived: bool
+    parent_source_ids: list[int]
+    source_hashes: list[str]
+
+
+class ImportedVersion(Protocol):
+    """One validated Design Version read from a portable archive."""
+
+    @property
+    def source_id(self) -> int: ...
+    @property
+    def number(self) -> int: ...
+    @property
+    def label(self) -> str | None: ...
+    @property
+    def notes(self) -> str | None: ...
+    @property
+    def origin(self) -> str: ...
+    @property
+    def archived(self) -> bool: ...
+    @property
+    def parent_source_ids(self) -> list[int]: ...
+    @property
+    def source_hashes(self) -> list[str]: ...
+
+
 def portable_histories(
     session: Session, model_ids: SelectOfScalar[int]
-) -> dict[int, list[dict[str, Any]]]:
+) -> dict[int, list[PortableVersion]]:
     """Every Design Version of the given Models in the portable archive shape."""
     versions = session.exec(
         select(DesignVersion)
@@ -653,20 +690,20 @@ def portable_histories(
     ).all():
         assert version_id is not None
         hashes.setdefault(version_id, []).append(digest)
-    histories: dict[int, list[dict[str, Any]]] = {}
+    histories: dict[int, list[PortableVersion]] = {}
     for version in versions:
         assert version.id is not None
         histories.setdefault(version.model_id, []).append(
-            {
-                "source_id": version.id,
-                "number": version.number,
-                "label": version.label,
-                "notes": version.notes,
-                "origin": version.origin.value,
-                "archived": version.archived_at is not None,
-                "parent_source_ids": parents.get(version.id, []),
-                "source_hashes": hashes.get(version.id, [])[:64],
-            }
+            PortableVersion(
+                source_id=version.id,
+                number=version.number,
+                label=version.label,
+                notes=version.notes,
+                origin=version.origin.value,
+                archived=version.archived_at is not None,
+                parent_source_ids=parents.get(version.id, []),
+                source_hashes=hashes.get(version.id, [])[:64],
+            )
         )
     return histories
 
@@ -674,7 +711,7 @@ def portable_histories(
 def import_history(
     session: Session,
     model: Model,
-    versions: list[dict[str, Any]],
+    versions: Sequence[ImportedVersion],
     *,
     active_source_id: int | None,
     created_by: int | None,
@@ -692,25 +729,25 @@ def import_history(
     model_id = model.id
     _lock_model(session, model_id)
     mapped: dict[int, int] = {}
-    for row in sorted(versions, key=lambda item: item["number"]):
-        existing = _owned_version(session, model_id, row["source_hashes"])
+    for row in sorted(versions, key=lambda item: item.number):
+        existing = _owned_version(session, model_id, row.source_hashes)
         if existing is not None:
-            mapped[row["source_id"]] = existing
+            mapped[row.source_id] = existing
             continue
         version = _insert_version(
             session,
             model_id,
-            origin=DesignVersionOrigin(row["origin"]),
-            label=row["label"],
-            notes=row["notes"],
+            origin=DesignVersionOrigin(row.origin),
+            label=row.label,
+            notes=row.notes,
             created_by=created_by,
         )
         assert version.id is not None
-        if row["archived"]:
+        if row.archived:
             version.archived_at = utcnow()
             session.add(version)
         position = 0
-        for parent in row["parent_source_ids"]:
+        for parent in row.parent_source_ids:
             if parent in mapped and mapped[parent] < version.id:
                 session.add(
                     DesignVersionParent(
@@ -721,7 +758,7 @@ def import_history(
                     )
                 )
                 position += 1
-        for digest in row["source_hashes"]:
+        for digest in row.source_hashes:
             digest = digest.lower()
             owner = session.get(DesignSourceHash, digest)
             if owner is None:
@@ -733,7 +770,7 @@ def import_history(
             elif owner.model_id == model_id and owner.design_version_id is None:
                 owner.design_version_id = version.id
                 session.add(owner)
-        mapped[row["source_id"]] = version.id
+        mapped[row.source_id] = version.id
         session.flush()
     if model.active_design_version_id is None and mapped:
         chosen = mapped.get(active_source_id) if active_source_id is not None else None

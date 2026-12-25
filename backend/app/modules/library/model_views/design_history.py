@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from sqlalchemy import case, func
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -170,19 +171,19 @@ class _FileFacts:
 
 
 def _file_facts(session: Session, ids: list[int]) -> dict[int, _FileFacts]:
-    rows = session.exec(
-        select(
-            File.design_version_id,
-            File.id,
-            File.file_type,
-            File.is_recommended,
-            Metadata.bbox_x_mm,
-            Metadata.bbox_y_mm,
-            Metadata.bbox_z_mm,
-            Metadata.filament_weight_g,
-            Metadata.estimated_time_s,
+    rows = session.execute(
+        sa_select(
+            col(File.design_version_id),
+            col(File.id),
+            col(File.file_type),
+            col(File.is_recommended),
+            col(Metadata.bbox_x_mm),
+            col(Metadata.bbox_y_mm),
+            col(Metadata.bbox_z_mm),
+            col(Metadata.filament_weight_g),
+            col(Metadata.estimated_time_s),
         )
-        .outerjoin(Metadata, col(Metadata.file_id) == File.id)
+        .outerjoin(Metadata, col(Metadata.file_id) == col(File.id))
         .where(col(File.design_version_id).in_(ids), live(File))
         .order_by(col(File.design_version_id), col(File.version))
     ).all()
@@ -221,28 +222,26 @@ def _print_facts(
     )
     if not version_of:
         return {}
-    totals: dict[int, list] = {}
+    state = col(PrintJob.state)
+    totals: dict[int, DesignVersionPrintsRead] = {}
     for file_id, completed, failed, last in session.exec(
         select(
-            PrintJob.file_id,
-            func.sum(case((PrintJob.state == PrintJobState.COMPLETED, 1), else_=0)),
-            func.sum(case((PrintJob.state == PrintJobState.FAILED, 1), else_=0)),
-            func.max(PrintJob.finished_at),
+            col(PrintJob.file_id),
+            func.sum(case((state == PrintJobState.COMPLETED, 1), else_=0)),
+            func.sum(case((state == PrintJobState.FAILED, 1), else_=0)),
+            func.max(col(PrintJob.finished_at)),
         )
         .where(col(PrintJob.file_id).in_(list(version_of)), live(PrintJob))
-        .group_by(PrintJob.file_id)
+        .group_by(col(PrintJob.file_id))
     ).all():
-        entry = totals.setdefault(version_of[file_id], [0, 0, None])
-        entry[0] += int(completed or 0)
-        entry[1] += int(failed or 0)
-        if last is not None and (entry[2] is None or last > entry[2]):
-            entry[2] = last
-    return {
-        version_id: DesignVersionPrintsRead(
-            completed=completed, failed=failed, last_printed_at=last
-        )
-        for version_id, (completed, failed, last) in totals.items()
-    }
+        entry = totals.setdefault(version_of[file_id], DesignVersionPrintsRead())
+        entry.completed += int(completed or 0)
+        entry.failed += int(failed or 0)
+        if last is not None and (
+            entry.last_printed_at is None or last > entry.last_printed_at
+        ):
+            entry.last_printed_at = last
+    return totals
 
 
 def _authors(session: Session, versions: list[DesignVersion]) -> dict[int, str]:

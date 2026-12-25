@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from sqlmodel import Session, select
 
@@ -89,7 +89,7 @@ def _authorized_model(
 class _ModelUpload:
     purpose: str
     filename: str
-    options: dict[str, Any]
+    request_json: str
     owner_user_id: int
     job_id: str
 
@@ -102,6 +102,7 @@ def _attach_to_model(
     staged_origin: StagedRemoteObject | None,
 ) -> File:
     """Record a Revision or a new Design Version from the verified bytes."""
+    options = json.loads(upload.request_json)
     if upload.purpose == "revision":
         return add_gcode_revision_to_model(
             session=session,
@@ -109,14 +110,14 @@ def _attach_to_model(
             staged_path=staged_path,
             staged_origin=staged_origin,
             original_filename=upload.filename,
-            revision_label=upload.options.get("revision_label"),
+            revision_label=options.get("revision_label"),
             revision_status=FileRevisionStatus(
-                upload.options.get("revision_status") or FileRevisionStatus.NEEDS_TEST
+                options.get("revision_status") or FileRevisionStatus.NEEDS_TEST
             ),
-            revision_notes=upload.options.get("revision_notes"),
-            is_recommended=bool(upload.options.get("is_recommended", False)),
+            revision_notes=options.get("revision_notes"),
+            is_recommended=bool(options.get("is_recommended", False)),
             design=design_versions.revision_target(
-                session, stored_id(model), upload.options.get("design_version_id")
+                session, stored_id(model), options.get("design_version_id")
             ),
             ingestion_key=upload.job_id,
         )
@@ -126,9 +127,9 @@ def _attach_to_model(
         staged_path=staged_path,
         staged_origin=staged_origin,
         original_filename=upload.filename,
-        parent_ids=tuple(upload.options.get("parent_version_ids") or ()),
-        label=upload.options.get("version_label"),
-        notes=upload.options.get("version_notes"),
+        parent_ids=tuple(options.get("parent_version_ids") or ()),
+        label=options.get("version_label"),
+        notes=options.get("version_notes"),
         created_by=upload.owner_user_id,
         ingestion_key=upload.job_id,
     )
@@ -146,7 +147,8 @@ def run_verified_upload_ingestion(
         upload = session.get(ArtifactUploadSession, upload_id)
         if upload is None or upload.state != ArtifactUploadState.INGESTING:
             return
-        options = json.loads(upload.request_json)
+        request_json = upload.request_json
+        options = json.loads(request_json)
         purpose = upload.purpose
         filename = upload.filename
         owner_user_id = upload.owner_user_id
@@ -185,7 +187,9 @@ def run_verified_upload_ingestion(
                 file_row = _attach_to_model(
                     session,
                     model,
-                    _ModelUpload(purpose, filename, options, owner_user_id, job_id),
+                    _ModelUpload(
+                        purpose, filename, request_json, owner_user_id, job_id
+                    ),
                     staged_path,
                     staged_origin,
                 )

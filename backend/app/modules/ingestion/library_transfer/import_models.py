@@ -92,7 +92,7 @@ def import_models(
             imported_versions = design_versions.import_history(
                 session,
                 model,
-                [version.model_dump() for version in model_data.design_versions],
+                model_data.design_versions,
                 active_source_id=model_data.active_design_version_source_id,
                 created_by=user.id,
             )

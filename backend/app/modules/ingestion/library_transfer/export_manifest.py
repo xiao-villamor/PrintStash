@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 from printstash_core.mesh.measurements import encode_volume
 from sqlalchemy import NotNullable
@@ -89,7 +89,7 @@ class _ModelRelations:
     collection_tags: dict[int, list[str]]
     file_tags: dict[int, list[str]]
     starred: set[int]
-    histories: dict[int, list[dict[str, Any]]] | None
+    histories: dict[int, list[design_versions.PortableVersion]] | None
 
 
 @dataclass(frozen=True)
