@@ -46,18 +46,18 @@ def _reads_artifact_rows(filters: ModelFilters) -> bool:
     )
 
 
-def revision_status_match(filters: ModelFilters, *, by_model: bool = False):
+def _revision_status_match(filters: ModelFilters, *, status_first: bool):
     matches = select(File.model_id).where(
         col(File.design_version_id) == Model.active_design_version_id,
         live(File),
         col(File.revision_status).in_(filters.revision_status),
     )
-    if by_model:
+    if not status_first:
         return matches.where(File.model_id == Model.id).correlate(Model).exists()
     return col(Model.id).in_(matches.join(Model, col(Model.id) == File.model_id))
 
 
-def _apply_structured_filters(stmt, filters: ModelFilters):
+def _apply_structured_filters(stmt, filters: ModelFilters, *, status_first: bool):
     if _reads_artifact_rows(filters):
         artifact_ids = select(File.model_id).where(live(File))
         metadata_filters = any(
@@ -109,7 +109,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
         stmt = stmt.where(of_type.correlate(Model).exists())
 
     if filters.revision_status:
-        stmt = stmt.where(revision_status_match(filters))
+        stmt = stmt.where(_revision_status_match(filters, status_first=status_first))
 
     if filters.untagged:
         stmt = stmt.where(library_search.untagged())
@@ -204,20 +204,19 @@ def names_its_models(filters: ModelFilters) -> bool:
     return bool(
         filters.favorites
         or filters.tag
-        or filters.revision_status
         or filters.printer_id is not None
         or filters.printer_presence == "any"
         or _reads_artifact_rows(filters)
     )
 
 
-def _not_the_sentinel(filters: ModelFilters):
+def _not_the_sentinel(*, named: bool):
     """Exclude the placeholder Model without steering the read to a slower index.
 
     Testing the hash of a row looked up by id is free. It would keep any other
     view from being answered by an index, because no card index holds the hash.
     """
-    if names_its_models(filters):
+    if named:
         return Model.hash != SENTINEL_MODEL_HASH
     return col(Model.id).not_in(
         select(Model.id).where(Model.hash == SENTINEL_MODEL_HASH)
@@ -225,9 +224,16 @@ def _not_the_sentinel(filters: ModelFilters):
 
 
 def filtered_with_rank(
-    session: Session, user: User, filters: ModelFilters, *, visible=None
+    session: Session,
+    user: User,
+    filters: ModelFilters,
+    *,
+    visible=None,
+    status_first: bool = False,
 ):
-    stmt = select(Model).where(live(Model), _not_the_sentinel(filters))
+    stmt = select(Model).where(
+        live(Model), _not_the_sentinel(named=status_first or names_its_models(filters))
+    )
     stmt = _apply_model_access(stmt, session, user, visible=visible)
     if filters.has_similar_candidates is not None:
         from .extensions import has_open_candidates
@@ -270,7 +276,7 @@ def filtered_with_rank(
         tag_slugs=filters.tag,
         matches=matches,
     )
-    stmt = _apply_structured_filters(stmt, filters)
+    stmt = _apply_structured_filters(stmt, filters, status_first=status_first)
     present_model_ids = (
         select(File.model_id)
         .join(PrinterFile, col(PrinterFile.file_id) == File.id)

@@ -7,8 +7,8 @@ as unrelated Models accumulate around a fixed page.
 import pytest
 
 from app.db.models import FileRevisionStatus, FileType
-from app.modules.library.model_views.browse import page_items
-from app.schemas.library_browse import BrowseQuery
+from app.modules.library.model_views.browse import page_items, selection_items
+from app.schemas.library_browse import BrowseQuery, BrowseSelectionQuery, LibraryView
 from tests._browse_orders import entry
 from tests.factories import build_design_version
 from tests.factories.library_scale import build_library_at_scale
@@ -17,6 +17,9 @@ from tests.fakes.sqlite_work import sqlite_work
 
 
 class TestRevisionStatusFilter:
+    @pytest.mark.parametrize(
+        "file_types", [[], [FileType.STL]], ids=["status", "with-type"]
+    )
     @pytest.mark.parametrize("threshold", [0, 100])
     def test_revision_status_matches_visible_active_revisions(
         self,
@@ -30,6 +33,7 @@ class TestRevisionStatusFilter:
         make_multipart_part,
         monkeypatch,
         threshold,
+        file_types,
     ):
         from app.modules.library.model_views import browse_entries
 
@@ -54,7 +58,7 @@ class TestRevisionStatusFilter:
         make_file(inactive, design_version=other, status=failed)
         make_file(with_mesh(shared), status=failed, trashed=True)
         make_file(with_mesh(make_collection("Private")), status=failed)
-        query = BrowseQuery(file_type=[FileType.STL], revision_status=[failed])
+        query = BrowseQuery(file_type=file_types, revision_status=[failed])
 
         page = page_items(db_session, reader, query)
 
@@ -132,3 +136,66 @@ class TestRevisionStatusFilter:
 
         small = work(30)
         assert work(270) <= small * 2
+
+    @pytest.mark.parametrize("selection", [False, True], ids=["date", "identity"])
+    def test_multipart_continuation_skips_unrelated_revisions(
+        self,
+        db_session,
+        make_user,
+        make_model,
+        make_file,
+        make_multipart_model,
+        make_multipart_part,
+        selection,
+    ):
+        user = make_user(superuser=True)
+        status = FileRevisionStatus.KNOWN_GOOD
+        groups = []
+        for _ in range(2):
+            model = make_model()
+            make_file(model, status=status)
+            group = make_multipart_model()
+            build_multipart_model_choice(db_session, make_multipart_part(group), model)
+            groups.append(group.id)
+
+        def read(cursor: str | None):
+            if selection:
+                selected = selection_items(
+                    db_session,
+                    user,
+                    BrowseSelectionQuery(
+                        view=LibraryView.MULTIPART,
+                        revision_status=[status],
+                        limit=1,
+                        cursor=cursor,
+                    ),
+                )
+                assert not selected.models
+                return [item.id for item in selected.multipart], selected.next_cursor
+            page = page_items(
+                db_session,
+                user,
+                BrowseQuery(
+                    view=LibraryView.MULTIPART,
+                    revision_status=[status],
+                    limit=1,
+                    cursor=cursor,
+                ),
+            )
+            assert page.total == 2
+            return [entry(item)[1] for item in page.items], page.next_cursor
+
+        def work(count: int) -> int:
+            for _ in range(count):
+                make_file(make_model(), status=status)
+            db_session.commit()
+            first, cursor = read(None)
+            assert cursor
+            with sqlite_work(db_session) as counted:
+                second, end = read(cursor)
+            assert end is None
+            assert first + second == (groups if selection else groups[::-1])
+            return counted.instructions
+
+        small = work(20)
+        assert work(180) <= small * 2

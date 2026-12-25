@@ -87,7 +87,7 @@ from app.schemas.models import ModelFilters, ModelSort
 
 from .access import accessible_live_model_ids_stmt
 from .browse_entries import BrowseEntries, CardOrder, Cards, Position, SelectedEntry
-from .filters import filtered_with_rank, names_its_models, revision_status_match
+from .filters import filtered_with_rank, names_its_models
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
 from .projections import mesh_facts, model_tags
@@ -230,20 +230,7 @@ def _visible_collections(session: Session, user: User):
     return rbac.accessible_collection_ids_stmt(session, user)
 
 
-def _revision_scan(session: Session, user: User, filters: ModelFilters, visible):
-    candidates = filters.model_copy(update={"revision_status": []})
-    models, _ = filtered_with_rank(session, user, candidates, visible=visible)
-    return models.where(revision_status_match(filters, by_model=True)), candidates
-
-
-def _multipart_statement(
-    session: Session,
-    user: User,
-    filters: ModelFilters,
-    visible,
-    *,
-    date_scan: bool = False,
-):
+def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
     """Matching sets. ``BrowseEntries`` checks an administrator's folders."""
     folder = col(MultipartModel.collection_id)
     stmt = select(MultipartModel).where(live(MultipartModel))
@@ -323,14 +310,9 @@ def _multipart_statement(
         }
     )
     if member_filters != ModelFilters():
-        if date_scan:
-            members, member_filters = _revision_scan(
-                session, user, member_filters, visible
-            )
-        else:
-            members, _rank = filtered_with_rank(
-                session, user, member_filters, visible=visible
-            )
+        members, _rank = filtered_with_rank(
+            session, user, member_filters, visible=visible
+        )
         if user.is_superuser:
             members = members.where(rbac.in_live_folder(col(Model.collection_id)))
         chosen = select(col(MultipartModelChoice.multipart_model_id)).where(
@@ -365,7 +347,15 @@ def _multipart_statement(
 def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
-    models, rank = filtered_with_rank(session, user, filters, visible=visible)
+    status_first = (
+        bool(filters.revision_status)
+        and filters == ModelFilters(revision_status=filters.revision_status)
+        and query.view is LibraryView.ALL
+        and not isinstance(query, BrowseSelectionQuery)
+    )
+    models, rank = filtered_with_rank(
+        session, user, filters, visible=visible, status_first=status_first
+    )
     ordered, value = _sort_value_and_statement(models, query.sort, rank)
     if query.sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
         order = CardOrder.NAME
@@ -384,27 +374,23 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
             literal(None), value.type if value.type is not None else Float
         )
     groups = _multipart_statement(session, user, filters, visible)
-    model_scan = group_scan = None
-    if order is CardOrder.DATE and filters.revision_status:
-        model_scan, _ = _revision_scan(session, user, filters, visible)
-        group_scan = _multipart_statement(
-            session, user, filters, visible, date_scan=True
-        )
     group_cards = Cards(
         BrowseKind.MULTIPART,
         MultipartModel,
         matching=groups,
         ordered=groups,
         value=group_value,
-        date_scan=group_scan,
     )
+    date_scan = None
+    if status_first and order is CardOrder.DATE:
+        date_scan, _ = filtered_with_rank(session, user, filters, visible=visible)
     model_cards = Cards(
         BrowseKind.MODEL,
         Model,
         matching=models,
         ordered=ordered,
         value=value,
-        date_scan=model_scan,
+        date_scan=date_scan,
     )
     one_folder = ModelFilters(
         collection=filters.collection if filters.direct else None,
@@ -425,7 +411,7 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         },
         superuser=user.is_superuser,
         narrowed=not user.is_superuser or filters != one_folder,
-        named=names_its_models(filters),
+        named=status_first or names_its_models(filters),
     )
 
 
