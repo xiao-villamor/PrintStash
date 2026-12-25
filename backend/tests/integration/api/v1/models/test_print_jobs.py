@@ -23,6 +23,7 @@ from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import (
+    DesignVersion,
     FileType,
     Metadata,
     Model,
@@ -33,6 +34,7 @@ from app.db.models import (
     ProductionAttempt,
 )
 from tests.factories import (
+    build_design_version,
     build_filament_profile,
     build_print_job,
     build_printer,
@@ -239,6 +241,33 @@ class TestListModelPrintJobs:
 
         # "Which revision was this?" is the first question about a failed print.
         assert listed["revision_label"] == "PETG baseline"
+        assert listed["gcode_revision_number"] == 1
+
+    def test_numbers_the_revision_within_its_design_version(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        model: Model,
+        make_file,
+        printer: Printer,
+    ) -> None:
+        make_file(model, filename="v1.gcode")
+        v1 = db_session.get(DesignVersion, model.active_design_version_id)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        row = make_file(model, filename="v2.gcode", design_version=v2)
+        build_print_job(
+            db_session,
+            row,
+            printer=printer,
+            remote_filename="v2.gcode",
+            state=PrintJobState.COMPLETED,
+        )
+
+        listed = client.get(
+            f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+        ).json()[0]
+
         assert listed["gcode_revision_number"] == 1
 
     def test_carries_the_material_the_job_was_sliced_for(

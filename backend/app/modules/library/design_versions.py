@@ -24,6 +24,7 @@ from typing import Any
 from printstash_core.library import DesignHistoryError, validate_parents
 from sqlalchemy import Select, case, delete, func, update
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
@@ -389,9 +390,7 @@ def versions_with_live_gcode(session: Session, model_id: int) -> set[int]:
 
 
 def _editable_model(session: Session, actor: User, model_id: int) -> Model:
-    model = session.exec(
-        select(Model).where(Model.id == model_id, live(Model))
-    ).first()
+    model = session.exec(select(Model).where(Model.id == model_id, live(Model))).first()
     if model is None:
         raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
     rbac.require_model_collection_role(
@@ -636,7 +635,7 @@ def preflight(
 
 
 def portable_histories(
-    session: Session, model_ids: Select[tuple[int]]
+    session: Session, model_ids: SelectOfScalar[int]
 ) -> dict[int, list[dict[str, Any]]]:
     """Every Design Version of the given Models in the portable archive shape."""
     versions = session.exec(

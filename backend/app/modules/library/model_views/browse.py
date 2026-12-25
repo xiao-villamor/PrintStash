@@ -651,10 +651,10 @@ def thumbnail_items(
     requested = col(Model.id).in_(ids)
     # Only the columns the cover references read, straight from this
     # transaction; an identity-map Model could carry stale cover columns.
-    rows = session.exec(
-        select_rows(
+    rows = session.execute(
+        select(
             col(Model.id),
-            Model.cover_filename,
+            col(Model.cover_filename),
             col(Model.thumbnail_file_id),
             col(Model.thumbnail_path),
             col(Model.active_design_version_id),

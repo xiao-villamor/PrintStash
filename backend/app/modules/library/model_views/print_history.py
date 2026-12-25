@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TypedDict
 
 from sqlalchemy import select as sa_select
@@ -74,13 +75,18 @@ def spool_fields(spools: print_spools.AttemptSpools) -> _SpoolFields:
 
 
 def gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
-    """Derived 1-based revision numbers for live G-code files, by version."""
+    """Derived 1-based revision numbers for live G-code files within each Design Version."""
     gcode_files = session.exec(
         select(File)
         .where(File.model_id == model_id, live(File), File.file_type == FileType.GCODE)
         .order_by(col(File.version), col(File.id))
     ).all()
-    return {stored_id(f): i for i, f in enumerate(gcode_files, start=1)}
+    counts: Counter[int] = Counter()
+    numbers: dict[int, int] = {}
+    for gcode in gcode_files:
+        counts[gcode.design_version_id] += 1
+        numbers[stored_id(gcode)] = counts[gcode.design_version_id]
+    return numbers
 
 
 def _recent_print_jobs(session: SASession, model_id: int):

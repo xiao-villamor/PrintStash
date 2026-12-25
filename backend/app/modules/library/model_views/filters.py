@@ -105,7 +105,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             .where(
                 File.model_id == Model.id,
                 col(File.design_version_id) == Model.active_design_version_id,
-                File.revision_status.in_(filters.revision_status),  # type: ignore[union-attr]
+                col(File.revision_status).in_(filters.revision_status),
                 live(File),
             )
             .correlate(Model)
