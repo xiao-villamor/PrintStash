@@ -315,6 +315,7 @@
 - **Printer history.** Recording readings updates only the affected time ranges. Idle printers need fewer background writes at the same sampling rate.
 - Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
 - Library card images and previews read only the requested Models and their files. On SQLite they no longer check sliced-archive metadata across the whole catalog first, so card images stay fast as the library grows.
+- **3D preview.** The viewer spends less time checking large STL files before displaying them.
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension computes geometry hashes in small blocks, skips hidden faces when shading fingerprint views and speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
 - **Model imports.** The bundled CPU extension speeds up STL volume checks and smooths thumbnail surfaces in small groups of neighboring faces. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
 - A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
