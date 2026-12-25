@@ -262,10 +262,12 @@ the intended case ran. The lookup excludes literal skipped suites but cannot
 predict runtime conditions such as an unavailable service.
 
 For an unmapped scenario, run `python3 scripts/first_test.py --find` with
-two or more descriptive words. It ranks up to five file and line references
+two or more distinct descriptive words. It recognizes common English
+inflections and treats File and Artifact as one term. It ranks up to five file and line references
 from pytest, Vitest, Playwright and WebdriverIO. It checks test names,
 paths, Python classes and literal titles of enclosing web test suites
-first. When several names match the same number of words, it shows
+first. An assertion can move a matching case up the list when it
+mentions another search term. For equal word counts, the search shows
 distinct combinations of those words before repeating one.
 It fills any remaining slots using indented lines starting
 with `assert`, `expect(` or `await expect(` to distinguish similar cases.

@@ -606,7 +606,10 @@ def candidate_locations(query: str) -> list[str]:
                 label = case.title
         except CANDIDATE_ERRORS:
             continue
-        locations.append(f"{case.path}:{case.line}  {label}")
+        location = f"{case.path}:{case.line}  {label}"
+        if location in locations:
+            continue
+        locations.append(location)
         if len(locations) == 5:
             break
     return locations

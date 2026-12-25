@@ -918,6 +918,57 @@ class TestCandidateSearch:
             "frontend/tests/inventory.spec.ts:1  shows the balance"
         ]
 
+    @pytest.mark.parametrize(
+        ("query", "name"),
+        [
+            ("retry entry", "test_retries_the_entries"),
+            ("retried box", "test_retrying_boxes"),
+            ("stop archive", "test_stopped_archiving"),
+            ("save draft", "test_saving_drafts"),
+            ("g-code artifact", "test_reads_gcode_files"),
+            ("file checksum", "test_checks_artifact_checksums"),
+        ],
+    )
+    def test_recognizes_related_word_forms(self, project, query, name):
+        case = project / "backend/tests/e2e/test_examples.py"
+        case.write_text(f"def {name}(): pass\n")
+
+        result = lookup(project, "--find", query)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            f"backend/tests/e2e/test_examples.py:1  {name}"
+        ]
+
+    @pytest.mark.parametrize("query", ["what does stock do", "file artifact"])
+    def test_requires_distinct_subject_words(self, project, query):
+        case = project / "frontend/tests/summary.test.ts"
+        case.write_text('it("what stock does for each file artifact", () => {});\n')
+
+        result = lookup(project, "--find", query)
+
+        assert result.returncode == 2
+        assert not result.stdout
+
+    def test_uses_assertions_to_distinguish_named_matches(self, project):
+        case = project / "frontend/tests/stock.test.ts"
+        case.write_text(
+            'it("reads entry", () => {\n'
+            "  /*\n  expect(reservedGrams).toBe(40);\n  */\n"
+            "});\n"
+            'it("reads entry details", () => {\n'
+            "  expect(reservedGrams).toBe(40);\n"
+            "});\n"
+        )
+
+        result = lookup(project, "--find", "stock entry reserved grams")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "frontend/tests/stock.test.ts:6  reads entry details",
+            "frontend/tests/stock.test.ts:1  reads entry",
+        ]
+
     def test_keeps_named_locations_ahead_of_assertion_matches(self, project):
         case = project / "backend/tests/e2e/test_stock.py"
         case.write_text(

@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import groupby
 from math import log
 from pathlib import Path
@@ -40,23 +41,59 @@ def web_cases(text: str, title: str) -> list[int]:
     ]
 
 
+_FILLER = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "from",
+        "with",
+        "test",
+        "tests",
+        "how",
+        "what",
+        "which",
+        "where",
+        "when",
+        "does",
+        "should",
+        "can",
+        "will",
+        "are",
+    ]
+)
+
+
+@lru_cache(maxsize=16384)
+def _stem(word: str) -> str:
+    """Use the same English inflections and repository terms on both sides."""
+    if len(word) > 4 and word.endswith(("ies", "ied")):
+        return word[:-3] + "y"
+    if word.endswith(("sses", "shes", "ches", "xes", "zzes", "statuses")):
+        word = word[:-2]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    if word == "artifact":
+        word = "file"
+    if len(word) > 5 and word.endswith("ing"):
+        word = word[:-3]
+    elif len(word) > 4 and word.endswith("ed"):
+        word = word[:-2]
+    else:
+        return word[:-1] if len(word) > 3 and word.endswith("e") else word
+    if len(word) > 3 and word.endswith(("pp", "tt", "nn", "gg", "dd", "mm", "bb")):
+        word = word[:-1]
+    return word
+
+
 def _terms(text: str) -> set[str]:
-    result = set()
+    text = re.sub(r"(?i)(?<![a-z0-9])g[-_ ]?code", "gcode", text)
     separated = re.sub("([a-z])([A-Z])", r"\1 \2", text)
-    for word in re.findall("[a-z0-9]+", separated.lower()):
-        if word in {"the", "and", "for", "from", "with", "test", "tests"}:
-            continue
-        if len(word) > 4 and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]
-        if len(word) > 5 and word.endswith("ing"):
-            word = word[:-3]
-        elif len(word) > 5 and word.endswith("ed"):
-            word = word[:-2]
-        elif len(word) > 4 and word.endswith("e"):
-            word = word[:-1]
-        if len(word) >= 3:
-            result.add(word)
-    return result
+    return {
+        _stem(word)
+        for word in re.findall("[a-z0-9]+", separated.lower())
+        if len(word) >= 3 and word not in _FILLER
+    }
 
 
 @dataclass(frozen=True)
@@ -143,7 +180,7 @@ def _rank(matches: list[_Match]) -> list[Candidate]:
 def ranked_tests(
     root: Path, query: str, web_test_scopes: Callable[[str], dict[str, str]]
 ) -> list[Candidate]:
-    """Append assertion matches without changing the order of named cases."""
+    """Prefer named cases and retain their original rank if extra evidence is inactive."""
     terms = _terms(query)
     if len(terms) < 2:
         return []
@@ -203,10 +240,12 @@ def ranked_tests(
                     continue
                 line += text.count("\n", offset, match.start())
                 offset = match.start()
-                if matched and len(matched | scope) >= 2:
+                by_name = bool(matched) and len(matched | scope) >= 2
+                if by_name:
                     case = Candidate(path, line + 1, title, group)
                     named.append((case, matched, scope))
-                    continue
+                    if terms == matched | scope:
+                        continue
                 body = line
                 if pattern == WEB_DECLARATION:
                     body += text.count("\n", offset, match.start("open"))
@@ -215,5 +254,6 @@ def ranked_tests(
                 )
                 if evidence:
                     case = Candidate(path, line + 1, title, group, frozenset(evidence))
-                    fallback.append((case, matched, scope | evidence))
+                    target = named if by_name else fallback
+                    target.append((case, matched, scope | evidence))
     return _rank(named) + _rank(fallback)
