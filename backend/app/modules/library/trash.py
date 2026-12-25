@@ -10,10 +10,9 @@ import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Iterable
 
-from sqlalchemy import Integer, and_, any_, false, func, literal, or_, update
+from sqlalchemy import Integer, any_, false, func, literal, or_, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, delete, select
@@ -29,7 +28,6 @@ from app.db.models import (
     CollectionTagLink,
     Document,
     ExternalLibrary,
-    ExternalLibraryTombstone,
     File,
     FilePlate,
     FileTagLink,
@@ -73,7 +71,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
-from app.modules.library import collection_covers, part_options
+from app.modules.library import collection_covers, part_options, source_tombstones
 from app.modules.library.restore_destination import restore_destination
 from app.modules.printing import (
     dispatch_leases,
@@ -751,7 +749,7 @@ def soft_delete_model(session: Session, model: Model) -> None:
     """Move a model to the trash."""
     model.deleted_at = utcnow()
     model.updated_at = utcnow()
-    _record_model_tombstones(session, model)
+    source_tombstones.record_model_tombstones(session, model)
     session.add(model)
     content_changed(session, "model", [model.id])
     session.commit()
@@ -768,86 +766,10 @@ def soft_delete_models(session: Session, models: Iterable[Model]) -> None:
     for model in models:
         model.deleted_at = now
         model.updated_at = now
-        _record_model_tombstones(session, model)
+        source_tombstones.record_model_tombstones(session, model)
         session.add(model)
         changed_ids.append(model.id)
     content_changed(session, "model", changed_ids)
-
-
-def record_source_tombstone(session: Session, file_row: File, reason: str) -> None:
-    """Persist user intent so discovery cannot immediately resurrect a source."""
-    if not file_row.is_external or file_row.external_library_id is None:
-        return
-    source_key = file_row.source_key
-    if not source_key:
-        library = session.get(ExternalLibrary, file_row.external_library_id)
-        if library is None:
-            return
-        try:
-            source_key = (
-                Path(file_row.path)
-                .relative_to(Path(library.root_path).expanduser().resolve(strict=False))
-                .as_posix()
-            )
-        except ValueError:
-            return
-        file_row.source_key = source_key
-        session.add(file_row)
-    tombstone = session.exec(
-        select(ExternalLibraryTombstone).where(
-            ExternalLibraryTombstone.library_id == file_row.external_library_id,
-            ExternalLibraryTombstone.source_key == source_key,
-        )
-    ).first()
-    if tombstone is None:
-        tombstone = ExternalLibraryTombstone(
-            library_id=file_row.external_library_id,
-            source_key=source_key,
-        )
-    tombstone.sha256 = file_row.sha256
-    tombstone.reason = reason[:32]
-    tombstone.cleared_at = None
-    session.add(tombstone)
-
-
-def _record_model_tombstones(session: Session, model: Model) -> None:
-    if model.id is None:
-        return
-    for file_row in session.exec(select(File).where(File.model_id == model.id)).all():
-        record_source_tombstone(session, file_row, "model_trashed")
-
-
-def _clear_model_tombstones(session: Session, models: Iterable[Model]) -> None:
-    now = utcnow()
-    for tombstone in session.exec(
-        select(ExternalLibraryTombstone)
-        .join(
-            File,
-            and_(
-                col(File.external_library_id) == ExternalLibraryTombstone.library_id,
-                col(File.source_key) == ExternalLibraryTombstone.source_key,
-            ),
-        )
-        .where(col(File.model_id).in_([model.id for model in models]))
-    ):
-        if tombstone.cleared_at is None:
-            tombstone.cleared_at = now
-            session.add(tombstone)
-
-
-def _clear_file_tombstone(session: Session, file_row: File) -> None:
-    if file_row.external_library_id is None or not file_row.source_key:
-        return
-    tombstone = session.exec(
-        select(ExternalLibraryTombstone).where(
-            ExternalLibraryTombstone.library_id == file_row.external_library_id,
-            ExternalLibraryTombstone.source_key == file_row.source_key,
-            ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
-        )
-    ).first()
-    if tombstone is not None:
-        tombstone.cleared_at = utcnow()
-        session.add(tombstone)
 
 
 def _is_owned_by_purge(resource) -> bool:
@@ -877,9 +799,9 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     if _is_owned_by_purge(resource):
         raise PurgeConflictError("storage_cleanup_blocked")
     if isinstance(resource, Model):
-        _clear_model_tombstones(session, [resource])
+        source_tombstones.clear_model_tombstones(session, [resource])
     elif isinstance(resource, File):
-        _clear_file_tombstone(session, resource)
+        source_tombstones.clear_file_tombstone(session, resource)
     _stage_restore(session, resource)
     if isinstance(resource, File):
         content_changed(session, "model", [resource.model_id])
@@ -901,7 +823,7 @@ def restore_models(session: Session, models: Iterable[Model]) -> list[Model]:
     trashed_models = [model for model in models if model.deleted_at is not None]
     refused = [model for model in trashed_models if _is_owned_by_purge(model)]
     restored = [model for model in trashed_models if not _is_owned_by_purge(model)]
-    _clear_model_tombstones(session, restored)
+    source_tombstones.clear_model_tombstones(session, restored)
     for model in restored:
         _stage_restore(session, model)
     content_changed(session, "model", [model.id for model in restored])

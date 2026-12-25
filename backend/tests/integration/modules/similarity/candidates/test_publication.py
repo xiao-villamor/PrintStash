@@ -166,7 +166,7 @@ class TestPublication:
         elif change == "purge":
             source.purge_token = "gc-claimed"
         else:
-            from app.modules.library.trash import record_source_tombstone
+            from app.modules.library.source_tombstones import record_source_tombstone
 
             library = make_external_library(tmp_path)
             source.is_external = True

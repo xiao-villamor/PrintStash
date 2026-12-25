@@ -23,9 +23,9 @@ from app.db.models import CollectionRole, File, Model, User
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.modules.identity import rbac
+from app.modules.library.source_tombstones import record_source_tombstone
 from app.modules.library.trash import (
     fence_revision_capture,
-    record_source_tombstone,
     review_unavailable_revision,
 )
 
