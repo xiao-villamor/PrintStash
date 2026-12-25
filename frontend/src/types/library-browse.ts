@@ -1,5 +1,7 @@
+import type { PrintJobState } from "./printers";
 import type { ModelPreviews } from "./previews";
 import type {
+  FileRevisionStatus,
   LibraryViewMode,
   ListModelsParams,
   ModelBoundingBoxRead,
@@ -45,6 +47,25 @@ export interface LibraryThumbnailProjection {
     bounding_box: ModelBoundingBoxRead | null;
   }[];
   authorization_revision: string;
+}
+
+/** Live prints of one revision that share a result and a printer. */
+export interface CardPrintOutcome {
+  state: PrintJobState;
+  printer_name: string;
+  count: number;
+}
+
+/** The G-code revision a card shows: the recommended one, or the newest without one. */
+export interface CardRevision {
+  model_id: number;
+  file_id: number;
+  original_filename: string;
+  revision_number: number;
+  revision_label: string | null;
+  revision_status: FileRevisionStatus | null;
+  is_recommended: boolean;
+  outcomes: CardPrintOutcome[] | null;
 }
 
 export interface LibraryPreviewItem {

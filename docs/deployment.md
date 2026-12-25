@@ -547,7 +547,8 @@ requests and WebSockets. If configuring `FORWARDED_ALLOW_IPS`, trust only your
 controlled proxy peers; see [Known limitations](./known-limitations.md).
 
 The bundled nginx gzips static files and a short list of Library reads: the card
-pages, filter counts, a Model's details, the collection tree and tags. It leaves
+pages and their G-code revisions, filter counts, a Model's details, the
+collection tree and tags. It leaves
 every other API response uncompressed. Compressing a response that holds a secret
 next to text an attacker can choose lets them guess the secret from response
 sizes (the BREACH attack). Those reads name no secret, and the session cookie is

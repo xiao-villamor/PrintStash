@@ -234,6 +234,7 @@
 
 ### Performance
 
+- **Library cards.** Cards that show G-code read their revision and print results together, in one request for the cards that come into view instead of two for every card. The print results on a card now count every print of its revision; before, they missed prints older than the Model's 50 most recent ones and could say **Not printed yet**. An open Library also shows a print that just ended without a reload.
 - **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.

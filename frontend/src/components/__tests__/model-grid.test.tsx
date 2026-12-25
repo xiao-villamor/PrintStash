@@ -22,13 +22,14 @@ import { outlinerRoutes } from "@/test-support/outliner";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { onlineManager } from "@tanstack/react-query";
 import { useLocation, useRouter as useTanStackRouter } from "@tanstack/react-router";
 import { useLayoutEffect } from "react";
 import { lastVaultHref, rememberLastCollection } from "@/lib/last-collection";
 import { useRouter } from "@/lib/navigation";
 import { RouteOutlet } from "@/lib/route-outlet";
 import { LibraryBackLink } from "@/features/library/navigation";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
 import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
@@ -36,6 +37,7 @@ import { TopBar } from "@/components/top-bar";
 import { ModelBrowser } from "@/components/model-grid";
 import { MODEL_DND_MIME, captureModelDrag } from "@/lib/model-dnd";
 import { queryKeys } from "@/lib/query-client";
+import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import { refreshVaultAfterIngest } from "@/lib/library-changes";
 import { clearLogin } from "@/lib/auth-store";
 import type {
@@ -45,8 +47,10 @@ import type {
   SavedViewRead,
   TagRead,
 } from "@/types";
+import type { CardPrintOutcome } from "@/types/library-browse";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import {
+  aCardRevision,
   aModelFacets,
   anEditingBase,
   aCollectionNode,
@@ -4303,6 +4307,70 @@ describe("ModelBrowser", () => {
         expect(screen.queryByRole("button", { name: "Refresh library" })).toBeNull();
       },
     );
+
+    describe("cards on screen", () => {
+      const printed = aModelListItem({ id: 1, name: "Printed bracket", gcode_file_count: 1 });
+      const outcome = (state: CardPrintOutcome["state"]) =>
+        json({
+          items: [aCardRevision({ outcomes: [{ state, printer_name: "Workshop", count: 1 }] })],
+        });
+      const revision = (browse_revision: string) =>
+        json({ browse_revision, authorization_revision: "a1", geometry_revision: "g1" });
+      const page = (browse_revision: string) =>
+        json({
+          items: [{ kind: "model", model: printed }],
+          next_cursor: null,
+          total: 1,
+          browse_revision,
+          authorization_revision: "a1",
+          geometry_revision: null,
+        });
+
+      async function openedTab() {
+        let socket: EventSocket | null = null;
+        setEventSocketFactory(async () => {
+          socket = { onopen: null, onclose: null, onmessage: null, send() {}, close() {} };
+          return socket;
+        });
+        onTestFinished(() => setEventSocketFactory(() => new Promise(() => {})));
+        const app = renderVault({
+          models: [printed],
+          routes: { "GET /api/v1/models/browse/card-revisions": outcome("printing") },
+        });
+        expect(await screen.findByTitle("In progress 1× on Workshop")).toBeInTheDocument();
+        await waitFor(() => expect(socket).not.toBeNull());
+        app.route({
+          "GET /api/v1/models/browse/revision": revision("r2"),
+          "GET /api/v1/models/browse": page("r2"),
+          "GET /api/v1/models/browse/card-revisions": outcome("completed"),
+        });
+        return socket!;
+      }
+
+      it("show a print that ended while the live connection was down", async () => {
+        const socket = await openedTab();
+
+        act(() => {
+          socket.onopen?.();
+          socket.onmessage?.({ data: JSON.stringify({ type: "resync" }) });
+        });
+
+        expect(
+          await screen.findByTitle("OK 1× on Workshop", {}, { timeout: 8000 }),
+        ).toBeInTheDocument();
+      }, 15_000);
+
+      it("show a print that ended while the browser was offline", async () => {
+        await openedTab();
+
+        act(() => onlineManager.setOnline(false));
+        act(() => onlineManager.setOnline(true));
+
+        expect(
+          await screen.findByTitle("OK 1× on Workshop", {}, { timeout: 8000 }),
+        ).toBeInTheDocument();
+      }, 15_000);
+    });
 
     it("keeps automatic refresh quiet while its next page is pending", async () => {
       const pending = Promise.withResolvers<Response>();

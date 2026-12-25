@@ -3421,6 +3421,96 @@
         "title": "Body_upload_document_image_api_v1_documents__document_id__images_post",
         "type": "object"
       },
+      "BrowseCardRevision": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "is_recommended": {
+            "title": "Is Recommended",
+            "type": "boolean"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "original_filename": {
+            "title": "Original Filename",
+            "type": "string"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CardPrintOutcome"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every live print of this revision, latest group first; null for readers without access to print history.",
+            "title": "Outcomes"
+          },
+          "revision_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Label"
+          },
+          "revision_number": {
+            "exclusiveMinimum": 0.0,
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "revision_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model_id",
+          "file_id",
+          "original_filename",
+          "revision_number",
+          "revision_label",
+          "revision_status",
+          "is_recommended",
+          "outcomes"
+        ],
+        "title": "BrowseCardRevision",
+        "type": "object"
+      },
+      "BrowseCardRevisionsRead": {
+        "properties": {
+          "items": {
+            "description": "One entry per requested Model with a readable G-code revision; any other Model is left out.",
+            "items": {
+              "$ref": "#/components/schemas/BrowseCardRevision"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BrowseCardRevisionsRead",
+        "type": "object"
+      },
       "BrowseKind": {
         "enum": [
           "model",
@@ -6516,6 +6606,29 @@
           "process"
         ],
         "title": "CapturedSettingsRead",
+        "type": "object"
+      },
+      "CardPrintOutcome": {
+        "properties": {
+          "count": {
+            "exclusiveMinimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrintJobState"
+          }
+        },
+        "required": [
+          "state",
+          "printer_name",
+          "count"
+        ],
+        "title": "CardPrintOutcome",
         "type": "object"
       },
       "CatalogExpenseCopy": {
@@ -63858,6 +63971,59 @@
           }
         ],
         "summary": "Revision-checked mixed library cards",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/browse/card-revisions": {
+      "get": {
+        "operationId": "browse_card_revisions_api_v1_models_browse_card_revisions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "items": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "Model Id",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseCardRevisionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the G-code revision each displayed card shows, with its print outcomes",
         "tags": [
           "models"
         ]

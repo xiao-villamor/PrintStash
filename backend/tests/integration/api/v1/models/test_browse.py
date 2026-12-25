@@ -1,12 +1,19 @@
 """Authoritative mixed cards preserve membership, server order and refresh boundaries."""
 
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.db.models import CollectionRole, FileType, PrintJobState
+from app.db.models import (
+    CollectionRole,
+    FileRevisionStatus,
+    FileType,
+    PrintJobState,
+)
+from tests.factories import build_file
 
 # Models without a live mesh Artifact expose only their cover.
 NO_PREVIEWS = {"kind": "none", "cover_camera": "unknown", "source_images": []}
@@ -865,6 +872,352 @@ class TestCollectionPreview:
         assert response.json()["items"] == [
             {"kind": "multipart", "id": group.id, "thumbnail_url": None},
         ]
+
+
+class TestBrowseCardRevisions:
+    @pytest.fixture
+    def make_file(self, db_session):
+        """The shared factory: its recommendation demotes the previous one."""
+        return partial(build_file, db_session)
+
+    def read(self, client, headers, *models):
+        response = client.get(
+            BROWSE + "/card-revisions",
+            params=[("model_id", getattr(model, "id", model)) for model in models],
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    def test_describes_the_revision_each_card_shows(
+        self, client, auth_headers, make_model, make_file
+    ):
+        first, second = make_model(), make_model()
+        make_file(first, filename="mesh.stl")
+        make_file(first, filename="draft.gcode")
+        fine = make_file(
+            first,
+            filename="fine.gcode",
+            recommended=True,
+            revision_label="Fine",
+            status=FileRevisionStatus.KNOWN_GOOD,
+        )
+        make_file(first, filename="later.gcode")
+        other = make_file(second, filename="only.gcode", recommended=True)
+
+        items = self.read(client, auth_headers, second, first, second)
+
+        assert items == [
+            {
+                "model_id": second.id,
+                "file_id": other.id,
+                "original_filename": "only.gcode",
+                "revision_number": 1,
+                "revision_label": None,
+                "revision_status": None,
+                "is_recommended": True,
+                "outcomes": [],
+            },
+            {
+                "model_id": first.id,
+                "file_id": fine.id,
+                "original_filename": "fine.gcode",
+                "revision_number": 2,
+                "revision_label": "Fine",
+                "revision_status": "known_good",
+                "is_recommended": True,
+                "outcomes": [],
+            },
+        ]
+
+    def test_agrees_with_the_model_detail(
+        self, client, auth_headers, make_model, make_file
+    ):
+        model = make_model()
+        make_file(model, filename="a.gcode")
+        make_file(model, filename="gone.gcode", trashed=True)
+        make_file(model, filename="c.gcode", recommended=True)
+        make_file(model, filename="d.gcode")
+
+        [card] = self.read(client, auth_headers, model)
+
+        detail = client.get(f"/api/v1/models/{model.id}", headers=auth_headers).json()
+        [shown] = [row for row in detail["files"] if row["is_recommended"]]
+        assert card["file_id"] == shown["id"]
+        assert card["revision_number"] == shown["gcode_revision_number"]
+
+    def test_falls_back_to_the_newest_revision_without_a_recommendation(
+        self, client, auth_headers, make_model, make_file
+    ):
+        model = make_model()
+        make_file(model, filename="old.gcode")
+        newest = make_file(model, filename="new.gcode")
+        make_file(model, filename="gone.gcode", recommended=True, trashed=True)
+
+        [card] = self.read(client, auth_headers, model)
+
+        assert card["file_id"] == newest.id
+        assert card["revision_number"] == 2
+        assert card["is_recommended"] is False
+
+    def test_leaves_out_a_model_without_live_gcode(
+        self, client, auth_headers, make_model, make_file
+    ):
+        mesh_only, trashed_revision = make_model(), make_model()
+        make_file(mesh_only, filename="mesh.stl")
+        make_file(trashed_revision, filename="gone.gcode", trashed=True)
+
+        assert self.read(client, auth_headers, mesh_only, trashed_revision) == []
+
+    def test_counts_every_print_of_the_shown_revision(
+        self,
+        client,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        make_print_job,
+    ):
+        """The Model's 50 newest prints are of another revision; the card says so."""
+        model = make_model()
+        shown = make_file(model, filename="shown.gcode", recommended=True)
+        other = make_file(model, filename="other.gcode")
+        workshop, garage = make_printer("Workshop"), make_printer("Garage")
+        for minute in range(3):
+            make_print_job(
+                shown,
+                printer=workshop,
+                state=PrintJobState.COMPLETED,
+                created_at=TIED + timedelta(minutes=minute),
+            )
+        make_print_job(
+            shown,
+            printer=garage,
+            state=PrintJobState.FAILED,
+            created_at=TIED + timedelta(minutes=9),
+        )
+        make_print_job(
+            shown, printer=garage, state=PrintJobState.FAILED, deleted_at=TIED
+        )
+        for minute in range(51):
+            make_print_job(
+                other,
+                printer=garage,
+                state=PrintJobState.CANCELLED,
+                created_at=TIED + timedelta(days=1, minutes=minute),
+            )
+
+        [card] = self.read(client, auth_headers, model)
+
+        assert card["file_id"] == shown.id
+        assert card["outcomes"] == [
+            {"state": "failed", "printer_name": "Garage", "count": 1},
+            {"state": "completed", "printer_name": "Workshop", "count": 3},
+        ]
+
+    @pytest.mark.parametrize(
+        ("recorded", "expected"),
+        [("Sold printer", "Sold printer"), ("", "Unknown printer")],
+    )
+    def test_names_a_removed_printer_as_the_print_history_does(
+        self,
+        client,
+        auth_headers,
+        make_model,
+        make_file,
+        make_print_job,
+        recorded,
+        expected,
+    ):
+        model = make_model()
+        file = make_file(model, filename="a.gcode", recommended=True)
+        make_print_job(file, state=PrintJobState.COMPLETED, printer_name=recorded)
+
+        [card] = self.read(client, auth_headers, model)
+
+        history = client.get(
+            f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+        ).json()
+        assert [row["printer_name"] for row in card["outcomes"]] == [expected]
+        assert [row["printer_name"] for row in history] == [expected]
+
+    def test_withholds_outcomes_from_a_member(
+        self,
+        client,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_file,
+        make_print_job,
+        grant_role,
+    ):
+        user = make_user()
+        folder = make_collection("Shared")
+        model = make_model(collection=folder)
+        file = make_file(model, filename="a.gcode", recommended=True)
+        make_print_job(file, state=PrintJobState.FAILED, printer_name="Secret printer")
+        grant_role(user, folder, CollectionRole.ADMIN)
+
+        [card] = self.read(client, headers_for(user), model)
+
+        assert card["file_id"] == file.id
+        assert card["outcomes"] is None
+
+    def test_never_tells_a_hidden_model_from_a_missing_one(
+        self,
+        client,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_file,
+        grant_role,
+    ):
+        user = make_user()
+        root = make_collection("Allowed")
+        child = make_collection("Child", parent=root)
+        hidden = make_collection("Hidden")
+        trashed_folder = make_collection("Trashed", trashed=True)
+        allowed = make_model(collection=child)
+        withheld = [
+            make_model(collection=hidden),
+            make_model(),
+            make_model(collection=child, trashed=True),
+            make_model(collection=trashed_folder),
+        ]
+        for model in [allowed, *withheld]:
+            make_file(model, filename="a.gcode", recommended=True)
+        grant_role(user, root, CollectionRole.VIEW)
+
+        items = self.read(client, headers_for(user), *withheld, allowed, 999999)
+
+        assert [item["model_id"] for item in items] == [allowed.id]
+
+    def test_superuser_reads_uncollected_models_but_no_trashed_folder(
+        self, client, auth_headers, make_collection, make_model, make_file
+    ):
+        folder = make_collection("Trashed", trashed=True)
+        loose, buried = make_model(), make_model(collection=folder)
+        for model in (loose, buried):
+            make_file(model, filename="a.gcode", recommended=True)
+
+        items = self.read(client, auth_headers, buried, loose)
+
+        assert [item["model_id"] for item in items] == [loose.id]
+
+    @pytest.mark.parametrize("ids", [[], [0], [-1], list(range(1, 102))])
+    def test_rejects_invalid_ids(self, client, auth_headers, ids):
+        response = client.get(
+            BROWSE + "/card-revisions",
+            params=[("model_id", model_id) for model_id in ids],
+            headers=auth_headers,
+        )
+        assert response.status_code == 422, response.text
+
+    def test_requires_authentication(self, client):
+        response = client.get(BROWSE + "/card-revisions", params={"model_id": 1})
+        assert response.status_code == 401, response.text
+
+    @pytest.mark.parametrize("member", [False, True])
+    def test_statement_count_is_independent_of_the_cards_and_their_prints(
+        self,
+        client,
+        auth_headers,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_file,
+        make_print_job,
+        grant_role,
+        sql_statements,
+        member,
+    ):
+        folder = make_collection("Shared")
+        headers = auth_headers
+        if member:
+            user = make_user()
+            grant_role(user, folder, CollectionRole.VIEW)
+            headers = headers_for(user)
+        models = [make_model(collection=folder) for _ in range(100)]
+        for model in models:
+            file = make_file(model, filename="a.gcode", recommended=True)
+            for _ in range(2):
+                make_print_job(file, state=PrintJobState.COMPLETED)
+        ids = [model.id for model in models]
+        self.read(client, headers, ids[0])
+
+        with sql_statements.recording():
+            assert len(self.read(client, headers, ids[0])) == 1
+        one = sql_statements.count
+        with sql_statements.recording():
+            assert len(self.read(client, headers, *ids)) == 100
+
+        assert sql_statements.count == one
+        assert one <= 12
+
+    def test_a_finished_print_makes_the_displayed_cards_stale(
+        self, client, auth_headers, db_session, make_model, make_file, make_print_job
+    ):
+        """The Library reads its cards again when the browse revision moves."""
+        model = make_model()
+        file = make_file(model, filename="a.gcode", recommended=True)
+        job = make_print_job(file, state=PrintJobState.PRINTING, printer_name="Shop")
+        before = client.get(BROWSE + "/revision", headers=auth_headers).json()
+        assert self.read(client, auth_headers, model)[0]["outcomes"] == [
+            {"state": "printing", "printer_name": "Shop", "count": 1}
+        ]
+
+        job.state = PrintJobState.COMPLETED
+        db_session.add(job)
+        db_session.commit()
+
+        after = client.get(BROWSE + "/revision", headers=auth_headers).json()
+        assert after["browse_revision"] != before["browse_revision"]
+        assert self.read(client, auth_headers, model)[0]["outcomes"] == [
+            {"state": "completed", "printer_name": "Shop", "count": 1}
+        ]
+
+    def test_a_recommended_revision_makes_the_displayed_cards_stale(
+        self, client, auth_headers, make_model, make_file
+    ):
+        model = make_model()
+        make_file(model, filename="a.gcode", recommended=True)
+        second = make_file(model, filename="b.gcode")
+        before = client.get(BROWSE + "/revision", headers=auth_headers).json()
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}/files/{second.id}/revision",
+            json={"is_recommended": True},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+
+        after = client.get(BROWSE + "/revision", headers=auth_headers).json()
+        assert after["browse_revision"] != before["browse_revision"]
+        assert self.read(client, auth_headers, model)[0]["file_id"] == second.id
+
+    def test_a_deleted_and_restored_model_leaves_and_returns(
+        self, client, auth_headers, make_model, make_file
+    ):
+        model = make_model()
+        make_file(model, filename="a.gcode", recommended=True)
+        shown = self.read(client, auth_headers, model)
+        revisions = [client.get(BROWSE + "/revision", headers=auth_headers).json()]
+
+        deleted = client.delete(f"/api/v1/models/{model.id}", headers=auth_headers)
+        assert deleted.is_success, deleted.text
+        assert self.read(client, auth_headers, model) == []
+        revisions.append(client.get(BROWSE + "/revision", headers=auth_headers).json())
+        restored = client.post(
+            f"/api/v1/models/{model.id}/restore", headers=auth_headers
+        )
+        assert restored.is_success, restored.text
+
+        assert self.read(client, auth_headers, model) == shown
+        revisions.append(client.get(BROWSE + "/revision", headers=auth_headers).json())
+        assert len({row["browse_revision"] for row in revisions}) == 3
 
 
 class TestBrowseThumbnails:

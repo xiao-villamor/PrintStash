@@ -1,4 +1,5 @@
 import { NO_PREVIEWS } from "@/types/previews";
+import type { CardRevision } from "@/types/library-browse";
 import type { SlicerProfileRead } from "@/types/slicer-profiles";
 import type { ComputeStatus } from "@/types/system";
 import type { GcPlan } from "@/lib/api/gc";
@@ -420,6 +421,21 @@ export function aRevision(
     uploaded_at: FROZEN_NOW,
     metadata: null,
     tags: [],
+    ...override,
+  };
+}
+
+/** The G-code revision a Library card shows, as an administrator reads it. */
+export function aCardRevision(override?: Partial<CardRevision>): CardRevision {
+  return {
+    model_id: 1,
+    file_id: 1,
+    original_filename: "leg.gcode",
+    revision_number: 1,
+    revision_label: null,
+    revision_status: null,
+    is_recommended: false,
+    outcomes: [],
     ...override,
   };
 }

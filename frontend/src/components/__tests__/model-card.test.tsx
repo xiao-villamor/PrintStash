@@ -19,7 +19,7 @@ import { ModelCard } from "@/components/model-card";
 import { queryKeys } from "@/lib/query-client";
 import { CARD_METRIC_STORAGE_KEY } from "@/lib/card-metrics";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
-import { aModel, aRevision } from "@/test-support/factories";
+import { aCardRevision, aModel, aRevision } from "@/test-support/factories";
 import type { ReactElement } from "react";
 import type { RenderAppOptions } from "@/test-support/render";
 import type { ModelListItem, PrintSummaryRead } from "@/types";
@@ -73,7 +73,15 @@ function renderModelCard(element: ReactElement, options: RenderAppOptions = {}) 
           ],
         }),
       ),
-      "GET /api/v1/models/1/print-jobs": json([]),
+      "GET /api/v1/models/browse/card-revisions": json({
+        items: [
+          aCardRevision({
+            revision_label: "a",
+            revision_status: "needs_test",
+            is_recommended: true,
+          }),
+        ],
+      }),
       ...options.routes,
     },
   });
@@ -168,12 +176,47 @@ describe("ModelCard", () => {
     expect(screen.queryByText("30 g")).toBeNull();
   });
 
-  it("reads the detail of a Model that has G-code, for its revisions", async () => {
+  it("shows a Model's G-code revision without reading its detail or print history", async () => {
     const { requests } = renderCard({ gcode_file_count: 1 });
 
-    await waitFor(() =>
-      expect(requests().some((request) => request.url.endsWith("/api/v1/models/1"))).toBe(true),
+    expect(await screen.findByText("Rev 1")).toBeVisible();
+    expect(requests().map((request) => request.url)).toEqual([
+      "/api/v1/models/browse/card-revisions?model_id=1",
+    ]);
+  });
+
+  it("costs one request for a screen of cards, however many show G-code", async () => {
+    const models = Array.from({ length: 40 }, (_, index) => ({ ...model, id: index + 1 }));
+    const { requests } = renderApp(
+      <>
+        {models.map((item) => (
+          <ModelCard key={item.id} model={item} />
+        ))}
+      </>,
+      {
+        routes: {
+          "GET /api/v1/models/browse/card-revisions": json({
+            items: models.map((item) => aCardRevision({ model_id: item.id })),
+          }),
+        },
+      },
     );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 250)));
+
+    expect(requests()).toHaveLength(1);
+    expect(screen.getAllByText("Rev 1")).toHaveLength(40);
+  });
+
+  it("reports the Model whose full page is about to open", async () => {
+    const user = userEvent.setup();
+    const onIntent = vi.fn<(id: number | null) => void>();
+    renderModelCard(<ModelCard model={model} onIntent={onIntent} onInspect={() => {}} />);
+    const fullPage = screen.getByRole("link", { name: "Open full page" });
+
+    await user.hover(fullPage);
+    expect(onIntent).toHaveBeenLastCalledWith(1);
+    await user.unhover(fullPage);
+    expect(onIntent).toHaveBeenLastCalledWith(null);
   });
 
   it("returns focus to the original card link after its first keyboard menu", async () => {

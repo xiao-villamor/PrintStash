@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import type { SubjectCaption } from "../../src/types/captions";
 import type { SearchStatus } from "../../src/types/search";
+import type { CardPrintOutcome } from "../../src/types/library-browse";
 import type {
   ModelProvenancePatch,
   ModelProvenanceRead,
@@ -1638,6 +1639,34 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           previews: model.previews,
         })),
       authorization_revision: "a1",
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/models/browse/card-revisions") {
+    const file = model.files.find((item) => item.file_type === "gcode");
+    const asked = url.searchParams.getAll("model_id").map(Number).includes(model.id);
+    const outcomes: CardPrintOutcome[] = [
+      ...manualPrintRecords
+        .filter((record) => record.file_id === file?.id)
+        .map(({ state: result, printer_name }) => ({ state: result, printer_name, count: 1 })),
+      { state: "completed", printer_name: printer.name, count: 2 },
+    ];
+    sendJson(res, {
+      items:
+        asked && file
+          ? [
+              {
+                model_id: model.id,
+                file_id: file.id,
+                original_filename: file.original_filename,
+                revision_number: 1,
+                revision_label: file.revision_label ?? null,
+                revision_status: file.revision_status,
+                is_recommended: file.is_recommended,
+                outcomes,
+              },
+            ]
+          : [],
     });
     return;
   }

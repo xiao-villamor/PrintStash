@@ -1,6 +1,7 @@
 import { getJson, type GetJsonOptions } from "./request";
 import { modelListSearch } from "./models";
 import type {
+  CardRevision,
   LibraryAuthority,
   LibraryBrowsePage,
   LibraryBrowseParams,
@@ -22,6 +23,18 @@ export function listLibraryPage(
 
 export function getLibraryRevision(options?: GetJsonOptions): Promise<LibraryAuthority> {
   return getJson<LibraryAuthority>("/api/v1/models/browse/revision", options);
+}
+
+export function getCardRevisions(
+  ids: readonly number[],
+  options?: GetJsonOptions,
+): Promise<{ items: CardRevision[] }> {
+  const search = new URLSearchParams();
+  for (const id of ids) search.append("model_id", String(id));
+  return getJson<{ items: CardRevision[] }>(
+    `/api/v1/models/browse/card-revisions?${search}`,
+    options,
+  );
 }
 
 export function getCollectionPreview(

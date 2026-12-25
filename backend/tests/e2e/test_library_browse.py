@@ -6,7 +6,7 @@ advanced revision so the client refreshes the rows above its position.
 
 import pytest
 
-from tests.factories import build_model, build_multipart_model
+from tests.factories import build_file, build_model, build_multipart_model
 
 
 class TestLibraryBrowse:
@@ -60,6 +60,41 @@ class TestLibraryBrowse:
         assert {
             (row["kind"], row[row["kind"]]["id"]) for row in refreshed.json()["items"]
         } == {("model", model.id), ("multipart", group.id)}
+
+    @pytest.mark.asyncio
+    async def test_reads_a_finished_print_for_the_displayed_cards(
+        self, api, e2e_db, superuser_headers
+    ):
+        model = build_model(e2e_db, "Displayed")
+        file = build_file(e2e_db, model, filename="a.gcode", recommended=True)
+        displayed = await api.get("/api/v1/models/browse", headers=superuser_headers)
+
+        recorded = await api.post(
+            f"/api/v1/models/{model.id}/print-jobs",
+            headers=superuser_headers,
+            json={
+                "file_id": file.id,
+                "printer_name": "Workshop",
+                "state": "completed",
+            },
+        )
+        assert recorded.is_success, recorded.text
+
+        revision = await api.get(
+            "/api/v1/models/browse/revision", headers=superuser_headers
+        )
+        assert revision.json()["browse_revision"] != displayed.json()["browse_revision"]
+        cards = await api.get(
+            "/api/v1/models/browse/card-revisions",
+            headers=superuser_headers,
+            params={"model_id": model.id},
+        )
+        assert cards.status_code == 200, cards.text
+        [card] = cards.json()["items"]
+        assert card["file_id"] == file.id
+        assert card["outcomes"] == [
+            {"state": "completed", "printer_name": "Workshop", "count": 1}
+        ]
 
     @pytest.mark.asyncio
     async def test_reads_thumbnail_arrival_without_rebuilding_displayed_cards(

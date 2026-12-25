@@ -416,7 +416,7 @@ def _source(session: Session, user: User, query: BrowseQuery) -> _Source:
     )
 
 
-def _confirm_access(session: Session, authorization_revision: str) -> None:
+def confirm_access(session: Session, authorization_revision: str) -> None:
     """Reject a snapshot read whose access changed before it was published."""
     if revision(session).authorization_revision != authorization_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
@@ -426,7 +426,7 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
     with read_snapshot(session) as snapshot:
         page = _page_items(session, user, query, snapshot=snapshot)
     if snapshot:
-        _confirm_access(session, page.authorization_revision)
+        confirm_access(session, page.authorization_revision)
     return page
 
 
@@ -611,7 +611,7 @@ def collection_preview(
     with read_snapshot(session) as snapshot:
         preview = _collection_preview(session, user, collection, snapshot=snapshot)
     if snapshot:
-        _confirm_access(session, preview.authorization_revision)
+        confirm_access(session, preview.authorization_revision)
     return preview
 
 

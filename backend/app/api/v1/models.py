@@ -39,6 +39,7 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
 
+import app.modules.library.model_views.card_revisions as models_card_revisions
 import app.modules.library.model_views.detail as models_detail
 import app.modules.library.model_views.exports as models_exports
 import app.modules.library.model_views.facets as models_facets
@@ -155,6 +156,8 @@ from app.modules.work import service as work_service
 from app.schemas.editing import EditPrecondition
 from app.schemas.jobs import JobAccepted
 from app.schemas.library_browse import (
+    BrowseCardRevisionQuery,
+    BrowseCardRevisionsRead,
     BrowsePage,
     BrowseQuery,
     BrowseRevisionRead,
@@ -416,6 +419,19 @@ def browse_thumbnails(
     session: Session = Depends(get_session),
 ) -> BrowseThumbnailsRead:
     return models_browse.thumbnail_items(session, current_user, query.model_id)
+
+
+@router.get(
+    "/browse/card-revisions",
+    response_model=BrowseCardRevisionsRead,
+    summary="Read the G-code revision each displayed card shows, with its print outcomes",
+)
+def browse_card_revisions(
+    query: Annotated[BrowseCardRevisionQuery, Query()],
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> BrowseCardRevisionsRead:
+    return models_card_revisions.card_revisions(session, current_user, query.model_id)
 
 
 @router.get(

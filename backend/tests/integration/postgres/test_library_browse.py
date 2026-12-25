@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlmodel import Session, create_engine
 
 from alembic import command
@@ -17,6 +17,7 @@ from app.db.url import normalize_database_url
 from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
 from app.modules.library.model_views.browse import page_items, revision
+from app.modules.library.model_views.card_revisions import card_revisions
 from app.schemas.library_browse import BrowseQuery
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
@@ -679,6 +680,64 @@ class TestBrowseThumbnails:
             event.listen(reader.connection(), "after_cursor_execute", revoke)
             with pytest.raises(OperationError, match="browse_refresh_required"):
                 thumbnail_items(reader, user, [model_id])
+            assert race["committed"] is True
+
+
+class TestBrowseCardRevisions:
+    def test_groups_the_outcomes_of_each_shown_revision(self, pg_library):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            first, second = build_model(session), build_model(session)
+            shown = build_file(session, first, filename="a.gcode", recommended=True)
+            build_file(session, first, filename="b.gcode")
+            other = build_file(session, second, filename="c.gcode")
+            for state, name in (
+                (PrintJobState.COMPLETED, "Workshop"),
+                (PrintJobState.COMPLETED, "Workshop"),
+                (PrintJobState.FAILED, ""),
+            ):
+                build_print_job(session, shown, state=state, printer_name=name)
+
+            result = card_revisions(session, user, [second.id, first.id])
+
+            assert [
+                (item.model_id, item.file_id, item.revision_number, item.is_recommended)
+                for item in result.items
+            ] == [(second.id, other.id, 1, False), (first.id, shown.id, 1, True)]
+            assert result.items[0].outcomes == []
+            assert {
+                (row.state, row.printer_name, row.count)
+                for row in result.items[1].outcomes or []
+            } == {
+                (PrintJobState.COMPLETED, "Workshop", 2),
+                (PrintJobState.FAILED, "Unknown printer", 1),
+            }
+
+    def test_rejects_permission_revocation_during_projection(self, pg_library):
+        with Session(pg_library) as reader:
+            folder = build_collection(reader, "Allowed")
+            user = build_user(reader)
+            model = build_model(reader, collection=folder)
+            build_file(reader, model, filename="a.gcode")
+            grant_collection_role(reader, user, folder, CollectionRole.VIEW)
+            model_id, user_id = model.id, user.id
+            race = {"committed": False}
+
+            def revoke(_conn, _cursor, statement, _parameters, _context, _many):
+                if "row_number()" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as writer:
+                        writer.execute(
+                            text(
+                                "DELETE FROM collection_permissions WHERE user_id=:id"
+                            ),
+                            {"id": user_id},
+                        )
+                        writer.commit()
+
+            event.listen(reader.connection(), "after_cursor_execute", revoke)
+            with pytest.raises(OperationError, match="browse_refresh_required"):
+                card_revisions(reader, user, [model_id])
             assert race["committed"] is True
 
 
