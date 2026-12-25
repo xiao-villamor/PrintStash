@@ -8,7 +8,7 @@ The [release script](../../scripts/container_images.py) asks `docker buildx bake
 
 ## Push first, tag after the check
 
-Each architecture builds on its own native runner and pushes images without a tag. The script starts every image by digest. Only then does the workflow join both architectures under a shared tag. Emulating ARM64 on one runner would be simpler, but DuckDB and the Rust kernels compile from source.
+Each architecture builds on its own native runner and pushes images without a tag. The script starts every image by digest, all at once, because the checks take longer than a cached build. Each check therefore owns its containers, volumes and ports. The script prints one log per image and lets every check finish, so one run names every broken image. Only then does the workflow join both architectures under a shared tag. Emulating ARM64 on one runner would be simpler, but DuckDB and the Rust kernels compile from source.
 
 Bake adds its provenance to the build metadata by default. That exceeds Linux's limit for one environment variable, so the release build leaves it out of the metadata. The images keep their provenance.
 
