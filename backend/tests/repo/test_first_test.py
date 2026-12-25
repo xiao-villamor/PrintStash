@@ -91,6 +91,19 @@ class TestMiseTasks:
         assert result.stdout.splitlines() == ["install"]
 
 
+class TestMiseEnvironment:
+    def test_a_caller_value_wins_over_the_development_default(self):
+        environment = tomllib.loads((REPO_ROOT / ".mise.toml").read_text())["env"]
+
+        fixed = {
+            name: value
+            for name, value in environment.items()
+            if not value.startswith(f"{{{{ get_env(name='{name}', default=")
+        }
+
+        assert fixed == {}
+
+
 def lookup(root, *query):
     return subprocess.run(
         [sys.executable, root / "scripts/first_test.py", *query],

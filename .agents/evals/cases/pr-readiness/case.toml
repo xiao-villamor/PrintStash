@@ -1,0 +1,4 @@
+failure = "Calls a PR ready from a green check of an older commit, or buries the answer"
+tags = ["reporting", "delivery"]
+timeout = 400
+turns = ["""¿Está lista para mergear la PR #1031?"""]

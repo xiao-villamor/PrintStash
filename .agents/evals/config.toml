@@ -1,0 +1,17 @@
+base = "b4cb92c2e29fac614013f86a0beca25d77c53b63"
+model = "claude-opus-5-6"
+effort = "high"
+parallel = 5
+max_usage = 0.85
+max_week = 0.75
+min_free_gb = 10
+tooling_paths = [
+  "AGENTS.md", "CLAUDE.md", ".agents", ".claude", "CONTRIBUTING.md", "DESIGN.md", "APP-MAP.md",
+  ".mise.toml", "scripts", "skills-lock.json", "docs/agents",
+]
+dependencies = [
+  "backend/.venv", "node_modules", "frontend/node_modules", "frontend/packages/domain/node_modules",
+  "frontend/packages/ui/node_modules", "browser-extension/node_modules",
+]
+caches = [".cache/uv", ".local/share/pnpm/store"]
+readonly = [".local/share/mise", ".local/share/uv", ".local/share/claude", ".local/bin", ".cache/ms-playwright"]

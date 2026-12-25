@@ -7,7 +7,11 @@ services out of the default deployment.
 
 ## Instruction hierarchy
 
-Follow this file and any narrower `AGENTS.md` in the affected subtree.
+Follow this file and any narrower `AGENTS.md` in the affected subtree. The
+user's own words outrank both. An instruction such as "no tests", "I'll watch
+CI" or "leave it uncommitted" replaces the matching default below, and it holds
+for every later change in the conversation until the user withdraws it.
+
 `AGENTS.md` is canonical at each scope. `CLAUDE.md` and `.claude/skills` are
 compatibility symlinks. Put shared local skills under `.agents/skills/`, using
 the narrowest applicable scope. Allowlist new PrintStash skill directories in
@@ -83,7 +87,9 @@ Load `writing-for-agents` when editing instructions, prompts, skills, or
 their references. Keep unconditional
 rules in the applicable `AGENTS.md`, and delegate conditional procedures to
 their owning local skill. Write a narrow discovery description and link
-references from the step that needs them. Use local wrappers to compose
+references from the step that needs them. When a rule answers a mistake agents
+keep making, reproduce it in the [agent evals](.agents/evals/README.md) and
+compare the runs before and after the edit. Use local wrappers to compose
 upstream skills with PrintStash's constraints.
 
 Check [skills-lock.json](skills-lock.json) and any narrower provenance file
@@ -116,6 +122,36 @@ Playwright reviews and screenshots by default. Mobile or tablet testing requires
 an explicit user request. Before running browser tests, follow the
 [viewport and review rules](.agents/skills/create-tests/references/tests/playwright.md#viewport-and-visual-review).
 
+## Shared host
+
+Other agents, the maintainer's servers and their data live on the same machine.
+
+- **Checkout:** before the first edit, read `git status -sb`. When the branch,
+  index or working tree holds work you did not create, leave all three as they
+  are and work in `git worktree add <path> -b <branch> origin/main`.
+- **Scratch data** goes under the ignored `reports/`, with `TMPDIR` pointing
+  there. `/tmp` is a small shared tmpfs.
+- **Processes:** stop a server by the PID that holds its port
+  (`ss -ltnp 'sport = :<port>'`), never with `pkill -f`, which also matches your
+  own shell. Start one that must outlive the turn with `setsid nohup`.
+- **Deleting:** look inside first. Uncommitted, unpushed and ignored files
+  (`git status --short --ignored`) can be the only copy. Remove Docker resources
+  by project or name, not with a host-wide prune.
+
+## Reporting
+
+The maintainer reads the final message in a chat thread. Open with the answer or
+outcome in one sentence. Then give only what they must decide or do, in plain
+sentences, within 100 words besides a required coverage matrix. A longer report
+needs their request.
+Link the file, PR or commit instead of retelling it, and leave out what you
+checked and found fine. Say what you did not verify. Claim a push, a green check
+or a fix only from the command that shows it for the current commit.
+
+Text posted for someone else, such as an issue reply, is one comment in their
+language, under 60 words and without formatting: what changed, when they get it,
+what you need from them.
+
 ## Task completion
 
 Track each task's container IDs, Compose project, services, PIDs and ports
@@ -146,8 +182,9 @@ in the response and PR when writing, changing, deleting, or auditing tests.
 CI definitions live in [`.github/workflows/`](.github/workflows/). `PR gate`
 is required. Deep CI runs only on explicit manual dispatch; start it only when
 the user explicitly requests Deep CI. Image publication requires a successful
-Deep CI run on the exact release SHA before tagging. Use
-[run-tests](.agents/skills/run-tests/SKILL.md) for local scope and exact-commit
+Deep CI run on the exact release SHA before tagging. Locally, run only the test
+files a change touches and leave the suites to the PR's CI.
+[run-tests](.agents/skills/run-tests/SKILL.md) owns the local scope and exact-commit
 verification. Backend, core, and frontend coverage floors measure branches in
 Deep CI.
 
@@ -160,13 +197,19 @@ available. Explicitly allowlist maintained public docs in `.gitignore`.
 
 ## Local commands
 
+- Start a command that pipes a test, lint, type check or push with
+  `set -o pipefail;`, so a red check exits red: `set -o pipefail; pnpm lint 2>&1 | tail -20`.
 - Backend: `cd backend && ./scripts/test.sh fast <paths> -q`,
-  `uv run ruff check app/ tests/`, `uv run python scripts/check_pyright.py`, and
+  `uv run ruff check app/ tests/`, `uv run python scripts/check_ty.py <files>`, and
   `uv run uvicorn app.main:app --reload`. Use `uv run python -m app.db.migrate`
   for deployment-style migrations that prepare the data root.
 - Frontend: run scripts from `frontend/` with `pnpm`. Use oxlint, oxfmt, and
   TypeScript 7. Run Vite on a spare port to see source edits. Port 3000 serves
   the prebuilt image when running `docker compose up`.
+- GitHub: Debian's `gh` 2.46 fails on `gh pr edit` and on `--comments`. Edit a
+  PR with `gh api -X PATCH repos/xiao-villamor/PrintStash/pulls/<N> -F body=@<file>`
+  and read comments with `gh api repos/xiao-villamor/PrintStash/issues/<N>/comments`.
+  `gh pr checks` has no `--json`.
 - If the shell runs as root and GitHub credentials belong to `local`, run
   GitHub operations as that user, for example `runuser -u local -- gh ...`.
 

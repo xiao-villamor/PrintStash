@@ -7,10 +7,10 @@ uv = "latest"
 [env]
 # Backend
 # Every app path (SQLite database included) lives under this one directory.
-VAULT_DATA_ROOT = "./_data"
-VAULT_API_KEY = "devkey"
-VAULT_JWT_SECRET = "dev-jwt-secret"
-VAULT_LOG_LEVEL = "DEBUG"
+VAULT_DATA_ROOT = "{{ get_env(name='VAULT_DATA_ROOT', default='./_data') }}"
+VAULT_API_KEY = "{{ get_env(name='VAULT_API_KEY', default='devkey') }}"
+VAULT_JWT_SECRET = "{{ get_env(name='VAULT_JWT_SECRET', default='dev-jwt-secret') }}"
+VAULT_LOG_LEVEL = "{{ get_env(name='VAULT_LOG_LEVEL', default='DEBUG') }}"
 
 [tasks."corepack:enable"]
 description = "Enable corepack for pnpm/yarn shims"

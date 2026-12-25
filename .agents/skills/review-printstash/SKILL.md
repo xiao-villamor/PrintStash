@@ -48,7 +48,8 @@ affected caller would.
 For every candidate, read the actual owner and relevant callers at the
 reviewed head. Cite the violated rule or acceptance criterion and provide
 the concrete path or observable consequence. Verify that it was introduced
-or exposed by this change. Use a focused test, documented contract, or
+or exposed by this change. When `PR gate` is green for the reviewed head, take
+its suites as passed and run only the check that proves or refutes a finding. Use a focused test, documented contract, or
 precise call trace to check the claimed behavior. Discard unsupported
 claims and record material coverage gaps.
 

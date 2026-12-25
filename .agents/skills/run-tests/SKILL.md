@@ -6,12 +6,11 @@ description: >
 
 # Run tests
 
-Start with the smallest run that can falsify the claim. A leaf change needs its
-focused tests. A shared schema, storage, transport, or worker change also needs
-the caller tests and the environments that expose the difference, such as
-PostgreSQL or a provider contract. Guidance-only edits need the artifact checks
-and the affected repository guards. If the scope is unclear, use
-[choose the smallest useful scope](references/running-tests.md#choose-the-smallest-useful-test-scope).
+Start with the smallest run that can falsify the claim, and leave the suites to
+the pull request's CI. The [scope table](references/running-tests.md#choose-the-smallest-useful-test-scope)
+says what to run before pushing. A changed schema, storage, transport or worker
+contract also needs its caller tests and the environment that exposes the
+difference, such as PostgreSQL or a provider contract.
 
 `PR gate` is the required handoff gate, on the final commit. Start Deep CI only
 when the user explicitly requests it, or for release verification.
@@ -31,6 +30,8 @@ uv sync --locked --extra dev  # once in a clean checkout
 ./scripts/test.sh fast 'tests/<path>.py::TestClass::test_name' -q  # one test
 uv run ruff check app/ tests/
 uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
+uv run python scripts/check_ty.py <changed files>
+# whole project, minutes each; CI runs both
 uv run python scripts/check_pyright.py
 uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 
@@ -67,6 +68,14 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
   directives and safety justifications are allowed.
 - The [real browser suite](../create-tests/references/tests/playwright.md#run-the-real-suite-beside-other-work)
   needs private ports, and a converter setting when Docker is absent.
+
+Read a check's exit status, not its last line. A pipe reports the status of its
+last stage, so `pytest … | tail` succeeds on a red test, and a formatter prints
+"Finished" below its errors. Trim long output like this:
+
+```bash
+set -o pipefail; ./scripts/test.sh fast <paths> -q 2>&1 | tail -20
+```
 
 If a selection finds no tests, fix the path or marker. An empty run is not a pass.
 
