@@ -60,6 +60,17 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
+      - name: Name the native module of these sources
+        id: native
+        run: |
+          key=$(python -m tests.native_build)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Take the native module main already built
+        id: native-module
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/printstash/native-tests
+          key: native-tests-${{ steps.native.outputs.key }}
       - name: Check new code comments
         if: matrix.suite == 'repository'
         working-directory: .
@@ -117,6 +128,14 @@ jobs:
           unshare --user --map-root-user --pid --fork /usr/bin/true
       - name: Test backend once without external resources
         run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20
+      - name: Keep the native module for pull requests
+        if: >-
+          github.ref == 'refs/heads/main' && matrix.suite == 'unit'
+          && steps.native-module.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/printstash/native-tests
+          key: native-tests-${{ steps.native.outputs.key }}
 
   printer-core:
     name: Printer core quick
