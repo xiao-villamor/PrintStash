@@ -1,10 +1,15 @@
 """Badges and Saved View filters share the same two-endpoint EDIT boundary."""
 
+import pytest
 from sqlmodel import select
 
 from app.core.time import utcnow
 from app.db.models import CollectionRole, Model
+from app.modules.library.model_views import browse
 from app.modules.similarity.projections import has_open_candidates, summaries
+from app.schemas.library_browse import BrowseQuery
+from tests.factories.library_scale import build_library_at_scale
+from tests.fakes.sqlite_work import sqlite_work
 
 
 class TestProjections:
@@ -140,6 +145,83 @@ class TestProjections:
         db_session.commit()
         assert summaries(db_session, actor, [a.id, b.id]) == {}
 
+    def test_offers_models_without_an_open_pair_to_the_opposite_filter(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_user,
+        make_geometry_fingerprint,
+        make_similarity_candidate,
+        make_similarity_observation,
+    ):
+        actor = make_user(superuser=True)
+        a, b, c, confirmed, alone = [make_model() for _ in range(5)]
+        fa, fb, fc, fd = [
+            make_geometry_fingerprint(make_file(model), state="ready")
+            for model in (a, b, c, confirmed)
+        ]
+        make_similarity_observation(make_similarity_candidate(a, b), fa, fb)
+        make_similarity_observation(make_similarity_candidate(a, c), fa, fc)
+        decided = make_similarity_candidate(b, confirmed, review_state="confirmed")
+        make_similarity_observation(decided, fb, fd)
+
+        predicate = has_open_candidates(db_session, actor)
+
+        ids = select(Model.id).where(Model.id >= a.id).order_by(Model.id)
+        assert db_session.exec(ids.where(predicate)).all() == [a.id, b.id, c.id]
+        assert db_session.exec(ids.where(~predicate)).all() == [confirmed.id, alone.id]
+
+
+class TestOpenCandidateFilterWork:
+    @pytest.mark.parametrize("statistics", [False, True], ids=["fresh", "analyzed"])
+    @pytest.mark.parametrize("similar", [True, False], ids=["similar", "distinct"])
+    @pytest.mark.parametrize("superuser", [True, False], ids=["admin", "editor"])
+    def test_work_grows_with_the_library_instead_of_models_times_pairs(
+        self,
+        db_session,
+        no_planner_statistics,
+        bound_similarity,
+        make_collection,
+        make_model,
+        make_file,
+        make_user,
+        grant_role,
+        make_geometry_fingerprint,
+        make_similarity_candidate,
+        make_similarity_observation,
+        superuser,
+        similar,
+        statistics,
+    ):
+        root = make_collection(path="root")
+        actor = make_user(superuser=superuser)
+        grant_role(actor, root, CollectionRole.EDIT)
+        instructions = []
+        paired = total = 0
+        for models, pairs in ((160, 20), (480, 60)):
+            build_library_at_scale(db_session, collections=2, models=models, under=root)
+            for _ in range(pairs):
+                ends = make_model(collection=root), make_model(collection=root)
+                prints = [
+                    make_geometry_fingerprint(make_file(end), state="ready")
+                    for end in ends
+                ]
+                make_similarity_observation(make_similarity_candidate(*ends), *prints)
+            paired += 2 * pairs
+            total += models + 2 * pairs
+            if statistics:
+                db_session.connection().exec_driver_sql("ANALYZE")
+                db_session.commit()
+            query = BrowseQuery(has_similar_candidates=similar, limit=20)
+            with sqlite_work(db_session) as work:
+                page = browse.page_items(db_session, actor, query)
+            instructions.append(work.instructions)
+            assert page.total == (paired if similar else total - paired)
+
+        small, large = instructions
+        assert large <= small * 6, instructions
+
 
 class TestBoundedBadgeWork:
     def test_bounds_current_badges_to_candidate_identities(
@@ -152,8 +234,6 @@ class TestBoundedBadgeWork:
         make_similarity_candidate,
         make_similarity_observation,
     ):
-        from tests.fakes.sqlite_work import sqlite_work
-
         actor = make_user(superuser=True)
         a, b = make_model(), make_model()
         fa = make_geometry_fingerprint(make_file(a), state="ready")

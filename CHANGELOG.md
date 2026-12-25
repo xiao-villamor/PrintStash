@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- **Library.** Filtering by print outcome or by similar Models no longer hangs when the library has thousands of Models and prints. The list, the filter counts and the folder tree answer about as fast as without the filter.
 - Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.

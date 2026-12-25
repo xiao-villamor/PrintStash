@@ -25,13 +25,18 @@ from tests.containers import fresh_postgres_database
 from tests.factories import (
     build_collection,
     build_file,
+    build_geometry_fingerprint,
     build_model,
     build_model_cover,
     build_multipart_model,
+    build_multipart_part,
     build_print_job,
+    build_similarity_candidate,
+    build_similarity_observation,
     build_user,
     grant_collection_role,
 )
+from tests.factories.manufacturing import build_multipart_model_choice
 
 
 @pytest.fixture
@@ -211,6 +216,48 @@ class TestLibraryBrowse:
             assert second.items[0].kind == "multipart"
             assert second.items[0].multipart.id == valid_match.id
             assert second.next_cursor is None
+
+    @pytest.mark.parametrize(
+        ("similar", "expected"),
+        [
+            (True, ["First twin", "Second twin", "Set of twins"]),
+            (False, ["Alone"]),
+        ],
+        ids=["similar", "distinct"],
+    )
+    def test_filters_by_an_open_similar_pair(
+        self, pg_library, bound_similarity, similar, expected
+    ):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            build_model(session, "Alone")
+            twins = [
+                build_model(session, f"{name} twin") for name in ("First", "Second")
+            ]
+            prints = [
+                build_geometry_fingerprint(
+                    session, build_file(session, twin), state="ready"
+                )
+                for twin in twins
+            ]
+            candidate = build_similarity_candidate(session, *twins)
+            build_similarity_observation(session, candidate, *prints)
+            group = build_multipart_model(session, "Set of twins")
+            build_multipart_model_choice(
+                session, build_multipart_part(session, group), twins[0]
+            )
+
+            page = page_items(
+                session,
+                user,
+                BrowseQuery(has_similar_candidates=similar, sort="name-asc", limit=10),
+            )
+
+        names = [
+            item.model.name if item.kind == "model" else item.multipart.name
+            for item in page.items
+        ]
+        assert names == expected
 
     @pytest.mark.parametrize(
         "sort, names",

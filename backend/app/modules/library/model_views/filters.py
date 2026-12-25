@@ -126,12 +126,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                     match = match.where(column <= bounds.max_mm)
         stmt = stmt.where(match.exists())
 
-    matching_jobs = (
-        select(PrintJob.id)
-        .where(PrintJob.model_id == Model.id, *print_job_predicates(filters))
-        .exists()
-    )
-    has_history = bool(filters.print_outcome) or any(
+    printed_in_range = any(
         value is not None
         for value in (
             filters.printed_after,
@@ -148,8 +143,19 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             .exists()
         )
         stmt = stmt.where(~any_job)
-    if filters.printed is True or has_history:
-        stmt = stmt.where(matching_jobs)
+    if filters.print_outcome:
+        stmt = stmt.where(
+            col(Model.id).in_(
+                select(PrintJob.model_id).where(*print_job_predicates(filters))
+            )
+        )
+    elif filters.printed is True or printed_in_range:
+        matching_job = (
+            select(PrintJob.id)
+            .where(PrintJob.model_id == Model.id, *print_job_predicates(filters))
+            .exists()
+        )
+        stmt = stmt.where(matching_job)
 
     return stmt
 

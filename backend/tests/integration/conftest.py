@@ -878,6 +878,18 @@ def no_planner_statistics(db_session: Session) -> Iterator[None]:
 
 
 @pytest.fixture
+def bound_similarity() -> Iterator[None]:
+    """Let library filters see Similar Models, as the composed application does."""
+    from app.modules.library.model_views import extensions
+    from app.modules.similarity import projections
+
+    previous = extensions._annotations
+    extensions.bind_annotations(projections)
+    yield
+    extensions.bind_annotations(previous)
+
+
+@pytest.fixture
 def moonraker_that_has_not_printed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Answer the question asked before each start, as a new printer would."""
 
