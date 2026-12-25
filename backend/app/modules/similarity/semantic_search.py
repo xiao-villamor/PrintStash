@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from printstash_core.inference import EmbeddingError, EmbeddingInput
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import File, Model, PassageVector, User
@@ -61,8 +61,8 @@ def search(
         else:
             entry = session.exec(
                 select(PassageVector)
-                .join(File, File.id == PassageVector.file_id)
-                .join(Model, Model.id == File.model_id)
+                .join(File, col(File.id) == PassageVector.file_id)
+                .join(Model, col(Model.id) == File.model_id)
                 .where(
                     PassageVector.generation_id == generation_id,
                     PassageVector.model_id == request.model_id,
@@ -70,7 +70,7 @@ def search(
                     PassageVector.input_hash == File.sha256,
                     *live_source_predicates(),
                 )
-                .order_by(PassageVector.id)
+                .order_by(col(PassageVector.id))
                 .limit(1)
             ).first()
             if entry is None:

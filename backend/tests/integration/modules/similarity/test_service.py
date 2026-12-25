@@ -54,6 +54,52 @@ class TestModelSummary:
             service.model_summary(db_session, make_user(), a.id)
 
 
+class TestPreviewSelection:
+    def test_counts_only_eligible_pairs(
+        self,
+        db_session,
+        make_user,
+        make_collection,
+        grant_role,
+        make_model,
+        make_file,
+        make_geometry_fingerprint,
+        make_similarity_candidate,
+        make_similarity_observation,
+    ):
+        editor = make_user()
+        editable, hidden = make_collection(path="edit"), make_collection(path="view")
+        grant_role(editor, editable, CollectionRole.EDIT)
+        grant_role(editor, hidden, CollectionRole.VIEW)
+        source = make_model(collection=editable)
+        left = make_geometry_fingerprint(make_file(source), state="ready")
+        for collection, confidence, state in [
+            (editable, 0.8, "open"),
+            (editable, 0.79, "open"),
+            (editable, 0.9, "confirmed"),
+            (hidden, 0.9, "open"),
+        ]:
+            target = make_model(collection=collection)
+            right = make_geometry_fingerprint(make_file(target), state="ready")
+            row = make_similarity_candidate(
+                source,
+                target,
+                evidence_class="similar_shape",
+                exact_equivalence=False,
+                confidence=confidence,
+                review_state=state,
+            )
+            make_similarity_observation(row, left, right)
+
+        selection = configuration.CandidateSelection(
+            minimum_confidence=0.9, class_overrides={"similar_shape": 0.8}
+        )
+        assert service.preview_selection(db_session, editor, selection) == {
+            "total": 1,
+            "by_class": {"similar_shape": 1},
+        }
+
+
 class TestQueryModel:
     def test_returns_cached_evidence_before_analysis(self, db_session, cached_pair):
         actor, row, a, _ = cached_pair
@@ -127,6 +173,30 @@ class TestListRuns:
             "items": [],
             "next_cursor": None,
         }
+
+    def test_advances_past_inaccessible_page(
+        self,
+        db_session,
+        make_user,
+        make_model,
+        make_collection,
+        grant_role,
+        make_similarity_run,
+    ):
+        actor = make_user()
+        collection = make_collection()
+        grant_role(actor, collection, CollectionRole.EDIT)
+        visible = make_similarity_run(
+            actor, model_ids=(make_model(collection=collection).id,), active=False
+        )
+        hidden = make_similarity_run(actor, model_ids=(make_model().id,), active=False)
+
+        page = service.list_runs(db_session, actor, limit=1)
+        assert page == {"items": [], "next_cursor": hidden.id}
+        next_page = service.list_runs(
+            db_session, actor, before_id=page["next_cursor"], limit=1
+        )
+        assert [row["id"] for row in next_page["items"]] == [visible.id]
 
     def test_omits_worker_ownership_details(self, make_user, make_similarity_run):
         run = make_similarity_run(

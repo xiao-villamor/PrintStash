@@ -11,6 +11,7 @@ from printstash_core.inference.units import unit_component as unit_component
 from printstash_core.inference.units import unit_key as unit_key
 from printstash_core.inference.vectors import NeighborResult
 from sqlalchemy import literal
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.db.models import File, Model, PassageVector, SimilarityRun, User
@@ -51,18 +52,18 @@ def publish(
         .exists()
     )
     source = (
-        select(
+        sa_select(
             literal("model").label("subject_type"),
-            File.model_id.label("subject_id"),
-            File.model_id,
-            File.id.label("file_id"),
+            col(File.model_id).label("subject_id"),
+            col(File.model_id),
+            col(File.id).label("file_id"),
             literal(None).label("passage_id"),
         )
         .select_from(File)
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == File.model_id)
         .where(
-            File.id == file_id,
-            File.sha256 == input_hash,
+            col(File.id) == file_id,
+            col(File.sha256) == input_hash,
             *live_source_predicates(),
             editable_models(session, actor),
             owner,
@@ -96,8 +97,8 @@ def query(
 ) -> NeighborResult:
     allowed = (
         select(PassageVector.id)
-        .join(File, File.id == PassageVector.file_id)
-        .join(Model, Model.id == PassageVector.model_id)
+        .join(File, col(File.id) == PassageVector.file_id)
+        .join(Model, col(Model.id) == PassageVector.model_id)
         .where(
             PassageVector.subject_type == "model",
             PassageVector.subject_id == Model.id,

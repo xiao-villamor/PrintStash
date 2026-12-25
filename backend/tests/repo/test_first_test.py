@@ -721,6 +721,152 @@ class TestCandidateSearch:
         assert "test_stock.py:2" in line
         assert "TestFilamentReceipt::test_rejects_duplicates" in line
 
+    def test_finds_asserted_field_in_a_python_test(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "raise AssertionError('must never import tests')\n"
+            "class TestInventory:\n"
+            "    def test_reads_the_summary(self):\n"
+            "        assert actual.reserved_grams == 40\n"
+            "    def test_reads_the_totals(self):\n"
+            "        assert actual.spool_count == 3\n"
+        )
+
+        result = lookup(project, "--find", "inventory reserved grams")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "backend/tests/e2e/test_stock.py:3  TestInventory::test_reads_the_summary"
+        ]
+
+    def test_finds_asserted_field_in_a_browser_test(self, project):
+        case = project / "frontend/tests/inventory.spec.ts"
+        case.write_text(
+            'test("shows the balance", async () => {\n'
+            "  await expect(page.reservedGrams).toHaveText('40');\n"
+            "});\n"
+            'test("lists the spools", () => {\n'
+            "  expect(spoolCount).toBe(3);\n"
+            "});\n"
+        )
+
+        result = lookup(project, "--find", "inventory reserved grams")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "frontend/tests/inventory.spec.ts:1  shows the balance"
+        ]
+
+    def test_keeps_named_locations_ahead_of_assertion_matches(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "".join(f"def test_stock_entry_{i}(): pass\n" for i in range(5))
+            + "def test_totals():\n"
+            + "    assert stock.entry.reserved_grams == 40\n"
+        )
+
+        result = lookup(project, "--find", "stock entry reserved grams")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            f"backend/tests/e2e/test_stock.py:{i + 1}  test_stock_entry_{i}"
+            for i in range(5)
+        ]
+
+    def test_finds_assertion_after_multiline_signature(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "def test_skips_inaccessible_records(\n"
+            "    page,\n"
+            ") -> None:\n"
+            "    assert page.next_cursor is not None\n"
+        )
+
+        result = lookup(project, "--find", "inaccessible cursor")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "backend/tests/e2e/test_stock.py:1  test_skips_inaccessible_records"
+        ]
+
+    def test_rejects_redundant_assertion_evidence(self, project):
+        case = project / "backend/tests/e2e/test_stock_entry.py"
+        case.write_text("def test_totals():\n    assert stock.count == 0\n")
+
+        result = lookup(project, "--find", "stock entry reserved")
+
+        assert result.returncode == 2
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
+        ("path", "text"),
+        [
+            (
+                "backend/tests/e2e/test_stock.py",
+                'def test_reads_stock():\n    """\n    assert reserved_grams == 40\n    """\n',
+            ),
+            (
+                "frontend/tests/stock.test.ts",
+                'it("reads stock", () => {\n  /*\n  expect(reservedGrams).toBe(40);\n  */\n});\n',
+            ),
+            (
+                "frontend/tests/stock.test.ts",
+                'it("reads stock", () => {\n  const sample = `\n  expect(reservedGrams).toBe(40);\n  `;\n});\n',
+            ),
+        ],
+    )
+    def test_ignores_inactive_assertion_text(self, project, path, text):
+        (project / path).write_text(text)
+
+        result = lookup(project, "--find", "stock reserved grams")
+
+        assert result.returncode == 2
+        assert not result.stdout
+
+    def test_prefers_an_explicit_test_name(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "def test_totals():\n"
+            "    assert stock.reserved_grams == 40\n"
+            "def test_stock_reserved_grams_after_refill(): pass\n"
+        )
+
+        result = lookup(project, "--find", "stock reserved grams")
+
+        assert result.returncode == 0, result.stderr
+        first, second = result.stdout.splitlines()
+        assert first.endswith("  test_stock_reserved_grams_after_refill")
+        assert second.endswith("  test_totals")
+
+    @pytest.mark.parametrize(
+        ("path", "text"),
+        [
+            (
+                "backend/tests/e2e/test_stock.py",
+                "def test_stock():\n"
+                "    assert count == 0\n"
+                "def helper():\n"
+                "    assert reserved_grams == 40\n",
+            ),
+            (
+                "frontend/tests/stock.test.ts",
+                'it("reads stock", () => {\n'
+                "  expect(count).toBe(0);\n"
+                "});\n"
+                'it.skip("balance", () => {\n'
+                "  expect(reservedGrams).toBe(40);\n"
+                "});\n",
+            ),
+        ],
+    )
+    def test_ignores_assertions_outside_the_case(self, project, path, text):
+        (project / path).write_text(text)
+
+        result = lookup(project, "--find", "stock reserved grams")
+
+        assert result.returncode == 2
+        assert not result.stdout
+
     def test_limits_candidate_output(self, project):
         case = project / "backend/tests/e2e/test_stock.py"
         case.write_text(

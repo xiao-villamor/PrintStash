@@ -1810,19 +1810,24 @@ describe("ModelBrowser", () => {
       matchesMedia: (query) => query !== "(max-width: 767px)",
       models: [aModelListItem({ id: 21, name: "Benchy" })],
     });
-    const details = { name: "Show or hide details" };
+    const details = async () => {
+      const button = await screen.findByLabelText("Show or hide details");
+      expect(button).toHaveRole("button");
+      expect(button).toBeVisible();
+      return button;
+    };
     const shortcut = () =>
       fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true, altKey: true });
-    const trigger = await screen.findByRole("button", details);
+    const trigger = await details();
     expect(shortcut()).toBe(false);
     expect(trigger).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Open documents location" }));
+    await user.click(screen.getByText("Open documents location"));
     await screen.findByRole("heading", { name: "Documents" });
-    expect(screen.queryByRole("button", details)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show or hide details" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Model details" })).toBeNull();
     expect(shortcut()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "History back" }));
-    expect(await screen.findByRole("button", details)).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByText("History back"));
+    expect(await details()).toHaveAttribute("aria-pressed", "true");
     unmount();
     expect(shortcut()).toBe(true);
   });

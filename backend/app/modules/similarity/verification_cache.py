@@ -44,7 +44,9 @@ def reusable_pair(
     observation = SimilarityCandidateObservation
     encoded = session.exec(
         select(observation.evidence_json)
-        .join(SimilarityCandidate, SimilarityCandidate.id == observation.candidate_id)
+        .join(
+            SimilarityCandidate, col(SimilarityCandidate.id) == observation.candidate_id
+        )
         .where(
             observation.fingerprint_a_id == first.id,
             observation.fingerprint_b_id == second.id,
@@ -159,11 +161,12 @@ def proven_exact_files(session: Session, first: File, second: File) -> bool:
         session.exec(
             select(observation.id)
             .join(
-                SimilarityCandidate, SimilarityCandidate.id == observation.candidate_id
+                SimilarityCandidate,
+                col(SimilarityCandidate.id) == observation.candidate_id,
             )
             .join(
                 GeometryFingerprint,
-                GeometryFingerprint.id == observation.fingerprint_a_id,
+                col(GeometryFingerprint.id) == observation.fingerprint_a_id,
             )
             .where(
                 GeometryFingerprint.file_id == first.id,

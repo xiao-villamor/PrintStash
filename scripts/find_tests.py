@@ -1,5 +1,6 @@
 """Rank reading candidates in test source without importing or running tests."""
 
+import ast
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -47,11 +48,73 @@ class Candidate:
     line: int
     title: str
     group: str | None
+    evidence: frozenset[str] = frozenset()
+
+    def matches_python(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        if not self.evidence:
+            return True
+        checks = (
+            ast.unparse(node.test)
+            for node in ast.walk(function)
+            if isinstance(node, ast.Assert)
+        )
+        return self.evidence <= _terms(" ".join(checks))
+
+    def matches_web(self, active: str, position: int) -> bool:
+        if not self.evidence:
+            return True
+        line = active.count("\n", 0, position)
+        checks = _assertions(active.split("\n"), line)
+        return self.evidence <= _terms(" ".join(checks))
 
 
-def _declarations(
-    root: Path, query: set[str]
-) -> Iterator[tuple[Candidate, set[str], set[str]]]:
+def _assertions(lines: list[str], start: int) -> Iterator[str]:
+    """Collect single-line assertions up to the end of this indented case."""
+    line = lines[start]
+    indent = len(line) - len(line.lstrip())
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        content = line.lstrip()
+        if not content:
+            continue
+        if len(line) - len(content) == indent and content.startswith(("):", ") ->")):
+            continue
+        if len(line) - len(content) <= indent:
+            break
+        if content.startswith(("assert ", "expect(", "await expect(")):
+            yield content
+
+
+_Match = tuple[Candidate, set[str], set[str]]
+
+
+def _rank(matches: list[_Match]) -> list[Candidate]:
+    frequency = Counter(word for _, title, scope in matches for word in title | scope)
+    weight = {word: 1 + log(len(matches) / count) for word, count in frequency.items()}
+
+    def order(match: _Match) -> tuple:
+        candidate, title, scope = match
+        score = sum(
+            weight[word] * (2 if word in title else 1) for word in sorted(title | scope)
+        )
+        return (
+            -len(title | scope),
+            -score,
+            len(candidate.title),
+            candidate.path,
+            candidate.line,
+        )
+
+    return [candidate for candidate, _, _ in sorted(matches, key=order)]
+
+
+def ranked_tests(root: Path, query: str) -> list[Candidate]:
+    """Append assertion matches without changing the order of named cases."""
+    terms = _terms(query)
+    if len(terms) < 2:
+        return []
+    named: list[_Match] = []
+    fallback: list[_Match] = []
     for tree in _TREES:
         folder = root / tree
         if folder.resolve() != folder:
@@ -66,15 +129,17 @@ def _declarations(
             if file.is_symlink() or not file.is_file():
                 continue
             path = file.relative_to(root).as_posix()
-            file_terms = query & _terms(path.removeprefix(tree))
+            file_terms = terms & _terms(path.removeprefix(tree))
             scope = file_terms
             group = None
             text = file.read_text(encoding="utf-8")
+            lines = text.split("\n")
+            line = offset = 0
             for match in pattern.finditer(text):
                 if pattern == _PYTHON:
                     if match["group"]:
                         group = match["group"]
-                        scope = file_terms | (query & _terms(group))
+                        scope = file_terms | (terms & _terms(group))
                         continue
                     if not match["indent"]:
                         group = None
@@ -82,31 +147,19 @@ def _declarations(
                     title = match["test"]
                 else:
                     title = match[2]
-                terms = query & _terms(title)
-                if terms and len(terms | scope) >= 2:
-                    line = text.count("\n", 0, match.start()) + 1
-                    yield Candidate(path, line, title, group), terms, scope
-
-
-def ranked_tests(root: Path, query: str) -> list[Candidate]:
-    terms = _terms(query)
-    if len(terms) < 2:
-        return []
-    matches = list(_declarations(root, terms))
-    frequency = Counter(word for _, title, scope in matches for word in title | scope)
-    weight = {word: 1 + log(len(matches) / count) for word, count in frequency.items()}
-
-    def order(match: tuple[Candidate, set[str], set[str]]) -> tuple:
-        candidate, title, scope = match
-        score = sum(
-            weight[word] * (2 if word in title else 1) for word in sorted(title | scope)
-        )
-        return (
-            -len(title | scope),
-            -score,
-            len(candidate.title),
-            candidate.path,
-            candidate.line,
-        )
-
-    return [candidate for candidate, _, _ in sorted(matches, key=order)]
+                matched = terms & _terms(title)
+                if not matched and not scope:
+                    continue
+                line += text.count("\n", offset, match.start())
+                offset = match.start()
+                if matched and len(matched | scope) >= 2:
+                    case = Candidate(path, line + 1, title, group)
+                    named.append((case, matched, scope))
+                    continue
+                evidence = (terms - scope - matched) & _terms(
+                    " ".join(_assertions(lines, line))
+                )
+                if evidence:
+                    case = Candidate(path, line + 1, title, group, frozenset(evidence))
+                    fallback.append((case, matched, scope | evidence))
+    return _rank(named) + _rank(fallback)

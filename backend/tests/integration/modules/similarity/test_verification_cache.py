@@ -10,6 +10,7 @@ from sqlmodel import select
 from app.db.models import (
     File,
     GeometryFingerprint,
+    Model,
     SimilarityCandidateObservation,
     SimilarityEmptyVerification,
 )
@@ -375,6 +376,18 @@ class TestProvenExactFiles:
         db_session.commit()
 
         assert not verification_cache.proven_exact_files(db_session, *whole_files)
+
+    @pytest.mark.parametrize("side", [0, 1])
+    def test_rejects_another_artifact_with_the_same_digest(
+        self, db_session, whole_files, make_file, side
+    ):
+        files = list(whole_files)
+        original = files[side]
+        files[side] = make_file(
+            db_session.get(Model, original.model_id), sha256=original.sha256
+        )
+
+        assert not verification_cache.proven_exact_files(db_session, *files)
 
     def test_does_not_prove_files_with_approximate_evidence(
         self, db_session, make_model, make_file, make_geometry_fingerprint, exact_proof

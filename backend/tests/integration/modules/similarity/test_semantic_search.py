@@ -1,5 +1,7 @@
 """Local semantic search exposes only current, editable vectors in one native Space."""
 
+import struct
+
 import pytest
 
 from app.core.config import _overlay
@@ -63,6 +65,36 @@ class TestSemanticSearch:
             for row in result["items"]
         ] == [(second.id, 1.0, "semantic")]
         assert result["scanned"] == 1
+
+    def test_uses_first_current_whole_vector(
+        self, db_session, provider, make_model, make_file, make_passage_vector
+    ):
+        native, actor = provider
+        generation = db_session.get(
+            IndexGeneration, store.initialize(get_session_factory(), native)
+        )
+        source, neighbor = make_model(), make_model()
+        other = struct.pack("<3f", 0, 1, 0)
+        make_passage_vector(
+            generation, make_file(source), component_index=1, vector_blob=other
+        )
+        make_passage_vector(
+            generation, make_file(source), input_hash="f" * 64, vector_blob=other
+        )
+        make_passage_vector(generation, make_file(source))
+        make_passage_vector(generation, make_file(source), vector_blob=other)
+        make_passage_vector(generation, make_file(neighbor))
+
+        result = search.search(
+            db_session,
+            get_session_factory(),
+            actor,
+            search.SearchRequest(model_id=source.id),
+        )
+
+        assert [(item["model"]["id"], item["score"]) for item in result["items"]] == [
+            (neighbor.id, 1.0)
+        ]
 
     def test_reports_missing_model_vectors(self, db_session, indexed, make_model):
         _, actor, _, _ = indexed

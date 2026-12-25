@@ -563,16 +563,21 @@ def candidate_locations(query: str) -> list[str]:
         try:
             if case.path.endswith(".py"):
                 method = pytest_function(case.path, case.title, case.group)
-                if method is None or method[1].lineno != case.line:
+                if (
+                    method is None
+                    or method[1].lineno != case.line
+                    or not case.matches_python(method[1])
+                ):
                     continue
                 label = method[0]
             else:
-                pattern = (
-                    rf"""(?m)^\s*(?:it|test)\(\s*(['"]){re.escape(case.title)}\1\s*,"""
-                )
+                pattern = rf"""(?m)^[ \t]*(?:it|test)\(\s*(['"]){re.escape(case.title)}\1\s*,"""
+                active = active_test_source(case.path)
+                declarations = list(re.finditer(pattern, active))
                 if (
                     len(re.findall(pattern, source(case.path))) != 1
-                    or len(re.findall(pattern, active_test_source(case.path))) != 1
+                    or len(declarations) != 1
+                    or not case.matches_web(active, declarations[0].start())
                 ):
                     continue
                 label = case.title
