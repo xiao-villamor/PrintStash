@@ -241,7 +241,7 @@ test.describe("batch actions", () => {
 });
 
 // "Every model is preflighted; any missing or non-editable model rejects the
-// whole request without writes" (backend/app/api/v1/model_batches.py).
+// whole request without writes" (backend/app/api/v1/models.py batch endpoints).
 // A viewer-role user can still open the batch toolbar (it isn't role-gated in
 // the UI), but the backend's all-or-nothing preflight must reject the request
 // server-side and leave the model untouched.

@@ -54,10 +54,6 @@ def batch_move_models(
         default=None, alias="X-PrintStash-Edit-Contract"
     ),
 ) -> ModelEditBatchResult:
-    # Validate the shared destination up front — these are whole-request errors,
-    # not per-item, because the destination is the same for everyone. Creating a
-    # *missing* collection is deferred until we know at least one model will move
-    # (below), so a fully-failed batch never leaves an orphan empty collection.
     return model_commands.batch_move_models(
         payload=payload,
         current_user=current_user,
