@@ -43,7 +43,11 @@ from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.external_artifacts import capture_external_artifact
 from app.modules.printing.material_reports import record_material_report
-from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
+from app.modules.printing.printer_provider import (
+    PrinterProviderClient,
+    ProviderError,
+    status_from_reply,
+)
 from app.modules.printing.printer_reports import (
     BAMBU_COUNTER_FIELDS,
     LIVE_RUN_KEYS,
@@ -442,14 +446,12 @@ class PrinterHub:
                 )
 
             try:
-                initial = await client.query_status()
-                result = initial.get("result", {})
-                if not isinstance(result, dict):
+                initial_status = status_from_reply(await client.query_status())
+                if initial_status is None:
                     raise ProviderError(
                         "provider_invalid_response", code="provider_invalid_response"
                     )
-                initial_status = result.get("status", {})
-                if isinstance(initial_status, dict) and initial_status:
+                if initial_status:
                     await self._handle_status(
                         printer_id,
                         initial_status,

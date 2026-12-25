@@ -131,18 +131,24 @@ class StatusClient(Protocol):
     async def query_status(self) -> dict[str, JsonValue]: ...
 
 
+def status_from_reply(payload: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+    # The core decoder also accepts unwrapped subscription data. Keep that
+    # fallback out of request/reply checks, even if a top-level state is ready.
+    match payload:
+        case {"result": {"status": dict() as status}}:
+            return status
+        case _:
+            return None
+
+
 async def query_dispatch_snapshot(
     provider: StatusClient,
 ) -> PrinterSnapshot | None:
     """Assess readiness from a status reply, never a bare push update."""
     payload = await provider.query_status()
-    # The core decoder also accepts unwrapped subscription data. Keep that
-    # fallback out of request/reply checks, even if a top-level state is ready.
-    match payload:
-        case {"result": {"status": dict()}}:
-            return PrinterSnapshot.from_legacy_payload(payload)
-        case _:
-            return None
+    if status_from_reply(payload) is None:
+        return None
+    return PrinterSnapshot.from_legacy_payload(payload)
 
 
 def _require(printer: Printer, *fields: str) -> None:
@@ -582,10 +588,14 @@ def capabilities_for_provider(provider: PrinterProvider) -> ProviderCapabilities
     return _adapter_capabilities(PROVIDERS[provider])
 
 
-def printer_config_from_model(printer: Printer) -> PrinterConfig:
+def printer_config_from_model(
+    printer: Printer,
+    *,
+    adapters: Mapping[PrinterProvider, type[DeclaresProvider]] | None = None,
+) -> PrinterConfig:
     """Copy one ORM record into an immutable, persistence-neutral config."""
 
-    adapter = PROVIDERS.get(printer.provider)
+    adapter = (PROVIDERS if adapters is None else adapters).get(printer.provider)
     if adapter is None:
         raise ProviderError("unknown_provider", code="unknown_provider")
     return adapter.config_from_model(printer)
@@ -610,13 +620,27 @@ class _ProductProviderFactory:
         return client
 
 
-def build_provider_registry() -> ProviderRegistry:
+class PrinterProviderRegistry(ProviderRegistry):
+    """Keep ORM conversion and client construction on the same adapter snapshot."""
+
+    def __init__(
+        self, adapters: Mapping[PrinterProvider, type[DeclaresProvider]]
+    ) -> None:
+        self._adapters = dict(adapters)
+        super().__init__(
+            _ProductProviderFactory(ProviderId(provider.value), adapter)
+            for provider, adapter in self._adapters.items()
+        )
+
+    def build_for_printer(self, printer: Printer) -> PrinterClient:
+        config = printer_config_from_model(printer, adapters=self._adapters)
+        return self.build(printer.provider.value, config)
+
+
+def build_provider_registry() -> PrinterProviderRegistry:
     """Create the product-owned registry used by the composition root."""
 
-    return ProviderRegistry(
-        _ProductProviderFactory(ProviderId(provider.value), adapter_type)
-        for provider, adapter_type in PROVIDERS.items()
-    )
+    return PrinterProviderRegistry(PROVIDERS)
 
 
 _BAMBU_SERIAL_MODEL_PREFIXES: dict[str, str] = {
@@ -653,7 +677,7 @@ def provider_diagnostic_summary(provider: PrinterProvider) -> dict[str, object]:
 
 
 def get_provider_client(
-    printer: Printer, *, registry: ProviderRegistry
+    printer: Printer, *, registry: PrinterProviderRegistry
 ) -> PrinterProviderClient:
     """Build a provider through the registry owned by the composition root.
 
@@ -662,8 +686,7 @@ def get_provider_client(
     isolated per application instance and makes alternate compositions
     straightforward in tests and embedded deployments.
     """
-    config = printer_config_from_model(printer)
-    client = registry.build(config.provider_id, config)
+    client = registry.build_for_printer(printer)
     if not isinstance(client, PrinterProviderClient):
         raise ProviderError("invalid_provider_factory", code="invalid_provider_factory")
     return client

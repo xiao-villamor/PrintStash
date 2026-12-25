@@ -219,16 +219,26 @@ class TestPrinterHubChaosReconnect:
     the transport dies mid-print, the worker backs off and reconnects, and
     the printer must recover to its live state without duplicating the job."""
 
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param({"result": ["untrusted reply"]}, id="result-list"),
+            pytest.param({"result": {"status": []}}, id="status-list"),
+            pytest.param({"result": {"status": None}}, id="status-null"),
+            pytest.param({"result": {}}, id="absent-status"),
+            pytest.param({}, id="absent-result"),
+        ],
+    )
     def test_rejects_an_invalid_initial_status_before_subscribing(
-        self, hub, db_session, make_printer, monkeypatch
+        self, hub, db_session, make_printer, monkeypatch, reply
     ):
-        printer = make_printer()
+        printer = make_printer(status=PrinterStatus.READY)
         stop = asyncio.Event()
         delays = []
 
         class InvalidReply:
             async def query_status(self):
-                return {"result": ["untrusted reply"]}
+                return reply
 
             async def subscribe_status(self, on_status, *, stop_event=None):
                 pytest.fail("subscribed after an invalid reply")
@@ -238,6 +248,11 @@ class TestPrinterHubChaosReconnect:
             stop.set()
 
         hub._provider_builder = lambda _: InvalidReply()
+        monkeypatch.setattr(
+            hub,
+            "_request_history_after_connect",
+            lambda _: pytest.fail("history requested"),
+        )
         monkeypatch.setattr("app.modules.printing.printer_hub.asyncio.sleep", backoff)
 
         asyncio.run(hub._run_printer(printer.id, stop))
@@ -246,6 +261,49 @@ class TestPrinterHubChaosReconnect:
         assert printer.status == PrinterStatus.OFFLINE
         assert printer.last_error == "provider_invalid_response"
         assert delays == [1.0]
+
+    def test_recovers_with_fresh_status_after_an_invalid_reply(
+        self, hub, db_session, make_printer, monkeypatch
+    ):
+        printer = make_printer(status=PrinterStatus.READY)
+        stop = asyncio.Event()
+        hub.snapshots[printer.id] = {"extruder": {"temperature": 190}}
+        fresh = {"webhooks": {"state": "ready"}, "extruder": {"temperature": 22}}
+        replies = iter([{"result": {"status": None}}, {"result": {"status": fresh}}])
+        events = []
+
+        class RecoveringClient:
+            async def query_status(self):
+                return next(replies)
+
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                events.append("subscribed")
+                stop.set()
+
+        async def backoff(delay):
+            db_session.refresh(printer)
+            events.append((delay, printer.status, printer.last_error))
+            assert printer.id not in hub.snapshots
+            assert len(events) == 1
+
+        async def history(printer_id):
+            events.append(("history", printer_id))
+
+        hub._provider_builder = lambda _: RecoveringClient()
+        monkeypatch.setattr(hub, "_request_history_after_connect", history)
+        monkeypatch.setattr("app.modules.printing.printer_hub.asyncio.sleep", backoff)
+
+        asyncio.run(hub._run_printer(printer.id, stop))
+
+        assert events == [
+            (1.0, PrinterStatus.OFFLINE, "provider_invalid_response"),
+            ("history", printer.id),
+            "subscribed",
+        ]
+        db_session.refresh(printer)
+        assert printer.status == PrinterStatus.READY
+        assert printer.last_error is None
+        assert hub.snapshots[printer.id]["extruder"]["temperature"] == 22
 
     def test_reconnect_after_socket_drop_mid_print_recovers_without_duplicate_job(
         self, hub, db_session

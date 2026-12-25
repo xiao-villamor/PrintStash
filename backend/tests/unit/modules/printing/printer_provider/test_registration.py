@@ -10,6 +10,7 @@ another printer's protocol.
 from __future__ import annotations
 
 import pytest
+from printstash_core.printers import MoonrakerConfig, OctoPrintConfig
 
 from app.db.models import PrinterProvider
 from app.modules.printing import printer_provider
@@ -121,6 +122,42 @@ class TestBuildProviderRegistry:
 
 
 class TestGetProviderClient:
+    def test_refuses_a_configuration_for_another_provider(self, registrations):
+        class WrongConfig(MoonrakerProvider):
+            @staticmethod
+            def config_from_model(printer):
+                return OctoPrintConfig(base_url="http://other.invalid", api_key="key")
+
+        register(WrongConfig)
+        register(OctoPrintProvider)
+        printer = printer_config("Ender", provider=PrinterProvider.MOONRAKER)
+        with pytest.raises(ProviderError) as failure:
+            get_provider_client(printer, registry=build_provider_registry())
+        assert failure.value.code == "provider_config_mismatch"
+
+    def test_keeps_the_config_reader_of_each_registry(self, registrations):
+        class Replacement(MoonrakerProvider):
+            @staticmethod
+            def config_from_model(printer):
+                return MoonrakerConfig(base_url="http://second.invalid")
+
+        printer = printer_config(
+            "Ender",
+            provider=PrinterProvider.MOONRAKER,
+            moonraker_url="http://first.invalid",
+        )
+        register(MoonrakerProvider)
+        first = build_provider_registry()
+        register(Replacement)
+        second = build_provider_registry()
+
+        original = get_provider_client(printer, registry=first)
+        replacement = get_provider_client(printer, registry=second)
+        assert type(original) is MoonrakerProvider
+        assert original.client.base_url == "http://first.invalid"
+        assert type(replacement) is Replacement
+        assert replacement.client.base_url == "http://second.invalid"
+
     def test_refuses_a_client_without_application_status(self, registrations):
         class CoreOnly(MoonrakerProvider):
             query_status = None
