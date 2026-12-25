@@ -43,9 +43,11 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.modules.analytics": ("app.modules.library",),
     "app.modules.derivatives": ("app.modules.library",),
     "app.modules.identity": ("app.modules",),
+    "app.modules.library": ("app.modules.administration",),
     "app.modules.media": ("app.modules.derivatives",),
     "app.modules.notifications": ("app.modules.administration",),
     "app.modules.printing": ("app.modules.library",),
+    "app.modules.sources": ("app.modules.administration",),
     "app.modules.storage": ("app.modules.library", "app.modules.backups"),
     "app.modules.work": (
         "app.modules.administration",

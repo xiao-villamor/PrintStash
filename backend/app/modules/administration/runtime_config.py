@@ -1112,12 +1112,6 @@ def auto_mark_known_good_enabled(session: Session) -> bool:
     return True if config is None else bool(config.auto_mark_known_good)
 
 
-def external_libraries_enabled(session: Session) -> bool:
-    """Master opt-in switch for NAS folder mirroring. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.external_libraries_enabled)
-
-
 def update_backup_schedule(
     session: Session,
     *,

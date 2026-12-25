@@ -73,6 +73,7 @@
 
 ### Fixed
 
+- **Vault audits.** Repairing a missing recommendation now keeps the Revision you chose after the scan. If the repair cannot be recorded, the choice stays unchanged and you can retry the finding.
 - Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.
 - Similar Models ignores a cached vector when its Artifact has moved to another Model.
 - Sliced 3MF imports keep the other plate details when the estimated print time rounds beyond the supported range.

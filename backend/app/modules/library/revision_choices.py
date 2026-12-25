@@ -1,5 +1,7 @@
 """Serialize the choice of a live G-code Revision across writers."""
 
+from collections.abc import Sequence
+
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
@@ -35,6 +37,19 @@ def current_actor(session: Session, actor: User) -> User | None:
     return current
 
 
+def _choice_ids(session: Session, model_id: int) -> Sequence[int | None]:
+    return session.exec(
+        select(col(File.id))
+        .where(
+            File.model_id == model_id,
+            File.file_type == FileType.GCODE,
+            live(File),
+            col(File.is_recommended).is_(True),
+        )
+        .limit(2)
+    ).all()
+
+
 def recommend(session: Session, revision: File) -> None:
     """Replace the choice on the locked Model without overlapping live flags."""
     previous = session.exec(
@@ -47,11 +62,29 @@ def recommend(session: Session, revision: File) -> None:
             col(File.is_recommended).is_(True),
         )
         .execution_options(populate_existing=True)
-    ).one_or_none()
-    if previous is not None:
-        previous.is_recommended = False
+    ).all()
+    if previous:
+        for row in previous:
+            row.is_recommended = False
         session.flush()
     revision.is_recommended = True
+
+
+def repair_recommendation(session: Session, model_id: int) -> bool:
+    """Keep a single live choice or restore the newest Revision on the locked Model."""
+    if len(_choice_ids(session, model_id)) == 1:
+        return True
+    newest = session.exec(
+        select(File)
+        .where(File.model_id == model_id, File.file_type == FileType.GCODE, live(File))
+        .order_by(col(File.version).desc(), col(File.id).desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    ).first()
+    if newest is None:
+        return False
+    recommend(session, newest)
+    return True
 
 
 def lock_model(session: Session, model_id: int, *, skip_locked: bool) -> bool:
@@ -77,19 +110,7 @@ def lock_for_restore(session: Session, revision: File) -> File | None:
 
 
 def has_recommendation(session: Session, model_id: int) -> bool:
-    return (
-        session.exec(
-            select(File.id)
-            .where(
-                File.model_id == model_id,
-                File.file_type == FileType.GCODE,
-                live(File),
-                col(File.is_recommended).is_(True),
-            )
-            .limit(1)
-        ).first()
-        is not None
-    )
+    return bool(_choice_ids(session, model_id))
 
 
 def promote_after_purge(session: Session, file_row: File) -> None:

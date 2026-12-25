@@ -16,3 +16,9 @@ def is_configured(session: Session) -> bool:
         return False
     has_user = session.exec(select(User.id).limit(1)).first() is not None
     return has_user
+
+
+def external_libraries_enabled(session: Session) -> bool:
+    """Master opt-in switch for NAS folder mirroring. Off by default."""
+    config = session.get(SystemConfig, 1)
+    return False if config is None else bool(config.external_libraries_enabled)

@@ -34,6 +34,7 @@ from app.db.models import (
     Model,
     OwnedStorageObject,
     StorageObjectState,
+    User,
     VaultAuditFinding,
     VaultAuditFindingState,
     VaultAuditMode,
@@ -44,9 +45,11 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
+from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.administration.vault_audit_results import finding_details
 from app.modules.backups.backup.contracts import BackupOwnershipVerification
+from app.modules.library import revision_choices
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
@@ -1125,22 +1128,16 @@ def ignore_finding(
     return row
 
 
-def _restore_recommended(session: Session, model_id: int) -> bool:
-    files = session.exec(
-        select(File)
-        .where(File.model_id == model_id, File.file_type == FileType.GCODE, live(File))
-        .order_by(col(File.version).desc(), col(File.id).desc())
-    ).all()
-    if not files:
+def _restore_recommended(session: Session, model_id: int, user_id: int) -> bool:
+    actor = session.get(User, user_id)
+    if revision_choices.lock_live_model(session, model_id) is None:
         return False
-    for row in files:
-        row.is_recommended = False
-        session.add(row)
-    session.flush()
-    files[0].is_recommended = True
-    session.add(files[0])
-    session.commit()
-    return True
+    current = (
+        revision_choices.current_actor(session, actor) if actor is not None else None
+    )
+    if current is None or not current.is_superuser:
+        raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
+    return revision_choices.repair_recommendation(session, model_id)
 
 
 def _source_readable(row: File) -> bool:
@@ -1205,17 +1202,45 @@ def _regenerate_thumbnail(session: Session, model_id: int) -> bool:
 def repair_finding(
     session: Session, finding_id: int, user_id: int
 ) -> VaultAuditFinding | None:
-    row = session.get(VaultAuditFinding, finding_id)
-    if row is None:
-        return None
-    if row.state == VaultAuditFindingState.RESOLVED:
+    with rollback_on_failure(session):
+        row = session.get(VaultAuditFinding, finding_id, populate_existing=True)
+        if row is None or row.state == VaultAuditFindingState.RESOLVED:
+            return row
+        if row.repair_action == "restore_recommended_revision":
+            begin_write(session, immediate=True)
+            row = session.get(
+                VaultAuditFinding,
+                finding_id,
+                populate_existing=True,
+                with_for_update=True,
+            )
+            if row is None or row.state == VaultAuditFindingState.RESOLVED:
+                return row
+        if not _apply_repair(session, row, user_id):
+            return row
+        row.state = VaultAuditFindingState.RESOLVED
+        row.resolved_at = utcnow()
+        row.resolved_by = user_id
+        session.add(row)
+        audit.record(
+            session,
+            action="audit.repair",
+            resource_type="vault_audit_finding",
+            resource_id=row.id,
+            actor_id=user_id,
+            diff={"code": row.code, "repair_action": row.repair_action},
+        )
+        session.refresh(row)
         return row
+
+
+def _apply_repair(session: Session, row: VaultAuditFinding, user_id: int) -> bool:
     details = finding_details(row)
     ok = False
     if row.repair_action == "regenerate_thumbnail":
         ok = _regenerate_thumbnail(session, _repair_target(details, "model_id"))
     elif row.repair_action == "restore_recommended_revision":
-        ok = _restore_recommended(session, _repair_target(details, "model_id"))
+        ok = _restore_recommended(session, _repair_target(details, "model_id"), user_id)
     elif row.repair_action == "reparse_metadata":
         ok = _reparse_metadata(session, _repair_target(details, "file_id"))
     elif row.repair_action == "retry_pending_import":
@@ -1234,7 +1259,6 @@ def repair_finding(
             item.retryable = True
             item.updated_at = utcnow()
             session.add(item)
-            session.commit()
             ok = True
     elif row.repair_action == "rescan_external_library":
         from app.modules.sources.external_library import scan_library
@@ -1245,20 +1269,4 @@ def repair_finding(
         ok = backup_blocked_deletions.retry_blocked_backup_deletion(
             session, _repair_target(details, "deletion_intent_id")
         )
-    if not ok:
-        return row
-    row.state = VaultAuditFindingState.RESOLVED
-    row.resolved_at = utcnow()
-    row.resolved_by = user_id
-    session.add(row)
-    session.commit()
-    session.refresh(row)
-    audit.record(
-        session,
-        action="audit.repair",
-        resource_type="vault_audit_finding",
-        resource_id=row.id,
-        actor_id=user_id,
-        diff={"code": row.code, "repair_action": row.repair_action},
-    )
-    return row
+    return ok

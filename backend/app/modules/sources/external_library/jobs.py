@@ -23,7 +23,7 @@ class ScanSource:
     """Libraries owed a scan: requested, scheduled, or stranded."""
 
     def pending(self, session: Session, *, now: datetime, limit: int) -> list[WorkItem]:
-        from app.modules.administration.runtime_config import external_libraries_enabled
+        from app.db.setup_state import external_libraries_enabled
 
         if not external_libraries_enabled(session):
             return []

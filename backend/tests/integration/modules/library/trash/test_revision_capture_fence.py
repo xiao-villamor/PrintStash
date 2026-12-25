@@ -7,6 +7,7 @@ point must take the exclusive File lock before its write, so the queued capture
 rereads the trashed File and marks its attempt for review instead of pending.
 """
 
+import json
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -18,13 +19,23 @@ from sqlmodel import Session, SQLModel, select
 
 from app.api.v1.admin import admin_delete_resource
 from app.core.errors import OperationError
-from app.db.models import File, Model, PrintJob, PrintJobState, User
+from app.db.models import (
+    AuditLog,
+    File,
+    Model,
+    PrintJob,
+    PrintJobState,
+    User,
+    VaultAuditFinding,
+    VaultAuditFindingState,
+)
 from app.db.models.production_attempts import (
     MaterialExtractionState,
     ProductionAttempt,
 )
 from app.db.session import create_engine
 from app.db.url import normalize_database_url
+from app.modules.administration.vault_audit import repair_finding
 from app.modules.library.commands import update_file_revision
 from app.modules.library.revisions import SQLRevisionUnitOfWork, remove_revision
 from app.modules.library.trash import (
@@ -38,6 +49,7 @@ from app.schemas.models import FileRevisionUpdate
 from tests.containers import fresh_postgres_database
 from tests.factories.identity import build_user
 from tests.factories.library import build_file, build_model
+from tests.factories.ops import build_audit_finding, build_audit_run
 from tests.factories.printers import build_print_job
 
 Trash = Callable[[Session, User, int, int], object]
@@ -85,6 +97,61 @@ def _wait_for_lock_waiter(engine: Engine, owner: Session) -> None:
 
 @pytest.mark.postgres
 class TestRevisionEdit:
+    @pytest.mark.parametrize("revoke", [False, True])
+    def test_repair_rechecks_after_waiting_for_the_editor(self, fence_engine, revoke):
+        with Session(fence_engine) as seed:
+            actor = build_user(seed, superuser=True)
+            model = build_model(seed)
+            choice = build_file(seed, model)
+            other = build_file(seed, model)
+            finding = build_audit_finding(
+                seed,
+                build_audit_run(seed, actor),
+                code="recommended_revision_missing",
+                resource_type="model",
+                repair_action="restore_recommended_revision",
+                details_json=json.dumps({"model_id": model.id}),
+            )
+            actor_id, model_id, finding_id = actor.id, model.id, finding.id
+            choice_id, other_id = choice.id, other.id
+
+        def repair():
+            with Session(fence_engine) as session:
+                repair_finding(session, finding_id, actor_id)
+
+        with ThreadPoolExecutor(max_workers=1) as pool, Session(fence_engine) as owner:
+            assert owner.get(Model, model_id, with_for_update=True) is not None
+            operation = pool.submit(repair)
+            _wait_for_lock_waiter(fence_engine, owner)
+            actor = owner.get(User, actor_id)
+            if revoke:
+                actor.is_superuser = False
+                owner.commit()
+                with pytest.raises(OperationError, match="admin_required"):
+                    operation.result(timeout=30)
+            else:
+                update_file_revision(
+                    model_id,
+                    choice_id,
+                    FileRevisionUpdate(is_recommended=True),
+                    actor,
+                    owner,
+                )
+                operation.result(timeout=30)
+
+        with Session(fence_engine) as check:
+            assert check.get(File, choice_id).is_recommended is (not revoke)
+            assert not check.get(File, other_id).is_recommended
+            expected = (
+                VaultAuditFindingState.OPEN
+                if revoke
+                else VaultAuditFindingState.RESOLVED
+            )
+            assert check.get(VaultAuditFinding, finding_id).state == expected
+            assert check.exec(
+                select(AuditLog.actor_id).where(AuditLog.action == "audit.repair")
+            ).all() == ([] if revoke else [actor_id])
+
     @pytest.fixture
     def pending_promotion(self, fence_engine: Engine):
         with Session(fence_engine) as session:

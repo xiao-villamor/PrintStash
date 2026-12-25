@@ -329,6 +329,49 @@ class TestCancelAudit:
 
 
 class TestRepairFinding:
+    def test_keeps_the_revision_chosen_since_the_audit(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_run,
+        make_finding,
+        make_model,
+        make_file,
+    ) -> None:
+        model = make_model()
+        chosen = make_file(model, file_type=FileType.GCODE)
+        newer = make_file(model, file_type=FileType.GCODE)
+        finding = make_finding(
+            make_run().id,
+            code="recommended_revision_missing",
+            resource_type="model",
+            resource_identifier=model.name,
+            repair_action="restore_recommended_revision",
+            details_json=json.dumps({"model_id": model.id}),
+        )
+        path = f"/api/v1/models/{model.id}"
+        edit = client.patch(
+            f"{path}/files/{chosen.id}/revision",
+            headers=auth_headers,
+            json={"is_recommended": True},
+        )
+        assert edit.status_code == 200, edit.text
+
+        repair = client.post(
+            f"/api/v1/maintenance/findings/{finding.id}/repair", headers=auth_headers
+        )
+
+        assert repair.status_code == 200, repair.text
+        assert repair.json()["state"] == "resolved"
+        refreshed = client.get(path, headers=auth_headers)
+        assert refreshed.status_code == 200, refreshed.text
+        assert {
+            file["id"]: file["is_recommended"] for file in refreshed.json()["files"]
+        } == {
+            chosen.id: True,
+            newer.id: False,
+        }
+
     def test_records_who_repaired_the_finding(
         self,
         client: TestClient,

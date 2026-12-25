@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from sqlmodel import Session
 
 from app.db.models import CollectionRole, ExternalLibrary, User
-from app.modules.administration.runtime_config import external_libraries_enabled
+from app.db.setup_state import external_libraries_enabled
 from app.modules.identity import rbac
 from app.modules.library import taxonomy
 

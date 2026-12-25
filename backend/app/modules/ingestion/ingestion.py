@@ -1041,7 +1041,7 @@ def resolve_write_target(
     which must be a source with write-back on; otherwise the blob goes to
     vault storage. When the feature is disabled everything is vault.
     """
-    from app.modules.administration.runtime_config import external_libraries_enabled
+    from app.db.setup_state import external_libraries_enabled
     from app.modules.sources.root_binding import (
         ExternalRootBindingError,
         assert_root_binding,

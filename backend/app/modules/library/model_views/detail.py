@@ -239,7 +239,7 @@ def _library_source(session: Session, model_id: int) -> ModelLibrarySourceRead |
     file when write-back is on there, and in the vault otherwise; with Library
     sources switched off everything goes to the vault and no source is named.
     """
-    from app.modules.administration.runtime_config import external_libraries_enabled
+    from app.db.setup_state import external_libraries_enabled
 
     if not external_libraries_enabled(session):
         return None

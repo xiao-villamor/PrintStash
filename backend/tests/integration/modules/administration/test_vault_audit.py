@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
@@ -23,6 +24,7 @@ import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
+    AuditLog,
     Collection,
     Document,
     DocumentKind,
@@ -46,6 +48,7 @@ from app.db.models import (
 )
 from app.modules.administration import vault_audit
 from app.modules.backups.backup_destination import BackupDestinationError
+from app.modules.library.commands import update_file_revision
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import (
     OwnedBlob,
@@ -53,6 +56,7 @@ from app.modules.storage.storage_utils import (
     all_owned_blob_keys,
     ownership_snapshot,
 )
+from app.schemas.models import FileRevisionUpdate
 from tests.factories import (
     build_collection,
     build_job,
@@ -1779,7 +1783,122 @@ class TestIgnoreFinding:
         assert vault_audit.ignore_finding(db_session, 999999, 1) is None
 
 
+@pytest.fixture
+def missing_choice(
+    make_user, make_model, make_file, make_audit_run, make_audit_finding
+):
+    actor = make_user(superuser=True)
+    model = make_model()
+    older = make_file(model, file_type=FileType.GCODE)
+    newer = make_file(model, file_type=FileType.GCODE)
+    finding = make_audit_finding(
+        make_audit_run(actor),
+        code="recommended_revision_missing",
+        resource_type="model",
+        resource_identifier=model.name,
+        repair_action="restore_recommended_revision",
+        details_json=json.dumps({"model_id": model.id}),
+    )
+    return actor.id, model.id, older.id, newer.id, finding.id
+
+
+def _repair_actors(session, finding_id):
+    return session.exec(
+        select(AuditLog.actor_id).where(
+            AuditLog.action == "audit.repair",
+            AuditLog.resource_type == "vault_audit_finding",
+            AuditLog.resource_id == finding_id,
+        )
+    ).all()
+
+
 class TestRestoreRecommended:
+    @pytest.mark.parametrize("preload", [False, True])
+    def test_keeps_the_choice_made_after_the_audit(
+        self, db_session, missing_choice, preload
+    ):
+        actor_id, model_id, older, newer, finding_id = missing_choice
+        if preload:
+            stale = db_session.get(File, older)
+            assert not stale.is_recommended
+        with Session(db_session.get_bind()) as editor:
+            update_file_revision(
+                model_id,
+                older,
+                FileRevisionUpdate(is_recommended=True),
+                editor.get(User, actor_id),
+                editor,
+            )
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.RESOLVED
+        with Session(db_session.get_bind()) as check:
+            assert check.get(File, older).is_recommended
+            assert not check.get(File, newer).is_recommended
+            assert _repair_actors(check, finding_id) == [actor_id]
+
+    @pytest.mark.parametrize("stage", ["before_flush", "before_commit"])
+    def test_retries_after_audit_write_failure(self, db_session, missing_choice, stage):
+        actor_id, _, older, newer, finding_id = missing_choice
+
+        def reject_audit(session, *_):
+            if stage == "before_commit":
+                session.flush()
+                assert _repair_actors(session, finding_id) == [actor_id]
+            elif not any(
+                isinstance(row, AuditLog) and row.action == "audit.repair"
+                for row in session.new
+            ):
+                return
+            raise RuntimeError("audit write refused")
+
+        event.listen(db_session, stage, reject_audit)
+        try:
+            with pytest.raises(RuntimeError, match="audit write refused"):
+                vault_audit.repair_finding(db_session, finding_id, actor_id)
+        finally:
+            event.remove(db_session, stage, reject_audit)
+
+        with Session(db_session.get_bind()) as check:
+            row = check.get(VaultAuditFinding, finding_id)
+            assert row.state == VaultAuditFindingState.OPEN
+            assert row.resolved_by is row.resolved_at is None
+            assert not check.get(File, older).is_recommended
+            assert not check.get(File, newer).is_recommended
+            assert _repair_actors(check, finding_id) == []
+
+        vault_audit.repair_finding(db_session, finding_id, actor_id)
+        with Session(db_session.get_bind()) as check:
+            assert check.get(VaultAuditFinding, finding_id).resolved_by == actor_id
+            assert not check.get(File, older).is_recommended
+            assert check.get(File, newer).is_recommended
+            assert _repair_actors(check, finding_id) == [actor_id]
+
+    def test_does_not_repeat_a_preloaded_repair(self, db_session, missing_choice):
+        actor_id, _, _, _, finding_id = missing_choice
+        preloaded = db_session.get(VaultAuditFinding, finding_id)
+        with Session(db_session.get_bind()) as other:
+            vault_audit.repair_finding(other, finding_id, actor_id)
+        assert preloaded.state == VaultAuditFindingState.OPEN
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.RESOLVED
+        assert _repair_actors(db_session, finding_id) == [actor_id]
+
+    def test_leaves_a_trashed_model_alone(self, db_session, missing_choice):
+        actor_id, model_id, _, newer, finding_id = missing_choice
+        model = db_session.get(Model, model_id)
+        model.deleted_at = utcnow()
+        db_session.commit()
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.OPEN
+        assert not db_session.get(File, newer).is_recommended
+        assert _repair_actors(db_session, finding_id) == []
+
     def test_repair_finding_restore_recommended_revision(
         self, db_session: Session
     ) -> None:
@@ -1853,7 +1972,8 @@ class TestRestoreRecommended:
         self, db_session: Session
     ) -> None:
         model = _make_model(db_session, "restore-empty")
-        assert vault_audit._restore_recommended(db_session, model.id) is False
+        owner = _make_user(db_session, "empty-repair-owner")
+        assert vault_audit._restore_recommended(db_session, model.id, owner.id) is False
 
 
 class TestReparseMetadata:

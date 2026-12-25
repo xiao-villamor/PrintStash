@@ -41,7 +41,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
-from app.modules.administration import runtime_config
+from app.db.setup_state import external_libraries_enabled
 from app.modules.sources import archived_models, external_library, source_archives
 from app.modules.sources import edits as source_edits
 from app.modules.storage.filesystem import detect_fs_kind
@@ -61,7 +61,7 @@ router = APIRouter(prefix="/libraries", tags=["external-libraries"])
 
 def require_feature(session: Session = Depends(get_session)) -> None:
     """Block access unless NAS mirroring is enabled."""
-    if not runtime_config.external_libraries_enabled(session):
+    if not external_libraries_enabled(session):
         raise HTTPException(status_code=404, detail="feature_disabled")
 
 
