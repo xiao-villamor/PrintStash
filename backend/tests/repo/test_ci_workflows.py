@@ -1366,6 +1366,40 @@ class TestDeepSuite:
             "-q",
         ]
 
+    @pytest.mark.parametrize(
+        "ci,targets,workers",
+        [
+            pytest.param("", 1, ["-n", "0"], id="one-file"),
+            pytest.param("", 3, ["-n", "0"], id="three-files"),
+            pytest.param("", 4, ["-n", "auto"], id="four-files"),
+            pytest.param("true", 1, ["-n", "auto"], id="one-file-in-ci"),
+        ],
+    )
+    def test_starts_workers_only_when_they_pay_off(
+        self, tmp_path: Path, ci: str, targets: int, workers: list[str]
+    ) -> None:
+        fake_uv = tmp_path / "uv"
+        fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake_uv.chmod(0o755)
+        files = [str(path) for path in sorted(Path(__file__).parent.glob("test_*.py"))][
+            :targets
+        ]
+
+        result = subprocess.run(
+            ["bash", "scripts/test.sh", "fast", *files],
+            cwd=REPO_ROOT / "backend",
+            env={
+                **os.environ,
+                "CI": ci,
+                "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        assert result.stdout.splitlines()[2:4] == workers
+
     def test_measures_host_native_fairness_in_the_serial_coverage_phase(self, tmp_path):
         fake_uv = tmp_path / "uv"
         record = tmp_path / "commands.jsonl"

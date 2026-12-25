@@ -6,7 +6,7 @@ max_usage = 0.85
 max_week = 0.75
 tooling_paths = [
   "AGENTS.md", "CLAUDE.md", ".agents", ".claude", "CONTRIBUTING.md", "DESIGN.md", "APP-MAP.md",
-  ".mise.toml", "scripts", "skills-lock.json", "docs/agents",
+  ".mise.toml", "scripts", "backend/scripts/test.sh", "skills-lock.json", "docs/agents",
 ]
 dependencies = [
   "backend/.venv", "node_modules", "frontend/node_modules", "frontend/packages/domain/node_modules",

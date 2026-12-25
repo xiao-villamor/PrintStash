@@ -48,6 +48,9 @@ Anything after the lane goes to pytest, so a path or `-k` still works:
   ./scripts/test.sh fast tests/unit/modules/media/test_gcode_parser.py
   ./scripts/test.sh full -k "trash and not slow" -x
 
+Up to three named files run in one process outside CI: starting a worker per
+core costs more than such a run saves. Add `-n auto` to use workers anyway.
+
 Coverage is measured with branches on, so a guard clause whose false path never
 runs counts as half-covered rather than covered. Read the gap three ways:
 
@@ -78,10 +81,15 @@ esac
 
 pytest_args=("$@")
 has_target=false
+target_files=0
+target_directories=0
 for arg in "${pytest_args[@]:-}"; do
-  if [[ "$arg" == *::* || -e "$arg" ]]; then
+  if [[ "$arg" == *::* || -f "$arg" ]]; then
     has_target=true
-    break
+    target_files=$((target_files + 1))
+  elif [[ -d "$arg" ]]; then
+    has_target=true
+    target_directories=$((target_directories + 1))
   fi
 done
 
@@ -92,6 +100,9 @@ done
 # Full-host native budget measurements also run serially: independent test
 # vaults do not share admission credits with the other xdist workers.
 parallel=(-n auto --dist worksteal)
+if [[ "${CI:-}" != true && "$target_directories" == 0 ]] && (( target_files > 0 && target_files <= 3 )); then
+  parallel=(-n 0)
+fi
 # A scale job runs one benchmark at a time. Four Deep CI matrix jobs provide
 # parallelism across runners; sharing one runner across seeded 100k-Model
 # databases exhausted the 30-minute job cap without a test result.

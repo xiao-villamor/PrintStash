@@ -6,12 +6,11 @@ description: >
 
 # Run tests
 
-Start with the smallest run that can falsify the claim. A leaf change needs its
-focused tests. A shared schema, storage, transport, or worker change also needs
-the caller tests and the environments that expose the difference, such as
-PostgreSQL or a provider contract. Guidance-only edits need the artifact checks
-and the affected repository guards. If the scope is unclear, use
-[choose the smallest useful scope](references/running-tests.md#choose-the-smallest-useful-test-scope).
+Start with the smallest run that can falsify the claim, and leave the suites to
+the pull request's CI. The [scope table](references/running-tests.md#choose-the-smallest-useful-test-scope)
+says what to run before pushing. A changed schema, storage, transport or worker
+contract also needs its caller tests and the environment that exposes the
+difference, such as PostgreSQL or a provider contract.
 
 `PR gate` is the required handoff gate, on the final commit. Start Deep CI only
 when the user explicitly requests it, or for release verification.

@@ -87,7 +87,9 @@ Load `writing-for-agents` when editing instructions, prompts, skills, or
 their references. Keep unconditional
 rules in the applicable `AGENTS.md`, and delegate conditional procedures to
 their owning local skill. Write a narrow discovery description and link
-references from the step that needs them. Use local wrappers to compose
+references from the step that needs them. When a rule answers a mistake agents
+keep making, reproduce it in the [agent evals](.agents/evals/README.md) and
+compare the runs before and after the edit. Use local wrappers to compose
 upstream skills with PrintStash's constraints.
 
 Check [skills-lock.json](skills-lock.json) and any narrower provenance file
@@ -179,8 +181,9 @@ in the response and PR when writing, changing, deleting, or auditing tests.
 CI definitions live in [`.github/workflows/`](.github/workflows/). `PR gate`
 is required. Deep CI runs only on explicit manual dispatch; start it only when
 the user explicitly requests Deep CI. Image publication requires a successful
-Deep CI run on the exact release SHA before tagging. Use
-[run-tests](.agents/skills/run-tests/SKILL.md) for local scope and exact-commit
+Deep CI run on the exact release SHA before tagging. Locally, run only the test
+files a change touches and leave the suites to the PR's CI.
+[run-tests](.agents/skills/run-tests/SKILL.md) owns the local scope and exact-commit
 verification. Backend, core, and frontend coverage floors measure branches in
 Deep CI.
 

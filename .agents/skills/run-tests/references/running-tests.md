@@ -6,9 +6,19 @@ The [commands](../SKILL.md#run-the-selected-lanes) are in the skill.
 
 ## Choose the smallest useful test scope
 
-For a backend change, run the new or changed tests and the existing tests for
-the affected behavior locally, including the relevant integration and E2E
-flows. Run lint and type checks.
+The pull request runs every ordinary suite on its own machines, and the
+development host is shared. Locally, prove only what you changed:
+
+| Change | Run before pushing |
+| --- | --- |
+| Documentation or guidance | Nothing. `Repository checks` reads links and references |
+| Wording or a constant | The test files that name the old value (`git grep -l`) |
+| Behavior | The new and changed test files, and the files that name a changed symbol |
+
+Pass test files, not directories, one command at a time. Lint and type-check
+only the package you changed. A check slowed by a busy host is CI's to finish:
+stop it, push, and read the result there. Widen the local run when CI fails in a
+way that needs it, or when the user asks.
 Deep CI adds full backend and coverage validation when the user explicitly
 requests a run.
 
@@ -47,6 +57,8 @@ Expand from the first assertion according to what can break.
   `pnpm exec vitest run tests/repo/dependency-boundaries.test.ts`.
 - For real navigation, reload or rendering, run the relevant browser flow,
   such as the [Library roundtrip](../../../../frontend/tests/e2e-real/README.md#library-roundtrip).
+
+These expansions follow a changed contract, not a changed sentence.
 
 Always verify `PR gate` on the final commit. Reserve local full suites for an
 explicit request, unavailable CI, release validation, or work on the suite or

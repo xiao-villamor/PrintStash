@@ -210,7 +210,7 @@ def execute(name, run, tooling, model, effort):
     try:
         command, environment = sandbox(run, meta, ["/usr/bin/python3", "/eval/harness/entry.py"], sockets)
         subprocess.run(
-            command, env=environment, timeout=meta.get("timeout", 900) + 600, check=False,
+            command, env=environment, timeout=meta.get("timeout", 900) + 1200, check=False,
             stdout=(run / "entry.log").open("w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired:
