@@ -8,6 +8,12 @@ PrintStash never runs `ANALYZE`, so SQLite plans without knowing how many rows s
 
 Running `ANALYZE` would hide the problem until the next restore or upgrade, and it changes the plan of every other read. A composite index would cost a migration and a write on every print. A predicate that does not depend on the Model leaves no wrong index to choose.
 
+## What the pairs cost
+
+Every open pair now has its evidence and both permissions checked once per query, also the pairs a restricted reader cannot see. SQLite and administrators on PostgreSQL gain far more than that costs. A restricted editor on PostgreSQL waits longer than before, because the earlier plan started from that editor's few Models.
+
+Testing each end of a pair separately, joined by `OR`, helped that editor on a very large PostgreSQL library and made the facets of the same library on SQLite four times slower. SQLite is the default installation, so one test over the union of both ends stays.
+
 ## Which shape to use
 
 A filter on a closed set of states selects the Model ids once and tests membership. The [print filters](../../backend/app/modules/library/model_views/filters.py) without an outcome keep the correlated `EXISTS`: only the Model index matches them, and a reader with few Models does not pay for the whole print history.
