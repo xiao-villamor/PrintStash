@@ -138,7 +138,6 @@ class TestReplaceCostOwners:
         monkeypatch: pytest.MonkeyPatch,
         seed: int,
     ) -> None:
-        # Small batches split related changes over several projection runs.
         monkeypatch.setattr(outbox, "_BATCH_SIZE", 1 + seed % 3)
         project()
         history = CostHistory(source, seed)
@@ -222,7 +221,6 @@ class TestReplaceCostOwners:
         self, history: CostHistory, attempts: list[int], path: Path, project
     ) -> None:
         project()
-        # A full pass validates every receipt, so it refuses this one.
         history.session.execute(
             update(AttemptReceipt)
             .where(col(AttemptReceipt.attempt_id) == attempts[0])
@@ -333,7 +331,6 @@ class TestAcknowledgement:
         self, history: CostHistory, attempts: list[int], path: Path, project
     ) -> None:
         project()
-        # A change an earlier release did not record.
         history.session.execute(
             update(ProductionAttempt)
             .where(col(ProductionAttempt.id) == attempts[0])
