@@ -220,7 +220,7 @@ def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
 class _KlipperFeeds:
     source: MaterialSource
     objects: frozenset[str]
-    read: Callable[[Mapping[str, Any]], list[dict[str, Any]] | None]
+    read: Callable[[Mapping[str, object]], list[dict[str, object]] | None]
 
 
 _KLIPPER_FEEDS = (
