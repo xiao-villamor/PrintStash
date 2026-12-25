@@ -96,6 +96,38 @@ class TestSemanticSearch:
             (neighbor.id, 1.0)
         ]
 
+    @pytest.mark.parametrize("stale", ["file_owner", "subject_id", "subject_type"])
+    def test_ignores_vectors_for_a_different_subject(
+        self, db_session, provider, make_model, make_file, make_passage_vector, stale
+    ):
+        native, actor = provider
+        generation = db_session.get(
+            IndexGeneration, store.initialize(get_session_factory(), native)
+        )
+        source, other = make_model(), make_model()
+        artifact = make_file(source)
+        vector = make_passage_vector(generation, artifact)
+        make_passage_vector(generation, make_file(make_model()))
+        if stale == "file_owner":
+            artifact.model_id = other.id
+        elif stale == "subject_id":
+            vector.subject_id = other.id
+        else:
+            vector.subject_type = "document"
+        db_session.commit()
+        db_session.expire_all()
+
+        result = search.search(
+            db_session,
+            get_session_factory(),
+            actor,
+            search.SearchRequest(model_id=source.id),
+        )
+
+        assert result["index_state"] == "missing_model_vectors"
+        assert result["items"] == []
+        assert result["scanned"] == 0
+
     def test_reports_missing_model_vectors(self, db_session, indexed, make_model):
         _, actor, _, _ = indexed
         model = make_model()

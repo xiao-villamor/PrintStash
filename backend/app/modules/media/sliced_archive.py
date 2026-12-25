@@ -95,6 +95,14 @@ def _number(value: str | None) -> float | None:
     )
 
 
+def _estimated_seconds(prediction: str | None) -> int | None:
+    duration = _number(prediction)
+    if duration is None:
+        return None
+    seconds = round(duration)
+    return seconds if seconds < 2**31 else None
+
+
 def _pixel_area(
     archive: zipfile.ZipFile, item: zipfile.ZipInfo, media_type: str
 ) -> int:
@@ -199,14 +207,13 @@ def inspect_sliced_archive(path: Path) -> SlicedArchive | None:
         metadata: list[_PlateMetadata] = []
         for plate in plates:
             values = fields.get(str(plate), {})
-            duration = _number(values.get("prediction"))
             metadata.append(
                 {
                     "number": plate,
                     "metadata": {
-                        "estimated_time_s": round(duration)
-                        if duration is not None and duration < 2**31
-                        else None,
+                        "estimated_time_s": _estimated_seconds(
+                            values.get("prediction")
+                        ),
                         "filament_weight_g": _number(values.get("weight")),
                         "printer_model": values.get("printer_model_id"),
                         "nozzle_diameter_mm": _number(values.get("nozzle_diameters")),

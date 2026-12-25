@@ -5,8 +5,11 @@ from printstash_core.library import RevisionError
 from printstash_core_testkit.revisions import REVISION_EXAMPLES
 from sqlmodel import select
 
-from app.db.models import File, FileType
+from app.core.errors import OperationError
+from app.db.models import File, FileType, User
+from app.modules.library.commands import update_file_revision
 from app.modules.library.revisions import remove_revision
+from app.schemas.models import FileRevisionUpdate
 
 
 @pytest.fixture
@@ -42,11 +45,100 @@ def revision_database(tmp_path):
 
 
 class TestRevisionConcurrency:
+    def test_promotion_serializes_with_deletion_of_its_target(self, revision_database):
+        import sqlite3
+
+        from sqlalchemy import event
+        from sqlalchemy.exc import OperationalError
+        from sqlmodel import Session
+
+        engine, (actor_id, model_id, first_id, target_id, newest_id) = revision_database
+        attempts = []
+        with Session(engine) as editor, Session(engine) as deleter:
+            deleter.connection().exec_driver_sql("PRAGMA busy_timeout=0")
+
+            @event.listens_for(editor, "loaded_as_persistent")
+            def delete_on_read(_session, row):
+                if not isinstance(row, File) or row.id != target_id:
+                    return
+                try:
+                    remove_revision(
+                        deleter, deleter.get(User, actor_id), model_id, target_id
+                    )
+                except OperationalError as error:
+                    assert error.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    attempts.append("blocked")
+                else:
+                    attempts.append("committed")
+
+            update_file_revision(
+                model_id,
+                target_id,
+                FileRevisionUpdate(is_recommended=True),
+                editor.get(User, actor_id),
+                editor,
+            )
+            assert attempts == ["blocked"]
+            remove_revision(deleter, deleter.get(User, actor_id), model_id, target_id)
+
+        with Session(engine) as check:
+            assert {
+                row.id: (row.deleted_at is None, row.is_recommended)
+                for row in check.exec(select(File))
+            } == {
+                first_id: (True, False),
+                target_id: (False, False),
+                newest_id: (True, True),
+            }
+
+    def test_rejects_a_preloaded_target_deleted_by_another_session(
+        self, revision_database
+    ):
+        from sqlmodel import Session
+
+        engine, (actor_id, model_id, first_id, target_id, _) = revision_database
+        with Session(engine) as editor, Session(engine) as other:
+            cached = editor.get(File, target_id)
+            assert cached.deleted_at is None
+            remove_revision(other, other.get(User, actor_id), model_id, target_id)
+            with pytest.raises(OperationError, match="file_not_found"):
+                update_file_revision(
+                    model_id,
+                    target_id,
+                    FileRevisionUpdate(is_recommended=True),
+                    editor.get(User, actor_id),
+                    editor,
+                )
+
+        with Session(engine) as check:
+            assert check.get(File, first_id).is_recommended is True
+            assert check.get(File, target_id).is_recommended is False
+
+    def test_replaces_a_newer_choice_despite_preloaded_flags(self, revision_database):
+        from sqlmodel import Session
+
+        engine, (actor_id, model_id, first_id, target_id, _) = revision_database
+        with Session(engine) as editor, Session(engine) as other:
+            cached = editor.exec(select(File)).all()
+            assert [row.id for row in cached if row.is_recommended] == [first_id]
+            for session, chosen in ((other, target_id), (editor, first_id)):
+                update_file_revision(
+                    model_id,
+                    chosen,
+                    FileRevisionUpdate(is_recommended=True),
+                    session.get(User, actor_id),
+                    session,
+                )
+
+        with Session(engine) as check:
+            assert [
+                row.id for row in check.exec(select(File)) if row.is_recommended
+            ] == [first_id]
+
     def test_repeated_admin_delete_after_another_commit(self, revision_database):
         from sqlmodel import Session
 
         from app.api.v1.admin import admin_delete_resource
-        from app.db.models import User
 
         engine, (actor_id, _, first_id, _, newest_id) = revision_database
         with Session(engine) as stale, Session(engine) as other:
@@ -74,7 +166,6 @@ class TestRevisionConcurrency:
 
         from sqlmodel import Session
 
-        from app.db.models import User
         from app.modules.library.revisions import SQLRevisionUnitOfWork
 
         engine, (actor_id, model_id, first_id, survivor_id, newest_id) = (
@@ -119,8 +210,6 @@ class TestRevisionConcurrency:
         self, revision_database
     ):
         from sqlmodel import Session
-
-        from app.db.models import User
 
         engine, (actor_id, model_id, first_id, survivor_id, newest_id) = (
             revision_database

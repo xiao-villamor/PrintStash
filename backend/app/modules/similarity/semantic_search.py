@@ -4,16 +4,15 @@ from __future__ import annotations
 
 from printstash_core.inference import EmbeddingError, EmbeddingInput
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import File, Model, PassageVector, User
+from app.db.models import PassageVector, User
 from app.db.session import SessionFactory
 from app.modules.inference.local import configured_provider
 from app.modules.similarity import candidates, runs
 from app.modules.similarity import vector_sources as store
 from app.modules.similarity.configuration import read_settings
-from app.modules.similarity.fingerprints import live_source_predicates
 
 
 class SearchRequest(BaseModel):
@@ -60,15 +59,11 @@ def search(
             )[0]
         else:
             entry = session.exec(
-                select(PassageVector)
-                .join(File, col(File.id) == PassageVector.file_id)
-                .join(Model, col(Model.id) == File.model_id)
+                store.editable_vectors(session, actor)
                 .where(
                     PassageVector.generation_id == generation_id,
                     PassageVector.model_id == request.model_id,
                     PassageVector.unit_kind == "mesh_artifact",
-                    PassageVector.input_hash == File.sha256,
-                    *live_source_predicates(),
                 )
                 .order_by(col(PassageVector.id))
                 .limit(1)

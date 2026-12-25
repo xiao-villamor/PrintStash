@@ -17,6 +17,7 @@ from sqlalchemy import Engine, text
 from sqlmodel import Session, SQLModel, select
 
 from app.api.v1.admin import admin_delete_resource
+from app.core.errors import OperationError
 from app.db.models import File, Model, PrintJob, PrintJobState, User
 from app.db.models.production_attempts import (
     MaterialExtractionState,
@@ -24,7 +25,8 @@ from app.db.models.production_attempts import (
 )
 from app.db.session import create_engine
 from app.db.url import normalize_database_url
-from app.modules.library.revisions import remove_revision
+from app.modules.library.commands import update_file_revision
+from app.modules.library.revisions import SQLRevisionUnitOfWork, remove_revision
 from app.modules.library.trash import (
     PurgeConflictError,
     hard_delete_file,
@@ -32,6 +34,7 @@ from app.modules.library.trash import (
 )
 from app.modules.printing import production_attempts
 from app.modules.printing.expenses import late_material
+from app.schemas.models import FileRevisionUpdate
 from tests.containers import fresh_postgres_database
 from tests.factories.identity import build_user
 from tests.factories.library import build_file, build_model
@@ -78,6 +81,50 @@ def _wait_for_lock_waiter(engine: Engine, owner: Session) -> None:
             {"blocker": blocker},
         ).scalar_one():
             assert monotonic() < deadline, "no waiter blocked by the Revision writer"
+
+
+@pytest.mark.postgres
+class TestRevisionEdit:
+    def test_promotion_waiting_for_delete_rechecks_the_target(
+        self, fence_engine: Engine
+    ):
+        with Session(fence_engine) as session:
+            actor_id = build_user(session, superuser=True).id
+            model = build_model(session)
+            first_id = build_file(session, model, recommended=True).id
+            target_id = build_file(session, model).id
+            model_id = model.id
+            session.commit()
+
+        def promote():
+            with Session(fence_engine) as editor:
+                editor.connection().exec_driver_sql("SET LOCAL lock_timeout = '20s'")
+                actor = editor.get(User, actor_id)
+                assert actor is not None
+                update_file_revision(
+                    model_id,
+                    target_id,
+                    FileRevisionUpdate(is_recommended=True),
+                    actor,
+                    editor,
+                )
+
+        with ThreadPoolExecutor(max_workers=1) as pool, Session(fence_engine) as writer:
+            actor = writer.get(User, actor_id)
+            assert actor is not None
+            with SQLRevisionUnitOfWork(writer, actor) as unit:
+                unit.apply(unit.load(model_id).deletion(target_id))
+                edit = pool.submit(promote)
+                _wait_for_lock_waiter(fence_engine, writer)
+                unit.commit()
+            with pytest.raises(OperationError, match="file_not_found"):
+                edit.result(timeout=30)
+
+        with Session(fence_engine) as check:
+            assert {
+                row.id: (row.deleted_at is None, row.is_recommended)
+                for row in check.exec(select(File))
+            } == {first_id: (True, True), target_id: (False, False)}
 
 
 @pytest.mark.postgres

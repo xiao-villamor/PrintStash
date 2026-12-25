@@ -1,10 +1,50 @@
-"""Serialize the choice of a live G-code Revision during restore and purge."""
+"""Serialize the choice of a live G-code Revision across writers."""
 
+from sqlalchemy import update
 from sqlmodel import Session, col, select
 
 from app.db.models import File, FileType, Model
 from app.db.scopes import live
 from app.db.transactions import begin_write
+
+
+def lock_live_model(session: Session, model_id: int) -> Model | None:
+    connection = session.connection()
+    if connection.dialect.name == "sqlite":
+        # SQLite ignores FOR UPDATE. Acquire its writer reservation before
+        # reading the recommendation, including on an already-open transaction.
+        # This stages no logical change and is rolled back on authorization
+        # failure; the real deletion and promotion still commit together.
+        connection.execute(
+            update(Model)
+            .where(col(Model.id) == model_id, live(Model))
+            .values(id=col(Model.id))
+        )
+    return session.exec(
+        select(Model)
+        .where(Model.id == model_id, live(Model))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+
+
+def recommend(session: Session, revision: File) -> None:
+    """Replace the choice on the locked Model without overlapping live flags."""
+    previous = session.exec(
+        select(File)
+        .where(
+            File.model_id == revision.model_id,
+            File.id != revision.id,
+            File.file_type == FileType.GCODE,
+            live(File),
+            col(File.is_recommended).is_(True),
+        )
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if previous is not None:
+        previous.is_recommended = False
+        session.flush()
+    revision.is_recommended = True
 
 
 def lock_model(session: Session, model_id: int, *, skip_locked: bool) -> bool:

@@ -65,6 +65,30 @@ class TestInspectSlicedArchive:
         }
         assert result.plate_metadata == [{"number": 3, "metadata": result.metadata}]
 
+    @pytest.mark.parametrize(
+        ("prediction", "expected"),
+        [("2147483647.4", 2147483647), ("2147483647.5", None), ("2147483648", None)],
+    )
+    def test_bounds_rounded_plate_duration(self, tmp_path, prediction, expected):
+        path = _sliced(
+            tmp_path,
+            {
+                "3D/3dmodel.model": "<model/>",
+                "Metadata/slice_info.config": f"""<config><plate>
+                    <metadata key="index" value="1"/>
+                    <metadata key="prediction" value="{prediction}"/>
+                    <metadata key="weight" value="12"/>
+                </plate></config>""",
+            },
+        )
+
+        result = inspect_sliced_archive(path)
+
+        assert result is not None
+        assert result.metadata["estimated_time_s"] == expected
+        assert result.metadata["filament_weight_g"] == 12
+        assert result.plate_metadata == [{"number": 1, "metadata": result.metadata}]
+
     def test_omits_matching_estimates_from_the_summary(self, tmp_path):
         plates = "".join(
             f"""<plate>

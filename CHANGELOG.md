@@ -72,6 +72,9 @@
 
 ### Fixed
 
+- Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.
+- Similar Models ignores a cached vector when its Artifact has moved to another Model.
+- Sliced 3MF imports keep the other plate details when the estimated print time rounds beyond the supported range.
 - **Admin Trash.** Deleting the recommended Revision promotes the newest remaining one. Restoring a Revision keeps your current choice, even if the restored file was once recommended. Restoring the only Revision recommends it automatically.
 - **Revisions.** Saving a label, status or note with **Keep current recommendation** preserves the recommended G-code, even if someone chose a different Revision while the editor was open.
 - **Visual search.** Indexing now skips work that another worker has taken over and checks for removed or replaced meshes before preparing the encoder.

@@ -181,6 +181,20 @@ class TestFirstTest:
         assert not result.stdout
 
     @pytest.mark.parametrize(
+        ("query", "choices"),
+        [
+            ("shared link", ("Shared link → public Model", "Shared last-collection")),
+            ("delete file", ("Delete a Revision file", "Admin trash")),
+        ],
+    )
+    def test_distinguishes_public_actions_from_adjacent_workflows(self, query, choices):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert all(choice in result.stderr for choice in choices)
+
+    @pytest.mark.parametrize(
         "query,owner,command",
         [
             (

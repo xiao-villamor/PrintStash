@@ -30,9 +30,7 @@ from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.identity import rbac
-from app.modules.library import (
-    taxonomy,
-)
+from app.modules.library import revision_choices, taxonomy
 from app.modules.library.edit_preconditions import (
     EditKind,
     EditPrecondition,
@@ -75,10 +73,16 @@ def _require_model_role(
     minimum: CollectionRole,
 ) -> Model:
     model = _live_model(session, model_id)
+    _check_model_role(session, user, model, minimum)
+    return model
+
+
+def _check_model_role(
+    session: Session, user: User, model: Model, minimum: CollectionRole
+) -> None:
     if model.collection_id is None and not user.is_superuser:
         raise OperationError("root_collection_admin_required", kind=ErrorKind.FORBIDDEN)
     _require_collection_role(session, user, model.collection_id, minimum)
-    return model
 
 
 def star_model(
@@ -559,13 +563,17 @@ def update_file_revision(
             raise OperationError(
                 "collection_permission_denied", kind=ErrorKind.FORBIDDEN
             )
-        m = _require_model_role(session, current_user, model_id, CollectionRole.EDIT)
-        file_row = session.get(File, file_id)
-        if (
-            file_row is None
-            or file_row.model_id != model_id
-            or file_row.deleted_at is not None
-        ):
+        m = revision_choices.lock_live_model(session, model_id)
+        if m is None:
+            raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+        _check_model_role(session, current_user, m, CollectionRole.EDIT)
+        file_row = session.exec(
+            select(File)
+            .where(File.id == file_id, File.model_id == model_id, live(File))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if file_row is None:
             raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
         if file_row.file_type != FileType.GCODE:
             raise OperationError("revision_not_supported", kind=ErrorKind.INVALID)
@@ -580,20 +588,7 @@ def update_file_revision(
             notes = payload.revision_notes
             file_row.revision_notes = notes.strip() if notes and notes.strip() else None
         if payload.is_recommended is True:
-            other_gcode = session.exec(
-                select(File).where(
-                    File.model_id == model_id,
-                    File.id != file_id,
-                    File.file_type == FileType.GCODE,
-                    live(File),
-                )
-            ).all()
-            for other in other_gcode:
-                other.is_recommended = False
-                session.add(other)
-            if other_gcode:
-                session.flush()
-            file_row.is_recommended = True
+            revision_choices.recommend(session, file_row)
 
         m.updated_at = utcnow()
         session.add(file_row)

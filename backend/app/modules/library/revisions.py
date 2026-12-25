@@ -15,14 +15,14 @@ from printstash_core.library import (
     RevisionState,
     delete_revision,
 )
-from sqlalchemy import update
-from sqlmodel import Session, col, select
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import CollectionRole, File, FileType, Model, User
 from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.modules.identity import rbac
+from app.modules.library import revision_choices
 from app.modules.library.trash import (
     fence_revision_capture,
     record_source_tombstone,
@@ -52,23 +52,7 @@ class SQLRevisionUnitOfWork:
     def load(self, model_id: int) -> RevisionState:
         if self.actor.id is None or not self.actor.is_active:
             raise RevisionError("collection_permission_denied")
-        connection = self.session.connection()
-        if connection.dialect.name == "sqlite":
-            # SQLite ignores FOR UPDATE. Acquire its writer reservation before
-            # reading the recommendation, including on an already-open transaction.
-            # This stages no logical change and is rolled back on authorization
-            # failure; the real deletion and promotion still commit together.
-            connection.execute(
-                update(Model)
-                .where(col(Model.id) == model_id, live(Model))
-                .values(id=col(Model.id))
-            )
-        model = self.session.exec(
-            select(Model)
-            .where(Model.id == model_id, live(Model))
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).first()
+        model = revision_choices.lock_live_model(self.session, model_id)
         if model is None:
             raise RevisionError("model_not_found")
         role = rbac.effective_collection_role(

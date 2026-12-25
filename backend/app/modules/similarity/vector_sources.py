@@ -84,19 +84,10 @@ def publish(
     return changed
 
 
-def query(
-    session: Session,
-    actor: User,
-    *,
-    generation_id: int,
-    space: SpaceContract,
-    vector: Iterable[float],
-    limit: int = 20,
-    max_scan: int = 100_000,
-    exclude_model_id: int | None = None,
-) -> NeighborResult:
-    allowed = (
-        select(PassageVector.id)
+def editable_vectors(session: Session, actor: User):
+    """Match both seed and neighbor vectors to the Artifact's current Model."""
+    return (
+        select(PassageVector)
         .join(File, col(File.id) == PassageVector.file_id)
         .join(Model, col(Model.id) == PassageVector.model_id)
         .where(
@@ -108,6 +99,20 @@ def query(
             editable_models(session, actor),
         )
     )
+
+
+def query(
+    session: Session,
+    actor: User,
+    *,
+    generation_id: int,
+    space: SpaceContract,
+    vector: Iterable[float],
+    limit: int = 20,
+    max_scan: int = 100_000,
+    exclude_model_id: int | None = None,
+) -> NeighborResult:
+    allowed = editable_vectors(session, actor).with_only_columns(col(PassageVector.id))
     if exclude_model_id is not None:
         allowed = allowed.where(Model.id != exclude_model_id)
     return vector_store.query(
