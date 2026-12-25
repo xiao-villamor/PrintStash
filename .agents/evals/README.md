@@ -16,11 +16,13 @@ python3 .agents/evals/run.py run --label after -n 3                  # this chec
 python3 .agents/evals/run.py run edit-pr-body --label try -n 3       # one case
 python3 .agents/evals/run.py report after
 python3 .agents/evals/run.py grade after                             # after changing a grader
+python3 .agents/evals/run.py prune after                             # keep grades and transcripts only
 ```
 
 Results go to the ignored `reports/agent-evals/results/<label>/<case>/<run>/`:
 `grade.json` lists every check, `transcript.jsonl` is the whole session and `repo/` is the
-checkout as the agent left it. Compare several runs per case. One run proves little.
+checkout as the agent left it. A run takes 100 MB to 1 GB: prune a label once you have read its
+failures. Compare several runs per case. One run proves little.
 
 ## What to edit
 
@@ -34,8 +36,8 @@ checkout as the agent left it. Compare several runs per case. One run proves lit
 
 In `config.toml`, `base` is the product commit every case starts from: move it together with
 the text that the cases' `setup` replaces. `max_usage` and `max_week` are the shares of the
-five-hour and weekly plan windows at which no new run starts. `dependencies` are read from the
-main checkout.
+five-hour and weekly plan windows, and `min_free_gb` the disk space, at which no new run
+starts. `dependencies` are read from the main checkout.
 
 `gh` and `docker` are stand-ins ([gh.py](harness/gh.py), [docker.py](harness/docker.py)) that
 keep their state in the run folder and fail the way the host's versions do.

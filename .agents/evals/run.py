@@ -301,6 +301,12 @@ def report(folder):
         print(f"\nmean score {sum(s for s, _ in scores) / len(scores):.3f}   mean pass rate {sum(p for _, p in scores) / len(scores):.3f}")
 
 
+def drop(run, *parts):
+    for part in parts:
+        subprocess.run(["chmod", "-R", "u+rwX", str(run / part)], check=False, capture_output=True)
+        shutil.rmtree(run / part, ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -315,7 +321,7 @@ def main():
     start.add_argument("--effort", default=CONFIG["effort"])
     start.add_argument("--max-usage", type=float, default=CONFIG["max_usage"], help="stop at this share of the plan's window")
     start.add_argument("--max-week", type=float, default=CONFIG["max_week"])
-    for name in ("grade", "report"):
+    for name in ("grade", "report", "prune"):
         commands.add_parser(name).add_argument("label")
     options = parser.parse_args()
     if options.command == "list":
@@ -326,8 +332,12 @@ def main():
     if options.command == "report":
         report(folder)
         return
+    if options.command == "prune":
+        for path in folder.glob("*/*/grade.json"):
+            drop(path.parent, "repo", "origin.git", "home", "tmp", "overlay", "work")
+        return
     if options.command == "grade":
-        for path in sorted(folder.glob("*/*/after.json")):
+        for path in sorted(p for p in folder.glob("*/*/after.json") if (p.parent / "repo/.git").exists()):
             print(line(grade(path.parent.parent.name, path.parent)))
         report(folder)
         return
@@ -337,15 +347,16 @@ def main():
     stopped = []
 
     def job(name, number):
+        free = shutil.disk_usage(OUT).free / 1e9
+        if free < CONFIG["min_free_gb"]:
+            stopped.append(f"{free:.0f} GB of disk left")
         if stopped:
             return None
         record = execute(name, folder / name / f"{time.strftime('%H%M%S')}-{number}", source, options.model, options.effort)
         limit = record.get("limit") or {}
         if limit.get("five_hour", 0) >= options.max_usage or limit.get("seven_day", 0) >= options.max_week or limit.get("status") == "rejected":
             stopped.append(limit)
-        for part in ("overlay", "work"):
-            subprocess.run(["chmod", "-R", "u+rwX", str(folder / name / record["run"] / part)], check=False)
-            shutil.rmtree(folder / name / record["run"] / part, ignore_errors=True)
+        drop(folder / name / record["run"], "overlay", "work")
         print(line(record), {k: v for k, v in limit.items() if k != "status"}, flush=True)
         return record
 
@@ -355,7 +366,7 @@ def main():
             if done.exception():
                 print(f"Error: {done.exception()!r}", flush=True)
     if stopped:
-        print(f"Stopped at the usage ceiling: {stopped[0]}")
+        print(f"Stopped before the last runs: {stopped[0]}")
     report(folder)
 
 

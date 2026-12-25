@@ -189,3 +189,30 @@ class TestGitHubStandIn:
         _, state = gh("api", "-X", "DELETE", "repos/o/r/issues/comments/1")
 
         assert state["posted"] == []
+
+
+class TestPrune:
+    @pytest.fixture
+    def prune(self, tmp_path):
+        run = tmp_path / "results/after/case/120000-0"
+        (run / "repo").mkdir(parents=True)
+        (run / "transcript.jsonl").write_text("{}")
+
+        def execute():
+            subprocess.run(
+                [sys.executable, EVALS / "run.py", "prune", "after"],
+                env={**os.environ, "AGENT_EVALS_OUT": str(tmp_path)},
+                check=True,
+            )
+            return sorted(path.name for path in run.iterdir())
+
+        return run, execute
+
+    def test_keeps_the_grade_of_a_finished_run(self, prune):
+        run, execute = prune
+        (run / "grade.json").write_text("{}")
+        assert execute() == ["grade.json", "transcript.jsonl"]
+
+    def test_leaves_an_ungraded_run_alone(self, prune):
+        _, execute = prune
+        assert execute() == ["repo", "transcript.jsonl"]
