@@ -116,6 +116,7 @@ class Cards:
     ordered: Select
     """``matching``, joined to whatever ``value`` reads."""
     value: ColumnElement
+    date_scan: Select | None = None
 
 
 @dataclass(frozen=True)
@@ -229,7 +230,14 @@ class BrowseEntries:
     def _cut(self, cards: Cards, after: Position | None, limit: int, total: int):
         """The first ``limit`` cards of one kind after ``after``."""
         item_id, value = col(cards.entity.id), cards.value
-        rows = cards.ordered.where(
+        ordered = cards.ordered
+        if (
+            self.order is CardOrder.DATE
+            and total > SORTED_MATCHES
+            and cards.date_scan is not None
+        ):
+            ordered = cards.date_scan
+        rows = ordered.where(
             self._in_reach(
                 col(cards.entity.collection_id),
                 most_cards=self.order is not CardOrder.DATE and total > SORTED_MATCHES,

@@ -1,0 +1,122 @@
+"""A revision status selects visible cards through their active Design Version.
+
+A rare status used to probe Files for every Model. Count SQLite instructions
+as unrelated Models accumulate around a fixed page.
+"""
+
+import pytest
+
+from app.db.models import FileRevisionStatus, FileType
+from app.modules.library.model_views.browse import page_items
+from app.schemas.library_browse import BrowseQuery
+from tests._browse_orders import entry
+from tests.factories import build_design_version
+from tests.factories.library_scale import build_library_at_scale
+from tests.factories.manufacturing import build_multipart_model_choice
+from tests.fakes.sqlite_work import sqlite_work
+
+
+class TestRevisionStatusFilter:
+    @pytest.mark.parametrize("threshold", [0, 100])
+    def test_revision_status_matches_visible_active_revisions(
+        self,
+        db_session,
+        make_user,
+        make_collection,
+        grant_role,
+        make_model,
+        make_file,
+        make_multipart_model,
+        make_multipart_part,
+        monkeypatch,
+        threshold,
+    ):
+        from app.modules.library.model_views import browse_entries
+
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", threshold)
+        reader = make_user()
+        shared = make_collection("Shared")
+        grant_role(reader, shared)
+        failed = FileRevisionStatus.FAILED
+
+        def with_mesh(folder):
+            model = make_model(collection=folder)
+            make_file(model, file_type=FileType.STL)
+            return model
+
+        shown = with_mesh(shared)
+        make_file(shown, status=failed)
+        make_file(shown, status=failed)
+        group = make_multipart_model(collection=shared)
+        build_multipart_model_choice(db_session, make_multipart_part(group), shown)
+        inactive = with_mesh(shared)
+        other = build_design_version(db_session, inactive)
+        make_file(inactive, design_version=other, status=failed)
+        make_file(with_mesh(shared), status=failed, trashed=True)
+        make_file(with_mesh(make_collection("Private")), status=failed)
+        query = BrowseQuery(file_type=[FileType.STL], revision_status=[failed])
+
+        page = page_items(db_session, reader, query)
+
+        assert page.total == 2
+        assert sorted(map(entry, page.items)) == [
+            ("model", shown.id),
+            ("multipart", group.id),
+        ]
+
+    @pytest.mark.parametrize("statistics", ["none", "fresh", "stale"])
+    def test_sparse_revision_status_skips_unrelated_models(
+        self,
+        db_session,
+        no_planner_statistics,
+        make_user,
+        make_model,
+        make_file,
+        statistics,
+    ):
+        user = make_user(superuser=True)
+        shown = make_model()
+        make_file(shown, status=FileRevisionStatus.FAILED)
+        query = BrowseQuery(revision_status=[FileRevisionStatus.FAILED])
+        build_library_at_scale(db_session, collections=1, models=300)
+
+        def work(*, analyze: bool) -> int:
+            if analyze:
+                db_session.connection().exec_driver_sql("ANALYZE")
+                db_session.commit()
+            with sqlite_work(db_session) as counted:
+                page = page_items(db_session, user, query)
+            assert [entry(item) for item in page.items] == [("model", shown.id)]
+            return counted.instructions
+
+        small = work(analyze=statistics != "none")
+        build_library_at_scale(db_session, collections=1, models=2_700)
+
+        assert work(analyze=statistics == "fresh") <= small * 2
+
+    def test_common_status_continuation_reads_only_the_page(
+        self, db_session, monkeypatch, make_user, make_model, make_file
+    ):
+        from app.modules.library.model_views import browse, browse_entries
+
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", 10)
+        user = make_user(superuser=True)
+        status = FileRevisionStatus.KNOWN_GOOD
+        query = BrowseQuery(revision_status=[status], limit=5)
+
+        def work(count: int) -> int:
+            for _ in range(count):
+                make_file(make_model(), status=status)
+            db_session.commit()
+            entries = browse._entries(db_session, user, query)
+            total = entries.total(db_session)
+            first = entries.rows(db_session, after=None, limit=5, total=total)
+            after = browse_entries.Position.of(first[-1])
+            with sqlite_work(db_session) as counted:
+                page = entries.rows(db_session, after=after, limit=5, total=total)
+            assert len(page) == 5
+            assert {row.id for row in first}.isdisjoint(row.id for row in page)
+            return counted.instructions
+
+        small = work(30)
+        assert work(270) <= small * 2

@@ -87,7 +87,7 @@ from app.schemas.models import ModelFilters, ModelSort
 
 from .access import accessible_live_model_ids_stmt
 from .browse_entries import BrowseEntries, CardOrder, Cards, Position, SelectedEntry
-from .filters import filtered_with_rank, names_its_models
+from .filters import filtered_with_rank, names_its_models, revision_status_match
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
 from .projections import mesh_facts, model_tags
@@ -373,8 +373,22 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         ordered=groups,
         value=group_value,
     )
+    date_scan = None
+    if order is CardOrder.DATE and filters.revision_status:
+        candidates, _ = filtered_with_rank(
+            session,
+            user,
+            filters.model_copy(update={"revision_status": []}),
+            visible=visible,
+        )
+        date_scan = candidates.where(revision_status_match(filters, by_model=True))
     model_cards = Cards(
-        BrowseKind.MODEL, Model, matching=models, ordered=ordered, value=value
+        BrowseKind.MODEL,
+        Model,
+        matching=models,
+        ordered=ordered,
+        value=value,
+        date_scan=date_scan,
     )
     one_folder = ModelFilters(
         collection=filters.collection if filters.direct else None,

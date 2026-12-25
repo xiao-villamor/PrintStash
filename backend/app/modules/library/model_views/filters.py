@@ -46,6 +46,17 @@ def _reads_artifact_rows(filters: ModelFilters) -> bool:
     )
 
 
+def revision_status_match(filters: ModelFilters, *, by_model: bool = False):
+    matches = select(File.model_id).where(
+        col(File.design_version_id) == Model.active_design_version_id,
+        live(File),
+        col(File.revision_status).in_(filters.revision_status),
+    )
+    if by_model:
+        return matches.where(File.model_id == Model.id).correlate(Model).exists()
+    return col(Model.id).in_(matches.join(Model, col(Model.id) == File.model_id))
+
+
 def _apply_structured_filters(stmt, filters: ModelFilters):
     if _reads_artifact_rows(filters):
         artifact_ids = select(File.model_id).where(live(File))
@@ -98,17 +109,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
         stmt = stmt.where(of_type.correlate(Model).exists())
 
     if filters.revision_status:
-        stmt = stmt.where(
-            select(File.id)
-            .where(
-                File.model_id == Model.id,
-                col(File.design_version_id) == Model.active_design_version_id,
-                col(File.revision_status).in_(filters.revision_status),
-                live(File),
-            )
-            .correlate(Model)
-            .exists()
-        )
+        stmt = stmt.where(revision_status_match(filters))
 
     if filters.untagged:
         stmt = stmt.where(library_search.untagged())
@@ -203,6 +204,7 @@ def names_its_models(filters: ModelFilters) -> bool:
     return bool(
         filters.favorites
         or filters.tag
+        or filters.revision_status
         or filters.printer_id is not None
         or filters.printer_presence == "any"
         or _reads_artifact_rows(filters)
