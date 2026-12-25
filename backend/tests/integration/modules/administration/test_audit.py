@@ -234,16 +234,30 @@ class TestBookkeepingRows:
         self, db_session, make_model
     ) -> None:
         install_audit_listeners()
+        make_model("Unrelated")
         model = make_model("Original")
         db_session.commit()
+        model_id = model.id
+        original_name = model.name
+
+        def actions():
+            return sorted(
+                row.action
+                for row in self._audited(db_session, "models")
+                if row.resource_id == model_id
+            )
+
+        assert actions() == ["create"]
         transaction = db_session.begin_nested()
         model.name = "Temporary"
         db_session.flush()
-        assert "update" in {row.action for row in self._audited(db_session, "models")}
+        assert actions() == ["create", "update"]
 
         transaction.rollback()
 
-        assert [row.action for row in self._audited(db_session, "models")] == ["create"]
+        db_session.refresh(model)
+        assert model.name == original_name
+        assert actions() == ["create"]
 
     def test_a_library_write_is_still_recorded(self, db_session) -> None:
         install_audit_listeners()
