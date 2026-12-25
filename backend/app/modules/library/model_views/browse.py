@@ -37,7 +37,7 @@ import json
 import re
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal, NamedTuple
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import (
@@ -517,7 +517,7 @@ class _Listing[C: _Continuation](NamedTuple):
     total: int
     direct: bool
 
-    def continuation(self) -> dict[str, Any]:
+    def continuation(self) -> dict[str, str | int | bool | None]:
         return {
             "key": self.key,
             "authorization": self.authority.authorization_revision,
