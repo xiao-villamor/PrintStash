@@ -8,9 +8,12 @@ from datetime import datetime, timedelta
 from time import monotonic
 from typing import Literal, Optional
 
-from sqlalchemy import and_, case, func
+from sqlalchemy import Select, and_, case, func
+from sqlalchemy import select as sa_select
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.orm import Session as SASession
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import Select as ModelSelect
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -95,10 +98,10 @@ def library_counts(session: Session, user: User) -> LibraryCountsRead:
     collection, tag, printer and storage figures ignore the caller's access.
     """
     model_ids = accessible_live_model_ids_stmt(session, user).cte("vault_models")
-    model_count, file_count = session.execute(
+    model_count, file_count = session.exec(
         select(
             select(func.count()).select_from(model_ids).scalar_subquery(),
-            select(func.count(File.id))
+            select(func.count(col(File.id)))
             .join(model_ids, model_ids.c.id == File.model_id)
             .where(live(File))
             .scalar_subquery(),
@@ -111,29 +114,31 @@ def vault_stats(session: Session, user: User) -> VaultStatsRead:
     live_model_ids = accessible_live_model_ids_stmt(session, user).cte("vault_models")
     file_stats = (
         select(
-            func.count(File.id).label("file_count"),
+            func.count(col(File.id)).label("file_count"),
             func.coalesce(func.sum(File.size_bytes), 0).label("indexed_size"),
             func.coalesce(
-                func.sum(case((File.file_type != FileType.GCODE, 1), else_=0)), 0
+                func.sum(case((col(File.file_type) != FileType.GCODE, 1), else_=0)), 0
             ).label("source_file_count"),
             func.coalesce(
-                func.sum(case((File.file_type == FileType.GCODE, 1), else_=0)), 0
+                func.sum(case((col(File.file_type) == FileType.GCODE, 1), else_=0)), 0
             ).label("gcode_file_count"),
         )
         .join(live_model_ids, live_model_ids.c.id == File.model_id)
         .where(live(File))
         .cte("vault_file_stats")
     )
-    counts = session.execute(
-        select(
+    counts = session.exec(
+        ModelSelect[int, int, int, int, int, int, int, int](
             select(func.count()).select_from(live_model_ids).scalar_subquery(),
             file_stats.c.file_count,
             file_stats.c.indexed_size,
             file_stats.c.source_file_count,
             file_stats.c.gcode_file_count,
-            select(func.count(Collection.id)).where(live(Collection)).scalar_subquery(),
-            select(func.count(Tag.id)).where(live(Tag)).scalar_subquery(),
-            select(func.count(Printer.id)).where(live(Printer)).scalar_subquery(),
+            select(func.count(col(Collection.id)))
+            .where(live(Collection))
+            .scalar_subquery(),
+            select(func.count(col(Tag.id))).where(live(Tag)).scalar_subquery(),
+            select(func.count(col(Printer.id))).where(live(Printer)).scalar_subquery(),
         ).select_from(file_stats)
     ).one()
     (
@@ -261,7 +266,7 @@ def print_statistics(session: Session, window: StatsWindow) -> PrintStatisticsRe
 
 
 def _transactional_print_rows(
-    session: Session, start_at: datetime | None, end_at: datetime
+    session: SASession, start_at: datetime | None, end_at: datetime
 ) -> list[DashboardPrint]:
     scope = live_terminal_prints()
     anchor = scope.selected_columns.occurred_at
@@ -294,39 +299,47 @@ def _transactional_print_rows(
 
 
 def _printer_history_rows(printer_id: int, window: StatsWindow):
-    anchor = func.coalesce(PrintJob.finished_at, PrintJob.created_at)
+    anchor = func.coalesce(col(PrintJob.finished_at), col(PrintJob.created_at))
     known_revision = and_(
-        File.file_type == FileType.GCODE,
-        File.sha256 != SENTINEL_FILE_HASH,
-        Model.hash != SENTINEL_MODEL_HASH,
+        col(File.file_type) == FileType.GCODE,
+        col(File.sha256) != SENTINEL_FILE_HASH,
+        col(Model.hash) != SENTINEL_MODEL_HASH,
     )
     end_at = window.end_at.replace(tzinfo=None)
     query = (
-        select(
-            PrintJob.id,
+        sa_select(
+            col(PrintJob.id),
             func.coalesce(
-                PrintJob.external_display_name, PrintJob.remote_filename
+                col(PrintJob.external_display_name), col(PrintJob.remote_filename)
             ).label("filename"),
-            PrintJob.state,
+            col(PrintJob.state),
             projected_failure_category(),
             anchor.label("occurred_at"),
-            case((PrintJob.state == PrintJobState.COMPLETED, PrintJob.cost)).label(
-                "cost"
+            case(
+                (col(PrintJob.state) == PrintJobState.COMPLETED, col(PrintJob.cost))
+            ).label("cost"),
+            case((known_revision, col(File.id))).label("file_id"),
+            case((known_revision, col(Model.name))).label("model_name"),
+            case((known_revision, col(File.original_filename))).label(
+                "revision_filename"
             ),
-            case((known_revision, File.id)).label("file_id"),
-            case((known_revision, Model.name)).label("model_name"),
-            case((known_revision, File.original_filename)).label("revision_filename"),
-            case((known_revision, File.version)).label("version"),
-            case((known_revision, File.revision_label)).label("revision_label"),
+            case((known_revision, col(File.version))).label("version"),
+            case((known_revision, col(File.revision_label))).label("revision_label"),
         )
         .select_from(PrintJob)
-        .join(Printer, Printer.id == PrintJob.printer_id)
+        .join(Printer, col(Printer.id) == col(PrintJob.printer_id))
         .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
-        .join(File, File.id == PrintJob.file_id)
-        .join(Model, and_(Model.id == PrintJob.model_id, Model.id == File.model_id))
-        .outerjoin(Collection, Collection.id == Model.collection_id)
+        .join(File, col(File.id) == col(PrintJob.file_id))
+        .join(
+            Model,
+            and_(
+                col(Model.id) == col(PrintJob.model_id),
+                col(Model.id) == col(File.model_id),
+            ),
+        )
+        .outerjoin(Collection, col(Collection.id) == col(Model.collection_id))
         .where(
-            PrintJob.printer_id == printer_id,
+            col(PrintJob.printer_id) == printer_id,
             col(PrintJob.state).in_(
                 (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED)
             ),
@@ -369,6 +382,10 @@ def _printed_revision(row: RowMapping) -> PrintedRevision | None:
     )
 
 
+def _history_mappings[*Ts](session: SASession, statement: Select[*Ts]):
+    return session.execute(statement).mappings()
+
+
 def printer_print_history(
     session: Session,
     printer_id: int,
@@ -378,7 +395,7 @@ def printer_print_history(
 ) -> PrinterPrintHistoryRead:
     rows = _printer_history_rows(printer_id, window)
     totals = _history_totals(rows)
-    total = session.execute(select(*totals).select_from(rows)).mappings().one()
+    total = _history_mappings(session, sa_select(*totals).select_from(rows)).one()
     revision = (
         rows.c.file_id,
         rows.c.model_name,
@@ -386,19 +403,16 @@ def printer_print_history(
         rows.c.version,
         rows.c.revision_label,
     )
-    page = (
-        session.execute(
-            select(*revision, *totals)
-            .group_by(*revision)
-            .order_by(
-                func.max(rows.c.occurred_at).desc(), rows.c.file_id.asc().nulls_last()
-            )
-            .offset(offset)
-            .limit(limit + 1)
+    page = _history_mappings(
+        session,
+        sa_select(*revision, *totals)
+        .group_by(*revision)
+        .order_by(
+            func.max(rows.c.occurred_at).desc(), rows.c.file_id.asc().nulls_last()
         )
-        .mappings()
-        .all()
-    )
+        .offset(offset)
+        .limit(limit + 1),
+    ).all()
     return PrinterPrintHistoryRead(
         end_at=window.end_at,
         totals=PrintHistoryTotals.model_validate(total),
@@ -422,22 +436,19 @@ def printer_print_history_jobs(
     revision: int | Literal["unknown"] | None,
 ) -> PrintHistoryJobsRead:
     rows = _printer_history_rows(printer_id, window)
-    query = select(rows)
+    query = sa_select(rows)
     if state is not None:
         query = query.where(rows.c.state == PrintJobState(state))
     if revision == "unknown":
         query = query.where(rows.c.file_id.is_(None))
     elif revision is not None:
         query = query.where(rows.c.file_id == revision)
-    page = (
-        session.execute(
-            query.order_by(rows.c.occurred_at.desc(), rows.c.id.desc())
-            .offset(offset)
-            .limit(limit + 1)
-        )
-        .mappings()
-        .all()
-    )
+    page = _history_mappings(
+        session,
+        query.order_by(rows.c.occurred_at.desc(), rows.c.id.desc())
+        .offset(offset)
+        .limit(limit + 1),
+    ).all()
     return PrintHistoryJobsRead(
         items=[
             PrintHistoryJobRead.model_validate(

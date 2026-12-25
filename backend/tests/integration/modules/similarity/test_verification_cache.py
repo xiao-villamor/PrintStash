@@ -198,6 +198,9 @@ class TestVerificationCache:
                 exact_equivalence=False,
                 evidence_class="similar_shape",
                 confidence=0.95,
+                sampled_surface_chamfer=0.01,
+                sampled_chamfer=0.01,
+                sampled_hausdorff=0.04,
             ),
         )
 
@@ -206,6 +209,99 @@ class TestVerificationCache:
                 db_session, first, second, sample_points=sample_points
             )
             is reused
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "confidence", "iou", "reusable"),
+        [
+            ("plate_of", 0.95, 1, False),
+            ("component_of", 0.95, 1, False),
+            ("identical_geometry", 0.95, 1, False),
+            ("rescaled", 0.95, 1, False),
+            ("similar_shape", 1, 1, False),
+            ("similar_shape", True, 1, False),
+            ("similar_shape", "0.95", 1, False),
+            ("similar_shape", 0.95, None, False),
+            ("similar_shape", 0.95, True, False),
+            ("similar_shape", 0.95, 0.91, False),
+            ("similar_shape", 0.91, 0.91, True),
+            ("similar_shape", 0.99, 1, True),
+            ("remeshed", 0.95, 1, False),
+            ("remeshed", 0.99, 1, True),
+            ("repaired", 0.99, 1, True),
+        ],
+    )
+    def test_checks_approximate_classification(
+        self, db_session, verified_pair, kind, confidence, iou, reusable
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        evidence = json.loads(observation.evidence_json)
+        evidence.update(
+            exact_equivalence=False,
+            evidence_class=kind,
+            confidence=confidence,
+            voxel_iou=iou,
+            sampled_chamfer=0.01,
+            sampled_hausdorff=0.04,
+            sampled_surface_chamfer=0.001,
+            sampled_surface_hausdorff=0.01,
+        )
+        observation.evidence_json = json.dumps(evidence)
+        db_session.commit()
+
+        assert (
+            verification_cache.reusable_pair(
+                db_session, *verified_pair, sample_points=256
+            )
+            is reusable
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "score", "iou", "invalid"),
+        [
+            ("repaired", 0.99, 1, {"sampled_surface_chamfer": 0.004}),
+            ("remeshed", 0.99, 1, {"sampled_surface_hausdorff": 0.025}),
+            ("repaired", 0.99, 1, {"sampled_surface_chamfer": None}),
+            ("similar_shape", 0.91, 0.91, {"sampled_chamfer": 0.03}),
+            ("similar_shape", 0.91, 0.91, {"sampled_hausdorff": 0.08}),
+            ("similar_shape", 0.91, 0.91, {"sampled_chamfer": None}),
+            ("similar_shape", 0.91, 0.91, {"sampled_hausdorff": False}),
+            ("similar_shape", 0.95, 1, {}),
+        ],
+    )
+    def test_rechecks_incompatible_distances(
+        self, db_session, verified_pair, exact_proof, kind, score, iou, invalid
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        evidence = json.loads(observation.evidence_json)
+        evidence.update(
+            sample_points=512,
+            exact_equivalence=False,
+            evidence_class=kind,
+            confidence=score,
+            voxel_iou=iou,
+            sampled_chamfer=0.01,
+            sampled_hausdorff=0.04,
+            sampled_surface_chamfer=0.001,
+            sampled_surface_hausdorff=0.01,
+        )
+        for key, value in invalid.items():
+            if value is None:
+                del evidence[key]
+            else:
+                evidence[key] = value
+        observation.evidence_json = json.dumps(evidence)
+        db_session.commit()
+        assert (
+            candidates.publish(
+                db_session, *verified_pair, replace(exact_proof, sample_points=384)
+            )
+            is not None
+        )
+        assert len(db_session.exec(select(SimilarityCandidateObservation)).all()) == 2
+
+        assert not verification_cache.reusable_pair(
+            db_session, *verified_pair, sample_points=512
         )
 
     @pytest.mark.parametrize("count", [True, "256", 5001])

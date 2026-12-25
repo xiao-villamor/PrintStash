@@ -85,6 +85,27 @@ def exact_classification(
     return ("rescaled" if scaled else "identical_geometry"), 1.0
 
 
+def approximate_match(
+    *,
+    voxel_iou: float | None,
+    sampled_chamfer: float,
+    sampled_hausdorff: float,
+    sampled_surface_chamfer: float,
+    sampled_surface_hausdorff: float,
+) -> tuple[Literal["surface", "sampled"], float] | None:
+    if voxel_iou is None or not 0.9 < voxel_iou <= 1:
+        return None
+    if (
+        sampled_surface_chamfer < 0.004
+        and sampled_surface_hausdorff < 0.025
+        and voxel_iou >= 0.94
+    ):
+        return "surface", min(0.99, 0.8 + 0.19 * voxel_iou)
+    if sampled_chamfer < 0.03 and sampled_hausdorff < 0.08:
+        return "sampled", min(0.95, voxel_iou)
+    return None
+
+
 def verify_meshes(
     left_vertices: NDArray[Any],
     left_faces: NDArray[Any],
@@ -284,13 +305,17 @@ def verify_meshes(
         evidence, confidence = exact_classification(
             factor, mirrored=reflected, mirror_ambiguous=mirror_ambiguous
         )
-    elif (
-        surface_chamfer < 0.004
-        and surface_hausdorff < 0.025
-        and iou is not None
-        and iou >= 0.94
+    elif match := approximate_match(
+        voxel_iou=iou,
+        sampled_chamfer=chamfer,
+        sampled_hausdorff=hausdorff,
+        sampled_surface_chamfer=surface_chamfer,
+        sampled_surface_hausdorff=surface_hausdorff,
     ):
-        if (
+        metric, confidence = match
+        if metric == "sampled":
+            evidence = "similar_shape"
+        elif (
             metrics_a.watertight != metrics_b.watertight
             or metrics_a.euler_characteristic != metrics_b.euler_characteristic
         ):
@@ -299,9 +324,6 @@ def verify_meshes(
             evidence = "remeshed"
         else:
             evidence = "similar_shape"
-        confidence = min(0.99, 0.8 + 0.19 * iou)
-    elif chamfer < 0.03 and hausdorff < 0.08 and iou is not None and iou > 0.9:
-        evidence, confidence = "similar_shape", min(0.95, iou)
     transform = np.eye(4)
     transform[:3, :3] = rotation.T * scale
     transform[:3, 3] = left.centroid + offset - right.centroid @ rotation * scale

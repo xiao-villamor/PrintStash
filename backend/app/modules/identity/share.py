@@ -15,12 +15,13 @@ from datetime import timedelta
 
 from printstash_core.mesh.preview_profile import PreviewLook
 from sqlalchemy import NotNullable
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, select, update
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import File, FileType, Metadata, Model, ShareLink
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.modules.identity.auth import _token_hash
 from app.schemas.previews import ModelPreviewRead
 from app.schemas.share import PublicFileRead, PublicModelRead, ShareLinkRead
@@ -47,7 +48,7 @@ def is_active(link: ShareLink) -> bool:
 
 def to_read(link: ShareLink) -> ShareLinkRead:
     return ShareLinkRead(
-        id=link.id,  # type: ignore[arg-type]
+        id=stored_id(link),
         model_id=link.model_id,
         expires_at=link.expires_at,
         revoked_at=link.revoked_at,
@@ -109,9 +110,9 @@ def list_shares(session: Session, model_id: int) -> list[ShareLink]:
             select(ShareLink)
             .where(
                 ShareLink.model_id == model_id,
-                ShareLink.revoked_at.is_(None),  # type: ignore[union-attr]
+                col(ShareLink.revoked_at).is_(None),
             )
-            .order_by(ShareLink.created_at.desc())  # type: ignore[attr-defined]
+            .order_by(col(ShareLink.created_at).desc(), col(ShareLink.id).desc())
         ).all()
     )
 
@@ -145,8 +146,11 @@ def resolve_share(session: Session, token: str) -> ShareLink:
 
 
 def record_access(session: Session, link: ShareLink) -> None:
-    link.access_count += 1
-    session.add(link)
+    session.exec(
+        update(ShareLink)
+        .where(col(ShareLink.id) == stored_id(link))
+        .values(access_count=col(ShareLink.access_count) + 1)
+    )
     session.commit()
 
 
@@ -170,7 +174,7 @@ def public_detail(
         .where(File.model_id == link.model_id)
         .where(live(File))
         .outerjoin(Metadata, col(Metadata.file_id) == File.id)
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
+        .order_by(col(File.version).asc())
     ).all()
     files: list[PublicFileRead] = []
     for f, md in rows:
@@ -260,6 +264,6 @@ def _gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
         .where(File.model_id == model_id)
         .where(File.file_type == FileType.GCODE)
         .where(live(File))
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
+        .order_by(col(File.version).asc())
     ).all()
     return {f.id: i for i, f in enumerate(rows, start=1) if f.id is not None}

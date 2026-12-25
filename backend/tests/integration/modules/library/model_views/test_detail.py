@@ -24,6 +24,7 @@ class TestProvenanceDetail:
         with pytest.raises(OperationError, match="model_not_found"):
             provenance_detail(db_session, 999999)
 
+    @pytest.mark.usefixtures("no_planner_statistics")
     def test_scopes_cover_metadata_to_model(
         self, db_session, make_model, make_provenance_source, make_cover, make_capture
     ):
@@ -34,12 +35,13 @@ class TestProvenanceDetail:
         other_cover = make_cover(other_source)
         make_capture(other_source)
         second = make_provenance_source(model, source_item_id="789")
+        latest = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        first = make_capture(source, captured_at=latest)
+        second_at_latest = make_capture(source, captured_at=latest)
         early = make_capture(
             source, captured_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
         )
-        late = make_capture(
-            source, captured_at=datetime(2026, 1, 2, tzinfo=timezone.utc)
-        )
+        db_session.connection().exec_driver_sql("ANALYZE provenance_captures")
 
         result = provenance_detail(db_session, model.id)
 
@@ -51,7 +53,7 @@ class TestProvenanceDetail:
             (entry.id, [capture.id for capture in entry.captures])
             for entry in result.sources
         ] == [
-            (source.id, [late.id, early.id]),
+            (source.id, [second_at_latest.id, first.id, early.id]),
             (second.id, []),
         ]
         assert result.sources[1].cover is None

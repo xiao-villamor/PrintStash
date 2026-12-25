@@ -472,15 +472,23 @@ class TestPairFanOut:
         counters = json.loads(run.counters_json)
         assert (counters["implied_by_whole"], counters.get("verified", 0)) == (1, 0)
 
+    @pytest.mark.parametrize(
+        ("component", "expected"),
+        [
+            (0, SimilarityPairOutcome.VERIFICATION_CACHED),
+            (1, SimilarityPairOutcome.IMPLIED_BY_WHOLE),
+        ],
+        ids=["same-files", "components"],
+    )
     def test_reuses_sufficient_whole_proof_after_a_smaller_run(
-        self, db_session, local_pair
+        self, db_session, local_pair, component, expected
     ):
         actor, _ = local_pair
         configuration.update_settings(db_session, actor, {"sample_points": 512})
         worker = SimilarityProcessor(get_session_factory(), get_backend())
         run, rows = fingerprinted(db_session, actor, worker)
         whole = [row for row in rows if row.component_index == 0]
-        components = [row.id for row in rows if row.component_index == 1]
+        pair = [row.id for row in rows if row.component_index == component]
         mesh = tetrahedron()
         for samples in (512, 256):
             proof = verify_meshes(
@@ -491,12 +499,12 @@ class TestPairFanOut:
                 sample_points=samples,
             )
             assert candidates.publish(db_session, *whole, proof) is not None
-        queue(db_session, run, [components])
+        queue(db_session, run, [pair])
 
         assert worker.verify_one(run.id)
 
         with get_session_factory().scoped_session() as reader:
-            assert outcomes(reader, run) == [SimilarityPairOutcome.IMPLIED_BY_WHOLE]
+            assert outcomes(reader, run) == [expected]
 
     def test_only_the_proven_pair_inherits_exact_equivalence(
         self, db_session, local_pair, make_file, make_geometry_fingerprint

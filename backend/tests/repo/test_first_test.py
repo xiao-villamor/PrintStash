@@ -721,6 +721,68 @@ class TestCandidateSearch:
         assert "test_stock.py:2" in line
         assert "TestFilamentReceipt::test_rejects_duplicates" in line
 
+    @pytest.mark.parametrize("suite", ["describe", "test.describe", "suite"])
+    def test_suggests_tests_by_enclosing_suite(self, project, suite):
+        case = project / "frontend/tests/summary.spec.ts"
+        case.write_text(
+            f'{suite}("Filament", () => {{\n'
+            "  describe('Receipts', () => {\n"
+            '    const explain = "end )";\n'
+            '    it("rejects duplicate entries", () => {});\n'
+            "  });\n"
+            '  it("rejects duplicate tags", () => {});\n'
+            "});\n"
+            'it("rejects duplicate orders", () => {});\n'
+        )
+
+        result = lookup(project, "--find", "receipt duplicate")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "frontend/tests/summary.spec.ts:4  rejects duplicate entries"
+        ]
+        result = lookup(project, "--find", "filament duplicate")
+        assert result.returncode == 0, result.stderr
+        assert set(result.stdout.splitlines()) == {
+            "frontend/tests/summary.spec.ts:4  rejects duplicate entries",
+            "frontend/tests/summary.spec.ts:6  rejects duplicate tags",
+        }
+
+    def test_ignores_calculated_suite_titles(self, project):
+        case = project / "frontend/tests/summary.spec.ts"
+        case.write_text(
+            'describe("Stock " + filament + " reports", () => {\n'
+            '  it("rejects duplicate orders", () => {});\n'
+            "});\n"
+            r'describe("Filament \"receipts\"", () => {'
+            "\n"
+            '  it("rejects duplicate entries", () => {});\n'
+            "});\n"
+        )
+
+        result = lookup(project, "--find", "filament duplicate")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "frontend/tests/summary.spec.ts:5  rejects duplicate entries"
+        ]
+
+    def test_ignores_inactive_suite_titles(self, project):
+        case = project / "frontend/tests/summary.spec.ts"
+        case.write_text(
+            'describe.skip("Filament", () => {\n'
+            '  it("rejects duplicate entries", () => {});\n'
+            "});\n"
+            '/* describe("Filament", () => { */\n'
+            'it("rejects duplicate orders", () => {});\n'
+            "/* }); */\n"
+        )
+
+        result = lookup(project, "--find", "filament duplicate")
+
+        assert result.returncode == 2
+        assert not result.stdout
+
     def test_finds_asserted_field_in_a_python_test(self, project):
         case = project / "backend/tests/e2e/test_stock.py"
         case.write_text(

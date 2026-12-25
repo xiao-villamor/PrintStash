@@ -126,6 +126,100 @@ class GitSnapshots(unittest.TestCase):
         }
         self.assertEqual(self.compare({}, files), (0, ""))
 
+    def test_accepts_edited_moves(self):
+        body = "".join(f"    read_item({i})\n" for i in range(174))
+        old = "def read():\n" + body
+        edited = (
+            "def load():\n"
+            + body.replace("read_item(50)", "refresh()")
+            + "    finish()\n" * 10
+        )
+        for path, before, after in [
+            (APP, old, edited),
+            (OTHER, old, edited),
+            (OTHER, lines(1600), "y = 2\n" + lines(1609)),
+        ]:
+            with self.subTest(path=path, length=len(after.splitlines())):
+                self.assertEqual(self.compare({APP: before}, {path: after}), (0, ""))
+
+    def test_rejects_unrelated_replacements(self):
+        old = function("read", 175)
+        new = function("write", 185).replace("x = 1", "save()")
+        for before, after, message in [
+            (
+                {APP: old},
+                {APP: new},
+                f"{APP}:1: write: function of 185 lines, new, may reach 150",
+            ),
+            (
+                {APP: old},
+                {OTHER: new},
+                f"{OTHER}:1: write: function of 185 lines, new, may reach 150",
+            ),
+            (
+                {APP: lines(1600)},
+                {OTHER: "save()\n" * 1610},
+                f"{OTHER}: file of 1610 lines, new, may reach 1500",
+            ),
+        ]:
+            with self.subTest(message=message):
+                status, output = self.compare(before, after)
+
+                self.assertEqual(status, 1)
+                self.assertTrue(output.startswith(message), output)
+
+    def test_spends_a_removed_function_only_once(self):
+        copies = function("first", 185) + function("second", 175)
+
+        status, output = self.compare({APP: function("old", 175)}, {OTHER: copies})
+
+        self.assertEqual(status, 1)
+        self.assertEqual(len(output.splitlines()), 1)
+        self.assertIn("second: function of 175 lines, new, may reach 150", output)
+
+    def test_chooses_an_origin_that_can_cover_the_move(self):
+        for a, b in [(175, 205), (205, 175)]:
+            before = function("one", a) + function("two", b)
+            self.assertEqual(
+                self.compare({APP: before}, {OTHER: function("moved", 186)}), (0, "")
+            )
+
+    def test_preserves_an_origin_needed_by_another_move(self):
+        body = [f"    read({i})\n" for i in range(179)]
+        original = "def first():\n" + "".join(body)
+        alternative = "def second():\n" + "    save()\n" * 35 + "".join(body[35:])
+        moved = "def new():\n" + "".join(body) + "    finish()\n"
+        other = "def last():\n" + "".join(body[:-35]) + "    load()\n" * 35
+        self.assertEqual(
+            self.compare({APP: original + alternative}, {OTHER: moved + other}),
+            (0, ""),
+        )
+
+    def test_uses_the_matching_functions_ceiling(self):
+        before = function("read", 175) + function("write", 210).replace(
+            "x = 1", "save()"
+        )
+
+        status, output = self.compare({APP: before}, {OTHER: function("load", 186)})
+
+        self.assertEqual(status, 1)
+        self.assertIn("load: function of 186 lines, new, may reach 185", output)
+
+    def test_requires_three_quarters_of_adjacent_pairs(self):
+        for common, expected in [(1201, 0), (1200, 1)]:
+            with self.subTest(common=common):
+                edited = lines(common) + "save()\n" * (1601 - common)
+
+                status, _ = self.compare({APP: lines(1601)}, {OTHER: edited})
+
+                self.assertEqual(status, expected)
+
+    def test_blank_lines_cannot_establish_a_move(self):
+        status, output = self.compare({APP: "\n" * 1600}, {OTHER: "\n" * 1600})
+
+        self.assertEqual(status, 1)
+        self.assertIn("file of 1600 lines, new, may reach 1500", output)
+
     def test_rejects_growth(self):
         for before, after, message in [
             ({}, {APP: lines(1501)}, f"{APP}: file of 1501 lines, new, may reach 1500"),

@@ -3,16 +3,20 @@
 import ast
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import groupby
 from math import log
 from pathlib import Path
 
+CANDIDATE_ERRORS = (OSError, ValueError)
 _PYTHON = re.compile(
     r"(?m)^(?:class +(?P<group>\w+)\b|(?P<indent>[ \t]*)(?:async +)?def +(?P<test>test_\w+)\()"
 )
-_WEB = re.compile(r"""(?m)^[ \t]*(?:it|test)\(\s*(["'])([^\r\n]+?)\1\s*,""")
+WEB_DECLARATION = re.compile(
+    r"""(?m)^[ \t]*(?:(?P<suite>(?:test\.)?describe|suite)|it|test)"""
+    r"""(?P<open>\()\s*(?P<title>"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')\s*,"""
+)
 _TREES = (
     "backend/tests",
     "backend/packages/printstash-core/tests",
@@ -124,7 +128,9 @@ def _rank(matches: list[_Match]) -> list[Candidate]:
     return ranked
 
 
-def ranked_tests(root: Path, query: str) -> list[Candidate]:
+def ranked_tests(
+    root: Path, query: str, web_test_scopes: Callable[[str], dict[str, str]]
+) -> list[Candidate]:
     """Append assertion matches without changing the order of named cases."""
     terms = _terms(query)
     if len(terms) < 2:
@@ -139,7 +145,7 @@ def ranked_tests(root: Path, query: str) -> list[Candidate]:
             if file.name.startswith("test_") and file.suffix == ".py":
                 pattern = _PYTHON
             elif file.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".e2e.ts")):
-                pattern = _WEB
+                pattern = WEB_DECLARATION
             else:
                 continue
             if file.is_symlink() or not file.is_file():
@@ -149,6 +155,16 @@ def ranked_tests(root: Path, query: str) -> list[Candidate]:
             scope = file_terms
             group = None
             text = file.read_text(encoding="utf-8")
+            suites = {}
+            if pattern == WEB_DECLARATION and any(
+                (terms - file_terms) & _terms(match["title"])
+                for match in WEB_DECLARATION.finditer(text)
+                if match["suite"]
+            ):
+                try:
+                    suites = web_test_scopes(path)
+                except CANDIDATE_ERRORS:
+                    continue
             lines = text.split("\n")
             line = offset = 0
             for match in pattern.finditer(text):
@@ -162,7 +178,14 @@ def ranked_tests(root: Path, query: str) -> list[Candidate]:
                         scope = file_terms
                     title = match["test"]
                 else:
-                    title = match[2]
+                    if match["suite"]:
+                        continue
+                    title = match["title"][1:-1]
+                    scope = (
+                        file_terms | (terms & _terms(suites[title]))
+                        if title in suites
+                        else file_terms
+                    )
                 matched = terms & _terms(title)
                 if not matched and not scope:
                     continue

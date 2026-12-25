@@ -252,7 +252,27 @@ class _DeleteFilters(_ScopedReferences):
             self.deleted_at(right) and self.is_null(left)
         )
 
+    def null_keyword(self, keyword: ast.keyword) -> bool:
+        if keyword.arg is not None:
+            return keyword.arg == "deleted_at" and self.is_null(keyword.value)
+        if isinstance(keyword.value, ast.Dict):
+            return any(
+                isinstance(key, ast.Constant)
+                and key.value == "deleted_at"
+                and self.is_null(value)
+                for key, value in zip(
+                    keyword.value.keys, keyword.value.values, strict=True
+                )
+            )
+        return False
+
     def visit_Call(self, node: ast.Call) -> None:
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "filter_by"
+            and any(map(self.null_keyword, node.keywords))
+        ):
+            self.lines.append(node.lineno)
         if (
             isinstance(node.func, ast.Attribute)
             and node.func.attr
@@ -315,6 +335,10 @@ class TestSoftDeleteScopes:
             "missing() == Model.deleted_at",
             "Model.deleted_at != absent",
             "col(PrintJob.deleted_at).is_not_distinct_from(None)",
+            "select(PrintJob).filter_by(deleted_at=None)",
+            "session.query(Model).filter_by(id=1, deleted_at=absent)",
+            "query.filter_by(deleted_at=sa.null())",
+            "query.filter_by(**{'deleted_at': None})",
             "renamed.isnot_distinct_from(absent)",
             "sa.null().is_distinct_from(column(Model.deleted_at))",
             "empty().is_not_distinct_from(renamed)",
@@ -347,6 +371,10 @@ class TestSoftDeleteScopes:
         "expression",
         [
             "live(User)",
+            "query.filter_by(created_at=None)",
+            "query.filter_by(deleted_at=timestamp)",
+            "query.filter_by(**{'created_at': None})",
+            "User(deleted_at=None)",
             "from sqlalchemy import null\nnull = other\nModel.deleted_at != null()",
             "from sqlalchemy import null\n[Model.deleted_at == null() for null in funcs]",
             "from other import null\nModel.deleted_at == null()",

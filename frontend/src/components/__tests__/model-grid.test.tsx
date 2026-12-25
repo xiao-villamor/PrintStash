@@ -1803,7 +1803,6 @@ describe("ModelBrowser", () => {
   });
 
   it("releases the inspector shortcut when Documents takes over", async () => {
-    const user = userEvent.setup();
     const { unmount } = renderVault({
       withTopBar: true,
       historyProbe: true,
@@ -1821,12 +1820,13 @@ describe("ModelBrowser", () => {
     const trigger = await details();
     expect(shortcut()).toBe(false);
     expect(trigger).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByText("Open documents location"));
-    await screen.findByRole("heading", { name: "Documents" });
+    fireEvent.click(screen.getByText("Open documents location"));
+    expect(await screen.findByRole("heading", { name: "Documents", level: 2 })).toBeVisible();
+    expect(trigger).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show or hide details" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Model details" })).toBeNull();
     expect(shortcut()).toBe(true);
-    await user.click(screen.getByText("History back"));
+    fireEvent.click(screen.getByText("History back"));
     expect(await details()).toHaveAttribute("aria-pressed", "true");
     unmount();
     expect(shortcut()).toBe(true);

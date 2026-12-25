@@ -118,7 +118,9 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
     for capture in session.exec(
         select(ProvenanceCapture)
         .where(col(ProvenanceCapture.provenance_source_id).in_(source_ids))
-        .order_by(col(ProvenanceCapture.captured_at).desc())
+        .order_by(
+            col(ProvenanceCapture.captured_at).desc(), col(ProvenanceCapture.id).desc()
+        )
     ).all():
         captures_by_source[capture.provenance_source_id].append(
             ProvenanceCaptureSummaryRead(

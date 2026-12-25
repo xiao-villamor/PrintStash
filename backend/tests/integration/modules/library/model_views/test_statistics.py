@@ -18,6 +18,7 @@ from app.db.models import FileType, PrintJobState
 from app.modules.library.model_views.statistics import (
     StatsWindow,
     print_statistics,
+    printer_print_history_jobs,
     stats_window,
 )
 
@@ -368,3 +369,34 @@ class TestPrintStatisticsRankings:
             result.total_print_time_s,
             result.top_models,
         ) == (0, None, None, 0, [])
+
+
+class TestPrinterPrintHistoryJobs:
+    def test_pages_tied_jobs_within_one_printer_window(
+        self, db_session, make_printer, make_finished_print
+    ) -> None:
+        printer = make_printer()
+        first = make_finished_print(printer=printer, finished_at=START)
+        second = make_finished_print(printer=printer, finished_at=START)
+        make_finished_print(printer=make_printer(), finished_at=MIDDLE)
+        make_finished_print(printer=printer, finished_at=END)
+        make_finished_print(printer=printer, finished_at=START - TICK)
+
+        def page(offset: int):
+            return printer_print_history_jobs(
+                db_session,
+                printer.id,
+                MARCH,
+                limit=1,
+                offset=offset,
+                state=None,
+                revision=None,
+            )
+
+        newest, oldest, empty = page(0), page(1), page(2)
+        assert [job.id for job in newest.items] == [second.id]
+        assert newest.has_more
+        assert [job.id for job in oldest.items] == [first.id]
+        assert not oldest.has_more
+        assert empty.items == []
+        assert not empty.has_more

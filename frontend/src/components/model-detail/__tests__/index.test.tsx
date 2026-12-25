@@ -1841,20 +1841,24 @@ describe("ModelDetail", () => {
         },
       });
       await openEdit(user);
-      await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
-      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      const editor = within(screen.getByRole("dialog", { name: "Edit Model details" }));
+      const name = editor.getByRole("textbox", { name: "Name" });
+      await user.click(name);
+      await user.paste(" draft");
+      await user.click(editor.getByRole("button", { name: "Save changes" }));
 
-      const review = await screen.findByRole("button", { name: "Review latest version" });
+      const review = await editor.findByRole("button", { name: "Review latest version" });
       const reads = () =>
         app.requestsWithMethod("GET").filter(({ url }) => url === "/api/v1/models/1");
       await waitFor(() => expect(reads()).toHaveLength(1));
       await user.click(review);
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Review latest version" })).not.toBeDisabled(),
-      );
+      await waitFor(() => {
+        expect(review).toBeInTheDocument();
+        expect(review).toBeEnabled();
+      });
 
-      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
+      expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      expect(editor.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
       expect(reads()).toHaveLength(2);
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });

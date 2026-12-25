@@ -11,15 +11,23 @@ is merged.
 What is already over its limit may grow by 10 lines per change, so a small fix
 needs no refactor. Successive changes can add up. Crossing a limit gets no
 allowance. A long function or file may move or be renamed: it takes the place of
-one the same change removes, with the same allowance. Tests are out of scope, as are
-the generated and vendored files that check_comments.py excludes.
+one the same change removes, with the same allowance. A move must retain at
+least 75% of the larger count of adjacent nonblank line pairs, ignoring outer
+whitespace. Counting repetitions preserves local order without a sequence diff.
+A substantial rewrite or a lack of pairs counts as new.
+
+Tests are out of scope, as are the generated and vendored files that
+check_comments.py excludes.
 """
 
 import argparse
 import re
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from functools import cached_property
+from itertools import pairwise
 
 from check_comments import excluded, git, language, tree
 from tree_sitter_language_pack import get_parser
@@ -37,6 +45,7 @@ TEST = re.compile(r"/(?:__tests__|test-support)/|\.(?:test|spec)\.\w+$")
 FILE_LIMIT = 1500
 FUNCTION_LIMIT = 150
 ALLOWANCE = 10
+MOVE_THRESHOLD = 0.75
 FUNCTIONS = {
     "function_definition",
     "function_declaration",
@@ -98,25 +107,55 @@ def functions(path, source):
         pending.extend((child, scope) for child in node.named_children)
 
 
+@dataclass
+class Entry:
+    size: int
+    place: str
+    pairs: Counter[tuple[bytes, bytes]]
+
+    @cached_property
+    def pair_count(self):
+        return self.pairs.total()
+
+    def similarity(self, other):
+        total = max(self.pair_count, other.pair_count)
+        if not total or min(self.pair_count, other.pair_count) < MOVE_THRESHOLD * total:
+            return 0
+        return (self.pairs & other.pairs).total() / total
+
+
+def line_pairs(lines):
+    return Counter(pairwise(line for raw in lines if (line := raw.strip())))
+
+
 def measure(ref, paths):
     """Sizes by identity, with a printable place for each.
 
     Functions sharing a qualified name are told apart by length rank, so a
     short one added above a long one does not look like growth.
     """
-    files, routines, places = {}, {}, {}
+    files, routines = {}, {}
     for path in paths:
         source = git("cat-file", "blob", f"{ref}:{path}")
-        files[path] = source.count(b"\n") + (not source.endswith(b"\n"))
-        places[path] = path
+        lines = source.split(b"\n")
+        size = len(lines) - (lines[-1] == b"")
+        files[path] = Entry(
+            size, path, line_pairs(lines) if size > FILE_LIMIT else Counter()
+        )
         named = defaultdict(list)
         for name, line, length in functions(path, source):
             named[name].append((length, line))
         for name, found in named.items():
             for rank, (length, line) in enumerate(sorted(found, reverse=True)):
-                routines[path, name, rank] = length
-                places[path, name, rank] = f"{path}:{line}: {name}"
-    return {"file": files, "function": routines}, places
+                pairs = (
+                    line_pairs(lines[line - 1 : line - 1 + length])
+                    if length > FUNCTION_LIMIT
+                    else Counter()
+                )
+                routines[path, name, rank] = Entry(
+                    length, f"{path}:{line}: {name}", pairs
+                )
+    return {"file": files, "function": routines}
 
 
 def ceiling(earlier, limit):
@@ -124,18 +163,46 @@ def ceiling(earlier, limit):
     return earlier + ALLOWANCE if earlier > limit else limit
 
 
+def claim_move(target, eligible, claims, seen):
+    """Reassign earlier matches when only one origin can cover this target."""
+    for origin in eligible[target]:
+        if origin in seen:
+            continue
+        seen.add(origin)
+        if origin not in claims or claim_move(claims[origin], eligible, claims, seen):
+            claims[origin] = target
+            return True
+    return False
+
+
 def growth(before, after, limit):
-    """Yield (key, size, earlier size, most allowed) for each entry over its ceiling."""
-    freed = sorted(
-        size for key, size in before.items() if size > limit and key not in after
-    )
-    for key, size in sorted(after.items(), key=lambda item: -item[1]):
-        moved = key not in before and freed
-        allowed = ceiling(freed[-1] if moved else before.get(key, 0), limit)
-        if size > allowed:
-            yield key, size, before.get(key), allowed
-        elif moved and size > limit:
-            freed.pop()
+    """Yield (entry, earlier entry, most allowed) for each entry over its ceiling."""
+    freed = {
+        key: entry
+        for key, entry in before.items()
+        if entry.size > limit and key not in after
+    }
+    eligible = {}
+    claims = {}
+    for key, entry in sorted(after.items(), key=lambda item: -item[1].size):
+        if entry.size <= limit:
+            break
+        earlier = before.get(key)
+        allowed = ceiling(earlier.size, limit) if earlier else limit
+        if earlier is None and freed:
+            eligible[key] = []
+            for origin, old in freed.items():
+                if entry.similarity(old) < MOVE_THRESHOLD:
+                    continue
+                maximum = ceiling(old.size, limit)
+                if entry.size <= maximum:
+                    eligible[key].append(origin)
+                elif origin not in claims:
+                    allowed = max(allowed, maximum)
+            if claim_move(key, eligible, claims, set()):
+                continue
+        if entry.size > allowed:
+            yield entry, earlier, allowed
 
 
 def tracked(ref):
@@ -150,15 +217,15 @@ def check(base, head):
         .decode()
         .split("\0")
     )
-    before, _ = measure(base, sorted(changed & tracked(base)))
-    after, places = measure(head, sorted(changed & tracked(head)))
+    before = measure(base, sorted(changed & tracked(base)))
+    after = measure(head, sorted(changed & tracked(head)))
     failed = False
     for kind, limit in (("file", FILE_LIMIT), ("function", FUNCTION_LIMIT)):
-        for key, size, earlier, allowed in growth(before[kind], after[kind], limit):
+        for entry, earlier, allowed in growth(before[kind], after[kind], limit):
             failed = True
-            origin = f"was {earlier}" if earlier else "new"
+            origin = f"was {earlier.size}" if earlier else "new"
             print(
-                f"{places[key]}: {kind} of {size} lines, {origin}, may reach {allowed}. "
+                f"{entry.place}: {kind} of {entry.size} lines, {origin}, may reach {allowed}. "
                 f"{ADVICE[kind]}"
             )
     return int(failed)
@@ -166,12 +233,12 @@ def check(base, head):
 
 def inventory(head):
     head = tree(head)
-    sizes, places = measure(head, sorted(tracked(head)))
+    sizes = measure(head, sorted(tracked(head)))
     for kind, limit in (("file", FILE_LIMIT), ("function", FUNCTION_LIMIT)):
-        over = {key: size for key, size in sizes[kind].items() if size > limit}
+        over = [entry for entry in sizes[kind].values() if entry.size > limit]
         print(f"{len(over)} {kind}s over {limit} lines")
-        for key in sorted(over, key=lambda key: (-over[key], places[key])):
-            print(f"{over[key]:6} {places[key]}")
+        for entry in sorted(over, key=lambda item: (-item.size, item.place)):
+            print(f"{entry.size:6} {entry.place}")
     return 0
 
 

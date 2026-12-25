@@ -239,7 +239,41 @@ class TestShareFileOr404:
         assert raised.value.kind is ErrorKind.NOT_FOUND
 
 
+class TestListShares:
+    def test_orders_simultaneous_links_by_descending_id(self, db_session: Session):
+        model = _model(db_session, "simultaneous-links")
+        first, _ = _create(db_session, model)
+        second, _ = _create(db_session, model)
+        older, _ = _create(db_session, model)
+        second.created_at = first.created_at
+        older.created_at = first.created_at - timedelta(seconds=1)
+        db_session.commit()
+
+        assert [row.id for row in share.list_shares(db_session, first.model_id)] == [
+            second.id,
+            first.id,
+            older.id,
+        ]
+
+
 class TestRecordAccess:
+    def test_counts_overlapping_views(self, db_session: Session) -> None:
+        model = _model(db_session, "shared-by-two")
+        link, token = _create(db_session, model)
+        other, _ = _create(db_session, model)
+
+        with Session(db_session.get_bind()) as second:
+            first_view = share.resolve_share(db_session, token)
+            second_view = share.resolve_share(second, token)
+            assert first_view.access_count == second_view.access_count == 0
+            share.record_access(db_session, first_view)
+            share.record_access(second, second_view)
+
+        db_session.refresh(link)
+        db_session.refresh(other)
+        assert link.access_count == 2
+        assert other.access_count == 0
+
     def test_counts_each_view(self, db_session: Session) -> None:
         model = _model(db_session, "counted-service")
         link, _ = _create(db_session, model)

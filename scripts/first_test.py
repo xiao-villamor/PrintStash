@@ -555,11 +555,35 @@ def nearby_workflows(query: str) -> list[str]:
     return [action for _, _, action in sorted(ranked)[:3]]
 
 
+def web_test_scopes(path: str) -> dict[str, str]:
+    from find_tests import WEB_DECLARATION
+
+    text = active_test_source(path)
+    declarations = {
+        match.start("open"): match for match in WEB_DECLARATION.finditer(text)
+    }
+    results: dict[str, str] = {}
+    parents: list[str] = []
+    for token in _SUITE_TOKEN.finditer(text):
+        if token[0] == "(":
+            declaration = declarations.get(token.start())
+            group = ""
+            if declaration:
+                if declaration["suite"]:
+                    group = declaration["title"][1:-1]
+                else:
+                    results[declaration["title"][1:-1]] = " ".join(parents)
+            parents.append(group)
+        elif token[0] == ")" and parents:
+            parents.pop()
+    return results
+
+
 def candidate_locations(query: str) -> list[str]:
-    from find_tests import ranked_tests
+    from find_tests import CANDIDATE_ERRORS, ranked_tests
 
     locations = []
-    for case in ranked_tests(ROOT, query):
+    for case in ranked_tests(ROOT, query, web_test_scopes):
         try:
             if case.path.endswith(".py"):
                 method = pytest_function(case.path, case.title, case.group)
@@ -581,7 +605,7 @@ def candidate_locations(query: str) -> list[str]:
                 ):
                     continue
                 label = case.title
-        except (OSError, ValueError):
+        except CANDIDATE_ERRORS:
             continue
         locations.append(f"{case.path}:{case.line}  {label}")
         if len(locations) == 5:

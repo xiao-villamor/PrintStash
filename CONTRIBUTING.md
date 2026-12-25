@@ -257,7 +257,8 @@ predict runtime conditions such as an unavailable service.
 
 For an unmapped scenario, run `python3 scripts/first_test.py --find` with
 two or more descriptive words. It ranks up to five file and line references
-from pytest, Vitest, Playwright and WebdriverIO. It checks names, paths and Python classes
+from pytest, Vitest, Playwright and WebdriverIO. It checks test names,
+paths, Python classes and literal titles of enclosing web test suites
 first. When several names match the same number of words, it shows
 distinct combinations of those words before repeating one.
 It fills any remaining slots using indented lines starting
