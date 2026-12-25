@@ -44,6 +44,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CollectionRole,
     FeedHoldReason,
+    File,
     FileRevisionStatus,
     FileType,
     JobKind,
@@ -1096,6 +1097,31 @@ class TestCheckCompatibility:
 class TestCreateBatch:
     """`POST /fleet/batches` — queue N copies of one file across the fleet."""
 
+    def test_reads_the_plates_once_away_from_the_event_loop(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+        sliced_container: File,
+        reads_on_the_loop: list[bool],
+    ) -> None:
+        printer = make_printer(status=PrinterStatus.READY)
+
+        response = client.post(
+            "/api/v1/fleet/batches",
+            headers=auth_headers,
+            json={
+                "file_id": sliced_container.id,
+                "quantity": 2,
+                "strategy": "manual",
+                "printer_id": printer.id,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert [job["plate_index"] for job in response.json()["jobs"]] == [10, 10]
+        assert reads_on_the_loop == [False]
+
     def test_refuses_an_automatic_strategy_from_a_non_superuser(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -1345,6 +1371,55 @@ class TestCreateBatch:
 
 
 class TestCreateQueueJob:
+    def test_reads_the_plates_once_away_from_the_event_loop(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+        sliced_container: File,
+        reads_on_the_loop: list[bool],
+    ) -> None:
+        printer = make_printer(status=PrinterStatus.READY)
+
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": sliced_container.id,
+                "strategy": "manual",
+                "printer_id": printer.id,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["plate_index"] == 10
+        assert reads_on_the_loop == [False]
+
+    def test_refuses_a_plate_the_container_does_not_have(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        make_printer: MakePrinter,
+        sliced_container: File,
+    ) -> None:
+        printer = make_printer(status=PrinterStatus.READY)
+
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": sliced_container.id,
+                "strategy": "manual",
+                "printer_id": printer.id,
+                "plate_index": 3,
+            },
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "embedded_gcode_not_found"
+        assert db_session.exec(select(PrintJob)).all() == []
+
     def test_create_queue_job_403_for_non_superuser_non_manual_strategy(
         self, client: TestClient, db_session: Session
     ) -> None:

@@ -41,6 +41,7 @@ from .contracts import (
     local_generation_token,
 )
 from .io import _copy_stream_create_only, fsync_directory
+from .local_namespaces import bulk_namespaces
 from .probes import probe_local_root
 
 logger = get_logger(__name__)
@@ -433,8 +434,7 @@ class LocalStorageBackend(StorageBackend):
         if pinned.st_dev != current.st_dev or pinned.st_ino != current.st_ino:
             raise StorageConfigurationError("storage_root_changed")
 
-    def _owned_namespace(self, path: Path) -> str | None:
-        resolved = path.resolve(strict=False)
+    def _namespace_roots(self) -> list[tuple[str, Path]]:
         roots: list[tuple[str, Path]] = [
             ("data", self.data_dir),
             ("thumb", self.thumb_dir),
@@ -443,7 +443,11 @@ class LocalStorageBackend(StorageBackend):
         if backup_root is not None:
             roots.append(("backup", backup_root))
         roots.extend((f"external:{root}", root) for root in self._external_roots)
-        for role, configured_root in roots:
+        return roots
+
+    def _owned_namespace(self, path: Path) -> str | None:
+        resolved = path.resolve(strict=False)
+        for role, configured_root in self._namespace_roots():
             root = Path(configured_root).resolve(strict=False)
             if resolved == root or resolved.is_relative_to(root):
                 return f"{role}:{root}"
@@ -454,6 +458,9 @@ class LocalStorageBackend(StorageBackend):
         if namespace is None:
             raise StorageCollisionError("storage_key_outside_managed_root")
         return namespace
+
+    def namespace_resolver(self) -> Callable[[str], str]:
+        return bulk_namespaces(self._namespace_roots())
 
     def validate_restore_key(self, key: str) -> None:
         path = self.direct_path(key)

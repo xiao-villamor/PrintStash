@@ -31,7 +31,7 @@ from ..library_source import timestamp as source_timestamp
 from ..linked_files import follow_moved_models, move_linked_file
 from .folder_homes import remote_archive_home, remote_collection
 from .indexing import model_for, reindex_changed
-from .remote_epoch import RemoteEpoch, is_archived
+from .remote_epoch import RemoteEpoch
 
 
 def remote_uri(library: ExternalLibrary, key: str) -> str:
@@ -162,7 +162,7 @@ def remote_placement(
                     File.external_library_id == library.id,
                     File.source_key == key,
                     live(File),
-                    ~is_archived(),
+                    ~archived_models.is_archived(),
                 )
             ).first()
             is not None

@@ -10,7 +10,10 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
+
+from sqlmodel import Session
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
@@ -18,6 +21,7 @@ from app.db.models import (
     ExternalLibrary,
     ExternalLibraryArchiveMode,
     ExternalLibraryCollectionMode,
+    File,
     JobKind,
     LibrarySourceKind,
 )
@@ -39,8 +43,9 @@ from .folder_homes import (
     mounted_archive_home,
     repair_mirrored_collection_names,
 )
+from .indexed_files import IndexedFile, rows_of
 from .indexing import reindex_changed
-from .mounted_archives import index_mounted_archives
+from .mounted_archives import index_mounted_archives, record_mounted_archives
 from .mounted_changes import MountedChanges, compare_with_catalog
 from .mounted_files import apply_moves, index_mounted_file
 from .pinned_tree import PinnedTree, open_pinned_file, walk_pinned
@@ -293,9 +298,11 @@ def _reconcile(
         )
         if library.collection_mode == ExternalLibraryCollectionMode.MIRROR:
             repair_mirrored_collection_names(
-                session, root, set(tree.files), changes.indexed
+                session, library_id, tree.files, changes.indexed
             )
-        changes.proposal.apply(session, changes.missing, summary, outcome)
+        changes.proposal.apply(
+            session, library_id, rows_of(session, changes.missing), summary, outcome
+        )
         report_archives(session, library_id, summary, outcome, indexing=indexing)
         return len(tree.files)
 
@@ -313,16 +320,8 @@ def _apply_present(
     apply_moves(session, library, tree, changes.moves, changes.indexed, summary)
     homes = ScanHomes()
     archive_home = mounted_archive_home(session, library, homes)
-    summary.archives = source_archives.record_archives(
-        session,
-        library,
-        [
-            source_archives.ArchiveSighting(entry.key, entry.size, entry.mtime)
-            for entry in tree.archives.values()
-        ],
-        scan=claim.token,
-        home=archive_home,
-        remark=False,
+    summary.archives = record_mounted_archives(
+        session, library, tree, scan=claim.token, home=archive_home
     )
     placement = archived_models.ArchivePlacement(
         uri=lambda key: str(root / key),
@@ -332,7 +331,12 @@ def _apply_present(
     outcome = archived_models.ArchiveOutcome()
     for new_key, old_key in changes.archive_moves.origins.items():
         outcome.moved += archived_models.move_archive(
-            session, library, old_key, new_key, changes.archives[old_key], placement
+            session,
+            library,
+            old_key,
+            new_key,
+            changes.vanished_archives[old_key],
+            placement,
         )
     _index_files(claim, tree, changes, homes, summary)
     if indexing:
@@ -346,6 +350,20 @@ def _apply_present(
             summary,
         )
     return outcome
+
+
+def _row_to_read(
+    session: Session, recorded: IndexedFile, listed: SourceMarkers, now: datetime
+) -> File | None:
+    """The row whose bytes must be read again, or ``None`` to leave it as it is.
+
+    The record decides for a file that did not change. A file that did is judged
+    again by its row as it is now, which may have been purged since.
+    """
+    if is_current(recorded, listed, now):
+        return None
+    row = session.get(File, recorded.id)
+    return None if row is None or is_current(row, listed, now) else row
 
 
 def _index_files(
@@ -367,16 +385,18 @@ def _index_files(
         progress.reading(index, entry.name)
         if path in changes.moves.files:
             continue
-        existing = changes.indexed.get(path)
+        recorded = changes.indexed.get(path)
         try:
-            if existing is None and entry.key in changes.tombstones:
+            if recorded is None and entry.key in changes.tombstones:
                 summary.skipped += 1
                 continue
-            if existing is not None and is_current(
-                existing, SourceMarkers(entry.size, entry.mtime), now
-            ):
-                summary.skipped += 1
-                continue
+            existing = None
+            if recorded is not None:
+                listed = SourceMarkers(entry.size, entry.mtime)
+                existing = _row_to_read(session, recorded, listed, now)
+                if existing is None:
+                    summary.skipped += 1
+                    continue
             with open_pinned_file(tree, entry) as read_path:
                 if existing is None:
                     index_mounted_file(

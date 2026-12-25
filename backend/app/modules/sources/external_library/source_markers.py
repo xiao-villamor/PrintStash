@@ -9,14 +9,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Protocol
 
 from app.core.time import ensure_utc
-from app.db.models import File
 
 from ..source_archives import MTIME_TOLERANCE_S
 
 HASH_MAX_AGE = timedelta(days=7)
 """How long unchanged markers are believed before the bytes are read again."""
+
+
+class RecordedMarkers(Protocol):
+    """What the catalog recorded when it last read a file's bytes."""
+
+    @property
+    def size_bytes(self) -> int: ...
+    @property
+    def source_mtime(self) -> float | None: ...
+    @property
+    def source_etag(self) -> str | None: ...
+    @property
+    def source_version_id(self) -> str | None: ...
+    @property
+    def source_verified_at(self) -> datetime | None: ...
 
 
 @dataclass(frozen=True)
@@ -28,7 +43,7 @@ class SourceMarkers:
     etag: str | None = None
     version_id: str | None = None
 
-    def match(self, file_row: File) -> bool:
+    def match(self, file_row: RecordedMarkers) -> bool:
         """Whether every marker the source offers equals the recorded one.
 
         A listing with no usable marker proves nothing, so it never matches.
@@ -58,12 +73,14 @@ class SourceMarkers:
         return usable
 
 
-def hash_due(file_row: File, now: datetime) -> bool:
+def hash_due(file_row: RecordedMarkers, now: datetime) -> bool:
     """Whether the bytes were last read too long ago to trust the markers."""
     verified_at = file_row.source_verified_at
     return verified_at is None or ensure_utc(verified_at) <= now - HASH_MAX_AGE
 
 
-def is_current(file_row: File, markers: SourceMarkers, now: datetime) -> bool:
+def is_current(
+    file_row: RecordedMarkers, markers: SourceMarkers, now: datetime
+) -> bool:
     """Whether a scan may skip an indexed file without reading it."""
     return markers.match(file_row) and not hash_due(file_row, now)

@@ -254,21 +254,14 @@ test.describe("work the server was doing when it died", () => {
       await recovered();
     });
 
-  for (const { again, repeat } of [
+  for (const { does, meanwhile } of [
+    { does: "only waits", meanwhile: async () => {} },
     {
-      again: "uploads the file again",
-      repeat: (page: Page, name: string, file: Upload) => submit(page, name, file),
-    },
-    {
-      again: "resumes the failed task",
-      repeat: async (page: Page, name: string, file: Upload) => {
-        await page.getByRole("button", { name: "Notifications" }).click();
-        await taskOf(page, name).locator('input[type="file"]').setInputFiles(file);
-        await page.getByRole("button", { name: "Notifications" }).click();
-      },
+      does: "uploads the file again",
+      meanwhile: (page: Page, name: string, file: Upload) => submit(page, name, file),
     },
   ])
-    test(`keeps one Model when a user who got no answer ${again}`, async ({ site }) => {
+    test(`keeps one Model when a user who got no answer ${does}`, async ({ site }) => {
       const name = "unanswered-upload";
       const file = mesh(name);
       const { installation, page } = await installed(site);
@@ -278,11 +271,11 @@ test.describe("work the server was doing when it died", () => {
       const recovered = await watch(page);
       lose();
       await page.getByRole("button", { name: "Notifications" }).click();
-      await expect(taskOf(page, name).getByText("failed", { exact: true })).toBeVisible();
+      await expect(taskOf(page, name).getByText("Waiting", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Notifications" }).click();
       await resume(installation.home, ["backend"]);
 
-      await repeat(page, name, file);
+      await meanwhile(page, name, file);
 
       await page.getByRole("button", { name: "Notifications" }).click();
       await expect(taskOf(page, name).getByText("completed", { exact: true }).first()).toBeVisible(

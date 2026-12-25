@@ -6,8 +6,11 @@ projections remain with the caller, so a mutation does not require HTTP output.
 
 from __future__ import annotations
 
+from itertools import batched
 from typing import List, Optional
 
+from sqlalchemy import NotNullable
+from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, delete, select
 
 import app.modules.library.revision_labels as models_revision_labels
@@ -33,13 +36,14 @@ from app.modules.library import (
     taxonomy,
 )
 from app.modules.library.edit_preconditions import (
-    EditKind,
     EditPrecondition,
-    etag,
+    claim_models,
     validate_batch,
 )
 from app.modules.library.edit_preconditions import claim as claim_edit
+from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
+    restore_models,
     soft_delete_models,
 )
 from app.schemas.editing import EditingBase
@@ -48,6 +52,7 @@ from app.schemas.models import (
     ModelBatchDelete,
     ModelBatchFailure,
     ModelBatchMove,
+    ModelBatchRestore,
     ModelBatchResult,
     ModelBatchTags,
     ModelEditBatchResult,
@@ -57,6 +62,8 @@ from app.schemas.models import (
     TagSetUpdate,
 )
 from app.schemas.saved_views import ModelStarRead
+
+_TAG_LINKS_PER_FLUSH = 1000
 
 
 def _live_model(session: Session, model_id: int) -> Model:
@@ -78,8 +85,6 @@ def _require_model_role(
         raise OperationError("root_collection_admin_required", kind=ErrorKind.FORBIDDEN)
     _require_collection_role(session, user, model.collection_id, minimum)
     return model
-
-
 
 
 def star_model(
@@ -131,97 +136,84 @@ def _dedupe_ids(ids: List[int]) -> List[int]:
     return out
 
 
-def _partition_editable_models(
-    session: Session, user: User, ids: List[int]
-) -> tuple[List[Model], List[ModelBatchFailure]]:
-    """Single-pass RBAC for batch ops: split ``ids`` into editable models and
-    per-id failures, preserving input order.
-
-    Replaces a per-model ``_require_model_role`` loop, which re-ran the same
-    "all of this user's grants" query once per model (an N+1 that scaled with
-    the selection). Here the models are fetched in one query and the editable
-    collection set is computed once. Failure reasons match the single-model
-    endpoint so the client sees the same ``reason`` strings.
-    """
-    rows = session.exec(
-        select(Model).where(Model.id.in_(ids), live(Model))  # type: ignore[union-attr]
-    ).all()
-    by_id = {m.id: m for m in rows}
-    # Superuser short-circuits inside accessible_collection_ids (returns every
-    # collection), so a single call covers both roles.
-    editable_ids = rbac.accessible_collection_ids(session, user, CollectionRole.EDIT)
-    editable: List[Model] = []
-    failed: List[ModelBatchFailure] = []
-    for mid in ids:
-        m = by_id.get(mid)
-        if m is None:
-            failed.append(ModelBatchFailure(model_id=mid, reason="model_not_found"))
-        elif m.collection_id is None:
-            if user.is_superuser:
-                editable.append(m)
-            else:
-                failed.append(
-                    ModelBatchFailure(
-                        model_id=mid, reason="root_collection_admin_required"
-                    )
-                )
-        elif m.collection_id in editable_ids:
-            editable.append(m)
-        else:
-            failed.append(
-                ModelBatchFailure(model_id=mid, reason="collection_permission_denied")
-            )
-    return editable, failed
-
-
 def _require_all_editable_models(
     session: Session, user: User, ids: List[int]
-) -> List[Model]:
-    editable, failed = _partition_editable_models(session, user, _dedupe_ids(ids))
-    if failed:
-        error_kind = (
-            ErrorKind.NOT_FOUND
-            if failed[0].reason == "model_not_found"
-            else ErrorKind.FORBIDDEN
+) -> List[int]:
+    """Refuse the batch on its first missing or forbidden Model, in input order.
+
+    Returns each id once. The reasons match the single-model endpoint.
+    """
+    unique_ids = _dedupe_ids(ids)
+    collections = {
+        model_id: collection_id
+        for model_id, collection_id in session.exec(
+            select(NotNullable(col(Model.id)), Model.collection_id).where(
+                col(Model.id).in_(unique_ids), live(Model)
+            )
         )
-        raise OperationError(failed[0].reason, kind=error_kind)
-    return editable
+    }
+    named = {id for id in collections.values() if id is not None}
+    roles = rbac.effective_roles_for_paths(
+        session,
+        user,
+        session.exec(
+            select(NotNullable(col(Collection.id)), Collection.path).where(
+                col(Collection.id).in_(named), live(Collection)
+            )
+        ).all(),
+    )
+    for model_id in unique_ids:
+        if model_id not in collections:
+            raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+        collection_id = collections[model_id]
+        if collection_id is None:
+            if not user.is_superuser:
+                raise OperationError(
+                    "root_collection_admin_required", kind=ErrorKind.FORBIDDEN
+                )
+        elif not rbac.role_allows(roles.get(collection_id), CollectionRole.EDIT):
+            raise OperationError(
+                "collection_permission_denied", kind=ErrorKind.FORBIDDEN
+            )
+    return unique_ids
+
+
+def _models_to_edit(session: Session, ids: List[int]) -> List[Model]:
+    """Read the Models again, locked, without the relationships an edit ignores."""
+    by_id = {
+        model.id: model
+        for model in session.exec(
+            select(Model)
+            .where(col(Model.id).in_(ids))
+            .order_by(col(Model.id))
+            .options(lazyload("*"))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    if len(by_id) != len(ids):
+        raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+    return [by_id[model_id] for model_id in ids]
 
 
 def _claim_batch_models(
     session: Session,
     user: User,
-    rows: list[Model],
+    ids: list[int],
     versions: dict[int, EditingBase] | None,
 ) -> tuple[list[Model], list[ModelBatchFailure]]:
-    if versions is None:
-        return rows, []
     begin_write(session, immediate=True)
-    claimed = []
-    failed = []
-    for row in rows:
-        row_id = row.id
-        try:
-            with session.begin_nested():
-                claim_edit(
-                    session,
-                    user,
-                    row,
-                    EditPrecondition(
-                        if_match=etag(
-                            EditKind.MODEL,
-                            row_id,
-                            versions[row_id].edit_version,
-                            versions[row_id].edit_epoch,
-                        )
-                    ),
-                )
-            claimed.append(row)
-        except OperationError as exc:
-            if exc.detail != "edit_conflict":
-                raise
-            failed.append(ModelBatchFailure(model_id=row_id, reason=exc.detail))
-    return claimed, failed
+    if versions is None:
+        return _models_to_edit(session, ids), []
+    claimed = claim_models(session, user, {id: versions[id] for id in ids})
+    return (
+        _models_to_edit(session, [id for id in ids if id in claimed]),
+        [
+            ModelBatchFailure(model_id=id, reason="edit_conflict")
+            for id in ids
+            if id not in claimed
+        ],
+    )
 
 
 def _edit_batch_result(
@@ -284,11 +276,11 @@ def batch_move_models(
         ):
             raise OperationError("batch_destination_changed", kind=ErrorKind.CONFLICT)
 
-        editable = _require_all_editable_models(
+        model_ids = _require_all_editable_models(
             session, current_user, payload.model_ids
         )
         editable, failed = _claim_batch_models(
-            session, current_user, editable, payload.expected_versions
+            session, current_user, model_ids, payload.expected_versions
         )
         if not editable:
             return ModelEditBatchResult(
@@ -326,6 +318,32 @@ def batch_move_models(
         return result
 
 
+def _add_tag_links(session: Session, model_ids: list[int], tag_ids: list[int]) -> None:
+    """Link every tag to every Model, skipping links that exist.
+
+    Written in blocks: a hundred tags on a full selection are 50,000 rows.
+    """
+    if not tag_ids:
+        return
+    linked = set(
+        session.exec(
+            select(ModelTagLink.model_id, ModelTagLink.tag_id).where(
+                col(ModelTagLink.model_id).in_(model_ids),
+                col(ModelTagLink.tag_id).in_(tag_ids),
+            )
+        )
+    )
+    missing = (
+        ModelTagLink(model_id=model_id, tag_id=tag_id)
+        for model_id in model_ids
+        for tag_id in tag_ids
+        if (model_id, tag_id) not in linked
+    )
+    for links in batched(missing, _TAG_LINKS_PER_FLUSH, strict=False):
+        session.add_all(links)
+        session.flush()
+
+
 def batch_tag_models(
     payload: ModelBatchTags,
     current_user: User,
@@ -340,11 +358,11 @@ def batch_tag_models(
             raise OperationError(
                 "collection_permission_denied", kind=ErrorKind.FORBIDDEN
             )
-        editable = _require_all_editable_models(
+        model_ids = _require_all_editable_models(
             session, current_user, payload.model_ids
         )
         editable, failed = _claim_batch_models(
-            session, current_user, editable, payload.expected_versions
+            session, current_user, model_ids, payload.expected_versions
         )
         if not editable:
             return ModelEditBatchResult(
@@ -375,30 +393,18 @@ def batch_tag_models(
             if tag is not None and tag.id is not None:
                 remove_tag_ids.append(tag.id)
 
-        succeeded: List[int] = []
+        succeeded = [m.id for m in editable if m.id is not None]
+        _add_tag_links(session, succeeded, [t.id for t in add_tags if t.id is not None])
+        if remove_tag_ids:
+            session.exec(
+                delete(ModelTagLink).where(
+                    col(ModelTagLink.model_id).in_(succeeded),
+                    col(ModelTagLink.tag_id).in_(remove_tag_ids),
+                )
+            )
         for m in editable:
-            model_id = m.id
-            if add_tags:
-                existing = set(
-                    session.exec(
-                        select(ModelTagLink.tag_id).where(
-                            ModelTagLink.model_id == model_id
-                        )
-                    ).all()
-                )
-                for t in add_tags:
-                    if t.id not in existing:
-                        session.add(ModelTagLink(model_id=model_id, tag_id=t.id))
-            if remove_tag_ids:
-                session.exec(
-                    delete(ModelTagLink).where(  # type: ignore[call-overload]
-                        ModelTagLink.model_id == model_id,
-                        ModelTagLink.tag_id.in_(remove_tag_ids),  # type: ignore[attr-defined]
-                    )
-                )
             m.updated_at = utcnow()
             session.add(m)
-            succeeded.append(model_id)
 
         content_changed(session, "model", succeeded)
         # Read trigger-produced versions while this transaction still owns
@@ -431,10 +437,6 @@ def batch_set_revision_labels(
                 raise OperationError("revision_not_supported", kind=ErrorKind.INVALID)
             ordered.append(row)
 
-        # Called for the authorization it enforces: it raises 404 for a model that is
-        # not there and 403 for one this user may not edit, on the first failure. The
-        # returned rows are not needed here, and a second "did every id come back?"
-        # check after it could never fire.
         _require_all_editable_models(
             session, current_user, [row.model_id for row in ordered]
         )
@@ -461,16 +463,81 @@ def batch_delete_models(
             raise OperationError(
                 "collection_permission_denied", kind=ErrorKind.FORBIDDEN
             )
-        editable = _require_all_editable_models(
+        model_ids = _require_all_editable_models(
             session, current_user, payload.model_ids
         )
-        soft_delete_models(session, editable)
+        soft_delete_models(session, _models_to_edit(session, model_ids))
         session.commit()
         return ModelBatchResult(
-            succeeded_ids=[m.id for m in editable],  # type: ignore[misc]
+            succeeded_ids=model_ids,
             failed=[],
-            succeeded_count=len(editable),
+            succeeded_count=len(model_ids),
             failed_count=0,
+        )
+
+
+def _restore_refusal(
+    session: Session,
+    user: User,
+    model: Model | None,
+    roles: dict[int | None, CollectionRole | None],
+) -> str | None:
+    if model is None:
+        return "model_not_found"
+    destination = restore_destination(session, model)
+    if destination is None and not user.is_superuser:
+        return "root_collection_admin_required"
+    if not rbac.role_allows(roles[destination], CollectionRole.EDIT):
+        return "collection_permission_denied"
+    return None
+
+
+def batch_restore_models(
+    payload: ModelBatchRestore, current_user: User, session: Session
+) -> ModelBatchResult:
+    with rollback_on_failure(session):
+        if not current_user.is_active:
+            raise OperationError(
+                "collection_permission_denied", kind=ErrorKind.FORBIDDEN
+            )
+        model_ids = _dedupe_ids(payload.model_ids)
+        begin_write(session, immediate=True)
+        by_id = {
+            model.id: model
+            for model in session.exec(
+                select(Model)
+                .where(col(Model.id).in_(model_ids))
+                .order_by(col(Model.id))
+                .with_for_update()
+            )
+        }
+        roles = rbac.effective_roles_for_collections(
+            session,
+            current_user,
+            [restore_destination(session, model) for model in by_id.values()],
+        )
+        refusals: dict[int, str] = {}
+        for model_id in model_ids:
+            reason = _restore_refusal(session, current_user, by_id.get(model_id), roles)
+            if reason is not None:
+                refusals[model_id] = reason
+        for model in restore_models(
+            session, [by_id[id] for id in model_ids if id not in refusals]
+        ):
+            assert model.id is not None
+            refusals[model.id] = "storage_cleanup_blocked"
+        session.commit()
+        succeeded = [id for id in model_ids if id not in refusals]
+        failed = [
+            ModelBatchFailure(model_id=id, reason=refusals[id])
+            for id in model_ids
+            if id in refusals
+        ]
+        return ModelBatchResult(
+            succeeded_ids=succeeded,
+            failed=failed,
+            succeeded_count=len(succeeded),
+            failed_count=len(failed),
         )
 
 

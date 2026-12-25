@@ -13,14 +13,21 @@ from app.modules.analytics.metric_catalog import (
     supports_calendar,
 )
 from app.modules.analytics.metric_labels import MetricLabels, metric_labels
+from app.modules.analytics.metric_ranking import RankingCut
 from app.modules.analytics.metric_reads import (
     Calendar,
     MetricFilters,
     MetricProjectionObservation,
     MetricRow,
+    RankingReport,
+    RankingTotals,
     WeekStart,
 )
-from app.modules.analytics.reads import MonthlyAnalyticsUnavailable, catalog_metric
+from app.modules.analytics.reads import (
+    MonthlyAnalyticsUnavailable,
+    catalog_metric,
+    catalog_ranking,
+)
 
 
 class CalendarSeriesReport(BaseModel):
@@ -75,12 +82,21 @@ class MetricReportRead(BaseModel):
     projection: MetricProjectionObservation
     rows: list[MetricRow]
     labels: MetricLabels
+    ranking: RankingTotals | None = None
 
 
 def read_metric_report(
-    session: Session, user: User, kind: MetricKind, filters: MetricFilters
+    session: Session,
+    user: User,
+    kind: MetricKind,
+    filters: MetricFilters,
+    cut: RankingCut | None = None,
 ) -> MetricReportRead | MonthlyAnalyticsUnavailable:
-    report = catalog_metric(session, user, kind, filters)
+    report = (
+        catalog_metric(session, user, kind, filters)
+        if cut is None
+        else catalog_ranking(session, user, kind, filters, cut)
+    )
     if isinstance(report, MonthlyAnalyticsUnavailable):
         return report
     return MetricReportRead(
@@ -91,4 +107,5 @@ def read_metric_report(
         projection=report.projection,
         rows=report.rows,
         labels=metric_labels(session, report.rows),
+        ranking=report.totals if isinstance(report, RankingReport) else None,
     )

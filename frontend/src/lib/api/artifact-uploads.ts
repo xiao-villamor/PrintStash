@@ -74,16 +74,21 @@ async function jsonRequest<T>(
   path: string,
   method: "POST",
   body?: ArtifactUploadJsonBody,
+  signal?: AbortSignal,
 ): Promise<T> {
   return requestApi<T>(path, {
     method,
     headers: body === undefined ? authHeaders() : jsonHeaders(),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
+    signal,
   });
 }
 
-export function createArtifactUpload(body: ArtifactUploadCreate): Promise<ArtifactUploadStatus> {
+export function createArtifactUpload(
+  body: ArtifactUploadCreate,
+  signal?: AbortSignal,
+): Promise<ArtifactUploadStatus> {
   return requestApi<ArtifactUploadStatus>("/api/v1/artifact-uploads", {
     method: "POST",
     headers: {
@@ -92,15 +97,19 @@ export function createArtifactUpload(body: ArtifactUploadCreate): Promise<Artifa
     },
     body: JSON.stringify(body),
     cache: "no-store",
+    signal,
   });
 }
 
-export function getArtifactUpload(id: string): Promise<ArtifactUploadStatus> {
-  return getJson(`/api/v1/artifact-uploads/${id}`);
+export function getArtifactUpload(id: string, signal?: AbortSignal): Promise<ArtifactUploadStatus> {
+  return getJson(`/api/v1/artifact-uploads/${id}`, { signal });
 }
 
-export function getArtifactUploadPlan(id: string): Promise<ArtifactUploadPlan> {
-  return getJson(`/api/v1/artifact-uploads/${id}/plan`);
+export function getArtifactUploadPlan(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ArtifactUploadPlan> {
+  return getJson(`/api/v1/artifact-uploads/${id}/plan`, { signal });
 }
 
 export async function putArtifactUploadChunk(
@@ -132,22 +141,32 @@ export function signArtifactUploadPart(
   id: string,
   partNumber: number,
   checksumSha256: string,
+  signal?: AbortSignal,
 ): Promise<{ url: string; method: "PUT"; headers: Record<string, string>; expires_at: string }> {
-  return jsonRequest(`/api/v1/artifact-uploads/${id}/parts/${partNumber}/sign`, "POST", {
-    checksum_sha256: checksumSha256,
-  });
+  return jsonRequest(
+    `/api/v1/artifact-uploads/${id}/parts/${partNumber}/sign`,
+    "POST",
+    {
+      checksum_sha256: checksumSha256,
+    },
+    signal,
+  );
 }
 
 export function recordArtifactUploadPart(
   id: string,
   partNumber: number,
   body: { size_bytes: number; checksum_sha256: string; etag: string },
+  signal?: AbortSignal,
 ): Promise<{ session: ArtifactUploadStatus; part: ArtifactUploadPart }> {
-  return jsonRequest(`/api/v1/artifact-uploads/${id}/parts/${partNumber}`, "POST", body);
+  return jsonRequest(`/api/v1/artifact-uploads/${id}/parts/${partNumber}`, "POST", body, signal);
 }
 
-export function finalizeArtifactUpload(id: string): Promise<ArtifactUploadStatus> {
-  return jsonRequest(`/api/v1/artifact-uploads/${id}/finalize`, "POST");
+export function finalizeArtifactUpload(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ArtifactUploadStatus> {
+  return jsonRequest(`/api/v1/artifact-uploads/${id}/finalize`, "POST", undefined, signal);
 }
 
 export async function abortArtifactUpload(id: string): Promise<ArtifactUploadStatus> {

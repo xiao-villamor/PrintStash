@@ -125,7 +125,14 @@ async def enqueue_part(
         stock = await builds.observe_enqueue_stock(
             session, user, build, part_id, payload
         )
-        jobs = builds.enqueue(session, user, build, part_id, payload, stock=stock)
+        plate = (
+            await builds.read_enqueue_plate(session, user, build, part_id, payload)
+            if stock is None
+            else None
+        )
+        jobs = builds.enqueue(
+            session, user, build, part_id, payload, stock=stock, plate=plate
+        )
     except fleet.FleetError as exc:
         raise HTTPException(
             409 if exc.code == "material_mismatch_confirmation_required" else 400,

@@ -22,7 +22,7 @@ from app.db.models import (
     LibrarySourceKind,
 )
 from app.db.scopes import live
-from app.modules.library import trash
+from app.modules.library import source_tombstones, trash
 from app.modules.sources import external_library
 from app.modules.sources.external_library import remote_scan, remote_slice
 from app.modules.sources.library_source import SourceContent, SourceEntry, SourcePage
@@ -729,7 +729,9 @@ class TestRemoteScanSafety:
         existing = _indexed(db_session, library, key)
         existing.deleted_at = utcnow()
         db_session.add(existing)
-        trash.record_source_tombstone(db_session, existing, "revision_trashed")
+        source_tombstones.record_source_tombstones(
+            db_session, [existing], "revision_trashed"
+        )
         db_session.commit()
 
         trash.restore_resource(db_session, existing)

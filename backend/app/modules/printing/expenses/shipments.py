@@ -7,7 +7,7 @@ from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
-from app.db.models import User
+from app.db.models import AnalyticsFactKind, User
 from app.db.models.shipments import (
     Shipment,
     ShipmentAction,
@@ -17,7 +17,7 @@ from app.db.models.shipments import (
 )
 from app.db.scopes import live
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
-from app.modules.analytics.outbox import invalidate_costs
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.expenses import shipment_inventory as inventory
 from app.modules.printing.expenses import shipment_receipts as receipts
 from app.modules.printing.expenses.allocation import ReturnedPositions, return_positions
@@ -355,7 +355,7 @@ def _record(
         )
     )
     session.flush()
-    invalidate_costs(session)
+    record_cost_changes(session, AnalyticsFactKind.COST_SHIPMENT, [result.id])
     return result
 
 

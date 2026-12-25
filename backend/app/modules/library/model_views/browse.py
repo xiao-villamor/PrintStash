@@ -35,15 +35,12 @@ import hashlib
 import hmac
 import json
 import re
-from datetime import datetime
-from decimal import Decimal
 from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import Float, and_, case, cast, func, literal, or_, select, union_all
+from sqlalchemy import Float, cast, func, literal, or_, select
 from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import set_committed_value
-from sqlalchemy.sql import Subquery
 from sqlmodel import Session, col
 
 from app.core.config import settings
@@ -72,6 +69,12 @@ from app.schemas.library_browse import (
     BrowsePage,
     BrowseQuery,
     BrowseRevisionRead,
+    BrowseSelectionCollection,
+    BrowseSelectionModel,
+    BrowseSelectionMultipart,
+    BrowseSelectionPage,
+    BrowseSelectionQuery,
+    BrowseSelectionTag,
     BrowseThumbnail,
     BrowseThumbnailsRead,
     CollectionPreviewRead,
@@ -81,80 +84,34 @@ from app.schemas.library_browse import (
 from app.schemas.models import ModelFilters, ModelSort
 
 from .access import accessible_live_model_ids_stmt
-from .filters import filtered_with_rank
+from .browse_entries import BrowseEntries, CardOrder, Cards, Position, SelectedEntry
+from .filters import filtered_with_rank, names_its_models
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
-from .projections import mesh_facts
+from .projections import mesh_facts, model_tags
 from .thumbnails import thumb_url
 
 
-class Position(BaseModel):
-    """The last row shown, in the view's order."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    value_type: Literal["null", "text", "number", "decimal", "datetime"]
-    value: str | float | None
-    kind: BrowseKind
-    id: int = Field(gt=0, le=2**63 - 1)
-
-
-class Cursor(BaseModel):
+class _Continuation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: Literal[2] = 2
     key: str
     authorization: str
     # Set only for a corpus-relative order (search relevance).
     revision: str | None
-    after: Position
     total: int = Field(ge=0)
     direct: bool
 
 
+class Cursor(_Continuation):
+    after: Position
+
+
+class SelectionCursor(_Continuation):
+    selected: SelectedEntry
+
+
 _LEGACY_OFFSET_CURSOR = re.compile(rb'^\{"version":1,')
-
-
-def _position(row) -> Position:
-    value = row.value
-    kind = BrowseKind(row.kind)
-    if value is None:
-        return Position(value_type="null", value=None, kind=kind, id=row.id)
-    if isinstance(value, datetime):
-        return Position(
-            value_type="datetime", value=value.isoformat(), kind=kind, id=row.id
-        )
-    if isinstance(value, str):
-        return Position(value_type="text", value=value, kind=kind, id=row.id)
-    if isinstance(value, Decimal):
-        # An exact aggregate (PostgreSQL avg) keeps its digits: a float would
-        # compare unequal to the stored value and repeat or skip the row.
-        return Position(value_type="decimal", value=str(value), kind=kind, id=row.id)
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return Position(value_type="number", value=float(value), kind=kind, id=row.id)
-    raise TypeError(f"browse_sort_value_unsupported:{type(value).__name__}")
-
-
-def _after(session: Session, source, position: Position, *, descending: bool):
-    """Rows strictly after ``position`` in ``_page_items``' order."""
-    column = source.c.value
-    tie = or_(
-        source.c.kind > position.kind.value,
-        and_(source.c.kind == position.kind.value, source.c.id > position.id),
-    )
-    if position.value_type == "null":
-        return and_(column.is_(None), tie)
-    value: object = position.value
-    if position.value_type == "datetime":
-        value = datetime.fromisoformat(str(position.value))
-    elif position.value_type == "decimal":
-        value = Decimal(str(position.value))
-    elif position.value_type == "text":
-        # The order compares folded names under an explicit collation; the
-        # comparison must use the same one.
-        column = column.collate(
-            "C" if session.get_bind().dialect.name == "postgresql" else "BINARY"
-        )
-    beyond = column < value if descending else column > value
-    return or_(source.c.value.is_(None), beyond, and_(column == value, tie))
 
 
 def revision(session: Session) -> BrowseRevisionRead:
@@ -220,7 +177,7 @@ def _key(user: User, query: BrowseQuery) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _encode(cursor: Cursor) -> str:
+def _encode(cursor: _Continuation) -> str:
     data = (
         base64.urlsafe_b64encode(cursor.model_dump_json().encode()).decode().rstrip("=")
     )
@@ -230,7 +187,7 @@ def _encode(cursor: Cursor) -> str:
     return f"{data}.{signature}"
 
 
-def _decode(token: str, key: str) -> Cursor:
+def _decode[C: _Continuation](token: str, key: str, contract: type[C]) -> C:
     try:
         data, signature = token.split(".")
         expected = hmac.new(
@@ -245,7 +202,7 @@ def _decode(token: str, key: str) -> Cursor:
             legacy = True
         else:
             legacy = False
-            parsed = Cursor.model_validate_json(payload)
+            parsed = contract.model_validate_json(payload)
             if parsed.key != key:
                 raise ValueError("binding")
     except (ValueError, binascii.Error, ValidationError) as exc:
@@ -271,31 +228,29 @@ def _visible_collections(session: Session, user: User):
     return rbac.accessible_collection_ids_stmt(session, user)
 
 
-def _live_folder_scope(entity, visible, user):
-    return or_(
-        col(entity.collection_id).in_(visible),
-        col(entity.collection_id).is_(None) if user.is_superuser else literal(False),
-    )
-
-
 def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
-    stmt = select(MultipartModel).where(
-        live(MultipartModel), _live_folder_scope(MultipartModel, visible, user)
-    )
+    """Matching sets. ``BrowseEntries`` checks an administrator's folders."""
+    folder = col(MultipartModel.collection_id)
+    stmt = select(MultipartModel).where(live(MultipartModel))
+    if not user.is_superuser:
+        stmt = stmt.where(folder.in_(visible))
     if filters.collection:
         path = filters.collection.strip().strip("/").lower()
-        folders = select(col(Collection.id)).where(
-            live(Collection),
-            col(Collection.path) == path
+        folders = select(col(Collection.id)).where(live(Collection))
+        stmt = stmt.where(
+            folder == folders.where(col(Collection.path) == path).scalar_subquery()
             if filters.direct
-            else or_(
-                col(Collection.path) == path,
-                col(Collection.path).startswith(path + "/"),
-            ),
+            else folder.in_(
+                folders.where(
+                    or_(
+                        col(Collection.path) == path,
+                        col(Collection.path).startswith(path + "/"),
+                    )
+                )
+            )
         )
-        stmt = stmt.where(col(MultipartModel.collection_id).in_(folders))
     elif filters.direct:
-        stmt = stmt.where(col(MultipartModel.collection_id).is_(None))
+        stmt = stmt.where(folder.is_(None))
     for tag in dict.fromkeys(
         value.strip().lower() for value in filters.tag if value.strip()
     ):
@@ -356,67 +311,93 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
         members, _rank = filtered_with_rank(
             session, user, member_filters, visible=visible
         )
-        members = members.where(_live_folder_scope(Model, visible, user))
-        stmt = stmt.where(
-            col(MultipartModel.id).in_(
-                select(col(MultipartModelChoice.multipart_model_id)).where(
-                    or_(
-                        col(MultipartModelChoice.source_file_id).is_(None),
-                        col(MultipartModelChoice.source_file_id).in_(
-                            select(col(File.id)).where(live(File))
-                        ),
-                    ),
-                    col(MultipartModelChoice.model_id).in_(
-                        members.with_only_columns(col(Model.id))
-                    ),
+        if user.is_superuser:
+            members = members.where(rbac.in_live_folder(col(Model.collection_id)))
+        chosen = select(col(MultipartModelChoice.multipart_model_id)).where(
+            or_(
+                col(MultipartModelChoice.source_file_id).is_(None),
+                select(col(File.id))
+                .where(
+                    col(File.id) == col(MultipartModelChoice.source_file_id),
+                    live(File),
                 )
+                .correlate(MultipartModelChoice)
+                .exists(),
             )
         )
+        member = col(MultipartModelChoice.model_id)
+        members = members.with_only_columns(col(Model.id))
+        if names_its_models(member_filters):
+            stmt = stmt.where(
+                col(MultipartModel.id).in_(chosen.where(member.in_(members)))
+            )
+        else:
+            of_set = chosen.where(
+                col(MultipartModelChoice.multipart_model_id) == col(MultipartModel.id),
+                members.where(col(Model.id) == member)
+                .correlate(MultipartModelChoice)
+                .exists(),
+            )
+            stmt = stmt.where(of_set.correlate(MultipartModel).exists())
     return stmt
 
 
-class _Source(NamedTuple):
-    entries: Subquery
-    # Ordered by search rank, which depends on the whole corpus.
-    ranked: bool
-
-
-def _source(session: Session, user: User, query: BrowseQuery) -> _Source:
+def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
     models, rank = filtered_with_rank(session, user, filters, visible=visible)
-    models = models.where(_live_folder_scope(Model, visible, user))
-    if query.view is LibraryView.MULTIPART:
-        models = models.where(literal(False))
-    models, value = _sort_value_and_statement(models, query.sort, rank)
+    ordered, value = _sort_value_and_statement(models, query.sort, rank)
     if query.sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
+        order = CardOrder.NAME
         value = _fold(session, col(Model.name))
         group_value = _fold(session, col(MultipartModel.name))
     elif query.sort in (ModelSort.DATE_ASC, ModelSort.DATE_DESC) or (
         query.sort is ModelSort.RELEVANCE and rank is None
     ):
+        order = CardOrder.DATE
         group_value = col(MultipartModel.updated_at)
     else:
+        order = (
+            CardOrder.RANK if query.sort is ModelSort.RELEVANCE else CardOrder.METRIC
+        )
         group_value = cast(
             literal(None), value.type if value.type is not None else Float
         )
-    model_rows = models.with_only_columns(
-        col(Model.id).label("id"),
-        literal(BrowseKind.MODEL.value).label("kind"),
-        value.label("value"),
+    groups = _multipart_statement(session, user, filters, visible)
+    group_cards = Cards(
+        BrowseKind.MULTIPART,
+        MultipartModel,
+        matching=groups,
+        ordered=groups,
+        value=group_value,
     )
-    groups = _multipart_statement(session, user, filters, visible).with_only_columns(
-        col(MultipartModel.id).label("id"),
-        literal(BrowseKind.MULTIPART.value).label("kind"),
-        group_value.label("value"),
+    model_cards = Cards(
+        BrowseKind.MODEL, Model, matching=models, ordered=ordered, value=value
     )
-    return _Source(
-        union_all(model_rows, groups).subquery("browse_entries"),
-        ranked=query.sort is ModelSort.RELEVANCE and rank is not None,
+    one_folder = ModelFilters(
+        collection=filters.collection if filters.direct else None,
+        direct=filters.direct,
+    )
+    return BrowseEntries(
+        (group_cards,)
+        if query.view is LibraryView.MULTIPART
+        else (model_cards, group_cards),
+        order=order,
+        descending=query.sort
+        in {
+            ModelSort.DATE_DESC,
+            ModelSort.NAME_DESC,
+            ModelSort.SUCCESS_DESC,
+            ModelSort.PRINTED_DESC,
+            ModelSort.RELEVANCE,
+        },
+        superuser=user.is_superuser,
+        narrowed=not user.is_superuser or filters != one_folder,
+        named=names_its_models(filters),
     )
 
 
-def _confirm_access(session: Session, authorization_revision: str) -> None:
+def confirm_access(session: Session, authorization_revision: str) -> None:
     """Reject a snapshot read whose access changed before it was published."""
     if revision(session).authorization_revision != authorization_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
@@ -426,18 +407,45 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
     with read_snapshot(session) as snapshot:
         page = _page_items(session, user, query, snapshot=snapshot)
     if snapshot:
-        _confirm_access(session, page.authorization_revision)
+        confirm_access(session, page.authorization_revision)
     return page
 
 
-def _page_items(
-    session: Session, user: User, query: BrowseQuery, *, snapshot: bool
-) -> BrowsePage:
+class _Listing[C: _Continuation](NamedTuple):
+    """One authorized view of the library, at its start or a continuation."""
+
+    authority: BrowseRevisionRead
+    geometry: bool
+    key: str
+    cursor: C | None
+    entries: BrowseEntries
+    pinned_revision: str | None
+    total: int
+    direct: bool
+
+    def continuation(self) -> dict[str, str | int | bool | None]:
+        return {
+            "key": self.key,
+            "authorization": self.authority.authorization_revision,
+            "revision": self.pinned_revision,
+            "total": self.total,
+            "direct": self.direct,
+        }
+
+    def require_unchanged(self, session: Session) -> None:
+        if _bound(revision(session), geometry=self.geometry) != _bound(
+            self.authority, geometry=self.geometry
+        ):
+            raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+
+
+def _open_listing[C: _Continuation](
+    session: Session, user: User, query: BrowseQuery, contract: type[C]
+) -> _Listing[C]:
+    """Resolve who reads, which view, and from where, for every read of its items."""
     authenticated_version = user.auth_version
     authority = revision(session)
     browse_revision = authority.browse_revision
-    reads_geometry = _reads_geometry(query)
-    geometry_revision = authority.geometry_revision if reads_geometry else None
     # Refresh authorization inside the authority window instead of relying on
     # the identity map populated by the earlier authentication dependency.
     session.refresh(user)
@@ -448,47 +456,45 @@ def _page_items(
     ) and not user.is_superuser:
         raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
     key = _key(user, query)
-    cursor = _decode(query.cursor, key) if query.cursor is not None else None
+    cursor = _decode(query.cursor, key, contract) if query.cursor is not None else None
     if cursor is not None and cursor.authorization != authority.authorization_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     effective_direct = cursor.direct if cursor is not None else query.direct
-    source = _source(
+    entries = _entries(
         session, user, query.model_copy(update={"direct": effective_direct})
     )
-    if cursor is not None and cursor.revision != (
-        browse_revision if source.ranked else None
-    ):
+    ranked = entries.order is CardOrder.RANK
+    pinned_revision = browse_revision if ranked else None
+    if cursor is not None and cursor.revision != pinned_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
-    entries = source.entries
-    total = (
-        cursor.total
-        if cursor is not None
-        else session.execute(select(func.count()).select_from(entries)).scalar_one()
-    )
+    total = cursor.total if cursor is not None else entries.total(session)
     if cursor is None and query.auto_scope and effective_direct and total == 0:
         effective_direct = False
-        source = _source(session, user, query.model_copy(update={"direct": False}))
-        entries = source.entries
-        total = session.execute(select(func.count()).select_from(entries)).scalar_one()
-    descending = query.sort in {
-        ModelSort.DATE_DESC,
-        ModelSort.NAME_DESC,
-        ModelSort.SUCCESS_DESC,
-        ModelSort.PRINTED_DESC,
-        ModelSort.RELEVANCE,
-    }
-    order = entries.c.value.desc() if descending else entries.c.value.asc()
-    statement = select(entries).order_by(
-        case((entries.c.value.is_(None), 1), else_=0),
-        order,
-        entries.c.kind.asc(),
-        entries.c.id.asc(),
+        entries = _entries(session, user, query.model_copy(update={"direct": False}))
+        total = entries.total(session)
+    return _Listing(
+        authority=authority,
+        geometry=_reads_geometry(query),
+        key=key,
+        cursor=cursor,
+        entries=entries,
+        pinned_revision=pinned_revision,
+        total=total,
+        direct=effective_direct,
     )
-    if cursor is not None:
-        statement = statement.where(
-            _after(session, entries, cursor.after, descending=descending)
-        )
-    rows = list(session.execute(statement.limit(query.limit + 1)))
+
+
+def _page_items(
+    session: Session, user: User, query: BrowseQuery, *, snapshot: bool
+) -> BrowsePage:
+    listing = _open_listing(session, user, query, Cursor)
+    authority = listing.authority
+    rows = listing.entries.rows(
+        session,
+        after=listing.cursor.after if listing.cursor is not None else None,
+        limit=query.limit + 1,
+        total=listing.total,
+    )
     has_more = len(rows) > query.limit
     rows = rows[: query.limit]
     model_ids = [row.id for row in rows if row.kind == BrowseKind.MODEL.value]
@@ -498,10 +504,8 @@ def _page_items(
         item.id: item
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if not snapshot and _bound(revision(session), geometry=reads_geometry) != _bound(
-        authority, geometry=reads_geometry
-    ):
-        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    if not snapshot:
+        listing.require_unchanged(session)
     items = [
         BrowseModel(model=models[row.id])
         if row.kind == BrowseKind.MODEL.value
@@ -510,13 +514,8 @@ def _page_items(
     ]
     next_cursor = (
         _encode(
-            Cursor(
-                key=key,
-                authorization=authority.authorization_revision,
-                revision=browse_revision if source.ranked else None,
-                after=_position(rows[-1]),
-                total=total,
-                direct=effective_direct,
+            Cursor.model_validate(
+                listing.continuation() | {"after": Position.of(rows[-1])}
             )
         )
         if has_more
@@ -525,11 +524,88 @@ def _page_items(
     return BrowsePage(
         items=items,
         next_cursor=next_cursor,
-        total=total,
-        browse_revision=browse_revision,
+        total=listing.total,
+        browse_revision=authority.browse_revision,
         authorization_revision=authority.authorization_revision,
-        geometry_revision=geometry_revision,
-        effective_direct=effective_direct,
+        geometry_revision=authority.geometry_revision if listing.geometry else None,
+        effective_direct=listing.direct,
+    )
+
+
+def selection_items(
+    session: Session, user: User, query: BrowseSelectionQuery
+) -> BrowseSelectionPage:
+    """What a batch action needs of every item ``page_items`` lists for a view.
+
+    Items come in (kind, id) order: a selection has no visible order, and this
+    one spares each continuation from sorting the whole view again.
+    """
+    with read_snapshot(session) as snapshot:
+        page = _selection_items(session, user, query, snapshot=snapshot)
+    if snapshot:
+        confirm_access(session, page.authorization_revision)
+    return page
+
+
+def _selection_items(
+    session: Session, user: User, query: BrowseSelectionQuery, *, snapshot: bool
+) -> BrowseSelectionPage:
+    listing = _open_listing(session, user, query, SelectionCursor)
+    selected = listing.cursor.selected if listing.cursor is not None else None
+    rows = listing.entries.by_identity(session, after=selected, limit=query.limit + 1)
+    has_more = len(rows) > query.limit
+    rows = rows[: query.limit]
+    models = [row for row in rows if row.kind == BrowseKind.MODEL.value]
+    paths = {
+        row.collection_id: row.path for row in models if row.collection_id is not None
+    }
+    tags = model_tags(session, [row.id for row in models])
+    edit_epoch = session.execute(
+        select(col(LibraryRevision.epoch)).where(col(LibraryRevision.id) == 1)
+    ).scalar_one()
+    if not snapshot:
+        listing.require_unchanged(session)
+    return BrowseSelectionPage(
+        edit_epoch=edit_epoch,
+        models=[
+            BrowseSelectionModel(
+                id=row.id,
+                name=row.name,
+                edit_version=row.edit_version,
+                collection_id=row.collection_id,
+                tag_ids=sorted(
+                    tags.by_model.get(row.id, []), key=tags.names.__getitem__
+                ),
+            )
+            for row in models
+        ],
+        multipart=[
+            BrowseSelectionMultipart(id=row.id, name=row.name)
+            for row in rows
+            if row.kind == BrowseKind.MULTIPART.value
+        ],
+        collections=[
+            BrowseSelectionCollection(id=collection_id, path=path)
+            for collection_id, path in paths.items()
+        ],
+        tags=[
+            BrowseSelectionTag(id=tag_id, name=name)
+            for tag_id, name in tags.names.items()
+        ],
+        next_cursor=_encode(
+            SelectionCursor.model_validate(
+                listing.continuation()
+                | {
+                    "selected": SelectedEntry(
+                        kind=BrowseKind(rows[-1].kind), id=rows[-1].id
+                    )
+                }
+            )
+        )
+        if has_more
+        else None,
+        total=listing.total,
+        authorization_revision=listing.authority.authorization_revision,
     )
 
 
@@ -579,7 +655,9 @@ def thumbnail_items(
             col(Model.id).in_(
                 accessible_live_model_ids_stmt(session, user).where(requested)
             ),
-            _live_folder_scope(Model, _visible_collections(session, user), user),
+            rbac.live_folder_scope(
+                col(Model.collection_id), user, _visible_collections(session, user)
+            ),
         )
     ).all()
     models = {model.id: model for model in rows}
@@ -611,7 +689,7 @@ def collection_preview(
     with read_snapshot(session) as snapshot:
         preview = _collection_preview(session, user, collection, snapshot=snapshot)
     if snapshot:
-        _confirm_access(session, preview.authorization_revision)
+        confirm_access(session, preview.authorization_revision)
     return preview
 
 
@@ -659,14 +737,13 @@ def _collection_preview(
     if isinstance(selection, ModelsCover):
         rows = [(BrowseKind.MODEL.value, model_id) for model_id in selection.model_ids]
     else:
-        source = _source(session, user, BrowseQuery(collection=collection)).entries
-        rows = list(
-            session.execute(
-                select(source.c.kind, source.c.id)
-                .order_by(source.c.value.desc(), source.c.kind.asc(), source.c.id.asc())
-                .limit(4)
-            ).tuples()
-        )
+        entries = _entries(session, user, BrowseQuery(collection=collection))
+        rows = [
+            (row.kind, row.id)
+            for row in entries.rows(
+                session, after=None, limit=4, total=entries.total(session)
+            )
+        ]
     model_ids = [item_id for kind, item_id in rows if kind == BrowseKind.MODEL.value]
     group_ids = [
         item_id for kind, item_id in rows if kind == BrowseKind.MULTIPART.value

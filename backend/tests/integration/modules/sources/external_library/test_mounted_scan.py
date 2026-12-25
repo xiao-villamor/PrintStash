@@ -13,11 +13,21 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import ExternalLibrary, ExternalLibraryScanStatus, JobKind
+from app.db.models import (
+    ExternalLibrary,
+    ExternalLibraryScanStatus,
+    File,
+    JobKind,
+    Metadata,
+    Model,
+)
+from app.db.session import get_session_factory
+from app.modules.library import trash
 from app.modules.sources import external_library
+from app.modules.sources.external_library import mounted_scan
 from app.modules.storage.hashing import sha256_file
 from tests._env import use_local_storage
 from tests.factories import build_external_library
@@ -179,3 +189,113 @@ class TestDisturbedScan:
 
         os.rename(tmp_path / "unplugged", nas)
         assert external_library.scan_library(library.id)["removed"] == 1
+
+
+def _model_of(session: Session, name: str) -> Model:
+    return session.exec(select(Model).where(Model.name == Path(name).stem)).one()
+
+
+def _purge(name: str) -> None:
+    """Delete a file's row for good, as purging the Trash does."""
+    with get_session_factory().scoped_session() as session:
+        row = session.exec(select(File).where(File.path.endswith(name))).one()
+        for metadata in session.exec(
+            select(Metadata).where(Metadata.file_id == row.id)
+        ).all():
+            session.delete(metadata)
+        session.flush()
+        session.delete(row)
+        session.commit()
+
+
+class TestUserActsDuringTheScan:
+    """The scan compares once and applies later; a person can act in between."""
+
+    @pytest.fixture
+    def library(self, nas: Path, db_session: Session) -> ExternalLibrary:
+        for name in ("a.gcode", "b.gcode"):
+            drop_gcode(nas, name, marker=name)
+        library = build_external_library(db_session, nas)
+        external_library.scan_library(library.id)
+        return library
+
+    def test_a_model_trashed_during_the_scan_stays_trashed(
+        self, nas: Path, db_session: Session, disturbed, library: ExternalLibrary
+    ) -> None:
+        drop_gcode(nas, "b.gcode", marker="b edited")
+
+        def trash_it(_name: str) -> None:
+            with get_session_factory().scoped_session() as session:
+                trash.soft_delete_model(session, _model_of(session, "b.gcode"))
+                session.commit()
+
+        summary = disturbed(library, trash_it)
+
+        assert (summary["added"], summary["errors"]) == (0, [])
+        db_session.expire_all()
+        assert _model_of(db_session, "b.gcode").deleted_at is not None
+        assert external_library.scan_library(library.id)["added"] == 0
+
+    def test_a_model_restored_during_the_scan_stays_restored(
+        self, db_session: Session, disturbed, library: ExternalLibrary
+    ) -> None:
+        trash.soft_delete_model(db_session, _model_of(db_session, "b.gcode"))
+        db_session.commit()
+
+        def restore(_name: str) -> None:
+            with get_session_factory().scoped_session() as session:
+                trash.restore_model(session, _model_of(session, "b.gcode"))
+
+        summary = disturbed(library, restore)
+
+        assert (summary["added"], summary["removed"]) == (0, 0)
+        db_session.expire_all()
+        assert _model_of(db_session, "b.gcode").deleted_at is None
+        assert _names(db_session) == {"a.gcode", "b.gcode"}
+
+    def test_a_model_refiled_during_the_scan_keeps_its_new_collection(
+        self, db_session: Session, disturbed, library: ExternalLibrary, make_collection
+    ) -> None:
+        shelf_id = make_collection(name="Shelf").id
+
+        def refile(_name: str) -> None:
+            with get_session_factory().scoped_session() as session:
+                model = _model_of(session, "b.gcode")
+                model.collection_id = shelf_id
+                session.add(model)
+                session.commit()
+
+        disturbed(library, refile)
+
+        db_session.expire_all()
+        assert _model_of(db_session, "b.gcode").collection_id == shelf_id
+
+    @pytest.mark.parametrize("change", ["deleted", "edited", "moved"])
+    def test_a_changed_file_purged_during_the_scan_does_not_stop_it(
+        self,
+        nas: Path,
+        db_session: Session,
+        disturbed,
+        library: ExternalLibrary,
+        monkeypatch: pytest.MonkeyPatch,
+        change: str,
+    ) -> None:
+        apply = {
+            "deleted": lambda: (nas / "b.gcode").unlink(),
+            "edited": lambda: drop_gcode(nas, "b.gcode", marker="b edited"),
+            "moved": lambda: (nas / "b.gcode").rename(nas / "c.gcode"),
+        }
+        apply[change]()
+        compare = mounted_scan.compare_with_catalog
+
+        def compare_then_purge(*args, **options):
+            changes = compare(*args, **options)
+            _purge("b.gcode")
+            return changes
+
+        monkeypatch.setattr(mounted_scan, "compare_with_catalog", compare_then_purge)
+
+        summary = external_library.scan_library(library.id)
+
+        assert (summary["aborted"], summary["errors"]) == (False, [])
+        assert _names(db_session) == {"a.gcode"}

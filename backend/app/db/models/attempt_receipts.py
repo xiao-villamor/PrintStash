@@ -60,6 +60,14 @@ class AttemptReceipt(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class SettlementIssue(StrEnum):
+    """Why a print left the ordinary path to its automatic receipt."""
+
+    FAILED = "reconciliation_failed"
+    WITHDRAWN = "reconciliation_withdrawn"
+    SET_APART = "reconciliation_set_apart"
+
+
 class AttemptSettlement(SQLModel, table=True):
     """The next reconciliation deadline belongs to the physical run, never the queue row."""
 

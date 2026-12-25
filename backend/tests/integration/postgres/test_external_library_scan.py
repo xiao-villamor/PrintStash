@@ -18,6 +18,7 @@ from sqlmodel import Session, create_engine, select
 from app.db.migrate import run_migrations
 from app.db.models import (
     Collection,
+    ExternalLibraryArchiveMode,
     ExternalLibraryCollectionMode,
     ExternalLibraryScanStatus,
     Model,
@@ -33,12 +34,15 @@ from app.modules.sources import external_library
 from tests._env import use_local_storage
 from tests.containers import fresh_postgres_database
 from tests.factories import build_external_library
+from tests.factories.content import zip_bytes
 from tests.integration.modules.sources.external_library._helpers import (
     LONG_FOLDERS,
     LONG_STEM,
     deep_tree,
+    drop_gcode,
     enable_feature,
     external_files,
+    gcode_bytes,
 )
 
 
@@ -119,3 +123,23 @@ class TestDeepTreeScanOnPostgres:
             3,
             [],
         )
+
+    def test_a_rescan_finds_only_what_changed(
+        self, tmp_path: Path, pg: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(pg)
+        nas = tmp_path / "nas"
+        deep_tree(nas)
+        (nas / "kit.zip").write_bytes(zip_bytes({"part.gcode": gcode_bytes("kit")}))
+        library = build_external_library(
+            pg, nas, name="loot", archive_mode=ExternalLibraryArchiveMode.INDEX
+        )
+        external_library.scan_library(library.id)
+        drop_gcode(nas / LONG_FOLDERS[0], "cover.gcode", marker="edited cover")
+
+        summary = external_library.scan_library(library.id)
+
+        counts = {key: summary[key] for key in ("added", "updated", "removed")}
+        assert counts == {"added": 0, "updated": 1, "removed": 0}
+        assert (summary["skipped"], summary["errors"]) == (2, [])

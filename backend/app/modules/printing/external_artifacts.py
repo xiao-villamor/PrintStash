@@ -22,6 +22,7 @@ from app.db.session import SessionFactory
 from app.db.transactions import begin_write
 from app.modules.ingestion import ingestion
 from app.modules.printing import production_attempts
+from app.modules.printing.printer_jobs import UNCLASSIFIED_CAPTURE_FAILURE
 from app.modules.storage.hashing import sha256_file
 
 logger = get_logger("app.modules.printing.printer_hub")
@@ -75,7 +76,7 @@ async def capture_external_artifact(
         raise
     except Exception as exc:  # noqa: BLE001 - metadata-only is a valid outcome
         detail = getattr(exc, "action_code", None) or getattr(
-            exc, "code", "artifact_capture_failed"
+            exc, "code", UNCLASSIFIED_CAPTURE_FAILURE
         )
         message = str(exc) or detail
         logger.info(

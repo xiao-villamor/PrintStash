@@ -48,6 +48,7 @@ export const queryKeys = {
   outlinerEntries: (params: OutlinerParams) => ["outliner", "entries", params] as const,
   models: ["models"] as const,
   model: (id: number) => ["models", id] as const,
+  cardRevision: (id: number) => ["models", id, "card-revision"] as const,
   libraryBrowse: ["models", "browse"] as const,
   libraryAuthority: ["library-authority"] as const,
   documents: ["documents"] as const,

@@ -1,4 +1,5 @@
-import type { CollectionNodeRead, ModelListItem } from "@/types";
+import type { CollectionNodeRead } from "@/types";
+import type { SelectedModel } from "@/types/library-browse";
 
 export type ModelSelection =
   | { kind: "none" }
@@ -6,7 +7,7 @@ export type ModelSelection =
   | { kind: "implied"; collections: CollectionNodeRead[] };
 
 export function modelSelection(
-  model: ModelListItem,
+  model: Pick<SelectedModel, "id" | "collection" | "collection_id">,
   explicit: ReadonlySet<number>,
   collections: Iterable<CollectionNodeRead>,
 ): ModelSelection {

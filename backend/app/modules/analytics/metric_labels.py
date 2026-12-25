@@ -7,12 +7,15 @@ already see its row.
 """
 
 from collections.abc import Iterable
+from itertools import batched
 
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from app.db.models import Collection, Model, Printer
 from app.modules.analytics.metric_reads import MetricRow
+
+_IDS_PER_STATEMENT = 500
 
 
 class MetricLabels(BaseModel):
@@ -25,32 +28,24 @@ def _ids(rows: Iterable[MetricRow], key: str) -> set[int]:
     return {value for row in rows if isinstance(value := row.keys.get(key), int)}
 
 
+def subject_names(
+    session: Session,
+    subject: type[Printer] | type[Model] | type[Collection],
+    ids: Iterable[int],
+) -> dict[int, str]:
+    names: dict[int, str] = {}
+    for batch in batched(ids, _IDS_PER_STATEMENT, strict=False):
+        names.update(
+            session.exec(
+                select(subject.id, subject.name).where(col(subject.id).in_(batch))
+            ).all()
+        )
+    return names
+
+
 def metric_labels(session: Session, rows: list[MetricRow]) -> MetricLabels:
-    printers = _ids(rows, "printer_id")
-    models = _ids(rows, "model_id")
-    collections = _ids(rows, "collection_id")
     return MetricLabels(
-        printers=dict(
-            session.exec(
-                select(Printer.id, Printer.name).where(col(Printer.id).in_(printers))
-            ).all()
-        )
-        if printers
-        else {},
-        models=dict(
-            session.exec(
-                select(Model.id, Model.name).where(col(Model.id).in_(models))
-            ).all()
-        )
-        if models
-        else {},
-        collections=dict(
-            session.exec(
-                select(Collection.id, Collection.name).where(
-                    col(Collection.id).in_(collections)
-                )
-            ).all()
-        )
-        if collections
-        else {},
+        printers=subject_names(session, Printer, _ids(rows, "printer_id")),
+        models=subject_names(session, Model, _ids(rows, "model_id")),
+        collections=subject_names(session, Collection, _ids(rows, "collection_id")),
     )

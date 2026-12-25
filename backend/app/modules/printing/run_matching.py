@@ -2,22 +2,33 @@
 
 A report rarely names its job. It carries a filename, sometimes a run ID or a
 start time, sometimes typed Bambu identities. The functions here compare that
-evidence with rows the caller has already read and answer with a
-``MatchDecision``. They write nothing: ``run_reconciliation`` is the only
-place that acts on the answer.
+evidence with recorded jobs and answer with a ``MatchDecision``. They write
+nothing: ``run_reconciliation`` is the only place that acts on the answer.
 
-Whether an uploading job holds a live start intent is the one fact read on
-demand. The caller supplies it as ``has_start_intent`` because it is a query
-that most reports never need.
+A printer's history can hold tens of thousands of jobs, and a finished print is
+reported every few seconds until the next one. So each rule asks
+:class:`RecordedJobs` only for the jobs it could accept, with a condition beside
+the rule itself. The condition may let through more than the rule accepts, never
+less: the rule still decides on every row.
+
+Whether an uploading job holds a live start intent is also read on demand. The
+caller supplies it as ``has_start_intent`` because it is a query that most
+reports never need.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
+from functools import cached_property
+from itertools import takewhile
 from typing import Any
+
+from sqlalchemy import ColumnElement, and_, or_
+from sqlmodel import col
 
 from app.core.time import ensure_utc
 from app.db.models import (
@@ -26,6 +37,7 @@ from app.db.models import (
     PrintJobState,
     ProductionAttempt,
 )
+from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.modules.printing import dispatch_leases
 from app.modules.printing.printer_reports import (
     CLOCK_TOLERANCE,
@@ -51,6 +63,31 @@ _UNFINISHED_JOB_STATES = (
 
 PendingStart = tuple[int, datetime]
 StartIntent = Callable[[PrintJob], bool]
+
+
+class RecordedJobs(ABC):
+    """One printer's live, dispatched jobs, read as the rules ask for them."""
+
+    @abstractmethod
+    def every(self, condition: ColumnElement[bool]) -> Sequence[PrintJob]:
+        """All that satisfy a condition few jobs do, newest first."""
+
+    @abstractmethod
+    def newest(self, condition: ColumnElement[bool]) -> Iterator[PrintJob]:
+        """Those that satisfy ``condition``, newest first, read as they are taken."""
+
+    @cached_property
+    def unfinished(self) -> Sequence[PrintJob]:
+        """The jobs no outcome closed yet.
+
+        Rules read them before any finished job. Another writer only moves a
+        job from here to there, so one that ends meanwhile is not overlooked.
+        """
+        return self.every(and_(ACTIVE_PRINT_STATE_PREDICATE))
+
+
+def newest_first(jobs: Iterable[PrintJob]) -> list[PrintJob]:
+    return sorted(jobs, key=lambda job: (job.created_at, job.id), reverse=True)
 
 
 @dataclass(frozen=True)
@@ -360,20 +397,25 @@ def still_matches(
     )
 
 
-def match_typed_identity(
-    report: RunReport, rows: Sequence[PrintJob]
-) -> PrintJob | None:
+def match_typed_identity(report: RunReport, jobs: RecordedJobs) -> PrintJob | None:
     """The job carrying this report's Bambu identity, or the project sent with it."""
-    for candidate in rows:
-        if _bambu_identity_matches(report.identity, bambu_identity(candidate)):
-            return candidate
+    if report.identity:
+        carries_identity = or_(
+            *(
+                col(getattr(PrintJob, field)) == value
+                for field, value in report.identity.items()
+            )
+        )
+        for candidate in jobs.newest(carries_identity):
+            if _bambu_identity_matches(report.identity, bambu_identity(candidate)):
+                return candidate
     subtask = report.identity.get("external_subtask_id")
     if not report.bambu or not subtask:
         return None
     return next(
         (
             row
-            for row in rows
+            for row in jobs.unfinished
             if row.source == "vault"
             and row.plate_index is not None
             and row.provider_job_id == subtask
@@ -386,7 +428,7 @@ def match_typed_identity(
 
 
 def unknown_outcomes_named_by(
-    report: RunReport, rows: Sequence[PrintJob], *, now: datetime
+    report: RunReport, jobs: RecordedJobs, *, now: datetime
 ) -> Iterator[PrintJob]:
     """Recent dispatches with an unknown outcome that this report proves started."""
     subtask = report.identity.get("external_subtask_id")
@@ -396,7 +438,7 @@ def unknown_outcomes_named_by(
         or report.state not in (*_ACTIVE_REPORT_STATES, "complete")
     ):
         return
-    for row in rows:
+    for row in jobs.every(col(PrintJob.provider_job_id) == subtask):
         if (
             row.provider_job_id == subtask
             and row.state == PrintJobState.FAILED
@@ -409,14 +451,14 @@ def unknown_outcomes_named_by(
 
 
 def _recent_plain_start(
-    report: RunReport, rows: Sequence[PrintJob], now: datetime
+    report: RunReport, jobs: RecordedJobs, now: datetime
 ) -> PrintJob | None:
     """The one acknowledged plain G-code start at the exact reported cache path."""
     if not report.bambu or not report.identity or not report.active:
         return None
     starting = [
         row
-        for row in rows
+        for row in jobs.unfinished
         if row.source == "vault"
         and row.plate_index is None
         and row.state == PrintJobState.STARTED
@@ -433,7 +475,11 @@ def _recent_plain_start(
 
 
 def _named_run(
-    report: RunReport, rows: Sequence[PrintJob], has_start_intent: StartIntent
+    report: RunReport,
+    jobs: RecordedJobs,
+    has_start_intent: StartIntent,
+    *,
+    unanswered: PrintJob | None,
 ) -> PrintJob | None:
     """The job that already carries the reported run ID."""
     run = report.run
@@ -442,8 +488,9 @@ def _named_run(
     return next(
         (
             candidate
-            for candidate in rows
-            if (
+            for candidate in jobs.newest(col(PrintJob.provider_job_id) == run.run_id)
+            if candidate is not unanswered
+            and (
                 candidate.remote_filename == report.filename
                 or (
                     run.started_at is not None
@@ -460,13 +507,13 @@ def _named_run(
 
 
 def _unfinished_with_filename(
-    report: RunReport, rows: Sequence[PrintJob], has_start_intent: StartIntent
+    report: RunReport, jobs: RecordedJobs, has_start_intent: StartIntent
 ) -> list[PrintJob]:
     if report.identity:
         return []
     return [
         candidate
-        for candidate in rows
+        for candidate in jobs.unfinished
         if candidate.remote_filename == report.filename
         and candidate.finished_at is None
         and candidate.dedupe_absorbed_at is None
@@ -501,14 +548,14 @@ def _choose_by_filename(
 
 
 def _match_pending_start(
-    report: RunReport, rows: Sequence[PrintJob], pending: PendingStart
+    report: RunReport, jobs: RecordedJobs, pending: PendingStart
 ) -> PrintJob | None:
     """Keep following the command this connection provisionally matched."""
     run = report.run
     return next(
         (
             candidate
-            for candidate in rows
+            for candidate in jobs.unfinished
             if (candidate.id, candidate.start_requested_at) == pending
             and candidate.remote_filename == report.filename
             and candidate.state in _UNFINISHED_JOB_STATES
@@ -528,7 +575,7 @@ def _match_pending_start(
 
 def _match_awaited_start(
     report: RunReport,
-    rows: Sequence[PrintJob],
+    jobs: RecordedJobs,
     has_start_intent: StartIntent,
     *,
     resumable: bool,
@@ -536,7 +583,7 @@ def _match_awaited_start(
     """Tie an unidentified run to the only command that could have started it."""
     awaiting = [
         candidate
-        for candidate in rows
+        for candidate in jobs.unfinished
         if candidate.remote_filename == report.filename
         and candidate.finished_at is None
         and candidate.dedupe_absorbed_at is None
@@ -557,7 +604,7 @@ def _match_awaited_start(
 
 def _match_provisionally(
     report: RunReport,
-    rows: Sequence[PrintJob],
+    jobs: RecordedJobs,
     has_start_intent: StartIntent,
     *,
     resumable: bool,
@@ -566,12 +613,12 @@ def _match_provisionally(
         return NoMatch.UNRECORDED
     decision: Matched | NoMatch = NoMatch.UNRECORDED
     if report.pending_start is not None:
-        job = _match_pending_start(report, rows, report.pending_start)
+        job = _match_pending_start(report, jobs, report.pending_start)
         if job is not None:
             decision = Matched(job, report.pending_start)
     elif report.active:
         decision = _match_awaited_start(
-            report, rows, has_start_intent, resumable=resumable
+            report, jobs, has_start_intent, resumable=resumable
         )
     if (
         isinstance(decision, Matched)
@@ -588,7 +635,7 @@ def _match_provisionally(
     return decision
 
 
-def _latest_finished(report: RunReport, rows: Sequence[PrintJob]) -> PrintJob | None:
+def _latest_finished(report: RunReport, jobs: RecordedJobs) -> PrintJob | None:
     """The finished job a repeated terminal report is still talking about.
 
     A history import can record an older run after the job was created, so runs
@@ -596,24 +643,43 @@ def _latest_finished(report: RunReport, rows: Sequence[PrintJob]) -> PrintJob | 
     """
     if report.identity or report.state not in TERMINAL_REPORT_STATES:
         return None
-    others: list[PrintJob] = []
-    for candidate in rows:
-        if (
-            candidate.remote_filename != report.filename
-            or candidate.finished_at is None
-            or candidate.dedupe_absorbed_at is not None
-            or not _identityless_filename_match_allowed(report.bambu, candidate)
-        ):
-            continue
-        if report.run.contradicts(candidate):
-            others.append(candidate)
-        elif _follows_finished_job(report, candidate) or not all(
-            _ran_before(other, candidate) for other in others
-        ):
-            return None
-        else:
-            return candidate
+    finished = and_(
+        col(PrintJob.remote_filename) == report.filename,
+        col(PrintJob.finished_at).is_not(None),
+    )
+    latest = next(
+        (
+            candidate
+            for candidate in jobs.newest(
+                and_(finished, report.run.uncontradicted_jobs())
+            )
+            if _may_repeat_finished(candidate, report)
+            and not report.run.contradicts(candidate)
+        ),
+        None,
+    )
+    if latest is None or _follows_finished_job(report, latest):
+        return None
+    recorded_later = takewhile(
+        lambda candidate: candidate is not latest,
+        jobs.newest(and_(finished, col(PrintJob.created_at) >= latest.created_at)),
+    )
+    if all(
+        _ran_before(other, latest)
+        for other in recorded_later
+        if _may_repeat_finished(other, report)
+    ):
+        return latest
     return None
+
+
+def _may_repeat_finished(job: PrintJob, report: RunReport) -> bool:
+    return (
+        job.remote_filename == report.filename
+        and job.finished_at is not None
+        and job.dedupe_absorbed_at is None
+        and _identityless_filename_match_allowed(report.bambu, job)
+    )
 
 
 def _ran_before(other: PrintJob, job: PrintJob) -> bool:
@@ -655,7 +721,7 @@ def _follows_finished_job(report: RunReport, job: PrintJob) -> bool:
 
 def match_run(
     report: RunReport,
-    rows: Sequence[PrintJob],
+    jobs: RecordedJobs,
     has_start_intent: StartIntent,
     *,
     now: datetime,
@@ -663,24 +729,22 @@ def match_run(
 ) -> MatchDecision:
     """Match a report no typed identity settled, from the strongest evidence down.
 
-    ``rows`` holds the printer's live, dispatched jobs, newest first.
     ``unanswered`` is the job that keeps the printer reserved because the
     outcome of its start is unknown.
     """
     job = next(
-        (row for row in rows if _bambu_project_task_transition(report, row)), None
+        (row for row in jobs.unfinished if _bambu_project_task_transition(report, row)),
+        None,
     )
     if job is None:
-        job = _recent_plain_start(report, rows, now)
+        job = _recent_plain_start(report, jobs, now)
     if job is None:
-        job = _named_run(
-            report, [row for row in rows if row is not unanswered], has_start_intent
-        )
+        job = _named_run(report, jobs, has_start_intent, unanswered=unanswered)
     if job is not None:
         return Matched(job)
     candidates = [
         row
-        for row in _unfinished_with_filename(report, rows, has_start_intent)
+        for row in _unfinished_with_filename(report, jobs, has_start_intent)
         if not _belongs_to_older_run(row, report)
     ]
     job = _choose_by_filename(report, candidates)
@@ -688,16 +752,20 @@ def match_run(
         return Matched(job)
     waiting = [
         row
-        for row in rows
-        if (row.state is PrintJobState.UPLOADING or row is unanswered)
-        and _may_belong_to_unanswered_start(row, report)
+        for row in newest_first(
+            [
+                *(r for r in jobs.unfinished if r.state is PrintJobState.UPLOADING),
+                *([unanswered] if unanswered is not None else []),
+            ]
+        )
+        if _may_belong_to_unanswered_start(row, report)
     ]
     plain = [row for row in waiting if not _requires_moonraker_admission(row)]
     if plain:
         return Unanswered(plain[0])
     provisional = _match_provisionally(
         report,
-        rows,
+        jobs,
         has_start_intent,
         resumable=report.resume_active and not candidates,
     )
@@ -705,7 +773,7 @@ def match_run(
         return provisional
     if waiting:
         return Unanswered(waiting[0])
-    latest = _latest_finished(report, rows)
+    latest = _latest_finished(report, jobs)
     return NoMatch.UNRECORDED if latest is None else Matched(latest)
 
 

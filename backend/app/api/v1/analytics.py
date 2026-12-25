@@ -40,7 +40,13 @@ from app.modules.analytics.insight_subscriptions import (
     subscriptions_for_channel,
 )
 from app.modules.analytics.insights import DurationInsight, active_duration_findings
-from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
+from app.modules.analytics.metric_catalog import (
+    CalendarGrain,
+    MetricKind,
+    RankingSort,
+    SortDirection,
+)
+from app.modules.analytics.metric_ranking import RankingCut
 from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
 from app.modules.analytics.metric_series import (
     MetricReportRead,
@@ -173,6 +179,26 @@ def metric_report(
     model_id: int | None = None,
     spool_filament_id: Annotated[int | None, Query(gt=0)] = None,
     slicer_name: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    limit: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            le=100,
+            description=(
+                "Return only the first groups of a metric with one group per Model "
+                "or collection, sorted before the cut. `ranking` then describes "
+                "every group. Omit it to read them all."
+            ),
+        ),
+    ] = None,
+    sort_by: Annotated[
+        RankingSort | None,
+        Query(description="With `limit`: a name or measure. Defaults to the metric's."),
+    ] = None,
+    direction: Annotated[
+        SortDirection | None,
+        Query(description="With `limit`: names start at A, measures at the largest."),
+    ] = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> MetricReportRead | MonthlyAnalyticsUnavailable:
@@ -187,7 +213,10 @@ def metric_report(
             spool_filament_id=spool_filament_id,
             slicer_name=slicer_name,
         )
-        return read_metric_report(session, current_user, metric, filters)
+        if limit is None and (sort_by is not None or direction is not None):
+            raise ValueError("An order requires a limit")
+        cut = None if limit is None else RankingCut(limit, sort_by, direction)
+        return read_metric_report(session, current_user, metric, filters, cut)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 

@@ -1,5 +1,7 @@
 """DuckDB adapter for the Statistics metric reader."""
 
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,23 +15,30 @@ from app.modules.analytics.duckdb_state_intervals import (
     StateIntervalRange,
     read_utilization,
 )
+from app.modules.analytics.layout import id_list
 from app.modules.analytics.metric_catalog import (
     METRICS,
     CalendarGrain,
     MetricDefinition,
     MetricFilter,
     MetricKind,
+    MetricRanking,
     MetricSource,
+    SortDirection,
 )
 from app.modules.analytics.metric_reads import (
     AllFacts,
     Calendar,
     Measurement,
+    MeasureOrder,
     MetricFilters,
     MetricRequest,
     MetricRow,
     MetricScope,
     MetricStoreUnavailable,
+    RankedRows,
+    RankedSubjects,
+    RankingTotals,
     Rate,
     SettledCollections,
     VisibleArtifacts,
@@ -39,6 +48,8 @@ from app.modules.analytics.metric_reads import (
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection
+
+_TOTALS = 3
 
 
 @dataclass(frozen=True)
@@ -613,7 +624,7 @@ def _outputs(sql: _MetricSQL) -> list[str]:
             )
         else:
             columns.append(f"{output.aggregate.format(where=where)} AS {output.name}")
-        columns.append(f"count({output.sample}){where}")
+        columns.append(f"count({output.sample}){where} AS {output.name}_samples")
     return columns
 
 
@@ -621,14 +632,37 @@ class DuckDBMetricReader:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def read(self, request: MetricRequest, scope: MetricScope) -> list[MetricRow]:
+    @contextmanager
+    def _engine(self) -> "Iterator[DuckDBPyConnection]":
         try:
             with connect(self.path) as engine:
-                return _read(engine, request, scope)
+                yield engine
         except (duckdb.IOException, duckdb.ConnectionException) as exc:
             raise MetricStoreUnavailable(
                 "The DuckDB projection is unavailable"
             ) from exc
+
+    def read(self, request: MetricRequest, scope: MetricScope) -> list[MetricRow]:
+        with self._engine() as engine:
+            return _read(engine, request, scope)
+
+    def read_first(
+        self, request: MetricRequest, scope: MetricScope, order: MeasureOrder
+    ) -> RankedRows:
+        with self._engine() as engine:
+            return _read_first(engine, request, scope, order)
+
+    def read_subjects(
+        self, request: MetricRequest, scope: MetricScope
+    ) -> RankedSubjects:
+        with self._engine() as engine:
+            return _read_subjects(engine, request, scope)
+
+    def read_only(
+        self, request: MetricRequest, scope: MetricScope, ids: Sequence[int | None]
+    ) -> list[MetricRow]:
+        with self._engine() as engine:
+            return _read_only(engine, request, scope, ids)
 
 
 def _read_utilization(
@@ -664,14 +698,23 @@ def _read_utilization(
     ]
 
 
-def _read(
+@dataclass(frozen=True)
+class _Groups:
+    """One metric's grouped result as SQL, before any row is fetched."""
+
+    ctes: list[str]
+    select: str
+    order: str
+    keys: list[str]
+    outputs: tuple[Measure | Ratio, ...]
+    bindings: dict
+
+
+def _grouped(
     engine: "DuckDBPyConnection", request: MetricRequest, scope: MetricScope
-) -> list[MetricRow]:
+) -> _Groups | None:
+    """Compile the grouped result, or None when its source holds no facts yet."""
     definition = METRICS[request.kind]
-    if definition.source is MetricSource.PRINTER_STATE_INTERVAL:
-        if not isinstance(scope, VisiblePrinters):
-            raise ValueError("Printer utilization requires a live printer scope")
-        return _read_utilization(engine, request.filters, scope)
     if isinstance(scope, VisiblePrinters):
         raise ValueError("Printer scope is only supported for utilization")
     sql = _SQL[request.kind]
@@ -698,7 +741,7 @@ def _read(
         ).fetchall()[0][0]
         == 0
     ):
-        return []
+        return None
     collection = "scope.collection_id" if model_join else "m.collection_id"
     ctes = [
         f"""
@@ -724,19 +767,24 @@ def _read(
     if sql.order_by is not None:
         sort_keys.insert(0, sql.order_by)
     order = f"ORDER BY {', '.join(sort_keys)}" if sort_keys else ""
-    data = engine.execute(
-        f"WITH {', '.join(ctes)} SELECT {select} FROM facts "
-        f"WHERE {sql.population} {grouping} {order}",
+    return _Groups(
+        ctes,
+        f"SELECT {select} FROM facts WHERE {sql.population} {grouping}",
+        order,
+        keys,
+        sql.outputs,
         bindings,
-    ).fetchall()
+    )
 
+
+def _rows(groups: _Groups, data: Iterable[tuple]) -> list[MetricRow]:
     rows = []
     for row in data:
         keys_and_values = iter(row)
-        labels = {key: next(keys_and_values) for key in keys}
+        labels = {key: next(keys_and_values) for key in groups.keys}
         n = next(keys_and_values)
         values: dict[str, Measurement | Rate] = {}
-        for output in sql.outputs:
+        for output in groups.outputs:
             if isinstance(output, Ratio):
                 values[output.name] = Rate(
                     next(keys_and_values), next(keys_and_values), next(keys_and_values)
@@ -747,3 +795,112 @@ def _read(
                 )
         rows.append(MetricRow(labels, n, values))
     return rows
+
+
+def _read(
+    engine: "DuckDBPyConnection", request: MetricRequest, scope: MetricScope
+) -> list[MetricRow]:
+    if METRICS[request.kind].source is MetricSource.PRINTER_STATE_INTERVAL:
+        if not isinstance(scope, VisiblePrinters):
+            raise ValueError("Printer utilization requires a live printer scope")
+        return _read_utilization(engine, request.filters, scope)
+    groups = _grouped(engine, request, scope)
+    if groups is None:
+        return []
+    data = engine.execute(
+        f"WITH {', '.join(groups.ctes)} {groups.select} {groups.order}",
+        groups.bindings,
+    ).fetchall()
+    return _rows(groups, data)
+
+
+@dataclass(frozen=True)
+class _Ranked:
+    """The groups a ranking counts, as a query whose rows stay in the store."""
+
+    groups: _Groups
+    ranking: MetricRanking
+    query: str
+
+    @property
+    def totals(self) -> str:
+        measure = self.ranking.measure
+        if measure is None:
+            return "count(*){over}, NULL, NULL"
+        return (
+            f"count(*){{over}}, coalesce(sum({measure}){{over}}, 0), "
+            f"coalesce(max({measure}){{over}}, 0)"
+        )
+
+
+def _ranked(
+    engine: "DuckDBPyConnection", request: MetricRequest, scope: MetricScope
+) -> _Ranked:
+    ranking = METRICS[request.kind].ranking
+    groups = _grouped(engine, request, scope)
+    if ranking is None or groups is None:
+        raise ValueError(f"{request.kind} has no ranking")
+    counted = "TRUE" if ranking.measure is None else f"{ranking.measure} > 0"
+    ctes = [
+        *groups.ctes,
+        f"grouped AS ({groups.select})",
+        f"ranked AS (SELECT * FROM grouped WHERE {counted})",
+    ]
+    return _Ranked(groups, ranking, f"WITH {', '.join(ctes)}")
+
+
+def _read_first(
+    engine: "DuckDBPyConnection",
+    request: MetricRequest,
+    scope: MetricScope,
+    order: MeasureOrder,
+) -> RankedRows:
+    ranked = _ranked(engine, request, scope)
+    direction = "ASC" if order.direction is SortDirection.ASCENDING else "DESC"
+    catalog_order = ranked.groups.order.removeprefix("ORDER BY ")
+    data = engine.execute(
+        f"{ranked.query} SELECT *, {ranked.totals.format(over=' OVER ()')} FROM ranked "
+        f"ORDER BY {order.measure} {direction} NULLS LAST, {catalog_order} "
+        "LIMIT $limit",
+        {**ranked.groups.bindings, "limit": order.limit},
+    ).fetchall()
+    if not data:
+        empty = None if ranked.ranking.measure is None else 0
+        return RankedRows([], RankingTotals(0, empty, empty))
+    return RankedRows(
+        _rows(ranked.groups, (row[:-_TOTALS] for row in data)),
+        RankingTotals(*data[0][-_TOTALS:]),
+    )
+
+
+def _read_subjects(
+    engine: "DuckDBPyConnection", request: MetricRequest, scope: MetricScope
+) -> RankedSubjects:
+    ranked = _ranked(engine, request, scope)
+    [(ids, groups, total, largest)] = engine.execute(
+        f"{ranked.query} SELECT list({ranked.ranking.subject} {ranked.groups.order}), "
+        f"{ranked.totals.format(over='')} FROM ranked",
+        ranked.groups.bindings,
+    ).fetchall()
+    return RankedSubjects(ids or [], RankingTotals(groups, total, largest))
+
+
+def _read_only(
+    engine: "DuckDBPyConnection",
+    request: MetricRequest,
+    scope: MetricScope,
+    ids: Sequence[int | None],
+) -> list[MetricRow]:
+    ranked = _ranked(engine, request, scope)
+    subject = ranked.ranking.subject
+    chosen = f"{subject} IN (SELECT unnest(CAST($chosen::JSON AS BIGINT[])))"
+    if None in ids:
+        chosen = f"({chosen} OR {subject} IS NULL)"
+    data = engine.execute(
+        f"{ranked.query} SELECT * FROM ranked WHERE {chosen} {ranked.groups.order}",
+        {
+            **ranked.groups.bindings,
+            "chosen": id_list(id for id in ids if id is not None),
+        },
+    ).fetchall()
+    return _rows(ranked.groups, data)

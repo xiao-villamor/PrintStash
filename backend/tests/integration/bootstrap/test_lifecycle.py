@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlmodel import select
 from starlette.requests import Request as StarletteRequest
 
@@ -826,6 +827,37 @@ class TestLifespan:
             pass
 
         assert (work_bootstrap.current(), work_engine.launched) == (None, False)
+
+    def test_lifespan_folds_the_analytics_log_on_shutdown(
+        self,
+        _local_storage: None,
+        db_session,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        work_engine,
+    ) -> None:
+        from app.main import app
+        from app.modules.administration import runtime_config
+        from app.modules.analytics.duckdb_projection import connect
+
+        monkeypatch.setattr(
+            runtime_config, "ensure_storage_identity", _fixed_storage_identity
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        path = tmp_path / "analytics.duckdb"
+        log = tmp_path / "analytics.duckdb.wal"
+
+        with TestClient(app):
+            with connect(path) as stored:
+                stored.execute("CREATE TABLE example AS SELECT 7 AS value")
+            assert log.exists()
+
+        assert not log.exists()
+        with connect(path) as stored:
+            assert stored.execute("SELECT value FROM example").fetchone() == (7,)
 
     def test_lifespan_holds_background_work_while_a_restore_is_unresolved(
         self, _local_storage: None, db_session, monkeypatch: pytest.MonkeyPatch
