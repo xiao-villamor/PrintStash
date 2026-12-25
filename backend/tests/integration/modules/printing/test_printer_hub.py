@@ -738,8 +738,9 @@ class TestPrinterHubSyncActiveJob:
             assert rows[0].finished_at is not None
 
     @pytest.mark.parametrize(("age", "same_job"), [(1, True), (120, False)])
+    @pytest.mark.parametrize("filename", ["sync.gcode", "renamed.gcode"])
     def test_bambu_plain_start_matches_only_a_recent_explicit_cache_start(
-        self, hub, db_session, age, same_job
+        self, hub, db_session, age, same_job, filename
     ):
         from datetime import timedelta
 
@@ -755,7 +756,7 @@ class TestPrinterHubSyncActiveJob:
             hub._sync_active_job_db(
                 pid,
                 state,
-                "sync.gcode",
+                filename,
                 0.5,
                 {
                     "external_subtask_id": "device-assigned",

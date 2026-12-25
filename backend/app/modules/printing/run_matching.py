@@ -504,6 +504,18 @@ def _choose_by_filename(
     return matching[0] if len(matching) == 1 else None
 
 
+def starts_after_unnamed_cancellation(job: PrintJob, report: RunReport) -> bool:
+    return (
+        report.moonraker
+        and job.state is PrintJobState.CANCELLED
+        and job.provider_job_id is None
+        and job.provider_started_at is None
+        and job.finished_at is not None
+        and report.run.started_at is not None
+        and ensure_utc(report.run.started_at) > ensure_utc(job.finished_at)
+    )
+
+
 def confirms_cancelled_start(job: PrintJob, report: RunReport) -> bool:
     """Moonraker can name a watched start after the operator has cancelled it."""
     return (
@@ -516,7 +528,7 @@ def confirms_cancelled_start(job: PrintJob, report: RunReport) -> bool:
         and report.filename == job.remote_filename
         and report.run.run_id is not None
         and report.run.started_at is not None
-        and ensure_utc(report.run.started_at) <= ensure_utc(job.finished_at)
+        and not starts_after_unnamed_cancellation(job, report)
         and not report.run.contradicts(job)
         and confirmed_start_owns_run(job, report.run)
     )
@@ -542,10 +554,8 @@ def _match_pending_start(
                 or candidate.started_at is None
             ):
                 return None
-            if report.pending_invalidated or (
-                report.run.started_at is not None
-                and ensure_utc(report.run.started_at)
-                > ensure_utc(candidate.finished_at)
+            if report.pending_invalidated or starts_after_unnamed_cancellation(
+                candidate, report
             ):
                 return NoMatch.UNRECORDED
             if report.run.run_id is None or report.run.started_at is None:
@@ -675,6 +685,8 @@ def _follows_finished_job(report: RunReport, job: PrintJob) -> bool:
     """
     if job.provider_job_id is not None or job.provider_started_at is not None:
         return False
+    if starts_after_unnamed_cancellation(job, report):
+        return True
     age = report.age_for(job)
     never_ran = (
         job.state is PrintJobState.FAILED

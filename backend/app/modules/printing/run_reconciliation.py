@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import or_, update
+from sqlalchemy import ColumnElement, or_, update
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -238,14 +238,18 @@ def _reconcile_report(
         ):
             return None
     if job is not None and job.finished_at is not None:
+        if watched is not None and run_matching.starts_after_unnamed_cancellation(
+            job, report
+        ):
+            return None
         if run_matching.repeats_finished_run(job, report):
-            _name_finished_run(session, job, report)
-            if run_matching.ends_cancelled_run(
+            _record_finished_run(
+                session,
                 job,
                 report,
+                print_stats,
                 watched=memory.watched_job_id(report.printer_id) == job.id,
-            ):
-                _measure_cancelled_run(session, job, print_stats)
+            )
             return None
         job = None
         memory.active_jobs.pop(report.printer_id, None)
@@ -270,6 +274,27 @@ def _reconcile_report(
     )
 
 
+def _report_candidates(report: RunReport) -> ColumnElement[bool]:
+    """Include every filename or provider identity the matcher can follow."""
+    matches = [col(PrintJob.remote_filename) == report.filename]
+    if report.run.run_id is not None and report.run.started_at is not None:
+        matches.append(col(PrintJob.provider_job_id) == report.run.run_id)
+    if report.identity:
+        matches.extend(
+            col(getattr(PrintJob, field)) == value
+            for field, value in report.identity.items()
+        )
+        subtask = report.identity.get("external_subtask_id")
+        if subtask is not None:
+            matches.append(col(PrintJob.provider_job_id) == subtask)
+        path = report.cache_path
+        if isinstance(path, str) and path.startswith("/cache/"):
+            matches.append(
+                col(PrintJob.remote_filename) == path.removeprefix("/cache/")
+            )
+    return or_(*matches)
+
+
 def _match_report(
     session: Session, memory: RunMemory, report: RunReport
 ) -> MatchDecision:
@@ -290,8 +315,9 @@ def _match_report(
             col(PrintJob.state) != PrintJobState.QUEUED,
             col(PrintJob.hold_reason).is_(None),
             live(PrintJob),
+            _report_candidates(report),
         )
-        .order_by(col(PrintJob.created_at).desc())
+        .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id).desc())
     ).all()
     now = utcnow()
     job = run_matching.match_typed_identity(report, rows)
@@ -369,7 +395,7 @@ def _name_unanswered_run(session: Session, job: PrintJob, report: RunReport) -> 
     session.commit()
 
 
-def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> None:
+def _name_finished_run(job: PrintJob, report: RunReport) -> bool:
     """Remember which run an operator closed, so the next one is told apart."""
     if (
         job.provider_job_id is not None
@@ -380,16 +406,18 @@ def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> No
             report.age_for(job) is not RunAge.NEW
             and not run_matching.confirms_cancelled_start(job, report)
         )
-        or not _fill_run_identity(job, report, None)
     ):
-        return
-    session.add(job)
-    production_attempts.record(session, job)
-    session.commit()
+        return False
+    return _fill_run_identity(job, report, None)
 
 
-def _measure_cancelled_run(
-    session: Session, job: PrintJob, print_stats: dict[str, object]
+def _record_finished_run(
+    session: Session,
+    job: PrintJob,
+    report: RunReport,
+    print_stats: dict[str, object],
+    *,
+    watched: bool,
 ) -> None:
     """Keep what a print cancelled in PrintStash used, once its printer says so.
 
@@ -397,18 +425,24 @@ def _measure_cancelled_run(
     cancelled print draws on no spool, so only the measurements and the cost
     that depends on them change.
     """
-    if not _capture_job_measurements(
+    named = _name_finished_run(job, report)
+    measured = run_matching.ends_cancelled_run(
+        job, report, watched=watched
+    ) and _capture_job_measurements(
         session, job, print_stats, preserve_started_measurements=True
-    ):
+    )
+    if not named and not measured:
         return
-    production_costing.finish_job_cost(job)
-    job.updated_at = utcnow()
+    if measured:
+        production_costing.finish_job_cost(job)
+        job.updated_at = utcnow()
     session.add(job)
     attempt = production_attempts.record(session, job)
-    if attempt is not None:
+    if measured and attempt is not None:
         settlement_jobs.request(session, attempt)
     session.commit()
-    nudge_projection()
+    if measured:
+        nudge_projection()
 
 
 def _watched_terminal_job(

@@ -195,6 +195,7 @@
     "app/modules/library/commands.py",
     "app/modules/library/document_creation.py",
     "app/modules/library/model_views/browse.py",
+    "app/modules/library/model_views/exports.py",
     "app/modules/library/model_views/listing.py",
     "app/modules/library/model_views/pagination.py",
     "app/modules/library/model_views/print_history.py",

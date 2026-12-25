@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session, col, select, update
 
 from app.core.time import utcnow
@@ -107,6 +108,61 @@ def running(a_gcode_artifact: AGcodeArtifact, make_print_job: MakePrintJob):
 
 
 class TestRestartedProcess:
+    @pytest.mark.parametrize("history_size", [10, 100])
+    @pytest.mark.parametrize("evidence", ["filename", "moonraker-run", "bambu-task"])
+    def test_loads_only_candidates_for_the_report(
+        self,
+        hub,
+        make_printer,
+        make_print_job,
+        running,
+        db_session,
+        history_size,
+        evidence,
+    ) -> None:
+        if evidence == "bambu-task":
+            printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+            stats = {"external_task_id": "task-7"}
+            job = running(printer, remote_filename="old.gcode", **stats)
+        else:
+            printer = make_printer()
+            if evidence == "moonraker-run":
+                started = utcnow() - timedelta(minutes=5)
+                stats = {"run_id": "00000A", "run_started_at": started.timestamp()}
+                job = running(
+                    printer,
+                    remote_filename="old.gcode",
+                    provider_job_id="00000A",
+                    provider_started_at=started,
+                )
+            else:
+                stats = {}
+                job = running(printer)
+        artifact = db_session.get_one(File, job.file_id)
+        for i in range(history_size):
+            make_print_job(
+                artifact,
+                printer=printer,
+                remote_filename=f"unrelated-{i}.gcode",
+                state=PrintJobState.COMPLETED,
+                finished_at=utcnow(),
+            )
+        db_session.commit()
+        loaded = set()
+
+        def remember(row, context):
+            loaded.add(row.id)
+
+        event.listen(PrintJob, "load", remember)
+        try:
+            hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, stats)
+        finally:
+            event.remove(PrintJob, "load", remember)
+
+        assert loaded == {job.id}
+        db_session.refresh(job)
+        assert job.state == PrintJobState.COMPLETED
+
     def test_a_typed_identity_finds_the_job_under_another_filename(
         self, hub: PrinterHub, bambu: Printer, running
     ) -> None:
@@ -469,6 +525,117 @@ class TestCancelledHere:
         assert (measured.actual_duration_s, measured.filament_used_mm) == (90, 1000.0)
         assert db_session.exec(select(SpoolConsumptionReceipt)).all() == []
 
+    @pytest.mark.parametrize(
+        ("offset", "known"),
+        [
+            (timedelta(0), False),
+            (timedelta(microseconds=1), False),
+            (timedelta(hours=1), False),
+            (timedelta(hours=1), True),
+        ],
+    )
+    def test_reconnect_respects_cancelled_run_identity(
+        self, hub, printer, running, db_session, offset, known
+    ) -> None:
+        finished = utcnow() - timedelta(minutes=2)
+        started = finished + offset
+        job = running(
+            printer,
+            source="vault",
+            state=PrintJobState.CANCELLED,
+            start_requested_at=finished - timedelta(seconds=5),
+            start_confirmed_at=finished - timedelta(seconds=4),
+            started_at=finished - timedelta(seconds=4),
+            finished_at=finished,
+            last_run_before_start={
+                "state": "standby",
+                "filename": None,
+                "history_empty": True,
+            },
+            provider_job_id="00000A" if known else None,
+            provider_started_at=started if known else None,
+        )
+        for _ in range(2):
+            self._report(
+                hub,
+                printer,
+                "cancelled",
+                run_id="00000A",
+                run_started_at=started.timestamp(),
+                **self.FINAL,
+            )
+
+        original, *others = _recorded_on(printer)
+        assert (original.id, original.state) == (job.id, PrintJobState.CANCELLED)
+        if known or not offset:
+            assert others == []
+            measured = original
+        else:
+            assert original.provider_job_id is None
+            assert original.filament_used_mm is None
+            [measured] = others
+            assert measured.source == "external"
+        assert measured.provider_job_id == "00000A"
+        assert (measured.actual_duration_s, measured.filament_used_mm) == (90, 1000.0)
+        assert db_session.exec(select(SpoolConsumptionReceipt)).all() == []
+
+    def test_cancelled_run_identity_rolls_back_with_its_measurement(
+        self, hub, printer, running, cancel
+    ) -> None:
+        requested = utcnow() - timedelta(seconds=10)
+        job = running(
+            printer,
+            source="vault",
+            start_requested_at=requested,
+            start_confirmed_at=requested + timedelta(seconds=1),
+            started_at=requested + timedelta(seconds=1),
+            last_run_before_start={
+                "state": "standby",
+                "filename": None,
+                "history_empty": True,
+            },
+        )
+        cancel(printer)
+        stats = {
+            "run_id": "00000A",
+            "run_started_at": (requested + timedelta(milliseconds=100)).timestamp(),
+            "total_duration": 5.0,
+            "filament_used": 0.0,
+        }
+
+        def reject_measurement(session):
+            if session.get_one(PrintJob, job.id).filament_used_mm is not None:
+                raise RuntimeError("measurement commit refused")
+
+        def recorded():
+            with get_session_factory().session() as session:
+                return (
+                    session.get_one(PrintJob, job.id),
+                    session.exec(select(ProductionAttempt)).one(),
+                )
+
+        event.listen(Session, "before_commit", reject_measurement)
+        try:
+            with pytest.raises(RuntimeError, match="measurement commit refused"):
+                self._report(hub, printer, "cancelled", **stats)
+        finally:
+            event.remove(Session, "before_commit", reject_measurement)
+
+        for row in recorded():
+            assert row.state == PrintJobState.CANCELLED
+            assert (row.provider_job_id, row.provider_started_at) == (None, None)
+            assert (row.actual_duration_s, row.filament_used_mm) == (None, None)
+
+        self._report(hub, printer, "cancelled", **stats)
+
+        for row in recorded():
+            assert row.state == PrintJobState.CANCELLED
+            assert row.provider_job_id == stats["run_id"]
+            assert row.provider_started_at == (
+                requested + timedelta(milliseconds=100)
+            ).replace(tzinfo=None)
+            assert (row.actual_duration_s, row.filament_used_mm) == (5, 0.0)
+
     def test_the_final_report_records_what_the_print_used(
         self, hub, printer, running, cancel, db_session
     ) -> None:
@@ -614,6 +781,27 @@ class TestCancelledHere:
         self._report(hub, octoprint, "cancelled", **self.FINAL)
 
         [recorded] = _recorded_on(octoprint)
+        assert (recorded.actual_duration_s, recorded.filament_used_mm) == (None, None)
+
+    @pytest.mark.asyncio
+    async def test_an_unnamed_later_run_leaves_the_watched_cancellation_intact(
+        self, hub, printer, running, cancel
+    ) -> None:
+        job = running(printer)
+        await hub._sync_active_job(printer.id, "printing", FILE, 0.5, {})
+        cancel(printer)
+
+        await hub._sync_active_job(
+            printer.id,
+            "cancelled",
+            None,
+            1.0,
+            {"run_id": "00000B", "run_started_at": utcnow().timestamp(), **self.FINAL},
+        )
+
+        [recorded] = _recorded_on(printer)
+        assert (recorded.id, recorded.state) == (job.id, PrintJobState.CANCELLED)
+        assert (recorded.provider_job_id, recorded.provider_started_at) == (None, None)
         assert (recorded.actual_duration_s, recorded.filament_used_mm) == (None, None)
 
     @pytest.mark.asyncio

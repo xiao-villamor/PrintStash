@@ -87,7 +87,7 @@ def mapped_test(query: str, *, descriptions: bool = False) -> Workflow | None:
 def source(path: str) -> str:
     file = ROOT / path
     if (
-        not path.startswith(("backend/", "frontend/"))
+        not path.startswith(("backend/", "frontend/", "browser-extension/tests/"))
         or not re.fullmatch(r"[\w./-]+", path)
         or file.relative_to(ROOT).as_posix() != path
         or file.resolve() != file

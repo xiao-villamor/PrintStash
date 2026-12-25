@@ -14,6 +14,7 @@ _WEB = re.compile(r"""(?m)^[ \t]*(?:it|test)\(\s*(["'])([^\r\n]+?)\1\s*,""")
 _TREES = (
     "backend/tests",
     "backend/packages/printstash-core/tests",
+    "browser-extension/tests",
     "frontend/src",
     "frontend/packages/ui/src",
     "frontend/packages/domain/src",

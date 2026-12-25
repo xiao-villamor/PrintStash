@@ -638,6 +638,23 @@ class TestCandidateSearch:
         (manifest_root / "scripts/find_tests.py").write_bytes(finder.read_bytes())
         return manifest_root
 
+    def test_includes_extension_tests_among_reading_candidates(self, project):
+        root = project / "browser-extension/tests"
+        root.mkdir(parents=True)
+        path = root / "site-settings.test.ts"
+        path.write_text(
+            'it("keeps the enabled indicator", () => {});\n'
+            'it.skip("resets the enabled indicator", () => {});\n'
+        )
+        (root / "site-settings-copy.test.ts").symlink_to(path)
+
+        result = lookup(project, "--find", "site settings indicator")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "browser-extension/tests/site-settings.test.ts:1  keeps the enabled indicator"
+        ]
+
     def test_suggests_unmapped_assertions(self, project):
         case = project / "backend/tests/unit/test_inventory.py"
         case.parent.mkdir()
@@ -665,7 +682,8 @@ class TestCandidateSearch:
         root = project / "backend/tests/unit"
         root.mkdir()
         (root / "test_quota.py").write_text(
-            "@pytest.mark.skip(reason='example')\ndef test_quota_reserved(): pass\n"
+            "from pytest import mark as marks\n"
+            "@marks.skip(reason='example')\ndef test_quota_reserved(): pass\n"
             "class TestHidden:\n    __test__ = False\n"
             "    def test_quota_reserved_hidden(self): pass\n"
             "def test_quota_reserved_live(): pass\n"
@@ -723,9 +741,9 @@ class TestCandidateSearch:
     def test_skipped_declarations_do_not_hide_a_match(self, project):
         case = project / "backend/tests/e2e/test_stock.py"
         case.write_text(
-            "".join(
-                f"@pytest.mark.skip\ndef test_stock_entry_{i}(): pass\n"
-                for i in range(25)
+            "from pytest import mark as marks\n"
+            + "".join(
+                f"@marks.skip\ndef test_stock_entry_{i}(): pass\n" for i in range(25)
             )
             + "def test_stock_entry_available(): pass\n"
         )

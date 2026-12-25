@@ -111,6 +111,13 @@ def imports(
 
     type Aliases = dict[str, frozenset[tuple[str, bool]]]
 
+    def fixed_elements(node: ast.expr) -> list[ast.expr] | None:
+        if isinstance(node, (ast.Tuple, ast.List)) and not any(
+            isinstance(item, ast.Starred) for item in node.elts
+        ):
+            return node.elts
+        return None
+
     def irrefutable(pattern: ast.pattern) -> bool:
         if isinstance(pattern, ast.MatchAs):
             return pattern.pattern is None or irrefutable(pattern.pattern)
@@ -196,6 +203,8 @@ def imports(
         visit_Lambda = visit_FunctionDef
 
         def module_bindings(self, value: ast.expr) -> frozenset[tuple[str, bool]]:
+            if isinstance(value, ast.NamedExpr):
+                return self.module_bindings(value.value)
             if isinstance(value, ast.Name):
                 return self.aliases.get(value.id, frozenset())
             if not isinstance(value, ast.Call):
@@ -222,17 +231,39 @@ def imports(
                 result.add(Dependency(name, module, "", runtime, self.depth > 0))
             self.generic_visit(node)
 
-        def visit_Assign(self, node: ast.Assign) -> None:
-            self.generic_visit(node)
-            target = self.module_bindings(node.value)
-            for binding in node.targets:
-                if isinstance(binding, ast.Name):
-                    if not target:
-                        self.aliases.pop(binding.id, None)
-                    else:
-                        self.aliases[binding.id] = target
+        def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+            self.visit(node.value)
+            self.bind_target(node.target, self.module_bindings(node.value))
 
-        def visit_If(self, node: ast.If) -> None:
+        def visit_Assign(self, node: ast.Assign) -> None:
+            elements = fixed_elements(node.value)
+            items = []
+            if elements is None:
+                self.visit(node.value)
+            else:
+                for element in elements:
+                    self.visit(element)
+                    items.append(self.module_bindings(element))
+
+            modules = self.module_bindings(node.value)
+            for target in node.targets:
+                destinations = fixed_elements(target)
+                if destinations is not None and len(destinations) == len(items):
+                    for destination, bindings in zip(destinations, items, strict=True):
+                        self.bind_target(destination, bindings)
+                else:
+                    self.bind_target(target, modules)
+
+        def visit_BoolOp(self, node: ast.BoolOp) -> None:
+            exits = []
+            for value in node.values[:-1]:
+                self.visit(value)
+                exits.append(self.aliases.copy())
+            self.visit(node.values[-1])
+            for bindings in exits:
+                self.merge_aliases(bindings)
+
+        def visit_If(self, node: ast.If | ast.IfExp) -> None:
             self.visit(node.test)
             outer = self.aliases
             self.aliases = outer.copy()
@@ -242,14 +273,16 @@ def imports(
                 "typing.TYPE_CHECKING",
             }
             self.runtime = previous and not type_only
-            for child in node.body:
+            for child in node.body if isinstance(node, ast.If) else (node.body,):
                 self.visit(child)
             taken = self.aliases
             self.runtime = previous
             self.aliases = outer
-            for child in node.orelse:
+            for child in node.orelse if isinstance(node, ast.If) else (node.orelse,):
                 self.visit(child)
             self.merge_aliases(taken, type_only=type_only)
+
+        visit_IfExp = visit_If
 
         def merge_aliases(self, taken: Aliases, *, type_only: bool = False) -> None:
             if taken == self.aliases:

@@ -260,6 +260,13 @@ class TestImports:
     @pytest.mark.parametrize(
         ("use", "kind"),
         [
+            ("(local,) = (store,)\nlocal._client()", "runtime"),
+            ("store, local = other, store\nlocal._client()", "runtime"),
+            ("(local := store)._client()", "runtime"),
+            ("(local := store).public()\nlocal._client()", "runtime"),
+            ("enabled and (store := other())\nstore._client()", "runtime"),
+            ("enabled or (store := other())\nstore._client()", "runtime"),
+            ("(store := other()) if enabled else None\nstore._client()", "runtime"),
             ("local = store\nlocal._client()", "runtime"),
             (
                 "class C:\n    store = other\n    def f(self): return store._client()",
@@ -272,6 +279,13 @@ class TestImports:
             ("def f(*, store=store._client()): return store._shadow()", "runtime"),
         ],
         ids=[
+            "unpacked",
+            "simultaneous",
+            "walrus",
+            "after-walrus",
+            "short-circuit-and",
+            "short-circuit-or",
+            "conditional-expression",
             "module",
             "method",
             "function",
@@ -294,6 +308,14 @@ class TestImports:
     @pytest.mark.parametrize(
         "use",
         [
+            "(store,) = (other(),)\nstore._client()",
+            "(store,) = unknown()\nstore._client()",
+            "local, *rest = (*values, store)\nlocal._client()",
+            "(store := other())._client()\nstore._later()",
+            "def f(store): return (local := store)._client()",
+            "def f(store): (local,) = (store,); return local._client()",
+            "(local,) = (store,)\nlocal.public()",
+            "(local := store).public()",
             "def f(store): return store._client()",
             "async def f(store, /): return store._client()",
             "def f(*, store): return store._client()",
@@ -308,6 +330,14 @@ class TestImports:
             "if TYPE_CHECKING:\n    local = store\nelse:\n    local._client()",
         ],
         ids=[
+            "unpacked-call",
+            "unknown-iterable",
+            "starred-source",
+            "walrus-reassigned",
+            "walrus-parameter",
+            "unpacked-parameter",
+            "unpacked-public",
+            "walrus-public",
             "parameter",
             "positional",
             "keyword",

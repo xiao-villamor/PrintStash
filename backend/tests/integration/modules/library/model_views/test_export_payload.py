@@ -418,6 +418,23 @@ class TestExportOrder:
             "Vase",
         ]
 
+    def test_breaks_model_name_ties_by_ascending_id(
+        self, db_session, make_user, make_model, sql_statements
+    ) -> None:
+        user = make_user(superuser=True)
+        make_model("Hinge", id=30)
+        make_model("Vase", id=10)
+        make_model("Hinge", id=20)
+
+        with sql_statements.recording():
+            payload = models_exports.export_payload(db_session, user)
+
+        assert [row["id"] for row in payload["models"]] == [20, 30, 10]
+        assert any(
+            "ORDER BY models.name ASC, models.id ASC" in statement.sql
+            for statement in sql_statements.statements
+        )
+
     def test_numbers_only_the_live_gcode_revisions(
         self, db_session, make_user, make_model, make_file
     ) -> None:

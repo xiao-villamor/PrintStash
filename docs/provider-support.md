@@ -883,6 +883,12 @@ added when the printer reports how it ended. The report must carry the identity
 of that print or come on the connection that watched it. Otherwise only a later
 history entry can add them.
 
+On Moonraker, if the cancelled print still has no recorded run identity,
+PrintStash keeps a run that reports a start after cancellation separate, even
+after a reconnect. A printer clock that runs ahead can therefore leave two
+records to review. An identity already recorded before cancellation still
+matches when the clock runs ahead.
+
 A run PrintStash already recorded on that printer is not added again. This
 includes a dispatch, live tracking, an earlier import, or a manual log. The
 history completes the recorded attempt instead: it adds the measured duration,
