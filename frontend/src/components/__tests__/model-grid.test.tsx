@@ -5513,7 +5513,9 @@ describe("ModelBrowser", () => {
       const app = await deleteThenUndo(json(outcome([])));
 
       expect(await screen.findByText("Models restored")).toBeInTheDocument();
-      const sent = app.requestsWithMethod("POST").find((call) => call.url.endsWith("/restore"));
+      const sent = app
+        .requestsWithMethod("POST")
+        .find((call) => call.url.endsWith("/models/batch/restore"));
       expect(JSON.parse(sent?.body ?? "{}")).toEqual({ model_ids: [1] });
     });
 
