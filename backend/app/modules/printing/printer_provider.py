@@ -18,7 +18,6 @@ from typing import (
     Callable,
     Optional,
     Protocol,
-    cast,
     runtime_checkable,
 )
 
@@ -603,7 +602,12 @@ class _ProductProviderFactory:
         self.capabilities = _adapter_capabilities(adapter_type)
 
     def build(self, config: PrinterConfig) -> PrinterClient:
-        return self._adapter_type.from_config(config)
+        client = self._adapter_type.from_config(config)
+        if not isinstance(client, PrinterClient):
+            raise ProviderError(
+                "invalid_provider_factory", code="invalid_provider_factory"
+            )
+        return client
 
 
 def build_provider_registry() -> ProviderRegistry:
@@ -660,4 +664,6 @@ def get_provider_client(
     """
     config = printer_config_from_model(printer)
     client = registry.build(config.provider_id, config)
-    return cast(PrinterProviderClient, client)
+    if not isinstance(client, PrinterProviderClient):
+        raise ProviderError("invalid_provider_factory", code="invalid_provider_factory")
+    return client

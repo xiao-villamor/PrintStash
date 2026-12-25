@@ -88,6 +88,19 @@ class TestProviders:
 
 
 class TestBuildProviderRegistry:
+    def test_refuses_a_client_without_snapshot_support(self, registrations):
+        class Incomplete(MoonrakerProvider):
+            query_snapshot = None
+
+        register(Incomplete)
+        printer = printer_config("Ender", provider=PrinterProvider.MOONRAKER)
+        config = MoonrakerProvider.config_from_model(printer)
+
+        with pytest.raises(ProviderError) as failure:
+            build_provider_registry().build(config.provider_id, config)
+
+        assert failure.value.code == "invalid_provider_factory"
+
     def test_refuses_a_malformed_capability_declaration(self, registrations):
         class InvalidAdapter(MoonrakerProvider):
             capabilities = None
@@ -108,6 +121,18 @@ class TestBuildProviderRegistry:
 
 
 class TestGetProviderClient:
+    def test_refuses_a_client_without_application_status(self, registrations):
+        class CoreOnly(MoonrakerProvider):
+            query_status = None
+
+        register(CoreOnly)
+        printer = printer_config("Ender", provider=PrinterProvider.MOONRAKER)
+
+        with pytest.raises(ProviderError) as failure:
+            get_provider_client(printer, registry=build_provider_registry())
+
+        assert failure.value.code == "invalid_provider_factory"
+
     def test_refuses_a_provider_nobody_registered(self, registrations) -> None:
         printer = printer_config("Ender", provider=PrinterProvider.MOONRAKER)
 
