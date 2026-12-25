@@ -143,21 +143,22 @@ class TestRestartedProcess:
         assert (untouched.id, untouched.state) == (foreign.id, PrintJobState.PRINTING)
 
     @pytest.mark.usefixtures("no_planner_statistics")
-    @pytest.mark.parametrize("analyzed", [False, True])
+    @pytest.mark.parametrize("statistics", ["absent", "fresh", "stale"])
     @pytest.mark.parametrize(
         "provider", [PrinterProvider.MOONRAKER, PrinterProvider.BAMBU_LAN]
     )
     def test_named_run_lookup_stays_flat_as_history_grows(
-        self, db_session, make_printer, make_model, running, analyzed, provider
+        self, db_session, make_printer, make_model, running, statistics, provider
     ) -> None:
         printer = make_printer(provider=provider)
         started = utcnow() - timedelta(seconds=30)
         if provider == PrinterProvider.BAMBU_LAN:
             facts = {"external_task_id": "A"}
-            job = running(printer, **facts)
+            identity = facts
         else:
             facts = {"run_id": "A", "run_started_at": started.timestamp()}
-            job = running(printer, provider_job_id="A", provider_started_at=started)
+            identity = {"provider_job_id": "A", "provider_started_at": started}
+        job = running(printer)
         expected = stored_id(job)
         report = RunReport.from_print_stats(
             facts,
@@ -178,6 +179,12 @@ class TestRestartedProcess:
                 start=started - timedelta(days=2),
                 spacing=timedelta(seconds=1),
             )
+            if name == "Initial":
+                if statistics == "stale":
+                    db_session.connection().exec_driver_sql("ANALYZE print_jobs")
+                db_session.exec(
+                    update(PrintJob).where(PrintJob.id == expected).values(**identity)
+                )
             db_session.exec(
                 update(PrintJob)
                 .where(PrintJob.model_id == model_id)
@@ -186,7 +193,7 @@ class TestRestartedProcess:
                     external_task_id=sql_cast(col(PrintJob.id), String),
                 )
             )
-            if analyzed:
+            if statistics == "fresh":
                 db_session.connection().exec_driver_sql("ANALYZE")
             db_session.commit()
             db_session.expire_all()

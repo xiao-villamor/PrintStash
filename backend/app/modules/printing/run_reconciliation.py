@@ -15,6 +15,7 @@ from datetime import datetime
 
 from printstash_core.printers.models import telemetry_counter, telemetry_diameter
 from sqlalchemy import ColumnElement, or_, update
+from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -277,12 +278,16 @@ def _reconcile_report(
 
 
 def _indexed_candidates(
-    printer_id: int, identity: ColumnElement[bool]
+    printer_id: int, column: Mapped[str | None], value: str
 ) -> ColumnElement[bool]:
-    """Look up identity before SQLite can choose a full printer history scan."""
+    """Seek one key even if SQLite last analyzed an all-NULL identity index.
+
+    An inclusive range with equal bounds matches exactly the supplied key.
+    SQLite can still seek that range when it discounts equality on this index.
+    """
     identifiers = (
         select(PrintJob.id, PrintJob.printer_id)
-        .where(identity)
+        .where(column.between(value, value))
         .cte()
         .prefix_with("MATERIALIZED", dialect="sqlite")
     )
@@ -333,10 +338,10 @@ def _match_report(
         .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id).desc())
     )
     if report.run.run_id is not None:
-        identity = col(PrintJob.provider_job_id) == report.run.run_id
-        named = session.exec(
-            eligible.where(_indexed_candidates(report.printer_id, identity))
-        ).all()
+        identity = _indexed_candidates(
+            report.printer_id, col(PrintJob.provider_job_id), report.run.run_id
+        )
+        named = session.exec(eligible.where(identity)).all()
         job = run_matching.match_named_run(
             report,
             named,
@@ -346,10 +351,12 @@ def _match_report(
         if job is not None:
             return Matched(job)
     elif report.identity.keys() == {"external_task_id"}:
-        identity = col(PrintJob.external_task_id) == report.identity["external_task_id"]
-        named = session.exec(
-            eligible.where(_indexed_candidates(report.printer_id, identity))
-        ).all()
+        identity = _indexed_candidates(
+            report.printer_id,
+            col(PrintJob.external_task_id),
+            report.identity["external_task_id"],
+        )
+        named = session.exec(eligible.where(identity)).all()
         job = run_matching.match_typed_identity(report, named)
         if job is not None:
             return Matched(job)
