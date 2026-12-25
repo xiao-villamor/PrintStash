@@ -138,6 +138,7 @@ screenshots/gif-frames/
 !/docs/adr/0009-plate-placement.md
 !/docs/adr/0010-statistics-plots.md
 !/docs/adr/0011-container-images.md
+!/docs/adr/0022-compressed-api-reads.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

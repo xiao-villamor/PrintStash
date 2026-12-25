@@ -48,6 +48,19 @@ ASSESSED_COMPRESSED_READS = {
     "/api/v1/outliner/collections",
     "/api/v1/tags",
 }
+COMPRESSED_PRINTING_READS = (
+    r"^/api/v1/(printers/\d+/jobs|fleet/(queue|summary)|outliner/entries)$"
+)
+ASSESSED_PRINTING_READS = {
+    "/api/v1/fleet/queue",
+    "/api/v1/fleet/summary",
+    "/api/v1/outliner/entries",
+    "/api/v1/printers/{printer_id}/jobs",
+}
+COMPRESSED_LOCATIONS = [
+    pytest.param(COMPRESSED_READS, ASSESSED_COMPRESSED_READS, id="library"),
+    pytest.param(COMPRESSED_PRINTING_READS, ASSESSED_PRINTING_READS, id="printing"),
+]
 SECRET_FIELD = re.compile(r"token|secret|password|credential|api_?key|private", re.I)
 
 
@@ -134,19 +147,44 @@ class TestFrontendNginxConf:
 
         assert conf.index(MESH_PATHS) < conf.index("location /api/v1/ {")
 
-    def test_compressed_reads_are_exactly_the_assessed_routes(self) -> None:
+    @pytest.mark.parametrize(("pattern", "assessed"), COMPRESSED_LOCATIONS)
+    def test_compressed_reads_are_exactly_the_assessed_routes(
+        self, pattern: str, assessed: set[str]
+    ) -> None:
         """Widening the pattern to an unassessed route fails here, not in review."""
         conf = (_root() / "frontend" / "nginx.conf").read_text()
         spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
 
-        assert f"location ~ {COMPRESSED_READS} {{" in conf
+        assert f"location ~ {pattern} {{" in conf
         assert {
             path
             for path in spec["paths"]
-            if re.match(COMPRESSED_READS, re.sub(r"\{[^}]+\}", "7", path))
-        } == ASSESSED_COMPRESSED_READS
+            if re.match(pattern, re.sub(r"\{[^}]+\}", "7", path))
+        } == assessed
 
-    @pytest.mark.parametrize("path", sorted(ASSESSED_COMPRESSED_READS))
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/jobs",
+            "/api/v1/jobs/7",
+            "/api/v1/admin/work",
+            "/api/v1/admin/audit",
+            "/api/v1/storage/providers",
+            "/api/v1/printers",
+            "/api/v1/printers/7",
+            "/api/v1/printers/7/jobs/extra",
+            "/api/v1/fleet/queue/7",
+        ],
+    )
+    def test_refused_reads_stay_uncompressed(self, path: str) -> None:
+        """Job errors quote imported URLs; the others name or hold credentials."""
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+
+        assert "gzip off;" in _api_location(conf, path)
+
+    @pytest.mark.parametrize(
+        "path", sorted(ASSESSED_COMPRESSED_READS | ASSESSED_PRINTING_READS)
+    )
     def test_compressed_reads_name_no_secret(self, path: str) -> None:
         """BREACH needs a secret in the compressed body; none of these has one."""
         spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
@@ -159,10 +197,30 @@ class TestFrontendNginxConf:
         assert fields, path
         assert sorted(f for f in fields if SECRET_FIELD.search(f)) == []
 
-    def test_compressed_reads_compress_json_behind_another_proxy(self) -> None:
+    @pytest.mark.parametrize("path", sorted(ASSESSED_PRINTING_READS))
+    def test_printing_reads_carry_no_free_form_object(self, path: str) -> None:
+        """A field check cannot see what an undeclared object holds."""
+        spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
+        reached = json.dumps(spec["paths"][path])
+        schemas = spec["components"]["schemas"]
+        pending, seen = [reached], set[str]()
+        while pending:
+            for name in re.findall(r"#/components/schemas/(\w+)", pending.pop()):
+                if name not in seen and name != "HTTPValidationError":
+                    seen.add(name)
+                    pending.append(json.dumps(schemas[name]))
+
+        assert seen
+        assert [n for n in sorted(seen) if _has_free_form(schemas[n])] == []
+
+    @pytest.mark.parametrize(
+        "path", sorted(ASSESSED_COMPRESSED_READS | ASSESSED_PRINTING_READS)
+    )
+    def test_compressed_reads_compress_json_behind_another_proxy(
+        self, path: str
+    ) -> None:
         conf = (_root() / "frontend" / "nginx.conf").read_text()
-        opening = f"location ~ {COMPRESSED_READS} {{"
-        location = conf.split(opening, 1)[1].split("}", 1)[0]
+        location = _api_location(conf, re.sub(r"\{[^}]+\}", "7", path))
 
         assert "gzip on;" in location
         assert "gzip_types application/json;" in location
@@ -402,6 +460,27 @@ class TestBackendDockerfile:
         )
         assert "useradd" in backend
         assert "nginxinc/nginx-unprivileged:alpine" in frontend
+
+
+def _api_location(conf: str, path: str) -> str:
+    """The body of the location nginx picks for an API path.
+
+    nginx takes the first matching regex location in file order, and only then
+    the longest prefix, which for these paths is the general API proxy.
+    """
+    for pattern, body in re.findall(r"location ~ (\S+) \{\n(.*?)\n  \}", conf, re.S):
+        if re.search(pattern, path):
+            return body
+    return conf.split("location /api/v1/ {", 1)[1].split("}", 1)[0]
+
+
+def _has_free_form(schema: dict[str, Any]) -> bool:
+    if schema.get("type") == "object" and "properties" not in schema:
+        return not isinstance(schema.get("additionalProperties"), dict)
+    children = [*schema.get("properties", {}).values()]
+    children += [schema[key] for key in ("items",) if key in schema]
+    children += [c for key in ("anyOf", "oneOf", "allOf") for c in schema.get(key, [])]
+    return any(_has_free_form(child) for child in children)
 
 
 def _collect_fields(

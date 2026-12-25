@@ -105,6 +105,7 @@ class FleetSchedulerStatus:
 
 scheduler_status = FleetSchedulerStatus()
 _CANDIDATE_BATCH_SIZE = 100
+UNCLASSIFIED_CAPTURE_FAILURE = "artifact_capture_failed"
 
 
 def reproducibility_payload(
@@ -117,7 +118,9 @@ def reproducibility_payload(
 
     The payload is deliberately evidence-based: MQTT fields are grouped as
     identity/metadata, while ``exact`` is reported only when an archived
-    Artifact (and therefore a download seam) exists.
+    Artifact (and therefore a download seam) exists. A capture failure without
+    a code of its own is reported by the generic code, never by the text of
+    the exception behind it.
     """
 
     identity = {
@@ -146,7 +149,9 @@ def reproducibility_payload(
     error_message = getattr(job, "artifact_capture_error_message", None)
     if error_code is None and job.artifact_capture_error:
         error_code = job.artifact_capture_error
-    if error_message is None and error_code is not None:
+    if error_code == UNCLASSIFIED_CAPTURE_FAILURE:
+        error_message = error_code
+    elif error_message is None and error_code is not None:
         error_message = job.artifact_capture_error or error_code
     error = (
         {"code": error_code, "message": error_message}

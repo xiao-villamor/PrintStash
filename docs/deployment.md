@@ -555,6 +555,11 @@ sizes (the BREACH attack). Those reads name no secret, and the session cookie is
 reverse proxy compresses too, apply the same rule and leave the rest of `/api/`
 alone.
 
+That list also holds a printer's job history, the print queue, the fleet summary
+and the Models in the Library sidebar. The Jobs list and **Background work** are
+not on it: a failed import can quote the address it was given. See
+[how a response joins the list](adr/0022-compressed-api-reads.md).
+
 For an internet-facing installation, also set your own `VAULT_JWT_SECRET`
 (`openssl rand -hex 32`) and `VAULT_SETUP_MODE: "disabled"` once setup is
 complete. [docker-compose.advanced.yml](../docker-compose.advanced.yml) has all of
