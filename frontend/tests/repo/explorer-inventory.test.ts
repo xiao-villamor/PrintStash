@@ -5,6 +5,7 @@
  * the reason why there is none. Otherwise the explorer covers less with each feature, and its
  * reports of finding nothing say more than was tried.
  */
+// @vitest-environment node
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";

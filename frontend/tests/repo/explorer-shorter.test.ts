@@ -3,6 +3,7 @@
  * left out, and one whose surroundings changed is told so, or the observer would expect the
  * wrong thing and report a defect that is not there.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Bare, Step } from "../e2e-real/explorer/domains";
 import type { Offer } from "../e2e-real/explorer/offers";

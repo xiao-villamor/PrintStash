@@ -42,6 +42,10 @@ Conventions for `frontend/src/**/__tests__/**` and
 
 ## Environment
 
+A file whose subject needs no document has `// @vitest-environment node` below its header.
+Starting jsdom costs more than most of those files. Leave the line out when the test
+or the code under test reads `document`, `window` or storage.
+
 jsdom, `globals: true`, `vitest.setup.ts` runs `cleanup()` and
 `localStorage.clear()` after every test. There is **no** `mockReset`/
 `unstubEnvs` config, so each file owns its reset:

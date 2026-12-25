@@ -1,4 +1,5 @@
 /** Search serialization retains the Library wire contract instead of applying JSON coercion. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parseAppSearch, stringifyAppSearch } from "@/lib/router-search";
 

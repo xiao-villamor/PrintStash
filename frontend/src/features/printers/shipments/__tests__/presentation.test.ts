@@ -1,4 +1,5 @@
 /** Shipment failures, positions and posted amounts read the same in every shipment view. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   creditLineName,

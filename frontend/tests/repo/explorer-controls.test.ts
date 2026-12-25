@@ -2,6 +2,7 @@
  * A person who loses a right finds the button gone or disabled, and that is no failure. A button
  * that is there and does not answer is one, and must not pass for the first.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { Prevented, pressIfPossible } from "../e2e-real/explorer/controls";
 

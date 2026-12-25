@@ -1,4 +1,5 @@
 /** A mismatch proof belongs to the exact printers in a compatibility response. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { reviewedMismatches } from "@/features/printers/compatibility-confirmation";
 import type { CompatibilityRead } from "@/types";

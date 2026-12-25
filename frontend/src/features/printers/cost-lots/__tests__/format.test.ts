@@ -1,4 +1,5 @@
 /** How a lot names its prints and explains what they lack. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CostLotCandidate, LotAttemptEvidence } from "@/lib/api/cost-lots";
 import { attemptFacts, missingText, printNames, quantity, reason, stateTone } from "../format";

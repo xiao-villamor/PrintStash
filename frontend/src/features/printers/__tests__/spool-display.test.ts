@@ -1,4 +1,5 @@
 /** The picker and Materials resolve the same recorded catalog facts. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   buildSpoolSearchIndex,

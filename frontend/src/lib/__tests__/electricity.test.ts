@@ -1,4 +1,5 @@
 /** Electricity reads at plug resolution, with the same digits everywhere. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   formatEnergy,

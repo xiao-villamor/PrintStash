@@ -1,4 +1,5 @@
 /** Evidence leaves the machine in reports, so no credential may survive in it. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { redact } from "../e2e-real/observer/redact";
 

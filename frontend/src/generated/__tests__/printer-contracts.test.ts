@@ -10,6 +10,7 @@
  * card shows is derived from declared capabilities, so a capability lost in
  * regeneration hides pause or cancel on a machine that supports them.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 

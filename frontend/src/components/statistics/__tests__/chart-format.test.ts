@@ -1,4 +1,5 @@
 /** A day without prints keeps its place on the axis instead of closing up the calendar. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { calendarBuckets } from "@/components/statistics/chart-format";

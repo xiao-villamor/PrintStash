@@ -17,6 +17,7 @@
  * children a page at a time and stopping at the first page silently imports part
  * of a folder.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 

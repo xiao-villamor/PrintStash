@@ -1,4 +1,5 @@
 /** The inspector panel and its body agree on what the preview opens on. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   inspectorMeshFiles,

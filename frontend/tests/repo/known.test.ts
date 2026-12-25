@@ -2,6 +2,7 @@
  * A known finding lets a journey go on, so whatever it covers by mistake is a defect that nobody
  * hears of. Each entry must cover what was observed, and nothing beside it.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Step } from "../e2e-real/explorer/domains";
 import { covering, knownFindings, type Known } from "../e2e-real/explorer/known";

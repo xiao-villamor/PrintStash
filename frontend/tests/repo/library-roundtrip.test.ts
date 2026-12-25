@@ -1,4 +1,5 @@
 /** The Library command must fail safely without replaying private Playwright output. */
+// @vitest-environment node
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";

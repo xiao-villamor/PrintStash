@@ -2,6 +2,7 @@
  * A run says what it found and leaves nothing behind. It must not read as proof when somebody
  * stopped it, and a journey without a verdict must not pass for a good one.
  */
+// @vitest-environment node
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";

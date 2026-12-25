@@ -1,4 +1,5 @@
 /** A repeat offers the previous spools only where the current inventory still holds them. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import {
