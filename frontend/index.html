@@ -22,7 +22,7 @@
         position: fixed;
         inset: auto 1rem 1rem;
         z-index: 100;
-        display: flex;
+        display: none;
         gap: 1rem;
         align-items: center;
         justify-content: center;
@@ -43,8 +43,8 @@
         background: #171717;
         color: #fafafa;
       }
-      #startup-notice[hidden] {
-        display: none;
+      #startup-notice[data-state] {
+        display: flex;
       }
       #root:empty + #startup-notice {
         inset: 0;
@@ -55,7 +55,12 @@
         text-align: center;
       }
       #startup-notice p {
+        display: none;
         margin: 0;
+      }
+      #startup-notice[data-state="unreachable"] [data-for="unreachable"],
+      #startup-notice[data-state="failed"] [data-for="failed"] {
+        display: block;
       }
       #startup-notice a {
         flex: none;
@@ -66,14 +71,14 @@
         font-weight: 500;
         text-decoration: none;
       }
-      #root:not(:empty) + #startup-notice :is(a, [data-state="failed"]) {
+      #root:not(:empty) + #startup-notice :is(a, [data-for="failed"]) {
         display: none;
       }
       html:not([data-startup-watched]) #root:empty + #startup-notice {
         display: flex;
         animation: startup-notice-overdue 1ms 10s backwards;
       }
-      html:not([data-startup-watched]) #startup-notice [data-state="failed"] {
+      html:not([data-startup-watched]) #startup-notice [data-for="failed"] {
         display: block;
       }
       @keyframes startup-notice-overdue {
@@ -85,14 +90,13 @@
   </head>
   <body class="min-h-dvh">
     <div id="root"></div>
-    <div id="startup-notice" role="status" hidden>
-      <p data-state="unreachable" data-message="shell.unreachable" hidden>
+    <div id="startup-notice" role="status">
+      <p data-for="unreachable" data-message="shell.unreachable">
         Cannot reach PrintStash. Trying again…
       </p>
       <p
-        data-state="failed"
+        data-for="failed"
         data-message="Something went wrong in this browser tab. Reload the page and try again."
-        hidden
       >
         Something went wrong in this browser tab. Reload the page and try again.
       </p>

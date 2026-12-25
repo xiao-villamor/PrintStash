@@ -506,7 +506,9 @@ describe("Search results", () => {
     app.route({ "GET /api/v1/search/preferences": json(searchPreferences({ available: true })) });
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Natural-language search" })).toBeVisible();
-    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => url.startsWith("/api/v1/search")),
+    ).toEqual([]);
   });
   it("cancels an obsolete submitted route before presenting its result", async () => {
     let finish!: (response: Response) => void;

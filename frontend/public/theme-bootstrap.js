@@ -70,9 +70,8 @@
   function show(state) {
     const notice = document.getElementById("startup-notice");
     if (!notice) return;
-    notice.hidden = state === null;
-    for (const text of notice.querySelectorAll("[data-state]"))
-      text.hidden = text.dataset.state !== state;
+    if (state === null) delete notice.dataset.state;
+    else notice.dataset.state = state;
   }
 
   async function serverAnswers() {

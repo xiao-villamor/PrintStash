@@ -132,11 +132,9 @@ describe("startup recovery", () => {
   const settle = () => vi.advanceTimersByTimeAsync(0);
   const notice = () => document.getElementById("startup-notice")!;
   const shownTexts = () =>
-    notice().hidden
-      ? []
-      : [...notice().querySelectorAll<HTMLElement>("[data-state]")]
-          .filter((text) => !text.hidden)
-          .map((text) => text.dataset.state);
+    [...notice().querySelectorAll<HTMLElement>("[data-for]")]
+      .map((text) => text.dataset.for)
+      .filter((state) => state === notice().dataset.state);
 
   function loseEntry(): void {
     document.querySelector('script[type="module"]')!.dispatchEvent(new Event("error"));

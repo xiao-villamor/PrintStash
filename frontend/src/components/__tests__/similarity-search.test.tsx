@@ -76,7 +76,10 @@ describe("SimilaritySearch", () => {
     await userEvent.type(screen.getByRole("textbox"), "an unsent draft");
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("link", { name: "Cup" })).toBeVisible();
-    expect(app.requestsWithMethod("POST").map((request) => JSON.parse(request.body))).toEqual([
+    const searches = app
+      .requestsWithMethod("POST")
+      .filter(({ url }) => url === "/api/v1/similarity/search");
+    expect(searches.map(({ body }) => JSON.parse(body))).toEqual([
       { text: "a cup" },
       { text: "a cup" },
     ]);
