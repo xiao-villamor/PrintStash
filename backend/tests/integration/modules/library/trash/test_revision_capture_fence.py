@@ -17,7 +17,7 @@ from sqlalchemy import Engine, text
 from sqlmodel import Session, SQLModel, select
 
 from app.api.v1.admin import admin_delete_resource
-from app.db.models import File, PrintJob, PrintJobState, User
+from app.db.models import File, Model, PrintJob, PrintJobState, User
 from app.db.models.production_attempts import (
     MaterialExtractionState,
     ProductionAttempt,
@@ -25,7 +25,11 @@ from app.db.models.production_attempts import (
 from app.db.session import create_engine
 from app.db.url import normalize_database_url
 from app.modules.library.revisions import remove_revision
-from app.modules.library.trash import restore_resource
+from app.modules.library.trash import (
+    PurgeConflictError,
+    hard_delete_file,
+    restore_resource,
+)
 from app.modules.printing import production_attempts
 from app.modules.printing.expenses import late_material
 from tests.containers import fresh_postgres_database
@@ -78,6 +82,28 @@ def _wait_for_lock_waiter(engine: Engine, owner: Session) -> None:
 
 @pytest.mark.postgres
 class TestConcurrentAdminDelete:
+    def test_purge_yields_to_the_recommendation_writer(self, fence_engine: Engine):
+        with Session(fence_engine) as session:
+            model = build_model(session)
+            build_file(session, model, recommended=True)
+            newest_id = build_file(session, model).id
+            model_id = model.id
+            session.commit()
+
+        with Session(fence_engine) as writer, Session(fence_engine) as purge:
+            writer.exec(
+                select(Model).where(Model.id == model_id).with_for_update()
+            ).one()
+            candidate = purge.get(File, newest_id)
+            assert candidate is not None
+            purge.connection().exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+            with pytest.raises(PurgeConflictError, match="storage_cleanup_blocked"):
+                hard_delete_file(purge, candidate, prepared_deletions=[])
+            purge.rollback()
+
+        with Session(fence_engine) as session:
+            assert session.get(File, newest_id) is not None
+
     def test_reviews_the_revision_once(self, fence_engine: Engine, monkeypatch):
         with Session(fence_engine) as session:
             actor_id = build_user(session, superuser=True).id

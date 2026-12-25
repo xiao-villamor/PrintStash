@@ -130,6 +130,7 @@
     "app/modules/library/multipart_covers.py",
     "app/modules/library/outliner.py",
     "app/modules/library/provenance.py",
+    "app/modules/library/revision_choices.py",
     "app/modules/library/revision_labels.py",
     "app/modules/library/revisions.py",
     "app/modules/library/saved_views.py",

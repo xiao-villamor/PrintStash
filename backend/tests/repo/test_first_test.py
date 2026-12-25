@@ -142,6 +142,7 @@ class TestFirstTest:
                 "delete recommended revision",
                 "test_promotes_the_newest_surviving_revision",
             ),
+            ("ADMIN DELETE RECOMMENDED", "test_promotes_the_newest_live_revision"),
             ("reset model cover", "test_reset_exposes_the_latest_automatic_thumbnail"),
             ("purge multipart guides", "test_purge_detaches_guides"),
             ("model document access", "test_model_document_access_follows_model"),
@@ -305,6 +306,21 @@ class TestFirstTest:
 
         assert result.returncode == 0, result.stderr
         assert expected in result.stdout.splitlines()[-1]
+
+    def test_refuses_case_collisions(self, vitest_root):
+        source = vitest_root / "APP-MAP.md"
+        row = next(
+            line for line in source.read_text().splitlines() if "**Quota**" in line
+        )
+        source.write_text(
+            source.read_text() + "\n" + row.replace("**Quota**", "**QUOTA**") + "\n"
+        )
+
+        result = lookup(vitest_root, "quota")
+
+        assert result.returncode == 2
+        assert "Ambiguous query" in result.stderr
+        assert not result.stdout
 
     def test_refuses_ambiguous_description_matches(self, manifest_root):
         write_manifest(manifest_root, BROWSER)

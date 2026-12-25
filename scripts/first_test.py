@@ -77,7 +77,7 @@ def mapped_test(query: str, *, descriptions: bool = False) -> Workflow | None:
         if all(matches_term(term, vocabulary, row.owner, row.test) for term in terms):
             matches.append(row)
     if len(matches) > 1:
-        exact = [row for row in matches if row.action == query]
+        exact = [row for row in matches if row.action.casefold() == query.casefold()]
         if len(exact) == 1:
             return exact[0]
         raise ValueError("Ambiguous query: " + ", ".join(row.action for row in matches))

@@ -73,7 +73,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
-from app.modules.library import collection_covers, part_options
+from app.modules.library import collection_covers, part_options, revision_choices
 from app.modules.library.restore_destination import restore_destination
 from app.modules.printing import (
     dispatch_leases,
@@ -842,37 +842,6 @@ def _clear_file_tombstone(
         session.add(tombstone)
 
 
-def _lock_trashed_revision(session: Session, revision: File) -> File:
-    begin_write(session, immediate=True)
-    parent = session.exec(
-        select(Model.id).where(Model.id == revision.model_id).with_for_update()
-    ).one_or_none()
-    if parent is None:
-        raise PurgeConflictError("storage_cleanup_blocked")
-    current = session.get(
-        File, revision.id, populate_existing=True, with_for_update=True
-    )
-    if current is None or current.model_id != parent:
-        raise PurgeConflictError("storage_cleanup_blocked")
-    return current
-
-
-def _has_recommended_revision(session: Session, model_id: int) -> bool:
-    return (
-        session.exec(
-            select(File.id)
-            .where(
-                File.model_id == model_id,
-                File.file_type == FileType.GCODE,
-                live(File),
-                col(File.is_recommended).is_(True),
-            )
-            .limit(1)
-        ).first()
-        is not None
-    )
-
-
 def restore_resource(session: Session, resource, *, commit: bool = True) -> None:
     """Restore one soft-deleted row unless a purge already owns it.
 
@@ -881,7 +850,9 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     disappear underneath it, so every restore entrypoint shares this guard.
     """
     if isinstance(resource, File) and resource.file_type == FileType.GCODE:
-        resource = _lock_trashed_revision(session, resource)
+        resource = revision_choices.lock_for_restore(session, resource)
+        if resource is None:
+            raise PurgeConflictError("storage_cleanup_blocked")
     if resource.deleted_at is None:
         return
     if getattr(resource, "purge_token", None) is not None:
@@ -890,7 +861,7 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
         _clear_model_tombstones(session, resource)
     elif isinstance(resource, File):
         if resource.file_type == FileType.GCODE:
-            resource.is_recommended = not _has_recommended_revision(
+            resource.is_recommended = not revision_choices.has_recommendation(
                 session, resource.model_id
             )
         _clear_file_tombstone(session, resource)
@@ -1003,6 +974,16 @@ def hard_delete_file(
     else:
         deletions = prepared_deletions
     _require_destructive_maintenance_safe(session)
+    choosing = (
+        maintain_revision_invariant
+        and file_row.file_type == FileType.GCODE
+        and file_row.deleted_at is None
+    )
+    # Purge already holds File. Yield to an editor holding Model in the opposite order.
+    if choosing and not revision_choices.lock_model(
+        session, file_row.model_id, skip_locked=True
+    ):
+        raise PurgeConflictError("storage_cleanup_blocked")
     if not purge_claimed_by_parent:
         _claim_purge(session, file_row)
 
@@ -1014,30 +995,8 @@ def hard_delete_file(
         model.updated_at = utcnow()
         session.add(model)
 
-    if (
-        maintain_revision_invariant
-        and file_row.file_type == FileType.GCODE
-        and file_row.deleted_at is None
-    ):
-        session.refresh(file_row, attribute_names=["is_recommended"])
-        if file_row.is_recommended:
-            file_row.is_recommended = False
-            session.flush()
-        replacement = session.exec(
-            select(File)
-            .where(
-                File.model_id == file_row.model_id,
-                File.id != file_id,
-                File.file_type == FileType.GCODE,
-                live(File),
-            )
-            .order_by(col(File.is_recommended).desc(), col(File.version).desc())
-            .limit(1)
-            .execution_options(populate_existing=True)
-        ).first()
-        if replacement is not None and not replacement.is_recommended:
-            replacement.is_recommended = True
-            session.add(replacement)
+    if choosing:
+        revision_choices.promote_after_purge(session, file_row)
 
     file_jobs = col(PrintJob.file_id) == file_id
     checked = (
