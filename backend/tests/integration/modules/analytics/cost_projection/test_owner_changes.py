@@ -1,14 +1,16 @@
 """Replacing only the changed financial records leaves what a full pass would."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from random import Random
 
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import update
+from sqlalchemy import create_engine, update
 from sqlmodel import Session, col, select
 
 from app.core.config import _overlay
+from app.db.migrate import run_migrations
 from app.db.models import (
     AnalyticsChange,
     AnalyticsFactKind,
@@ -19,6 +21,12 @@ from app.db.models import (
 from app.db.models.attempt_receipts import AttemptReceipt
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.shipments import ShipmentAction
+from app.db.session import (
+    SQLiteSessionFactory,
+    get_session_factory,
+    override_session_factory,
+)
+from app.db.url import normalize_database_url
 from app.modules.analytics import duckdb_projection, outbox
 from app.modules.analytics.duckdb_projection import (
     connect,
@@ -28,9 +36,27 @@ from app.modules.analytics.duckdb_projection import (
 from app.modules.printing import production_attempts
 from app.modules.work import nudge
 from tests._statements import StatementLog
+from tests.containers import fresh_postgres_database
 from tests.factories.cost_history import CostHistory
 
-_COST_KINDS = (AnalyticsFactKind.COST_LEDGER, *outbox.COST_OWNERS)
+
+@pytest.fixture
+def source(request: pytest.FixtureRequest) -> Iterator[Session]:
+    """The application database, on the engine the test names."""
+    if request.param == "sqlite":
+        yield request.getfixturevalue("db_session")
+        return
+    url = fresh_postgres_database("cost_owners")
+    run_migrations(url)
+    engine = create_engine(normalize_database_url(url))
+    previous = get_session_factory()
+    override_session_factory(SQLiteSessionFactory(engine))
+    try:
+        with Session(engine) as session:
+            yield session
+    finally:
+        override_session_factory(previous)
+        engine.dispose()
 
 
 @pytest.fixture
@@ -96,10 +122,17 @@ def _receipt_versions(path: Path) -> dict[int, int]:
 
 
 class TestReplaceCostOwners:
-    @pytest.mark.parametrize("seed", range(3))
+    @pytest.mark.parametrize(
+        ("source", "seed"),
+        [
+            *(("sqlite", seed) for seed in range(3)),
+            pytest.param("postgres", 1, marks=pytest.mark.postgres),
+        ],
+        indirect=["source"],
+    )
     def test_equals_a_full_pass_after_any_sequence_of_changes(
         self,
-        db_session: Session,
+        source: Session,
         path: Path,
         project,
         monkeypatch: pytest.MonkeyPatch,
@@ -108,7 +141,7 @@ class TestReplaceCostOwners:
         # Small batches split related changes over several projection runs.
         monkeypatch.setattr(outbox, "_BATCH_SIZE", 1 + seed % 3)
         project()
-        history = CostHistory(db_session, seed)
+        history = CostHistory(source, seed)
         order = Random(seed)
         done = dict.fromkeys(history.steps, 0)
         script: list[str] = []
@@ -121,10 +154,10 @@ class TestReplaceCostOwners:
             script.append(name)
             if len(script) % 6 == 0:
                 project()
-                assert _pending(db_session) == {}, script
-                assert projection_matches(db_session, path), script
+                assert _pending(source) == {}, script
+                assert projection_matches(source, path), script
         assert all(done.values())
-        ledger = db_session.get(AnalyticsChange, (AnalyticsFactKind.COST_LEDGER, 1))
+        ledger = source.get(AnalyticsChange, (AnalyticsFactKind.COST_LEDGER, 1))
         assert ledger is not None
         assert ledger.revision == done["purge a printer"]
 

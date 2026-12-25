@@ -234,6 +234,7 @@
 
 ### Performance
 
+- **Costs after a print.** Finishing a print, issuing a receipt, closing a lot, updating a shipment or compacting a power meter now updates only that record in the analytics database. Before, each one read every receipt, lot, shipment and meter total again, which kept background work busy for seconds in a large workshop. The first start after the update reads everything once.
 - **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.
