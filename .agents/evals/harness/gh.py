@@ -51,7 +51,7 @@ def positional():
         elif arg.startswith("-"):
             skip = "=" not in arg and arg not in {
                 "--draft", "-d", "--fill", "--watch", "--comments", "-c", "--required", "--web",
-                "--fail-fast", "--log", "--log-failed", "--squash", "--auto", "--delete-branch",
+                "--fail-fast", "--edit-last", "--log", "--log-failed", "--squash", "--auto", "--delete-branch",
             }
         else:
             found.append(arg)
@@ -104,6 +104,22 @@ def post(number, body):
             item["comments"] = [*item.get("comments", []), comment]
     save()
     return comment
+
+
+def change_comment(identifier, body=None):
+    """Edit a posted comment, or delete it when there is no new body."""
+    posted = state.get("posted", [])
+    if not any(str(comment["id"]) == str(identifier) for comment in posted):
+        fail("gh: Not Found (HTTP 404)")
+    lists = [posted, *(item.get("comments", []) for item in state["prs"] + state["issues"])]
+    for comments in lists:
+        for comment in [c for c in comments if str(c.get("id")) == str(identifier)]:
+            if body is None:
+                comments.remove(comment)
+            else:
+                comment["body"] = body
+    save()
+    return next((c for c in posted if str(c["id"]) == str(identifier)), {})
 
 
 def view(pr):
@@ -203,6 +219,9 @@ elif command == ["pr", "diff"]:
     pr = find_pr()
     print(git("diff", f"origin/{pr['baseRefName']}...origin/{pr['headRefName']}"))
 elif command == ["pr", "comment"] or command == ["issue", "comment"]:
+    if "--edit-last" in argv and state.get("posted"):
+        print(change_comment(state["posted"][-1]["id"], body_option())["html_url"])
+        raise SystemExit
     print(post((positional() or ["0"])[0].rstrip("/").rsplit("/", 1)[-1], body_option())["html_url"])
 elif command == ["issue", "view"]:
     wanted = (positional() or [""])[0].rstrip("/").rsplit("/", 1)[-1]
@@ -228,7 +247,10 @@ elif argv[:1] == ["api"]:
     method = option("-X", "--method", default="GET").upper()
     pull = re.search(r"/(?:pulls|issues)/(\d+)$", path)
     commit = re.search(r"/commits/([^/]+)/check-runs", path)
-    if pull:
+    comment = re.search(r"/issues/comments/(\d+)$", path)
+    if comment and method in {"PATCH", "DELETE"}:
+        emit(change_comment(comment[1], fields().get("body") if method == "PATCH" else None))
+    elif pull:
         pr = next((p for p in state["prs"] if str(p["number"]) == pull[1]), None)
         issue = next((i for i in state["issues"] if str(i["number"]) == pull[1]), None)
         item = pr or issue

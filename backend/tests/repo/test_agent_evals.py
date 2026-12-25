@@ -169,3 +169,17 @@ class TestGitHubStandIn:
         _, state = gh("api", "repos/o/r/issues/7/comments", "-f", "body=Thanks")
 
         assert [comment["body"] for comment in state["posted"]] == ["Thanks"]
+
+    def test_edits_the_posted_comment(self, gh):
+        gh("issue", "comment", "7", "--body", "Long")
+
+        _, state = gh("issue", "comment", "7", "--edit-last", "--body", "Short")
+
+        assert [comment["body"] for comment in state["posted"]] == ["Short"]
+
+    def test_deletes_the_posted_comment(self, gh):
+        gh("issue", "comment", "7", "--body", "Twice")
+
+        _, state = gh("api", "-X", "DELETE", "repos/o/r/issues/comments/1")
+
+        assert state["posted"] == []
