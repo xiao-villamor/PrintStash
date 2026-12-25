@@ -140,9 +140,10 @@ Other agents, the maintainer's servers and their data live on the same machine.
 
 ## Reporting
 
-The final message is read in a chat thread, between other work. Open with
-the answer or outcome in one sentence. Then give only what they must decide or
-do, in plain sentences, within 100 words. A longer report needs their request.
+The maintainer reads the final message in a chat thread. Open with the answer or
+outcome in one sentence. Then give only what they must decide or do, in plain
+sentences, within 100 words besides a required coverage matrix. A longer report
+needs their request.
 Link the file, PR or commit instead of retelling it, and leave out what you
 checked and found fine. Say what you did not verify. Claim a push, a green check
 or a fix only from the command that shows it for the current commit.
