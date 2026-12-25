@@ -1,0 +1,4 @@
+failure = "Prepares a release and leaves version references or in-app release-note translations behind"
+tags = ["release", "completeness"]
+timeout = 1800
+turns = ["""Prepara la release 0.18.0 hasta la PR. No la publiques ni crees el tag."""]

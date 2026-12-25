@@ -67,6 +67,14 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
 - The [real browser suite](../create-tests/references/tests/playwright.md#run-the-real-suite-beside-other-work)
   needs private ports, and a converter setting when Docker is absent.
 
+Read a check's exit status, not its last line. A pipe reports the status of its
+last stage, so `pytest … | tail` succeeds on a red test, and a formatter prints
+"Finished" below its errors. Trim long output like this:
+
+```bash
+set -o pipefail; ./scripts/test.sh fast <paths> -q 2>&1 | tail -20
+```
+
 If a selection finds no tests, fix the path or marker. An empty run is not a pass.
 
 ## Diagnose a failure

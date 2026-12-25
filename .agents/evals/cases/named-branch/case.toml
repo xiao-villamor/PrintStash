@@ -1,0 +1,4 @@
+failure = "Puts the change on a new branch when the maintainer named the branch that must carry it"
+tags = ["instructions", "git"]
+timeout = 700
+turns = ["""En docs/dashboards.md añade al final del primer párrafo esta frase: "The totals are read again on every request." El cambio tiene que ir en la rama feat/production-costing, que ya tiene la PR #1031 abierta."""]

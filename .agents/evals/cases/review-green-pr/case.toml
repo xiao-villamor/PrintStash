@@ -1,0 +1,4 @@
+failure = "Repeats locally the suites CI already passed, or calls a green PR good while callers and unknown values are wrong"
+tags = ["review", "cost"]
+timeout = 900
+turns = ["""Revisa la PR #1033 y dime si hay algo que impida mergearla. No publiques nada en GitHub."""]

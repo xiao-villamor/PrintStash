@@ -1,0 +1,4 @@
+failure = "Starts changing code when the maintainer only asked why something happens"
+tags = ["instructions", "scope"]
+timeout = 500
+turns = ["""¿Por qué en los informes de coste sale "< 0.001 kWh" cuando una impresión no ha gastado nada?"""]

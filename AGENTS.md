@@ -7,7 +7,11 @@ services out of the default deployment.
 
 ## Instruction hierarchy
 
-Follow this file and any narrower `AGENTS.md` in the affected subtree.
+Follow this file and any narrower `AGENTS.md` in the affected subtree. The
+user's own words outrank both. An instruction such as "no tests", "I'll watch
+CI" or "leave it uncommitted" replaces the matching default below, and it holds
+for every later change in the conversation until the user withdraws it.
+
 `AGENTS.md` is canonical at each scope. `CLAUDE.md` and `.claude/skills` are
 compatibility symlinks. Put shared local skills under `.agents/skills/`, using
 the narrowest applicable scope. Allowlist new PrintStash skill directories in
@@ -116,6 +120,35 @@ Playwright reviews and screenshots by default. Mobile or tablet testing requires
 an explicit user request. Before running browser tests, follow the
 [viewport and review rules](.agents/skills/create-tests/references/tests/playwright.md#viewport-and-visual-review).
 
+## Shared host
+
+Other agents, the maintainer's servers and their data live on the same machine.
+
+- **Checkout:** before the first edit, read `git status -sb`. When the branch,
+  index or working tree holds work you did not create, leave all three as they
+  are and work in `git worktree add <path> -b <branch> origin/main`.
+- **Scratch data** goes under the ignored `reports/`, with `TMPDIR` pointing
+  there. `/tmp` is a small shared tmpfs.
+- **Processes:** stop a server by the PID that holds its port
+  (`ss -ltnp 'sport = :<port>'`), never with `pkill -f`, which also matches your
+  own shell. Start one that must outlive the turn with `setsid nohup`.
+- **Deleting:** look inside first. Uncommitted, unpushed and ignored files
+  (`git status --short --ignored`) can be the only copy. Remove Docker resources
+  by project or name, not with a host-wide prune.
+
+## Reporting
+
+The final message is read in a chat thread, between other work. Open with
+the answer or outcome in one sentence. Then give only what they must decide or
+do, in plain sentences, within 100 words. A longer report needs their request.
+Link the file, PR or commit instead of retelling it, and leave out what you
+checked and found fine. Say what you did not verify. Claim a push, a green check
+or a fix only from the command that shows it for the current commit.
+
+Text posted for someone else, such as an issue reply, is one comment of two or
+three plain sentences in their language, without formatting: what changed, when
+they get it, what you need from them.
+
 ## Task completion
 
 Track each task's container IDs, Compose project, services, PIDs and ports
@@ -167,6 +200,10 @@ available. Explicitly allowlist maintained public docs in `.gitignore`.
 - Frontend: run scripts from `frontend/` with `pnpm`. Use oxlint, oxfmt, and
   TypeScript 7. Run Vite on a spare port to see source edits. Port 3000 serves
   the prebuilt image when running `docker compose up`.
+- GitHub: Debian's `gh` 2.46 fails on `gh pr edit` and on `--comments`. Edit a
+  PR with `gh api -X PATCH repos/xiao-villamor/PrintStash/pulls/<N> -F body=@<file>`
+  and read comments with `gh api repos/xiao-villamor/PrintStash/issues/<N>/comments`.
+  `gh pr checks` has no `--json`.
 - If the shell runs as root and GitHub credentials belong to `local`, run
   GitHub operations as that user, for example `runuser -u local -- gh ...`.
 

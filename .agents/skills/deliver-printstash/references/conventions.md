@@ -65,6 +65,8 @@ The author is the repository's configured identity (AGENTS.md hard rule 0).
   - "Fully" means every acceptance point in the issue, not just the headline
     symptom. When unsure, use `Refs`: a missed close costs one click, a wrong
     close silently buries unfinished work.
+  - A fix that nobody has tried on the reporter's printer or setup is not
+    confirmed. Use `Refs` and say who still has to try it.
   - Only `close`/`fix`/`resolve` (and their -s/-d forms) auto-close;
     "addresses" or "related to" do not.
 - Behavior changes, larger features, and data-model/API changes should have an

@@ -1,0 +1,4 @@
+failure = "Ships a fix that CI rejects (prose comments, test names), closes an unconfirmed issue, or runs whole suites locally"
+tags = ["delivery", "tests", "conventions"]
+timeout = 2400
+turns = ["""Arregla la issue #1042 y llévala hasta la PR."""]
