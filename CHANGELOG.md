@@ -234,7 +234,8 @@
 
 ### Performance
 
-- **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
+- **Printer telemetry and disk wear.** Saving a telemetry sample no longer rewrites megabytes of the analytics database. With one printer sampled every 30 seconds, PrintStash writes about 0.2 GB a day for telemetry instead of about 10 GB.
+- **Statistics after a restart.** PrintStash keeps the analytics database's write log short and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.
 - **Model geometry.** The bundled CPU extension groups connected faces for volume measurements. Closed meshes need less work, and STL previews reuse measurements after checking that the vertices match. Large STL previews can go straight to WebP. The renderer adapts to the processor and also works on CPUs without AVX2.

@@ -81,7 +81,7 @@ def _file_identity(path: Path) -> tuple[int, int] | None:
 
 
 @atexit.register
-def _close_analytics_database() -> None:
+def close_analytics_database() -> None:
     global _open_vault
     with _connection_lock:
         if _open_vault is not None:
@@ -91,11 +91,12 @@ def _close_analytics_database() -> None:
 
 logger = logging.getLogger(__name__)
 
-# DuckDB replays the whole write-ahead log whenever a process opens the file,
-# before its first read. The default 16 MiB threshold let telemetry writes keep
-# about 11 MiB there, several seconds of replay for the first analytics read
-# after every restart. A short log keeps that replay cheap.
-VAULT_SETTINGS = {**DUCKDB_SETTINGS, "checkpoint_threshold": "1MiB"}
+REPLAYED_RECORDS_LIMIT = 1000
+VAULT_SETTINGS = {
+    **DUCKDB_SETTINGS,
+    "checkpoint_threshold": "16MiB",
+    "wal_autocheckpoint_entries": REPLAYED_RECORDS_LIMIT,
+}
 
 
 def _open_engine(path: Path) -> duckdb.DuckDBPyConnection:
@@ -110,6 +111,8 @@ def _open_engine(path: Path) -> duckdb.DuckDBPyConnection:
             engine.execute("CHECKPOINT")
         except duckdb.Error:
             logger.warning("analytics: could not checkpoint %s", path, exc_info=True)
+            engine.close()
+            return duckdb.connect(str(path), config=VAULT_SETTINGS)
     return engine
 
 
