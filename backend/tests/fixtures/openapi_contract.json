@@ -21717,6 +21717,16 @@
           "projection": {
             "$ref": "#/components/schemas/MetricProjectionObservation"
           },
+          "ranking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RankingTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/MetricRow"
@@ -33953,6 +33963,65 @@
           "rolls"
         ],
         "title": "QueueShortage",
+        "type": "object"
+      },
+      "RankingSort": {
+        "description": "What a ranking orders its groups by: their name or one of its measures.",
+        "enum": [
+          "name",
+          "completed",
+          "failed",
+          "cancelled",
+          "print_hours",
+          "filament_kg",
+          "total_cost",
+          "revisions"
+        ],
+        "title": "RankingSort",
+        "type": "string"
+      },
+      "RankingTotals": {
+        "description": "The whole ranking a cut was taken from.\n\n*total* and *largest* describe the measure the metric ranks by, whatever\ncolumn ordered the cut. A metric that only names its groups has neither.",
+        "properties": {
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Largest"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "groups",
+          "total",
+          "largest"
+        ],
+        "title": "RankingTotals",
         "type": "object"
       },
       "Rate": {
@@ -48091,6 +48160,62 @@
                 }
               ],
               "title": "Slicer Name"
+            }
+          },
+          {
+            "description": "Return only the first groups of a metric with one group per Model or collection, sorted before the cut. `ranking` then describes every group. Omit it to read them all.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return only the first groups of a metric with one group per Model or collection, sorted before the cut. `ranking` then describes every group. Omit it to read them all.",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "With `limit`: a name or measure. Defaults to the metric's.",
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RankingSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `limit`: a name or measure. Defaults to the metric's.",
+              "title": "Sort By"
+            }
+          },
+          {
+            "description": "With `limit`: names start at A, measures at the largest.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SortDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `limit`: names start at A, measures at the largest.",
+              "title": "Direction"
             }
           }
         ],
