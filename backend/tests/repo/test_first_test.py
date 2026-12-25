@@ -638,6 +638,54 @@ class TestCandidateSearch:
         (manifest_root / "scripts/find_tests.py").write_bytes(finder.read_bytes())
         return manifest_root
 
+    @pytest.mark.parametrize("runner", ["it", "test"])
+    def test_suggests_a_parameterized_case_by_literal_title(self, project, runner):
+        case = project / "frontend/tests/summary.test.ts"
+        case.write_text(
+            'describe("Filament", () => {\n'
+            f"  {runner}.each([\n"
+            '    ["Archive (old)", { available: false }], // previous state\n'
+            "    /* active state */\n"
+            '    ["Select", { available: true }],\n'
+            '  ])("applies %s to the selected revision", (action, patch) => {\n'
+            "    expect(patch.available).toBeDefined();\n"
+            "  });\n"
+            "});\n"
+        )
+
+        for query in (
+            "applies selected revision",
+            "filament revision",
+            "revision available",
+        ):
+            result = lookup(project, "--find", query)
+
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.splitlines() == [
+                "frontend/tests/summary.test.ts:2  applies %s to the selected revision"
+            ]
+
+    @pytest.mark.parametrize(
+        "declaration",
+        [
+            'it.skip.each([1])("selects revision", fn);',
+            'describe.skip("group", () => {\n  it.each([1])("selects revision", fn);\n});',
+            'it.each([])("selects revision", fn);',
+            'const rows = [];\nit.each([...rows])("selects revision", fn);',
+            'it.each([/* no rows */])("selects revision", fn);',
+            'it.each([1])("selects " + revision + " value", fn);',
+            'it.each([1])("selects revision", fn);\nit("selects revision", fn);',
+            '/*\nit.each([1])("selects revision", fn);\n*/',
+        ],
+    )
+    def test_omits_uncertain_parameterized_cases(self, project, declaration):
+        (project / "frontend/tests/summary.test.ts").write_text(declaration)
+
+        result = lookup(project, "--find", "selects revision")
+
+        assert result.returncode == 2
+        assert not result.stdout
+
     @pytest.mark.parametrize("suffix", ["test.ts", "e2e.ts"])
     def test_includes_extension_tests_among_reading_candidates(self, project, suffix):
         root = project / "browser-extension/tests"

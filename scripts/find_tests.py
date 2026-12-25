@@ -13,10 +13,14 @@ CANDIDATE_ERRORS = (OSError, ValueError)
 _PYTHON = re.compile(
     r"(?m)^(?:class +(?P<group>\w+)\b|(?P<indent>[ \t]*)(?:async +)?def +(?P<test>test_\w+)\()"
 )
+_STRING = r""""(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'"""
+_TABLE_TOKEN = rf"""{_STRING}|//[^\r\n]*|/\*[\s\S]*?\*/|(?!\.\.\.)[^"'`()/]"""
+_TABLE = rf"""\.each\(\s*\[(?!\s*\]\s*\))(?:{_TABLE_TOKEN})*\]\s*\)\s*"""
 WEB_DECLARATION = re.compile(
-    r"""(?m)^[ \t]*(?:(?P<suite>(?:test\.)?describe|suite)|it|test)"""
-    r"""(?P<open>\()\s*(?P<title>"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')\s*,"""
+    rf"(?m)^[ \t]*(?:(?P<suite>(?:test\.)?describe|suite)|(?:it|test)(?:{_TABLE})?)"
+    rf"(?P<open>\()\s*(?P<title>{_STRING})\s*,"
 )
+
 _TREES = (
     "backend/tests",
     "backend/packages/printstash-core/tests",
@@ -26,6 +30,14 @@ _TREES = (
     "frontend/packages/domain/src",
     "frontend/tests",
 )
+
+
+def web_cases(text: str, title: str) -> list[int]:
+    return [
+        match.start("open")
+        for match in WEB_DECLARATION.finditer(text)
+        if not match["suite"] and match["title"][1:-1] == title
+    ]
 
 
 def _terms(text: str) -> set[str]:
@@ -195,8 +207,11 @@ def ranked_tests(
                     case = Candidate(path, line + 1, title, group)
                     named.append((case, matched, scope))
                     continue
+                body = line
+                if pattern == WEB_DECLARATION:
+                    body += text.count("\n", offset, match.start("open"))
                 evidence = (terms - scope - matched) & _terms(
-                    " ".join(_assertions(lines, line))
+                    " ".join(_assertions(lines, body))
                 )
                 if evidence:
                     case = Candidate(path, line + 1, title, group, frozenset(evidence))

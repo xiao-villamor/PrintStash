@@ -1230,6 +1230,34 @@ class TestMultipartModels:
         assert {item["id"] for item in listed.json()} == {root["id"]}
         assert nested["id"] not in {item["id"] for item in listed.json()}
 
+    def test_list_paginates_visible_sets_by_descending_id_on_ties(
+        self,
+        client,
+        make_collection,
+        make_user,
+        grant_role,
+        headers_for,
+        make_multipart_model,
+    ) -> None:
+        viewer = make_user()
+        shared = make_collection("Shared assemblies")
+        grant_role(viewer, shared, CollectionRole.VIEW)
+        stamp = utcnow()
+        first = make_multipart_model("Alpha", collection=shared, updated_at=stamp)
+        private = make_collection("Private assemblies")
+        make_multipart_model("Hidden", collection=private, updated_at=stamp)
+        last = make_multipart_model("Zulu", collection=shared, updated_at=stamp)
+
+        headers = headers_for(viewer)
+        for offset, expected in enumerate([last.id, first.id]):
+            response = client.get(
+                "/api/v1/multipart-models",
+                params={"limit": 1, "offset": offset},
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            assert [item["id"] for item in response.json()] == [expected]
+
     def test_list_reports_only_readable_member_ids(
         self,
         client,

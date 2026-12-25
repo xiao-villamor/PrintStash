@@ -14,10 +14,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 from printstash_core.mesh.measurements import encode_volume
-from sqlalchemy.orm import lazyload
+from sqlalchemy import NotNullable
+from sqlalchemy.orm import class_mapper, lazyload
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -44,6 +45,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.db.volume_metadata import read_volume
 from app.modules.identity import rbac
 from app.modules.ingestion.library_transfer import saved_views
@@ -64,13 +66,23 @@ class ExportedManifest:
     file_entries: list[tuple[File, str]]
 
 
+class _PortablePartGroup(TypedDict):
+    name: str
+    options: list[dict[str, str | bool | int | None]]
+
+
+class _PortableMultipartPart(TypedDict):
+    name: str
+    choices: list[dict[str, object]]
+
+
 @dataclass(frozen=True)
 class _ModelRelations:
     """The rows that belong to the exported Models, keyed by their owner's id."""
 
     collection_paths: dict[int, str]
     files: dict[int, list[File]]
-    part_groups: dict[int, list[dict[str, object]]]
+    part_groups: dict[int, list[_PortablePartGroup]]
     metadata: dict[int, Metadata]
     tags: dict[int, list[str]]
     collection_tags: dict[int, list[str]]
@@ -105,20 +117,24 @@ def build_manifest(
     version: Literal[1, 2],
 ) -> ExportedManifest:
     """Describe every Model in ``visible_ids``, and the rest of the user's library."""
+    mapper = class_mapper(Model)
     models = session.exec(
         select(Model)
-        .options(lazyload(Model.tags), lazyload(Model.collection_rel))
-        .where(Model.id.in_(visible_ids))  # type: ignore[union-attr]
-        .order_by(Model.id.asc())  # type: ignore[attr-defined]
+        .options(
+            lazyload(mapper.get_property("tags").class_attribute),
+            lazyload(mapper.get_property("collection_rel").class_attribute),
+        )
+        .where(col(Model.id).in_(visible_ids))
+        .order_by(col(Model.id).asc())
     ).all()
     collection_paths = _collection_paths(session, visible_ids)
     files = session.exec(
         select(File)
-        .where(File.model_id.in_(visible_ids), live(File))  # type: ignore[union-attr]
-        .order_by(File.model_id.asc(), File.version.asc())  # type: ignore[attr-defined]
+        .where(col(File.model_id).in_(visible_ids), live(File))
+        .order_by(col(File.model_id).asc(), col(File.version).asc())
     ).all()
-    visible_model_ids = {int(model.id) for model in models}
-    visible_file_ids = {int(file.id) for file in files}
+    visible_model_ids = {stored_id(model) for model in models}
+    visible_file_ids = {stored_id(file) for file in files}
     part_groups = _part_groups(
         session, visible_ids, visible_model_ids, visible_file_ids
     )
@@ -126,8 +142,8 @@ def build_manifest(
         row.file_id: row
         for row in session.exec(
             select(Metadata)
-            .join(File, File.id == Metadata.file_id)  # type: ignore[arg-type]
-            .where(File.model_id.in_(visible_ids), live(File))  # type: ignore[union-attr]
+            .join(File, col(File.id) == col(Metadata.file_id))
+            .where(col(File.model_id).in_(visible_ids), live(File))
         ).all()
     }
     tags = _model_tags(session, visible_ids)
@@ -135,14 +151,14 @@ def build_manifest(
     file_tags = _file_tags(session, visible_ids)
     jobs = session.exec(
         select(PrintJob)
-        .where(PrintJob.model_id.in_(visible_ids), live(PrintJob))  # type: ignore[union-attr]
-        .order_by(PrintJob.id.asc())  # type: ignore[attr-defined]
+        .where(col(PrintJob.model_id).in_(visible_ids), live(PrintJob))
+        .order_by(col(PrintJob.id).asc())
     ).all()
     starred = set(
         session.exec(
             select(ModelStar.model_id).where(
                 ModelStar.user_id == user.id,
-                ModelStar.model_id.in_(visible_ids),  # type: ignore[union-attr]
+                col(ModelStar.model_id).in_(visible_ids),
             )
         ).all()
     )
@@ -202,7 +218,7 @@ def _collection_paths(
 ) -> dict[int, str]:
     return dict(
         session.exec(
-            select(col(Collection.id), col(Collection.path)).where(
+            select(NotNullable(col(Collection.id)), col(Collection.path)).where(
                 col(Collection.id).in_(
                     select(col(Model.collection_id)).where(
                         col(Model.id).in_(visible_ids)
@@ -218,19 +234,19 @@ def _part_groups(
     visible_ids: SelectOfScalar[int],
     visible_model_ids: set[int],
     visible_file_ids: set[int],
-) -> dict[int, list[dict[str, object]]]:
+) -> dict[int, list[_PortablePartGroup]]:
     """Read each Model's part groups, leaving out a group with a hidden option.
 
     A group that lost one of its options would come back as a different choice, so it
     does not travel at all.
     """
-    portable_groups: dict[int, dict[int, dict[str, object]]] = {}
+    portable_groups: dict[int, dict[int, _PortablePartGroup]] = {}
     incomplete_group_ids: set[int] = set()
     for group, option in session.exec(
         select(PartGroup, PartOption)
-        .join(PartOption, PartOption.part_group_id == PartGroup.id)
-        .where(PartGroup.model_id.in_(visible_ids))  # type: ignore[union-attr]
-        .order_by(PartGroup.sort_order.asc(), PartOption.sort_order.asc())  # type: ignore[attr-defined]
+        .join(PartOption, col(PartOption.part_group_id) == col(PartGroup.id))
+        .where(col(PartGroup.model_id).in_(visible_ids))
+        .order_by(col(PartGroup.sort_order).asc(), col(PartOption.sort_order).asc())
     ).all():
         assert group.id is not None
         if (
@@ -244,7 +260,7 @@ def _part_groups(
         portable_group = portable_groups.setdefault(group.model_id, {}).setdefault(
             group.id, {"name": group.name, "options": []}
         )
-        portable_option = {
+        portable_option: dict[str, str | bool | int | None] = {
             "name": option.name,
             "is_default": option.is_default,
         }
@@ -252,7 +268,7 @@ def _part_groups(
             portable_option["model_source_id"] = option.model_id
         else:
             portable_option["artifact_source_id"] = option.file_id
-        portable_group["options"].append(portable_option)  # type: ignore[union-attr]
+        portable_group["options"].append(portable_option)
     return {
         model_id: [
             group
@@ -269,9 +285,9 @@ def _model_tags(
     tags_by_model: dict[int, list[str]] = {}
     for model_id, tag_name in session.exec(
         select(ModelTagLink.model_id, Tag.name)
-        .join(Tag, Tag.id == ModelTagLink.tag_id)  # type: ignore[arg-type]
-        .where(ModelTagLink.model_id.in_(visible_ids), live(Tag))  # type: ignore[union-attr]
-        .order_by(ModelTagLink.model_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
+        .join(Tag, col(Tag.id) == col(ModelTagLink.tag_id))
+        .where(col(ModelTagLink.model_id).in_(visible_ids), live(Tag))
+        .order_by(col(ModelTagLink.model_id).asc(), col(Tag.name).asc())
     ).all():
         if model_id is not None:
             tags_by_model.setdefault(int(model_id), []).append(tag_name)
@@ -282,9 +298,9 @@ def _collection_tags(session: Session) -> dict[int, list[str]]:
     tags_by_collection: dict[int, list[str]] = {}
     for collection_id, tag_name in session.exec(
         select(CollectionTagLink.collection_id, Tag.name)
-        .join(Tag, Tag.id == CollectionTagLink.tag_id)
+        .join(Tag, col(Tag.id) == col(CollectionTagLink.tag_id))
         .where(live(Tag))
-        .order_by(CollectionTagLink.collection_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
+        .order_by(col(CollectionTagLink.collection_id).asc(), col(Tag.name).asc())
     ).all():
         if collection_id is not None:
             tags_by_collection.setdefault(int(collection_id), []).append(tag_name)
@@ -297,14 +313,14 @@ def _file_tags(
     tags_by_file: dict[int, list[str]] = {}
     for file_id, tag_name in session.exec(
         select(FileTagLink.file_id, Tag.name)
-        .join(Tag, Tag.id == FileTagLink.tag_id)
+        .join(Tag, col(Tag.id) == col(FileTagLink.tag_id))
         .where(
-            FileTagLink.file_id.in_(
+            col(FileTagLink.file_id).in_(
                 select(File.id).where(col(File.model_id).in_(visible_ids), live(File))
             ),
             live(Tag),
-        )  # type: ignore[union-attr]
-        .order_by(FileTagLink.file_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
+        )
+        .order_by(col(FileTagLink.file_id).asc(), col(Tag.name).asc())
     ).all():
         if file_id is not None:
             tags_by_file.setdefault(int(file_id), []).append(tag_name)
@@ -409,11 +425,13 @@ def _portable_compositions(
     aggregate_stmt = select(MultipartModel).where(live(MultipartModel))
     if not user.is_superuser:
         aggregate_stmt = aggregate_stmt.where(
-            MultipartModel.collection_id.in_(  # type: ignore[union-attr]
+            col(MultipartModel.collection_id).in_(
                 rbac.accessible_collection_ids_stmt(session, user)
             )
         )
-    aggregates = session.exec(aggregate_stmt.order_by(MultipartModel.id.asc())).all()  # type: ignore[attr-defined]
+    aggregates = session.exec(
+        aggregate_stmt.order_by(col(MultipartModel.id).asc())
+    ).all()
     relations = _composition_relations(
         session, user, aggregate_stmt, any_exported=bool(aggregates)
     )
@@ -434,7 +452,7 @@ def _composition_relations(
     aggregate_ids = aggregate_stmt.with_only_columns(col(MultipartModel.id))
     collection_paths = dict(
         session.exec(
-            select(Collection.id, Collection.path).where(
+            select(NotNullable(col(Collection.id)), col(Collection.path)).where(
                 col(Collection.id).in_(
                     aggregate_stmt.with_only_columns(col(MultipartModel.collection_id))
                 )
@@ -445,12 +463,14 @@ def _composition_relations(
     if any_exported:
         aggregate_tag_rows = session.exec(
             select(MultipartModelTagLink.multipart_model_id, Tag.name)
-            .join(Tag, Tag.id == MultipartModelTagLink.tag_id)
+            .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
             .where(
-                MultipartModelTagLink.multipart_model_id.in_(aggregate_ids),  # type: ignore[union-attr]
+                col(MultipartModelTagLink.multipart_model_id).in_(aggregate_ids),
                 live(Tag),
             )
-            .order_by(MultipartModelTagLink.multipart_model_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
+            .order_by(
+                col(MultipartModelTagLink.multipart_model_id).asc(), col(Tag.name).asc()
+            )
         ).all()
         for aggregate_id, tag_name in aggregate_tag_rows:
             tags_by_aggregate.setdefault(int(aggregate_id), []).append(tag_name)
@@ -458,7 +478,7 @@ def _composition_relations(
         session.exec(
             select(MultipartModelStar.multipart_model_id).where(
                 MultipartModelStar.user_id == user.id,
-                MultipartModelStar.multipart_model_id.in_(aggregate_ids),  # type: ignore[union-attr]
+                col(MultipartModelStar.multipart_model_id).in_(aggregate_ids),
             )
         ).all()
         if any_exported
@@ -502,7 +522,7 @@ def _portable_composition(
     choice names.
     """
     assert aggregate.id is not None
-    portable_parts: list[dict[str, object]] = []
+    portable_parts: list[_PortableMultipartPart] = []
     for part in relations.parts.get(aggregate.id, []):
         portable_choices = _portable_choices(
             relations.choices.get(part.id, []), visible_model_ids, visible_file_ids
@@ -523,7 +543,7 @@ def _portable_composition(
     if aggregate.cover_model_id in visible_model_ids and any(
         choice.get("model_source_id") == aggregate.cover_model_id
         for part in portable_parts
-        for choice in part.get("choices", [])  # type: ignore[union-attr]
+        for choice in part["choices"]
     ):
         portable_aggregate["cover_model_source_id"] = aggregate.cover_model_id
     return portable_aggregate

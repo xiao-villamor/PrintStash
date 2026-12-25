@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- **Revisions.** Saving a label, status or note with **Keep current recommendation** preserves the recommended G-code, even if someone chose a different Revision while the editor was open.
 - **Visual search.** Indexing now skips work that another worker has taken over and checks for removed or replaced meshes before preparing the encoder.
 - **Sharing a Model.** If the list of links fails to load, you can retry it in the dialog. A link you just created stays available to copy during the retry. Revoking that link or switching accounts clears it.
 - **Natural language filters.** If you withdraw consent or an administrator disables the feature while a search is waiting to start, PrintStash keeps the original query local.

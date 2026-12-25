@@ -579,23 +579,21 @@ def update_file_revision(
         if "revision_notes" in fields:
             notes = payload.revision_notes
             file_row.revision_notes = notes.strip() if notes and notes.strip() else None
-        if "is_recommended" in fields:
-            make_recommended = bool(payload.is_recommended)
-            if make_recommended:
-                other_gcode = session.exec(
-                    select(File).where(
-                        File.model_id == model_id,
-                        File.id != file_id,
-                        File.file_type == FileType.GCODE,
-                        live(File),
-                    )
-                ).all()
-                for other in other_gcode:
-                    other.is_recommended = False
-                    session.add(other)
-                if other_gcode:
-                    session.flush()
-            file_row.is_recommended = make_recommended
+        if payload.is_recommended is True:
+            other_gcode = session.exec(
+                select(File).where(
+                    File.model_id == model_id,
+                    File.id != file_id,
+                    File.file_type == FileType.GCODE,
+                    live(File),
+                )
+            ).all()
+            for other in other_gcode:
+                other.is_recommended = False
+                session.add(other)
+            if other_gcode:
+                session.flush()
+            file_row.is_recommended = True
 
         m.updated_at = utcnow()
         session.add(file_row)

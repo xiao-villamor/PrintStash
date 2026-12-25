@@ -1146,6 +1146,7 @@ class TestQuickGate:
             "documents.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
             "share.spec.ts": 2,
+            "revisions.spec.ts": 1,
             "library-inspector-send.spec.ts": 1,
             "harness/act.spec.ts": 1,
             "printing/withdrawn-revision.spec.ts": 1,

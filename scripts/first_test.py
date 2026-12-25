@@ -580,7 +580,7 @@ def web_test_scopes(path: str) -> dict[str, str]:
 
 
 def candidate_locations(query: str) -> list[str]:
-    from find_tests import CANDIDATE_ERRORS, ranked_tests
+    from find_tests import CANDIDATE_ERRORS, ranked_tests, web_cases
 
     locations = []
     for case in ranked_tests(ROOT, query, web_test_scopes):
@@ -595,13 +595,12 @@ def candidate_locations(query: str) -> list[str]:
                     continue
                 label = method[0]
             else:
-                pattern = rf"""(?m)^[ \t]*(?:it|test)\(\s*(['"]){re.escape(case.title)}\1\s*,"""
                 active = active_test_source(case.path)
-                declarations = list(re.finditer(pattern, active))
+                declarations = web_cases(active, case.title)
                 if (
-                    len(re.findall(pattern, source(case.path))) != 1
+                    len(web_cases(source(case.path), case.title)) != 1
                     or len(declarations) != 1
-                    or not case.matches_web(active, declarations[0].start())
+                    or not case.matches_web(active, declarations[0])
                 ):
                     continue
                 label = case.title
