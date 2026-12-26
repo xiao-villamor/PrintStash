@@ -2201,11 +2201,17 @@
   "build.printer": "Printer",
   "build.automatic": "Automatic routing",
   "build.choosePrinter": "Select a printer",
-  "build.excess": "I confirm {count} extra pieces beyond the unreserved requirement.",
+  "build.excess": {
+    "one": "I confirm {count} extra piece beyond the unreserved requirement.",
+    "other": "I confirm {count} extra pieces beyond the unreserved requirement."
+  },
   "build.queue": "Queue pieces",
   "build.history": "Build history",
   "build.attempt": "Job #{id}",
-  "build.planned": "{count} planned pieces",
+  "build.planned": {
+    "one": "{count} planned piece",
+    "other": "{count} planned pieces"
+  },
   "build.confirm": "Confirm result",
   "build.correct": "Correct result",
   "build.jobCompleted": "Completed",

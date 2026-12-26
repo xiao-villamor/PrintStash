@@ -73,6 +73,18 @@ and resume it from Settings or an empty library. Printer connection and backups
 are optional next steps. Passwords stay in memory; only non-sensitive preferences
 and guide progress are saved in the browser.
 
+## Change the language
+
+Open **Settings → Appearance → Language**. You can also search Settings for
+the language by its own name, such as **Español** or **日本語**, then open
+the matching section and choose the language. Searching for **espanol**
+works too.
+
+PrintStash supports English, Español, Deutsch, 简体中文, Français and 日本語.
+The choice applies immediately and stays in this browser, including when
+someone else signs in. It does not change the names you gave your models
+or collections.
+
 ## Choose where to start
 
 PrintStash opens the **Library** by default. To start with a short workshop

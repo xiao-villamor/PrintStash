@@ -50,6 +50,8 @@
 
 ### Changed
 
+- **[Language settings](docs/first-run.md#change-the-language).** Search Settings for a language by its own name to find the language picker. Printer controls, multipart builds and file imports use clearer wording across the five translations. Simplified Chinese now distinguishes a G-code Revision from a Design Version.
+
 - **The Model header is quieter.** Favorite sits beside the Model's name, and Edit details moves into **More**, so the header keeps only text commands such as Compare and New version.
 - **Share links.** Choose **Load more** in the Share dialog to manage older links. The management API `GET /api/v1/models/{model_id}/shares` now returns the newest 100 links by default. Clients can request 1–200 links with `limit` and pass the last returned ID as `before_id` to continue. The response remains a JSON array.
 - **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.

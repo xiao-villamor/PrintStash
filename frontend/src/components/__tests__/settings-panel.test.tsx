@@ -690,6 +690,19 @@ describe("SettingsPanel", () => {
       return within(nav);
     }
 
+    it.each([
+      ["espanol", "Español"],
+      ["francais", "Français"],
+      ["Deutsch", "Deutsch"],
+      ["日本語", "日本語"],
+      ["简体中文", "简体中文"],
+      ["English", "English"],
+    ])("finds Appearance by native language name %s", async (query, name) => {
+      const nav = await search(query);
+
+      expect(nav.getByRole("button", { name: /^Appearance/ })).toHaveTextContent(name);
+    });
+
     it("shows the word that made a section match", async () => {
       const nav = await search("chrome");
 

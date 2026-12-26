@@ -1,5 +1,6 @@
 /** Locale selection reaches React, persisted settings and the offline shell. */
 import { test, expect } from "@playwright/test";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { useMockApi } from "./_setup";
 useMockApi();
 
@@ -38,6 +39,21 @@ test.describe("localization", () => {
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
     });
   }
+
+  test("switches languages from a native name search", async ({ page }) => {
+    await page.goto("/settings");
+    await collapseNavigationSidebar(page);
+    const search = page.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("espanol");
+    await page.getByRole("button", { name: "Appearance Español" }).click();
+    await page.getByRole("button", { name: "Language: English" }).click();
+    await page.getByRole("menuitemradio", { name: "Español" }).click();
+    await expect(page.getByRole("heading", { name: "Apariencia", level: 1 })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Idioma: Español" })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Buscar ajustes" }).fill("日本語");
+    await expect(page.getByRole("button", { name: "Apariencia 日本語" })).toBeVisible();
+  });
 
   for (const width of [1280, 390]) {
     test(`language selection survives reload at ${width}px`, async ({ page }) => {
