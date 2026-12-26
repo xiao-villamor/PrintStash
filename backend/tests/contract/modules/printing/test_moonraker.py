@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -12,13 +12,15 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from printstash_core.printers import ProviderError
+from printstash_core.printers import HistoryCursor, ProviderError
+from printstash_core.printers.models import TemperatureSnapshot
 from printstash_core.printers.moonraker_spoolman import (
     SpoolmanComponentAbsent,
     SpoolmanNativeStatus,
     SpoolmanUnavailable,
     SpoolmanUnavailableReason,
 )
+from printstash_core_testkit.mock_printer import ChamberSource
 
 from app.modules.printing.moonraker import MoonrakerClient
 from app.modules.printing.printer_jobs import start_failure_code
@@ -450,7 +452,159 @@ class TestStartReceipt:
         assert detail not in str(failure.value)
 
 
+def _history_job(job_id: str, start: float) -> dict[str, Any]:
+    return {
+        "job_id": job_id,
+        "filename": "cube.gcode",
+        "start_time": start,
+        "status": "completed",
+    }
+
+
+class TestPrintHistory:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("identifier", ["000009", ""])
+    async def test_advances_past_rounded_job_starts(self, identifier: str) -> None:
+        app, state = create_app()
+        state.history.extend(
+            [
+                _history_job("00000A", 1729928000.0),
+                _history_job(identifier, 1729927669.6087022),
+            ]
+        )
+        server = start_server(app)
+        try:
+            client = MoonrakerClient(server.base_url)
+            cursor = HistoryCursor(None)
+            first = await cursor.read(client, limit=1)
+            second = await cursor.advance(first.runs).read(client, limit=1)
+        finally:
+            server.stop()
+
+        assert [run.run_id for run in first.runs] == [identifier or None]
+        assert [run.run_id for run in second.runs] == ["00000A"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("total", "expected"),
+        [
+            pytest.param(7.0, 7, id="sv06-ace"),
+            pytest.param(1.0, 1, id="sv06-plus-ace"),
+            pytest.param(0.0, 0, id="reset"),
+            pytest.param(-1, None, id="invalid"),
+        ],
+    )
+    async def test_reads_independent_history_total(
+        self, total: float, expected: int | None
+    ) -> None:
+        app, state = create_app(history_total_jobs=total)
+        state.history.extend(
+            [
+                _history_job("000009", 1729927669.6087022),
+                _history_job("000008", 1729927000.0),
+            ]
+        )
+        server = start_server(app)
+        try:
+            page = await MoonrakerClient(server.base_url).print_history(
+                since=None, limit=10
+            )
+        finally:
+            server.stop()
+
+        assert [run.run_id for run in page.runs] == ["000008", "000009"]
+        assert page.total_runs == expected
+
+    @pytest.mark.asyncio
+    async def test_keeps_distinct_jobs_at_the_cursor_precision(self) -> None:
+        app, state = create_app()
+        state.history.extend(
+            [
+                _history_job("00000B", 1729928000.0),
+                _history_job("00000A", 1729927669.6087022),
+                _history_job("000009", 1729927669.6087022),
+                _history_job("000008", 1729927669.608702),
+            ]
+        )
+        since = datetime.fromtimestamp(1729927669.608702, tz=UTC)
+        server = start_server(app)
+        try:
+            page = await MoonrakerClient(server.base_url).print_history(
+                since=since, limit=10
+            )
+        finally:
+            server.stop()
+
+        assert [run.run_id for run in page.runs] == ["000009", "00000A", "00000B"]
+        assert page.runs[0].started_at == page.runs[1].started_at == since
+        assert page.runs[2].started_at > since
+        assert page.total_runs == 4
+
+
 class TestEmulator:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("readings", "expected"),
+        [
+            pytest.param(
+                {"temperature_sensor chamber": 31.5},
+                TemperatureSnapshot(31.5),
+                id="reading",
+            ),
+            pytest.param(
+                {"temperature_sensor chamber": 0}, TemperatureSnapshot(0), id="zero"
+            ),
+            pytest.param(
+                {"heater_generic chamber": 35.5}, TemperatureSnapshot(35.5), id="heater"
+            ),
+            pytest.param({}, None, id="no-sensor"),
+        ],
+    )
+    async def test_polls_optional_chamber_temperature(
+        self, readings: dict[ChamberSource, float], expected: TemperatureSnapshot | None
+    ) -> None:
+        app, state = create_app()
+        state.chamber_temperatures.update(readings)
+        server = start_server(app)
+        try:
+            snapshot = await MoonrakerClient(server.base_url).query_snapshot()
+        finally:
+            server.stop()
+
+        assert snapshot.chamber == expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "source",
+        ["temperature_sensor chamber", "heater_generic chamber"],
+        ids=["sensor", "heater"],
+    )
+    async def test_streams_chamber_temperature_changes(
+        self, source: ChamberSource
+    ) -> None:
+        app, state = create_app()
+        state.chamber_temperatures[source] = 31.5
+        stop = asyncio.Event()
+        readings: list[float] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            readings.append(status[source]["temperature"])
+            state.chamber_temperatures[source] = 0
+            if readings[-1] == 0:
+                stop.set()
+
+        server = start_server(app)
+        try:
+            async with asyncio.timeout(5):
+                await MoonrakerClient(server.base_url).subscribe_status(
+                    on_status, stop_event=stop
+                )
+        finally:
+            server.stop()
+
+        assert readings[0] == 31.5
+        assert readings[-1] == 0
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "native_spoolman", [True, False], ids=["default", "opt-out"]

@@ -51,10 +51,13 @@ for published builds.
   upload, and print history read while the printer is not printing, but no
   file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
   covered.
-- Printer history sync records runs a printer finished while PrintStash was
-  not watching only for providers that keep a history: Moonraker, OctoPrint
-  and Elegoo Centauri. PrusaLink and Bambu LAN keep none, so a run that starts
-  and ends while PrintStash is away is not recorded. OctoPrint keeps only the
+- [Read-only LAN integrations](provider-support.md#read-only-lan-integrations)
+  support monitoring and Statistics. They cannot dispatch jobs or control
+  printers. Their coverage comes from emulators and public protocol data.
+- Printer history sync recovers missed jobs on Moonraker, OctoPrint,
+  Elegoo Centauri and UltiMaker. For Bambu LAN, PrusaLink, Flashforge,
+  Creality LAN, Duet 3 SBC and Raise3D, a run that starts and ends while
+  PrintStash is away is not recorded. OctoPrint keeps only the
   latest run of each file and reports a cancel as a failure. Runs a printer
   only counts carry no file, time or outcome; the difference is logged, not
   recorded. Statistics has no separate energy chart yet; measured energy

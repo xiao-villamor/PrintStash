@@ -1,7 +1,7 @@
 """Builders for the fleet: printers, their remote files, and print jobs.
 
 `Printer` is the most-built row in the suite and the easiest to build *wrongly*.
-One table carries the credentials for all five providers, and every field is
+One table carries the credentials for all providers, and every field is
 nullable, so a printer with `provider="bambu_lan"` and no `bambu_host` inserts
 happily and then fails somewhere far away — inside a dispatch, or as a
 `provider_config_mismatch` from a factory three layers down. That is a whole
@@ -69,6 +69,18 @@ _PROVIDER_FIELDS: dict[PrinterProvider, dict[str, Any]] = {
     PrinterProvider.OCTOPRINT: {
         "octoprint_url": "http://printer.invalid",
         "octoprint_api_key": "not-a-real-api-key",
+    },
+    PrinterProvider.CREALITY_LAN: {"creality_url": "ws://k1.invalid:9999"},
+    PrinterProvider.RAISE3D: {
+        "raise3d_url": "http://pro2.invalid:10800",
+        "raise3d_password": "developer-example",
+    },
+    PrinterProvider.ULTIMAKER: {"ultimaker_url": "http://um.invalid"},
+    PrinterProvider.DUET: {"duet_url": "http://duet.invalid"},
+    PrinterProvider.FLASHFORGE: {
+        "flashforge_url": "http://printer.invalid:8898",
+        "flashforge_serial": "TEST-5M",
+        "flashforge_check_code": "not-a-real-check-code",
     },
 }
 

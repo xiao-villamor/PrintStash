@@ -36,6 +36,7 @@ import {
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
+  niceTicks,
 } from "@/lib/chart-style";
 import { userMessage } from "@/lib/errors";
 import { parseApiInstant } from "@/lib/format";
@@ -59,10 +60,7 @@ const PRESETS = [
   ["30d", 30 * 24 * 60 * 60_000],
   ["90d", 90 * 24 * 60 * 60_000],
 ] as const;
-const SERIES = ["nozzle", "bed", "chamber", "nozzle_target", "bed_target", "fan"] as const;
-// Each sensor has its own hue so overlapping lines stay apart: the hotend is
-// the warm one, the bed blue and the chamber violet. A target is its sensor's
-// colour, dashed. The fan sits alone in its chart.
+const SERIES = ["nozzle", "bed", "chamber", "nozzle_target", "bed_target", "fan", "speed"] as const;
 const SENSOR_STYLE = [
   {
     key: "nozzle",
@@ -86,7 +84,10 @@ const SENSOR_STYLE = [
     stroke: "var(--chart-3)",
   },
 ] as const;
-const FAN_STROKE = "var(--chart-4)";
+const PERCENTAGE_STYLE = [
+  { key: "fan", labelKey: "Fan", stroke: "var(--chart-4)" },
+  { key: "speed", labelKey: "Print speed override", stroke: "var(--chart-2)" },
+] as const;
 // Prints and pauses shade the plot behind the readings they produced; idle
 // time stays clear, so the eye goes to when the printer worked.
 const STATE_SHADE = {
@@ -127,6 +128,7 @@ type Point = {
   bedBand: number[] | null;
   chamberBand: number[] | null;
   fan: number | null | undefined;
+  speed: number | null | undefined;
   nozzleTarget: number | null | undefined;
   bedTarget: number | null | undefined;
 };
@@ -169,17 +171,20 @@ export function TelemetryTooltip({
           },
         ];
       })
-    : point.fan == null
-      ? []
-      : [
-          {
-            key: "fan",
-            stroke: FAN_STROKE,
-            name: uiText("Fan"),
-            value: `${formatValue(point.fan)}%`,
-            detail: "",
-          },
-        ];
+    : PERCENTAGE_STYLE.flatMap(({ key, labelKey, stroke }) => {
+        const value = point[key];
+        return value == null
+          ? []
+          : [
+              {
+                key,
+                stroke,
+                name: uiText(labelKey),
+                value: `${formatValue(value)}%`,
+                detail: "",
+              },
+            ];
+      });
   return (
     <ChartTooltipCard title={formatTime.formatRange(point.at, point.end)}>
       <p className="-mt-1 mb-1.5 text-xs text-muted-foreground">
@@ -223,6 +228,63 @@ function LegendReading({
       {value && <span className="font-medium tabular-nums text-foreground">{value}</span>}
     </span>
   );
+}
+
+function telemetryPoints(data: TelemetrySeries, from: number, to: number): Point[] {
+  return data.t.map((time, index) => {
+    const nozzle = data.series.nozzle;
+    const bed = data.series.bed;
+    const chamber = data.series.chamber;
+    const at = Math.max(from, Date.parse(time));
+    const end = data.t[index + 1] ? Date.parse(data.t[index + 1]) : to;
+    const seen = new Set(
+      data.state
+        .filter(
+          (interval) => Date.parse(interval.starts_at) < end && Date.parse(interval.ends_at) > at,
+        )
+        .map((interval) => interval.state),
+    );
+    return {
+      at,
+      end,
+      state: STATE_PRIORITY.find((state) => seen.has(state)) ?? null,
+      coverage: data.coverage[index],
+      nozzle: nozzle?.avg[index],
+      bed: bed?.avg[index],
+      chamber: chamber?.avg[index],
+      nozzleBand: band(nozzle?.min[index], nozzle?.max[index]),
+      bedBand: band(bed?.min[index], bed?.max[index]),
+      chamberBand: band(chamber?.min[index], chamber?.max[index]),
+      fan: data.series.fan?.last[index],
+      speed: data.series.speed?.last[index],
+      nozzleTarget: data.series.nozzle_target?.last[index],
+      bedTarget: data.series.bed_target?.last[index],
+    };
+  });
+}
+
+function percentageTraces(
+  series: ReadonlyArray<(typeof PERCENTAGE_STYLE)[number]>,
+  fanFillId: string,
+) {
+  return series.map(({ key, labelKey, stroke }) => {
+    const props = {
+      dataKey: key,
+      name: uiText(labelKey),
+      className: "chart-draw",
+      stroke,
+      strokeWidth: CHART_STROKE_WIDTH,
+      dot: false,
+      activeDot: activeDot(stroke),
+      isAnimationActive: false,
+      connectNulls: false,
+    } as const;
+    return key === "fan" ? (
+      <Area key={key} type="linear" fill={`url(#${fanFillId})`} {...props} />
+    ) : (
+      <Line key={key} type="stepAfter" {...props} />
+    );
+  });
 }
 
 function TelemetryGraphs({
@@ -276,35 +338,7 @@ function TelemetryGraphs({
       ? { timeZone: data.tz, hour: "numeric", minute: "2-digit" }
       : { timeZone: data.tz, month: "short", day: "numeric" },
   );
-  const points: Point[] = data.t.map((time, index) => {
-    const nozzle = data.series.nozzle;
-    const bed = data.series.bed;
-    const chamber = data.series.chamber;
-    const at = Math.max(from, Date.parse(time));
-    const end = data.t[index + 1] ? Date.parse(data.t[index + 1]) : to;
-    const seen = new Set(
-      data.state
-        .filter(
-          (interval) => Date.parse(interval.starts_at) < end && Date.parse(interval.ends_at) > at,
-        )
-        .map((interval) => interval.state),
-    );
-    return {
-      at,
-      end,
-      state: STATE_PRIORITY.find((state) => seen.has(state)) ?? null,
-      coverage: data.coverage[index],
-      nozzle: nozzle?.avg[index],
-      bed: bed?.avg[index],
-      chamber: chamber?.avg[index],
-      nozzleBand: band(nozzle?.min[index], nozzle?.max[index]),
-      bedBand: band(bed?.min[index], bed?.max[index]),
-      chamberBand: band(chamber?.min[index], chamber?.max[index]),
-      fan: data.series.fan?.last[index],
-      nozzleTarget: data.series.nozzle_target?.last[index],
-      bedTarget: data.series.bed_target?.last[index],
-    };
-  });
+  const points = telemetryPoints(data, from, to);
   const temperatureScale = temperatureTicks(
     points.flatMap((point) => [
       point.nozzleBand?.[1] ?? point.nozzle,
@@ -314,7 +348,13 @@ function TelemetryGraphs({
       point.bedTarget,
     ]),
   );
-  const hasFan = points.some((point) => point.fan != null);
+  const percentages = PERCENTAGE_STYLE.filter(({ key }) =>
+    points.some((point) => point[key] != null),
+  );
+  const hasSpeed = percentages.some(({ key }) => key === "speed");
+  const percentageScale = niceTicks(Math.max(100, ...points.map(({ speed }) => speed ?? 0)), {
+    count: 3,
+  });
   // A sensor this printer never reported stays out of the legend and chart.
   const sensors = SENSOR_STYLE.filter(({ key }) => points.some((point) => point[key] != null));
   const gapReasons = [...new Set(visibleGaps.map(({ reason }) => reason))];
@@ -331,7 +371,9 @@ function TelemetryGraphs({
   );
   const statesShown = STATES.filter((state) => stateTime[state] > 0);
   /** The newest reading of a series in the range, for its legend entry. */
-  function latest(key: "nozzle" | "bed" | "chamber" | "nozzleTarget" | "bedTarget" | "fan") {
+  function latest(
+    key: "nozzle" | "bed" | "chamber" | "nozzleTarget" | "bedTarget" | "fan" | "speed",
+  ) {
     return points.findLast((point) => point[key] != null)?.[key] ?? null;
   }
   function celsius(value: number | null) {
@@ -367,7 +409,7 @@ function TelemetryGraphs({
               setSelection(null);
             }}
           >
-            {!temperature && <ChartFill id={fanFillId} color={FAN_STROKE} />}
+            {!temperature && <ChartFill id={fanFillId} color={PERCENTAGE_STYLE[0].stroke} />}
             <CartesianGrid {...CHART_GRID} />
             <XAxis
               dataKey="at"
@@ -382,8 +424,12 @@ function TelemetryGraphs({
               tick={CHART_TICK}
             />
             <YAxis
-              domain={temperature ? [0, temperatureScale.at(-1) ?? 50] : [0, 100]}
-              ticks={temperature ? temperatureScale : [0, 50, 100]}
+              domain={
+                temperature
+                  ? [0, temperatureScale.at(-1) ?? 50]
+                  : [0, percentageScale.at(-1) ?? 100]
+              }
+              ticks={temperature ? temperatureScale : percentageScale}
               // The unit is in the chart's caption; ticks stay short.
               tickFormatter={(value: number) => (temperature ? `${value}°` : `${value}%`)}
               tickLine={false}
@@ -423,52 +469,38 @@ function TelemetryGraphs({
                 strokeOpacity={0}
               />
             ))}
-            {temperature ? (
-              // Reversed so the hotend draws on top where readings coincide.
-              [...sensors]
-                .reverse()
-                .flatMap(({ key, labelKey, stroke }) => [
-                  <Area
-                    className="chart-draw"
-                    key={`${key}-band`}
-                    type="linear"
-                    dataKey={`${key}Band`}
-                    name={uiText(labelKey)}
-                    fill={stroke}
-                    fillOpacity={0.1}
-                    stroke="none"
-                    isAnimationActive={false}
-                    connectNulls={false}
-                  />,
-                  <Line
-                    className="chart-draw"
-                    key={key}
-                    type="linear"
-                    dataKey={key}
-                    name={uiText(labelKey)}
-                    stroke={stroke}
-                    strokeWidth={CHART_STROKE_WIDTH}
-                    dot={false}
-                    activeDot={activeDot(stroke)}
-                    isAnimationActive={false}
-                    connectNulls={false}
-                  />,
-                ])
-            ) : (
-              <Area
-                className="chart-draw"
-                type="linear"
-                dataKey="fan"
-                name={uiText("Fan")}
-                stroke={FAN_STROKE}
-                strokeWidth={CHART_STROKE_WIDTH}
-                fill={`url(#${fanFillId})`}
-                dot={false}
-                activeDot={activeDot(FAN_STROKE)}
-                isAnimationActive={false}
-                connectNulls={false}
-              />
-            )}
+            {temperature
+              ? // Reversed so the hotend draws on top where readings coincide.
+                [...sensors]
+                  .reverse()
+                  .flatMap(({ key, labelKey, stroke }) => [
+                    <Area
+                      className="chart-draw"
+                      key={`${key}-band`}
+                      type="linear"
+                      dataKey={`${key}Band`}
+                      name={uiText(labelKey)}
+                      fill={stroke}
+                      fillOpacity={0.1}
+                      stroke="none"
+                      isAnimationActive={false}
+                      connectNulls={false}
+                    />,
+                    <Line
+                      className="chart-draw"
+                      key={key}
+                      type="linear"
+                      dataKey={key}
+                      name={uiText(labelKey)}
+                      stroke={stroke}
+                      strokeWidth={CHART_STROKE_WIDTH}
+                      dot={false}
+                      activeDot={activeDot(stroke)}
+                      isAnimationActive={false}
+                      connectNulls={false}
+                    />,
+                  ])
+              : percentageTraces(percentages, fanFillId)}
             {temperature && (
               <>
                 <Line
@@ -657,15 +689,24 @@ function TelemetryGraphs({
           ))}
         </ul>
       )}
-      <figure aria-label={uiText("Fan")}>
-        <figcaption className="mb-3 text-xs">
-          <LegendReading
-            stroke={FAN_STROKE}
-            label={uiText("Fan")}
-            value={latest("fan") == null ? null : `${formatValue(latest("fan"))}%`}
-          />
+      <figure
+        aria-label={
+          percentages.map(({ labelKey }) => uiText(labelKey)).join(" · ") || uiText("Fan")
+        }
+      >
+        <figcaption className="mb-3 flex flex-wrap gap-4 text-xs">
+          {percentages.length
+            ? percentages.map(({ key, labelKey, stroke }) => (
+                <LegendReading
+                  key={key}
+                  stroke={stroke}
+                  label={uiText(labelKey)}
+                  value={`${formatValue(latest(key))}%`}
+                />
+              ))
+            : uiText("Fan")}
         </figcaption>
-        {hasFan ? (
+        {percentages.length ? (
           chart(false)
         ) : (
           <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
@@ -711,6 +752,11 @@ function TelemetryGraphs({
                 <th scope="col" className="p-2 text-start">
                   {uiText("Fan")} (%)
                 </th>
+                {hasSpeed && (
+                  <th scope="col" className="p-2 text-start">
+                    {uiText("Print speed override")} (%)
+                  </th>
+                )}
                 <th scope="col" className="p-2 text-start">
                   {uiText("Coverage")}
                 </th>
@@ -728,6 +774,7 @@ function TelemetryGraphs({
                   <td className="p-2">{formatValue(point.nozzleTarget)}</td>
                   <td className="p-2">{formatValue(point.bedTarget)}</td>
                   <td className="p-2">{formatValue(point.fan)}</td>
+                  {hasSpeed && <td className="p-2">{formatValue(point.speed)}</td>}
                   <td className="p-2">
                     {point.coverage.received}/{point.coverage.expected}
                   </td>

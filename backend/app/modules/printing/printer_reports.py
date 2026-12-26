@@ -178,6 +178,12 @@ class ReportedRun:
             and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
         )
 
+    def corroborates(self, job: PrintJob) -> bool:
+        return not self.contradicts(job) and (
+            self.names(job)
+            or (self.started_at is not None and job.provider_started_at is not None)
+        )
+
     def uncontradicted_jobs(self) -> ColumnElement[bool]:
         """The jobs :meth:`contradicts` lets pass, as a query condition."""
         possible: ColumnElement[bool] = true()
@@ -267,7 +273,7 @@ BAMBU_ID_FIELDS = (
     "external_project_id",
 )
 
-BAMBU_COUNTER_FIELDS = (
+PRINT_COUNTER_FIELDS = (
     "external_plate_index",
     "external_current_layer",
     "external_total_layers",

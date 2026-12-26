@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { queryKeys } from "@/lib/query-client";
 import PrintersRoute from "@/pages/printers";
 import userEvent from "@testing-library/user-event";
-import { aPrinter, aPrintJob } from "@/test-support/factories";
+import { aFlashforgePrinter, aPrinter, aPrintJob, printerAccess } from "@/test-support/factories";
 import { adminSession, json, renderApp } from "@/test-support/render";
 
 describe("Focused fleet queue", () => {
@@ -30,6 +30,58 @@ describe("Focused fleet queue", () => {
     expect(requests().filter(({ url }) => url.startsWith("/api/v1/fleet"))).toEqual([
       { method: "GET", url: "/api/v1/fleet/queue?focus_job_id=91", body: "" },
     ]);
+  });
+
+  it("offers only permitted dispatch destinations in the focused editor", async () => {
+    renderApp(<PrintersRoute />, {
+      at: "/printers?tab=queue&job=91",
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/printers": json([
+          aPrinter(),
+          aFlashforgePrinter({ id: 2 }),
+          aPrinter({
+            id: 3,
+            name: "Restricted",
+            access: printerAccess({
+              role: "view",
+              can_print: false,
+              can_control: false,
+              can_admin: false,
+            }),
+          }),
+        ]),
+        "GET /api/v1/fleet/queue?focus_job_id=91": json([aPrintJob({ id: 91, queue_position: 1 })]),
+      },
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    const picker = within(screen.getByRole("combobox", { name: "Printer" }));
+    expect(picker.getAllByRole("option").map((item) => item.textContent)).toEqual([
+      "Choose printer",
+      "Voron",
+    ]);
+  });
+
+  it("keeps a view-only printer name without granting focused job edits", async () => {
+    const access = printerAccess({
+      role: "view",
+      can_print: false,
+      can_control: false,
+      can_admin: false,
+    });
+    renderApp(<PrintersRoute />, {
+      at: "/printers?tab=queue&job=91",
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/printers": json([aPrinter({ access })]),
+        "GET /api/v1/fleet/queue?focus_job_id=91": json([aPrintJob({ id: 91 })]),
+      },
+    });
+
+    expect(await screen.findByText("Voron")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
   it("keeps the focused job readable when printer options fail", async () => {

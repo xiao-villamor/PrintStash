@@ -39,6 +39,7 @@ from app.db.models import (
     PrinterProvider,
     PrinterStatus,
 )
+from app.db.models.types import MONITORING_PROVIDERS
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.notifications import notifications
@@ -53,10 +54,10 @@ from app.modules.printing.printer_provider import (
     status_from_reply,
 )
 from app.modules.printing.printer_reports import (
-    BAMBU_COUNTER_FIELDS,
     LIVE_RUN_KEYS,
     MOONRAKER_MEASUREMENTS,
     NO_ACTIVE_JOB_STATES,
+    PRINT_COUNTER_FIELDS,
     TERMINAL_REPORT_STATES,
     derive_printer_status,
     live_number,
@@ -124,6 +125,17 @@ def _merge_frame(
     changes = {
         name: fields for name, fields in status.items() if isinstance(fields, dict)
     }
+    if provider in MONITORING_PROVIDERS and "print_stats" in changes:
+        for name, previous_fields in snapshot.items():
+            if name != "toolhead" and not name.startswith("temperature_sensor "):
+                continue
+            missing = {
+                field: None
+                for field, value in previous_fields.items()
+                if value is not None and field not in changes.get(name, {})
+            }
+            if missing:
+                changes[name] = {**missing, **changes.get(name, {})}
     if provider is PrinterProvider.MOONRAKER and "print_stats" in changes:
         reset_moonraker_measurements(
             snapshot.setdefault("print_stats", {}), changes["print_stats"]
@@ -157,7 +169,16 @@ def _merge_frame(
                 key: value for key, value in incoming.items() if key != "filename"
             }
         if started or changed:
-            cleared = (*BAMBU_COUNTER_FIELDS, "external_nozzle_diameter")
+            cleared = (
+                *PRINT_COUNTER_FIELDS,
+                "external_nozzle_diameter",
+                "remaining_minutes",
+            )
+            if "speed_factor" in snapshot.get("gcode_move", {}):
+                changes["gcode_move"] = {
+                    "speed_factor": None,
+                    **changes.get("gcode_move", {}),
+                }
             changes["print_stats"] = {
                 **{field: None for field in cleared if field in previous},
                 **incoming,
@@ -654,10 +675,11 @@ class PrinterHub:
             and snap.get("webhooks", {}).get("state") != "shutdown"
         )
         run_changed = previous_key != live_run_key(print_stats)
-        prusa_complete = (
-            provider is PrinterProvider.PRUSALINK and ms_state == "complete"
+        prusa_result = provider is PrinterProvider.PRUSALINK and ms_state in (
+            "complete",
+            "cancelled",
         )
-        if prusa_complete and not filename:
+        if prusa_result and not filename:
             observed = self.live_print_observations.get(printer_id)
             if observed is None or observed.job_id is None:
                 self._runs.last_writes.pop(printer_id, None)
@@ -705,8 +727,11 @@ class PrinterHub:
         ):
             usage = unwatched_completion_evidence(filename, reported_stats)
         reconcile = self._sync_active_job
-        if prusa_complete and run_changed:
-            reconcile = partial(reconcile, force_reconcile=True)
+        if run_changed and (prusa_result or provider in MONITORING_PROVIDERS):
+            if active:
+                self._runs.last_writes.pop(printer_id, None)
+            else:
+                reconcile = partial(reconcile, force_reconcile=True)
         elif usage.observed is not None or new_usage_start:
             reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
         reconciled = (
@@ -780,7 +805,13 @@ class PrinterHub:
         ):
             return None
         live_run = self._live_runs.setdefault(printer_id, _LiveRun())
-        if provider is PrinterProvider.OCTOPRINT:
+        if provider in {
+            PrinterProvider.OCTOPRINT,
+            PrinterProvider.FLASHFORGE,
+            PrinterProvider.DUET,
+            PrinterProvider.ULTIMAKER,
+            PrinterProvider.RAISE3D,
+        }:
             observed_run = live_run.observe_elapsed(
                 reported_stats.get("print_duration"),
                 previous.job_id if previous else None,

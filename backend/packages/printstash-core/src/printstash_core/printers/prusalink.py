@@ -25,8 +25,13 @@ from .models import (
     ProviderId,
     PrusaLinkConfig,
     progress_fraction,
+    remaining_minutes,
+    telemetry_counter,
+    telemetry_diameter,
     telemetry_number,
 )
+
+_MAX_SPEED_PERCENT = 999
 
 
 class PrusaLinkError(RuntimeError):
@@ -121,6 +126,35 @@ def _run_id(value: object) -> str | None:
         return str(value)
     if isinstance(value, str) and value.strip().isdigit():
         return value.strip()
+    return None
+
+
+def _matching_job(status: dict[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
+    embedded = status.get("job")
+    inline = embedded if isinstance(embedded, dict) else {}
+    nested = reply.get("job")
+    job = nested if isinstance(nested, dict) else reply
+    if not job:
+        return inline
+    run = _run_id(job.get("id"))
+    current = _run_id(inline.get("id"))
+    if current is None or run is None:
+        return job
+    if current != run:
+        return inline
+    if "time_remaining" in inline and "time_remaining" not in job:
+        return {**job, "time_remaining": inline["time_remaining"]}
+    return job
+
+
+def _display_name(value: object) -> str | None:
+    if (
+        isinstance(value, str)
+        and value.strip()
+        and len(value) <= 512
+        and value.isprintable()
+    ):
+        return value
     return None
 
 
@@ -244,7 +278,7 @@ class PrusaLinkClient:
         if response.status_code == 404:
             return {}
         if response.status_code == 204 or not response.content:
-            return {"ok": True}
+            return {} if method == "GET" else {"ok": True}
         try:
             return response.json()
         except ValueError as exc:
@@ -334,6 +368,8 @@ class PrusaLinkClient:
             self._request("GET", "/api/v1/status"),
             self._request("GET", "/api/v1/job", allow_not_found=True),
         )
+        if not isinstance(status, dict) or not isinstance(job, dict):
+            raise _invalid_response()
         return {"result": {"status": self._normalize_status(status, job)}}
 
     async def query_snapshot(self) -> PrinterSnapshot:
@@ -351,14 +387,7 @@ class PrusaLinkClient:
         """
         raw_printer = status.get("printer")
         printer: dict[str, Any] = raw_printer if isinstance(raw_printer, dict) else {}
-        raw_job = job.get("job")
-        if isinstance(raw_job, dict):
-            job_data: dict[str, Any] = raw_job
-        elif job:
-            job_data = job
-        else:
-            embedded_job = status.get("job")
-            job_data = embedded_job if isinstance(embedded_job, dict) else {}
+        job_data = _matching_job(status, job)
         raw_state = str(
             job_data.get("state")
             or printer.get("state")
@@ -380,14 +409,28 @@ class PrusaLinkClient:
         }
         raw_file = job_data.get("file")
         file_data: dict[str, Any] = raw_file if isinstance(raw_file, dict) else {}
-        grams = _slicer_grams(file_data.get("meta"))
+        meta = file_data.get("meta")
+        diameter = (
+            telemetry_diameter(meta.get("nozzle_diameter"))
+            if isinstance(meta, dict)
+            else None
+        )
+        grams = _slicer_grams(meta)
         filename = file_data.get("name") or job_data.get("filename")
         run_id = _run_id(job_data.get("id"))
+        attention = (
+            raw_state == "attention" or str(printer.get("state")).lower() == "attention"
+        )
         if raw_state == "attention" and (filename or run_id):
             raw_state = "paused"
-        duration = job_data.get("time_printing")
-        if duration is None:
-            duration = job_data.get("time_elapsed")
+        state = state_map.get(raw_state, raw_state)
+        seconds = job_data.get("time_remaining")
+        elapsed = job_data.get("time_printing")
+        if elapsed is None:
+            elapsed = job_data.get("time_elapsed")
+        duration = telemetry_number(elapsed)
+        if duration is not None and not 0 <= duration < 2**31:
+            duration = None
         progress_value = job_data.get("progress")
         if isinstance(progress_value, dict):
             progress_value = progress_value.get("completion")
@@ -410,18 +453,36 @@ class PrusaLinkClient:
         bed_target = printer.get("target_bed", temp.get("target"))
         nozzle_actual = printer.get("temp_nozzle", nozzle.get("actual"))
         nozzle_target = printer.get("target_nozzle", nozzle.get("target"))
+        speed = telemetry_counter(printer.get("speed"))
+        flow = telemetry_counter(printer.get("flow"))
         return {
             "print_stats": {
-                "state": state_map.get(raw_state, raw_state),
+                "state": state,
                 "filename": filename,
+                "external_display_name": _display_name(file_data.get("display_name")),
+                "external_nozzle_diameter": diameter,
                 **({"slicer_filament_g": grams} if grams is not None else {}),
                 "message": job_data.get("message") or status.get("message") or "",
                 "print_duration": duration,
+                "remaining_minutes": remaining_minutes(seconds)
+                if state in {"printing", "paused"}
+                else None,
                 # Both PrusaLink implementations keep a per-run job ID in the
                 # printer's EEPROM: it survives reboots and changes per run.
                 "run_id": run_id,
             },
-            "virtual_sdcard": {"progress": progress},
+            "gcode_move": {
+                "extrude_factor": flow / 100
+                if flow is not None and 0 < flow <= 999
+                else None,
+                "speed_factor": speed / 100
+                if speed is not None and speed <= _MAX_SPEED_PERCENT
+                else None,
+            },
+            "virtual_sdcard": {
+                "progress": progress,
+                "file_size": telemetry_counter(file_data.get("size")),
+            },
             "heater_bed": {"temperature": bed_actual, "target": bed_target},
             "extruder": {
                 "temperature": nozzle_actual,
@@ -429,7 +490,8 @@ class PrusaLinkClient:
             },
             "prusalink": {
                 "job_id": job_data.get("id"),
-                "time_remaining": job_data.get("time_remaining"),
+                "attention": attention,
+                "time_remaining": seconds,
             },
         }
 

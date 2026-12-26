@@ -18,7 +18,7 @@ import pytest
 from websockets.exceptions import InvalidHandshake
 
 import printstash_core.printers.octoprint as octoprint_module
-from printstash_core.printers.models import OctoPrintConfig
+from printstash_core.printers.models import CHAMBER_SENSOR, OctoPrintConfig
 from printstash_core.printers.octoprint import OctoPrintClient
 
 API_KEY = "key-123"
@@ -105,6 +105,41 @@ def _current(flags: dict[str, bool], completion: float, **extra: Any) -> dict:
 
 class TestPush:
     @pytest.mark.asyncio
+    async def test_reports_push_estimates(self) -> None:
+        stop = asyncio.Event()
+        active = {"printing": True}
+        history = _current(active, 10, progress={"completion": 10, "printTimeLeft": 61})
+        socket = _FakeSocket(
+            [
+                {"history": history["current"]},
+                _current(active, 20, progress={"printTimeLeft": 0}),
+                _current(active, 25),
+                _current(active, 30, progress={"printTimeLeft": "bad"}),
+                _current({"paused": True}, 30, progress={"printTimeLeft": 60}),
+                _current(
+                    {**active, "cancelling": True}, 30, progress={"printTimeLeft": 60}
+                ),
+            ],
+            stop,
+        )
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+
+        client = _client(_http({"name": "u", "session": "s"}), _connector(socket, []))
+        await client.subscribe_status(on_status, stop_event=stop)
+
+        assert [status["print_stats"]["remaining_minutes"] for status in received] == [
+            2,
+            0,
+            None,
+            None,
+            1,
+            None,
+        ]
+
+    @pytest.mark.asyncio
     async def test_reports_each_state_change_over_an_authenticated_socket(self) -> None:
         stop = asyncio.Event()
         socket = _FakeSocket(
@@ -138,7 +173,11 @@ class TestPush:
         # A push without a temperature reading does not blank the heaters.
         assert "heater_bed" not in received[0]
         assert received[2] == {
-            "print_stats": {"state": "cancelled", "filename": "cube.gcode"}
+            "print_stats": {
+                "state": "cancelled",
+                "filename": "cube.gcode",
+                "remaining_minutes": None,
+            }
         }
 
     @pytest.mark.parametrize(
@@ -166,7 +205,11 @@ class TestPush:
         self, event: dict[str, Any], state: str
     ) -> None:
         assert OctoPrintClient._event_status(event) == {
-            "print_stats": {"state": state, "filename": "a.gcode"}
+            "print_stats": {
+                "state": state,
+                "filename": "a.gcode",
+                "remaining_minutes": None,
+            }
         }
 
     @pytest.mark.parametrize(
@@ -189,10 +232,14 @@ class TestPush:
                     {"printing": True},
                     10.0,
                     temps=[
-                        {"bed": {"actual": 50, "target": 60}},
+                        {
+                            "bed": {"actual": 50, "target": 60},
+                            "chamber": {"actual": 25},
+                        },
                         {
                             "bed": {"actual": 59, "target": 60},
                             "tool0": {"actual": 210, "target": 215},
+                            "chamber": {"actual": 32, "target": 0},
                         },
                     ],
                 )
@@ -209,6 +256,74 @@ class TestPush:
 
         assert received[0]["heater_bed"] == {"temperature": 59, "target": 60}
         assert received[0]["extruder"] == {"temperature": 210, "target": 215}
+        assert received[0][CHAMBER_SENSOR] == {"temperature": 32, "target": 0}
+
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [
+            pytest.param(
+                {"temps": [{"chamber": {"actual": 0}}]},
+                {CHAMBER_SENSOR: {"temperature": 0}},
+                id="chamber",
+            ),
+            pytest.param(
+                {"temps": [{"bed": {"target": 60}}]},
+                {"heater_bed": {"target": 60}},
+                id="bed",
+            ),
+            pytest.param(
+                {"state": {"flags": {"printing": True}}},
+                {"print_stats": {"state": "printing"}},
+                id="state",
+            ),
+            pytest.param(
+                {"progress": {"completion": 25}},
+                {"virtual_sdcard": {"progress": 0.25}},
+                id="progress",
+            ),
+            pytest.param(
+                {"state": {"flags": {"printing": True}}, "progress": {"completion": 0}},
+                {
+                    "print_stats": {"state": "printing"},
+                    "virtual_sdcard": {"progress": 0},
+                },
+                id="progress-without-job",
+            ),
+        ],
+    )
+    def test_preserves_unrelated_fields_on_partial_push(
+        self, payload: dict[str, Any], expected: dict[str, Any]
+    ) -> None:
+        assert OctoPrintClient._push_status(payload) == expected
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"job": {"file": {"name": "new.gcode"}}}, id="file"),
+            pytest.param({"progress": {"printTimeLeft": None}}, id="unknown"),
+            pytest.param({"state": {"flags": {"printing": False}}}, id="idle"),
+        ],
+    )
+    def test_invalidates_an_estimate_on_a_partial_reset(
+        self, payload: dict[str, Any]
+    ) -> None:
+        status = OctoPrintClient._push_status(payload)
+
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "temps",
+        [
+            pytest.param("bad", id="wrong-list"),
+            pytest.param([None], id="wrong-sample"),
+            pytest.param([{"chamber": []}], id="wrong-chamber"),
+            pytest.param([{"chamber": {"actual": True}}], id="bad-reading"),
+        ],
+    )
+    def test_ignores_malformed_push_temperatures(self, temps: object) -> None:
+        status = OctoPrintClient._push_status({"temps": temps})
+
+        assert status == {}
 
     @pytest.mark.asyncio
     async def test_a_server_without_push_is_polled_without_retrying_at_once(
@@ -309,6 +424,7 @@ class TestPush:
             [
                 "not json",
                 [1, 2],
+                {"current": {"temps": [None]}},
                 {"event": {"type": "PrintStarted", "payload": {"name": "a.gcode"}}},
                 _current({"printing": True}, 5.0),
             ],

@@ -270,7 +270,88 @@ class TestRelocatedStacks:
             "mock-moonraker": REPO_ROOT,
             "mock-octoprint": REPO_ROOT,
             "mock-prusalink": REPO_ROOT,
+            "mock-flashforge": REPO_ROOT,
+            "mock-creality": REPO_ROOT,
+            "mock-duet": REPO_ROOT,
+            "mock-ultimaker": REPO_ROOT,
+            "mock-raise3d": REPO_ROOT,
         }
+
+    def test_emulators_are_opt_in(self) -> None:
+        services = _render("-f", str(MANUAL))["services"]
+
+        assert not any(name.startswith("mock-") for name in services)
+
+    @pytest.mark.parametrize(
+        ("environment", "flashforge", "creality", "duet", "ultimaker", "raise3d"),
+        [
+            ({}, "8898", "9999", "8081", "8082", "10800"),
+            (
+                {
+                    "FLASHFORGE_PORT": "28898",
+                    "CREALITY_PORT": "29999",
+                    "DUET_PORT": "28081",
+                    "ULTIMAKER_PORT": "28082",
+                    "RAISE3D_PORT": "30800",
+                },
+                "28898",
+                "29999",
+                "28081",
+                "28082",
+                "30800",
+            ),
+        ],
+        ids=["defaults", "host-port-overrides"],
+    )
+    def test_emulator_loopback_ports(
+        self,
+        environment: dict[str, str],
+        flashforge: str,
+        creality: str,
+        duet: str,
+        ultimaker: str,
+        raise3d: str,
+    ) -> None:
+        services = _render("-f", str(MANUAL), "--profile", "emulators", **environment)[
+            "services"
+        ]
+
+        assert {
+            name: [
+                (p["host_ip"], p["published"], p["target"]) for p in service["ports"]
+            ]
+            for name, service in services.items()
+            if name.startswith("mock-")
+        } == {
+            "mock-moonraker": [("127.0.0.1", "7125", 7125)],
+            "mock-octoprint": [("127.0.0.1", "5000", 5000)],
+            "mock-prusalink": [("127.0.0.1", "8080", 8080)],
+            "mock-flashforge": [("127.0.0.1", flashforge, 8898)],
+            "mock-creality": [("127.0.0.1", creality, 9999)],
+            "mock-duet": [("127.0.0.1", duet, 8080)],
+            "mock-ultimaker": [("127.0.0.1", ultimaker, 8080)],
+            "mock-raise3d": [("127.0.0.1", raise3d, 10800)],
+        }
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "mock-flashforge",
+            "mock-creality",
+            "mock-duet",
+            "mock-ultimaker",
+            "mock-raise3d",
+        ],
+    )
+    def test_native_emulator_startup(self, name: str) -> None:
+        service = _render("-f", str(MANUAL), "--profile", "emulators")["services"][name]
+
+        assert service["restart"] == "no"
+        assert not service.get("depends_on")
+        port = service["ports"][0]["target"]
+        assert f"http://127.0.0.1:{port}/health" in " ".join(
+            service["healthcheck"]["test"]
+        )
 
     def test_manual_stack_mounts_checkout_fixtures(self) -> None:
         services = _render(

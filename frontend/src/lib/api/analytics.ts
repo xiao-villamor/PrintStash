@@ -61,7 +61,7 @@ export const TELEMETRY_STEPS = ["5s", "15s", "30s", "1m", "5m", "15m", "1h", "6h
 export type TelemetryStep = (typeof TELEMETRY_STEPS)[number];
 export type TemperatureSensor = "nozzle" | "bed" | "chamber";
 type SetpointSensor = "nozzle_target" | "bed_target";
-type TelemetryName = TemperatureSensor | SetpointSensor | "fan" | "progress";
+type TelemetryName = TemperatureSensor | SetpointSensor | "fan" | "speed" | "progress";
 
 export interface GaugeSeries {
   kind: "gauge";
@@ -96,7 +96,7 @@ export interface TelemetrySeries {
   series: Partial<
     Record<TemperatureSensor, GaugeSeries> &
       Record<SetpointSensor, SetpointSeries> &
-      Record<"fan" | "progress", LastSeries>
+      Record<"fan" | "speed" | "progress", LastSeries>
   >;
   coverage: { received: number; expected: number }[];
   partial_last: boolean;

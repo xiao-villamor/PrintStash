@@ -1,0 +1,389 @@
+"""Read the unsolicited status stream on stock Creality LAN firmware."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, aclosing
+from typing import Any, Protocol, Self
+from urllib.parse import urlsplit
+
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+from .models import (
+    CHAMBER_SENSOR,
+    CrealityLanConfig,
+    ProviderError,
+    remaining_minutes,
+    telemetry_counter,
+    telemetry_number,
+)
+from .monitoring import MonitoringClient
+
+_STATES = {
+    0: "standby",
+    1: "printing",
+    2: "complete",
+    3: "error",
+    4: "cancelled",
+    5: "paused",
+    6: "printing",
+    7: "busy",
+    8: "paused",
+    9: "busy",
+}
+_ACTIVE = {1, 5, 6, 8}
+_INACTIVE = {0, 2, 3, 4}
+_START_COUNTERS = {"printJobTime", "printProgress", "usedMaterialLength"}
+_LAYERS = {"layer", "TotalLayer"}
+_MEASUREMENTS = (
+    _START_COUNTERS | _LAYERS | {"printId", "printStartTime", "printLeftTime"}
+)
+_START_EVIDENCE = _MEASUREMENTS | {"state", "printFileName", "model"}
+_FIELDS = _MEASUREMENTS | {
+    "state",
+    "model",
+    "printFileName",
+    "nozzleTemp",
+    "targetNozzleTemp",
+    "bedTemp0",
+    "targetBedTemp0",
+    "boxTemp",
+    "curFeedratePct",
+    "curFlowratePct",
+    "modelFanPct",
+}
+
+
+class _Receiver(Protocol):
+    async def recv(self) -> str | bytes: ...
+
+
+Connector = Callable[..., AbstractAsyncContextManager[_Receiver]]
+
+
+class _DirectConnection(connect):
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc
+
+
+def creality_address(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        valid = (
+            parts.scheme == "ws"
+            and parts.hostname
+            and parts.port
+            and parts.path in ("", "/")
+            and all(
+                c.isprintable() and not c.isspace() and c not in "@\\?#" for c in url
+            )
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("creality_url_invalid")
+    return url
+
+
+def _invalid_response() -> ProviderError:
+    return ProviderError("creality_invalid_response", code="provider_invalid_response")
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise _invalid_response()
+    return result
+
+
+def _decode(raw: str | bytes) -> dict[str, object] | None:
+    try:
+        frame = json.loads(raw, object_pairs_hook=_unique_fields)
+    except ValueError, RecursionError:
+        raise _invalid_response() from None
+    if not isinstance(frame, dict):
+        raise _invalid_response()
+    if frame.keys() == {"connectionCount"}:
+        return None
+    if "state" in frame and (
+        type(frame["state"]) is not int or frame["state"] not in _STATES
+    ):
+        raise _invalid_response()
+    return {key: value for key, value in frame.items() if key in _FIELDS}
+
+
+async def _greeting(socket: _Receiver) -> dict[str, object]:
+    while (frame := _decode(await socket.recv())) is None:
+        pass
+    return frame
+
+
+def _filename(value: object) -> str | None:
+    if value in ("", None):
+        return None
+    if not isinstance(value, str) or not value.isprintable() or len(value) > 4096:
+        raise _invalid_response()
+    name = value
+    for root in ("/usr/data/printer_data/gcodes/", "/mnt/UDISK/printer_data/gcodes/"):
+        if value.startswith(root):
+            name = value.removeprefix(root)
+            break
+    if not name.strip() or name in (".", "..") or "/" in name or "\\" in name:
+        raise _invalid_response()
+    return name
+
+
+def _identifier(value: object) -> str | None:
+    if (
+        isinstance(value, str)
+        and value.strip()
+        and value.isprintable()
+        and len(value) <= 128
+    ):
+        return value
+    return None
+
+
+def _identity_changed(
+    previous: Mapping[str, object], delta: Mapping[str, object]
+) -> bool:
+    return any(
+        previous.get(k) and delta.get(k) and previous[k] != delta[k]
+        for k in ("printId", "printStartTime", "printFileName")
+    )
+
+
+def _new_run(previous: Mapping[str, object], delta: Mapping[str, object]) -> bool:
+    if previous.get("state") in _INACTIVE and delta.get("state") in _ACTIVE | {9}:
+        return True
+    if _identity_changed(previous, delta):
+        return True
+    elapsed = telemetry_counter(previous.get("printJobTime"))
+    current = telemetry_counter(delta.get("printJobTime"))
+    return elapsed is not None and current is not None and current < elapsed
+
+
+def _omitted_readings(
+    previous: Mapping[str, object], delta: Mapping[str, object]
+) -> dict[str, int]:
+    if (
+        previous.get("state") not in _INACTIVE
+        or delta.get("state") not in _ACTIVE
+        or not _identifier(delta.get("printId"))
+        or not telemetry_counter(delta.get("printStartTime"))
+        or (
+            previous.get("printId") == delta["printId"]
+            and previous.get("printStartTime") == delta["printStartTime"]
+        )
+        or not _filename(delta.get("printFileName", previous.get("printFileName")))
+    ):
+        return {}
+    omitted: dict[str, int] = {}
+    for key in _START_COUNTERS - delta.keys():
+        if telemetry_counter(previous.get(key)) == 0:
+            omitted[key] = 0
+    for key in _LAYERS - delta.keys():
+        if count := telemetry_counter(previous.get(key)):
+            omitted[key] = count
+    return omitted
+
+
+def _merge(report: dict[str, object], delta: dict[str, object]) -> None:
+    if "state" not in report and "state" not in delta:
+        raise _invalid_response()
+    if delta.get("state", report.get("state")) in (2, 3, 4) and not _identity_changed(
+        report, delta
+    ):
+        for field in ("printJobTime", "usedMaterialLength"):
+            if telemetry_counter(delta.get(field)) == 0 and telemetry_counter(
+                report.get(field)
+            ):
+                delta.pop(field)
+    if _new_run(report, delta):
+        if (
+            report.get("state") == 9
+            and telemetry_counter(report.get("printProgress")) == 0
+        ):
+            delta.setdefault("printProgress", report["printProgress"])
+        for key in _MEASUREMENTS:
+            report.pop(key, None)
+    if delta.get("state") == 7 and report.get("state") in _ACTIVE:
+        delta.pop("state")
+    report.update(delta)
+
+
+def _percent(value: object, maximum: int = 100) -> float | None:
+    amount = telemetry_number(value)
+    return amount / 100 if amount is not None and 0 <= amount <= maximum else None
+
+
+def _layers(report: Mapping[str, object]) -> tuple[int | None, int | None]:
+    current = telemetry_counter(report.get("layer")) or None
+    total = telemetry_counter(report.get("TotalLayer")) or None
+    if current and total and current > total:
+        return None, None
+    return current, total
+
+
+def _normalize(report: Mapping[str, Any]) -> dict[str, Any]:
+    state = _STATES[report["state"]]
+    active = state in {"printing", "paused"}
+    job = report if active or state in {"complete", "cancelled", "error"} else {}
+    chamber = telemetry_number(report.get("boxTemp"))
+    if chamber == 0 and report.get("model") in ("F005", "F018"):
+        chamber = None
+    current, total = _layers(job) if active else (None, None)
+    return {
+        "print_stats": {
+            "state": state,
+            "filename": _filename(job.get("printFileName")),
+            "run_id": _identifier(job.get("printId")),
+            "run_started_at": telemetry_counter(job.get("printStartTime")) or None,
+            "print_duration": telemetry_counter(job.get("printJobTime")),
+            "filament_used": telemetry_counter(job.get("usedMaterialLength")),
+            "remaining_minutes": remaining_minutes(job.get("printLeftTime"))
+            if active
+            else None,
+            "external_current_layer": current,
+            "external_total_layers": total,
+        },
+        "virtual_sdcard": {"progress": _percent(job.get("printProgress"))},
+        "extruder": {
+            "temperature": telemetry_number(report.get("nozzleTemp")),
+            "target": telemetry_number(report.get("targetNozzleTemp")),
+        },
+        "heater_bed": {
+            "temperature": telemetry_number(report.get("bedTemp0")),
+            "target": telemetry_number(report.get("targetBedTemp0")),
+        },
+        CHAMBER_SENSOR: {"temperature": chamber},
+        "fan": {"speed": _percent(report.get("modelFanPct"))},
+        "gcode_move": {
+            "speed_factor": _percent(report.get("curFeedratePct"), 1000),
+            "extrude_factor": _percent(report.get("curFlowratePct"), 1000),
+        },
+    }
+
+
+class CrealityLanClient(MonitoringClient):
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 15.0,
+        websocket_connector: Connector = _DirectConnection,
+    ) -> None:
+        self.config = CrealityLanConfig(base_url)
+        self._timeout = timeout
+        self._connect = websocket_connector
+
+    @classmethod
+    def from_config(
+        cls,
+        config: CrealityLanConfig,
+        *,
+        timeout: float = 15.0,
+        websocket_connector: Connector = _DirectConnection,
+    ) -> Self:
+        return cls(
+            config.base_url, timeout=timeout, websocket_connector=websocket_connector
+        )
+
+    def _connection(
+        self, timeout: float, *, close_timeout: float = 2
+    ) -> AbstractAsyncContextManager[_Receiver]:
+        options: dict[str, Any] = {
+            "open_timeout": timeout,
+            "close_timeout": close_timeout,
+            "compression": None,
+        }
+        if "proxy" in inspect.signature(connect).parameters:
+            options["proxy"] = None
+        config = self._require_config(CrealityLanConfig)
+        return self._connect(creality_address(config.base_url), **options)
+
+    async def _confirm_readings(
+        self,
+        report: dict[str, object],
+        omitted: dict[str, int],
+    ) -> None:
+        timeout = min(self._timeout, 0.2)
+        try:
+            async with AsyncExitStack() as stack, asyncio.timeout(timeout):
+                socket = await stack.enter_async_context(
+                    self._connection(timeout, close_timeout=0.05)
+                )
+                fresh = await _greeting(socket)
+        except ProviderError, WebSocketException, OSError, ValueError:
+            return
+        if any(
+            fresh.get(key) != report[key] for key in _START_EVIDENCE & report.keys()
+        ):
+            return
+        current, total = _layers(fresh)
+        for key, value in omitted.items():
+            if key in _LAYERS and current is None and total is None:
+                continue
+            if telemetry_counter(fresh.get(key)) == value:
+                report[key] = fresh[key]
+
+    async def _stream(
+        self, stop_event: asyncio.Event | None = None
+    ) -> AsyncGenerator[dict[str, Any]]:
+        if stop_event is not None and stop_event.is_set():
+            return
+        try:
+            async with self._connection(self._timeout) as socket:
+                report: dict[str, object] = {}
+                prior_file: object = None
+                async with asyncio.timeout(self._timeout):
+                    greeting = await _greeting(socket)
+                if stop_event is not None and stop_event.is_set():
+                    return
+                _merge(report, greeting)
+                yield _normalize(report)
+                while stop_event is None or not stop_event.is_set():
+                    try:
+                        async with asyncio.timeout(
+                            1 if stop_event is not None else None
+                        ):
+                            delta = _decode(await socket.recv())
+                    except TimeoutError:
+                        continue
+                    if delta:
+                        omitted = _omitted_readings(report, delta)
+                        if report.get("state") in _INACTIVE and delta.get("state") == 9:
+                            prior_file = report.pop("printFileName", None)
+                        _merge(report, delta)
+                        if prior_file is not None and report.get("state") != 9:
+                            report.setdefault("printFileName", prior_file)
+                            prior_file = None
+                        if omitted:
+                            await self._confirm_readings(report, omitted)
+                        if stop_event is not None and stop_event.is_set():
+                            return
+                        yield _normalize(report)
+        except TimeoutError:
+            raise ProviderError("creality_timeout", code="provider_timeout") from None
+        except WebSocketException, OSError, ValueError:
+            raise ProviderError(
+                "creality_transport_error", code="provider_transport_error"
+            ) from None
+
+    async def query_status(self) -> dict[str, Any]:
+        async with aclosing(self._stream()) as stream:
+            return {"result": {"status": await anext(stream)}}
+
+    async def subscribe_status(
+        self,
+        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        stop_event: asyncio.Event | None = None,
+    ) -> None:
+        async with aclosing(self._stream(stop_event)) as stream:
+            async for status in stream:
+                await on_status(status)

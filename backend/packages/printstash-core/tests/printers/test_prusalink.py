@@ -329,6 +329,29 @@ class TestRequest:
 
 class TestFilePath:
     @pytest.mark.asyncio
+    async def test_stops_deletion_when_the_selected_storage_changes(self) -> None:
+        seen: list[tuple[str, str]] = []
+        client = make_client(recording(seen))
+        with pytest.raises(PrusaLinkError) as error:
+            await client.delete_file("sample.gcode", expected_storage="usb")
+        assert error.value.code == "provider_storage_changed"
+        assert seen == [("GET", "/api/v1/storage")]
+
+    @pytest.mark.asyncio
+    async def test_rechecks_access_before_deletion(self) -> None:
+        seen: list[tuple[str, str]] = []
+        client = make_client(recording(seen))
+
+        def revoked() -> None:
+            raise PermissionError
+
+        with pytest.raises(PermissionError):
+            await client.delete_file(
+                "sample.gcode", expected_storage="local", before_delete=revoked
+            )
+        assert seen == [("GET", "/api/v1/storage")]
+
+    @pytest.mark.asyncio
     async def test_keeps_a_nested_path_as_separate_segments(self) -> None:
         seen: list[tuple[str, str]] = []
         client = make_client(recording(seen))
@@ -429,6 +452,36 @@ class TestServerInfo:
 
 class TestQueryStatus:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("endpoint", ["status", "job"])
+    async def test_rejects_non_object_poll_bodies(self, endpoint: str) -> None:
+        replies = {"status": PRINTING_STATUS, "job": PRINTING_JOB}
+        client = make_client(
+            responding(
+                **{
+                    f"/api/v1/{key}": [] if key == endpoint else value
+                    for key, value in replies.items()
+                }
+            )
+        )
+        with pytest.raises(PrusaLinkError) as error:
+            await client.query_snapshot()
+        assert error.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    async def test_uses_inline_job_when_job_has_no_content(self) -> None:
+        inline = {"id": 9, "progress": 34, "time_printing": 0, "time_remaining": 60}
+        client = make_client(
+            responding(**{"/api/v1/status": {**PRINTING_STATUS, "job": inline}})
+        )
+
+        snapshot = await client.query_snapshot()
+
+        assert snapshot.print.run_id == "9"
+        assert snapshot.print.print_duration == 0
+        assert snapshot.progress == 0.34
+        assert snapshot.print.remaining_minutes == 1
+
+    @pytest.mark.asyncio
     async def test_finished_printer_with_retired_job_reports_full_progress(
         self,
     ) -> None:
@@ -456,15 +509,64 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "",
                         "print_duration": 120,
+                        "remaining_minutes": 6,
                         "run_id": "42",
+                        "external_display_name": None,
+                        "external_nozzle_diameter": None,
                     },
-                    "virtual_sdcard": {"progress": 0.25},
+                    "gcode_move": {"speed_factor": None, "extrude_factor": None},
+                    "virtual_sdcard": {"progress": 0.25, "file_size": None},
                     "heater_bed": {"temperature": 59.5, "target": 60},
                     "extruder": {"temperature": 214, "target": 215},
-                    "prusalink": {"job_id": 42, "time_remaining": 360},
+                    "prusalink": {
+                        "job_id": 42,
+                        "time_remaining": 360,
+                        "attention": False,
+                    },
                 }
             }
         }
+
+    @pytest.mark.asyncio
+    async def test_full_poll_clears_missing_readings(self) -> None:
+        seen: list[tuple[str, str]] = []
+        printer = {"state": "PRINTING", "speed": 125, "flow": 95}
+        job = {
+            **PRINTING_JOB,
+            "file": {
+                "display_name": "Demo",
+                "size": 10,
+                "meta": {"nozzle_diameter": 0.6},
+            },
+        }
+        client = make_client(
+            recording(
+                seen, **{"/api/v1/status": {"printer": printer}, "/api/v1/job": job}
+            )
+        )
+
+        first = await client.query_snapshot()
+        assert first.print.external_nozzle_diameter == 0.6
+        assert first.gcode_move.extrude_factor == 0.95
+        del printer["speed"]
+        del printer["flow"]
+        del job["file"]
+        del job["time_remaining"]
+        second = await client.query_snapshot()
+
+        assert first.gcode_move.speed_factor == 1.25
+        assert first.print.remaining_minutes == 6
+        current = second.to_legacy_payload()["result"]["status"]
+        assert current["print_stats"]["remaining_minutes"] is None
+        assert current["gcode_move"]["speed_factor"] is None
+        assert current["gcode_move"]["extrude_factor"] is None
+        assert current["print_stats"]["external_nozzle_diameter"] is None
+        assert current["print_stats"]["external_display_name"] is None
+        assert current["virtual_sdcard"]["file_size"] is None
+        assert (
+            sorted(seen)
+            == [("GET", "/api/v1/job")] * 2 + [("GET", "/api/v1/status")] * 2
+        )
 
 
 class TestSlicerEstimate:
@@ -513,6 +615,217 @@ class TestSlicerEstimate:
 
 
 class TestNormalizeStatus:
+    def test_cannot_mix_prusalink_runs(self) -> None:
+        status = {
+            **PRINTING_STATUS,
+            "job": {"id": 43, "time_remaining": 90, "progress": 5},
+        }
+        old = {
+            **PRINTING_JOB,
+            "state": "FINISHED",
+            "file": {
+                "name": "old.gcode",
+                "meta": {"filament used [g]": 34, "nozzle_diameter": 0.6},
+            },
+        }
+
+        normalized = PrusaLinkClient._normalize_status(status, {"job": old})
+        snapshot = PrinterSnapshot.from_legacy_payload(normalized)
+
+        assert snapshot.print.run_id == "43"
+        assert snapshot.state == "printing"
+        assert snapshot.progress == 0.05
+        assert snapshot.print.remaining_minutes == 2
+        assert snapshot.filename is None
+        assert snapshot.print.slicer_filament_g is None
+        assert snapshot.print.external_nozzle_diameter is None
+
+    def test_reads_prusalink_file_metadata_once(self) -> None:
+        job = {
+            **PRINTING_JOB,
+            "file": {
+                "name": "TEST_1~1.BGC",
+                "display_name": "Test 1.bgcode",
+                "size": 72042,
+                "meta": {
+                    "nozzle_diameter": 0.4,
+                    "filament used [g]": 4.81,
+                    "filament used [g] per tool": [4.81],
+                },
+            },
+        }
+        normalized = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
+        snapshot = PrinterSnapshot.from_legacy_payload(normalized)
+
+        assert snapshot.filename == "TEST_1~1.BGC"
+        assert snapshot.print.external_display_name == "Test 1.bgcode"
+        assert snapshot.print.file_size == 72042
+        assert snapshot.print.external_nozzle_diameter == 0.4
+        assert snapshot.print.slicer_filament_g == 4.81
+        assert snapshot.print.filament_used is None
+
+    @pytest.mark.parametrize(
+        ("flow", "expected"),
+        [
+            (95, 0.95),
+            (125, 1.25),
+            (0, None),
+            (None, None),
+            (False, None),
+            (-1, None),
+            (12.5, None),
+            (float("inf"), None),
+            (1000, None),
+        ],
+    )
+    def test_converts_only_reported_flow(
+        self, flow: object, expected: float | None
+    ) -> None:
+        status = {"printer": {"flow": flow, "fan_print": 1500}}
+        normalized = PrusaLinkClient._normalize_status(status, {})
+        assert normalized["gcode_move"]["extrude_factor"] == expected
+        assert "fan" not in normalized
+
+    def test_keeps_attention_on_a_paused_job(self) -> None:
+        status = {"printer": {"state": "ATTENTION"}, "job": {"id": 42}}
+        normalized = PrusaLinkClient._normalize_status(
+            status, {**PRINTING_JOB, "state": "PAUSED"}
+        )
+        assert normalized["print_stats"]["state"] == "paused"
+        assert normalized["prusalink"]["attention"] is True
+
+    @pytest.mark.parametrize("value", [True, -1, "NaN", [0.4], float("inf")])
+    def test_discards_invalid_job_fields(self, value: object) -> None:
+        job = {
+            **PRINTING_JOB,
+            "time_printing": value,
+            "file": {
+                "display_name": 34,
+                "size": value,
+                "meta": {"nozzle_diameter": value},
+            },
+        }
+        normalized = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
+        assert normalized["print_stats"]["print_duration"] is None
+        assert normalized["print_stats"]["external_display_name"] is None
+        assert normalized["print_stats"]["external_nozzle_diameter"] is None
+        assert normalized["virtual_sdcard"]["file_size"] is None
+
+    @pytest.mark.parametrize(
+        ("state", "seconds", "minutes"),
+        [
+            pytest.param("PRINTING", 61, 2, id="partial-minute"),
+            pytest.param("PRINTING", 0, 0, id="zero"),
+            pytest.param("PAUSED", 120, 2, id="paused"),
+            pytest.param("ATTENTION", 1, 1, id="waiting-for-user"),
+            pytest.param("BUSY", 60, 1, id="busy"),
+        ],
+    )
+    def test_reports_minutes_for_an_active_print(
+        self, state: str, seconds: int, minutes: int
+    ) -> None:
+        job = {**PRINTING_JOB, "state": state, "time_remaining": seconds}
+        inline = {"id": 42, "time_remaining": 300}
+
+        status = PrusaLinkClient._normalize_status({"job": inline}, {"job": job})
+
+        assert status["print_stats"]["remaining_minutes"] == minutes
+        assert status["prusalink"] == {
+            "job_id": 42,
+            "time_remaining": seconds,
+            "attention": state == "ATTENTION",
+        }
+
+    @pytest.mark.parametrize(
+        ("inline", "job", "seconds", "minutes"),
+        [
+            pytest.param({"id": 0}, {"id": "0"}, 61, 2, id="same-counter"),
+            pytest.param({"id": 42}, {"job": {"id": 42}}, 61, 2, id="nested"),
+            pytest.param({}, {}, 61, 2, id="inline-only"),
+            pytest.param({"id": 42}, PRINTING_JOB, 360, 6, id="prefer-job"),
+            pytest.param({"id": 42}, {"id": 43}, 61, 2, id="different-run"),
+            pytest.param({}, {"id": 42}, None, None, id="missing-inline-id"),
+            pytest.param(
+                {"id": 42}, {"state": "PRINTING"}, None, None, id="missing-job-id"
+            ),
+            pytest.param({"id": True}, {"id": 1}, None, None, id="invalid-inline-id"),
+            pytest.param({}, {"state": "PRINTING"}, None, None, id="both-unidentified"),
+        ],
+    )
+    def test_reads_inline_seconds_for_the_same_run(
+        self,
+        inline: dict[str, object],
+        job: dict[str, object],
+        seconds: int | None,
+        minutes: int | None,
+    ) -> None:
+        reply = {**PRINTING_STATUS, "job": {**inline, "time_remaining": 61}}
+
+        status = PrusaLinkClient._normalize_status(reply, job)
+
+        assert status["prusalink"]["time_remaining"] == seconds
+        assert status["print_stats"]["remaining_minutes"] == minutes
+
+    @pytest.mark.parametrize(
+        ("speed", "factor"),
+        [
+            pytest.param(0, 0, id="zero"),
+            pytest.param(100, 1, id="normal"),
+            pytest.param(125, 1.25, id="override"),
+            pytest.param("50", 0.5, id="numeric-text"),
+            pytest.param(999, 9.99, id="maximum"),
+        ],
+    )
+    def test_reports_speed_as_a_factor(self, speed: object, factor: float) -> None:
+        printer = {"speed": speed, "fan_print": 80, "fan_hotend": 4200, "flow": 95}
+
+        status = PrusaLinkClient._normalize_status({"printer": printer}, {})
+        snapshot = PrinterSnapshot.from_legacy_payload(status)
+
+        assert snapshot.gcode_move.speed_factor == factor
+        assert snapshot.fan_speed is None
+
+    @pytest.mark.parametrize(
+        "state", ["IDLE", "FINISHED", "STOPPED", "ERROR", "CALIBRATING"]
+    )
+    def test_clears_the_countdown_outside_an_active_print(self, state: str) -> None:
+        job = {**PRINTING_JOB, "state": state}
+
+        status = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
+
+        assert status["print_stats"]["remaining_minutes"] is None
+        assert status["prusalink"]["time_remaining"] == 360
+
+    @pytest.mark.parametrize("seconds", [None, False, -1, "bad", float("inf"), 2**31])
+    def test_clears_invalid_job_seconds(self, seconds: object) -> None:
+        inline = {"id": 42, "time_remaining": 300}
+        job = {**PRINTING_JOB, "time_remaining": seconds}
+
+        status = PrusaLinkClient._normalize_status({"job": inline}, job)
+
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "speed",
+        [None, True, -1, 1.5, "bad", float("nan"), 1000, 10**400],
+        ids=[
+            "null",
+            "boolean",
+            "negative",
+            "fractional",
+            "malformed",
+            "nan",
+            "too-fast",
+            "overflow",
+        ],
+    )
+    def test_clears_invalid_speed(self, speed: object) -> None:
+        status = PrusaLinkClient._normalize_status(
+            {"printer": {"speed": speed}}, PRINTING_JOB
+        )
+
+        assert status["gcode_move"]["speed_factor"] is None
+
     @pytest.mark.parametrize(
         ("raw", "normalized"),
         [
@@ -613,12 +926,12 @@ class TestNormalizeStatus:
     def test_reads_progress_from_a_completion_mapping(self) -> None:
         status = PrusaLinkClient._normalize_status({}, {"progress": {"completion": 40}})
 
-        assert status["virtual_sdcard"] == {"progress": 0.4}
+        assert status["virtual_sdcard"] == {"file_size": None, "progress": 0.4}
 
     def test_reads_progress_from_a_percentage_field(self) -> None:
         status = PrusaLinkClient._normalize_status({}, {"progress_percent": 60})
 
-        assert status["virtual_sdcard"] == {"progress": 0.6}
+        assert status["virtual_sdcard"] == {"file_size": None, "progress": 0.6}
 
     @pytest.mark.parametrize(
         "value", [None, "n/a", "NaN", "-inf", float("inf"), True, 10**400]
@@ -626,14 +939,14 @@ class TestNormalizeStatus:
     def test_omits_unusable_progress(self, value: object) -> None:
         status = PrusaLinkClient._normalize_status({}, {"progress": value})
 
-        assert status["virtual_sdcard"] == {"progress": None}
+        assert status["virtual_sdcard"] == {"file_size": None, "progress": None}
 
     def test_preserves_zero_before_alternate_progress(self) -> None:
         status = PrusaLinkClient._normalize_status(
             {}, {"progress": 0, "progress_percent": 60}
         )
 
-        assert status["virtual_sdcard"] == {"progress": 0.0}
+        assert status["virtual_sdcard"] == {"file_size": None, "progress": 0.0}
 
     @pytest.mark.parametrize(
         ("reported", "progress"), [(-10, 0.0), (140, 1.0), (0, 0.0), ("25", 0.25)]
@@ -643,7 +956,7 @@ class TestNormalizeStatus:
     ) -> None:
         status = PrusaLinkClient._normalize_status({}, {"progress": reported})
 
-        assert status["virtual_sdcard"] == {"progress": progress}
+        assert status["virtual_sdcard"] == {"file_size": None, "progress": progress}
 
     def test_reads_underscored_telemetry_keys(self) -> None:
         status = PrusaLinkClient._normalize_status(
@@ -879,8 +1192,8 @@ class TestListFiles:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "path",
-        [None, "usb", "/nested/usb", "/"],
-        ids=["missing", "relative", "nested", "root"],
+        [None, "usb", "/nested/usb", "/", "/.."],
+        ids=["missing", "relative", "nested", "root", "parent"],
     )
     async def test_rejects_an_invalid_advertised_storage_path(
         self, path: object
@@ -1310,6 +1623,15 @@ class TestUpload:
 
 
 class TestStart:
+    @pytest.mark.asyncio
+    async def test_stops_a_start_on_a_changed_storage(self) -> None:
+        seen: list[tuple[str, str]] = []
+        client = make_client(recording(seen))
+        with pytest.raises(PrusaLinkError) as error:
+            await client.start("sample.gcode", expected_storage="usb")
+        assert error.value.code == "provider_storage_changed"
+        assert seen == [("GET", "/api/v1/storage")]
+
     @pytest.mark.asyncio
     async def test_calls_the_publication_guard_after_storage_resolution(self) -> None:
         seen: list[tuple[str, str]] = []

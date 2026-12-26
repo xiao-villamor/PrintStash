@@ -15,6 +15,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import MONITORING_PROVIDERS
 from app.modules.printing import printer_jobs, printer_provider
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_file, build_model, build_printer
@@ -57,6 +58,108 @@ def _queue(client, headers, artifact):
 
 
 class TestFleetProviders:
+    def test_checks_the_default_against_the_serving_registry(
+        self, client, auth_headers, db_session
+    ):
+        printer = build_printer(db_session)
+        initial = client.app.state.printer_provider_registry
+        try:
+            client.app.state.printer_provider_registry = _registry()
+            response = client.patch(
+                f"/api/v1/fleet/printers/{printer.id}/routing",
+                headers=auth_headers,
+                json={"is_default": True},
+            )
+        finally:
+            client.app.state.printer_provider_registry = initial
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "default_printer_conflict"
+        db_session.refresh(printer)
+        assert not printer.is_default
+
+    @pytest.mark.parametrize(
+        "provider", sorted(MONITORING_PROVIDERS), ids=lambda p: p.value
+    )
+    def test_preserves_the_dispatch_default_when_a_monitor_is_requested(
+        self, client, auth_headers, db_session, provider
+    ):
+        default = build_printer(db_session, is_default=True)
+        monitor = build_printer(db_session, provider=provider)
+
+        response = client.patch(
+            f"/api/v1/fleet/printers/{monitor.id}/routing",
+            headers=auth_headers,
+            json={"is_default": True, "drain_mode": True},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "default_printer_conflict"
+        db_session.refresh(default)
+        db_session.refresh(monitor)
+        assert default.is_default
+        assert not monitor.is_default
+        assert not monitor.drain_mode
+
+    def test_allows_clearing_a_legacy_monitor_default(
+        self, client, auth_headers, db_session
+    ):
+        monitor = build_printer(
+            db_session, provider=PrinterProvider.DUET, is_default=True
+        )
+
+        response = client.patch(
+            f"/api/v1/fleet/printers/{monitor.id}/routing",
+            headers=auth_headers,
+            json={"is_default": False},
+        )
+
+        assert response.status_code == 200, response.text
+        db_session.refresh(monitor)
+        assert not monitor.is_default
+
+    def test_refuses_to_queue_directly_on_a_monitor(
+        self, client, auth_headers, db_session
+    ):
+        monitor = build_printer(db_session, provider=PrinterProvider.FLASHFORGE)
+        artifact = a_gcode_artifact(db_session)
+
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": artifact.id,
+                "strategy": "manual",
+                "printer_id": monitor.id,
+            },
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "artifact_format_not_supported"
+        assert not db_session.exec(select(PrintJob)).all()
+
+    def test_refuses_to_move_a_queued_job_to_a_monitor(
+        self, client, auth_headers, db_session
+    ):
+        printer = build_printer(db_session)
+        monitor = build_printer(db_session, provider=PrinterProvider.FLASHFORGE)
+        job = _queue(client, auth_headers, a_gcode_artifact(db_session))
+
+        response = client.patch(
+            f"/api/v1/fleet/queue/{job['id']}",
+            headers=auth_headers,
+            json={
+                "expected_updated_at": job["updated_at"],
+                "strategy": "manual",
+                "printer_id": monitor.id,
+            },
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "artifact_format_not_supported"
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job["id"]).printer_id == printer.id
+
     @pytest.mark.parametrize(
         ("binary_only", "reason"),
         [(False, "no_eligible_printer"), (True, "no_format_compatible_printer")],

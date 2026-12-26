@@ -6,11 +6,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from math import isfinite
+from math import ceil, isfinite
 from types import MappingProxyType
 from typing import Any, ClassVar, TypeAlias, cast
 
 CHAMBER_SENSOR = "temperature_sensor chamber"
+CHAMBER_HEATER = "heater_generic chamber"
 
 
 class ProviderId(StrEnum):
@@ -21,6 +22,11 @@ class ProviderId(StrEnum):
     PRUSALINK = "prusalink"
     ELEGOO_CENTAURI = "elegoo_centauri"
     OCTOPRINT = "octoprint"
+    FLASHFORGE = "flashforge"
+    CREALITY_LAN = "creality_lan"
+    DUET = "duet"
+    ULTIMAKER = "ultimaker"
+    RAISE3D = "raise3d"
 
 
 class Capability(StrEnum):
@@ -313,6 +319,62 @@ class OctoPrintConfig:
 
 
 @dataclass(frozen=True)
+class UltiMakerConfig:
+    base_url: str
+
+    provider_id: ClassVar[ProviderId] = ProviderId.ULTIMAKER
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url)
+
+
+@dataclass(frozen=True)
+class Raise3DConfig:
+    base_url: str
+    password: str = field(repr=False)
+
+    provider_id: ClassVar[ProviderId] = ProviderId.RAISE3D
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url, self.password)
+
+
+@dataclass(frozen=True)
+class DuetConfig:
+    base_url: str
+    password: str | None = field(default=None, repr=False)
+
+    provider_id: ClassVar[ProviderId] = ProviderId.DUET
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url)
+        if self.password is not None:
+            _require_values(self.password)
+
+
+@dataclass(frozen=True)
+class CrealityLanConfig:
+    base_url: str
+
+    provider_id: ClassVar[ProviderId] = ProviderId.CREALITY_LAN
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url)
+
+
+@dataclass(frozen=True)
+class FlashForgeConfig:
+    base_url: str
+    serial: str
+    check_code: str = field(repr=False)
+
+    provider_id: ClassVar[ProviderId] = ProviderId.FLASHFORGE
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url, self.serial, self.check_code)
+
+
+@dataclass(frozen=True)
 class ElegooCentauriConfig:
     host: str
     model: str
@@ -337,6 +399,11 @@ PrinterConfig: TypeAlias = (
     | BambuConfig
     | PrusaLinkConfig
     | OctoPrintConfig
+    | FlashForgeConfig
+    | CrealityLanConfig
+    | DuetConfig
+    | UltiMakerConfig
+    | Raise3DConfig
     | ElegooCentauriConfig
 )
 
@@ -396,6 +463,7 @@ _PRINT_FIELDS = frozenset(
         "filename",
         "print_duration",
         "total_duration",
+        "remaining_minutes",
         "filament_used",
         "slicer_filament_g",
         "message",
@@ -468,6 +536,7 @@ class PrintSnapshot:
     progress: int | float | None = None
     print_duration: int | float | None = None
     total_duration: int | float | None = None
+    remaining_minutes: int | None = field(default=None, kw_only=True)
     filament_used: int | float | None = None
     slicer_filament_g: float | None = field(default=None, kw_only=True)
     message: str | None = None
@@ -632,7 +701,10 @@ class PrinterSnapshot:
 
     @property
     def chamber(self) -> TemperatureSnapshot | None:
-        return self.temperatures.get(CHAMBER_SENSOR, self.temperatures.get("chamber"))
+        sensor = self.temperatures.get(CHAMBER_SENSOR, self.temperatures.get("chamber"))
+        if sensor is not None and sensor.temperature is not None:
+            return sensor
+        return self.temperatures.get(CHAMBER_HEATER, sensor)
 
     @property
     def extruder(self) -> TemperatureSnapshot | None:
@@ -669,6 +741,7 @@ class PrinterSnapshot:
             progress=_optional_number(storage.get("progress")),
             print_duration=_optional_number(print_stats.get("print_duration")),
             total_duration=_optional_number(print_stats.get("total_duration")),
+            remaining_minutes=telemetry_counter(print_stats.get("remaining_minutes")),
             filament_used=_optional_number(print_stats.get("filament_used")),
             slicer_filament_g=_optional_number(print_stats.get("slicer_filament_g")),
             message=_optional_str(print_stats.get("message")),
@@ -707,7 +780,7 @@ class PrinterSnapshot:
         temperature_keys = {
             key
             for key in status
-            if key in {"heater_bed", "extruder"}
+            if key in {"heater_bed", "extruder", CHAMBER_HEATER}
             or key.startswith("temperature_sensor ")
         }
         for key in temperature_keys:
@@ -786,6 +859,7 @@ class PrinterSnapshot:
             filename=self.print.filename,
             print_duration=self.print.print_duration,
             total_duration=self.print.total_duration,
+            remaining_minutes=self.print.remaining_minutes,
             filament_used=self.print.filament_used,
             slicer_filament_g=self.print.slicer_filament_g,
             message=self.print.message,
@@ -915,7 +989,7 @@ def telemetry_diameter(value: object) -> float | None:
 
 
 def telemetry_counter(value: object) -> int | None:
-    """Plate and layer counters must fit a nonnegative signed 32-bit integer."""
+    """Printer counters must fit a nonnegative signed 32-bit integer."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
     if isinstance(value, str):
@@ -929,6 +1003,14 @@ def telemetry_counter(value: object) -> int | None:
     if isinstance(value, float) and not value.is_integer():
         return None
     return int(value) if 0 <= value < 2**31 else None
+
+
+def remaining_minutes(seconds: object) -> int | None:
+    """Keep a positive printer countdown visible through its last partial minute."""
+    duration = telemetry_number(seconds)
+    if duration is None or not 0 <= duration < 2**31:
+        return None
+    return ceil(duration / 60)
 
 
 def progress_fraction(value: object) -> float | None:

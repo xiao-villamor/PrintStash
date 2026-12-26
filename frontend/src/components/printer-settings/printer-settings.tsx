@@ -4,6 +4,7 @@ import { FieldErrors } from "@/components/ui/field-errors";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import { canSchedulePrinter } from "@/lib/printer-providers";
 import { PrinterConnectionSection } from "./printer-connection-section";
 import { PrinterCostingSection } from "./printer-costing-section";
 import { PrinterSettingsActions } from "./printer-settings-actions";
@@ -38,6 +39,7 @@ export function PrinterSettings({
   const element = useRef<HTMLFormElement>(null);
   const form = usePrinterSettingsForm(element, options);
   const { compact, validation, review } = form;
+  const canSchedule = canSchedulePrinter(form.printer);
   const fields = {
     printer: form.printer,
     draft: form.draft,
@@ -47,7 +49,9 @@ export function PrinterSettings({
   };
   return (
     <div className={compact ? undefined : "printer-settings-layout"}>
-      {!compact && <PrinterSettingsNav unsaved={form.unsaved} canEdit={canEdit} />}
+      {!compact && (
+        <PrinterSettingsNav unsaved={form.unsaved} canEdit={canEdit} canSchedule={canSchedule} />
+      )}
       <FieldErrors errors={validation.errors}>
         <form
           id={modalActions?.formId}
@@ -59,25 +63,24 @@ export function PrinterSettings({
           <PrinterIdentitySection {...fields} />
           {canEdit && <PrinterCostingSection {...fields} />}
           <PrinterConnectionSection {...fields} onDiagnostics={onDiagnostics} />
-          <PrinterSchedulingSection {...fields} onMaintenance={onMaintenance}>
-            {!canEdit && (
-              <p className="text-xs text-warning">{uiText("Sign in to edit printer settings.")}</p>
-            )}
-            {form.error && (
-              <p role="alert" className="text-xs text-destructive">
-                {form.error}
-              </p>
-            )}
-          </PrinterSchedulingSection>
-          {!compact && (
+          {canSchedule && <PrinterSchedulingSection {...fields} onMaintenance={onMaintenance} />}
+          {(!compact || !canSchedule) && (
             <PrinterSettingsSection
-              compact={false}
+              compact={compact}
               id="notes"
               title={uiText("Operator notes")}
               description={uiText("Visible to everyone who can see this printer.")}
             >
               <PrinterNotesField {...fields} />
             </PrinterSettingsSection>
+          )}
+          {!canEdit && (
+            <p className="text-xs text-warning">{uiText("Sign in to edit printer settings.")}</p>
+          )}
+          {form.error && (
+            <p role="alert" className="text-xs text-destructive">
+              {form.error}
+            </p>
           )}
           <PrinterSettingsActions
             form={form}

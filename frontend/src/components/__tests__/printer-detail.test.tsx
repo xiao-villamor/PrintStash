@@ -26,6 +26,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearLogin, isLoggedIn, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import { PrinterDetailPage } from "@/components/printer-detail";
 import {
+  aDuetPrinter,
+  aFlashforgePrinter,
   aPrinter,
   aPrintJob,
   aPrinterFile,
@@ -2360,6 +2362,102 @@ describe("PrinterDetailPage", () => {
       });
     }
 
+    function printerHeading() {
+      return within(screen.getByRole("heading", { level: 1 }).parentElement!);
+    }
+
+    it.each([
+      aDuetPrinter({ id: 4, status: "printing" }),
+      aFlashforgePrinter({ id: 4, status: "printing" }),
+    ])("follows a live pause in the $provider heading", async (printer) => {
+      renderPrinter({ printer });
+      await pushSnapshot(PRINTING);
+
+      await pushUpdate({ print_stats: { state: "paused" } });
+
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(job.getByText("paused")).toBeVisible();
+      expect(printerHeading().getByText("paused")).toBeVisible();
+      expect(printerHeading().queryByText("printing")).toBeNull();
+      expect(job.queryByRole("button", { name: "Resume" })).toBeNull();
+    });
+
+    it.each([
+      { state: "printing", badge: "printing" },
+      { state: "running", badge: "printing" },
+      { state: "busy", badge: "busy" },
+      { state: "cancelling", badge: "busy" },
+      { state: "standby", badge: "ready" },
+      { state: "idle", badge: "ready" },
+      { state: "ready", badge: "ready" },
+      { state: "prepare", badge: "ready" },
+      { state: "complete", badge: "ready" },
+      { state: "cancelled", badge: "ready" },
+      { state: "attention", badge: "error" },
+      { state: "failed", badge: "error" },
+      { state: "error", badge: "error" },
+      { state: "shutdown", badge: "offline" },
+      { state: "warming_up", badge: "unknown" },
+    ])("shows $state in the heading as $badge", async ({ state, badge }) => {
+      renderPrinter({ printer: aPrinter({ id: 4, status: "paused" }) });
+
+      await pushSnapshot({ webhooks: { state: "ready" }, print_stats: { state } });
+
+      expect(printerHeading().getByText(badge)).toBeVisible();
+    });
+
+    it.each([
+      { state: "ready", badge: "ready" },
+      { state: "error", badge: "error" },
+      { state: "shutdown", badge: "offline" },
+      { state: "startup", badge: "unknown" },
+    ])("uses controller $state in the heading without a print state", async ({ state, badge }) => {
+      renderPrinter({ printer: aPrinter({ id: 4, status: "printing" }) });
+
+      await pushSnapshot({ webhooks: { state } });
+
+      expect(printerHeading().getByText(badge)).toBeVisible();
+    });
+
+    it.each([
+      { status: "paused", badge: "paused" },
+      { status: "offline", badge: "unknown" },
+    ] as const)(
+      "shows $badge in the heading for a temperature-only report after $status",
+      async ({ status, badge }) => {
+        renderPrinter({ printer: aPrinter({ id: 4, status }) });
+
+        await pushSnapshot({ extruder: { temperature: 24 } });
+
+        expect(printerHeading().getByText(badge)).toBeVisible();
+        expect(printerHeading().getByText(/Live/)).toBeVisible();
+      },
+    );
+
+    it.each(["printing", "offline"] as const)(
+      "clears the heading on socket loss despite a saved %s status",
+      async (status) => {
+        renderPrinter({ printer: aPrinter({ id: 4, status }) });
+        await pushSnapshot({ print_stats: { state: "paused" } });
+
+        act(() => FakeSocket.latest?.onclose?.());
+
+        expect(printerHeading().getByText("unknown")).toBeVisible();
+        expect(printerHeading().getByText(/Reconnecting…/)).toBeVisible();
+      },
+    );
+
+    it("shows a reported outage in the heading until recovery", async () => {
+      renderPrinter();
+      await pushSnapshot(PRINTING);
+
+      act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type: "offline" }) }));
+
+      expect(printerHeading().getByText("offline")).toBeVisible();
+      await pushSnapshot({ print_stats: { state: "paused" } });
+      expect(printerHeading().getByText("paused")).toBeVisible();
+    });
+
     it("reuses fresh history on repeated idle reports", async () => {
       const app = renderPrinter();
       await pushSnapshot(READY);
@@ -2619,6 +2717,20 @@ describe("PrinterDetailPage", () => {
       await pushSnapshot({ bambu_storage: { card_present: false } });
       const machine = within(screen.getByRole("region", { name: "Machine" }));
       expect(machine.getByText("Not inserted")).toBeVisible();
+      expect(machine.queryByText("Chamber")).not.toBeInTheDocument();
+    });
+
+    it("prefers the chamber sensor across sparse heater updates", async () => {
+      renderPrinter();
+      await pushSnapshot({ "heater_generic chamber": { temperature: 34 } });
+      const machine = within(screen.getByRole("region", { name: "Machine" }));
+      expect(machine.getByText("34 °C")).toBeVisible();
+      await pushUpdate({ "temperature_sensor chamber": { temperature: 0 } });
+      await pushUpdate({ "heater_generic chamber": { temperature: 36 } });
+      expect(machine.getByText("0 °C")).toBeVisible();
+      await pushUpdate({ "temperature_sensor chamber": { temperature: null } });
+      expect(machine.getByText("36 °C")).toBeVisible();
+      await pushUpdate({ "heater_generic chamber": { temperature: null } });
       expect(machine.queryByText("Chamber")).not.toBeInTheDocument();
     });
 

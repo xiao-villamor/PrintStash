@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 
 from printstash_core.printers import (
     Capability,
+    HistoryCursor,
     PrintHistoryClient,
     ProviderError,
     ProviderRun,
@@ -41,6 +42,8 @@ from app.db.models import (
     PrintJobState,
     WorkPriority,
 )
+from app.db.models.production_attempts import TERMINAL, ProductionAttempt
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.printing import job_import
@@ -51,9 +54,10 @@ from app.modules.work.submission import nudge_after_commit
 logger = get_logger(__name__)
 
 RESYNC_INTERVAL = timedelta(hours=1)
-PAGE_SIZE = 100
+PAGE_SIZE = job_import.HISTORY_PAGE_SIZE
 # Pages read in one Job; a longer backlog continues in the next one.
 MAX_PAGES = 10
+MAX_RECOVERY_RUNS = job_import.MODEL_IMPORT_MAX_PAGES * job_import.HISTORY_PAGE_SIZE
 _SUBJECT_PREFIX = "printer/"
 # The provider refused to read history now (a Centauri Carbon while it
 # prints). The next request or the resync interval tries again.
@@ -62,12 +66,15 @@ _DEFERRED_CODES = frozenset({"provider_busy"})
 
 def history_providers() -> frozenset[PrinterProvider]:
     """Providers whose printers keep a history PrintStash can read."""
-    from app.modules.printing.printer_provider import PROVIDERS
+    from app.modules.printing.printer_provider import (
+        PROVIDERS,
+        capabilities_for_provider,
+    )
 
     return frozenset(
         provider
-        for provider, adapter in PROVIDERS.items()
-        if adapter.capabilities.supports(Capability.PRINT_HISTORY)
+        for provider in PROVIDERS
+        if capabilities_for_provider(provider).supports(Capability.PRINT_HISTORY)
     )
 
 
@@ -183,9 +190,28 @@ class SyncReport:
         }
 
 
-def _since(sync: PrinterHistorySync, printer: Printer) -> datetime:
-    start = sync.cursor if sync.cursor is not None else printer.created_at
-    return start.replace(tzinfo=UTC)
+def _position(
+    session: Session, sync: PrinterHistorySync, printer: Printer
+) -> HistoryCursor:
+    if sync.cursor is None:
+        return HistoryCursor(printer.created_at.replace(tzinfo=UTC))
+    if sync.cursor_run_id is None:
+        return HistoryCursor(sync.cursor.replace(tzinfo=UTC))
+    seen = session.exec(
+        select(col(ProductionAttempt.provider_job_id)).where(
+            ProductionAttempt.printer_id == printer.id,
+            ProductionAttempt.provider == printer.provider,
+            ProductionAttempt.provider_started_at == sync.cursor,
+            col(ProductionAttempt.provider_job_id).is_not(None),
+            col(ProductionAttempt.state).in_(TERMINAL),
+            col(ProductionAttempt.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
+        )
+    )
+    return HistoryCursor(
+        sync.cursor.replace(tzinfo=UTC),
+        sync.cursor_run_id,
+        frozenset(identifier for identifier in seen if identifier is not None),
+    )
 
 
 def _recorded_runs(session: Session, printer_id: int) -> int:
@@ -210,7 +236,7 @@ def _finish(
     printer_id: int,
     *,
     attempted_at: datetime,
-    cursor: datetime | None,
+    cursor: HistoryCursor | None,
     report: SyncReport,
 ) -> SyncReport:
     with get_session_factory().scoped_session() as session:
@@ -218,8 +244,9 @@ def _finish(
         if sync is None:
             return report
         sync.attempted_at = attempted_at
-        if cursor is not None:
-            sync.cursor = cursor
+        if cursor is not None and cursor.since is not None:
+            sync.cursor = cursor.since.astimezone(UTC).replace(tzinfo=None)
+            sync.cursor_run_id = cursor.run_id
         if report.printer_total_runs is not None:
             sync.printer_total_runs = report.printer_total_runs
         sync.last_error = report.error
@@ -255,7 +282,12 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
             return SyncReport(error="printer_gone")
         if printer.provider not in history_providers():
             return SyncReport(error="history_unsupported")
-        since = _since(sync, printer)
+        position = _position(session, sync, printer)
+        watched = (
+            job_import.watched_ultimaker_ids(session, printer_id)
+            if printer.provider is PrinterProvider.ULTIMAKER
+            else set()
+        )
         try:
             client = build_client(printer)
         except ProviderError as exc:
@@ -270,14 +302,45 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
 
     read = imported = updated = 0
     total: int | None = None
-    cursor: datetime | None = None
+    cursor: HistoryCursor | None = None
     complete = False
     try:
-        for _page in range(MAX_PAGES):
-            page = run_async(client.print_history(since=since, limit=PAGE_SIZE))
+        scan = HistoryCursor(None) if watched else position
+        pages_left = MAX_PAGES
+        recovery_left = MAX_RECOVERY_RUNS
+        while pages_left:
+            page = run_async(scan.read(client, limit=PAGE_SIZE))
             total = page.total_runs if page.total_runs is not None else total
             runs: tuple[ProviderRun, ...] = page.runs
+            if not runs:
+                complete = True
+                break
+            scan = scan.advance(runs)
+            if watched:
+                recovery_left -= len(runs)
+                if recovery_left < 0:
+                    raise ProviderError(
+                        "history window exceeded", code="provider_history_incomplete"
+                    )
+                older = tuple(
+                    run
+                    for run in runs
+                    if run.run_id in watched and not position.includes(run)
+                )
+                if older:
+                    with get_session_factory().scoped_session() as session:
+                        recovered = job_import.import_runs(
+                            session,
+                            printer_id=printer_id,
+                            runs=older,
+                            recover_only=True,
+                        )
+                    read += len(older)
+                    imported += sum(result.imported for result in recovered)
+                    updated += sum(result.updated for result in recovered)
+                runs = tuple(run for run in runs if position.includes(run))
             if runs:
+                pages_left -= 1
                 with get_session_factory().scoped_session() as session:
                     results = job_import.import_runs(
                         session, printer_id=printer_id, runs=runs
@@ -285,10 +348,8 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
                 read += len(runs)
                 imported += sum(result.imported for result in results)
                 updated += sum(result.updated for result in results)
-                newest = max(run.started_at for run in runs)
-                cursor = newest.astimezone(UTC).replace(tzinfo=None)
-                since = newest
-            if page.complete or not runs:
+                cursor = scan
+            if page.complete:
                 complete = True
                 break
     except Exception as exc:  # noqa: BLE001 - recorded on the sync, read again later

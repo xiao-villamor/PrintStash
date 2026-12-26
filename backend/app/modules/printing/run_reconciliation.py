@@ -33,7 +33,8 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.db.models.types import PROVIDER_JOB_DISAPPEARED
+from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
+from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import SessionFactory
 from app.db.transactions import begin_write
@@ -54,9 +55,9 @@ from app.modules.printing import (
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
-    BAMBU_COUNTER_FIELDS,
     BAMBU_ID_FIELDS,
     NO_ACTIVE_JOB_STATES,
+    PRINT_COUNTER_FIELDS,
     bambu_identity,
     reported_duration,
     reported_float,
@@ -144,6 +145,15 @@ class RunMemory:
         ):
             return None
         return cached[1]
+
+    def confirms_result(
+        self, job: PrintJob, report: RunReport, *, filename_reported: bool
+    ) -> bool:
+        if job.state not in OBSERVED_ACTIVE_JOB_STATES:
+            return False
+        return (
+            filename_reported and self.watched_job_id(report.printer_id) == job.id
+        ) or report.run.corroborates(job)
 
 
 def reconcile_run(
@@ -252,6 +262,13 @@ def _reconcile_report(
             or job.state is PrintJobState.QUEUED
         ):
             return None
+    if report.provider in MONITORING_PROVIDERS and not report.active:
+        if job is None:
+            return None
+        if job.source == "external" and not memory.confirms_result(
+            job, report, filename_reported=watched is None
+        ):
+            return None
     if job is not None and job.finished_at is not None:
         if watched is not None and run_matching.starts_after_unnamed_cancellation(
             job, report
@@ -274,10 +291,12 @@ def _reconcile_report(
         gone = production_attempts.last_run_outside_history(session, report.printer_id)
         if gone is not None and run_matching.repeats_run_outside_history(gone, report):
             return None
+        if report.provider in MONITORING_PROVIDERS:
+            _stage_disappeared_jobs(session, report.printer_id, superseded=True)
         job = _record_external_run(session, report)
     assert job.id is not None
-    memory.active_jobs[report.printer_id] = (report.filename, job.id)
-    return _apply_report(
+    job_id = job.id
+    reconciled = _apply_report(
         session,
         job,
         printer,
@@ -287,6 +306,8 @@ def _reconcile_report(
         usage,
         pending_start=pending_start,
     )
+    memory.active_jobs[report.printer_id] = (report.filename, job_id)
+    return reconciled
 
 
 def _indexed_candidates(
@@ -496,7 +517,11 @@ def _record_finished_run(
     measured = run_matching.ends_cancelled_run(
         job, report, watched=watched
     ) and _capture_job_measurements(
-        session, job, print_stats, preserve_started_measurements=True
+        session,
+        job,
+        print_stats,
+        provider=report.provider,
+        preserve_started_measurements=True,
     )
     if not named and not measured:
         return
@@ -590,22 +615,28 @@ def _withdraw_provisional_start(
     )
 
 
-def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
+def _stage_disappeared_jobs(
+    session: Session, printer_id: int, *, superseded: bool = False
+) -> bool:
+    active = select(PrintJob).where(
+        PrintJob.printer_id == printer_id,
+        ACTIVE_PRINT_STATE_PREDICATE,
+        col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES),
+        live(PrintJob),
+    )
+    if superseded:
+        active = active.where(PrintJob.source == "external")
     interrupted = session.exec(
-        select(PrintJob)
-        .where(
-            PrintJob.printer_id == printer_id,
-            col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES),
-            live(PrintJob),
-        )
-        .order_by(col(PrintJob.id))
-        .with_for_update()
+        active.order_by(col(PrintJob.id)).with_for_update()
     ).all()
     if not interrupted:
         return False
     dispatch_leases.lock_stock_settlement(session, interrupted)
     now = utcnow()
     printer = session.get(Printer, printer_id)
+    monitored = printer is not None and printer.provider in MONITORING_PROVIDERS
+    if monitored and printer is not None:
+        history_sync.request(session, printer)
     for job in interrupted:
         job.state = PrintJobState.FAILED
         job.error = PROVIDER_JOB_DISAPPEARED
@@ -623,6 +654,8 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)
+        if monitored and job.source == "external":
+            continue
         notifications.enqueue_for_event(
             session,
             NotificationEventType.PRINT_FAILED,
@@ -691,6 +724,7 @@ def _apply_report(
             session,
             job,
             print_stats,
+            provider=report.provider,
             preserve_started_measurements=job.production_rates is not None,
         )
     consumption = (
@@ -744,7 +778,7 @@ def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool
         },
         **{
             name: telemetry_counter(print_stats.get(name))
-            for name in BAMBU_COUNTER_FIELDS
+            for name in PRINT_COUNTER_FIELDS
         },
         "external_nozzle_diameter": telemetry_diameter(
             print_stats.get("external_nozzle_diameter")
@@ -854,6 +888,7 @@ def _capture_job_measurements(
     job: PrintJob,
     print_stats: dict[str, object],
     *,
+    provider: PrinterProvider | None,
     preserve_started_measurements: bool,
 ) -> bool:
     duration = reported_duration(print_stats.get("total_duration"))
@@ -874,6 +909,8 @@ def _capture_job_measurements(
             used_mm = max(used_mm, job.filament_used_mm)
         if used_mm != job.filament_used_mm:
             job.filament_used_mm = used_mm
+            if provider is PrinterProvider.CREALITY_LAN:
+                return True
             basis = (
                 print_results.filament_mass_basis(session, job) if used_mm > 0 else None
             )
@@ -912,7 +949,9 @@ def _settle_finished_run(
     if new_state == PrintJobState.COMPLETED:
         reported_slicer_g = (
             telemetry_number(print_stats.get("slicer_filament_g"))
-            if printer is not None and printer.provider is PrinterProvider.PRUSALINK
+            if printer is not None
+            and printer.provider
+            in {PrinterProvider.PRUSALINK, PrinterProvider.FLASHFORGE}
             else None
         )
         (

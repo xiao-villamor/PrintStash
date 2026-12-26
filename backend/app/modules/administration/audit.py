@@ -43,6 +43,9 @@ _REDACTED_FIELDS = {
     "prusalink_api_key",
     "elegoo_centauri_access_code",
     "octoprint_api_key",
+    "flashforge_check_code",
+    "duet_password",
+    "raise3d_password",
     "hashed_password",
     "key_hash",
     "token_hash",
@@ -192,12 +195,19 @@ def insert_audited_rows(
     """
     if not rows:
         return {}
-    table = correlation_key.class_
+    columns = (
+        correlation_key if isinstance(correlation_key, tuple) else (correlation_key,)
+    )
+    table = columns[0].class_
+
+    def key_for(values: tuple[Any, ...]) -> Any:
+        return values[0] if len(values) == 1 else values
+
     identities: dict[Any, int] = {
-        key: identity
-        for key, identity in session.execute(
+        key_for(tuple(values)): identity
+        for *values, identity in session.execute(
             insert(table)
-            .returning(correlation_key, table.id)
+            .returning(*columns, table.id)
             .execution_options(render_nulls=True),
             [row.model_dump(exclude={"id"}) for row in rows],
         ).all()
@@ -207,7 +217,9 @@ def insert_audited_rows(
     if _installed and not getattr(table, "__audit_exclude__", False):
         entries: list[_Entry] = []
         for row in rows:
-            identity = identities[getattr(row, correlation_key.key)]
+            identity = identities[
+                key_for(tuple(getattr(row, column.key) for column in columns))
+            ]
             diff = _diff_for_obj(row)
             if log_identity:
                 diff["id"] = {"before": None, "after": identity}

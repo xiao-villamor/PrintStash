@@ -10,6 +10,14 @@
 #     --env-file deploy/manual-testing/.env up --wait --build
 name: printstash-manual
 
+x-native-emulator: &native-emulator
+  build:
+    context: ../..
+    dockerfile: deploy/manual-testing/emulators/Dockerfile
+  restart: "no"
+  profiles: [emulators]
+  networks: [printstash]
+
 services:
   frontend:
     image: printstash-manual-frontend:${PRINTSTASH_IMAGE_TAG:-candidate}
@@ -301,6 +309,66 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 10s
+
+  mock-flashforge:
+    <<: *native-emulator
+    command: ["python", "-m", "printstash_core_testkit.mock_flashforge", "--host", "0.0.0.0", "--port", "8898", "--trace", "5m"]
+    ports:
+      - "127.0.0.1:${FLASHFORGE_PORT:-8898}:8898"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8898/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mock-creality:
+    <<: *native-emulator
+    command: ["python", "-m", "printstash_core_testkit.mock_creality", "--host", "0.0.0.0", "--port", "9999", "--trace", "finish"]
+    ports:
+      - "127.0.0.1:${CREALITY_PORT:-9999}:9999"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9999/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mock-duet:
+    <<: *native-emulator
+    command: ["python", "-m", "uvicorn", "printstash_core_testkit.mock_duet:printing_device", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--ws", "none"]
+    ports:
+      - "127.0.0.1:${DUET_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mock-ultimaker:
+    <<: *native-emulator
+    command: ["python", "-m", "uvicorn", "printstash_core_testkit.mock_ultimaker:printing_device", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--ws", "none"]
+    ports:
+      - "127.0.0.1:${ULTIMAKER_PORT:-8082}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mock-raise3d:
+    <<: *native-emulator
+    command: ["python", "-m", "uvicorn", "printstash_core_testkit.mock_raise3d:printing_device", "--factory", "--host", "0.0.0.0", "--port", "10800", "--no-access-log", "--ws", "none"]
+    ports:
+      - "127.0.0.1:${RAISE3D_PORT:-10800}:10800"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:10800/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
       start_period: 10s
 
 networks:

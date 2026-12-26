@@ -27,6 +27,11 @@ const PROVIDER_IDS = [
   "prusalink",
   "elegoo_centauri",
   "octoprint",
+  "flashforge",
+  "creality_lan",
+  "duet",
+  "ultimaker",
+  "raise3d",
 ] as const;
 
 describe("PRINTER_CONTRACTS", () => {
@@ -48,6 +53,17 @@ describe("PRINTER_CONTRACTS", () => {
 
   it("contains every public provider exactly once", () => {
     expect(Object.keys(SHARED_PRINTER_CONTRACT.providers)).toEqual(PROVIDER_IDS);
+  });
+
+  it.each(["flashforge", "creality_lan", "duet", "raise3d"] as const)(
+    "limits %s to live status",
+    (provider) => {
+      expect(SHARED_PRINTER_CONTRACT.providers[provider].capabilities).toEqual(["live_status"]);
+    },
+  );
+
+  it("offers UltiMaker job history without device controls", () => {
+    expect(SHARED_PRINTER_CONTRACT.providers.ultimaker.capabilities).toEqual(["live_status", "print_history"]);
   });
 
   it("drives action visibility from declared capabilities", () => {

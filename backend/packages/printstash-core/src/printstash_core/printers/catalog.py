@@ -164,6 +164,43 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 ConfigField("api_key", ConfigValueKind.SECRET),
             ),
         ),
+        ProviderId.ULTIMAKER: ProviderDefinition(
+            provider_id=ProviderId.ULTIMAKER,
+            capabilities=_capabilities(
+                Capability.LIVE_STATUS, Capability.PRINT_HISTORY
+            ),
+            config_fields=(ConfigField("base_url", ConfigValueKind.URL),),
+        ),
+        ProviderId.RAISE3D: ProviderDefinition(
+            provider_id=ProviderId.RAISE3D,
+            capabilities=_capabilities(Capability.LIVE_STATUS),
+            config_fields=(
+                ConfigField("base_url", ConfigValueKind.URL),
+                ConfigField("password", ConfigValueKind.SECRET),
+            ),
+        ),
+        ProviderId.DUET: ProviderDefinition(
+            provider_id=ProviderId.DUET,
+            capabilities=_capabilities(Capability.LIVE_STATUS),
+            config_fields=(
+                ConfigField("base_url", ConfigValueKind.URL),
+                ConfigField("password", ConfigValueKind.SECRET, required=False),
+            ),
+        ),
+        ProviderId.CREALITY_LAN: ProviderDefinition(
+            provider_id=ProviderId.CREALITY_LAN,
+            capabilities=_capabilities(Capability.LIVE_STATUS),
+            config_fields=(ConfigField("base_url", ConfigValueKind.URL),),
+        ),
+        ProviderId.FLASHFORGE: ProviderDefinition(
+            provider_id=ProviderId.FLASHFORGE,
+            capabilities=_capabilities(Capability.LIVE_STATUS),
+            config_fields=(
+                ConfigField("base_url", ConfigValueKind.URL),
+                ConfigField("serial", ConfigValueKind.TEXT),
+                ConfigField("check_code", ConfigValueKind.SECRET),
+            ),
+        ),
         ProviderId.ELEGOO_CENTAURI: ProviderDefinition(
             provider_id=ProviderId.ELEGOO_CENTAURI,
             capabilities=_capabilities(
@@ -212,6 +249,48 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
         description="Neptune 4, Pro, Plus, or Max using its Moonraker service.",
     ),
     SetupOption(
+        kind="sovol_sv08",
+        provider_id=ProviderId.MOONRAKER,
+        variant="sovol_sv08",
+        label="Sovol SV08 family",
+        description="SV08 and SV08 MAX using Moonraker.",
+    ),
+    SetupOption(
+        kind="sovol_sv06_ace",
+        provider_id=ProviderId.MOONRAKER,
+        variant="sovol_sv06_ace",
+        label="Sovol SV06 ACE family",
+        description="SV06 ACE and SV06 Plus ACE using Moonraker.",
+    ),
+    SetupOption(
+        kind="sovol_zero",
+        provider_id=ProviderId.MOONRAKER,
+        variant="sovol_zero",
+        label="Sovol Zero",
+        description="Connect to the Sovol Zero Moonraker service.",
+    ),
+    SetupOption(
+        kind="snapmaker_u1",
+        provider_id=ProviderId.MOONRAKER,
+        variant="snapmaker_u1",
+        label="Snapmaker U1",
+        description="Moonraker connection with total filament use across tools.",
+    ),
+    SetupOption(
+        kind="ratrig_ratos",
+        provider_id=ProviderId.MOONRAKER,
+        variant="ratrig_ratos",
+        label="RatRig with RatOS",
+        description="Connect to Moonraker on a RatOS printer.",
+    ),
+    SetupOption(
+        kind="voron_moonraker",
+        provider_id=ProviderId.MOONRAKER,
+        variant="voron_moonraker",
+        label="Voron with Moonraker",
+        description="Requires a running Moonraker service.",
+    ),
+    SetupOption(
         kind="prusalink",
         provider_id=ProviderId.PRUSALINK,
         label="PrusaLink",
@@ -242,6 +321,36 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
         provider_id=ProviderId.BAMBU_LAN,
         label="Bambu LAN",
         description="Local-network connection using serial and access code.",
+    ),
+    SetupOption(
+        kind="creality_lan",
+        provider_id=ProviderId.CREALITY_LAN,
+        label="Creality LAN",
+        description="Local monitoring with stock firmware for K1, K1 Max, K1C, K2, K2 Pro, K2 Plus, K3, Hi and Ender-3 V3 KE.",
+    ),
+    SetupOption(
+        kind="duet",
+        provider_id=ProviderId.DUET,
+        label="Duet 3 SBC",
+        description="Local monitoring through Duet Software Framework in SBC mode.",
+    ),
+    SetupOption(
+        kind="flashforge",
+        provider_id=ProviderId.FLASHFORGE,
+        label="Flashforge",
+        description="Local monitoring for Adventurer 5M, 5M Pro, AD5X, Creator 5 and Creator 5 Pro.",
+    ),
+    SetupOption(
+        kind="ultimaker",
+        provider_id=ProviderId.ULTIMAKER,
+        label="UltiMaker",
+        description="Local monitoring for UltiMaker 3, 3 Extended and S5.",
+    ),
+    SetupOption(
+        kind="raise3d",
+        provider_id=ProviderId.RAISE3D,
+        label="Raise3D",
+        description="Local monitoring for Pro2 with the RaiseTouch developer API enabled.",
     ),
 )
 

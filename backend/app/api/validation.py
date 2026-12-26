@@ -15,9 +15,13 @@ _EXACT_REFUSALS = {
 
 
 def redacts_validation(path: str) -> bool:
-    return path.startswith(("/api/v1/config/ai-search", "/api/v1/energy/")) or (
-        path.startswith("/api/v1/printers/") and path.split("/")[5:6] == ["cameras"]
-    )
+    match path.strip("/").split("/"):
+        case ["api", "v1", "printers"] | ["api", "v1", "printers", _]:
+            return True
+        case ["api", "v1", "printers", _, "cameras", *_]:
+            return True
+        case _:
+            return path.startswith(("/api/v1/config/ai-search", "/api/v1/energy/"))
 
 
 def _refusal(issue: dict) -> dict:
