@@ -16,15 +16,49 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+from sqlalchemy import insert
 from sqlmodel import Session
 
 from app.core.time import utcnow
-from app.db.models import OperatorGateState, PrintJobState
+from app.db.models import OperatorGateState, PrintJob, PrintJobState
+from app.db.stored_ids import stored_id
 from app.modules.printing import queue_page
 from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from tests.factories.print_history import print_history_rows
+from tests.fakes.sqlite_work import sqlite_work
 
 
 class TestListQueuePage:
+    @pytest.mark.usefixtures("no_planner_statistics")
+    def test_bounds_multi_printer_history_without_statistics(self, db_session):
+        artifact = a_gcode_artifact(db_session, "Plate")
+        printers = [stored_id(build_printer(db_session)) for _ in range(10)]
+        visible = set(printers[:-1])
+        history = list(
+            print_history_rows(
+                [artifact] * 10, printers, range(2000), utcnow() - timedelta(days=2)
+            )
+        )
+        db_session.execute(insert(PrintJob), history)
+        db_session.commit()
+        expected = [
+            row["remote_filename"]
+            for row in reversed(history)
+            if row["deleted_at"] is None and row["printer_id"] in visible
+        ]
+
+        with sqlite_work(db_session) as work:
+            page = queue_page.list_queue_page(
+                db_session,
+                visible_printer_ids=visible,
+                history_offset=10,
+                history_limit=20,
+            )
+
+        assert [job.remote_filename for job in page] == expected[10:30]
+        assert work.instructions < 30_000
+
     def test_shows_nothing_to_a_caller_with_no_printer_roles(
         self, db_session: Session
     ) -> None:
@@ -53,7 +87,7 @@ class TestListQueuePage:
         finished(busy, 3)
         waiting = [finished(held, 60, **pending), finished(held, 90, **pending)]
         finished(hidden, 60, **pending)
-        visible = {held.id, busy.id}
+        visible = {stored_id(held), stored_id(busy)}
 
         def page(offset: int) -> list[int | None]:
             rows = queue_page.list_queue_page(

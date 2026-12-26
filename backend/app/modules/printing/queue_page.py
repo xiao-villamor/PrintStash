@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import and_, case, or_
+from sqlalchemy import and_, case, func, or_, true
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
@@ -74,15 +74,22 @@ def list_queue_page(
             .order_by(*queue_order())
         ).all()
     )
+    history_scope = true()
+    if visible_printer_ids is not None:
+        assigned = col(PrintJob.printer_id).in_(visible_printer_ids)
+        history_scope = (
+            func.likely(assigned)
+            if len(visible_printer_ids) > 1
+            and session.get_bind().dialect.name == "sqlite"
+            else assigned
+        )
     terminal = list(
         session.exec(
             select(PrintJob)
             .where(
                 col(PrintJob.state).notin_(ACTIVE_PRINT_STATES),
                 live(PrintJob),
-                col(PrintJob.printer_id).in_(visible_printer_ids)
-                if visible_printer_ids is not None
-                else True,
+                history_scope,
             )
             .order_by(
                 col(PrintJob.finished_at).desc(),
