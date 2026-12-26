@@ -208,9 +208,18 @@ describe("Getting started", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Use this storage" }));
     expect(await screen.findByRole("button", { name: "Upload my first files" })).toBeVisible();
   });
-  it("lets an administrator postpone the guide", async () => {
+  it("opens Home when an administrator postpones the guide", async () => {
     renderGuide();
     await userEvent.click(await screen.findByRole("button", { name: "I'll do this later" }));
+    expect(screen.getByTestId("path")).toHaveTextContent("/home");
+  });
+  it("opens Library when chosen before postponing setup", async () => {
+    renderGuide({}, adminSession({ verified: true }));
+    await userEvent.selectOptions(
+      await screen.findByRole("combobox", { name: "On startup" }),
+      "Library",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "I'll do this later" }));
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/$/);
   });
   it("offers preview customization after storage is ready", async () => {

@@ -190,14 +190,9 @@ test.describe("Browser onboarding", () => {
         await page.getByLabel("Username").fill("first-owner");
         await page.getByLabel("Password", { exact: true }).fill("BrowserPassword123");
         await page.getByRole("button", { name: "Sign in", exact: true }).press("Enter");
-        await expect(page).toHaveURL(
-          (url) =>
-            url.pathname === "/" &&
-            url.searchParams.get("type") === "all" &&
-            url.searchParams.get("sort") === "date-desc",
-        );
+        await expect(page).toHaveURL(/\/home$/);
         // This owner-only control appears after login confirmation completes.
-        await page.goto("/settings");
+        await page.goto("/?type=all");
         await page.getByRole("button", { name: "Resume the getting-started guide" }).click();
       }
       await expect(page).toHaveURL(/\/getting-started$/);
@@ -227,6 +222,9 @@ test.describe("Browser onboarding", () => {
         path: testInfo.outputPath("getting-started-desktop.png"),
         fullPage: true,
       });
+      const startup = page.getByRole("combobox", { name: "On startup" });
+      await expect(startup).toHaveValue("/home");
+      await startup.selectOption({ label: "Library" });
       await expect(
         page
           .getByRole("navigation", { name: "Breadcrumbs" })
@@ -266,19 +264,11 @@ test.describe("Browser onboarding", () => {
           url.searchParams.get("type") === "all" &&
           url.searchParams.get("sort") === "date-desc",
       );
-      await page.goto("/settings");
       await page.getByRole("button", { name: "Resume the getting-started guide" }).press("Enter");
       await expect(page).toHaveURL(/\/getting-started$/);
-      await page.goto("/settings");
+      await page.goto("/");
       await page.getByRole("button", { name: "Don't show again", exact: true }).click();
       await page.reload();
-      await expect(
-        page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Resume the getting-started guide" }),
-      ).toHaveCount(0);
-      await page.goto("/");
       await expect(page.getByRole("button", { name: "Upload files", exact: true })).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Resume the getting-started guide" }),

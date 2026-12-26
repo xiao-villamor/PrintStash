@@ -232,7 +232,7 @@ describe("Workshop Home", () => {
       ).toHaveAttribute("href", "/?c=current&cid=23&v=docs");
       expect(
         within(screen.getByRole("main")).getByRole("link", { name: "Library" }),
-      ).toHaveAttribute("href", "/");
+      ).toHaveAttribute("href", "/?type=all");
     } finally {
       localStorage.removeItem("printstash.last-verified-collection.1");
       localStorage.removeItem("printstash.last.view.1");
@@ -773,7 +773,7 @@ describe("Workshop Home", () => {
     const welcome = await screen.findByRole("region", { name: "Welcome to PrintStash" });
     expect(within(welcome).getByRole("link", { name: "Open library" })).toHaveAttribute(
       "href",
-      "/",
+      "/?type=all",
     );
     expect(within(welcome).getByRole("link", { name: "Search" })).toHaveAttribute(
       "href",

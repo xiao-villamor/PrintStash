@@ -598,12 +598,12 @@ test.describe("an installation that keeps its data", () => {
 test.describe("browser session", () => {
   test.use({ serviceWorkers: "block" });
 
-  const upload = (page: Page) => page.getByRole("button", { name: "Upload", exact: true });
+  const workspace = (page: Page) => page.getByRole("button", { name: "My workspace", exact: true });
   const signIn = async (page: Page) => {
     await page.getByLabel("Username").fill(ADMIN.username);
     await page.getByLabel("Password", { exact: true }).fill(ADMIN.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(upload(page)).toBeVisible();
+    await expect(workspace(page)).toBeVisible();
   };
 
   test("ends with a reset until the user signs in again", async ({ home, page }) => {
@@ -618,7 +618,7 @@ test.describe("browser session", () => {
     await page.goto(`${origin}/login`);
     await signIn(page);
     await page.reload();
-    await expect(upload(page)).toBeVisible();
+    await expect(workspace(page)).toBeVisible();
     const previous = await cookie();
     expect(await account(previous)).toBe(200);
 
@@ -627,11 +627,11 @@ test.describe("browser session", () => {
     expect(await account(previous)).toBe(401);
     await page.reload();
     await expect(page).toHaveURL(`${origin}/login`);
-    await expect(upload(page)).toBeHidden();
+    await expect(workspace(page)).toBeHidden();
 
     await signIn(page);
     await page.reload();
-    await expect(upload(page)).toBeVisible();
+    await expect(workspace(page)).toBeVisible();
     expect(await account(await cookie())).toBe(200);
     expect(await account(previous)).toBe(401);
   });

@@ -110,8 +110,10 @@ test.describe("authentication", () => {
       await page.getByLabel("Password", { exact: true }).fill(ADMIN.password);
       await page.getByRole("button", { name: "Sign in" }).click();
 
-      await expect(page).toHaveURL(/\/(\?.*)?$/);
-      await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/home$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening), / }),
+      ).toBeVisible();
       await collapseNavigationSidebar(page);
       const home = page.getByRole("link", { name: "PrintStash", exact: true });
       await expect(home.locator(`path[d="${brandMarkOutline}"]`)).toBeVisible();

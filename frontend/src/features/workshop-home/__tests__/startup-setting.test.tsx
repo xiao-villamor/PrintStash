@@ -9,30 +9,32 @@ import { adminSession, renderApp } from "@/test-support/render";
 describe("StartupSetting", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
-  it("remembers Home as the account's startup page", async () => {
+  it("remembers Library as the account's startup page", async () => {
     renderApp(<StartupSetting />, { auth: adminSession({ verified: true }) });
 
     const choice = screen.getByRole("combobox");
-    expect(choice).toHaveValue("/");
-    await userEvent.selectOptions(choice, "Home");
-
     expect(choice).toHaveValue("/home");
-    expect(readStartupPage(1)).toBe("/home");
-    expect(readStartupPage(2)).toBe("/");
+    await userEvent.selectOptions(choice, "Library");
+
+    expect(choice).toHaveValue("/");
+    expect(readStartupPage(1)).toBe("/");
+    expect(readStartupPage(2)).toBe("/home");
   });
 
-  it("returns to Library", async () => {
-    setStartupPage(1, "/home");
+  it("returns to Home", async () => {
+    setStartupPage(1, "/");
     renderApp(<StartupSetting />, { auth: adminSession({ verified: true }) });
 
-    await userEvent.selectOptions(screen.getByRole("combobox"), "Library");
+    await userEvent.selectOptions(screen.getByRole("combobox"), "Home");
 
-    expect(readStartupPage(1)).toBe("/");
+    expect(readStartupPage(1)).toBe("/home");
   });
 
   it("keeps showing the stored page when the browser refuses to save", async () => {
+    setStartupPage(1, "/");
     renderApp(<StartupSetting />, { auth: adminSession({ verified: true }) });
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("denied", "QuotaExceededError");

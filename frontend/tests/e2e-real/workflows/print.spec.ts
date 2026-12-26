@@ -45,7 +45,7 @@ test.describe("print", () => {
     });
 
     const queue = async () => {
-      await page.goto("/");
+      await page.goto("/?type=all");
       await openModelPage(page, name);
       await page.getByRole("tab", { name: /^Print/ }).click();
       await page.getByRole("button", { name: "Prepare print", exact: true }).click();

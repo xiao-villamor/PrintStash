@@ -38,7 +38,7 @@ test.describe("organise", () => {
     };
 
     await workflow.step(page, "Move the Model to the collection", async () => {
-      await page.goto("/");
+      await page.goto("/?type=all");
       await modelCard(page, name).hover();
       await page.getByRole("checkbox", { name: `Select ${name}`, exact: true }).click();
       await page.getByRole("button", { name: "Move", exact: true }).click();

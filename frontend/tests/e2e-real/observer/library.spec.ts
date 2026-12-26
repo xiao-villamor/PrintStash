@@ -65,6 +65,7 @@ async function signIn(page: Page, { admin }: Installation) {
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password", { exact: true }).fill(admin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
   await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
 }
 
@@ -149,7 +150,7 @@ test.describe("observer of a real installation", () => {
       tree(page).getByRole("treeitem", { name, exact: true }).click();
     const heading = (name: string) => page.getByRole("heading", { name, exact: true, level: 1 });
 
-    await journey.act("open the Library", look, () => page.goto("/"));
+    await journey.act("open the Library", look, () => page.goto("/?type=all"));
     await journey.act("hide Models in the sidebar", look, () =>
       page.getByRole("button", { name: "Hide models in tree", exact: true }).click(),
     );
@@ -274,7 +275,7 @@ test.describe("observer of a real installation", () => {
       await expect(row).toHaveCount(0);
     });
     await journey.act("go back to the Library", look, async () => {
-      await page.goto("/");
+      await page.goto("/?type=all");
       await settleLibraryRead(page, modelCard(page, "wall bracket"));
     });
     await journey.act("cancel a print", look, async () => {
@@ -355,7 +356,7 @@ test.describe("observer of a real installation", () => {
     const owner = await session(installation, admin);
     await owner.finished(await owner.upload("clip", "orca"));
     await signIn(page, installation);
-    await page.goto("/");
+    await page.goto("/?type=all");
     await settleLibraryRead(page, modelCard(page, "clip"));
     const observer = await observeInstallation(installation, page, { patienceMs: 1_000 });
     const found = async () => {

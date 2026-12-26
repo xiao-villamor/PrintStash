@@ -17,7 +17,7 @@ describe("RootLayout entry boundary", () => {
       at: "/login",
       routerRoutes: [
         { path: "/login", element: <LoginPage /> },
-        { path: "/", element: <p>Verified private destination</p> },
+        { path: "/home", element: <p>Verified private destination</p> },
       ],
       auth: adminSession({ user: null }),
       routes: {

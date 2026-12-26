@@ -4,18 +4,26 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { readStartupPage, setStartupPage } from "./entry";
 
-export function StartupSetting() {
+export function StartupSetting({ layout = "settings" }: { layout?: "settings" | "setup" }) {
   const { user, verified } = useAuth();
-  return user && verified === true ? <StartupField key={user.id} userId={user.id} /> : null;
+  return user && verified === true ? (
+    <StartupField key={user.id} userId={user.id} layout={layout} />
+  ) : null;
 }
 
-function StartupField({ userId }: { userId: number }) {
+function StartupField({ userId, layout }: { userId: number; layout: "settings" | "setup" }) {
   const { t } = useI18n();
   const [page, setPage] = useState(() => readStartupPage(userId));
   const [failed, setFailed] = useState(false);
-  return (
-    <SettingsCard title={t("workshop.startup")} description={t("workshop.startupDescription")}>
-      <div className="settings-preference-row pt-4">
+  const field = (
+    <>
+      <div
+        className={
+          layout === "setup"
+            ? "flex items-center justify-between gap-3"
+            : "settings-preference-row pt-4"
+        }
+      >
         <label htmlFor="startup-page">{t("workshop.startup")}</label>
         <select
           id="startup-page"
@@ -28,8 +36,8 @@ function StartupField({ userId }: { userId: number }) {
             if (saved) setPage(next);
           }}
         >
-          <option value="/">{t("Library")}</option>
           <option value="/home">{t("workshop.home")}</option>
+          <option value="/">{t("Library")}</option>
         </select>
       </div>
       {failed && (
@@ -37,6 +45,13 @@ function StartupField({ userId }: { userId: number }) {
           {t("workshop.startupUnavailable")}
         </p>
       )}
+    </>
+  );
+  return layout === "setup" ? (
+    field
+  ) : (
+    <SettingsCard title={t("workshop.startup")} description={t("workshop.startupDescription")}>
+      {field}
     </SettingsCard>
   );
 }

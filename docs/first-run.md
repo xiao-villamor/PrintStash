@@ -92,8 +92,9 @@ costs **25** per kilogram. Leave out the weight of the empty spool.
 
 ## Choose where to start
 
-PrintStash opens the **Library** by default. To start with a short workshop
-summary, choose **Settings → Appearance → On startup → Home**. This choice
+PrintStash opens **Home** by default. To start in the model gallery, set
+**On startup** to **Library** on the **Getting started** page or in
+**Settings → Appearance**. This choice
 belongs to your account in this browser. You can change it back at any time.
 Direct links still open their destination.
 
