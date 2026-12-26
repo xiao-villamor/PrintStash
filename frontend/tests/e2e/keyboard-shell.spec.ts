@@ -1,16 +1,13 @@
 /** Reference keyboard commands retain text editing, modal ownership and safe Library returns. */
 import { expect, test } from "@playwright/test";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { useMockApi } from "./_setup";
 
 useMockApi();
 test.describe("Keyboard shortcuts dialog", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    const toggle = page.getByRole("button", { name: "Toggle sidebar", exact: true });
-    await expect(toggle).toBeVisible();
-    if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("#collections-pane")).toHaveCSS("width", "0px");
+    await collapseNavigationSidebar(page);
     await page.evaluate(() => {
       document.addEventListener("transitionrun", (event) => {
         const panel = event.target;
@@ -28,7 +25,7 @@ test.describe("Keyboard shortcuts dialog", () => {
     });
   });
 
-  test("opens keyboard shortcuts with a gradual fade and scale", async ({ page }) => {
+  test("opens keyboard shortcuts with a gradual transition", async ({ page }) => {
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
 
     await page.getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();

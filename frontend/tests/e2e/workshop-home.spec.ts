@@ -9,6 +9,44 @@ useMockApi();
 const modelName = "skadis_kitchen-roll_screw";
 
 test.describe("Workshop Home", () => {
+  test("keeps widgets in their cells while toggling the sidebar", async ({ page }) => {
+    await page.route("**/api/v1/home/layout", (route) =>
+      route.fulfill({
+        json: {
+          customized: true,
+          widgets: [
+            { widget: "attention", x: 0, y: 0, w: 6, h: 3 },
+            { widget: "clock", x: 6, y: 0, w: 6, h: 3 },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/v1/fleet/overview", (route) =>
+      route.fulfill({ json: { has_printers: true, running: [], attention: [] } }),
+    );
+    await page.route("**/api/v1/inbox/attention", (route) => route.fulfill({ json: [] }));
+    await page.goto("/home");
+    await collapseNavigationSidebar(page);
+    const clock = page.locator('[data-widget="clock"]');
+    await expect(clock).toBeVisible();
+    await clock.evaluate((cell) => {
+      cell.addEventListener("transitionrun", (event) => {
+        if (
+          event instanceof TransitionEvent &&
+          event.target === cell &&
+          event.propertyName === "transform"
+        )
+          cell.dataset.slid = "true";
+      });
+    });
+
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(page.locator("#collections-pane")).not.toHaveCSS("width", "0px");
+    await expect(page.locator("html")).not.toHaveAttribute("data-pane-moving", "");
+
+    await expect(clock).not.toHaveAttribute("data-slid", "true");
+  });
+
   test("opens a recent model directly from Home", async ({ page }, testInfo) => {
     await page.route("**/api/v1/home/layout", (route) =>
       route.fulfill({

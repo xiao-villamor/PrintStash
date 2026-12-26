@@ -81,6 +81,7 @@
 
 ### Fixed
 
+- **Home.** Opening or closing the sidebar no longer makes widgets slide a second time. Lists adjust to the available space once the sidebar settles.
 - **Keyboard shortcuts.** The dialog now scales smoothly as it fades in and out. With reduced motion enabled, it stays at full size.
 - Deleting or dismissing a Pending Import no longer fails with `staging_cleanup_failed` on TrueNAS SCALE datasets whose NFSv4 ACL gives new folders group access. PrintStash now makes its private staging, scratch and compute folders owner-only itself instead of refusing them. [#836](https://github.com/xiao-villamor/PrintStash/issues/836)
 - **Uploads survive a lost connection.** Model and G-code uploads, one file or many, now wait when the connection drops or the server restarts, and then continue with the part that was in flight. Before, a short Wi-Fi drop failed the file and every file queued behind it. **Notifications** shows that the upload is waiting, and **Cancel upload** works meanwhile and for queued files. ZIP archives still start over. See [Interrupted connections](docs/artifact-uploads.md#interrupted-connections).
