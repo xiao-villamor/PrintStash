@@ -1,5 +1,5 @@
 /*
- * Adding a printer, which is where five providers' credential sets collide in
+ * Adding a printer, which is where providers' credential sets collide in
  * one form.
  *
  * One `Printer` row carries the fields for every provider, so the form is a set
@@ -21,13 +21,23 @@
  * nameable, or the fleet view shows an unlabelled machine forever.
  */
 
-import { anEditingBase } from "@/test-support/factories";
+import {
+  aCrealityPrinter,
+  aDuetPrinter,
+  aFlashforgePrinter,
+  aRaise3DPrinter,
+  aPrintJob,
+  anUltiMakerPrinter,
+  anEditingBase,
+  printerAccess,
+} from "@/test-support/factories";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
+import { SHARED_PRINTER_CONTRACT } from "@/generated/printer-contracts";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { TestRouter } from "@/test-support/router";
 
@@ -180,6 +190,9 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
     has_prusalink_api_key: false,
     has_elegoo_centauri_access_code: false,
     has_octoprint_api_key: false,
+    has_duet_password: false,
+    has_raise3d_password: false,
+    has_flashforge_check_code: false,
     has_api_key: false,
     access: { role: "admin", can_view: true, can_print: true, can_control: true, can_admin: true },
     capabilities: {
@@ -325,6 +338,344 @@ describe("PrinterSetupForm", () => {
     expect(requestsWithMethod("POST")).toHaveLength(1);
     resolveCreate();
     await waitFor(() => expect(screen.queryByText("Adding...")).not.toBeInTheDocument());
+  });
+
+  it.each([
+    {
+      brand: "Flashforge",
+      models: ["Adventurer 5M", "Adventurer 5M Pro", "AD5X", "Creator 5", "Creator 5 Pro"],
+    },
+    { brand: "Creality", models: ["K1", "K1 Max", "K1C"] },
+    { brand: "Sovol", models: ["SV08", "SV08 MAX", "SV06 ACE", "SV06 Plus ACE", "Zero"] },
+    {
+      brand: "RatRig",
+      models: ["V-Core 3", "V-Core 4", "V-Core 4 Hybrid", "V-Core 4 IDEX", "V-Minion"],
+    },
+    { brand: "Snapmaker", models: ["U1"] },
+    { brand: "UltiMaker", models: ["S5"] },
+    { brand: "Voron", models: ["0", "2.4", "Trident", "Switchwire"] },
+  ])("offers the supported $brand models", async ({ brand, models }) => {
+    await openForm();
+    await userEvent.click(screen.getByRole("button", { name: "Choose printer model" }));
+
+    const group = within(screen.getByRole("region", { name: brand }));
+    expect(group.getAllByRole("button").map((button) => button.textContent)).toEqual(
+      expect.arrayContaining(models.map((model) => `${brand} ${model}`)),
+    );
+  });
+
+  async function openSetup(kind: string) {
+    await openForm();
+    const dialog = within(screen.getByRole("dialog", { name: "Add printer" }));
+    fireEvent.input(dialog.getByLabelText("Printer name"), { target: { value: "Workshop" } });
+    await userEvent.selectOptions(dialog.getByLabelText("Integration"), kind);
+    return dialog;
+  }
+
+  it("adds UltiMaker without carrying over the Raise3D password", async () => {
+    const dialog = await openSetup("raise3d");
+    fireEvent.input(dialog.getByLabelText("Raise3D password"), { target: { value: "unused" } });
+    await userEvent.selectOptions(dialog.getByLabelText("Integration"), "ultimaker");
+    const address = dialog.getByLabelText("UltiMaker URL");
+    expect(dialog.getByText("Local monitoring for UltiMaker 3, 3 Extended and S5.")).toBeVisible();
+    expect(address).toHaveAttribute("placeholder", "http://192.168.1.50");
+    expect(dialog.queryByLabelText(/password|key|code|serial/i)).toBeNull();
+
+    fireEvent.input(address, { target: { value: " http://192.168.1.50 " } });
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "Workshop",
+      provider: "ultimaker",
+      ultimaker_url: "http://192.168.1.50",
+    });
+  });
+
+  it("adds Raise3D with only its developer API credentials", async () => {
+    const dialog = await openSetup("raise3d");
+    const address = dialog.getByLabelText("Raise3D URL");
+    const password = dialog.getByLabelText("Raise3D password");
+    expect(
+      dialog.getByText("Local monitoring for Pro2 with the RaiseTouch developer API enabled."),
+    ).toBeVisible();
+    expect(address).toHaveAttribute("placeholder", "http://192.168.1.50:10800");
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toBeRequired();
+
+    fireEvent.input(address, { target: { value: " https://printer:10800 " } });
+    fireEvent.input(password, { target: { value: " test-password " } });
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "Workshop",
+      provider: "raise3d",
+      raise3d_url: "https://printer:10800",
+      raise3d_password: " test-password ",
+    });
+  });
+
+  it("adds Creality LAN without credentials", async () => {
+    const dialog = await openSetup("duet");
+    await userEvent.type(dialog.getByLabelText(/Duet password/), "unused");
+    await userEvent.selectOptions(dialog.getByLabelText("Integration"), "creality_lan");
+    const address = dialog.getByLabelText("Creality URL");
+    expect(address).toHaveAttribute("placeholder", "ws://192.168.1.50:9999");
+    expect(dialog.queryByLabelText(/password|key|code|serial/i)).toBeNull();
+
+    await userEvent.type(address, " ws://192.168.1.50:9999 ");
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "Workshop",
+      provider: "creality_lan",
+      creality_url: "ws://192.168.1.50:9999",
+    });
+  });
+
+  it.each([
+    {
+      label: "a password",
+      password: " test-password ",
+      fields: { duet_password: " test-password " },
+    },
+    { label: "no password", password: "", fields: {} },
+  ])("adds Duet with $label", async ({ password, fields }) => {
+    const dialog = await openSetup("duet");
+    const secret = dialog.getByLabelText(/Duet password/);
+    expect(secret).toHaveAttribute("type", "password");
+    expect(secret).not.toBeRequired();
+
+    fireEvent.input(secret, { target: { value: password } });
+    await userEvent.type(dialog.getByLabelText("Duet URL"), "https://duet.local");
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "Workshop",
+      provider: "duet",
+      duet_url: "https://duet.local",
+      ...fields,
+    });
+  });
+
+  it.each([
+    { label: "missing", value: "", kind: "raise3d", brand: "Raise3D" },
+    { label: "spaces", value: "   ", kind: "raise3d", brand: "Raise3D" },
+    { label: "control character", value: "test\tsecret", kind: "raise3d", brand: "Raise3D" },
+    { label: "over limit", value: "a".repeat(256), kind: "raise3d", brand: "Raise3D" },
+    { label: "spaces", value: "   ", kind: "duet", brand: "Duet" },
+    { label: "control character", value: "test\tsecret", kind: "duet", brand: "Duet" },
+    { label: "over limit", value: "a".repeat(256), kind: "duet", brand: "Duet" },
+  ])("rejects an invalid $brand password on creation ($label)", async ({ value, kind, brand }) => {
+    const dialog = await openSetup(kind);
+    const password = dialog.getByLabelText(/password/i);
+    fireEvent.input(dialog.getByLabelText(brand + " URL"), { target: { value: "http://printer" } });
+
+    fireEvent.input(password, { target: { value } });
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    expect(password).toHaveFocus();
+    expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(requestsWithMethod("POST")).toHaveLength(0);
+  });
+
+  it("clears monitoring validation on switching integration", async () => {
+    const dialog = await openSetup("duet");
+    fireEvent.input(dialog.getByLabelText("Duet URL"), {
+      target: { value: "http://printer/status" },
+    });
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+    expect(dialog.getByRole("alert")).toHaveTextContent("http://192.168.1.50");
+
+    await userEvent.selectOptions(dialog.getByLabelText("Integration"), "creality_lan");
+
+    expect(dialog.getByLabelText("Creality URL")).toHaveValue("");
+    expect(dialog.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    { kind: "creality_lan", label: "Creality URL", value: "" },
+    { kind: "creality_lan", label: "Creality URL", value: "ws://printer" },
+    { kind: "ultimaker", label: "UltiMaker URL", value: "" },
+    { kind: "ultimaker", label: "UltiMaker URL", value: "http://printer/api" },
+    { kind: "raise3d", label: "Raise3D URL", value: "" },
+    { kind: "raise3d", label: "Raise3D URL", value: "ws://printer:10800" },
+    { kind: "duet", label: "Duet URL", value: "" },
+    { kind: "duet", label: "Duet URL", value: "http://duet.local/status" },
+  ])("requires a valid $label for '$value'", async ({ kind, label, value }) => {
+    const dialog = await openSetup(kind);
+    const address = dialog.getByLabelText(label);
+
+    fireEvent.input(address, { target: { value } });
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    expect(address).toHaveFocus();
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    expect(requestsWithMethod("POST")).toHaveLength(0);
+  });
+
+  it.each(
+    SHARED_PRINTER_CONTRACT.setupOptions.filter(
+      (option) =>
+        option.provider === "moonraker" && option.variant && option.variant !== "elegoo_neptune4",
+    ),
+  )("submits $value through Moonraker", async ({ value, variant }) => {
+    const dialog = await openSetup(value);
+    const key = dialog.getByLabelText(/Moonraker API key/);
+    expect(key).not.toBeRequired();
+
+    fireEvent.input(dialog.getByLabelText("Moonraker URL"), {
+      target: { value: "http://printer:7125" },
+    });
+    fireEvent.input(key, { target: { value: "test-key" } });
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "Workshop",
+      provider: "moonraker",
+      provider_variant: variant,
+      moonraker_url: "http://printer:7125",
+      api_key: "test-key",
+    });
+  });
+
+  it("preserves a manual model across preset changes", async () => {
+    const dialog = await openSetup("sovol_sv08");
+    await userEvent.click(dialog.getByRole("button", { name: "Choose printer model" }));
+    await userEvent.click(screen.getByRole("button", { name: "RatRig V-Core 4 IDEX" }));
+
+    await userEvent.selectOptions(await screen.findByLabelText("Integration"), "ratrig_ratos");
+    await userEvent.type(screen.getByLabelText("Moonraker URL"), "http://printer:7125");
+    await userEvent.click(
+      within(screen.getByRole("dialog", { name: "Add printer" })).getByRole("button", {
+        name: "Add printer",
+      }),
+    );
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "Workshop",
+      provider: "moonraker",
+      provider_variant: "ratrig_ratos",
+      model_name: "RatRig V-Core 4 IDEX",
+      moonraker_url: "http://printer:7125",
+    });
+  });
+
+  async function openFlashforgeForm() {
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Printer name"), "AD5X");
+    await userEvent.selectOptions(screen.getByLabelText("Integration"), "flashforge");
+    const dialog = within(screen.getByRole("dialog", { name: "Add printer" }));
+    return {
+      address: dialog.getByLabelText("Flashforge URL"),
+      serial: dialog.getByLabelText("Printer serial"),
+      code: dialog.getByLabelText("Check code"),
+      add: dialog.getByRole("button", { name: "Add printer" }),
+    };
+  }
+
+  it("clears pairing credentials when changing integrations", async () => {
+    const { serial, code } = await openFlashforgeForm();
+    const integrations = screen.getByLabelText("Integration");
+    fireEvent.input(serial, { target: { value: "TEST-AD5X" } });
+    fireEvent.input(code, { target: { value: "example-code" } });
+    await userEvent.selectOptions(integrations, "duet");
+    fireEvent.input(screen.getByLabelText(/Duet password/), { target: { value: "test-password" } });
+    await userEvent.selectOptions(integrations, "raise3d");
+    expect(screen.getByLabelText("Raise3D password")).toHaveValue("");
+    fireEvent.input(screen.getByLabelText("Raise3D password"), { target: { value: "test-raise" } });
+    await userEvent.selectOptions(integrations, "flashforge");
+    expect(screen.getByLabelText("Printer serial")).toHaveValue("");
+    expect(screen.getByLabelText("Check code")).toHaveValue("");
+    await userEvent.selectOptions(integrations, "duet");
+    expect(screen.getByLabelText(/Duet password/)).toHaveValue("");
+    await userEvent.selectOptions(integrations, "raise3d");
+    expect(screen.getByLabelText("Raise3D password")).toHaveValue("");
+  });
+
+  it("clears Flashforge validation on switching integration", async () => {
+    const { address, serial, code, add } = await openFlashforgeForm();
+    fireEvent.input(address, { target: { value: "printer" } });
+    fireEvent.input(serial, { target: { value: "TEST-AD5X" } });
+    fireEvent.input(code, { target: { value: "12345678" } });
+    await userEvent.click(add);
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    await userEvent.selectOptions(screen.getByLabelText("Integration"), "moonraker");
+    expect(screen.queryByRole("alert")).toBeNull();
+    const url = screen.getByLabelText("Moonraker URL");
+    expect(url).not.toHaveAttribute("aria-invalid", "true");
+    await userEvent.type(url, "http://printer:7125");
+    await userEvent.click(add);
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "AD5X",
+      provider: "moonraker",
+      moonraker_url: "http://printer:7125",
+    });
+  });
+
+  it("adds Flashforge with only its LAN credentials", async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText(/Moonraker API key/), "unused");
+    await userEvent.selectOptions(screen.getByLabelText("Integration"), "flashforge");
+    const dialog = within(screen.getByRole("dialog", { name: "Add printer" }));
+    expect(
+      dialog.getByText(
+        "Local monitoring for Adventurer 5M, 5M Pro, AD5X, Creator 5 and Creator 5 Pro.",
+      ),
+    ).toBeVisible();
+    expect(dialog.getByText(/monitoring only/i)).toBeVisible();
+    expect(dialog.getByLabelText("Check code")).toHaveAttribute("type", "password");
+    await userEvent.type(dialog.getByLabelText("Printer name"), "AD5X");
+    await userEvent.type(dialog.getByLabelText("Flashforge URL"), "http://192.168.1.50:8898");
+    await userEvent.type(dialog.getByLabelText("Printer serial"), " TEST-AD5X ");
+    await userEvent.type(dialog.getByLabelText("Check code"), "12345678");
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      name: "AD5X",
+      provider: "flashforge",
+      flashforge_url: "http://192.168.1.50:8898",
+      flashforge_serial: "TEST-AD5X",
+      flashforge_check_code: "12345678",
+    });
+  });
+
+  it.each([
+    "192.168.1.50:8898",
+    "http://:8898",
+    "ftp://printer:8898",
+    "http://printer:0",
+    "http://printer:65536",
+    "http://user:pass@printer:8898",
+    "http://printer:8898/status",
+    "http://printer:8898?key=1",
+    "http://printer:8898#status",
+  ])("rejects an invalid Flashforge URL %s", async (value) => {
+    const { address, serial, code, add } = await openFlashforgeForm();
+    fireEvent.input(address, { target: { value } });
+    fireEvent.input(serial, { target: { value: "TEST-AD5X" } });
+    fireEvent.input(code, { target: { value: "12345678" } });
+    await userEvent.click(add);
+    expect(address).toHaveFocus();
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("http://192.168.1.50:8898");
+    expect(requestsWithMethod("POST")).toHaveLength(0);
+  });
+
+  it.each(["", "   "])("requires Flashforge credentials %j", async (value) => {
+    const { address, serial, code, add } = await openFlashforgeForm();
+    fireEvent.input(address, { target: { value: "http://192.168.1.50:8898" } });
+    fireEvent.input(serial, { target: { value } });
+    fireEvent.input(code, { target: { value } });
+    await userEvent.click(add);
+    expect(serial).toHaveAttribute("aria-invalid", "true");
+    expect(code).toHaveAttribute("aria-invalid", "true");
+    expect(requestsWithMethod("POST")).toHaveLength(0);
   });
 
   it("submits PrusaLink Digest credentials without mixing provider fields", async () => {
@@ -864,16 +1215,126 @@ describe("PrinterCard", () => {
 });
 
 describe("PrintersPage", () => {
+  beforeAll(async () => {
+    // Resolve the editor's lazy module before querying its controls.
+    await import("@/components/printer-settings/printer-settings");
+    await import("@/features/printers/energy");
+    await import("@/components/fleet-add-job");
+  });
+
+  const monitors = [
+    { label: "Creality LAN", printer: aCrealityPrinter(), address: "ws://192.168.1.50:9999" },
+    { label: "Duet 3 SBC", printer: aDuetPrinter(), address: "http://192.168.1.50" },
+    { label: "Flashforge", printer: aFlashforgePrinter(), address: "http://192.168.1.50:8898" },
+    { label: "UltiMaker", printer: anUltiMakerPrinter(), address: "http://192.168.1.50" },
+    { label: "Raise3D", printer: aRaise3DPrinter(), address: "http://192.168.1.50:10800" },
+  ];
+
+  it.each(monitors)("shows $label as read-only", ({ printer, label, address }) => {
+    renderPrintersPage({ printers: [printer] });
+
+    expect(screen.getByText(`${label} · Read-only · ${address}`)).toBeVisible();
+  });
+
+  it.each(monitors)("hides a restricted $label address", ({ printer, label }) => {
+    const access = printerAccess({
+      role: "view",
+      can_print: false,
+      can_control: false,
+      can_admin: false,
+    });
+    renderPrintersPage({ printers: [{ ...printer, access }], auth: MEMBER_AUTH });
+    expect(screen.getByText(`${label} · Read-only`)).toBeVisible();
+    expect(screen.queryByText(/192\.168\.1\.50/)).toBeNull();
+    openCardMenu(printer.name);
+    expect(screen.queryByRole("menuitem", { name: "Edit connection" })).toBeNull();
+  });
+
+  it.each([
+    { view: "Active", state: "printing" },
+    { view: "Recent", state: "completed" },
+  ] as const)("keeps monitor jobs identifiable in the $view queue", async ({ view, state }) => {
+    const monitor = aFlashforgePrinter({ group: "Workshop" });
+    const queue = [
+      aPrintJob({ state, source: "external", remote_filename: "external.gcode" }),
+      aPrintJob({ id: 2, state, printer_id: 2, remote_filename: "other.gcode" }),
+    ];
+    const printers = [monitor, makePrinter({ id: 2 })];
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/fleet/queue")) return Response.json(queue);
+      if (url.includes("/fleet/summary")) return Response.json(EMPTY_FLEET_SUMMARY);
+      return Response.json(printers);
+    });
+    renderPrintersPage({
+      printers,
+      jobs: queue,
+      path: "/printers?tab=queue",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: view }));
+
+    const jobs = within(screen.getByRole("region", { name: `${view} print jobs` }));
+    expect(jobs.getByText(monitor.name)).toBeVisible();
+    await userEvent.selectOptions(screen.getByLabelText("Printer"), String(monitor.id));
+    expect(jobs.queryByRole("button", { name: "Resolve" })).toBeNull();
+    expect(jobs.getByText("external.gcode")).toBeVisible();
+    expect(jobs.queryByText("other.gcode")).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText("Group"), "Workshop");
+    expect(jobs.getByText("external.gcode")).toBeVisible();
+    expect(jobs.queryByText("other.gcode")).toBeNull();
+  });
+
+  it("keeps a printable destination in a mixed fleet", async () => {
+    renderPrintersPage({
+      printers: [aFlashforgePrinter(), makePrinter({ id: 2 })],
+      path: "/printers?tab=queue",
+    });
+    const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    await userEvent.click(queue.getByRole("button", { name: "Add to queue" }));
+    const destination = await screen.findByRole(
+      "button",
+      { name: "Destination" },
+      { timeout: 5000 },
+    );
+    await userEvent.click(destination);
+    const targets = within(screen.getByRole("listbox", { name: "Destination" }));
+    expect(targets.getByRole("option", { name: /Voron 2.4/ })).toBeVisible();
+    expect(targets.queryByRole("option", { name: /AD5X/ })).toBeNull();
+  });
+
+  it("shows the Flashforge connection without printer controls", async () => {
+    renderPrintersPage({ printers: [aFlashforgePrinter()] });
+    expect(screen.getByText(/http:\/\/192\.168\.1\.50:8898/)).toBeVisible();
+    await chooseCardAction("AD5X", "Edit connection");
+    const settings = within(screen.getByRole("dialog", { name: "Edit printer connection" }));
+    expect(await settings.findByLabelText("URL")).toHaveValue("http://192.168.1.50:8898");
+    expect(settings.getByLabelText("Printer serial")).toHaveValue("TEST-AD5X");
+    expect(settings.getByLabelText("Check code")).toHaveValue("");
+    expect(settings.getByLabelText("Notes")).toBeEnabled();
+    expect(settings.queryByText("Provider material sync")).toBeNull();
+    expect(settings.queryByText("Require operator release")).toBeNull();
+    expect(requestsWithMethod("POST")).toHaveLength(0);
+    expect(requestsWithMethod("PATCH")).toHaveLength(0);
+  });
+
+  it.each([ADMIN_AUTH, MEMBER_AUTH])(
+    "excludes monitoring-only printers from queue targets for $user.username",
+    (auth) => {
+      renderPrintersPage({
+        printers: monitors.map(({ printer }, index) => ({ ...printer, id: index + 1 })),
+        auth,
+        path: "/printers?tab=queue",
+      });
+      expect(screen.getByRole("tab", { name: "Queue" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryAllByRole("button", { name: "Add to queue" })).toHaveLength(0);
+    },
+  );
+
   describe("removing a printer", () => {
     async function selectAction(name: string, action: "Edit connection" | "Remove printer") {
       await chooseCardAction(name, action);
     }
-
-    beforeAll(async () => {
-      // Resolve the editor's lazy module before querying its controls.
-      await import("@/components/printer-settings/printer-settings");
-      await import("@/features/printers/energy");
-    });
 
     it("asks before removing", async () => {
       renderPrintersPage({ printers: [makePrinter()] });

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlmodel import col
 
 from app.db.models import (
@@ -16,7 +16,9 @@ from app.db.models import (
     PrintFailure,
     PrintJob,
     PrintJobState,
+    ProductionAttempt,
 )
+from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 
 _TERMINAL_STATES = (
@@ -71,6 +73,25 @@ def projected_failure_category():
     ).label("failure_category")
 
 
+def confirmed_terminal_print() -> ColumnElement[bool]:
+    """A read-only monitor losing a live job does not establish a failed print."""
+    recorded_provider = (
+        select(col(ProductionAttempt.provider))
+        .where(
+            col(ProductionAttempt.job_id) == col(PrintJob.id),
+            col(ProductionAttempt.is_current),
+        )
+        .correlate(PrintJob)
+        .scalar_subquery()
+    )
+    provider = func.coalesce(recorded_provider, col(Printer.provider))
+    return col(PrintJob.state).in_(_TERMINAL_STATES) & or_(
+        col(PrintJob.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
+        col(PrintJob.source) != "external",
+        provider.in_(MONITORING_PROVIDERS).is_not(True),
+    )
+
+
 def live_terminal_prints():
     """Read the fields shared by the snapshot and incremental report."""
     return (
@@ -99,6 +120,6 @@ def live_terminal_prints():
             live(Model),
             live(Collection),
             live(Printer),
-            col(PrintJob.state).in_(_TERMINAL_STATES),
+            confirmed_terminal_print(),
         )
     )

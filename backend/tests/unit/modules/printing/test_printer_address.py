@@ -69,6 +69,26 @@ class TestPrinterHostname:
                 "https://octopi.lan/print/",
                 "octopi.lan",
             ),
+            (
+                PrinterProvider.FLASHFORGE,
+                "flashforge_url",
+                "http://ad5x.local:8898",
+                "ad5x.local",
+            ),
+            (
+                PrinterProvider.CREALITY_LAN,
+                "creality_url",
+                "ws://k1.local:9999",
+                "k1.local",
+            ),
+            (PrinterProvider.ULTIMAKER, "ultimaker_url", "http://um.local", "um.local"),
+            (
+                PrinterProvider.RAISE3D,
+                "raise3d_url",
+                "http://pro2.local:10800",
+                "pro2.local",
+            ),
+            (PrinterProvider.DUET, "duet_url", "http://duet.local", "duet.local"),
             (PrinterProvider.BAMBU_LAN, "bambu_host", "192.168.1.50", "192.168.1.50"),
             (
                 PrinterProvider.ELEGOO_CENTAURI,

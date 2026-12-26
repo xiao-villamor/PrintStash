@@ -17,12 +17,16 @@ explanation is unusable.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
+from printstash_core.printers import Capability
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from app.db.models import Printer, User
 from app.modules.printing import fleet
+from app.modules.printing.printer_provider import capabilities_for_provider
 from app.schemas.fleet import PrinterRoutingUpdate
 
 
@@ -52,6 +56,25 @@ class TestUpdateRouting:
         # The reason is what makes a stopped machine legible in the fleet view.
         assert updated.drain_mode is True
         assert updated.drain_reason == "nozzle change"
+
+    @pytest.mark.parametrize("missing", [Capability.START, Capability.UPLOAD])
+    def test_requires_both_dispatch_capabilities_for_the_default(
+        self, db_session: Session, operator: User, printer: Printer, missing: Capability
+    ) -> None:
+        caps = capabilities_for_provider(printer.provider)
+        restricted = replace(caps, supported=caps.supported - {missing})
+
+        with pytest.raises(fleet.FleetError, match="default_printer_conflict"):
+            fleet.update_routing(
+                db_session,
+                int(printer.id),
+                PrinterRoutingUpdate(is_default=True),
+                operator,
+                capabilities=lambda provider: restricted,
+            )
+
+        db_session.refresh(printer)
+        assert not printer.is_default
 
     def test_reports_a_printer_that_does_not_exist(
         self, db_session: Session, operator: User

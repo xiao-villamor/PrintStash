@@ -36,6 +36,20 @@ describe("telemetryCursor", () => {
 });
 
 describe("mergeTelemetryDelta", () => {
+  it("retains speed across a partial update", () => {
+    const previous = series([0, 5, 10], [0, 10, 20], 0, 13);
+    const next = series([10, 15], [25, 30], 5, 17);
+    previous.series.speed = { kind: "last", unit: "percent", last: [50, 124, 166], n: [2, 3, 1] };
+    next.series.speed = { kind: "last", unit: "percent", last: [0, null], n: [2, 0] };
+
+    expect(mergeTelemetryDelta(previous, next).series.speed).toEqual({
+      kind: "last",
+      unit: "percent",
+      last: [124, 0, null],
+      n: [3, 2, 0],
+    });
+  });
+
   it("replaces the partial bucket while dropping expired points", () => {
     const previous = series([0, 5, 10], [0, 10, 20], 0, 13);
     const next = series([10, 15], [25, 30], 5, 17);

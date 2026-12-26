@@ -117,9 +117,9 @@ def reproducibility_payload(
     download_url: str | None = None,
     file_type: FileType | str | None = None,
 ) -> dict[str, Any]:
-    """Compose the typed Bambu reproducibility contract for read schemas.
+    """Compose the typed reproducibility contract for read schemas.
 
-    The payload is deliberately evidence-based: MQTT fields are grouped as
+    The payload groups provider fields as
     identity/metadata, while ``exact`` is reported only when an archived
     Artifact (and therefore a download seam) exists. A capture failure without
     a code of its own is reported by the generic code, never by the text of

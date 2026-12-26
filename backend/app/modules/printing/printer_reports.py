@@ -178,6 +178,12 @@ class ReportedRun:
             and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
         )
 
+    def corroborates(self, job: PrintJob) -> bool:
+        return not self.contradicts(job) and (
+            self.names(job)
+            or (self.started_at is not None and job.provider_started_at is not None)
+        )
+
     def uncontradicted_jobs(self) -> ColumnElement[bool]:
         """The jobs :meth:`contradicts` lets pass, as a query condition."""
         possible: ColumnElement[bool] = true()
@@ -195,6 +201,33 @@ class ReportedRun:
     def names(self, job: PrintJob) -> bool:
         """Whether ``job`` already carries this report's run ID."""
         return self.run_id is not None and job.provider_job_id == self.run_id
+
+
+def reset_prusalink_estimate(
+    previous: dict[str, object], incoming: dict[str, object]
+) -> None:
+    if "slicer_filament_g" not in previous:
+        return
+    run_id = incoming.get("run_id")
+    filename = incoming.get("filename")
+    before = reported_duration(previous.get("print_duration"))
+    after = reported_duration(incoming.get("print_duration"))
+    continuing = (
+        (before is None or after is None or after >= before)
+        and incoming.get("state") in ("printing", "paused", "complete")
+        and run_id is not None
+        and run_id == previous.get("run_id")
+        and filename == previous.get("filename")
+    )
+    retired = (
+        incoming.get("state") == "complete"
+        and not filename
+        and (run_id is None or run_id == previous.get("run_id"))
+    )
+    if previous.get("state") not in ("printing", "paused") or not (
+        continuing or retired
+    ):
+        previous.pop("slicer_filament_g")
 
 
 MOONRAKER_MEASUREMENTS = ("filament_used", "total_duration", "print_duration")
@@ -240,7 +273,7 @@ BAMBU_ID_FIELDS = (
     "external_project_id",
 )
 
-BAMBU_COUNTER_FIELDS = (
+PRINT_COUNTER_FIELDS = (
     "external_plate_index",
     "external_current_layer",
     "external_total_layers",

@@ -11,10 +11,15 @@ run yet: providers report only runs with an outcome.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from math import isfinite
+from typing import TYPE_CHECKING, Self
+
+if TYPE_CHECKING:
+    from .contracts import PrintHistoryClient
 
 
 class RunOutcome(StrEnum):
@@ -133,6 +138,14 @@ class ProviderRun:
         if len(set(providers)) != len(providers):
             raise ValueError("a run reports each spool provider once")
 
+    @property
+    def observed_duration_s(self) -> int | None:
+        """Use active printing time when available, otherwise the reported elapsed seconds."""
+        seconds = self.print_duration_s
+        if seconds is None:
+            seconds = self.total_duration_s
+        return int(seconds) if seconds is not None and seconds <= 2**31 - 1 else None
+
 
 @dataclass(frozen=True)
 class LastRun:
@@ -181,3 +194,105 @@ class HistoryPage:
             raise ValueError("history runs must be ordered oldest first")
         if self.total_runs is not None and self.total_runs < 0:
             raise ValueError("total runs must not be negative")
+
+
+@dataclass(frozen=True)
+class HistoryCursor:
+    """Continue at an identified run, even when the printer clock is more precise than UTC storage."""
+
+    since: datetime | None
+    run_id: str | None = None
+    seen_ids: frozenset[str] | None = frozenset()
+
+    def __post_init__(self) -> None:
+        if self.since is not None and self.since.tzinfo is None:
+            raise ValueError("history cursor requires a timezone")
+        if self.run_id is not None and (not self.run_id.strip() or self.since is None):
+            raise ValueError("history run identity requires a start and an ID")
+
+    @classmethod
+    def after(cls, run: ProviderRun) -> Self:
+        """Continue through this run in an ordered provider snapshot."""
+        return cls(run.started_at, run.run_id, seen_ids=None)
+
+    def advance(self, runs: Sequence[ProviderRun]) -> Self:
+        """Remember each delivered ID at the newest start, even across tied pages."""
+        last = runs[-1]
+        if self.seen_ids is None:
+            return type(self).after(last)
+        seen = frozenset(
+            run.run_id
+            for run in runs
+            if run.started_at == last.started_at and run.run_id is not None
+        )
+        if last.started_at == self.since:
+            seen |= self.seen_ids
+            if self.run_id is not None:
+                seen |= {self.run_id}
+        return type(self)(last.started_at, last.run_id, seen)
+
+    def includes(self, run: ProviderRun) -> bool:
+        """Whether a run in a fresh snapshot is beyond the saved checkpoint."""
+        if self.since is None or run.started_at > self.since:
+            return True
+        return (
+            run.started_at == self.since
+            and self.run_id is not None
+            and run.run_id is not None
+            and run.run_id != self.run_id
+            and (self.seen_ids is None or run.run_id not in self.seen_ids)
+        )
+
+    def _remaining(self, page: HistoryPage) -> tuple[ProviderRun, ...]:
+        runs = page.runs
+        if self.run_id is not None and self.since is not None:
+            runs = tuple(run for run in runs if run.started_at >= self.since)
+            if self.seen_ids is None:
+                for index, run in enumerate(runs):
+                    if run.started_at == self.since and run.run_id == self.run_id:
+                        runs = runs[index + 1 :]
+                        break
+                else:
+                    if runs and not page.complete and runs[-1].started_at == self.since:
+                        return ()
+            runs = tuple(run for run in runs if self.includes(run))
+        identified = {run.started_at for run in runs if run.run_id is not None}
+        return tuple(
+            run
+            for run in runs
+            if run.run_id is not None
+            or (
+                run.started_at not in identified
+                and (self.since is None or run.started_at > self.since)
+            )
+        )
+
+    async def read(self, client: PrintHistoryClient, *, limit: int) -> HistoryPage:
+        """Re-read identified starts and look past an anonymous page boundary."""
+        if limit < 1:
+            raise ValueError("history limit must be positive")
+        since = self.since
+        window = limit
+        if self.run_id is not None and since is not None:
+            since -= timedelta(microseconds=1)
+            window += max(1, len(self.seen_ids)) if self.seen_ids is not None else 1
+        for _ in range(12):
+            page = await client.print_history(since=since, limit=window)
+            runs = self._remaining(page)
+            batch = runs[:limit]
+            if page.complete or (
+                batch
+                and (
+                    batch[-1].run_id is not None
+                    or batch[-1].started_at < runs[-1].started_at
+                )
+            ):
+                return HistoryPage(
+                    batch,
+                    complete=page.complete and len(runs) <= limit,
+                    total_runs=page.total_runs,
+                )
+            if window >= 4096:
+                break
+            window = min(4096, window * 2)
+        raise ValueError("history did not advance beyond the previous run")

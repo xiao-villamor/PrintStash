@@ -77,6 +77,53 @@ function seriesQuery(requests: () => { url: string }[]) {
 }
 
 describe("PrinterTelemetryHistory", () => {
+  it("shows a speed override above 100% alongside part cooling", async () => {
+    const data = history();
+    data.series.speed = { kind: "last", unit: "percent", last: [166, null], n: [2, 0] };
+    const { requests } = renderApp(<PrinterTelemetryHistory printerId={5} />, {
+      at: ZOOMED,
+      routes: { [`GET ${path}`]: json(data) },
+    });
+
+    await screen.findByRole("button", { name: "View data table" });
+    expect(seriesQuery(requests).get("series")?.split(",")).toContain("speed");
+    const graph = within(screen.getByRole("figure", { name: /Fan.*Print speed override/ }));
+    expect(graph.getByText("166%")).toBeVisible();
+    expect(graph.getByText("80%")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "View data table" }));
+    const table = within(screen.getByRole("table", { name: "Telemetry data" }));
+    expect(table.getByRole("columnheader", { name: "Print speed override (%)" })).toBeVisible();
+    expect(table.getByRole("cell", { name: "166" })).toBeVisible();
+  });
+
+  it("keeps a zero speed override without a fan", async () => {
+    const data = history({
+      series: { speed: { kind: "last", unit: "percent", last: [124, 0], n: [1, 1] } },
+    });
+    renderApp(<PrinterTelemetryHistory printerId={5} />, {
+      at: ZOOMED,
+      routes: { [`GET ${path}`]: json(data) },
+    });
+
+    const graph = within(await screen.findByRole("figure", { name: "Print speed override" }));
+    expect(graph.getByText("0%")).toBeVisible();
+    expect(graph.queryByText("Fan")).toBeNull();
+    expect(screen.queryByText("No fan readings in this period.")).toBeNull();
+  });
+
+  it("hides unreported speed readings", async () => {
+    const data = history();
+    data.series.speed = { kind: "last", unit: "percent", last: [null, null], n: [0, 0] };
+    renderApp(<PrinterTelemetryHistory printerId={5} />, {
+      at: ZOOMED,
+      routes: { [`GET ${path}`]: json(data) },
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "View data table" }));
+    expect(screen.getByRole("figure", { name: "Fan" })).toBeVisible();
+    expect(screen.queryByText(/Print speed override/)).toBeNull();
+  });
+
   it("requests the selected print range", async () => {
     const { requests } = renderApp(<PrinterTelemetryHistory printerId={5} />, {
       at: "/printers/5?tab=telemetry&job=41",
@@ -378,6 +425,7 @@ describe("PrinterTelemetryHistory", () => {
             bedBand: [24, 25],
             chamberBand: null,
             fan: null,
+            speed: null,
             nozzleTarget: 0,
             bedTarget: null,
           },

@@ -30084,7 +30084,7 @@
         "type": "object"
       },
       "PrintJobReportedMetadataRead": {
-        "description": "Only Bambu MQTT metadata actually supplied by the printer.",
+        "description": "Layer counters and nozzle diameter reported for this print.",
         "properties": {
           "current_layer": {
             "anyOf": [
@@ -31076,6 +31076,43 @@
             ],
             "title": "Cost Profile Id"
           },
+          "creality_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creality Url"
+          },
+          "duet_password": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duet Password",
+            "writeOnly": true
+          },
+          "duet_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duet Url"
+          },
           "elegoo_centauri_access_code": {
             "anyOf": [
               {
@@ -31111,6 +31148,43 @@
               }
             ],
             "title": "Elegoo Centauri Mainboard Id"
+          },
+          "flashforge_check_code": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Check Code",
+            "writeOnly": true
+          },
+          "flashforge_serial": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Serial"
+          },
+          "flashforge_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Url"
           },
           "group": {
             "anyOf": [
@@ -31210,6 +31284,12 @@
                 "enum": [
                   "generic",
                   "elegoo_neptune4",
+                  "sovol_sv08",
+                  "sovol_sv06_ace",
+                  "sovol_zero",
+                  "snapmaker_u1",
+                  "ratrig_ratos",
+                  "voron_moonraker",
                   "elegoo_centauri_carbon",
                   "elegoo_centauri_carbon_2"
                 ],
@@ -31283,6 +31363,43 @@
               }
             ],
             "title": "Prusalink Username"
+          },
+          "raise3d_password": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raise3D Password",
+            "writeOnly": true
+          },
+          "raise3d_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raise3D Url"
+          },
+          "ultimaker_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultimaker Url"
           }
         },
         "required": [
@@ -32126,7 +32243,12 @@
           "bambu_lan",
           "prusalink",
           "elegoo_centauri",
-          "octoprint"
+          "octoprint",
+          "flashforge",
+          "creality_lan",
+          "duet",
+          "ultimaker",
+          "raise3d"
         ],
         "title": "PrinterProvider",
         "type": "string"
@@ -32172,6 +32294,17 @@
             ],
             "title": "Cost Profile Id"
           },
+          "creality_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creality Url"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -32216,6 +32349,17 @@
             ],
             "title": "Drain Updated At"
           },
+          "duet_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duet Url"
+          },
           "edit_epoch": {
             "pattern": "^[0-9a-f]{32}$",
             "title": "Edit Epoch",
@@ -32248,6 +32392,28 @@
             ],
             "title": "Elegoo Centauri Mainboard Id"
           },
+          "flashforge_serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Serial"
+          },
+          "flashforge_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Url"
+          },
           "group": {
             "anyOf": [
               {
@@ -32268,9 +32434,19 @@
             "title": "Has Bambu Access Code",
             "type": "boolean"
           },
+          "has_duet_password": {
+            "default": false,
+            "title": "Has Duet Password",
+            "type": "boolean"
+          },
           "has_elegoo_centauri_access_code": {
             "default": false,
             "title": "Has Elegoo Centauri Access Code",
+            "type": "boolean"
+          },
+          "has_flashforge_check_code": {
+            "default": false,
+            "title": "Has Flashforge Check Code",
             "type": "boolean"
           },
           "has_octoprint_api_key": {
@@ -32286,6 +32462,11 @@
           "has_prusalink_password": {
             "default": false,
             "title": "Has Prusalink Password",
+            "type": "boolean"
+          },
+          "has_raise3d_password": {
+            "default": false,
+            "title": "Has Raise3D Password",
             "type": "boolean"
           },
           "id": {
@@ -32418,8 +32599,30 @@
             ],
             "title": "Prusalink Username"
           },
+          "raise3d_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raise3D Url"
+          },
           "status": {
             "$ref": "#/components/schemas/PrinterStatus"
+          },
+          "ultimaker_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultimaker Url"
           },
           "updated_at": {
             "format": "date-time",
@@ -32688,6 +32891,43 @@
             ],
             "title": "Cost Profile Id"
           },
+          "creality_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creality Url"
+          },
+          "duet_password": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duet Password",
+            "writeOnly": true
+          },
+          "duet_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duet Url"
+          },
           "elegoo_centauri_access_code": {
             "anyOf": [
               {
@@ -32723,6 +32963,43 @@
               }
             ],
             "title": "Elegoo Centauri Mainboard Id"
+          },
+          "flashforge_check_code": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Check Code",
+            "writeOnly": true
+          },
+          "flashforge_serial": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Serial"
+          },
+          "flashforge_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flashforge Url"
           },
           "group": {
             "anyOf": [
@@ -32847,6 +33124,12 @@
                 "enum": [
                   "generic",
                   "elegoo_neptune4",
+                  "sovol_sv08",
+                  "sovol_sv06_ace",
+                  "sovol_zero",
+                  "snapmaker_u1",
+                  "ratrig_ratos",
+                  "voron_moonraker",
                   "elegoo_centauri_carbon",
                   "elegoo_centauri_carbon_2"
                 ],
@@ -32920,6 +33203,43 @@
               }
             ],
             "title": "Prusalink Username"
+          },
+          "raise3d_password": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raise3D Password",
+            "writeOnly": true
+          },
+          "raise3d_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raise3D Url"
+          },
+          "ultimaker_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultimaker Url"
           }
         },
         "title": "PrinterUpdate",
@@ -38058,6 +38378,7 @@
           "nozzle_target",
           "bed_target",
           "fan",
+          "speed",
           "progress"
         ],
         "title": "SeriesName",
@@ -75097,7 +75418,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -75141,7 +75462,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -75210,7 +75531,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -75255,7 +75576,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -75346,7 +75667,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },

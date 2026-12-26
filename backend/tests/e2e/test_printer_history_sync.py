@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import time
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from printstash_core_testkit import mock_ultimaker
 from sqlmodel import select
 
 from app.core.time import utcnow
-from app.db.models import PrinterStatus, PrintJob
+from app.db.models import PrinterProvider, PrinterStatus, PrintJob
 from app.modules.administration import runtime_config
-from app.modules.printing import history_sync
+from app.modules.printing import history_sync, job_import
+from app.modules.printing.printer_provider import MoonrakerProvider
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.mock_printer import create_app
 from tests.fakes.server import start_server
@@ -40,6 +42,158 @@ def _run_to_completion(state, filename: str, timeout: float = 10.0) -> None:
 
 
 class TestPrinterHistorySync:
+    @pytest.mark.asyncio
+    async def test_imports_older_ultimaker_prints_for_the_matching_model(
+        self, api, superuser_headers, e2e_db
+    ):
+        artifact = a_gcode_artifact(e2e_db, "Sample")
+        unrelated = a_gcode_artifact(e2e_db, "Other")
+        emulator, device = mock_ultimaker.create_app()
+        device.status = "idle"
+        device.load_history()
+        for job in device.history:
+            job["name"] = artifact.original_filename
+        server = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                provider=PrinterProvider.ULTIMAKER,
+                ultimaker_url=server.base_url,
+            )
+            for model, count, imported in (
+                (unrelated, 0, False),
+                (artifact, 6, True),
+                (artifact, 6, False),
+            ):
+                response = await api.post(
+                    f"/api/v1/models/{model.model_id}/print-jobs/import-printer/{printer.id}",
+                    headers=superuser_headers,
+                )
+                assert response.status_code == 200, response.text
+                rows = response.json()
+                assert len(rows) == count
+                assert all(row["imported"] is imported for row in rows)
+                assert all(row["matched_file_id"] == artifact.id for row in rows)
+        finally:
+            server.stop()
+        e2e_db.expire_all()
+        jobs = e2e_db.exec(
+            select(PrintJob).where(PrintJob.printer_id == printer.id)
+        ).all()
+        assert len({job.provider_job_id for job in jobs}) == len(jobs) == 6
+        assert all(job.file_id == artifact.id for job in jobs)
+
+    @pytest.mark.asyncio
+    async def test_recovers_ultimaker_outcomes_once(
+        self, api, superuser_headers, e2e_db, work_engine, monkeypatch
+    ):
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 2)
+        emulator, device = mock_ultimaker.create_app()
+        device.status = "idle"
+        device.load_history()
+        server = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                name="Workshop S5",
+                provider=PrinterProvider.ULTIMAKER,
+                ultimaker_url=server.base_url,
+                created_at=utcnow() - timedelta(days=2),
+            )
+            for _ in range(2):
+                history_sync.request_for(printer.id)
+                work_engine.drain()
+            response = await api.get(
+                f"/api/v1/models/stats/prints/printers/{printer.id}",
+                headers=superuser_headers,
+                params={"period": "7d"},
+            )
+        finally:
+            server.stop()
+        assert response.status_code == 200, response.text
+        totals = response.json()["totals"]
+        assert (totals["completed"], totals["cancelled"], totals["failed"]) == (4, 1, 1)
+        e2e_db.expire_all()
+        jobs = e2e_db.exec(
+            select(PrintJob).where(PrintJob.printer_id == printer.id)
+        ).all()
+        assert len({job.provider_job_id for job in jobs}) == len(jobs) == 6
+        assert all(
+            job.filament_used_mm is None and job.filament_used_g is None for job in jobs
+        )
+        assert {job.provider_job_id: job.actual_duration_s for job in jobs} == {
+            entry["uuid"]: entry["time_elapsed"]
+            for entry in device.history
+            if entry["result"]
+        }
+
+    @pytest.fixture
+    def fractional_history(self):
+        emulator, state = create_app(history_total_jobs=7.0)
+        for job, start in [
+            ("000008", 1729927669.608702),
+            ("000009", 1729927669.6087022),
+            ("00000A", 1729927669.6087022),
+            ("00000B", 1729928000.0),
+        ]:
+            state.history.insert(
+                0,
+                {
+                    "job_id": job,
+                    "filename": "cube.gcode",
+                    "start_time": start,
+                    "status": "completed",
+                    "end_time": start + 120,
+                },
+            )
+        server = start_server(emulator)
+        try:
+            yield server.base_url
+        finally:
+            server.stop()
+
+    @pytest.mark.asyncio
+    async def test_reads_fractional_pages_for_model_import(
+        self, fractional_history, monkeypatch
+    ):
+        monkeypatch.setattr(job_import, "HISTORY_PAGE_SIZE", 1)
+        runs = await job_import.read_history(
+            MoonrakerProvider(fractional_history), since=None, max_pages=6
+        )
+        assert [run.run_id for run in runs] == ["000008", "000009", "00000A", "00000B"]
+
+    def test_resumes_fractional_pages_across_jobs(
+        self, fractional_history, monkeypatch, e2e_db
+    ):
+        monkeypatch.setattr(history_sync, "MAX_PAGES", 1)
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        printer = build_printer(
+            e2e_db,
+            name="SV06 ACE",
+            provider_variant="sovol_sv06_ace",
+            moonraker_url=fractional_history,
+            created_at=datetime.fromtimestamp(1729927668, UTC).replace(tzinfo=None),
+        )
+        history_sync.request_for(printer.id)
+        reports = [
+            history_sync.sync_printer(printer.id, MoonrakerProvider.build)
+            for _ in range(6)
+        ]
+        assert [report.error for report in reports] == [None] * 6
+        assert [report.imported for report in reports] == [1, 1, 1, 1, 0, 0]
+        assert [report.read for report in reports] == [1, 1, 1, 1, 0, 0]
+        assert reports[-1].printer_total_runs == 7
+        assert reports[-1].complete
+        jobs = e2e_db.exec(
+            select(PrintJob).where(PrintJob.printer_id == printer.id)
+        ).all()
+        assert sorted(job.provider_job_id for job in jobs) == [
+            "000008",
+            "000009",
+            "00000A",
+            "00000B",
+        ]
+
     @pytest.mark.asyncio
     async def test_a_run_finished_while_unwatched_reaches_statistics(
         self, api, superuser_headers, e2e_db, work_engine

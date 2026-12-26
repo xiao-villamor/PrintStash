@@ -1,7 +1,13 @@
 import { Button } from "@/components/ui/button";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { providerAddress, providerLabel } from "@/lib/printer-providers";
+import {
+  canSchedulePrinter,
+  providerAddress,
+  providerCredential,
+  providerLabel,
+  providerSerial,
+} from "@/lib/printer-providers";
 import type { PrinterRead } from "@/types";
 import type { PrinterEditState } from "./settings-edit";
 
@@ -23,6 +29,7 @@ export function PrinterSettingsReview({
   useUiLocale();
   if (state.phase === "idle" || state.phase === "saving") return null;
   const latest = state.phase === "ready" ? state.snapshot : null;
+  const credential = latest && providerCredential(latest);
   const connectionChanged =
     latest !== null &&
     (latest.provider !== original.provider ||
@@ -67,45 +74,42 @@ export function PrinterSettingsReview({
             <dt>{uiText("Notes")}</dt>
             <dd>{latest.notes ?? "—"}</dd>
           </div>
-          <div>
-            <dt>{uiText("Printer serial")}</dt>
-            <dd>{latest.bambu_serial ?? "—"}</dd>
-          </div>
-          <div>
-            <dt>{uiText("Username")}</dt>
-            <dd>{latest.prusalink_username ?? "—"}</dd>
-          </div>
-          <div>
-            <dt>{uiText("Mainboard ID")}</dt>
-            <dd>{latest.elegoo_centauri_mainboard_id ?? "—"}</dd>
-          </div>
-          <div>
-            <dt>{uiText("Provider material sync")}</dt>
-            <dd>{uiText(latest.provider_material_sync_enabled ? "Enabled" : "Disabled")}</dd>
-          </div>
-          <div>
-            <dt>{uiText("Require operator release")}</dt>
-            <dd>{uiText(latest.operator_release_required ? "Enabled" : "Disabled")}</dd>
-          </div>
-          <div>
-            <dt>{uiText("Stored credential")}</dt>
-            <dd>
-              {uiText(
-                {
-                  moonraker: latest.has_api_key,
-                  bambu_lan: latest.has_bambu_access_code,
-                  prusalink:
-                    latest.prusalink_auth_mode === "api_key"
-                      ? latest.has_prusalink_api_key
-                      : latest.has_prusalink_password,
-                  elegoo_centauri: latest.has_elegoo_centauri_access_code,
-                  octoprint: latest.has_octoprint_api_key,
-                }[latest.provider]
-                  ? "Configured"
-                  : "Not configured",
-              )}
-            </dd>
-          </div>
+          {(latest.provider === "bambu_lan" || latest.provider === "flashforge") && (
+            <div>
+              <dt>{uiText("Printer serial")}</dt>
+              <dd>{providerSerial(latest) ?? "—"}</dd>
+            </div>
+          )}
+          {latest.provider === "prusalink" && latest.prusalink_auth_mode !== "api_key" && (
+            <div>
+              <dt>{uiText("Username")}</dt>
+              <dd>{latest.prusalink_username ?? "—"}</dd>
+            </div>
+          )}
+          {latest.provider_variant === "elegoo_centauri_carbon" && (
+            <div>
+              <dt>{uiText("Mainboard ID")}</dt>
+              <dd>{latest.elegoo_centauri_mainboard_id ?? "—"}</dd>
+            </div>
+          )}
+          {canSchedulePrinter(latest) && (
+            <>
+              <div>
+                <dt>{uiText("Provider material sync")}</dt>
+                <dd>{uiText(latest.provider_material_sync_enabled ? "Enabled" : "Disabled")}</dd>
+              </div>
+              <div>
+                <dt>{uiText("Require operator release")}</dt>
+                <dd>{uiText(latest.operator_release_required ? "Enabled" : "Disabled")}</dd>
+              </div>
+            </>
+          )}
+          {credential && (
+            <div>
+              <dt>{uiText("Stored credential")}</dt>
+              <dd>{uiText(credential.configured ? "Configured" : "Not configured")}</dd>
+            </div>
+          )}
         </dl>
       )}
       {connectionChanged && (

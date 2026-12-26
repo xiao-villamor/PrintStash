@@ -5,15 +5,17 @@ import type { PrinterSettingsSectionId, UnsavedPrinterSettings } from "./printer
 export function PrinterSettingsNav({
   unsaved,
   canEdit,
+  canSchedule,
 }: {
   unsaved: UnsavedPrinterSettings;
   canEdit: boolean;
+  canSchedule: boolean;
 }) {
   const sections: { id: PrinterSettingsSectionId; label: string }[] = [
     { id: "identity", label: uiText("Identity & routing") },
     { id: "connection", label: uiText("Connection") },
     ...(canEdit ? [{ id: "costing" as const, label: uiText("Print costing") }] : []),
-    { id: "scheduling", label: uiText("Scheduling & release") },
+    ...(canSchedule ? [{ id: "scheduling" as const, label: uiText("Scheduling & release") }] : []),
     { id: "notes", label: uiText("Operator notes") },
   ];
   return (

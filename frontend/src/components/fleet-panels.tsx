@@ -43,6 +43,7 @@ import {
 import { getFocusedFleetJob } from "@/lib/api/fleet";
 import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
+import { canSchedulePrinter, isDispatchDestination } from "@/lib/printer-providers";
 import { ErrorState } from "@/components/ui/error-state";
 import { useFleetQueue, useFleetSummary, useSpoolmanStatus } from "@/lib/queries";
 import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
@@ -457,15 +458,17 @@ export function FleetQueuePanel({
     () => new Map(printers.map((printer) => [printer.id, printer.name])),
     [printers],
   );
-  const controllablePrinterIds = useMemo(
-    () => new Set(printers.filter((printer) => printer.access.can_control).map(({ id }) => id)),
-    [printers],
+  const destinations = useMemo(() => printers.filter(isDispatchDestination), [printers]);
+  const destinationById = useMemo(
+    () => new Map(destinations.map((printer) => [printer.id, printer])),
+    [destinations],
   );
   function canActOnFocus(job: PrintJobRead) {
     if (!focusCatalogReady) return false;
     if (job.printer_id === null) return user?.is_superuser === true && job.state === "queued";
-    if (job.error === "dispatch_outcome_unknown") return controllablePrinterIds.has(job.printer_id);
-    return printerNames.has(job.printer_id);
+    const destination = destinationById.get(job.printer_id);
+    if (job.error === "dispatch_outcome_unknown") return destination?.access.can_control === true;
+    return destination !== undefined;
   }
 
   const groups = [
@@ -502,7 +505,7 @@ export function FleetQueuePanel({
   const active = jobs.filter((job) => ACTIVE.has(job.state));
   const farmRows = (summaryQuery.data?.printers ?? []).filter(
     (row) =>
-      printerNames.has(row.printer_id) && (groupFilter === "all" || row.group === groupFilter),
+      destinationById.has(row.printer_id) && (groupFilter === "all" || row.group === groupFilter),
   );
   const recent = jobs.filter((job) => !ACTIVE.has(job.state) && job.state !== "queued");
 
@@ -573,9 +576,7 @@ export function FleetQueuePanel({
 
   const [unresolved, setUnresolved] = useState<PrintJobRead | null>(null);
   const draftPrinter =
-    draft?.strategy === "manual"
-      ? printers.find((printer) => String(printer.id) === draft.printerId)
-      : undefined;
+    draft?.strategy === "manual" ? destinationById.get(Number(draft.printerId)) : undefined;
   const draftPlate = editTarget?.plate_index;
   const draftPlates = useQuery(
     gcodePlatesOptions(draftPlate != null ? (editTarget?.file_id ?? null) : null),
@@ -645,7 +646,7 @@ export function FleetQueuePanel({
       (review && review.draft !== submittedDraft)
     )
       return;
-    if (focusMode && draft.strategy === "manual" && !draftPrinter) return;
+    if (draft.strategy === "manual" && !draftPrinter) return;
     const payload: QueueJobUpdate = { expected_updated_at: editTarget.updated_at };
     const targetGroup = draft.targetGroup.trim() || null;
     const queuePosition = Math.max(1, Number(draft.queuePosition) || 1);
@@ -734,9 +735,7 @@ export function FleetQueuePanel({
     (job: PrintJobRead) => {
       if (job.hold_reason !== RESTORED_FROM_BACKUP) return null;
       const allowed =
-        job.printer_id === null
-          ? user?.is_superuser === true
-          : printers.some((printer) => printer.id === job.printer_id && printer.access.can_print);
+        job.printer_id === null ? user?.is_superuser === true : destinationById.has(job.printer_id);
       if (!allowed) return null;
       return (
         <Button
@@ -750,7 +749,7 @@ export function FleetQueuePanel({
         </Button>
       );
     },
-    [busy, decideOperatorGate, mutate, printers, user?.is_superuser],
+    [busy, decideOperatorGate, destinationById, mutate, user?.is_superuser],
   );
 
   function recentActions(job: PrintJobRead) {
@@ -777,9 +776,8 @@ export function FleetQueuePanel({
           </>
         )}
         {job.error === "dispatch_outcome_unknown" &&
-          printers.some(
-            (printer) => printer.id === job.printer_id && printer.access.can_control,
-          ) && (
+          job.printer_id !== null &&
+          destinationById.get(job.printer_id)?.access.can_control && (
             <Button size="sm" variant="outline" onClick={() => setUnresolved(job)}>
               {uiText("Resolve print outcome")}
             </Button>
@@ -950,8 +948,7 @@ export function FleetQueuePanel({
                   onClick={() => void saveEdit()}
                   loading={busy === editTarget.id}
                   disabled={
-                    (draft.strategy === "manual" &&
-                      (!draft.printerId || (focusMode && !draftPrinter))) ||
+                    (draft.strategy === "manual" && !draftPrinter) ||
                     !Number.isInteger(Number(draft.queuePosition)) ||
                     Number(draft.queuePosition) < 1 ||
                     feeds.loading ||
@@ -1000,7 +997,7 @@ export function FleetQueuePanel({
                       onChange={(event) => setDraft({ ...draft, printerId: event.target.value })}
                     >
                       <option value="">{uiText("Choose printer")}</option>
-                      {printers.map((printer) => (
+                      {destinations.map((printer) => (
                         <option key={printer.id} value={printer.id}>
                           {printer.name}
                         </option>
@@ -1149,7 +1146,7 @@ export function FleetQueuePanel({
                 </Button>
               </div>
             )}
-            {!!summaryQuery.data?.printers.length && (
+            {farmRows.length > 0 && (
               <section className="routing-map-shell" aria-label={uiText("Farm routing")}>
                 <header className="routing-map-title">
                   <h2 className="routing-map-heading">
@@ -1180,7 +1177,7 @@ export function FleetQueuePanel({
                 {mapView ? (
                   <FleetRoutingCanvas
                     rows={farmRows}
-                    printers={printers}
+                    printers={destinations}
                     jobs={visible.jobs}
                     onEdit={beginEdit}
                     onAdd={onAdd}
@@ -1315,7 +1312,8 @@ export function FleetQueuePanel({
                   printerNames={printerNames}
                   busy={busy}
                   actions={(job) =>
-                    job.printer_id != null && controllablePrinterIds.has(job.printer_id) ? (
+                    job.printer_id != null &&
+                    destinationById.get(job.printer_id)?.access.can_control ? (
                       <Button
                         variant="outline"
                         size="sm"
@@ -1727,6 +1725,20 @@ export function FleetMaintenancePanel({
               </p>
             )}
             {visiblePrinters.map((printer) => {
+              const schedulable = canSchedulePrinter(printer);
+              const routingActions = [];
+              if (schedulable || printer.is_default) {
+                routingActions.push({
+                  label: uiText(printer.is_default ? "Unset default" : "Set default"),
+                  onSelect: () => void toggleRouting(printer, "default"),
+                });
+              }
+              if (schedulable || printer.drain_mode) {
+                routingActions.push({
+                  label: uiText(printer.drain_mode ? "Resume routing" : "Soft drain"),
+                  onSelect: () => void toggleRouting(printer, "drain"),
+                });
+              }
               const printerWindows = windows.filter((row) => {
                 if (row.printer_id !== printer.id) return false;
                 if (compact || windowFilter === "all") return true;
@@ -1749,29 +1761,22 @@ export function FleetMaintenancePanel({
                         {printer.is_default ? `${uiText("Default printer")} · ` : ""}
                         {printer.drain_mode
                           ? drainReasonText(printer.drain_reason)
-                          : uiText("Accepting scheduled work")}
+                          : uiText(schedulable ? "Accepting scheduled work" : "Read-only")}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {compact ? (
-                        <>
+                        routingActions.map(({ label, onSelect }) => (
                           <Button
+                            key={label}
                             size="xs"
                             variant="outline"
                             disabled={mutation.isPending}
-                            onClick={() => void toggleRouting(printer, "default")}
+                            onClick={onSelect}
                           >
-                            {uiText(printer.is_default ? "Unset default" : "Set default")}
+                            {label}
                           </Button>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={mutation.isPending}
-                            onClick={() => void toggleRouting(printer, "drain")}
-                          >
-                            {uiText(printer.drain_mode ? "Resume routing" : "Soft drain")}
-                          </Button>
-                        </>
+                        ))
                       ) : (
                         <>
                           <Button
@@ -1794,20 +1799,13 @@ export function FleetMaintenancePanel({
                           >
                             {uiText("Log service")}
                           </Button>
-                          <SettingsRowMenu
-                            label={uiText("More actions for {value1}", { value1: printer.name })}
-                            disabled={mutation.isPending}
-                            items={[
-                              {
-                                label: uiText(printer.is_default ? "Unset default" : "Set default"),
-                                onSelect: () => void toggleRouting(printer, "default"),
-                              },
-                              {
-                                label: uiText(printer.drain_mode ? "Resume routing" : "Soft drain"),
-                                onSelect: () => void toggleRouting(printer, "drain"),
-                              },
-                            ]}
-                          />
+                          {routingActions.length > 0 && (
+                            <SettingsRowMenu
+                              label={uiText("More actions for {value1}", { value1: printer.name })}
+                              disabled={mutation.isPending}
+                              items={routingActions}
+                            />
+                          )}
                         </>
                       )}
                     </div>

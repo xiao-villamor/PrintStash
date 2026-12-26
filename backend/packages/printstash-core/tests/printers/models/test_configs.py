@@ -37,7 +37,10 @@ import pytest
 from printstash_core.printers import (
     BambuConfig,
     Capability,
+    CrealityLanConfig,
+    DuetConfig,
     ElegooCentauriConfig,
+    FlashForgeConfig,
     MoonrakerConfig,
     OctoPrintConfig,
     PrintArtifactFormat,
@@ -45,6 +48,8 @@ from printstash_core.printers import (
     ProviderError,
     ProviderId,
     PrusaLinkConfig,
+    Raise3DConfig,
+    UltiMakerConfig,
 )
 
 # Obviously fake stand-ins for real credentials.
@@ -54,6 +59,10 @@ PASSWORD = "not-a-real-password"
 
 VALID_CONFIGS: list[tuple[Any, ProviderId]] = [
     (MoonrakerConfig("http://printer.local"), ProviderId.MOONRAKER),
+    (CrealityLanConfig("ws://creality.local:9999"), ProviderId.CREALITY_LAN),
+    (Raise3DConfig("http://pro2.local:10800", PASSWORD), ProviderId.RAISE3D),
+    (UltiMakerConfig("http://um.local"), ProviderId.ULTIMAKER),
+    (DuetConfig("http://duet.local", PASSWORD), ProviderId.DUET),
     (BambuConfig("printer.local", "SERIAL", ACCESS_CODE), ProviderId.BAMBU_LAN),
     (
         PrusaLinkConfig(
@@ -66,6 +75,10 @@ VALID_CONFIGS: list[tuple[Any, ProviderId]] = [
         ProviderId.PRUSALINK,
     ),
     (OctoPrintConfig("http://octoprint.local", API_KEY), ProviderId.OCTOPRINT),
+    (
+        FlashForgeConfig("http://flashforge.local:8898", "SERIAL", ACCESS_CODE),
+        ProviderId.FLASHFORGE,
+    ),
     (
         ElegooCentauriConfig("centauri.local", "elegoo_centauri_carbon"),
         ProviderId.ELEGOO_CENTAURI,
@@ -94,6 +107,11 @@ class TestProviderId:
             "prusalink",
             "elegoo_centauri",
             "octoprint",
+            "flashforge",
+            "creality_lan",
+            "duet",
+            "ultimaker",
+            "raise3d",
         ]
 
 
@@ -424,6 +442,32 @@ class TestOctoPrintConfig:
             OctoPrintConfig(*arguments)
 
 
+class TestRaise3DConfig:
+    def test_hides_the_developer_password(self) -> None:
+        assert PASSWORD not in repr(Raise3DConfig("http://pro2.local:10800", PASSWORD))
+
+
+class TestFlashForgeConfig:
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            ("", "serial", ACCESS_CODE),
+            ("http://printer", "", ACCESS_CODE),
+            ("http://printer", "serial", " "),
+        ],
+    )
+    def test_refuses_an_incomplete_connection(
+        self, arguments: tuple[str, str, str]
+    ) -> None:
+        with pytest.raises(ProviderError, match="provider_credentials_missing"):
+            FlashForgeConfig(*arguments)
+
+    def test_hides_the_check_code(self) -> None:
+        config = FlashForgeConfig("http://flashforge.local:8898", "SERIAL", ACCESS_CODE)
+        assert config.provider_id is ProviderId.FLASHFORGE
+        assert ACCESS_CODE not in repr(config)
+
+
 class TestElegooCentauriConfig:
     def test_accepts_the_first_generation_without_an_access_code(self) -> None:
         # The Carbon speaks unauthenticated SDCP; requiring a code would make
@@ -470,6 +514,9 @@ class TestCredentialFailureSurface:
     @pytest.mark.parametrize(
         "factory",
         [
+            lambda: UltiMakerConfig(" "),
+            lambda: Raise3DConfig("", PASSWORD),
+            lambda: Raise3DConfig("http://pro2.local", " "),
             lambda: MoonrakerConfig(" "),
             lambda: BambuConfig("printer.local", "", ACCESS_CODE),
             lambda: PrusaLinkConfig("http://prusa.local", "digest", username="user"),

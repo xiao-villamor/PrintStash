@@ -71,22 +71,22 @@ class TestReadSeries:
             ledger,
             [
                 TelemetrySample(
-                    1, at, State.PRINTING, None, nozzle, None, None, None, fan, None
+                    1, at, State.PRINTING, None, nozzle, None, None, None, fan, speed
                 )
-                for at, nozzle, fan in (
-                    (boundary, 900, 100),
-                    (start, 100, 25),
-                    (start + timedelta(seconds=5), 200, 80),
-                    (start + timedelta(minutes=1), 300, 50),
-                    (start + timedelta(minutes=1, seconds=5), 500, None),
-                    (end - timedelta(seconds=1), 0, 0),
-                    (end, 900, 100),
+                for at, nozzle, fan, speed in (
+                    (boundary, 900, 1.0, 1.0),
+                    (start, 100, 0.25, 1.0),
+                    (start + timedelta(seconds=5), 200, 0.8, 1.24),
+                    (start + timedelta(minutes=1), 300, 0.5, 1.66),
+                    (start + timedelta(minutes=1, seconds=5), 500, None, None),
+                    (end - timedelta(seconds=1), 0, 0, 0),
+                    (end, 900, 1.0, 1.0),
                 )
             ],
             None,
             interval=TelemetryInterval.SECONDS_5,
         )
-        names = (SeriesName.NOZZLE, SeriesName.FAN)
+        names = (SeriesName.NOZZLE, SeriesName.FAN, SeriesName.SPEED)
         rolled = read_series(
             1, names, start, end, timezone, step, interval=TelemetryInterval.SECONDS_5
         )
@@ -114,6 +114,10 @@ class TestReadSeries:
         fan = raw.series[SeriesName.FAN]
         assert isinstance(fan, LastSeries)
         assert fan.last[0] == 50
+        speed = raw.series[SeriesName.SPEED]
+        assert isinstance(speed, LastSeries)
+        assert speed.last[0] == 166
+        assert speed.last[-1] == 0
 
     def test_combines_hourly_rollups_with_fractional_zone_edges(self, ledger):
         midnight = datetime(2026, 3, 29, 18, 15, tzinfo=UTC)
@@ -125,11 +129,11 @@ class TestReadSeries:
                     1, at, State.IDLE, None, nozzle, None, None, None, fan, None
                 )
                 for at, nozzle, fan in (
-                    (midnight, 500, 100),
-                    (start, 100, 25),
-                    (midnight + timedelta(minutes=1), 200, 30),
-                    (midnight + timedelta(hours=1), 300, 50),
-                    (midnight + timedelta(days=1), 500, 100),
+                    (midnight, 500, 1),
+                    (start, 100, 0.25),
+                    (midnight + timedelta(minutes=1), 200, 0.30),
+                    (midnight + timedelta(hours=1), 300, 0.5),
+                    (midnight + timedelta(days=1), 500, 1),
                 )
             ],
             None,
@@ -147,7 +151,7 @@ class TestReadSeries:
                     None,
                     None,
                     None,
-                    75,
+                    0.75,
                     None,
                 )
             ],

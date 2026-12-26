@@ -3,12 +3,23 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from printstash_core.printers.catalog import SETUP_OPTIONS
+from printstash_core.printers.creality_lan import creality_address
+from printstash_core.printers.monitoring import monitor_address
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from app.db.models import (
     CompatibilityPolicy,
     JobPriority,
     OperatorGateState,
+    Printer,
     PrinterProvider,
     PrinterRole,
     PrinterStatus,
@@ -66,7 +77,7 @@ class PrintJobIdentityRead(BaseModel):
 
 
 class PrintJobReportedMetadataRead(BaseModel):
-    """Only Bambu MQTT metadata actually supplied by the printer."""
+    """Layer counters and nozzle diameter reported for this print."""
 
     current_layer: Optional[int] = None
     total_layers: Optional[int] = None
@@ -115,17 +126,19 @@ class PrinterPermissionRead(BaseModel):
     updated_at: UtcInstant
 
 
-class PrinterCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str = Field(min_length=1, max_length=255)
-    provider: PrinterProvider = PrinterProvider.MOONRAKER
+class PrinterConnectionFields(BaseModel):
     moonraker_url: Optional[str] = Field(default=None, max_length=512)
     api_key: Optional[str] = Field(default=None, max_length=512)
     provider_variant: Optional[
         Literal[
             "generic",
             "elegoo_neptune4",
+            "sovol_sv08",
+            "sovol_sv06_ace",
+            "sovol_zero",
+            "snapmaker_u1",
+            "ratrig_ratos",
+            "voron_moonraker",
             "elegoo_centauri_carbon",
             "elegoo_centauri_carbon_2",
         ]
@@ -143,6 +156,63 @@ class PrinterCreate(BaseModel):
     elegoo_centauri_mainboard_id: Optional[str] = Field(default=None, max_length=128)
     octoprint_url: Optional[str] = Field(default=None, max_length=512)
     octoprint_api_key: Optional[str] = Field(default=None, max_length=255)
+    creality_url: str | None = Field(default=None, max_length=512)
+    duet_url: str | None = Field(default=None, max_length=512)
+    duet_password: str | None = Field(
+        default=None, max_length=255, repr=False, json_schema_extra={"writeOnly": True}
+    )
+    ultimaker_url: str | None = Field(default=None, max_length=512)
+    raise3d_url: str | None = Field(default=None, max_length=512)
+    raise3d_password: str | None = Field(
+        default=None, max_length=255, repr=False, json_schema_extra={"writeOnly": True}
+    )
+    flashforge_url: str | None = Field(default=None, max_length=512)
+    flashforge_serial: str | None = Field(default=None, max_length=128)
+    flashforge_check_code: str | None = Field(
+        default=None, max_length=255, repr=False, json_schema_extra={"writeOnly": True}
+    )
+
+    @field_validator("creality_url")
+    @classmethod
+    def validate_creality_address(cls, value: str | None) -> str | None:
+        return (
+            creality_address(value.strip()).rstrip("/") if value is not None else None
+        )
+
+    @field_validator("duet_url", "flashforge_url", "ultimaker_url", "raise3d_url")
+    @classmethod
+    def validate_monitor_address(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if value is None:
+            return None
+        provider = str(info.field_name).removesuffix("_url")
+        return str(monitor_address(value.strip(), provider)).rstrip("/")
+
+    @field_validator("duet_password", "raise3d_password")
+    @classmethod
+    def validate_monitor_password(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if value is not None and (not value.strip() or not value.isprintable()):
+            raise ValueError(f"{info.field_name}_invalid")
+        return value
+
+    @field_validator("flashforge_serial", "flashforge_check_code")
+    @classmethod
+    def validate_flashforge_credentials(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip() or not value.isprintable():
+            raise ValueError("flashforge_credentials_invalid")
+        return value.strip()
+
+
+class PrinterCreate(PrinterConnectionFields):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255)
+    provider: PrinterProvider = PrinterProvider.MOONRAKER
     model_name: Optional[str] = Field(default=None, max_length=128)
     notes: Optional[str] = Field(default=None, max_length=4096)
     group: Optional[str] = Field(default=None, max_length=128)
@@ -152,75 +222,83 @@ class PrinterCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_provider_fields(self) -> "PrinterCreate":
-        if self.provider == PrinterProvider.MOONRAKER and not self.moonraker_url:
-            raise ValueError("moonraker_url_required")
-        if self.provider == PrinterProvider.BAMBU_LAN:
-            if not self.bambu_host:
-                raise ValueError("bambu_host_required")
-            if not self.bambu_serial:
-                raise ValueError("bambu_serial_required")
-            if not self.bambu_access_code:
-                raise ValueError("bambu_access_code_required")
-        if self.provider == PrinterProvider.PRUSALINK:
-            if not self.prusalink_url:
-                raise ValueError("prusalink_url_required")
-            if self.prusalink_auth_mode == "digest":
-                if not self.prusalink_username or not self.prusalink_password:
-                    raise ValueError("prusalink_digest_credentials_required")
-            elif self.prusalink_auth_mode == "api_key":
-                if not self.prusalink_api_key:
-                    raise ValueError("prusalink_api_key_required")
-            else:
-                raise ValueError("prusalink_auth_mode_required")
-        if self.provider == PrinterProvider.ELEGOO_CENTAURI:
-            if self.provider_variant not in {
-                "elegoo_centauri_carbon",
-                "elegoo_centauri_carbon_2",
-            }:
-                raise ValueError("elegoo_centauri_model_required")
-            if not self.elegoo_centauri_host:
-                raise ValueError("elegoo_centauri_host_required")
-            if (
-                self.provider_variant == "elegoo_centauri_carbon_2"
-                and not self.elegoo_centauri_access_code
-            ):
-                raise ValueError("elegoo_centauri_access_code_required")
-        if self.provider == PrinterProvider.OCTOPRINT:
-            if not self.octoprint_url:
-                raise ValueError("octoprint_url_required")
-            if not self.octoprint_api_key:
-                raise ValueError("octoprint_api_key_required")
+        if error := printer_connection_error(self):
+            raise ValueError(error)
         return self
 
 
-class PrinterUpdate(BaseModel):
+def printer_connection_error(printer: PrinterCreate | Printer) -> str | None:
+    """Check the complete connection, including fields omitted from an edit."""
+    if printer.provider_variant not in (None, "generic") and not any(
+        option.variant == printer.provider_variant
+        and option.provider_id.value == printer.provider.value
+        for option in SETUP_OPTIONS
+    ):
+        return "provider_variant_mismatch"
+    if printer.provider == PrinterProvider.CREALITY_LAN and not printer.creality_url:
+        return "creality_url_required"
+    if printer.provider == PrinterProvider.ULTIMAKER and not printer.ultimaker_url:
+        return "ultimaker_url_required"
+    if printer.provider == PrinterProvider.RAISE3D:
+        if not printer.raise3d_url:
+            return "raise3d_url_required"
+        if not printer.raise3d_password:
+            return "raise3d_password_required"
+    if printer.provider == PrinterProvider.DUET and not printer.duet_url:
+        return "duet_url_required"
+    if printer.provider == PrinterProvider.MOONRAKER and not printer.moonraker_url:
+        return "moonraker_url_required"
+    if printer.provider == PrinterProvider.BAMBU_LAN:
+        if not printer.bambu_host:
+            return "bambu_host_required"
+        if not printer.bambu_serial:
+            return "bambu_serial_required"
+        if not printer.bambu_access_code:
+            return "bambu_access_code_required"
+    if printer.provider == PrinterProvider.PRUSALINK:
+        if not printer.prusalink_url:
+            return "prusalink_url_required"
+        if printer.prusalink_auth_mode == "digest":
+            if not printer.prusalink_username or not printer.prusalink_password:
+                return "prusalink_digest_credentials_required"
+        elif printer.prusalink_auth_mode == "api_key":
+            if not printer.prusalink_api_key:
+                return "prusalink_api_key_required"
+        else:
+            return "prusalink_auth_mode_required"
+    if printer.provider == PrinterProvider.ELEGOO_CENTAURI:
+        if printer.provider_variant not in {
+            "elegoo_centauri_carbon",
+            "elegoo_centauri_carbon_2",
+        }:
+            return "elegoo_centauri_model_required"
+        if not printer.elegoo_centauri_host:
+            return "elegoo_centauri_host_required"
+        if (
+            printer.provider_variant == "elegoo_centauri_carbon_2"
+            and not printer.elegoo_centauri_access_code
+        ):
+            return "elegoo_centauri_access_code_required"
+    if printer.provider == PrinterProvider.OCTOPRINT:
+        if not printer.octoprint_url:
+            return "octoprint_url_required"
+        if not printer.octoprint_api_key:
+            return "octoprint_api_key_required"
+    if printer.provider == PrinterProvider.FLASHFORGE:
+        if not printer.flashforge_url:
+            return "flashforge_url_required"
+        if not printer.flashforge_serial:
+            return "flashforge_serial_required"
+        if not printer.flashforge_check_code:
+            return "flashforge_check_code_required"
+    return None
+
+
+class PrinterUpdate(PrinterConnectionFields):
     model_config = ConfigDict(extra="forbid")
 
     provider: Optional[PrinterProvider] = None
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    moonraker_url: Optional[str] = Field(default=None, max_length=512)
-    api_key: Optional[str] = Field(default=None, max_length=512)
-    provider_variant: Optional[
-        Literal[
-            "generic",
-            "elegoo_neptune4",
-            "elegoo_centauri_carbon",
-            "elegoo_centauri_carbon_2",
-        ]
-    ] = None
-    bambu_host: Optional[str] = Field(default=None, max_length=255)
-    bambu_serial: Optional[str] = Field(default=None, max_length=255)
-    bambu_access_code: Optional[str] = Field(default=None, max_length=255)
-    prusalink_url: Optional[str] = Field(default=None, max_length=512)
-    prusalink_auth_mode: Optional[Literal["digest", "api_key"]] = None
-    prusalink_username: Optional[str] = Field(default=None, max_length=128)
-    prusalink_password: Optional[str] = Field(default=None, max_length=255)
-    prusalink_api_key: Optional[str] = Field(default=None, max_length=255)
-    elegoo_centauri_host: Optional[str] = Field(default=None, max_length=255)
-    elegoo_centauri_access_code: Optional[str] = Field(default=None, max_length=255)
-    elegoo_centauri_mainboard_id: Optional[str] = Field(default=None, max_length=128)
-    octoprint_url: Optional[str] = Field(default=None, max_length=512)
-    octoprint_api_key: Optional[str] = Field(default=None, max_length=255)
     model_name: Optional[str] = Field(default=None, max_length=128)
     notes: Optional[str] = Field(default=None, max_length=4096)
     group: Optional[str] = Field(default=None, max_length=128)
@@ -249,6 +327,15 @@ class PrinterRead(EditingBase):
     has_elegoo_centauri_access_code: bool = False
     octoprint_url: Optional[str] = None
     has_octoprint_api_key: bool = False
+    creality_url: str | None = None
+    duet_url: str | None = None
+    has_duet_password: bool = False
+    ultimaker_url: str | None = None
+    raise3d_url: str | None = None
+    has_raise3d_password: bool = False
+    flashforge_url: str | None = None
+    flashforge_serial: str | None = None
+    has_flashforge_check_code: bool = False
     model_name: Optional[str] = None
     detected_model: Optional[str] = None
     capabilities: PrinterCapabilities

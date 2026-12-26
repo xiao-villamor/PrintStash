@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 
-__all__ = ["DEFAULT_DIAMETER_MM", "density_for", "mm_to_grams"]
+__all__ = ["DEFAULT_DIAMETER_MM", "density_for", "mm_to_grams", "total_slicer_grams"]
 
 # Standard FDM filament diameter. The 2.85 mm ecosystem exists but is rare.
 DEFAULT_DIAMETER_MM = 1.75
@@ -54,3 +55,12 @@ def mm_to_grams(
     volume_mm3 = math.pi * radius_mm * radius_mm * length_mm
     grams = volume_mm3 / 1000.0 * density
     return round(grams, 2)
+
+
+def total_slicer_grams(weights: Iterable[float | None]) -> float | None:
+    total = None
+    for grams in weights:
+        if grams is None or not math.isfinite(grams) or grams < 0:
+            return None
+        total = grams if total is None else total + grams
+    return total if total is not None and total < 10**12 else None

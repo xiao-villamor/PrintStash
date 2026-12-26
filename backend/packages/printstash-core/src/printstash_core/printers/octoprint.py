@@ -23,6 +23,7 @@ from .contracts import PrinterClient, SnapshotCallback
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .http_start import start_outcome_uncertain
 from .models import (
+    CHAMBER_SENSOR,
     Capability,
     OctoPrintConfig,
     PrintArtifactFormat,
@@ -32,6 +33,8 @@ from .models import (
     ProviderError,
     ProviderId,
     progress_fraction,
+    remaining_minutes,
+    telemetry_number,
 )
 
 
@@ -115,6 +118,29 @@ def _seconds(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if isfinite(value) and value >= 0 else None
+
+
+def _temperatures(raw: object, *, push: bool) -> dict[str, dict[str, float | None]]:
+    sensors = raw if isinstance(raw, Mapping) else {}
+    readings: dict[str, dict[str, float | None]] = {}
+    for source, key in (
+        ("bed", "heater_bed"),
+        ("tool0", "extruder"),
+        ("chamber", CHAMBER_SENSOR),
+    ):
+        sensor = sensors.get(source)
+        values = sensor if isinstance(sensor, Mapping) else {}
+        reading = {
+            field: telemetry_number(values.get(name))
+            for name, field in (("actual", "temperature"), ("target", "target"))
+            if not push or name in values
+        }
+        if (push or key == CHAMBER_SENSOR) and not any(
+            value is not None for value in reading.values()
+        ):
+            continue
+        readings[key] = reading
+    return readings
 
 
 def _last_run(item: Mapping[str, Any]) -> ProviderRun | None:
@@ -283,7 +309,7 @@ class OctoPrintClient:
 
     @staticmethod
     def _normalize_status(
-        printer: dict[str, Any], job: dict[str, Any]
+        printer: Mapping[str, Any], job: Mapping[str, Any], *, push: bool = False
     ) -> dict[str, Any]:
         raw_printer_state = printer.get("state")
         printer_state: dict[str, Any] = (
@@ -314,32 +340,36 @@ class OctoPrintClient:
         else:
             state = "standby"
 
-        raw_temperature = printer.get("temperature")
-        temperature: dict[str, Any] = (
-            raw_temperature if isinstance(raw_temperature, dict) else {}
+        status: dict[str, Any] = _temperatures(printer.get("temperature"), push=push)
+        stats: dict[str, Any] = {}
+        reports_state = not push or isinstance(raw_flags, dict)
+        if reports_state:
+            stats["state"] = state
+        reports_file = not push or "file" in job_data
+        if reports_file:
+            stats["filename"] = file_data.get("name") or file_data.get("path")
+        active = any(
+            flags.get(key) is True for key in ("printing", "paused", "pausing")
+        ) and not any(
+            flags.get(key) for key in ("cancelling", "error", "closedOrError")
         )
-        raw_bed = temperature.get("bed")
-        bed: dict[str, Any] = raw_bed if isinstance(raw_bed, dict) else {}
-        raw_tool0 = temperature.get("tool0")
-        tool0: dict[str, Any] = raw_tool0 if isinstance(raw_tool0, dict) else {}
-
-        return {
-            "print_stats": {
-                "state": state,
-                "filename": file_data.get("name") or file_data.get("path"),
-                "message": printer_state.get("text") or "",
-                "print_duration": progress.get("printTime"),
-            },
-            "virtual_sdcard": {"progress": completion},
-            "heater_bed": {
-                "temperature": bed.get("actual"),
-                "target": bed.get("target"),
-            },
-            "extruder": {
-                "temperature": tool0.get("actual"),
-                "target": tool0.get("target"),
-            },
-        }
+        if (
+            reports_file
+            or "printTimeLeft" in progress
+            or (reports_state and not active)
+        ):
+            stats["remaining_minutes"] = (
+                remaining_minutes(progress.get("printTimeLeft")) if active else None
+            )
+        if not push or "text" in printer_state:
+            stats["message"] = printer_state.get("text") or ""
+        if not push or "printTime" in progress:
+            stats["print_duration"] = progress.get("printTime")
+        if not push or "completion" in progress:
+            status["virtual_sdcard"] = {"progress": completion}
+        if stats:
+            status["print_stats"] = stats
+        return status
 
     @staticmethod
     def _inventory_path(item: Mapping[str, object], parent: str | None) -> str | None:
@@ -549,16 +579,8 @@ class OctoPrintClient:
         """
         temps = payload.get("temps")
         latest = temps[-1] if isinstance(temps, list) and temps else None
-        printer = {
-            "state": payload.get("state"),
-            "temperature": latest if isinstance(latest, dict) else {},
-        }
-        job = {"job": payload.get("job"), "progress": payload.get("progress")}
-        status = cls._normalize_status(printer, job)
-        if not isinstance(latest, dict):
-            status.pop("heater_bed", None)
-            status.pop("extruder", None)
-        return status
+        printer = {"state": payload.get("state"), "temperature": latest}
+        return cls._normalize_status(printer, payload, push=True)
 
     @staticmethod
     def _event_status(event: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -571,7 +593,13 @@ class OctoPrintClient:
         filename = payload.get("name") or payload.get("path")
         if state is None or not isinstance(filename, str) or not filename:
             return None
-        return {"print_stats": {"state": state, "filename": filename}}
+        return {
+            "print_stats": {
+                "state": state,
+                "filename": filename,
+                "remaining_minutes": None,
+            }
+        }
 
     async def _subscribe_push(
         self,
@@ -606,7 +634,9 @@ class OctoPrintClient:
                     for key in ("history", "current"):
                         payload = message.get(key)
                         if isinstance(payload, Mapping):
-                            await on_status(self._push_status(payload))
+                            status = self._push_status(payload)
+                            if status:
+                                await on_status(status)
                     event = message.get("event")
                     if isinstance(event, Mapping):
                         status = self._event_status(event)

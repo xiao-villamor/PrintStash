@@ -38,6 +38,7 @@ from printstash_core.printers import (
     TemperatureSnapshot,
     ToolSnapshot,
 )
+from printstash_core.printers.models import remaining_minutes
 
 MOONRAKER_PAYLOAD = {
     "result": {
@@ -195,6 +196,36 @@ class TestFromLegacyPayload:
         assert print_snapshot.external_total_layers == 120
         assert print_snapshot.external_nozzle_diameter == 0.4
 
+    def test_round_trips_the_slicer_estimate_separately(self) -> None:
+        snapshot = PrinterSnapshot(print=PrintSnapshot(slicer_filament_g=12.5))
+
+        payload = snapshot.to_legacy_payload()
+        restored = PrinterSnapshot.from_legacy_payload(payload).print
+
+        assert payload == {"print_stats": {"slicer_filament_g": 12.5}}
+        assert restored.slicer_filament_g == 12.5
+        assert restored.filament_used is None
+
+    @pytest.mark.parametrize("minutes", [0, 2])
+    def test_round_trips_the_reported_countdown(self, minutes: int) -> None:
+        snapshot = PrinterSnapshot(print=PrintSnapshot(remaining_minutes=minutes))
+
+        payload = snapshot.to_legacy_payload()
+        restored = PrinterSnapshot.from_legacy_payload(payload).print
+
+        assert payload == {"print_stats": {"remaining_minutes": minutes}}
+        assert restored.remaining_minutes == minutes
+        assert "remaining_minutes" not in restored.extra
+
+    @pytest.mark.parametrize("minutes", [None, True, -1, float("inf"), 1.5])
+    def test_ignores_invalid_minutes_in_a_report(self, minutes: object) -> None:
+        payload = {"print_stats": {"remaining_minutes": minutes}}
+
+        snapshot = PrinterSnapshot.from_legacy_payload(payload)
+
+        assert snapshot.print.remaining_minutes is None
+        assert snapshot.to_legacy_payload() == payload
+
     def test_types_the_run_identity(self) -> None:
         print_snapshot = PrinterSnapshot.from_legacy_payload(
             {"print_stats": {"run_id": "000042", "run_started_at": 1_700_000_000}}
@@ -223,6 +254,22 @@ class TestFromLegacyPayload:
         # section key is data rather than a known field.
         assert snapshot.temperatures["temperature_sensor chamber"].temperature == 31.0
         assert snapshot.chamber is snapshot.temperatures["temperature_sensor chamber"]
+
+    @pytest.mark.parametrize(
+        ("sensor", "expected"), [(0, 0), (None, 34.5), (False, 34.5), ("bad", 34.5)]
+    )
+    def test_uses_the_most_specific_chamber_reading(
+        self, sensor: object, expected: float
+    ) -> None:
+        payload = {
+            "temperature_sensor chamber": {"temperature": sensor},
+            "heater_generic chamber": {"temperature": 34.5},
+        }
+
+        snapshot = PrinterSnapshot.from_legacy_payload(payload)
+
+        assert snapshot.chamber == TemperatureSnapshot(expected)
+        assert snapshot.to_legacy_payload() == payload
 
     def test_drops_a_position_containing_something_that_is_not_a_number(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
@@ -544,6 +591,21 @@ class TestToolSnapshot:
 class TestTemperatureSnapshot:
     def test_defaults_both_readings_to_absent(self) -> None:
         assert TemperatureSnapshot() == TemperatureSnapshot(None, None)
+
+
+class TestRemainingMinutes:
+    @pytest.mark.parametrize(
+        ("seconds", "expected"),
+        [(0, 0), (1, 1), (60, 1), ("60.1", 2), (121, 3), (2**31 - 1, 35791395)],
+    )
+    def test_rounds_remaining_seconds_up_to_a_minute(self, seconds, expected):
+        assert remaining_minutes(seconds) == expected
+
+    @pytest.mark.parametrize(
+        "seconds", [None, False, -1, "unknown", float("nan"), float("inf"), 2**31]
+    )
+    def test_rejects_an_invalid_remaining_duration(self, seconds):
+        assert remaining_minutes(seconds) is None
 
 
 class TestMachineTelemetry:

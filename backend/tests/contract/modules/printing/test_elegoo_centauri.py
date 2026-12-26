@@ -14,13 +14,48 @@ from app.modules.printing.printer_provider import (
     ProviderError,
     build_provider_registry,
     get_provider_client,
+    status_from_reply,
 )
 from tests.factories import printer_config
-from tests.fakes.mock_centauri import make_connector, start_cc1_server
+from tests.fakes.mock_centauri import (
+    SimulatedCC2Broker,
+    make_connector,
+    start_cc1_server,
+)
 from tests.fakes.print_sim import PrintSim
 
 REMOTE = "demo.gcode"
 REGISTRY = build_provider_registry()
+
+
+class TestQueryStatus:
+    @pytest.mark.asyncio
+    async def test_carbon_2_clears_missing_live_statistics(self) -> None:
+        sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+        sim.start(REMOTE)
+        broker = SimulatedCC2Broker(sim)
+
+        async def connect(enable_control: bool):
+            return await broker.connect("192.0.2.10", enable_control=enable_control)
+
+        provider = ElegooCentauriProvider(
+            ElegooCentauriClient(
+                "192.0.2.10",
+                model="elegoo_centauri_carbon_2",
+                access_code="mock",
+                connector=connect,
+            )
+        )
+
+        status = status_from_reply(await provider.query_status())
+
+        assert status is not None
+        stats = status["print_stats"]
+        assert isinstance(stats, dict)
+        assert stats["filename"] == REMOTE
+        assert stats["remaining_minutes"] is None
+        assert stats["external_current_layer"] is None
+        assert stats["external_total_layers"] is None
 
 
 class TestStart:

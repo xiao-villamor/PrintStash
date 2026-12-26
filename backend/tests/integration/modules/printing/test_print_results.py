@@ -12,6 +12,7 @@ status. A human's failed verdict remains authoritative.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -19,6 +20,7 @@ import pytest
 from sqlmodel import Session
 
 from app.db.models import (
+    DerivativeKind,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -33,6 +35,7 @@ from tests.factories import (
     build_print_job,
     print_job_config,
 )
+from tests.factories.stock_reservations import build_sliced_demand
 
 
 def _seed_file(db_session: Session, *, sha: str) -> File:
@@ -50,7 +53,107 @@ def _seed_file(db_session: Session, *, sha: str) -> File:
     return f
 
 
+class TestPlateCost:
+    @pytest.fixture
+    def project(self, make_file, make_model, make_derivative):
+        project = make_file(
+            make_model(),
+            filename="plates.3mf",
+            file_type=FileType.THREE_MF,
+            metadata={"filament_weight_g": 100, "filament_cost": 4},
+        )
+        make_derivative(
+            project,
+            DerivativeKind.METADATA,
+            output_json=json.dumps(
+                {
+                    "plate_metadata": [
+                        {
+                            "number": 2,
+                            "metadata": {"filament_weight_g": 25, "filament_cost": 1},
+                        }
+                    ]
+                }
+            ),
+        )
+        return project
+
+    def test_prices_the_archived_plate(self, db_session, project, make_print_job):
+        job = make_print_job(
+            project,
+            source="external",
+            artifact_evidence="project_archived",
+            external_plate_index=2,
+        )
+
+        result = print_results.resolve_completion_cost(db_session, job)
+
+        assert result == (25, 1)
+
+    def test_omits_an_unpublished_plate(self, db_session, project, make_print_job):
+        job = make_print_job(project, plate_index=3, external_plate_index=2)
+
+        result = print_results.resolve_completion_cost(db_session, job)
+
+        assert result == (None, None)
+
+    @pytest.mark.parametrize(
+        ("weights", "expected"),
+        [
+            pytest.param({0: 10, 2: 15}, 25, id="two-filaments"),
+            pytest.param({0: 10, 2: None}, None, id="missing-weight"),
+            pytest.param({}, None, id="no-requirements"),
+        ],
+    )
+    def test_totals_only_complete_plate_requirements(
+        self,
+        db_session,
+        make_file,
+        make_model,
+        make_derivative,
+        make_print_job,
+        weights,
+        expected,
+    ):
+        artifact = make_file(
+            make_model(), filename="pair.gcode.3mf", file_type=FileType.GCODE
+        )
+        make_derivative(
+            artifact,
+            DerivativeKind.METADATA,
+            output_json=json.dumps({"plate_metadata": [{"number": 2, "metadata": {}}]}),
+        )
+        build_sliced_demand(db_session, artifact, 2, weights)
+        job = make_print_job(artifact, plate_index=2)
+
+        result = print_results.resolve_completion_cost(db_session, job)
+
+        assert result == (expected, None)
+
+    def test_prefers_measured_plate_usage(self, db_session, project, make_print_job):
+        job = make_print_job(project, plate_index=2, filament_used_g=10)
+
+        result = print_results.resolve_completion_cost(db_session, job)
+
+        assert result == (10, None)
+
+
 class TestResolveCompletionCost:
+    @pytest.mark.parametrize("grams", [0, 20], ids=["zero", "positive"])
+    def test_prefers_local_weight(
+        self, db_session, make_file, make_model, make_print_job, grams
+    ):
+        artifact = make_file(
+            make_model(), filename="local.gcode", metadata={"filament_weight_g": grams}
+        )
+        job = make_print_job(artifact)
+
+        result = print_results.resolve_completion_cost(
+            db_session, job, reported_slicer_g=50
+        )
+
+        assert result == (grams, None)
+
     def test_measured_values_win_over_slicer_estimate(self, db_session: Session):
         db_session.add(
             FilamentProfile(

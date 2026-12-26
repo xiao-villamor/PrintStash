@@ -39,10 +39,12 @@ import pytest
 
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.models import (
+    CHAMBER_SENSOR,
     OctoPrintConfig,
     PrinterSnapshot,
     ProviderError,
     PrusaLinkConfig,
+    TemperatureSnapshot,
 )
 from printstash_core.printers.octoprint import (
     OCTOPRINT_CAPABILITIES,
@@ -72,6 +74,7 @@ PRINTING_ENVELOPE = {
                 "filename": "cube.gcode",
                 "message": "Printing",
                 "print_duration": 120,
+                "remaining_minutes": None,
             },
             "virtual_sdcard": {"progress": 0.25},
             "heater_bed": {"temperature": 59.5, "target": 60},
@@ -186,6 +189,19 @@ class TestQueryStatus:
 
 class TestQuerySnapshot:
     @pytest.mark.asyncio
+    async def test_reads_chamber_from_the_printer_response(self) -> None:
+        seen: list[tuple[str, str]] = []
+        printer = {
+            "temperature": {"chamber": {"actual": 32.5, "target": 40, "offset": 5}}
+        }
+        client = _client(recording(seen, **{"/api/printer": printer}))
+
+        snapshot = await client.query_snapshot()
+
+        assert snapshot.chamber == TemperatureSnapshot(temperature=32.5, target=40)
+        assert sorted(seen) == [("GET", "/api/job"), ("GET", "/api/printer")]
+
+    @pytest.mark.asyncio
     async def test_returns_the_same_reading_as_the_legacy_envelope(self) -> None:
         client = printing_client()
 
@@ -198,6 +214,130 @@ class TestQuerySnapshot:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize(
+        ("flags", "seconds", "minutes"),
+        [
+            pytest.param({"printing": True}, 61, 2, id="partial-minute"),
+            pytest.param({"printing": True}, 0, 0, id="zero"),
+            pytest.param({"paused": True}, 120, 2, id="paused"),
+            pytest.param({"pausing": True}, 1, 1, id="pausing"),
+        ],
+    )
+    def test_reports_minutes_for_an_active_print(
+        self, flags: dict[str, bool], seconds: int, minutes: int
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"state": {"flags": flags}}, {"progress": {"printTimeLeft": seconds}}
+        )
+
+        assert status["print_stats"]["remaining_minutes"] == minutes
+
+    @pytest.mark.parametrize(
+        ("chamber", "reading"),
+        [
+            pytest.param({"actual": 0}, TemperatureSnapshot(0), id="actual-zero"),
+            pytest.param({"target": 0}, TemperatureSnapshot(target=0), id="heater-off"),
+            pytest.param(
+                {"actual": 30, "target": True}, TemperatureSnapshot(30), id="bad-target"
+            ),
+            pytest.param(
+                {"actual": "bad", "target": 40},
+                TemperatureSnapshot(target=40),
+                id="bad-actual",
+            ),
+        ],
+    )
+    def test_preserves_known_chamber_values(
+        self, chamber: dict[str, object], reading: TemperatureSnapshot
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"temperature": {"chamber": chamber}}, {}
+        )
+
+        assert PrinterSnapshot.from_legacy_payload(status).chamber == reading
+
+    @pytest.mark.parametrize(
+        ("flags", "completion", "state"),
+        [
+            pytest.param({}, 0, "standby", id="ready"),
+            pytest.param({}, 100, "complete", id="done"),
+            pytest.param({"error": True}, 25, "error", id="failed"),
+            pytest.param(
+                {"printing": True, "cancelling": True},
+                25,
+                "cancelling",
+                id="cancelling",
+            ),
+        ],
+    )
+    def test_clears_the_countdown_outside_an_active_print(
+        self, flags: dict[str, bool], completion: int, state: str
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"state": {"flags": flags}},
+            {
+                **PRINTING_JOB,
+                "progress": {"completion": completion, "printTimeLeft": 120},
+            },
+        )
+
+        assert status["print_stats"]["state"] == state
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "job",
+        [
+            pytest.param({}, id="absent"),
+            pytest.param({"progress": "bad"}, id="bad-progress"),
+            pytest.param({"progress": {"printTimeLeft": None}}, id="unknown"),
+            pytest.param({"progress": {"printTimeLeft": False}}, id="boolean"),
+            pytest.param({"progress": {"printTimeLeft": -1}}, id="negative"),
+            pytest.param({"progress": {"printTimeLeft": 2**31}}, id="overflow"),
+            pytest.param({"progress": {"printTimeLeft": float("inf")}}, id="nonfinite"),
+        ],
+    )
+    def test_clears_an_unusable_polled_estimate(self, job: dict[str, Any]) -> None:
+        status = OctoPrintClient._normalize_status(PRINTING_PRINTER, job)
+
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            pytest.param({"printing": "false"}, id="string"),
+            pytest.param({"paused": 1}, id="number"),
+            pytest.param({"printing": True, "error": True}, id="error"),
+            pytest.param({"paused": True, "cancelling": True}, id="cancelling"),
+        ],
+    )
+    def test_requires_a_confirmed_active_flag_for_a_countdown(
+        self, flags: dict[str, object]
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"state": {"flags": flags}}, {"progress": {"printTimeLeft": 60}}
+        )
+
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "chamber",
+        [
+            pytest.param("bad", id="wrong-shape"),
+            pytest.param({}, id="empty"),
+            pytest.param({"actual": False, "target": None}, id="boolean"),
+            pytest.param(
+                {"actual": float("nan"), "target": float("inf")}, id="nonfinite"
+            ),
+            pytest.param({"actual": 10**400}, id="overflow"),
+        ],
+    )
+    def test_omits_unusable_chamber_readings(self, chamber: object) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"temperature": {"chamber": chamber}}, {}
+        )
+
+        assert CHAMBER_SENSOR not in status
+
     @pytest.mark.parametrize(
         "value", [None, "bad", "NaN", "-inf", float("inf"), True, 10**400]
     )

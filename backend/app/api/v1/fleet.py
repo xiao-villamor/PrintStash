@@ -724,6 +724,7 @@ async def decide_operator_release(
     response_model=PrinterRoutingRead,
 )
 def patch_printer_routing(
+    request: Request,
     printer_id: int,
     payload: PrinterRoutingUpdate,
     current_user: User = Depends(require_user),
@@ -733,7 +734,13 @@ def patch_printer_routing(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        printer = fleet.update_routing(session, printer_id, payload, current_user)
+        printer = fleet.update_routing(
+            session,
+            printer_id,
+            payload,
+            current_user,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+        )
     except fleet.FleetError as exc:
         status_code = 409 if exc.code == "default_printer_conflict" else 404
         raise HTTPException(status_code=status_code, detail=exc.code) from exc

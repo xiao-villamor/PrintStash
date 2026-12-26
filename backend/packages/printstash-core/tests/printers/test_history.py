@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from printstash_core.printers import (
+    HistoryCursor,
     HistoryPage,
     LastRun,
     ProviderRun,
@@ -36,6 +37,22 @@ def _run(**overrides: Any) -> ProviderRun:
 
 
 class TestProviderRun:
+    @pytest.mark.parametrize(
+        ("printing", "elapsed", "expected"),
+        [
+            (0, 100, 0),
+            (12.9, 15, 12),
+            (None, 42.8, 42),
+            (None, 0, 0),
+            (None, None, None),
+            (None, 2**31, None),
+            (2**31, None, None),
+        ],
+    )
+    def test_selects_observed_seconds(self, printing, elapsed, expected) -> None:
+        run = _run(print_duration_s=printing, total_duration_s=elapsed)
+        assert run.observed_duration_s == expected
+
     def test_accepts_a_complete_run(self) -> None:
         run = _run(
             run_id="00001A",
@@ -128,3 +145,192 @@ class TestLastRun:
     def test_a_start_must_be_a_real_instant(self) -> None:
         with pytest.raises(ValueError, match="start must be"):
             LastRun("complete", "cube.gcode", started_at=float("nan"))
+
+
+class TestHistoryCursor:
+    def test_remembers_every_tied_run_across_pages(self) -> None:
+        a, b, c, late = (_run(run_id=key) for key in ("A", "B", "C", "late"))
+        first = HistoryCursor(None).advance((a, b))
+        next_page = first.advance((c,))
+
+        assert first.includes(c)
+        assert [r for r in (b, late, a, c) if next_page.includes(r)] == [late]
+
+    def test_forgets_ids_at_the_next_timestamp(self) -> None:
+        later = START + timedelta(seconds=1)
+        prior = _run(run_id="reused")
+        next_print = _run(run_id="other", started_at=later)
+        cursor = HistoryCursor(None).advance((prior, next_print))
+
+        assert not cursor.includes(prior)
+        assert not cursor.includes(next_print)
+        assert cursor.includes(_run(run_id="reused", started_at=later))
+
+    def test_advances_a_timestamp_without_a_saved_id(self) -> None:
+        observed = _run(run_id="observed")
+        cursor = HistoryCursor(START).advance((observed,))
+
+        assert not cursor.includes(observed)
+        assert cursor.includes(_run(run_id="late"))
+
+    @pytest.mark.asyncio
+    async def test_continues_an_ordered_snapshot_after_advancing(self) -> None:
+        a, b, c = (_run(run_id=key) for key in "ABC")
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                return HistoryPage((a, b, c)[:limit], complete=limit >= 3)
+
+        cursor = HistoryCursor.after(a).advance((b,))
+        page = await cursor.read(History(), limit=1)
+        assert page == HistoryPage((c,), complete=True)
+
+    @pytest.mark.asyncio
+    async def test_reads_unseen_ids_before_a_known_boundary(self) -> None:
+        a, b, c = (_run(run_id=key) for key in "ABC")
+        later = _run(run_id="B", started_at=START + timedelta(minutes=10))
+        runs = (a, b, c, later)
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                return HistoryPage(runs[:limit], complete=limit >= len(runs))
+
+        cursor = HistoryCursor(START, "B")
+        page = await cursor.read(History(), limit=3)
+
+        assert page == HistoryPage((a, c, later), complete=True)
+
+    @pytest.mark.asyncio
+    async def test_reads_identified_runs_across_an_anonymous_page_boundary(
+        self,
+    ) -> None:
+        runs = (_run(), _run(run_id="8"), _run(run_id="9"))
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                return HistoryPage(runs[:limit], complete=limit >= len(runs))
+
+        first = await HistoryCursor(None).read(History(), limit=1)
+        second = await HistoryCursor.after(first.runs[-1]).read(History(), limit=1)
+
+        assert first == HistoryPage((runs[1],), complete=False)
+        assert second == HistoryPage((runs[2],), complete=True)
+
+    @pytest.mark.parametrize(
+        ("timestamp", "identifier"),
+        [(START.replace(tzinfo=None), None), (None, "id"), (START, " ")],
+    )
+    def test_refuses_an_ambiguous_checkpoint(self, timestamp, identifier) -> None:
+        with pytest.raises(ValueError, match="history"):
+            HistoryCursor(timestamp, identifier)
+
+    @pytest.mark.asyncio
+    async def test_refuses_zero_limit_before_reading(self) -> None:
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                pytest.fail("A zero page size must not reach the provider")
+
+        with pytest.raises(ValueError, match="limit"):
+            await HistoryCursor(None).read(History(), limit=0)
+
+    @pytest.mark.asyncio
+    async def test_skips_a_repeated_boundary_run(self) -> None:
+        anchor = _run(run_id="repeated")
+        next_run = _run(run_id="other")
+        runs = (anchor, anchor, next_run)
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                return HistoryPage(runs[:limit], complete=limit >= len(runs))
+
+        page = await HistoryCursor.after(anchor).read(History(), limit=1)
+        assert page == HistoryPage((next_run,), complete=True)
+
+    @pytest.mark.asyncio
+    async def test_rejects_anonymous_non_advancing_pages(self) -> None:
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                return HistoryPage((_run(),), complete=False)
+
+        with pytest.raises(ValueError, match="history"):
+            await HistoryCursor.after(_run()).read(History(), limit=1)
+
+    @pytest.mark.asyncio
+    async def test_resumes_inside_a_group_of_tied_starts(self) -> None:
+        runs = tuple(_run(run_id=str(i)) for i in range(7))
+        requests: list[tuple[datetime | None, int]] = []
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                requests.append((since, limit))
+                return HistoryPage(
+                    runs[:limit], complete=limit >= len(runs), total_runs=20
+                )
+
+        cursor = HistoryCursor.after(runs[4])
+        page = await cursor.read(History(), limit=1)
+
+        assert page == HistoryPage((runs[5],), complete=False, total_runs=20)
+        assert all(start == START - timedelta(microseconds=1) for start, _ in requests)
+        assert requests[-1][1] > 5
+
+    @pytest.mark.asyncio
+    async def test_replays_the_boundary_if_the_anchor_was_deleted(self) -> None:
+        same = _run(run_id="replacement")
+        reused = _run(run_id="old", started_at=START + timedelta(seconds=1))
+        earlier = _run(run_id="earlier", started_at=START - timedelta(microseconds=1))
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                return HistoryPage((earlier, same, reused), complete=True)
+
+        cursor = HistoryCursor.after(_run(run_id="old"))
+        page = await cursor.read(History(), limit=3)
+
+        assert page.runs == (same, reused)
+        assert page.complete
+
+    @pytest.mark.asyncio
+    async def test_bounds_an_unresponsive_history_window(self) -> None:
+        tied = _run(run_id="one")
+        requested: list[int] = []
+
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                requested.append(limit)
+                return HistoryPage((tied,), complete=False)
+
+        cursor = HistoryCursor.after(tied)
+        with pytest.raises(ValueError, match="history"):
+            await cursor.read(History(), limit=1)
+        assert len(requested) <= 12
+
+    @pytest.mark.asyncio
+    async def test_preserves_a_timestamp_only_cursor(self) -> None:
+        class History:
+            async def print_history(
+                self, *, since: datetime | None, limit: int
+            ) -> HistoryPage:
+                assert since == START
+                assert limit == 50
+                return HistoryPage((), complete=True)
+
+        assert (await HistoryCursor.after(_run()).read(History(), limit=50)).complete

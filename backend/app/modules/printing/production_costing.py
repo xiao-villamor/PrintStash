@@ -3,22 +3,23 @@
 from decimal import ROUND_HALF_UP, Decimal
 from typing import overload
 
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from app.core.time import ensure_utc
 from app.db.models import (
     File,
-    Metadata,
     Printer,
     PrinterProfile,
     PrintJob,
     PrintJobState,
 )
 from app.modules.administration import runtime_config
-from app.modules.derivatives.sliced_reads import plate_metadata
-from app.modules.printing.costing import cost_profiles, filament_rate_for_job
+from app.modules.printing.costing import (
+    cost_profiles,
+    filament_rate_for_job,
+    job_metadata,
+)
 from app.modules.printing.expenses import budgets
-from app.schemas.plates import GcodePlateMetadata
 from app.schemas.production_costing import (
     BudgetPieceCosts,
     JobCostRates,
@@ -149,20 +150,7 @@ def job_cost_snapshot(
         return None, None
     machine_rates = _machine_rates(expenses)
     hourly = sum(machine_rates)
-    metadata: Metadata | GcodePlateMetadata | None
-    if job.plate_index is not None and file is not None:
-        metadata = next(
-            (
-                plate.metadata
-                for plate in plate_metadata(session, file)
-                if plate.number == job.plate_index
-            ),
-            None,
-        )
-    else:
-        metadata = session.exec(
-            select(Metadata).where(Metadata.file_id == job.file_id)
-        ).first()
+    metadata = job_metadata(session, job, file)
     rate = filament_rate_for_job(
         cost_profiles(session), metadata, job.spool_filament_id
     )

@@ -4,6 +4,7 @@ import {
   CirclePause,
   CirclePlay,
   CircleQuestionMark,
+  Clock,
   WifiOff,
   type LucideIcon,
 } from "lucide-react";
@@ -11,17 +12,20 @@ import { knownUiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import type { PrinterStatus } from "@/types";
 
+export type PrinterBadgeStatus = PrinterStatus | "busy";
+
 const STATUS_ICON = {
   ready: CircleCheck,
   printing: CirclePlay,
   paused: CirclePause,
+  busy: Clock,
   error: CircleAlert,
   offline: WifiOff,
   unknown: CircleQuestionMark,
-} satisfies Record<PrinterStatus, LucideIcon>;
+} satisfies Record<PrinterBadgeStatus, LucideIcon>;
 
 /** A printer's status as a quiet neutral pill; only an error takes the destructive tone. */
-export function PrinterStatusBadge({ status }: { status: PrinterStatus }) {
+export function PrinterStatusBadge({ status }: { status: PrinterBadgeStatus }) {
   useUiLocale();
   const Icon = STATUS_ICON[status];
   return (

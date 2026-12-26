@@ -44,6 +44,7 @@ def create_app(
     print_seconds: float = 5.0,
     api_key: Optional[str] = None,
     cancel_seconds: float = 4.0,
+    chamber: tuple[float, float | None] | None = None,
 ) -> tuple[FastAPI, PrintSim]:
     """Build the service and the print it simulates.
 
@@ -109,24 +110,28 @@ def create_app(
         }
         flags.update(_ACTIVE_FLAGS.get(sim.state, {}))
         active = sim.is_active()
+        temperature: dict[str, dict[str, float | None]] = {
+            "bed": {
+                "actual": 60.0 if active else 25.0,
+                "target": 60.0 if active else 0.0,
+            },
+            "tool0": {
+                "actual": 210.0 if active else 25.0,
+                "target": 210.0 if active else 0.0,
+            },
+        }
+        if chamber is not None:
+            temperature["chamber"] = {"actual": chamber[0], "target": chamber[1]}
         return {
             "state": {"text": sim.state, "flags": flags},
-            "temperature": {
-                "bed": {
-                    "actual": 60.0 if active else 25.0,
-                    "target": 60.0 if active else 0.0,
-                },
-                "tool0": {
-                    "actual": 210.0 if active else 25.0,
-                    "target": 210.0 if active else 0.0,
-                },
-            },
+            "temperature": temperature,
         }
 
     @app.get("/api/job")
     async def job(x_api_key: Optional[str] = Header(None)) -> dict:
         _check_key(x_api_key)
         progress = sim.progress()
+        elapsed = sim.elapsed()
         return {
             "job": {
                 "file": {"name": sim.filename, "path": sim.filename}
@@ -135,7 +140,10 @@ def create_app(
             },
             "progress": {
                 "completion": round(progress * 100, 2),
-                "printTime": round(sim.elapsed(), 2),
+                "printTime": round(elapsed, 2),
+                "printTimeLeft": round(sim.total_seconds - elapsed)
+                if sim.is_active()
+                else None,
             },
             "state": sim.state,
         }
