@@ -79,6 +79,7 @@ export function Figure({
   note,
   series,
   seriesMax,
+  fitSparkline = false,
   trend,
   before,
   size = "lg",
@@ -95,6 +96,7 @@ export function Figure({
   /** The period bucket by bucket; a null bucket is a gap, not a zero. */
   series?: readonly (number | null)[];
   seriesMax?: number;
+  fitSparkline?: boolean;
   /** The period bucket by bucket as a chart with its own scale, in place of the sparkline. */
   trend?: ReactNode;
   /** The reading the period before, set beside the change it is measured from. */
@@ -146,7 +148,11 @@ export function Figure({
             values={series}
             max={seriesMax ?? Math.max(...values)}
             label={uiText("stats.periodShape")}
-            className={cn("mt-auto", size === "lg" ? "h-14" : "h-12")}
+            className={cn(
+              "mt-auto",
+              size === "lg" ? "h-14" : "h-12",
+              fitSparkline && "h-auto min-h-6 max-h-12 flex-1",
+            )}
           />
         )
       )}

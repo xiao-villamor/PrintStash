@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from "react";
+import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 
 /** List rows, grid cards and table rows that a widget body may hold. */
 const ITEMS = ":scope ul > li, :scope ol > li, :scope tbody > tr";
@@ -13,6 +14,10 @@ export function useFitItems(ref: RefObject<HTMLElement | null>) {
     const box = ref.current;
     if (!box) return;
     const fit = () => {
+      if ("paneMoving" in document.documentElement.dataset) {
+        window.addEventListener(PANE_SETTLED_EVENT, fit, { once: true });
+        return;
+      }
       const items = [...box.querySelectorAll<HTMLElement>(ITEMS)];
       for (const item of items) item.style.display = "";
       const limit =
@@ -30,6 +35,7 @@ export function useFitItems(ref: RefObject<HTMLElement | null>) {
     });
     changed.observe(box, { childList: true, subtree: true });
     return () => {
+      window.removeEventListener(PANE_SETTLED_EVENT, fit);
       resized.disconnect();
       changed.disconnect();
     };

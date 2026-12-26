@@ -1,8 +1,64 @@
 /** Reference keyboard commands retain text editing, modal ownership and safe Library returns. */
 import { expect, test } from "@playwright/test";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { useMockApi } from "./_setup";
 
 useMockApi();
+test.describe("Keyboard shortcuts dialog", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    await page.evaluate(() => {
+      document.addEventListener("transitionrun", (event) => {
+        const panel = event.target;
+        if (
+          !(panel instanceof HTMLElement) ||
+          panel.role !== "dialog" ||
+          event.propertyName !== "opacity"
+        )
+          return;
+        for (const animation of panel.parentElement!.getAnimations({ subtree: true })) {
+          animation.pause();
+          animation.currentTime = Number(animation.effect!.getComputedTiming().duration) / 4;
+        }
+      });
+    });
+  });
+
+  test("opens keyboard shortcuts with a gradual transition", async ({ page }) => {
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+
+    await page.getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+
+    await expect
+      .poll(() => dialog.evaluate((el) => el.getAnimations().some((a) => a.playState === "paused")))
+      .toBe(true);
+    const frame = await dialog.evaluate((el) => ({
+      scale: Number.parseFloat(getComputedStyle(el).scale),
+      opacity: Number(getComputedStyle(el).opacity),
+      backdrop: Number(getComputedStyle(el.previousElementSibling!).opacity),
+    }));
+    expect(frame.opacity).toBeGreaterThan(0);
+    expect(frame.opacity).toBeLessThan(0.75);
+    expect(frame.backdrop).toBeCloseTo(frame.opacity);
+    expect(frame.scale).toBeGreaterThan(0.98);
+    expect(frame.scale).toBeLessThan(1);
+  });
+
+  test("keeps keyboard shortcuts at full size with reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+
+    await page.keyboard.press("Shift+?");
+
+    await expect
+      .poll(() => dialog.evaluate((el) => el.getAnimations().some((a) => a.playState === "paused")))
+      .toBe(true);
+    await expect(dialog).toHaveCSS("scale", "none");
+    await expect(dialog).toBeFocused();
+  });
+});
+
 test.describe("Shared keyboard commands", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });

@@ -78,7 +78,9 @@ function samePlacements(a: readonly Placement[], b: readonly Placement[]) {
  * cell without a jump. Only transform moves; the grid itself lays out once.
  */
 function useSlide(gridRef: RefObject<HTMLDivElement | null>, skip: HomeWidget | null) {
-  const drawn = useRef(new Map<string, { left: number; top: number }>());
+  const drawn = useRef(
+    new Map<string, { left: number; top: number; column: string; row: string }>(),
+  );
   useLayoutEffect(() => {
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const present = new Set<string>();
@@ -87,11 +89,17 @@ function useSlide(gridRef: RefObject<HTMLDivElement | null>, skip: HomeWidget | 
     for (const element of grid.querySelectorAll<HTMLElement>(":scope > [data-widget]")) {
       const widget = element.dataset.widget ?? "";
       present.add(widget);
-      const now = { left: element.offsetLeft, top: element.offsetTop };
+      const now = {
+        left: element.offsetLeft,
+        top: element.offsetTop,
+        column: element.style.gridColumn,
+        row: element.style.gridRow,
+      };
       const before = drawn.current.get(widget);
       drawn.current.set(widget, now);
       if (widget === skip || !before) continue;
-      if (before.left === now.left && before.top === now.top && !element.style.transform) continue;
+      if (before.column === now.column && before.row === now.row && !element.style.transform)
+        continue;
       const current = getComputedStyle(element).transform;
       const shift = new DOMMatrixReadOnly(current === "none" ? undefined : current);
       const dx = before.left + shift.e - now.left;
