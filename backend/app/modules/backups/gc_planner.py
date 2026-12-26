@@ -9,15 +9,16 @@ has elapsed and every piece of evidence is revalidated.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import hmac
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import assert_never
 
-from sqlalchemy import NotNullable, func
+from sqlalchemy import NotNullable, func, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -109,6 +110,12 @@ class BackupWitness:
 
 
 @dataclass(frozen=True)
+class _ExpiredModel:
+    id: int
+    deleted_at: datetime
+
+
+@dataclass(frozen=True)
 class _Candidate:
     kind: str
     resource_id: int
@@ -159,14 +166,14 @@ def _file_metrics(file_row: File) -> tuple[int, int]:
     return 4, max(0, int(file_row.size_bytes))
 
 
-def _trash_snapshot(row: _Resource) -> tuple[int, datetime]:
+def _trash_snapshot(row: _Resource | _ExpiredModel) -> tuple[int, datetime]:
     """The id and deletion date a plan records for a row read from the Trash."""
     if row.id is None or row.deleted_at is None:
         raise GcSafetyError("gc_candidate_changed")
     return row.id, row.deleted_at
 
 
-def _model_candidate(session: Session, row: Model) -> _Candidate:
+def _model_candidate(session: Session, row: Model | _ExpiredModel) -> _Candidate:
     files = session.exec(select(File).where(File.model_id == row.id)).all()
     key_count = 0
     size_bytes = 0
@@ -299,24 +306,43 @@ def _purgeable_collections(
     return eligible
 
 
-type _PoolEntry = Model | _Candidate
+type _PoolEntry = _ExpiredModel | _Candidate
 
 
 def _candidate_order(entry: _PoolEntry) -> tuple[datetime, str, int, int]:
-    if isinstance(entry, Model):
-        resource_id, deleted_at = _trash_snapshot(entry)
-        return deleted_at, "model", 0, resource_id
+    if isinstance(entry, _ExpiredModel):
+        return entry.deleted_at, "model", 0, entry.id
     return entry.deleted_at, entry.kind, -entry.depth, entry.resource_id
 
 
-def _candidate_pool(session: Session, cutoff: datetime) -> list[_PoolEntry]:
-    models = session.exec(
-        select(Model).where(
-            trashed(Model),
-            col(Model.deleted_at) <= cutoff,
-        )
-    ).all()
-    model_ids = {int(row.id) for row in models if row.id is not None}
+def _expired_models(session: Session, cutoff: datetime) -> Iterator[_ExpiredModel]:
+    rows = session.exec(
+        select(NotNullable(col(Model.id)), NotNullable(col(Model.deleted_at)))
+        .where(trashed(Model), col(Model.deleted_at) <= cutoff)
+        .execution_options(yield_per=512)
+    )
+    cached = {
+        inspect(row).identity: row.deleted_at
+        for row in session.identity_map.values()
+        if isinstance(row, Model) and "deleted_at" not in inspect(row).unloaded
+    }
+    for model_id, deleted_at in rows:
+        snapshot = cached.get((model_id,), deleted_at)
+        if snapshot is None:
+            raise GcSafetyError("gc_candidate_changed")
+        yield _ExpiredModel(model_id, snapshot)
+
+
+def _candidate_pool(session: Session, cutoff: datetime) -> tuple[list[_PoolEntry], int]:
+    """Every expired Model absorbs its children, even beyond the preview limit."""
+    model_ids: set[int] = set()
+
+    def models() -> Iterator[_ExpiredModel]:
+        for model in _expired_models(session, cutoff):
+            model_ids.add(model.id)
+            yield model
+
+    oldest = heapq.nsmallest(_MAX_RESOURCES, models(), key=_candidate_order)
     documents = session.exec(
         select(Document).where(
             trashed(Document),
@@ -338,7 +364,7 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_PoolEntry]:
     printers = session.exec(
         select(Printer).where(trashed(Printer), col(Printer.deleted_at) <= cutoff)
     ).all()
-    candidates: list[_PoolEntry] = list(models)
+    candidates: list[_PoolEntry] = list(oldest)
     candidates.extend(
         _document_candidate(row) for row in documents if row.model_id not in model_ids
     )
@@ -358,7 +384,8 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_PoolEntry]:
         for row in _purgeable_collections(session, collections)
     )
     candidates.extend(_printer_candidate(row) for row in printers)
-    return sorted(candidates, key=_candidate_order)
+    count = len(candidates) + len(model_ids) - len(oldest)
+    return sorted(candidates, key=_candidate_order), count
 
 
 def _resource_limit(session: Session) -> int:
@@ -377,7 +404,9 @@ def _select_bounded(session: Session, pool: Iterable[_PoolEntry]) -> list[_Candi
         if len(selected) >= resource_limit:
             break
         candidate = (
-            _model_candidate(session, entry) if isinstance(entry, Model) else entry
+            _model_candidate(session, entry)
+            if isinstance(entry, _ExpiredModel)
+            else entry
         )
         if keys + candidate.key_count > _MAX_KEYS:
             break
@@ -436,14 +465,14 @@ def create_plan(
     if active is not None:
         raise GcSafetyError("gc_plan_active")
     cutoff = utcnow() - timedelta(days=retention_days)
-    pool = _candidate_pool(session, cutoff)
+    pool, pool_count = _candidate_pool(session, cutoff)
     selected = _select_bounded(session, pool)
     run = GcRun(
         digest="0" * 64,
         retention_days=retention_days,
         cutoff_at=cutoff,
         resource_count=len(selected),
-        candidate_pool_count=len(pool),
+        candidate_pool_count=pool_count,
         key_count=sum(item.key_count for item in selected),
         size_bytes=sum(item.size_bytes for item in selected),
         scheduled=scheduled,
