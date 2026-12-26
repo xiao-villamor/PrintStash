@@ -7,6 +7,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as settingsFormat from "@/components/settings/settings-format";
 import { aUser } from "@/test-support/account";
 import { json, memberSession, type RouteTable } from "@/test-support/render";
 import { IdleIntersectionObserver, renderSettings } from "@/test-support/settings";
@@ -55,6 +56,26 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("UsersSettings", () => {
   describe("the list of people", () => {
+    it("does not reformat the list while editing account credentials", async () => {
+      renderPeople();
+      await within(await person("maker")).findByText("1 collection");
+      const dates = vi.spyOn(settingsFormat, "formatDate");
+      try {
+        const dialog = await openCreate();
+        fillUser(dialog, "new-maker");
+        await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+
+        await chooseAction("maker", "Reset password");
+        fireEvent.change(await screen.findByLabelText("New password"), {
+          target: { value: "Replacement123" },
+        });
+
+        expect(dates).not.toHaveBeenCalled();
+      } finally {
+        dates.mockRestore();
+      }
+    });
+
     it("says how much a member can open", async () => {
       renderPeople();
 
