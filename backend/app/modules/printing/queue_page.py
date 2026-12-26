@@ -83,8 +83,9 @@ def list_queue_page(
     )
     if visible_printer_ids is not None:
         history = history.where(
-            _in_newest_per_printer(visible_printer_ids, history_offset + history_limit)
-            if len(visible_printer_ids) > 1
+            _in_newest_per_printer(visible_printer_ids, history_limit)
+            if history_offset == 0
+            and len(visible_printer_ids) > 1
             and session.get_bind().dialect.name == "sqlite"
             else col(PrintJob.printer_id).in_(visible_printer_ids)
         )
@@ -114,7 +115,7 @@ def _newest_first(job: type[PrintJob]):
 
 
 def _in_newest_per_printer(printer_ids: set[int], count: int) -> ColumnElement[bool]:
-    """Match the newest ended jobs of each printer, enough to fill a page.
+    """Match the newest ended jobs of each printer, enough to fill the first page.
 
     Without statistics SQLite reads and sorts every visible printer's whole
     history. A bounded run of each printer's index costs the same however the
