@@ -85,8 +85,17 @@
     padding-block: 0.25rem;
   }
 }
+.keyboard-help,
+.bg-overlay-scrim:has(+ .keyboard-help) {
+  transition-timing-function: var(--ease-content-settle);
+}
 .keyboard-help {
   box-shadow: 0 24px 60px var(--dialog-shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .keyboard-help {
+    transition-property: opacity, scale;
+  }
 }
 /* Groups flow down the columns, so a short group never leaves a gap beside it. */
 .keyboard-help-grid {
