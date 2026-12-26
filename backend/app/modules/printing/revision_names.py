@@ -96,6 +96,8 @@ def marked_revisions(
     }
     revisions: dict[str, LibraryRevision | None] = {}
     for name, marker in markers.items():
-        revision, digest = stored.get(marker.file_id, (None, ""))
-        revisions[name] = revision if marker.names(digest) else None
+        known = None if marker.file_id is None else stored.get(marker.file_id)
+        revisions[name] = (
+            known[0] if known is not None and marker.names(known[1]) else None
+        )
     return revisions

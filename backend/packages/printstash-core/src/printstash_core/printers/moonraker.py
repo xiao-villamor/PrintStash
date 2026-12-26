@@ -1127,6 +1127,8 @@ class _StatusSubscription:
                 self._begin_outage("disconnected")
             case "notify_klippy_ready":
                 await self.request()
+            case _:
+                pass
 
     async def _receive_reply(self, message: Mapping[str, Any]) -> None:
         if "error" in message:
