@@ -80,7 +80,5 @@ def _fresh_contract(
         install(connection)
 
 
-event.remove(
-    SQLModel.metadata, "after_create", printer_edit_contracts_v1._fresh_contract
-)
+printer_edit_contracts_v1.unregister_create_listener()
 event.listen(SQLModel.metadata, "after_create", _fresh_contract)
