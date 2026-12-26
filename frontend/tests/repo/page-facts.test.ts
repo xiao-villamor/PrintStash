@@ -71,10 +71,11 @@ const PARTS = `${TREE}- main:
   - article:
     - 'checkbox "Select gear: \\"big\\""'
 `;
+const RENAME_MODEL = `- 'button "Rename gear: \\"big\\""'`;
 const DETAIL = `${TREE}- main:
   - 'heading "gear: \\"big\\"" [level=1]'
   - 'button "Remove gear: \\"big\\" from favorites"'
-  - button "Edit details"
+  ${RENAME_MODEL}
   - tab "Print 2"
   - region "Model details":
     - term: Description
@@ -267,7 +268,7 @@ describe("rights", () => {
     {
       page: "a Model",
       address: "/models/2",
-      views: { edit: DETAIL, view: DETAIL.replace('  - button "Edit details"\n', "") },
+      views: { edit: DETAIL, view: DETAIL.replace(`  ${RENAME_MODEL}\n`, "") },
     },
     {
       page: "a document",
@@ -308,7 +309,7 @@ describe("documents", () => {
   const attached = (name: string) => `${TREE}- main:
   - 'heading "gear: \\"big\\"" [level=1]'
   - 'button "Remove gear: \\"big\\" from favorites"'
-  - button "Edit details"
+  ${RENAME_MODEL}
   - tab "Documentation" [selected]
   - tab "Print 2"
   - region "Attachments · 1":
