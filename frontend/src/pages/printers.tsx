@@ -57,9 +57,7 @@ function FocusedFleetQueue({ jobId }: { jobId: number | null }) {
             key={jobId}
             focusJobId={jobId}
             focusCatalogReady={catalogReady}
-            printers={
-              catalogReady ? printers.data.filter((printer) => printer.access.can_print) : []
-            }
+            printers={catalogReady ? printers.data : []}
           />
         </>
       )}

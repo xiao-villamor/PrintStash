@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Hashable, Sequence
 from contextvars import ContextVar
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from sqlalchemy import event, insert, inspect
+from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.orm import Session as SASession
+from sqlmodel import SQLModel
 
 from app.core.time import utcnow
 from app.db.models import AuditLog
@@ -43,6 +46,9 @@ _REDACTED_FIELDS = {
     "prusalink_api_key",
     "elegoo_centauri_access_code",
     "octoprint_api_key",
+    "flashforge_check_code",
+    "duet_password",
+    "raise3d_password",
     "hashed_password",
     "key_hash",
     "token_hash",
@@ -181,8 +187,12 @@ def _write_entries(session: SASession, entries: list[_Entry]) -> None:
 
 
 def insert_audited_rows(
-    session: SASession, rows: list, correlation_key, *, log_identity: bool = False
-) -> dict[Any, int]:
+    session: SASession,
+    rows: Sequence[SQLModel],
+    correlation_key: Hashable,
+    *,
+    log_identity: bool = False,
+) -> dict[Hashable, int]:
     """Insert one type of new row; the caller's key is unique within this batch.
 
     RETURNING order varies by dialect. Use the returned business key to tie
@@ -192,12 +202,20 @@ def insert_audited_rows(
     """
     if not rows:
         return {}
-    table = correlation_key.class_
-    identities: dict[Any, int] = {
-        key: identity
-        for key, identity in session.execute(
+    columns = cast(
+        "tuple[QueryableAttribute[Hashable], ...]",
+        correlation_key if isinstance(correlation_key, tuple) else (correlation_key,),
+    )
+    table = columns[0].parent.class_
+
+    def key_for(values: tuple[Hashable, ...]) -> Hashable:
+        return values[0] if len(values) == 1 else values
+
+    identities: dict[Hashable, int] = {
+        key_for(tuple(values)): identity
+        for *values, identity in session.execute(
             insert(table)
-            .returning(correlation_key, table.id)
+            .returning(*columns, table.id)
             .execution_options(render_nulls=True),
             [row.model_dump(exclude={"id"}) for row in rows],
         ).all()
@@ -207,7 +225,9 @@ def insert_audited_rows(
     if _installed and not getattr(table, "__audit_exclude__", False):
         entries: list[_Entry] = []
         for row in rows:
-            identity = identities[getattr(row, correlation_key.key)]
+            identity = identities[
+                key_for(tuple(getattr(row, column.key) for column in columns))
+            ]
             diff = _diff_for_obj(row)
             if log_identity:
                 diff["id"] = {"before": None, "after": identity}

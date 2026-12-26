@@ -34,6 +34,11 @@ _ADDRESS_FIELD: dict[PrinterProvider, str] = {
     PrinterProvider.PRUSALINK: "prusalink_url",
     PrinterProvider.ELEGOO_CENTAURI: "elegoo_centauri_host",
     PrinterProvider.OCTOPRINT: "octoprint_url",
+    PrinterProvider.CREALITY_LAN: "creality_url",
+    PrinterProvider.ULTIMAKER: "ultimaker_url",
+    PrinterProvider.RAISE3D: "raise3d_url",
+    PrinterProvider.DUET: "duet_url",
+    PrinterProvider.FLASHFORGE: "flashforge_url",
 }
 
 

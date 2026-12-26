@@ -1,6 +1,6 @@
-import type { PrinterCreate, PrinterRead } from "@/types";
+import type { PrinterProvider, PrinterRead } from "@/types";
 import { SHARED_PRINTER_CONTRACT } from "@/generated/printer-contracts";
-import { knownUiText } from "./locale";
+import { knownUiText, uiText } from "./locale";
 
 export type PrinterSetupKind = (typeof SHARED_PRINTER_CONTRACT.setupOptions)[number]["value"];
 
@@ -95,10 +95,19 @@ export const PRINTER_MODEL_OPTIONS: string[] = [
   "Voron Trident",
   "Voron Switchwire",
   "RatRig V-Core 3",
+  "RatRig V-Core 4",
+  "RatRig V-Core 4 Hybrid",
+  "RatRig V-Core 4 IDEX",
+  "RatRig V-Minion",
   "Sovol SV06",
   "Sovol SV06 Plus",
+  "Sovol SV06 ACE",
+  "Sovol SV06 Plus ACE",
   "Sovol SV07",
   "Sovol SV08",
+  "Sovol SV08 MAX",
+  "Sovol Zero",
+  "Snapmaker U1",
   "Anycubic Vyper",
   "Anycubic Kobra 2",
   "Anycubic Kobra 3",
@@ -106,19 +115,27 @@ export const PRINTER_MODEL_OPTIONS: string[] = [
   "Anycubic Kobra S1",
   "Flashforge Adventurer 5M",
   "Flashforge Adventurer 5M Pro",
+  "Flashforge Creator 5",
+  "Flashforge Creator 5 Pro",
+  "Flashforge AD5X",
+  "UltiMaker S5",
   "Qidi Q1 Pro",
   "Qidi X-Plus 3",
   "Qidi X-Max 3",
 ];
 
 export function providerLabel(printer: Pick<PrinterRead, "provider" | "provider_variant">): string {
-  if (printer.provider === "prusalink") return "PrusaLink";
-  if (printer.provider === "octoprint") return "OctoPrint";
-  if (printer.provider === "bambu_lan") return "Bambu LAN";
-  if (printer.provider_variant === "elegoo_centauri_carbon_2") return "Elegoo Centauri Carbon 2";
-  if (printer.provider_variant === "elegoo_centauri_carbon") return "Elegoo Centauri Carbon";
-  if (printer.provider_variant === "elegoo_neptune4") return "Elegoo Neptune 4 / Moonraker";
-  return "Moonraker";
+  if (printer.provider === "moonraker" && printer.provider_variant === "elegoo_neptune4")
+    return "Elegoo Neptune 4 / Moonraker";
+  const variant =
+    printer.provider_variant === "generic" ? null : (printer.provider_variant ?? null);
+  if (printer.provider === "moonraker" && !variant) return "Moonraker";
+  const option = SHARED_PRINTER_CONTRACT.setupOptions.find(
+    (entry) => entry.provider === printer.provider && entry.variant === variant,
+  );
+  if (option) return knownUiText(option.label);
+  if (printer.provider === "elegoo_centauri") return "Elegoo Centauri";
+  throw new Error(`Unknown printer setup: ${printer.provider} / ${variant}`);
 }
 
 export function providerAddress(
@@ -130,8 +147,18 @@ export function providerAddress(
     | "prusalink_url"
     | "elegoo_centauri_host"
     | "octoprint_url"
+    | "creality_url"
+    | "duet_url"
+    | "flashforge_url"
+    | "ultimaker_url"
+    | "raise3d_url"
   >,
 ): string {
+  if (printer.provider === "creality_lan") return printer.creality_url ?? "";
+  if (printer.provider === "duet") return printer.duet_url ?? "";
+  if (printer.provider === "ultimaker") return printer.ultimaker_url ?? "";
+  if (printer.provider === "raise3d") return printer.raise3d_url ?? "";
+  if (printer.provider === "flashforge") return printer.flashforge_url ?? "";
   if (printer.provider === "prusalink") return printer.prusalink_url || "PrusaLink";
   if (printer.provider === "octoprint") return printer.octoprint_url || "OctoPrint";
   if (printer.provider === "bambu_lan") return printer.bambu_host || "Bambu LAN";
@@ -141,9 +168,100 @@ export function providerAddress(
   return printer.moonraker_url;
 }
 
-export function setupProviderFields(
-  kind: PrinterSetupKind,
-): Pick<PrinterCreate, "provider" | "provider_variant"> {
+export function providerSerial(printer: PrinterRead) {
+  return printer.provider === "flashforge" ? printer.flashforge_serial : printer.bambu_serial;
+}
+
+export function providerCredential(printer: PrinterRead) {
+  switch (printer.provider) {
+    case "creality_lan":
+    case "ultimaker":
+      return null;
+    case "raise3d":
+      return { label: uiText("Raise3D password"), configured: printer.has_raise3d_password };
+    case "duet":
+      return { label: uiText("Duet password"), configured: printer.has_duet_password };
+    case "flashforge":
+      return { label: uiText("Check code"), configured: printer.has_flashforge_check_code };
+    case "bambu_lan":
+      return { label: uiText("LAN access code"), configured: printer.has_bambu_access_code };
+    case "prusalink":
+      return printer.prusalink_auth_mode === "api_key"
+        ? { label: uiText("API key"), configured: printer.has_prusalink_api_key }
+        : { label: uiText("Password"), configured: printer.has_prusalink_password };
+    case "elegoo_centauri":
+      return {
+        label: uiText("Printer access code"),
+        configured: printer.has_elegoo_centauri_access_code,
+      };
+    case "octoprint":
+      return { label: uiText("API key"), configured: printer.has_octoprint_api_key };
+    case "moonraker":
+      return { label: uiText("Moonraker API key"), configured: printer.has_api_key };
+  }
+}
+
+export function isMonitoringOnly({ capabilities }: PrinterRead) {
+  return (
+    capabilities.can_live_status &&
+    !capabilities.can_upload &&
+    !capabilities.can_start &&
+    !capabilities.can_pause &&
+    !capabilities.can_resume &&
+    !capabilities.can_cancel &&
+    !capabilities.can_send_gcode
+  );
+}
+
+export function canSchedulePrinter({ capabilities }: PrinterRead) {
+  return capabilities.can_upload && capabilities.can_start;
+}
+
+export function isDispatchDestination(printer: PrinterRead) {
+  return printer.access.can_print && canSchedulePrinter(printer);
+}
+
+export const MONITOR_PASSWORD_PATTERN = String.raw`(?=.*\S)(?:[^\p{C}\p{Z}]| ){1,255}`;
+
+export function monitoringUrlField(provider: PrinterProvider, value: string) {
+  const url = value.trim();
+  const httpOrigin = /^https?:\/\/[^\s/?#@\\%]*[^\s/?#@\\%:]\/?$/i;
+  function field(id: string, label: string, placeholder: string, pattern: RegExp) {
+    const valid =
+      url.length <= 512 && pattern.test(url) && URL.canParse(url) && new URL(url).port !== "0";
+    return {
+      id,
+      label,
+      placeholder,
+      problem:
+        !value || valid ? "" : uiText("Enter an address like {value1}", { value1: placeholder }),
+    };
+  }
+  switch (provider) {
+    case "creality_lan":
+      return field(
+        "creality-url",
+        uiText("Creality URL"),
+        "ws://192.168.1.50:9999",
+        /^ws:\/\/[^\s/?#@\\]+:\d+\/?$/i,
+      );
+    case "ultimaker":
+      return field("ultimaker-url", uiText("UltiMaker URL"), "http://192.168.1.50", httpOrigin);
+    case "raise3d":
+      return field("raise3d-url", uiText("Raise3D URL"), "http://192.168.1.50:10800", httpOrigin);
+    case "duet":
+      return field("duet-url", uiText("Duet URL"), "http://192.168.1.50", httpOrigin);
+    case "flashforge":
+      return field(
+        "flashforge-url",
+        uiText("Flashforge URL"),
+        "http://192.168.1.50:8898",
+        httpOrigin,
+      );
+  }
+}
+
+export function setupProviderFields(kind: PrinterSetupKind) {
   const option = SHARED_PRINTER_CONTRACT.setupOptions.find(({ value }) => value === kind);
   if (!option) throw new Error(`Unknown printer setup kind: ${kind}`);
   return option.variant

@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
@@ -134,10 +134,8 @@ export function PrinterSchedulingSection({
   compact,
   disabled,
   onMaintenance,
-  children,
 }: Omit<PrinterSettingsSectionProps, "printer"> & {
   onMaintenance: (() => void) | undefined;
-  children: ReactNode;
 }) {
   const fields = { draft, edit, compact, disabled };
   return (
@@ -167,7 +165,6 @@ export function PrinterSchedulingSection({
         onChange={(operatorReleaseRequired) => edit({ operatorReleaseRequired })}
         disabled={disabled}
       />
-      {children}
     </PrinterSettingsSection>
   );
 }

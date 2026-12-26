@@ -11,8 +11,10 @@ from app.db.models import (
     FilamentProfile,
     File,
     Metadata,
+    PrintJob,
 )
 from app.db.scopes import live
+from app.modules.derivatives.sliced_reads import plate_metadata
 from app.schemas.plates import GcodePlateMetadata
 
 
@@ -30,6 +32,30 @@ def cost_profiles(session: Session) -> list[FilamentProfile]:
     per-Metadata lookup queries that turned detail/export into N+1.
     """
     return list(session.exec(select(FilamentProfile)).all())
+
+
+def job_metadata(
+    session: Session, job: PrintJob, file: File | None = None
+) -> Metadata | GcodePlateMetadata | None:
+    number = job.plate_index
+    if number is None and job.artifact_evidence == "project_archived":
+        number = job.external_plate_index
+    if number is None:
+        return session.exec(
+            select(Metadata).where(Metadata.file_id == job.file_id)
+        ).first()
+    if file is None:
+        file = session.get(File, job.file_id)
+    if file is None:
+        return None
+    return next(
+        (
+            plate.metadata
+            for plate in plate_metadata(session, file)
+            if plate.number == number
+        ),
+        None,
+    )
 
 
 def filament_cost_for_grams(
@@ -52,7 +78,7 @@ def filament_cost_for_grams(
 
 def filament_cost_for_job(
     profiles: list[FilamentProfile],
-    metadata: Metadata | None,
+    metadata: Metadata | GcodePlateMetadata | None,
     grams: float | None,
     spool_filament_id: int | None,
 ) -> float | None:

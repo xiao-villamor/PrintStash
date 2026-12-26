@@ -37,21 +37,55 @@ from printstash_core.printers.catalog import (
     SETUP_OPTIONS,
     catalog_document,
 )
+from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core.printers.duet import DuetClient
 from printstash_core.printers.elegoo_centauri import ElegooCentauriClient
+from printstash_core.printers.flashforge import FlashForgeClient
 from printstash_core.printers.models import Capability, ProviderId
 from printstash_core.printers.moonraker import MoonrakerClient
 from printstash_core.printers.octoprint import OctoPrintClient
 from printstash_core.printers.prusalink import PrusaLinkClient
+from printstash_core.printers.raise3d import Raise3DClient
+from printstash_core.printers.ultimaker import UltiMakerClient
 
 SECRET_BEARING_PROVIDERS = [
     ProviderId.BAMBU_LAN,
     ProviderId.PRUSALINK,
     ProviderId.OCTOPRINT,
     ProviderId.ELEGOO_CENTAURI,
+    ProviderId.FLASHFORGE,
+    ProviderId.DUET,
+    ProviderId.RAISE3D,
 ]
 
 
 class TestProviderDefinitions:
+    @pytest.mark.parametrize(
+        ("provider_id", "secrets"),
+        [(ProviderId.ULTIMAKER, set()), (ProviderId.RAISE3D, {"password"})],
+    )
+    def test_offers_native_http_monitors(
+        self, provider_id: ProviderId, secrets: set[str]
+    ) -> None:
+        definition = PROVIDER_DEFINITIONS[provider_id]
+        assert Capability.LIVE_STATUS in definition.capabilities.supported
+        assert not definition.capabilities.accepted_print_formats
+        assert {
+            field.name
+            for field in definition.config_fields
+            if field.value_kind == "secret" and field.required
+        } == secrets
+
+    def test_offers_read_only_flashforge_monitoring(self) -> None:
+        provider = PROVIDER_DEFINITIONS[ProviderId.FLASHFORGE]
+
+        assert provider.capabilities.supported == {Capability.LIVE_STATUS}
+        assert {
+            field.name
+            for field in provider.config_fields
+            if field.value_kind == "secret"
+        } == {"check_code"}
+
     def test_describes_every_provider(self) -> None:
         # A provider missing here is unconfigurable however complete its client
         # is: the setup form has nothing to render.
@@ -74,6 +108,11 @@ class TestProviderDefinitions:
             (ProviderId.MOONRAKER, MoonrakerClient),
             (ProviderId.BAMBU_LAN, BambuClient),
             (ProviderId.PRUSALINK, PrusaLinkClient),
+            (ProviderId.FLASHFORGE, FlashForgeClient),
+            (ProviderId.CREALITY_LAN, CrealityLanClient),
+            (ProviderId.DUET, DuetClient),
+            (ProviderId.ULTIMAKER, UltiMakerClient),
+            (ProviderId.RAISE3D, Raise3DClient),
             (ProviderId.OCTOPRINT, OctoPrintClient),
             (ProviderId.ELEGOO_CENTAURI, ElegooCentauriClient),
         ],
@@ -106,6 +145,22 @@ class TestProviderDefinitions:
 
 
 class TestSetupOptions:
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "sovol_sv08",
+            "sovol_sv06_ace",
+            "sovol_zero",
+            "snapmaker_u1",
+            "ratrig_ratos",
+            "voron_moonraker",
+        ],
+    )
+    def test_maps_supported_moonraker_variants(self, kind: str) -> None:
+        (option,) = [entry for entry in SETUP_OPTIONS if entry.kind == kind]
+        assert option.provider_id is ProviderId.MOONRAKER
+        assert option.variant == kind
+
     def test_offers_a_setup_path_for_every_provider(self) -> None:
         assert {option.provider_id for option in SETUP_OPTIONS} == set(ProviderId)
 

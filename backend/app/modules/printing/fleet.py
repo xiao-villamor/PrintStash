@@ -79,6 +79,7 @@ from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
+    can_schedule_printer,
     capabilities_for_provider,
     routing_capabilities,
 )
@@ -209,14 +210,12 @@ def build_routing_snapshot(
     if printer_ids:
         for row in session.exec(
             select(PrinterMaterialSlot).where(
-                PrinterMaterialSlot.printer_id.in_(printer_ids)  # type: ignore[union-attr]
+                col(PrinterMaterialSlot.printer_id).in_(printer_ids)
             )
         ).all():
             slots_by_printer.setdefault(row.printer_id, []).append(row)
         for row in session.exec(
-            select(PrinterTool).where(
-                PrinterTool.printer_id.in_(printer_ids)  # type: ignore[union-attr]
-            )
+            select(PrinterTool).where(col(PrinterTool.printer_id).in_(printer_ids))
         ).all():
             tools_by_printer.setdefault(row.printer_id, []).append(row)
     requirements_by_file: dict[int, list[ArtifactMaterialRequirement]] = {}
@@ -236,13 +235,13 @@ def build_routing_snapshot(
             )
         for row in session.exec(
             select(ArtifactMaterialRequirement).where(
-                ArtifactMaterialRequirement.file_id.in_(file_ids)  # type: ignore[union-attr]
+                col(ArtifactMaterialRequirement.file_id).in_(file_ids)
             )
         ).all():
             requirements_by_file.setdefault(row.file_id, []).append(row)
         for file_id, nozzle in session.exec(
             select(Metadata.file_id, Metadata.nozzle_diameter_mm).where(
-                Metadata.file_id.in_(file_ids)  # type: ignore[union-attr]
+                col(Metadata.file_id).in_(file_ids)
             )
         ).all():
             nozzle_by_file[int(file_id)] = nozzle
@@ -529,10 +528,9 @@ def choose_printer(
         return artifact_format is None or caps.accepts_format(artifact_format)
 
     def ready(printer: Printer) -> bool:
-        caps = support[printer.provider]
-        if caps is None or not caps.can_upload or not caps.can_start:
-            return False
-        return _idle(session, printer, snapshot)
+        return can_schedule_printer(support[printer.provider]) and _idle(
+            session, printer, snapshot
+        )
 
     def feed_reason(printer: Printer) -> str | None:
         if (
@@ -1645,12 +1643,20 @@ def update_routing(
     printer_id: int,
     payload: PrinterRoutingUpdate,
     current_user: User,
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> Printer:
-    printer = session.get(Printer, printer_id)
+    begin_write(session, immediate=True)
+    printer = session.get(
+        Printer, printer_id, with_for_update=True, populate_existing=True
+    )
     if printer is None or printer.deleted_at is not None:
         raise FleetError("printer_not_found")
     if payload.is_default is not None:
         if payload.is_default:
+            caps = routing_capabilities(capabilities, printer.provider)
+            if not can_schedule_printer(caps):
+                raise FleetError("default_printer_conflict")
             for row in session.exec(
                 select(Printer).where(Printer.is_default == True)  # noqa: E712
             ).all():

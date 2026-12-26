@@ -32,14 +32,23 @@ class TestTelemetrySeries:
             tmp_path / "analytics.duckdb",
             [
                 TelemetrySample(
-                    printer.id, _at(i), state, None, nozzle, None, None, None, fan, None
+                    printer.id,
+                    _at(i),
+                    state,
+                    None,
+                    nozzle,
+                    None,
+                    None,
+                    None,
+                    fan,
+                    speed,
                 )
-                for i, state, nozzle, fan in (
-                    (0, State.PRINTING, 100, 25),
-                    (5, State.PRINTING, 200, 50),
-                    (10, State.OFFLINE, None, None),
-                    (300, State.IDLE, 0, 0),
-                    (303, State.IDLE, 1000, 100),
+                for i, state, nozzle, fan, speed in (
+                    (0, State.PRINTING, 100, 0.25, 1),
+                    (5, State.PRINTING, 200, 0.5, 1.66),
+                    (10, State.OFFLINE, None, None, None),
+                    (300, State.IDLE, 0, 0, 0),
+                    (303, State.IDLE, 1000, 1, None),
                 )
             ],
             None,
@@ -50,7 +59,7 @@ class TestTelemetrySeries:
             "/api/v1/analytics/series",
             params={
                 "printer_id": printer.id,
-                "series": "nozzle,fan",
+                "series": "nozzle,fan,speed",
                 "from": _START.isoformat(),
                 "to": _at(24 * 3600 + 1).isoformat(),
             },
@@ -65,6 +74,8 @@ class TestTelemetrySeries:
         assert result["series"]["nozzle"]["min"][:3] == [100, 0, None]
         assert result["series"]["nozzle"]["max"][:3] == [200, 1000, None]
         assert result["series"]["fan"]["last"][:3] == [50, 100, None]
+        assert result["series"]["speed"]["last"][:3] == [166, 0, None]
+        assert result["series"]["speed"]["n"][:3] == [2, 1, 0]
         assert result["coverage"][:3] == [
             {"received": 2, "expected": 60},
             {"received": 2, "expected": 60},

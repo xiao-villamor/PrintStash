@@ -23,6 +23,8 @@ from .contracts import PrinterClient, SnapshotCallback
 from .creality_cfs import CREALITY_CFS_OBJECTS, creality_cfs_report
 from .history import HistoryPage, LastRun, ProviderRun
 from .models import (
+    CHAMBER_HEATER,
+    CHAMBER_SENSOR,
     Capability,
     MachineControlConflict,
     MachineControlError,
@@ -36,6 +38,7 @@ from .models import (
     ProviderId,
     StartRefusal,
     TuningControl,
+    telemetry_counter,
 )
 from .moonraker_runs import (
     HistoryEntryError,
@@ -54,6 +57,7 @@ from .moonraker_spoolman import (
     native_spoolman_status,
     spoolman_component,
 )
+from .moonraker_variants import VariantStatus
 from .qidi_box import QIDI_BOX_OBJECTS
 
 
@@ -118,6 +122,8 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "virtual_sdcard": ["progress", "file_position", "file_size"],
     "heater_bed": ["temperature", "target"],
     "extruder": ["temperature", "target", "can_extrude"],
+    CHAMBER_SENSOR: ["temperature"],
+    CHAMBER_HEATER: ["temperature"],
     "toolhead": ["position", "homed_axes", "axis_minimum", "axis_maximum", "extruder"],
     "gcode_move": [
         "gcode_position",
@@ -356,7 +362,8 @@ class MoonrakerClient:
         return await self._request("GET", f"/printer/objects/query?{params}")
 
     async def query_status(self) -> dict[str, Any]:
-        status = await self._query_objects(SUBSCRIPTIONS)
+        variant = VariantStatus(self.config.variant)
+        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
         try:
             spool = await self._request("GET", "/server/spoolman/spool_id")
         except MoonrakerError:
@@ -369,7 +376,9 @@ class MoonrakerClient:
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
         ):
-            live_status = _without_cfs_identity(status_result["status"])
+            live_status = variant.normalize(
+                _without_cfs_identity(status_result["status"])
+            )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
             tracker = RunTracker()
@@ -784,7 +793,7 @@ class MoonrakerClient:
         jobs = result.get("jobs") if isinstance(result, Mapping) else None
         if not isinstance(jobs, list):
             raise MoonrakerError("invalid Moonraker history: expected a job list")
-        runs: list[ProviderRun] = []
+        runs: list[tuple[float, ProviderRun]] = []
         for job in jobs:
             if not isinstance(job, Mapping):
                 raise MoonrakerError("invalid Moonraker history: expected job objects")
@@ -793,10 +802,10 @@ class MoonrakerClient:
             except HistoryEntryError as exc:
                 raise MoonrakerError(str(exc)) from exc
             if run is not None:
-                runs.append(run)
-        runs.sort(key=lambda run: run.started_at)
+                runs.append((job["start_time"], run))
+        runs.sort(key=lambda entry: entry[0])
         return HistoryPage(
-            runs=tuple(runs),
+            runs=tuple(run for _, run in runs),
             complete=len(jobs) < limit,
             total_runs=await self._total_jobs(),
         )
@@ -809,7 +818,7 @@ class MoonrakerClient:
         result = data.get("result")
         totals = result.get("job_totals") if isinstance(result, Mapping) else None
         total = totals.get("total_jobs") if isinstance(totals, Mapping) else None
-        return total if isinstance(total, int) and not isinstance(total, bool) else None
+        return telemetry_counter(total) if isinstance(total, (int, float)) else None
 
     def _ws_url(self) -> str:
         if self.base_url.startswith("https://"):
@@ -879,10 +888,11 @@ class MoonrakerClient:
                             )
 
                     request_id += 1
+                    variant = VariantStatus(self.config.variant)
                     subscribe_payload = {
                         "jsonrpc": "2.0",
                         "method": "printer.objects.subscribe",
-                        "params": {"objects": SUBSCRIPTIONS},
+                        "params": {"objects": variant.objects(SUBSCRIPTIONS)},
                         "id": request_id,
                     }
                     await websocket.send(json.dumps(subscribe_payload))
@@ -917,14 +927,14 @@ class MoonrakerClient:
                                 if isinstance(result, Mapping)
                                 else {}
                             )
-                            if status:
+                            if isinstance(status, Mapping) and status:
                                 runs.observe_status(status)
                                 if runs.has_file:
                                     runs.observe_history_job(
                                         await self._latest_history_job()
                                     )
                                 await on_status(
-                                    _with_run(_without_cfs_identity(status), runs)
+                                    _subscription_status(status, runs, variant)
                                 )
                             continue
 
@@ -935,7 +945,7 @@ class MoonrakerClient:
                                 if isinstance(status, Mapping):
                                     runs.observe_status(status)
                                     await on_status(
-                                        _with_run(_without_cfs_identity(status), runs)
+                                        _subscription_status(status, runs, variant)
                                     )
                             continue
                         if message.get("method") == "notify_history_changed":
@@ -1104,8 +1114,11 @@ def _without_cfs_identity(status: Mapping[str, Any]) -> dict[str, Any]:
     return shared
 
 
-def _with_run(status: dict[str, Any], runs: RunTracker) -> dict[str, Any]:
+def _subscription_status(
+    frame: Mapping[str, Any], runs: RunTracker, variant: VariantStatus
+) -> dict[str, Any]:
     """Attach a changed run identity to the status delta it belongs to."""
+    status = variant.normalize(_without_cfs_identity(frame))
     run = runs.changed()
     if run is None:
         return status

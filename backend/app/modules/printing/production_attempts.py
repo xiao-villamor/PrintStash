@@ -318,8 +318,8 @@ def _merge_history(attempt: ProductionAttempt, run: ProviderRun) -> None:
         attempt.provider_finished_at = _naive_utc(run.finished_at)
     if attempt.provider_job_id is None:
         attempt.provider_job_id = run.run_id
-    if attempt.actual_duration_s is None and run.print_duration_s is not None:
-        attempt.actual_duration_s = int(run.print_duration_s)
+    if attempt.actual_duration_s is None and run.observed_duration_s is not None:
+        attempt.actual_duration_s = run.observed_duration_s
     if attempt.filament_used_mm is None:
         attempt.filament_used_mm = run.filament_used_mm
     if run.energy_fields:

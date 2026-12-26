@@ -65,6 +65,22 @@ class PrinterProvider(str, Enum):
     PRUSALINK = "prusalink"
     ELEGOO_CENTAURI = "elegoo_centauri"
     OCTOPRINT = "octoprint"
+    FLASHFORGE = "flashforge"
+    CREALITY_LAN = "creality_lan"
+    DUET = "duet"
+    ULTIMAKER = "ultimaker"
+    RAISE3D = "raise3d"
+
+
+MONITORING_PROVIDERS = frozenset(
+    {
+        PrinterProvider.FLASHFORGE,
+        PrinterProvider.CREALITY_LAN,
+        PrinterProvider.DUET,
+        PrinterProvider.ULTIMAKER,
+        PrinterProvider.RAISE3D,
+    }
+)
 
 
 class PrintJobState(str, Enum):

@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  PrinterConnectionFields,
+  type MonitorCredentials,
+} from "@/components/printer-connection-fields";
 import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
@@ -14,7 +18,7 @@ import { PrinterSettingsReview } from "@/features/printers/settings-review";
 import { knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useRef, useState } from "react";
 import type { OutletChange } from "@/features/printers/energy";
 import { Link } from "@/lib/link";
 import {
@@ -32,6 +36,9 @@ import { useAuth } from "@/lib/auth-context";
 import {
   PRINTER_MODEL_OPTIONS,
   PRINTER_SETUP_OPTIONS,
+  canSchedulePrinter,
+  isMonitoringOnly,
+  providerAddress,
   providerLabel,
   setupProviderFields,
   type PrinterSetupKind,
@@ -149,12 +156,6 @@ function parseSetupKind(value: string): PrinterSetupKind | null {
   return PRINTER_SETUP_OPTIONS.find((option) => option.value === value)?.value ?? null;
 }
 
-/** A host or IP, optionally with a scheme, port and path; `://` or `http://` alone is not one. */
-function looksLikePrinterAddress(value: string): boolean {
-  const rest = value.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
-  return /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:\d{1,5})?(\/\S*)?$/i.test(rest);
-}
-
 export function PrintersPage() {
   const { deletePrinter } = usePrinterCatalogCommands();
   const queryClient = useQueryClient();
@@ -167,7 +168,7 @@ export function PrintersPage() {
   // queryKeys.printers, so this list refetches itself after add/delete.
   const printersQuery = usePrinters({ refetchInterval: 15_000 });
   const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
-  const printablePrinters = useMemo(
+  const permittedPrinters = useMemo(
     () => printers.filter((printer) => printer.access.can_print),
     [printers],
   );
@@ -206,7 +207,13 @@ export function PrintersPage() {
   }
   const [queueView, setQueueView] = useState<FleetQueueView>("queued");
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
-  const canSeeQueue = Boolean(user?.is_superuser || printablePrinters.length);
+  const canSeeQueue = Boolean(user?.is_superuser || permittedPrinters.length);
+  const queuePrinters = useMemo(
+    () => permittedPrinters.filter(canSchedulePrinter),
+    [permittedPrinters],
+  );
+  const addJob =
+    queuePrinters.length || printers.length === 0 ? () => setAddJobOpen(true) : undefined;
   const manageablePrinters = printers.filter((printer) => printer.access.can_admin);
   const canManagePrinters = Boolean(user?.is_superuser || manageablePrinters.length);
   const viewAllowed = {
@@ -323,7 +330,7 @@ export function PrintersPage() {
       <>
         {addJobOpen && (
           <Suspense fallback={null}>
-            <FleetAddJobDialog open onClose={() => setAddJobOpen(false)} printers={printers} />
+            <FleetAddJobDialog open onClose={() => setAddJobOpen(false)} printers={queuePrinters} />
           </Suspense>
         )}
         <ConfirmModal
@@ -365,27 +372,19 @@ export function PrintersPage() {
                   <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Refresh")}
                 </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    if (activeView === "queue") {
-                      setAddJobOpen(true);
-                      return;
-                    }
-                    if (!user?.is_superuser) return;
-                    setAddOpen(true);
-                  }}
-                  disabled={
-                    activeView === "queue" ? !printablePrinters.length : !user?.is_superuser
-                  }
-                >
-                  <Plus className="h-4 w-4" aria-hidden />
-                  {activeView === "queue"
-                    ? uiText("Add to queue")
-                    : user?.is_superuser
-                      ? uiText("Add printer")
-                      : uiText("Admin required")}
-                </Button>
+                {activeView === "queue" ? (
+                  addJob && (
+                    <Button size="sm" onClick={addJob} disabled={queuePrinters.length === 0}>
+                      <Plus className="h-4 w-4" aria-hidden />
+                      {uiText("Add to queue")}
+                    </Button>
+                  )
+                ) : (
+                  <Button size="sm" onClick={() => setAddOpen(true)} disabled={!user?.is_superuser}>
+                    <Plus className="h-4 w-4" aria-hidden />
+                    {uiText(user?.is_superuser ? "Add printer" : "Admin required")}
+                  </Button>
+                )}
               </>
             }
           />
@@ -568,11 +567,7 @@ export function PrintersPage() {
 
           {activeView === "analytics" && <FleetAnalytics />}
           {activeView === "queue" && (
-            <FleetQueuePanel
-              initialView={queueView}
-              onAdd={() => setAddJobOpen(true)}
-              printers={printablePrinters}
-            />
+            <FleetQueuePanel initialView={queueView} onAdd={addJob} printers={printers} />
           )}
           {activeView === "maintenance" && (
             <FleetMaintenancePanel
@@ -768,6 +763,8 @@ function FleetPrinterCard({
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const menuOpener = useRef<HTMLAnchorElement | null>(null);
   const status = liveStatus(printer, row);
+  const monitoring = isMonitoringOnly(printer);
+  const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
   const hold = routingHold(printer, row);
   const progress = row?.progress == null ? null : row.progress * 100;
   // Older servers publish only the display label for each loaded slot.
@@ -849,6 +846,13 @@ function FleetPrinterCard({
                   </Heading>
                   <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">
                     {providerLabel(printer)}
+                    {monitoring && (
+                      <>
+                        {" · "}
+                        {uiText("Read-only")}
+                        {address && ` · ${address}`}
+                      </>
+                    )}
                     {!grouped && printer.group ? ` · ${printer.group}` : ""}
                   </p>
                 </div>
@@ -1137,8 +1141,10 @@ const MODEL_BRANDS = [
   "Voron",
   "RatRig",
   "Sovol",
+  "Snapmaker",
   "Anycubic",
   "Flashforge",
+  "UltiMaker",
   "Qidi",
 ];
 
@@ -1324,14 +1330,8 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [modelName, setModelName] = useState("");
   const [setupKind, setSetupKind] = useState<PrinterSetupKind>("moonraker");
   const [url, setUrl] = useState("");
-  const addressInput = useRef<HTMLInputElement>(null);
-  const addressProblem =
-    url.trim() !== "" && !looksLikePrinterAddress(url)
-      ? uiText("Enter an address like http://192.168.1.20:7125")
-      : "";
-  useEffect(() => {
-    addressInput.current?.setCustomValidity(addressProblem);
-  }, [addressProblem]);
+  const setup = setupProviderFields(setupKind);
+  const [credentials, setCredentials] = useState<MonitorCredentials>({});
   const [moonrakerKey, setMoonrakerKey] = useState("");
   const [bambuSerial, setBambuSerial] = useState("");
   const [bambuAccessCode, setBambuAccessCode] = useState("");
@@ -1359,17 +1359,31 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
       const payload: PrinterCreate = {
         name: name.trim(),
         model_name: modelName || undefined,
-        ...setupProviderFields(setupKind),
+        ...setup,
         notes: notes || undefined,
       };
-      if (setupKind === "moonraker" || setupKind === "elegoo_neptune4") {
+      if (setup.provider === "moonraker") {
         payload.moonraker_url = url.trim();
         payload.api_key = moonrakerKey || undefined;
-      } else if (setupKind === "bambu_lan") {
+      } else if (setup.provider === "creality_lan") {
+        payload.creality_url = url.trim();
+      } else if (setup.provider === "ultimaker") {
+        payload.ultimaker_url = url.trim();
+      } else if (setup.provider === "raise3d") {
+        payload.raise3d_url = url.trim();
+        payload.raise3d_password = credentials.raise3d_password;
+      } else if (setup.provider === "duet") {
+        payload.duet_url = url.trim();
+        if (credentials.duet_password) payload.duet_password = credentials.duet_password;
+      } else if (setup.provider === "bambu_lan") {
         payload.bambu_host = url.trim();
         payload.bambu_serial = bambuSerial.trim();
         payload.bambu_access_code = bambuAccessCode;
-      } else if (setupKind === "prusalink") {
+      } else if (setup.provider === "flashforge") {
+        payload.flashforge_url = url.trim();
+        payload.flashforge_serial = credentials.flashforge_serial?.trim();
+        payload.flashforge_check_code = credentials.flashforge_check_code?.trim();
+      } else if (setup.provider === "prusalink") {
         payload.prusalink_url = url.trim();
         payload.prusalink_auth_mode = prusaAuthMode;
         if (prusaAuthMode === "digest") {
@@ -1378,17 +1392,14 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         } else {
           payload.prusalink_api_key = prusaSecret;
         }
-      } else if (
-        setupKind === "elegoo_centauri_carbon" ||
-        setupKind === "elegoo_centauri_carbon_2"
-      ) {
+      } else if (setup.provider === "elegoo_centauri") {
         payload.elegoo_centauri_host = url.trim();
         if (setupKind === "elegoo_centauri_carbon_2") {
           payload.elegoo_centauri_access_code = centauriAccessCode;
         } else {
           payload.elegoo_centauri_mainboard_id = centauriMainboardId.trim() || undefined;
         }
-      } else if (setupKind === "octoprint") {
+      } else if (setup.provider === "octoprint") {
         payload.octoprint_url = url.trim();
         payload.octoprint_api_key = octoprintApiKey;
       }
@@ -1448,6 +1459,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                     if (kind === null) return;
                     setSetupKind(kind);
                     setUrl("");
+                    setCredentials({});
                   }}
                   className={inputClasses}
                 >
@@ -1466,41 +1478,14 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                   {PRINTER_SETUP_OPTIONS.find((option) => option.value === setupKind)?.description}
                 </p>
               </div>
-              <FormField
-                htmlFor="printer-address"
-                label={
-                  setupKind === "prusalink"
-                    ? uiText("PrusaLink URL")
-                    : setupKind === "octoprint"
-                      ? uiText("OctoPrint URL")
-                      : setupKind === "moonraker"
-                        ? uiText("Moonraker URL")
-                        : setupKind === "elegoo_neptune4"
-                          ? uiText("Printer URL")
-                          : uiText("Printer host or IP")
-                }
-                hint={uiText(
-                  "Use the printer's IP address. Names ending in .local usually can't be resolved from the PrintStash container.",
-                )}
-                hintId="printer-address-hint"
-              >
-                <Input
-                  id="printer-address"
-                  ref={addressInput}
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  aria-describedby="printer-address-hint"
-                  placeholder={
-                    setupKind === "prusalink" || setupKind === "octoprint"
-                      ? "http://192.168.1.50"
-                      : setupKind === "moonraker" || setupKind === "elegoo_neptune4"
-                        ? "http://192.168.1.50:7125"
-                        : "192.168.1.50"
-                  }
-                  required
-                />
-              </FormField>
-              {(setupKind === "moonraker" || setupKind === "elegoo_neptune4") && (
+              <PrinterConnectionFields
+                setup={setup}
+                url={url}
+                setUrl={setUrl}
+                credentials={credentials}
+                setCredentials={setCredentials}
+              />
+              {setup.provider === "moonraker" && (
                 <FormField
                   htmlFor="moonraker-api-key"
                   label={
@@ -1523,7 +1508,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                   />
                 </FormField>
               )}
-              {setupKind === "bambu_lan" && (
+              {setup.provider === "bambu_lan" && (
                 <>
                   <FormField htmlFor="bambu-serial" label={uiText("Printer serial")}>
                     <Input
@@ -1544,7 +1529,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                   </FormField>
                 </>
               )}
-              {setupKind === "prusalink" && (
+              {setup.provider === "prusalink" && (
                 <>
                   <FormField htmlFor="prusalink-auth" label={uiText("Authentication")}>
                     <select
@@ -1586,7 +1571,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                   </FormField>
                 </>
               )}
-              {setupKind === "octoprint" && (
+              {setup.provider === "octoprint" && (
                 <FormField htmlFor="octoprint-api-key" label={uiText("API key")}>
                   <Input
                     id="octoprint-api-key"

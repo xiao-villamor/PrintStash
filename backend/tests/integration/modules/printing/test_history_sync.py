@@ -32,13 +32,17 @@ from app.db.models import (
     PrinterProvider,
     PrinterStatus,
     PrintJob,
+    PrintJobState,
     WorkPriority,
 )
-from app.modules.printing import history_sync
+from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
+from app.modules.printing import history_sync, production_attempts
 from app.modules.work.contracts import JobOutcome
 from tests.factories import a_gcode_artifact, build_printer
 
 SOURCE = history_sync.HistorySyncSource()
+ADDED = datetime(2026, 1, 1, 12)
 
 
 def _pending(session: Session, *, now: datetime | None = None, limit: int = 10):
@@ -167,6 +171,113 @@ class TestRequests:
 
 
 class TestSync:
+    @pytest.fixture
+    def watched_ultimaker(self, db_session, make_printer, make_print_job):
+        printer = make_printer(provider=PrinterProvider.ULTIMAKER, created_at=ADDED)
+        artifact = a_gcode_artifact(db_session, "Cube")
+        watched = make_print_job(
+            artifact,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="external",
+            error=PROVIDER_JOB_DISAPPEARED,
+            provider_job_id="5504ddbe-b785-4aba-8e98-e18851fe0f09",
+            started_at=ADDED,
+            finished_at=ADDED + timedelta(minutes=5),
+        )
+        _requested(db_session, printer)
+        old = _run(ADDED - timedelta(minutes=5), filename=artifact.original_filename)
+        return printer, watched, replace(old, run_id=watched.provider_job_id)
+
+    @pytest.mark.parametrize(
+        ("existing", "cursor"),
+        [
+            pytest.param([], None, id="first"),
+            pytest.param(
+                [replace(_run(ADDED + timedelta(hours=1)), run_id="newer")],
+                ADDED + timedelta(hours=1),
+                id="resuming",
+            ),
+        ],
+    )
+    def test_recovers_a_watched_ultimaker_run_before_the_cutoff(
+        self, db_session, watched_ultimaker, existing, cursor, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        monkeypatch.setattr(history_sync, "MAX_PAGES", 1)
+        printer, watched, old = watched_ultimaker
+        history = _History([replace(old, run_id="other"), *existing])
+        first = _sync(db_session, printer, history)
+        assert first.imported == len(existing)
+        history.runs.insert(1, old)
+
+        report = _sync(db_session, printer, history)
+        again = _sync(db_session, printer, history)
+
+        assert (report.updated, report.imported, report.error) == (1, 0, None)
+        assert (watched.state, watched.error) == (PrintJobState.COMPLETED, None)
+        assert len(_attempts(db_session, printer)) == 1 + len(existing)
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert sync.cursor == cursor
+        assert (again.read, again.updated, again.imported) == (0, 0, 0)
+
+    def test_reconciles_a_retained_ultimaker_attempt(
+        self, db_session, watched_ultimaker
+    ) -> None:
+        printer, watched, old = watched_ultimaker
+        production_attempts.record(db_session, watched)
+        db_session.commit()
+        db_session.delete(watched)
+        db_session.commit()
+
+        report = _sync(db_session, printer, _History([old]))
+
+        assert (report.updated, report.imported, report.error) == (1, 0, None)
+        assert _attempts(db_session, printer) == []
+        attempt = db_session.exec(select(ProductionAttempt)).one()
+        assert (attempt.provider_job_id, attempt.state, attempt.error) == (
+            old.run_id,
+            PrintJobState.COMPLETED,
+            None,
+        )
+
+    def test_stops_an_oversized_recovery_without_advancing(
+        self, db_session, watched_ultimaker, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "MAX_RECOVERY_RUNS", 1)
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        printer, watched, old = watched_ultimaker
+        history = _History([replace(old, run_id="other"), old])
+
+        report = _sync(db_session, printer, history)
+
+        assert report.error == "provider_history_incomplete"
+        assert db_session.get_one(PrinterHistorySync, printer.id).cursor is None
+        assert watched.error == PROVIDER_JOB_DISAPPEARED
+        assert _pending(db_session) == []
+
+    def test_late_tied_run_survives_job_continuation(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        monkeypatch.setattr(history_sync, "MAX_PAGES", 1)
+        start = printer.created_at + timedelta(hours=1)
+        a, b, c = [replace(_run(start), run_id=key) for key in "ABC"]
+        later = replace(_run(start + timedelta(hours=1)), run_id="D")
+        _requested(db_session, printer)
+        assert _sync(db_session, printer, _History([b])).complete
+        history = _History([a, b, c, later])
+
+        reports = [_sync(db_session, printer, history) for _ in range(4)]
+
+        assert [r.imported for r in reports] == [1, 1, 1, 0]
+        assert [r.read for r in reports] == [1, 1, 1, 0]
+        assert reports[-1].complete
+        assert _pending(db_session) == []
+        assert sorted(
+            job.provider_job_id for job in _attempts(db_session, printer)
+        ) == list("ABCD")
+
     def test_first_read_starts_when_the_printer_was_added(
         self, db_session, printer
     ) -> None:

@@ -17,11 +17,16 @@ from app.modules.printing import printer_provider
 from app.modules.printing.bambu_adapter import BambuLanProvider
 from app.modules.printing.printer_provider import (
     PROVIDERS,
+    CrealityLanProvider,
+    DuetProvider,
     ElegooCentauriProvider,
+    FlashForgeProvider,
     MoonrakerProvider,
     OctoPrintProvider,
     ProviderError,
     PrusaLinkProvider,
+    Raise3DProvider,
+    UltiMakerProvider,
     build_provider_registry,
     get_provider_client,
     register,
@@ -34,6 +39,11 @@ ADAPTERS = {
     PrinterProvider.PRUSALINK: PrusaLinkProvider,
     PrinterProvider.OCTOPRINT: OctoPrintProvider,
     PrinterProvider.ELEGOO_CENTAURI: ElegooCentauriProvider,
+    PrinterProvider.CREALITY_LAN: CrealityLanProvider,
+    PrinterProvider.DUET: DuetProvider,
+    PrinterProvider.RAISE3D: Raise3DProvider,
+    PrinterProvider.ULTIMAKER: UltiMakerProvider,
+    PrinterProvider.FLASHFORGE: FlashForgeProvider,
 }
 
 
@@ -118,6 +128,11 @@ class TestBuildProviderRegistry:
             "prusalink",
             "octoprint",
             "elegoo_centauri",
+            "creality_lan",
+            "duet",
+            "flashforge",
+            "ultimaker",
+            "raise3d",
         ]
 
 

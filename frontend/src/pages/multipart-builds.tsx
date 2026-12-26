@@ -20,6 +20,7 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError } from "@/lib/errors";
 import { usePrinters } from "@/lib/queries";
+import { isDispatchDestination } from "@/lib/printer-providers";
 import { requestKey } from "@/lib/request-key";
 import { modelDetailOptions } from "@/features/library/model-detail";
 import { multipartDetailOptions } from "@/features/library/multipart";
@@ -403,7 +404,7 @@ function BuildDetail({ id }: { id: number }) {
   const printerQuery = usePrinters();
   const printers = denied(printerQuery.error)
     ? []
-    : (printerQuery.data ?? []).filter((printer) => printer.access.can_print);
+    : (printerQuery.data ?? []).filter(isDispatchDestination);
   const build = denied(detail.error) ? undefined : detail.data;
   const commands = useBuildCommands();
   const [error, setError] = useState<MessageKey | null>(null);
@@ -569,6 +570,8 @@ function BuildPart({
   const [units, setUnits] = useState(1);
   const [countOverride, setCountOverride] = useState<number | null>(null);
   const [printer, setPrinter] = useState("");
+  const destination = printers.find((item) => String(item.id) === printer);
+  const canRoute = printer ? destination !== undefined : user?.is_superuser === true;
   const [acceptedExcess, setAcceptedExcess] = useState<number | null>(null);
   const count =
     countOverride ??
@@ -673,6 +676,7 @@ function BuildPart({
         onSubmit={(event) =>
           validation.handle(event, () => {
             event.preventDefault();
+            if (!canRoute) return;
             void mutate(() =>
               queueBuildPart(build.id, part.id, {
                 version: build.version,
@@ -680,8 +684,8 @@ function BuildPart({
                 job_count: count,
                 confirm_excess: excessAccepted,
                 routing: {
-                  strategy: printer ? "manual" : "least_busy",
-                  printer_id: printer ? Number(printer) : undefined,
+                  strategy: destination ? "manual" : "least_busy",
+                  printer_id: destination?.id,
                 },
               }),
             );
@@ -729,6 +733,11 @@ function BuildPart({
                 value={printer}
                 onChange={(event) => setPrinter(event.target.value)}
               >
+                {printer && !destination && (
+                  <option value={printer} disabled>
+                    {t("build.choosePrinter")}
+                  </option>
+                )}
                 <option value="">
                   {t(user?.is_superuser ? "build.automatic" : "build.choosePrinter")}
                 </option>
@@ -756,7 +765,7 @@ function BuildPart({
               disabled ||
               !part.queueable ||
               part.unreserved_units === 0 ||
-              (!user?.is_superuser && !printer) ||
+              !canRoute ||
               (excess > 0 && !excessAccepted)
             }
           >

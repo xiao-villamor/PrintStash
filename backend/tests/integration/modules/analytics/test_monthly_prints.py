@@ -4,12 +4,14 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from app.db.models import File, PrintJobState
+from app.db.models import File, PrinterProvider, PrintJobState
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.modules.analytics.monthly_prints import (
     MonthlyPrinterTotals,
     monthly_printer_totals,
 )
 from app.modules.library.model_views.statistics import print_statistics, stats_window
+from app.modules.printing import production_attempts
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 
 JANUARY = datetime(2026, 1, 31, 23, 59, tzinfo=UTC)
@@ -17,6 +19,48 @@ FEBRUARY = datetime(2026, 2, 1, tzinfo=UTC)
 
 
 class TestMonthlyPrinterTotals:
+    @pytest.mark.parametrize("purged", [True, False])
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.DUET, PrinterProvider.MOONRAKER]
+    )
+    def test_keeps_unknown_results_out_of_totals_after_printer_changes(
+        self,
+        db_session,
+        make_file,
+        make_model,
+        make_printer,
+        make_print_job,
+        purged,
+        provider,
+    ):
+        printer = make_printer(provider=provider)
+        job = make_print_job(
+            make_file(make_model()),
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="external",
+            started_at=JANUARY,
+            finished_at=FEBRUARY,
+            error=PROVIDER_JOB_DISAPPEARED,
+        )
+        production_attempts.record(db_session, job, observed=True, end_observed=False)
+        db_session.commit()
+        expected = 0 if provider == PrinterProvider.DUET else 1
+        assert sum(row.failed for row in monthly_printer_totals(db_session)) == expected
+
+        if purged:
+            job.printer_id = None
+            db_session.flush()
+            db_session.delete(printer)
+        else:
+            printer.provider = (
+                PrinterProvider.MOONRAKER
+                if provider == PrinterProvider.DUET
+                else PrinterProvider.DUET
+            )
+        db_session.commit()
+        assert sum(row.failed for row in monthly_printer_totals(db_session)) == expected
+
     def test_reconciles_completed_counts_filament_cost(
         self, db_session, make_model, make_file, make_printer, make_print_job
     ):

@@ -36,6 +36,9 @@ from .models import (
     ProviderError,
     ProviderId,
     progress_fraction,
+    remaining_minutes,
+    telemetry_counter,
+    telemetry_number,
 )
 
 
@@ -88,7 +91,8 @@ _CC1_OUTCOMES = {
     3: RunOutcome.CANCELLED,  # stopped before the last layer
 }
 _CC2_OUTCOMES = {1: RunOutcome.COMPLETED, 2: RunOutcome.CANCELLED}
-_BUSY_STATES = frozenset({"printing", "paused", "busy"})
+_ACTIVE_PRINT_STATES = frozenset({"printing", "paused"})
+_BUSY_STATES = _ACTIVE_PRINT_STATES | {"busy"}
 
 
 class _PrintStep(IntEnum):
@@ -140,6 +144,35 @@ def _step_state(step: _PrintStep, machine: Collection[int], *, carbon_2: bool) -
     if set(machine) <= {_CarbonMachine.IDLE, _CarbonMachine.RECEIVING_FILE}:
         return "standby"
     return "busy"
+
+
+def _print_state(status: object, *, carbon_2: bool) -> str:
+    print_state = getattr(status, "print_status", None)
+    state_map = {
+        5: "paused",
+        6: "paused",
+        7: "cancelled",
+        8: "cancelled",
+        9: "complete",
+        12: "printing",
+        13: "printing",
+        14: "error",
+        18: "printing",
+        27: "paused",
+        28: "paused",
+        29: "paused",
+    }
+    machine = getattr(status, "current_status", None)
+    if machine is None:
+        machine = ()
+    if carbon_2 and _CARBON_2_CALIBRATING_PID in machine:
+        return "busy"
+    if print_state in _PrintStep:
+        return _step_state(_PrintStep(print_state), machine, carbon_2=carbon_2)
+    return state_map.get(
+        cast(int, print_state),
+        "standby" if print_state is None else "unknown",
+    )
 
 
 def _history_instant(value: object) -> datetime | None:
@@ -205,6 +238,9 @@ def _reported_progress(
         if isinstance(info, Mapping)
         else getattr(status, "progress", None)
     )
+    cc2 = raw.get("_cc2")
+    if isinstance(cc2, Mapping) and "reported_progress" in cc2:
+        return progress_fraction(cc2["reported_progress"])
     progress = progress_fraction(value)
     if "_cc2" in raw and value == 0:
         result = getattr(connection, "_last_full_result", None)
@@ -213,10 +249,75 @@ def _reported_progress(
             if (
                 getattr(connection, "_latest_status", None) is not status
                 or not isinstance(machine, Mapping)
-                or "progress" not in machine
+                or telemetry_number(machine.get("progress")) != 0
             ):
                 return None
     return progress
+
+
+def _part_cooling(raw: Mapping[str, Any]) -> float | None:
+    if "_cc2" in raw:
+        cc2 = raw["_cc2"]
+        value = cc2.get("model_fan_pwm") if isinstance(cc2, Mapping) else None
+        scale = 255
+    else:
+        fans = raw.get("CurrentFanSpeed")
+        if not isinstance(fans, Mapping):
+            return None
+        value = fans.get("ModelFan", fans.get("ModeFan"))
+        scale = 100
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value / scale if 0 <= value <= scale else None
+
+
+def _carbon_speed(raw: Mapping[str, Any]) -> float | None:
+    info = raw.get("PrintInfo")
+    if "_cc2" in raw or not isinstance(info, Mapping):
+        return None
+    value = info.get("PrintSpeedPct")
+    if isinstance(value, (int, float)) and value in (50, 100, 130, 160):
+        return value / 100
+    return None
+
+
+def _carbon_remaining_minutes(info: Mapping[str, Any]) -> int | None:
+    elapsed = telemetry_number(info.get("CurrentTicks"))
+    total = telemetry_number(info.get("TotalTicks"))
+    if (
+        elapsed is None
+        or total is None
+        or not 0 <= elapsed <= total < 2**31
+        or total == 0
+    ):
+        return None
+    return remaining_minutes(total - elapsed)
+
+
+def _reported_layer(value: object) -> int | None:
+    layer = telemetry_counter(value)
+    return layer if layer is not None and layer > 0 else None
+
+
+def _live_print_stats(state: str, raw: Mapping[str, Any]) -> dict[str, int | None]:
+    minutes = current = total = None
+    info = raw.get("PrintInfo")
+    if state in _ACTIVE_PRINT_STATES and isinstance(info, Mapping):
+        current = _reported_layer(info.get("CurrentLayer"))
+        if "_cc2" in raw:
+            cc2 = raw["_cc2"]
+            if isinstance(cc2, Mapping):
+                minutes = remaining_minutes(cc2.get("remaining_time_sec"))
+        else:
+            minutes = _carbon_remaining_minutes(info)
+            total = _reported_layer(info.get("TotalLayer"))
+            if current is not None and total is not None and current > total:
+                current = total = None
+    return {
+        "remaining_minutes": minutes,
+        "external_current_layer": current,
+        "external_total_layers": total,
+    }
 
 
 def _sdcp_data(message: object) -> Mapping[str, Any]:
@@ -241,6 +342,59 @@ def _is_cc2_refusal(error: Exception) -> bool:
 def _acknowledges_start(reply: object) -> bool:
     ack = _sdcp_data(reply).get("Ack")
     return isinstance(ack, int) and not isinstance(ack, bool) and ack == 0
+
+
+def _carbon_2_run_changed(previous: Mapping[str, Any], incoming: object) -> bool:
+    if not isinstance(incoming, Mapping):
+        return False
+    if any(
+        key in incoming and incoming[key] != previous.get(key)
+        for key in ("uuid", "filename")
+    ):
+        return True
+    before = telemetry_number(previous.get("print_duration"))
+    after = telemetry_number(incoming.get("print_duration"))
+    return before is not None and after is not None and 0 <= after < before
+
+
+class _Carbon2Printer(CC2Printer):
+    def _fill_total_layer(self, payload: dict[str, Any]) -> None:
+        """Preserve native measurements on this frame and skip the file-list lookup."""
+        result = self._last_full_result
+        if result is None:
+            return
+        fans = result.get("fans")
+        model = fans.get("fan") if isinstance(fans, Mapping) else None
+        machine = result.get("machine_status")
+        payload["_cc2"]["model_fan_pwm"] = (
+            model.get("speed") if isinstance(model, Mapping) else None
+        )
+        payload["_cc2"]["reported_progress"] = (
+            machine.get("progress") if isinstance(machine, Mapping) else None
+        )
+
+    def _apply_push(self, result: dict[str, Any]) -> None:
+        """Expire the previous job's readings before pycentauri merges the delta."""
+        if self._last_full_result is not None and self._latest_status is not None:
+            previous = self._last_full_result.get("print_status")
+            active = (
+                _print_state(self._latest_status, carbon_2=True) in _ACTIVE_PRINT_STATES
+            )
+            changed = isinstance(previous, dict) and _carbon_2_run_changed(
+                previous, result.get("print_status")
+            )
+            if not active or changed:
+                machine = self._last_full_result.get("machine_status")
+                if isinstance(machine, dict):
+                    machine.pop("progress", None)
+                if isinstance(previous, dict):
+                    for key in (
+                        "remaining_time_sec",
+                        "current_layer",
+                        "print_duration",
+                    ):
+                        previous.pop(key, None)
+        super()._apply_push(result)
 
 
 class _CentauriConnection(Protocol):
@@ -325,7 +479,7 @@ class ElegooCentauriClient:
                         "elegoo_centauri_access_code_required",
                         code="provider_credentials_missing",
                     )
-                connect = cast(AsyncAction, CC2Printer.connect)
+                connect = cast(AsyncAction, _Carbon2Printer.connect)
                 return cast(
                     _CentauriConnection,
                     await _call_supported_kwargs(
@@ -415,34 +569,9 @@ class ElegooCentauriClient:
     def normalize_status(
         status: object, *, connection: _CentauriConnection | None = None
     ) -> dict[str, Any]:
-        print_state = getattr(status, "print_status", None)
-        state_map = {
-            5: "paused",
-            6: "paused",
-            7: "cancelled",
-            8: "cancelled",
-            9: "complete",
-            12: "printing",
-            13: "printing",
-            14: "error",
-            18: "printing",
-            27: "paused",
-            28: "paused",
-            29: "paused",
-        }
         raw = getattr(status, "raw", {})
         raw_mapping = raw if isinstance(raw, Mapping) else {}
-        machine = getattr(status, "current_status", None) or []
-        carbon_2 = "_cc2" in raw_mapping
-        if carbon_2 and _CARBON_2_CALIBRATING_PID in machine:
-            state = "busy"
-        elif print_state in _PrintStep:
-            state = _step_state(_PrintStep(print_state), machine, carbon_2=carbon_2)
-        else:
-            state = state_map.get(
-                cast(int, print_state),
-                "standby" if print_state is None else "unknown",
-            )
+        state = _print_state(status, carbon_2="_cc2" in raw_mapping)
         progress = _reported_progress(status, raw_mapping, connection)
         print_info = getattr(status, "print_info", None)
         task_id = getattr(print_info, "task_id", None) if print_info else None
@@ -450,6 +579,7 @@ class ElegooCentauriClient:
         return {
             "print_stats": {
                 "state": state,
+                **_live_print_stats(state, raw_mapping),
                 "filename": getattr(status, "filename", None),
                 "message": str(message),
                 "print_duration": (
@@ -464,6 +594,8 @@ class ElegooCentauriClient:
                 else None,
             },
             "virtual_sdcard": {"progress": progress},
+            "fan": {"speed": _part_cooling(raw_mapping)},
+            "gcode_move": {"speed_factor": _carbon_speed(raw_mapping)},
             "heater_bed": {
                 "temperature": getattr(status, "temp_bed", None),
                 "target": getattr(status, "temp_bed_target", None),

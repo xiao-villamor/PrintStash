@@ -1,11 +1,20 @@
 /** Installation metadata and offline copy share the application's locale registry. */
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLocalizationAssets } from "../../scripts/localization-assets";
+import { createLocalizationAssets, englishCatalogModule } from "../../scripts/localization-assets";
 import { SUPPORTED_LOCALES, type MessageCatalog } from "@/lib/locale";
 import { localeDefinitions } from "@/locales/catalogs";
 
 describe("localization assets", () => {
+  it("preserves every English message in the compact startup catalog", () => {
+    const catalog = runInNewContext(englishCatalogModule().replace("export default ", ""));
+    expect(catalog).toEqual(localeDefinitions.en.messages);
+  });
+
+  it("stores literal English printer labels once", () => {
+    expect(englishCatalogModule().split('"Print speed override"')).toHaveLength(2);
+  });
+
   it.each(SUPPORTED_LOCALES)("provides installation metadata in %s", (locale) => {
     const assets = createLocalizationAssets();
     const manifest = JSON.parse(assets.get(`/manifest.${locale}.webmanifest`) ?? "null");

@@ -86,6 +86,7 @@ export function mergeTelemetryDelta(
       nozzle_target: last(previous.series.nozzle_target, next.series.nozzle_target),
       bed_target: last(previous.series.bed_target, next.series.bed_target),
       fan: last(previous.series.fan, next.series.fan),
+      speed: last(previous.series.speed, next.series.speed),
       progress: last(previous.series.progress, next.series.progress),
     },
   };

@@ -11,6 +11,8 @@ import {
   aRevision,
   aMultipartModel,
   aPrinter,
+  aFlashforgePrinter,
+  printerAccess,
 } from "@/test-support/factories";
 import { adminSession, json, renderApp, type RouteTable } from "@/test-support/render";
 import { Link } from "@/lib/link";
@@ -855,6 +857,47 @@ describe("Manufacturing discovery", () => {
     );
     expect(screen.getByLabelText("Revision for the next jobs")).toBeDisabled();
   });
+  it("offers only permitted dispatch destinations for build parts", async () => {
+    const access = printerAccess({
+      role: "view",
+      can_print: false,
+      can_control: false,
+      can_admin: false,
+    });
+    renderBuild(aBuild(), {
+      "GET /api/v1/printers": json([
+        aPrinter(),
+        aFlashforgePrinter({ id: 2 }),
+        aPrinter({ id: 3, name: "Restricted", access }),
+      ]),
+    });
+
+    expect(await screen.findByRole("option", { name: "Voron" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "AD5X" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Restricted" })).toBeNull();
+  });
+
+  it("blocks a build destination that became a monitor during editing", async () => {
+    const app = renderBuild(aBuild(), {
+      "GET /api/v1/printers": json([aPrinter(), aPrinter({ id: 2, name: "Spare" })]),
+    });
+    const user = userEvent.setup();
+    await user.selectOptions(
+      await screen.findByLabelText("Printer"),
+      await screen.findByRole("option", { name: "Voron" }),
+    );
+    app.route({
+      "GET /api/v1/printers": json([aFlashforgePrinter(), aPrinter({ id: 2, name: "Spare" })]),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Voron" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Printer"), "2");
+    expect(screen.getByRole("button", { name: "Queue pieces" })).toBeEnabled();
+  });
+
   it("queues a manual printer with an explicit job count", async () => {
     const app = renderBuild(aBuild(), {
       "GET /api/v1/printers": json([aPrinter({ id: 5, name: "Workshop" })]),

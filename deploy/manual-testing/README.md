@@ -124,6 +124,66 @@ docker compose -p printstash-manual -f deploy/manual-testing/compose.yml \
 For the SQLite/no-identity mode, omit `--profile identity` and add only
 `--profile emulators`.
 
+#### Replay native printer telemetry
+
+All five native monitors start with a print in progress and hold each reading
+until you change it. In the full stack use the following internal addresses.
+The exposed host ports are bound to loopback.
+
+| Integration | Address for the PrintStash container | Emulator credentials |
+| --- | --- | --- |
+| Flashforge | `http://mock-flashforge:8898` | Serial `TEST-5M` and check code `test-code` |
+| Creality LAN | `ws://mock-creality:9999` | None |
+| Duet 3 SBC | `http://mock-duet:8080` | Leave the password blank |
+| UltiMaker | `http://mock-ultimaker:8080` | None |
+| Raise3D | `http://mock-raise3d:10800` | Password `test-password` |
+
+To run the five emulators separately, use a fresh project and unused loopback
+ports. The following example overrides the host ports in the copied env file
+for this shell only.
+
+```sh
+export FLASHFORGE_PORT=28898 CREALITY_PORT=29999 DUET_PORT=28081
+export ULTIMAKER_PORT=28082 RAISE3D_PORT=30800
+native_lab() {
+  docker compose -p "printstash-native-$$" -f deploy/manual-testing/compose.yml \
+    --env-file deploy/manual-testing/.env --profile emulators "$@"
+}
+native_lab up --build --wait --no-deps mock-flashforge mock-creality mock-duet mock-ultimaker mock-raise3d
+for port in "$FLASHFORGE_PORT" "$CREALITY_PORT" "$DUET_PORT" "$ULTIMAKER_PORT" "$RAISE3D_PORT"; do
+  curl -fsS "http://127.0.0.1:$port/health" | jq
+done
+```
+
+Connect a host client to the loopback ports above. Creality streams status at
+`ws://127.0.0.1:29999/`. Its HTTP control advances the `finish` trace one frame
+per POST. From frame 0, five advances reach completion, the sixth reaches
+standby and the seventh ends the trace. Further advances return
+`{"advanced":false}`. Read the frame number with `GET /health`.
+
+```sh
+curl -fsS -X POST "http://127.0.0.1:$CREALITY_PORT/emulator/advance"
+curl -fsS -X POST "http://127.0.0.1:$FLASHFORGE_PORT/emulator/state?status=paused"
+curl -fsS -X POST "http://127.0.0.1:$DUET_PORT/emulator/state?status=paused"
+curl -fsS -X POST "http://127.0.0.1:$ULTIMAKER_PORT/emulator/state?status=wait_cleanup"
+curl -fsS -X POST "http://127.0.0.1:$ULTIMAKER_PORT/emulator/history"
+curl -fsS -X POST "http://127.0.0.1:$RAISE3D_PORT/emulator/state?status=paused"
+```
+
+The history request loads seven separate UltiMaker records, including four
+completed prints, one failure, one cancellation and one unresolved result.
+Inspect them with `GET /api/v1/history/print_jobs`. These runs predate a
+newly registered printer. To import the six resolved runs, add a Model with
+a unique G-code Revision named `sample.gcode` and use **Import from printer**
+on that Model. Repeating the import should leave the count at six.
+
+UltiMaker shows 100% during cleanup with an unresolved result. Set its
+`status` to `finished`, `aborted` or `failed` to supply the outcome. Set the
+other three HTTP emulators to `completed` to finish their prints. Restart
+the five containers to reset their readings. Finish in the same shell with
+`native_lab down --remove-orphans`. See [printer support](../../docs/provider-support.md#emulator-sources-and-limits)
+for the source of each replay and its limits.
+
 ### Opt-in Farm Lab integration tests
 
 From the PrintStash checkout run:
@@ -242,6 +302,11 @@ failing makes the command exit nonzero. Look for the profile names and
 | Moonraker emulator | <http://localhost:7125> | no key by default |
 | OctoPrint emulator | <http://localhost:5000> | `X-Api-Key: printstash-manual-octoprint-key` |
 | PrusaLink emulator | <http://localhost:8080> | `X-Api-Key: printstash-manual-prusalink-key` |
+| FlashForge 5M emulator | <http://127.0.0.1:8898> | serial `TEST-5M`, check code `test-code` |
+| Creality K1C emulator | `ws://127.0.0.1:9999/` | none |
+| Duet 3 SBC emulator | <http://127.0.0.1:8081> | no password |
+| UltiMaker emulator | <http://127.0.0.1:8082> | none |
+| Raise3D Pro2 emulator | <http://127.0.0.1:10800> | password `test-password` |
 
 All OIDC usernames, passwords, emails, client values, and test API keys can
 be overridden in `.env`. Authentik's blueprint creates:

@@ -26,6 +26,7 @@ from app.core import secrets as secrets_mod
 from app.core.config import _overlay
 from app.db.models import NotificationChannel, NotificationTarget, Printer, SystemConfig
 from tests.factories import printer_config
+from tests.factories.protocols import MakePrinter
 
 # --------------------------------------------------------------------------- #
 # app.core.secrets — key material sourcing, encrypt/decrypt round trips, and
@@ -112,17 +113,18 @@ class TestEncryptSecret:
         db_session.add(channel)
         db_session.commit()
 
-        raw_printer = db_session.exec(
+        connection = db_session.connection()
+        raw_printer = connection.execute(
             text("SELECT api_key FROM printers WHERE id = :id").bindparams(
                 id=printer.id
             )
         ).one()[0]
-        raw_config = db_session.exec(
+        raw_config = connection.execute(
             text(
                 "SELECT s3_secret_key, makerworld_token FROM system_config WHERE id = 1"
             )
         ).one()
-        raw_channel = db_session.exec(
+        raw_channel = connection.execute(
             text(
                 "SELECT config_json FROM notification_channels WHERE id = :id"
             ).bindparams(id=channel.id)
@@ -134,11 +136,11 @@ class TestEncryptSecret:
         assert "secret-token" not in raw_channel
 
         db_session.expire_all()
-        assert db_session.get(Printer, printer.id).api_key == "moonraker-secret"
-        assert db_session.get(SystemConfig, 1).s3_secret_key == "storage-secret"
+        assert db_session.get_one(Printer, printer.id).api_key == "moonraker-secret"
+        assert db_session.get_one(SystemConfig, 1).s3_secret_key == "storage-secret"
         assert (
             "secret-token"
-            in db_session.get(NotificationChannel, channel.id).config_json
+            in db_session.get_one(NotificationChannel, channel.id).config_json
         )
 
     def test_encrypt_decrypt_round_trip_via_configured_key(self) -> None:
@@ -158,6 +160,7 @@ class TestDecryptSecret:
 
     def test_decrypt_secret_raises_value_error_on_corrupted_token(self) -> None:
         token = secrets_mod.encrypt_secret("hunter2")
+        assert token is not None
         corrupted = token[:-4] + "xxxx"  # mangle the Fernet payload -> InvalidToken
         with pytest.raises(ValueError, match="cannot be decrypted"):
             secrets_mod.decrypt_secret(corrupted)
@@ -190,18 +193,15 @@ class TestDecryptSecret:
             secrets_mod.decrypt_secret(token)
 
     def test_legacy_plaintext_credentials_remain_readable(
-        self, db_session: Session
+        self, db_session: Session, make_printer: MakePrinter
     ) -> None:
-        db_session.exec(
-            text(
-                "INSERT INTO printers (name, provider, moonraker_url, status, api_key, "
-                "created_at, updated_at) VALUES "
-                "('Legacy', 'MOONRAKER', '', 'UNKNOWN', 'legacy-secret', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        printer = make_printer(credentials=False)
+        db_session.connection().execute(
+            text("UPDATE printers SET api_key = :secret WHERE id = :id").bindparams(
+                secret="legacy-secret", id=printer.id
             )
         )
         db_session.commit()
-        printer = db_session.exec(
-            text("SELECT id FROM printers WHERE name = 'Legacy'")
-        ).one()
+        db_session.refresh(printer)
 
-        assert db_session.get(Printer, printer[0]).api_key == "legacy-secret"
+        assert printer.api_key == "legacy-secret"
