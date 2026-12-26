@@ -1,0 +1,392 @@
+"""One-shot LAN operations for explicitly enabled FDM printers."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import AsyncIterator, Generator
+from contextlib import contextmanager
+from enum import StrEnum
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+from websockets.exceptions import WebSocketException
+
+from .creality_lan import control_print, creality_address, start_listed_file
+from .duet import DuetClient, duet_address
+from .flashforge import FlashForgeClient
+from .models import (
+    CrealityLanConfig,
+    DuetConfig,
+    FlashForgeConfig,
+    ProviderError,
+    Raise3DConfig,
+    UltiMakerConfig,
+)
+from .monitoring import monitor_address, poll_transport
+from .raise3d import Raise3DClient
+
+type NativeConfig = (
+    CrealityLanConfig | DuetConfig | FlashForgeConfig | Raise3DConfig | UltiMakerConfig
+)
+
+
+class _Action(StrEnum):
+    UPLOAD = "upload"
+    START = "start"
+    PAUSE = "pause"
+    RESUME = "resume"
+    CANCEL = "cancel"
+
+
+def _invalid() -> ProviderError:
+    return ProviderError("invalid_native_reply", code="provider_invalid_response")
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise _invalid()
+    return result
+
+
+def _body(reply: httpx.Response) -> dict[str, object]:
+    value = reply.json(object_pairs_hook=_unique)
+    if not isinstance(value, dict):
+        raise _invalid()
+    return value
+
+
+def _validate(name: str) -> None:
+    if not re.fullmatch(
+        r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,245}\.(?:gcode|gco|g)", name, re.I | re.ASCII
+    ):
+        raise ProviderError("invalid_remote_filename", code="invalid_remote_filename")
+
+
+@contextmanager
+def _guard() -> Generator[None]:
+    try:
+        yield
+    except (
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        WebSocketException,
+        OSError,
+        ValueError,
+        RecursionError,
+    ):
+        raise ProviderError(
+            "native_request_failed", code="provider_transport_error"
+        ) from None
+
+
+async def _send(
+    transport: httpx.AsyncBaseTransport, request: httpx.Request, expected: int = 200
+) -> httpx.Response:
+    request.extensions["timeout"] = httpx.Timeout(60, connect=5).as_dict()
+    response = await transport.handle_async_request(request)
+    try:
+        if response.status_code != expected:
+            raise _invalid()
+        await response.aread()
+        return response
+    finally:
+        await response.aclose()
+
+
+async def _chunks(path: Path) -> AsyncIterator[bytes]:
+    with path.open("rb") as stream:
+        while chunk := await asyncio.to_thread(stream.read, 256 * 1024):
+            yield chunk
+
+
+async def _duet(
+    config: DuetConfig,
+    transport: httpx.AsyncBaseTransport,
+    action: _Action,
+    name: str,
+    path: Path | None,
+) -> None:
+    origin = duet_address(config.base_url)
+    client = DuetClient.from_config(config)
+    async with client.session(transport) as key:
+        headers = {"X-Session-Key": key}
+        if path is not None:
+            headers.update(
+                {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(path.stat().st_size),
+                }
+            )
+            await _send(
+                transport,
+                httpx.Request(
+                    "PUT",
+                    origin.join(f"/machine/file/0:/gcodes/{name}"),
+                    headers=headers,
+                    content=_chunks(path),
+                ),
+                201,
+            )
+            return
+        command = {
+            _Action.START: f'M32 "0:/gcodes/{name}"',
+            _Action.PAUSE: "M25",
+            _Action.RESUME: "M24",
+            _Action.CANCEL: "M0",
+        }[action]
+        response = await _send(
+            transport,
+            httpx.Request(
+                "POST", origin.join("/machine/code"), headers=headers, content=command
+            ),
+        )
+        if response.content.strip():
+            raise _invalid()
+
+
+async def _raise3d(
+    config: Raise3DConfig,
+    transport: httpx.AsyncBaseTransport,
+    action: _Action,
+    name: str,
+    path: Path | None,
+) -> None:
+    origin = monitor_address(config.base_url, "raise3d")
+    token = await Raise3DClient.from_config(config).write_token(transport)
+    params = {"token": token}
+    if path is not None:
+        with path.open("rb") as stream:
+            files = [
+                ("desc", (None, b'{"dir_path":"Local"}', "application/json")),
+                ("file", (name, stream, "application/octet-stream")),
+            ]
+            response = await _send(
+                transport,
+                httpx.Request(
+                    "POST",
+                    origin.join("/v1/fileops/upload"),
+                    params=params,
+                    files=files,
+                ),
+            )
+    else:
+        starting = action == _Action.START
+        endpoint = "/v1/job/newjob/set" if starting else "/v1/job/currentjob/set"
+        payload = (
+            {"file_path": f"Local/{name}"}
+            if starting
+            else {"operate": "stop" if action == _Action.CANCEL else action.value}
+        )
+        response = await _send(
+            transport,
+            httpx.Request("POST", origin.join(endpoint), params=params, json=payload),
+        )
+    status = _body(response).get("status")
+    if type(status) is not int or status != 1:
+        raise _invalid()
+
+
+async def _flashforge(
+    config: FlashForgeConfig,
+    transport: httpx.AsyncBaseTransport,
+    action: _Action,
+    name: str,
+    path: Path | None,
+) -> None:
+    origin = monitor_address(config.base_url, "flashforge")
+    auth = {"serialNumber": config.serial, "checkCode": config.check_code}
+    if path is not None:
+        headers = {
+            **auth,
+            "fileSize": str(path.stat().st_size),
+            "printNow": "false",
+            "levelingBeforePrint": "false",
+        }
+        with path.open("rb") as stream:
+            response = await _send(
+                transport,
+                httpx.Request(
+                    "POST",
+                    origin.join("/uploadGcode"),
+                    headers=headers,
+                    files={"gcodeFile": (name, stream, "application/octet-stream")},
+                ),
+            )
+    else:
+        if action == _Action.START:
+            endpoint = "/printGcode"
+            data = {**auth, "fileName": name, "levelingBeforePrint": True}
+        else:
+            endpoint = "/control"
+            args = {
+                "jobID": "",
+                "action": "continue" if action == _Action.RESUME else action.value,
+            }
+            data = {**auth, "payload": {"cmd": "jobCtl_cmd", "args": args}}
+        response = await _send(
+            transport, httpx.Request("POST", origin.join(endpoint), json=data)
+        )
+    code = _body(response).get("code")
+    if type(code) is not int:
+        raise _invalid()
+    if code in {1, 2, 3, -1}:
+        raise ProviderError(
+            "provider_command_rejected", code="provider_command_rejected"
+        )
+    if code != 0:
+        raise _invalid()
+    if action in {_Action.PAUSE, _Action.RESUME, _Action.CANCEL}:
+        target = {
+            _Action.PAUSE: "paused",
+            _Action.RESUME: "printing",
+            _Action.CANCEL: "cancelled",
+        }[action]
+        client = FlashForgeClient.from_config(config, transport=transport)
+        async with asyncio.timeout(10):
+            while (await client.query_snapshot()).state != target:
+                await asyncio.sleep(0.5)
+
+
+async def _ultimaker(
+    config: UltiMakerConfig,
+    transport: httpx.AsyncBaseTransport,
+    pairing: str,
+    action: _Action,
+    name: str,
+    path: Path | None,
+) -> None:
+    origin = monitor_address(config.base_url, "ultimaker")
+    user, sep, key = pairing.partition(":")
+    if not (user and sep and key):
+        raise ProviderError("pairing_required")
+    async with httpx.AsyncClient(
+        base_url=origin,
+        auth=httpx.DigestAuth(user, key),
+        transport=poll_transport(transport),
+        trust_env=False,
+        timeout=60,
+    ) as client:
+        if path is not None:
+            with path.open("rb") as stream:
+                reply = await client.post(
+                    "/api/v1/print_job",
+                    data={"jobname": name},
+                    files={"file": (name, stream, "application/octet-stream")},
+                )
+            if reply.status_code != 201 or not isinstance(
+                identifier := _body(reply).get("uuid"), str
+            ):
+                raise _invalid()
+            UUID(identifier)
+        else:
+            state = {
+                _Action.PAUSE: "pause",
+                _Action.RESUME: "print",
+                _Action.CANCEL: "abort",
+            }[action]
+            if (
+                await client.put("/api/v1/print_job/state", json=state)
+            ).status_code != 204:
+                raise _invalid()
+
+
+class NativeQueue:
+    def __init__(
+        self,
+        config: NativeConfig,
+        pairing: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.config = config
+        self._pairing = pairing
+        self._transport = transport
+
+    @property
+    def combined(self) -> bool:
+        return isinstance(self.config, UltiMakerConfig)
+
+    async def upload(self, path: Path, name: str) -> None:
+        if self.combined:
+            raise ProviderError(
+                "operation_not_supported_for_provider",
+                code="operation_not_supported_for_provider",
+            )
+        await self._write(_Action.UPLOAD, name, path)
+
+    async def submit(self, path: Path, name: str) -> None:
+        if not self.combined:
+            raise ProviderError("unexpected_combined_start")
+        await self._launch(name, path)
+
+    async def start(self, name: str) -> None:
+        if self.combined:
+            raise ProviderError(
+                "operation_not_supported_for_provider",
+                code="operation_not_supported_for_provider",
+            )
+        await self._launch(name, None)
+
+    async def _launch(self, name: str, path: Path | None) -> None:
+        _validate(name)
+        try:
+            await self._write(_Action.START, name, path)
+        except ProviderError as exc:
+            if exc.code == "provider_command_rejected":
+                raise
+            raise ProviderError(
+                "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+            ) from exc
+
+    async def pause(self) -> None:
+        await self._write(_Action.PAUSE)
+
+    async def resume(self) -> None:
+        await self._write(_Action.RESUME)
+
+    async def cancel(self) -> None:
+        await self._write(_Action.CANCEL)
+
+    async def _write(
+        self, action: _Action, name: str = "", path: Path | None = None
+    ) -> None:
+        if action in {_Action.START, _Action.UPLOAD}:
+            _validate(name)
+        with _guard():
+            async with poll_transport(self._transport) as transport:
+                match self.config:
+                    case DuetConfig() as duet:
+                        await _duet(duet, transport, action, name, path)
+                    case Raise3DConfig() as raise3d:
+                        await _raise3d(raise3d, transport, action, name, path)
+                    case FlashForgeConfig() as flash:
+                        await _flashforge(flash, transport, action, name, path)
+                    case UltiMakerConfig() as um:
+                        await _ultimaker(
+                            um, transport, self._pairing, action, name, path
+                        )
+                    case CrealityLanConfig(base_url=url):
+                        if path is not None:
+                            origin = httpx.URL(creality_address(url)).copy_with(
+                                scheme="http", port=None
+                            )
+                            with path.open("rb") as stream:
+                                await _send(
+                                    transport,
+                                    httpx.Request(
+                                        "POST",
+                                        origin.join("/upload/" + name),
+                                        files={"file": (name, stream)},
+                                    ),
+                                )
+                        elif action == _Action.START:
+                            await start_listed_file(url, name)
+                        elif action == _Action.PAUSE:
+                            await control_print(url, "pause")
+                        elif action == _Action.RESUME:
+                            await control_print(url, "resume")
+                        elif action == _Action.CANCEL:
+                            await control_print(url, "cancel")

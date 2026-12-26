@@ -32,7 +32,7 @@ from app.db.models import (
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.models.production_attempts import TERMINAL
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN
-from app.db.models.types import PROVIDER_JOB_DISAPPEARED
+from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
@@ -696,7 +696,10 @@ def hold_bed(job: PrintJob, printer: Printer | None) -> None:
         and job.operator_gate_state is OperatorGateState.NOT_REQUIRED
         and job.source == "vault"
         and printer is not None
-        and printer.operator_release_required
+        and (
+            printer.operator_release_required
+            or printer.provider in MONITORING_PROVIDERS
+        )
     ):
         job.operator_gate_state = OperatorGateState.PENDING
 

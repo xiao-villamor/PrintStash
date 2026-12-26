@@ -29,6 +29,8 @@ does and answers, repeated for the following ones, and later starts answer norma
 ``--report-fault`` delivers the WebSocket's status reports late, repeated or out of
 order, and HTTP queries keep telling the truth. ``--no-history`` leaves out the
 optional history component, so nothing says how an earlier print ended.
+``MockState.stop_klipper`` and ``start_klipper`` restart Klipper behind a Moonraker that
+stays up: it keeps each WebSocket open, forgets its subscription and announces both.
 
 ``--controls`` adds what somebody at the machine can do, under ``/emulator/``: move
 the clock of a print, end it, or use the printer's own screen. It also lists what the
@@ -78,6 +80,9 @@ type ChamberSource = Literal[
     "heater_generic chamber_temp",
     "heater_generic chamber_heater",
 ]
+
+
+_KLIPPER_AWAY = {"code": 503, "message": "Klippy Host not connected"}
 
 
 class MockState:
@@ -161,6 +166,8 @@ class MockState:
             self.chamber_temperatures["temperature_sensor cavity"] = 34.0
         self.idle_state = "Idle"
         self.ready = True
+        self.klipper_connected = True
+        self.klipper_losses = 0
         self.max_extrude_only_distance = 50.0
 
         filament = {
@@ -258,6 +265,19 @@ class MockState:
     def emergency_stop(self) -> None:
         self.sim.emergency_stop()
         self.ready = False
+
+    def stop_klipper(self) -> None:
+        """Take Klipper away while Moonraker keeps its own connections open."""
+        if self.sim.is_active():
+            self._record_unfinished("klippy_disconnect")
+        self.sim.emergency_stop()
+        self.klipper_connected = False
+        self.klipper_losses += 1
+
+    def start_klipper(self) -> None:
+        self.sim.reset_file()
+        self.ready = True
+        self.klipper_connected = True
 
     def run_gcode(self, script: str) -> None:
         """Apply the emulator's supported operators using Klipper units."""
@@ -589,6 +609,8 @@ def create_app(
             and request.headers.get("X-Api-Key") != state.api_key
         ):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if not state.klipper_connected and request.url.path.startswith("/printer/"):
+            return JSONResponse({"error": _KLIPPER_AWAY}, status_code=503)
         return await call_next(request)
 
     def ok(result: Any) -> JSONResponse:
@@ -620,8 +642,8 @@ def create_app(
     async def server_info() -> JSONResponse:
         return ok(
             {
-                "klippy_connected": True,
-                "klippy_state": "ready",
+                "klippy_connected": state.klipper_connected,
+                "klippy_state": "ready" if state.klipper_connected else "disconnected",
                 "components": [
                     "database",
                     *(["history"] if state.keeps_history else []),
@@ -907,40 +929,47 @@ def create_app(
         await ws.accept()
         authenticated = state.api_key is None
 
-        async def pusher(
-            objects: dict[str, list[str] | None], previous: set[str]
-        ) -> None:
+        subscribed: dict[str, list[str] | None] | None = None
+        previous: set[str] = set()
+
+        async def pusher(losses: int, klipper_announced: bool) -> None:
+            nonlocal subscribed, previous
             announced: str | None = None
             feed = ReportFeed(state.report_faults)
+
+            async def notify(method: str, *params: Any) -> None:
+                await ws.send_json(
+                    {"jsonrpc": "2.0", "method": method, "params": list(params)}
+                )
+
             while True:
                 await asyncio.sleep(PUSH_INTERVAL_S)
                 try:
-                    status = state.status(objects)
-                    present = set(status)
-                    for missing in previous - present:
-                        if missing.startswith(
-                            ("heater_generic ", "temperature_sensor ")
-                        ):
-                            status[missing] = {"temperature": None}
-                    previous = present
-                    reports = feed.deliver((status, time.time()))
+                    if state.klipper_losses != losses:
+                        losses = state.klipper_losses
+                        subscribed, klipper_announced = None, False
+                        await notify("notify_klippy_disconnected")
+                    if state.klipper_connected and not klipper_announced:
+                        klipper_announced = True
+                        await notify("notify_klippy_ready")
+                    reports = []
+                    if subscribed is not None:
+                        status = state.status(subscribed)
+                        present = set(status)
+                        for missing in previous - present:
+                            if missing.startswith(
+                                ("heater_generic ", "temperature_sensor ")
+                            ):
+                                status[missing] = {"temperature": None}
+                        previous = present
+                        reports = feed.deliver((status, time.time()))
                     job = state.active_history_job()
                     for report in reports:
-                        await ws.send_json(
-                            {
-                                "jsonrpc": "2.0",
-                                "method": "notify_status_update",
-                                "params": list(report),
-                            }
-                        )
+                        await notify("notify_status_update", *report)
                     if job is not None and job["job_id"] != announced:
                         announced = job["job_id"]
-                        await ws.send_json(
-                            {
-                                "jsonrpc": "2.0",
-                                "method": "notify_history_changed",
-                                "params": [{"action": "added", "job": job}],
-                            }
+                        await notify(
+                            "notify_history_changed", {"action": "added", "job": job}
                         )
                 except Exception:
                     return
@@ -989,22 +1018,32 @@ def create_app(
                             )
                         )
                         continue
-                    objects = msg["params"]["objects"]
-                    initial = state.status(objects)
-                    await ws.send_text(
-                        json.dumps(
+                    if push_task is None:
+                        push_task = asyncio.create_task(
+                            pusher(state.klipper_losses, state.klipper_connected)
+                        )
+                    if not state.klipper_connected:
+                        await ws.send_json(
                             {
                                 "jsonrpc": "2.0",
                                 "id": msg.get("id"),
-                                "result": {
-                                    "status": initial,
-                                    "eventtime": time.time(),
-                                },
+                                "error": _KLIPPER_AWAY,
                             }
                         )
+                        continue
+                    subscribed = msg["params"]["objects"]
+                    initial = state.status(subscribed)
+                    previous = set(initial)
+                    await ws.send_json(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg.get("id"),
+                            "result": {
+                                "status": initial,
+                                "eventtime": time.time(),
+                            },
+                        }
                     )
-                    if push_task is None:
-                        push_task = asyncio.create_task(pusher(objects, set(initial)))
         except WebSocketDisconnect:
             pass
         finally:

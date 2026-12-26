@@ -456,6 +456,34 @@ class TestSubscribeStatus:
         assert frames[1]["extruder"]["temperature"] is None
         assert frames[1][CHAMBER_SENSOR] == {"temperature": 27}
 
+    async def test_forgets_the_selected_tool_when_klipper_restarts(self) -> None:
+        socket = _Socket(
+            {
+                "toolhead": {"extruder": "extruder1"},
+                "extruder1": {"temperature": 210},
+            }
+        )
+        restarted = {"extruder1": {"temperature": 25}}
+        socket.frames.extend(
+            [
+                {"method": "notify_klippy_disconnected"},
+                {"method": "notify_klippy_ready"},
+                {"id": 2, "result": {"status": restarted}},
+            ]
+        )
+        stop = asyncio.Event()
+        frames: list[Status] = []
+
+        async def collect(status: Status) -> None:
+            frames.append(status)
+            if len(frames) == 2:
+                stop.set()
+
+        async with aclosing(_Printer().client(_U1, socket)) as client:
+            await client.subscribe(collect, stop_event=stop)
+
+        assert "extruder" not in frames[1]
+
     async def test_waits_for_selection(self) -> None:
         first, idle, chosen = await _stream(
             _U1,

@@ -7,7 +7,7 @@ import inspect
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, aclosing
-from typing import Any, Protocol, Self
+from typing import Any, Literal, Protocol, Self
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
@@ -387,3 +387,99 @@ class CrealityLanClient(MonitoringClient):
         async with aclosing(self._stream(stop_event)) as stream:
             async for status in stream:
                 await on_status(status)
+
+
+def _listed_path(frame: dict[str, Any], name: str) -> str | None:
+    roots = ("/usr/data/printer_data/gcodes", "/mnt/UDISK/printer_data/gcodes")
+    allowed = {f"{root}/{name}" for root in roots}
+    files = frame.get("retGcodeFileInfo2")
+    if isinstance(files, list):
+        for entry in files:
+            if (
+                isinstance(entry, dict)
+                and isinstance(path := entry.get("path"), str)
+                and path in allowed
+            ):
+                return path
+    legacy = frame.get("retGcodeFileInfo")
+    if isinstance(legacy, dict) and isinstance(entries := legacy.get("fileInfo"), str):
+        for row in entries.split(";"):
+            match row.split(":"):
+                case [root, filename, *_] if root in roots and filename == name:
+                    return f"{root}/{name}"
+                case _:
+                    continue
+    return None
+
+
+def _command_socket(url: str) -> _DirectConnection:
+    options: dict[str, Any] = {"compression": None, "close_timeout": 1}
+    if "proxy" in inspect.signature(connect).parameters:
+        options["proxy"] = None
+    return _DirectConnection(creality_address(url), **options)
+
+
+async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) -> None:
+    """Confirm a command from a state change on the same connection."""
+    allowed, params, target = {
+        "pause": ({1}, {"pause": 1}, 5),
+        "resume": ({5}, {"pause": 0}, 1),
+        "cancel": ({1, 5}, {"stop": 1}, 4),
+    }[action]
+    async with asyncio.timeout(12), _command_socket(url) as socket:
+        greeting = await _greeting(socket)
+        if greeting.get("state") not in allowed:
+            raise ProviderError(
+                "provider_command_rejected", code="provider_command_rejected"
+            )
+        await socket.send(json.dumps({"method": "set", "params": params}))
+        while True:
+            update = await _greeting(socket)
+            if _identity_changed(greeting, update):
+                raise _invalid_response()
+            if update.get("state") == target:
+                return
+            if update.get("state") in _INACTIVE:
+                raise _invalid_response()
+
+
+async def start_listed_file(url: str, name: str) -> None:
+    """Issue one start only after seeing the exact name on the controller."""
+    async with asyncio.timeout(12):
+        async with _command_socket(url) as socket:
+            greeting = await _greeting(socket)
+            if greeting.get("state") not in _INACTIVE:
+                raise _invalid_response()
+            await socket.send(
+                json.dumps({"method": "get", "params": {"reqGcodeFile": 1}})
+            )
+            while True:
+                frame = json.loads(
+                    await socket.recv(), object_pairs_hook=_unique_fields
+                )
+                if not isinstance(frame, dict) or (
+                    "state" in frame and _decode_state(frame) not in _INACTIVE
+                ):
+                    raise _invalid_response()
+                if path := _listed_path(frame, name):
+                    break
+                if "retGcodeFileInfo" in frame or "retGcodeFileInfo2" in frame:
+                    raise _invalid_response()
+            await socket.send(
+                json.dumps(
+                    {"method": "set", "params": {"opGcodeFile": "printprt:" + path}}
+                )
+            )
+        client = CrealityLanClient(url)
+        while True:
+            snapshot = await client.query_snapshot()
+            if snapshot.state == "printing" and snapshot.filename == name:
+                return
+            await asyncio.sleep(0.5)
+
+
+def _decode_state(frame: dict[str, Any]) -> int:
+    value = frame.get("state")
+    if type(value) is not int:
+        raise _invalid_response()
+    return value

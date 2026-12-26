@@ -281,6 +281,12 @@ class Raise3DClient(PollingMonitor):
             raise _invalid()
         return _Session(config, token)
 
+    async def write_token(self, transport: httpx.AsyncBaseTransport) -> str:
+        config = self._require_config(Raise3DConfig)
+        return (
+            await self._login(transport, raise3d_address(config.base_url), config)
+        ).token
+
     async def _status(self) -> dict[str, Any]:
         config = self._require_config(Raise3DConfig)
         try:

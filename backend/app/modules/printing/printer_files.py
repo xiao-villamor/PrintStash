@@ -14,12 +14,13 @@ from typing import TYPE_CHECKING
 
 from printstash_core.printers import ProviderError
 from sqlalchemy import Select, func, update
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.affected import affected
-from app.db.integer_range import MAX_INTEGER, fits
+from app.db.integer_range import MAX_INTEGER
 from app.db.models import (
     File,
     FileType,
@@ -37,6 +38,12 @@ from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.identity import printer_rbac
 from app.modules.printing.printer_provider import PrusaLinkProvider
+from app.modules.printing.revision_names import (
+    VaultMarker,
+    basename,
+    marked_revisions,
+    sliced_archive_name,
+)
 from app.modules.work import fences
 
 if TYPE_CHECKING:
@@ -46,19 +53,6 @@ if TYPE_CHECKING:
         PrinterProviderClient,
         PrinterProviderRegistry,
     )
-
-# The vault marker is appended by build_traceable_remote_filename as the LAST
-# "__"-delimited segment, right before the extension:
-#   <stem>__vault-f<id>-<sha><ext>
-# Anchoring the match to the end (optionally followed by a single extension)
-# means a decoy "vault-f..." embedded earlier in a user-chosen stem can't be
-# matched ahead of the genuine trailing marker. The sha check in
-# The digest prefix remains the authority, but this stops the wrong file id
-# from ever being consulted.
-_VAULT_MARKER_RE = re.compile(
-    r"__vault-f(?P<file_id>\d+)-(?P<sha>[a-fA-F0-9]{8,64})(?=\.[^.]+$|$)",
-    re.IGNORECASE,
-)
 
 
 def _reported_value(raw: Mapping[str, object], *fields: str) -> object:
@@ -200,15 +194,6 @@ def _latest_per_key(session: Session, ranked: Select) -> dict:
     )
 
 
-def _marker_matches_digest(marker: re.Match[str], digest: str) -> bool:
-    return digest.lower().startswith(marker.group("sha").lower())
-
-
-def _marker_id(marker: re.Match[str]) -> int | None:
-    value = int(marker.group("file_id"))
-    return value if fits(value) else None
-
-
 def confirmed_revision_id(session: Session, remote: PrinterFile) -> int | None:
     if remote.matched_by in {"upload_history", "vault_marker"}:
         if remote.file_id is None:
@@ -217,17 +202,81 @@ def confirmed_revision_id(session: Session, remote: PrinterFile) -> int | None:
     if remote.matched_by != "vault_marker_mismatch":
         return None
 
-    marker = _VAULT_MARKER_RE.search(PurePosixPath(remote.remote_filename).name)
-    if marker is None or (file_id := _marker_id(marker)) is None:
+    marker = VaultMarker.read(remote.remote_filename)
+    if marker is None or marker.file_id is None:
         return None
-    revision = session.get(File, file_id)
+    revision = session.get(File, marker.file_id)
     if (
         revision is None
         or revision.file_type != FileType.GCODE
-        or not _marker_matches_digest(marker, revision.sha256)
+        or not marker.names(revision.sha256)
     ):
         return None
-    return file_id
+    return marker.file_id
+
+
+def _filename_matches(
+    session: Session, remote_names: set[str]
+) -> dict[str, tuple[int, str]]:
+    """Match by stored filename: as written, then in any case, then its archive.
+
+    A repeated filename means its newest revision. An archive counts only when a
+    single revision has that name. SQLite's lower() folds ASCII only, so names are
+    folded again here.
+    """
+    wanted = {basename(name) for name in remote_names}
+    wanted.update(
+        archive for name in remote_names if (archive := sliced_archive_name(name))
+    )
+    if not wanted:
+        return {}
+    stored, folded = col(File.original_filename), func.lower(File.original_filename)
+    newest = (col(File.uploaded_at).desc(), col(File.id))
+    candidates = (
+        sa_select(
+            stored.label("name"),
+            folded.label("folded"),
+            col(File.id).label("file_id"),
+            func.row_number().over(partition_by=stored, order_by=newest).label("same"),
+            func.row_number()
+            .over(partition_by=folded, order_by=newest)
+            .label("position"),
+            func.count().over(partition_by=folded).label("revisions"),
+        )
+        .where(
+            col(File.file_type) == FileType.GCODE,
+            live(File),
+            stored.in_(wanted) | folded.in_({name.lower() for name in wanted}),
+        )
+        .subquery()
+    )
+    exact: dict[str, int] = {}
+    any_case: dict[str, tuple[int, int]] = {}
+    for row in session.execute(
+        sa_select(candidates).where(
+            (candidates.c.same == 1) | (candidates.c.position == 1)
+        )
+    ).all():
+        if row.same == 1:
+            exact[row.name] = row.file_id
+        if row.position == 1:
+            folded_name = row.folded.lower()
+            file_id, revisions = any_case.get(folded_name, (row.file_id, 0))
+            any_case[folded_name] = (file_id, revisions + row.revisions)
+
+    matches: dict[str, tuple[int, str]] = {}
+    for remote_name in remote_names:
+        name = basename(remote_name)
+        archive = sliced_archive_name(remote_name)
+        if name in exact:
+            matches[remote_name] = (exact[name], "filename")
+        elif name.lower() in any_case:
+            matches[remote_name] = (any_case[name.lower()][0], "filename")
+        elif archive is not None and archive.lower() in any_case:
+            file_id, revisions = any_case[archive.lower()]
+            if revisions == 1:
+                matches[remote_name] = (file_id, "sliced_archive")
+    return matches
 
 
 def _inventory_matches(
@@ -235,30 +284,13 @@ def _inventory_matches(
 ) -> dict[tuple[str, int | None], tuple[int | None, str]]:
     """Apply the matching ladder in order, querying only keys still unresolved."""
     matches: dict[tuple[str, int | None], tuple[int | None, str]] = {}
-    markers = {
-        key: marker
-        for key in reports
-        if (marker := _VAULT_MARKER_RE.search(PurePosixPath(key[0]).name))
-    }
-    if markers:
-        ids = {
-            value
-            for marker in markers.values()
-            if (value := _marker_id(marker)) is not None
-        }
-        digests = dict(
-            session.exec(
-                select(col(File.id), col(File.sha256)).where(
-                    col(File.id).in_(ids), File.file_type == FileType.GCODE, live(File)
-                )
-            ).all()
-        )
-        for key, marker in markers.items():
-            file_id = _marker_id(marker)
-            digest = digests.get(file_id) if file_id is not None else None
+    marked = marked_revisions(session, {key[0] for key in reports})
+    for key in reports:
+        if key[0] in marked:
+            revision = marked[key[0]]
             matches[key] = (
-                (file_id, "vault_marker")
-                if digest and _marker_matches_digest(marker, digest)
+                (revision.file_id, "vault_marker")
+                if revision is not None
                 else (None, "vault_marker_mismatch")
             )
 
@@ -290,38 +322,39 @@ def _inventory_matches(
             }
         )
 
-    for reason, column in (
-        ("filename", col(File.original_filename)),
-        ("size", col(File.size_bytes)),
-    ):
-        keys = {
-            key: PurePosixPath(key[0]).name if reason == "filename" else key[1]
-            for key in set(reports).difference(matches)
-        }
-        values = {value for value in keys.values() if value is not None}
-        if values:
-            found = _latest_per_key(
-                session,
-                select(
-                    column.label("key"),
-                    col(File.id).label("file_id"),
-                    func.row_number()
-                    .over(
-                        partition_by=column,
-                        order_by=(col(File.uploaded_at).desc(), col(File.id)),
-                    )
-                    .label("position"),
-                ).where(
-                    File.file_type == FileType.GCODE, live(File), column.in_(values)
-                ),
-            )
-            matches.update(
-                {
-                    key: (found[value], reason)
-                    for key, value in keys.items()
-                    if value in found
-                }
-            )
+    unnamed = {key[0] for key in set(reports).difference(matches)}
+    named = _filename_matches(session, unnamed)
+    matches.update({key: named[key[0]] for key in reports if key[0] in named})
+
+    sizes = {
+        key: key[1] for key in set(reports).difference(matches) if key[1] is not None
+    }
+    if sizes:
+        size = col(File.size_bytes)
+        found = _latest_per_key(
+            session,
+            select(
+                size.label("key"),
+                col(File.id).label("file_id"),
+                func.row_number()
+                .over(
+                    partition_by=size,
+                    order_by=(col(File.uploaded_at).desc(), col(File.id)),
+                )
+                .label("position"),
+            ).where(
+                File.file_type == FileType.GCODE,
+                live(File),
+                size.in_(set(sizes.values())),
+            ),
+        )
+        matches.update(
+            {
+                key: (found[value], "size")
+                for key, value in sizes.items()
+                if value in found
+            }
+        )
     return matches
 
 

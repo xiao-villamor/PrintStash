@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any, Self
 
 import httpx
@@ -323,27 +325,30 @@ class DuetClient(PollingMonitor):
     async def _poll(self) -> dict[str, Any]:
         config = self._require_config(DuetConfig)
         origin = duet_address(config.base_url)
+        async with (
+            poll_transport(self._transport) as transport,
+            self.session(transport) as key,
+        ):
+            status = await self._get(transport, origin.join("/machine/status"), key=key)
+            return _normalize(_object(status), config.password, key)
+
+    @asynccontextmanager
+    async def session(self, transport: httpx.AsyncBaseTransport) -> AsyncGenerator[str]:
+        config = self._require_config(DuetConfig)
+        origin = duet_address(config.base_url)
         connect = origin.join("/machine/connect")
         if config.password is not None:
             connect = connect.copy_add_param("password", config.password)
-        async with poll_transport(self._transport) as transport:
-            response = await self._get(transport, connect)
-            key = _session_key(response)
-            result = None
+        key = _session_key(await self._get(transport, connect))
+        completed = False
+        try:
+            yield key
+            completed = True
+        finally:
             try:
-                status = await self._get(
-                    transport, origin.join("/machine/status"), key=key
+                await self._get(
+                    transport, origin.join("/machine/disconnect"), key=key, expected=204
                 )
-                result = _normalize(_object(status), config.password, key)
-                return result
-            finally:
-                try:
-                    await self._get(
-                        transport,
-                        origin.join("/machine/disconnect"),
-                        key=key,
-                        expected=204,
-                    )
-                except ProviderError, httpx.HTTPError:
-                    if result is not None:
-                        raise
+            except ProviderError, httpx.HTTPError:
+                if completed:
+                    raise

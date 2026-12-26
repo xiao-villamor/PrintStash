@@ -34,8 +34,8 @@ cost is unknown. A slicer estimate alone never authorizes a spool deduction.
 
 ## Read-only LAN integrations
 
-These connections monitor prints started at the printer or by another client.
-PrintStash omits them from queue destinations and sends no file uploads,
+By default these connections monitor prints started at the printer or by another client.
+Unless you [enable a native queue](#native-lan-queues-beta), PrintStash omits them from queue destinations and sends no file uploads,
 print commands, heater settings or motion commands. Configure the printer on
 a trusted local network. Use an address reachable from the PrintStash server,
 with no path, query or embedded credentials. Only a superuser can change the
@@ -84,6 +84,45 @@ you added the printer. Other older jobs require a separate history import.
   nozzle separately when present. RaiseTouch reports progress as a percentage.
   The countdown uses estimated total seconds and elapsed seconds. An explicit
   stopped job counts as cancelled. The printer does not give the cause.
+
+## Native LAN queues (beta)
+
+Enable dispatch only for a trusted printer on an isolated LAN. Anyone with
+print access to the selected printer can send sliced G-code and control the
+current print. Verify the model, material and nozzle before dispatch. The
+protocol tests use emulators. Physical firmware compatibility remains unverified.
+
+| Integration | Queue delivery | Controls |
+| --- | --- | --- |
+| Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled | Pause, continue, cancel |
+| Creality K1 family, stock LAN | HTTP upload on port 80, then look up the exact file and start over WebSocket on port 9999 | Pause, resume, stop |
+| Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32 | M25, M24, M0 |
+| UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
+| Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job | Pause, resume, stop |
+
+1. Register the connection above. Check that the live reading matches the machine.
+2. Set `VAULT_NATIVE_PRINTER_QUEUES` in the server environment or Compose
+   `.env` file. Use a single JSON object with the integration name, printer
+   ID from its page URL, and the exact saved address. Include only the
+   printers you want to enable. Replace the sample credentials with the
+   ID and key from an approved UltiMaker pairing. Keep this file private.
+
+```dotenv
+VAULT_NATIVE_PRINTER_QUEUES='{"flashforge:7:http://forge.local:8898":"enabled","creality_lan:8:ws://k1.local:9999":"enabled","duet:9:http://duet.local":"enabled","ultimaker:10:http://um.local":"pairing-id:pairing-key","raise3d:11:http://pro2.local:10800":"enabled"}'
+```
+
+3. Recreate the API and any workers with the same setting. Open Fleet and
+   select the printer as a destination for a text G-code job. Use a file
+   sliced for that printer. Material station mapping, binary G-code,
+   remote file management and arbitrary console commands are outside this beta.
+4. Watch the first print. If a start cannot be confirmed, check the device
+   before resolving the uncertain job. After a managed print ends, remove
+   the part and release the bed before the next queued print. Statistics
+   use the live outcomes and history sources described above.
+
+Remove an entry and recreate the services to disable dispatch. A changed
+address requires a new entry. Keep the existing connection available until
+outstanding jobs and holds have been resolved.
 
 ## Sliced G-code archives (since 0.16.0)
 
@@ -655,6 +694,20 @@ empty list confirms that the folder is empty. A folder entry without its list
 of children leaves the contents unknown and stops the sync. PrusaLink can
 still identify a file by its short name when its display label is missing.
 
+PrintStash links a listed file to a Library Revision by the first evidence that
+fits:
+
+1. the Vault marker in the name of a file it uploaded, checked against the
+   Revision's digest
+2. its own record of uploading that name to this printer
+3. the stored filename, in any folder and any letter case
+4. the sliced archive the file may come from: `bracket.gcode` matches a stored
+   `bracket.gcode.3mf` if only one Revision has that name
+5. the file size
+
+Only the first two confirm which Revision is on the printer. A match with a
+sliced archive does not say which plate was extracted.
+
 PrintStash preserves spaces at the beginning and end of a listed filename.
 Use the exact listed name when starting a print through the API.
 
@@ -704,7 +757,8 @@ Current behavior:
 - live printer status over WebSocket, including nozzle and bed readings and
   targets, toolhead position and homing, extrusion readiness, speed and flow
   overrides, and the part-cooling output when the Klipper `fan` object is
-  configured
+  configured. Status resumes by itself after Klipper restarts. If Klipper stays
+  away for a minute, the printer shows as offline until it answers again
 - heater targets, per-axis or all-axis homing, signed axis jogs and manual
   filament feed/retract on the printer dashboard. Homing and motion require
   ready firmware with no print running or paused. Jogging requires the
@@ -1098,6 +1152,10 @@ finished run becomes one attempt, so a run the printer finished while
 PrintStash was stopped or unreachable still counts in Statistics. A run whose
 file is a single Library G-code revision is attributed to it; any other run is
 recorded as an unattributed attempt, like a print started outside PrintStash.
+The file is recognized by its Vault marker, by its name in any folder and any
+letter case, or as the plain `.gcode` of the only stored `.gcode.3mf` with that
+name. Importing history into one Model accepts several archives with the name if
+they all belong to that Model, and takes the newest.
 The first read of a printer starts when it was added to PrintStash, so older
 history does not appear in Statistics at once.
 

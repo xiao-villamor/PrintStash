@@ -4,8 +4,12 @@ from collections.abc import Iterator
 
 import httpx
 import pytest
-from printstash_core.printers import ProviderError
+from fastapi import Request
+from printstash_core.printers import FlashForgeConfig, ProviderError
+from printstash_core.printers.flashforge import FlashForgeClient
+from printstash_core.printers.native_queue import NativeQueue
 from printstash_core_testkit.mock_flashforge import FlashForgeDevice, create_app
+from starlette.datastructures import UploadFile
 
 from app.db.models import Printer, PrinterProvider
 from app.modules.printing.printer_provider import (
@@ -177,3 +181,50 @@ class TestFlashForge:
         assert finished.print.slicer_filament_g == pytest.approx(6.38)
         assert printing.print.filament_used is finished.print.filament_used is None
         assert not device.advance()
+
+    @pytest.mark.asyncio
+    async def test_keeps_upload_separate(self, tmp_path):
+        emulator, device = create_app()
+        device.detail = {"status": "ready"}
+        files = {}
+
+        @emulator.post("/uploadGcode")
+        async def upload(request: Request):
+            assert request.headers["serialNumber"] == device.serial
+            assert request.headers["checkCode"] == device.check_code
+            assert request.headers["printNow"] == "false"
+            async with request.form() as form:
+                file = form["gcodeFile"]
+                assert isinstance(file, UploadFile)
+                files[file.filename] = await file.read()
+                assert int(request.headers["fileSize"]) == len(files[file.filename])
+            return {"code": 0}
+
+        @emulator.post("/printGcode")
+        async def start(request: Request):
+            body = await request.json()
+            assert (
+                body["serialNumber"] == device.serial
+                and body["checkCode"] == device.check_code
+            )
+            if body["fileName"] not in files:
+                return {"code": 3}
+            device.detail = {"status": "printing", "printFileName": body["fileName"]}
+            return {"code": 0}
+
+        server = start_server(emulator)
+        try:
+            path = tmp_path / "cube.gcode"
+            path.write_bytes(b"G28")
+            config = FlashForgeConfig(server.base_url, device.serial, device.check_code)
+            reader = FlashForgeClient.from_config(config)
+            queue = NativeQueue(config, "enabled")
+            await queue.upload(path, path.name)
+            assert files == {path.name: b"G28"}
+            assert (await reader.query_snapshot()).state == "standby"
+            await queue.start(path.name)
+            snapshot = await reader.query_snapshot()
+            assert snapshot.state == "printing"
+            assert snapshot.filename == path.name
+        finally:
+            server.stop()
