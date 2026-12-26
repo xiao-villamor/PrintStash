@@ -35,6 +35,7 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.stored_ids import stored_id
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
 from app.modules.storage.storage_deletion import (
@@ -395,7 +396,7 @@ def list_visible(
             )
         )
     if query and (needle := query.strip()):
-        stmt = stmt.where(col(MultipartModel.name).ilike(f"%{needle}%"))
+        stmt = stmt.where(contains_text(col(MultipartModel.name), needle))
     for tag_slug in tag_slugs or []:
         matching_ids = (
             select(MultipartModelTagLink.multipart_model_id)
@@ -990,7 +991,7 @@ def candidates(
             )
         )
     if query and (needle := query.strip()):
-        stmt = stmt.where(col(Model.name).ilike(f"%{needle}%"))
+        stmt = stmt.where(contains_text(col(Model.name), needle))
     rows = session.exec(
         stmt.order_by(col(Model.name).asc(), col(Model.id).asc())
         .offset(offset)

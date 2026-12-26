@@ -1870,6 +1870,28 @@ class TestCaptureDestinations:
         assert result.status_code == 200
         assert result.json() == [{"id": editable.id, "label": "Editable"}]
 
+    @pytest.mark.parametrize("query", ["Принтер", "принтер", "ринтер"])
+    def test_finds_editable_destinations_outside_ascii(
+        self, client, db_session, make_user, make_collection, headers_for, query
+    ):
+        from app.db.models import CollectionRole
+        from tests.factories.identity import grant_collection_role
+
+        user = make_user()
+        editable = make_collection("Принтер")
+        readable = make_collection("Принтер архив")
+        grant_collection_role(db_session, user, editable, CollectionRole.EDIT)
+        grant_collection_role(db_session, user, readable, CollectionRole.VIEW)
+
+        result = client.get(
+            "/api/v1/inbox/capture-destinations",
+            params={"q": query},
+            headers=headers_for(user),
+        )
+
+        assert result.status_code == 200
+        assert result.json() == [{"id": editable.id, "label": "Принтер"}]
+
     def test_bounds_the_destination_page(self, client, auth_headers, make_collection):
         for i in range(25):
             make_collection(f"Destination {i}")

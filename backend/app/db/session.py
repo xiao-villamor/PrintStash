@@ -20,6 +20,7 @@ from app.core.logging import get_logger
 from app.db.admission import require as require_database_connection_admission
 from app.db.integer_range import refuse_unstorable_integers
 from app.db.sqlite_writers import coordinate_sqlite_writers
+from app.db.text_search import register_sqlite_text_functions
 from app.db.url import normalize_async_database_url, normalize_database_url
 
 logger = get_logger(__name__)
@@ -48,6 +49,7 @@ def _set_sqlite_pragmas(dbapi_conn, _record) -> None:
     cursor.execute("PRAGMA temp_store=MEMORY")
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
+    register_sqlite_text_functions(dbapi_conn)
     if settings.search_native_vectors_enabled:
         from app.db.vector_extensions import load_sqlite_vector_extension
 

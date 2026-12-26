@@ -32,6 +32,7 @@ from app.modules.storage.storage_backend import local as storage_local
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageCollisionError,
+    local_generation_token,
 )
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from tests._env import use_local_storage
@@ -58,11 +59,68 @@ def owned(backend: LocalStorageBackend):
     return build
 
 
+def _recorded_under_another_device(
+    receipt: CreationReceipt, data: bytes
+) -> CreationReceipt:
+    """The receipt this object got when its volume had another device number."""
+    assert receipt.device is not None
+    assert receipt.inode is not None
+    assert receipt.ctime_ns is not None
+    device = receipt.device + 1
+    token = local_generation_token(
+        hashlib.sha256(data).hexdigest(),
+        device,
+        receipt.inode,
+        receipt.ctime_ns,
+        receipt.size,
+    )
+    return replace(receipt, device=device, token=token)
+
+
 class TestCreationMatches:
     def test_proves_the_object_it_just_created(
         self, backend: LocalStorageBackend, owned
     ) -> None:
         assert backend.creation_matches(owned()) is True
+
+    def test_proves_an_unchanged_object_after_its_volume_is_renumbered(
+        self, backend: LocalStorageBackend, owned
+    ) -> None:
+        receipt = owned()
+
+        recorded = _recorded_under_another_device(receipt, b"payload")
+
+        assert backend.creation_matches(recorded) is True
+
+    @pytest.mark.parametrize("change", ["inode", "content"])
+    def test_refuses_another_object_on_a_renumbered_volume(
+        self,
+        backend: LocalStorageBackend,
+        owned,
+        monkeypatch: pytest.MonkeyPatch,
+        change: str,
+    ) -> None:
+        receipt = owned()
+        recorded = _recorded_under_another_device(receipt, b"payload")
+        path = Path(receipt.key)
+        if change == "inode":
+            other = path.with_suffix(".other")
+            other.write_bytes(b"payload")
+            other.replace(path)
+        else:
+            path.write_bytes(b"PAYLOAD")
+        _set_ctime(monkeypatch, path, receipt.ctime_ns)
+
+        assert backend.creation_matches(recorded) is False
+
+    def test_removes_an_unchanged_object_from_a_renumbered_volume(
+        self, backend: LocalStorageBackend, owned
+    ) -> None:
+        receipt = _recorded_under_another_device(owned(), b"payload")
+
+        assert backend.rollback_create(receipt) is True
+
+        assert not Path(receipt.key).exists()
 
     def test_refuses_a_receipt_from_another_backend(
         self, backend: LocalStorageBackend, owned

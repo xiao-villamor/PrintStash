@@ -337,3 +337,19 @@ class TestCostLots:
             url, params={"lot_id": current["id"], "q": "%_"}, headers=auth_headers
         ).json()
         assert [row["id"] for row in filtered["items"]] == [other.id]
+
+    def test_candidates_search_file_names_outside_ascii(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        found = recorded_attempt(db_session)
+        found.remote_filename = "Шестерня.gcode"
+        other = recorded_attempt(db_session)
+        other.remote_filename = "Крышка.gcode"
+        db_session.commit()
+
+        response = client.get(
+            f"{BASE}/candidates", params={"q": "шестерня"}, headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()["items"]] == [found.id]

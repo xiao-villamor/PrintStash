@@ -48,7 +48,7 @@ def restore_moved_bytes(session_factory: SessionFactory, job_id: str) -> None:
         moved = _moved_keys(session, backend, digest)
     if os.path.lexists(staged):
         if identified:
-            received = _identity_of_received(
+            received = identity_of_received(
                 staged, digest=digest, size_bytes=size_bytes
             )
             if received is not None:
@@ -127,7 +127,7 @@ def _copied_back(
     return staged.lstat()
 
 
-def _identity_of_received(
+def identity_of_received(
     staged: Path, *, digest: str, size_bytes: int
 ) -> os.stat_result | None:
     """The identity of the file at the staged path, if its content was received."""

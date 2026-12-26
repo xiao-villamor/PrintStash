@@ -120,6 +120,11 @@ def _receipt(identifier: str, factory: SessionFactory) -> _Receipt | None:
         )
 
 
+def retired_name(identifier: str) -> str:
+    """The name a workspace takes, beside its own, while it is being removed."""
+    return identifier + ".retired"
+
+
 def _parent(receipt: _Receipt) -> int:
     fd = os.open(receipt.directory.parent, _FLAGS)
     info = os.fstat(fd)
@@ -200,7 +205,7 @@ def _remove(receipt: _Receipt, factory: SessionFactory) -> bool:
             ):
                 return False
     parent = _parent(receipt)
-    retired = receipt.id + ".retired"
+    retired = retired_name(receipt.id)
     try:
         try:
             fd = _directory(receipt, parent, retired)
@@ -286,7 +291,7 @@ def cleanup_window(
                 ScratchWindowPhase.PREPARING,
             ):
                 return False
-            for name in (receipt.directory.name, receipt.id + ".retired"):
+            for name in (receipt.directory.name, retired_name(receipt.id)):
                 try:
                     os.stat(name, dir_fd=parent, follow_symlinks=False)
                 except FileNotFoundError:

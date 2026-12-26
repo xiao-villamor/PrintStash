@@ -54,6 +54,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session
 from app.db.stored_ids import stored_id
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
 from app.modules.library import (
     document_access,
@@ -252,7 +253,7 @@ def list_documents(
 ) -> List[DocumentListItem]:
     stmt = select(Document).where(live(Document))
     if q:
-        stmt = stmt.where(col(Document.name).ilike(f"%{q}%"))
+        stmt = stmt.where(contains_text(col(Document.name), q))
     stmt = stmt.order_by(col(Document.updated_at).desc(), col(Document.id).desc())
     if model_id is not None:
         if collection is not None or direct:

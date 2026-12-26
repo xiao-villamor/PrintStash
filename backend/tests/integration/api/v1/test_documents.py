@@ -175,6 +175,28 @@ class TestListDocuments:
 
         assert [row["name"] for row in listed] == ["Assembly Guide"]
 
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [("инструкция", ["Инструкция 50%"]), ("50%", ["Инструкция 50%"]), ("И%я", [])],
+        ids=["any-case", "literal-percent", "no-wildcard"],
+    )
+    def test_filters_names_outside_ascii(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        markdown_doc,
+        query: str,
+        expected: list[str],
+    ) -> None:
+        markdown_doc("Инструкция 50%")
+        markdown_doc("Чертёж 500")
+
+        listed = client.get(
+            "/api/v1/documents", params={"q": query}, headers=admin_headers
+        )
+
+        assert [row["name"] for row in listed.json()] == expected
+
     def test_shows_a_user_only_the_collections_they_can_reach(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:

@@ -175,11 +175,7 @@ def verified_survivor(result: BackupDestinationResult, run: BackupRun):
             fd = os.open(row.key, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
             with os.fdopen(fd, "rb") as reader:
                 before = os.fstat(reader.fileno())
-                if (before.st_dev, before.st_ino, before.st_size) != (
-                    row.device,
-                    row.inode,
-                    row.size_bytes,
-                ):
+                if (before.st_ino, before.st_size) != (row.inode, row.size_bytes):
                     raise RetryRefused("backup_retry_source_changed")
                 _copy_exact(reader, path, run)
                 after = os.fstat(reader.fileno())

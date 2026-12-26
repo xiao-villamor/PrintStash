@@ -11,7 +11,7 @@ from sqlmodel import select
 from app.core.config import _overlay
 from app.core.errors import OperationError
 from app.db.models import OwnedStorageObject
-from app.modules.backups.backup import contracts, downloads, targets
+from app.modules.backups.backup import contracts, creation, downloads, targets
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from tests.factories import store_owned_bytes
 
@@ -101,6 +101,25 @@ class TestArchiveOwnership:
             targets, "configured_s3_target", lambda: replace(proof.target, bucket="")
         )
         assert downloads.require_backup_archive_owned(proof.meta).id == proof.row_id
+
+
+class TestLocalArchiveOwnership:
+    @pytest.mark.parametrize("repaired", [False, True], ids=["same", "metadata"])
+    def test_proves_an_archive_after_its_volume_is_renumbered(
+        self, backup_env, repaired: bool
+    ):
+        meta = creation.create_backup()
+        with backup_env.new_session() as session:
+            row = session.exec(
+                select(OwnedStorageObject).where(OwnedStorageObject.key == meta.path)
+            ).one()
+            inode, row.device = row.inode, row.device + 1
+            session.add(row)
+            session.commit()
+        if repaired:
+            Path(meta.path).chmod(0o640)
+
+        assert downloads.require_backup_archive_owned(meta).inode == inode
 
 
 class TestVerifiedDownload:

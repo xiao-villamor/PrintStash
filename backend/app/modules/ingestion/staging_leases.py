@@ -148,6 +148,14 @@ def _matching_capture_staging_path(lease: StagingLease) -> Path | None:
     return path
 
 
+def carries_capture_marker(path: Path, slot_id: str) -> bool:
+    """Whether the file bears the mark this slot's spool got when it was reserved."""
+    try:
+        return os.getxattr(path, _CAPTURE_MARKER) == slot_id.encode("ascii", "ignore")
+    except AttributeError, OSError:
+        return False
+
+
 def quarantine_owned_file(
     path: Path,
     *,

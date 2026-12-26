@@ -513,6 +513,29 @@ class TestBrowseModels:
             group.id
         ]
 
+    @pytest.mark.parametrize("query", ["корпус", "ЧЕРНОВИК", "мастерская"])
+    def test_searches_multipart_text_outside_ascii(
+        self,
+        client,
+        auth_headers,
+        make_multipart_model,
+        make_tag,
+        tag_multipart_model,
+        query,
+    ):
+        group = make_multipart_model("Корпус робота", description="Черновик")
+        tag_multipart_model(group, make_tag("Мастерская"))
+        make_multipart_model("Крышка")
+
+        response = client.get(
+            BROWSE, params={"view": "multipart", "q": query}, headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["multipart"]["id"] for row in response.json()["items"]] == [
+            group.id
+        ]
+
     def test_filters_group_favorites(self, client, auth_headers, make_multipart_model):
         group = make_multipart_model()
         make_multipart_model()

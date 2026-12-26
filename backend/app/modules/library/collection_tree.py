@@ -38,6 +38,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
 from app.schemas.models import (
     CollectionGrantPage,
@@ -427,9 +428,9 @@ def search(
     visible = rbac.accessible_collection_ids_stmt(session, user)
     allowed = rbac.accessible_collection_ids_stmt(session, user, minimum)
     stmt = sa_select(*_columns()).where(col(Collection.id).in_(allowed))
-    needle = query.strip().lower()
+    needle = query.strip()
     if needle:
-        stmt = stmt.where(func.lower(Collection.name).contains(needle, autoescape=True))
+        stmt = stmt.where(contains_text(col(Collection.name), needle))
     rows, next_cursor = _page(session, stmt, cursor, limit)
     return CollectionPage(
         items=_nodes(session, user, rows, visible), next_cursor=next_cursor

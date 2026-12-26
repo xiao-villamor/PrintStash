@@ -178,6 +178,14 @@ def _prepare_storage_for_startup(
     *, recover_publications: bool = True, recovery_only: bool = False
 ) -> StorageBackend:
     """Bind storage and recover its durable publications before Inbox recovery."""
+    if recover_publications:
+        from app.modules.ingestion.staging_remount import rebind_remounted_staging
+
+        rebound = rebind_remounted_staging(get_session_factory())
+        if rebound:
+            logger.warning(
+                "recorded the new device number of %d staged receipt(s)", rebound
+            )
     backend = _compose_storage_backend(
         recover_publications=recover_publications, recovery_only=recovery_only
     )
