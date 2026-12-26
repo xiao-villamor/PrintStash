@@ -1,22 +1,11 @@
 import { FieldErrors } from "@/components/ui/field-errors";
 import { useFormValidation } from "@/lib/form-validation";
-import { inboxFiles, inboxProviderLabel, inboxCanImport, inboxResultPath } from "./inbox-summary";
-import { ProtectedThumbnail } from "@/components/protected-thumbnail";
-import { Checkbox } from "@/components/ui/checkbox";
-import { memo, useCallback, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  CheckCircle2,
-  CircleAlert,
-  Clock3,
-  FileCheck2,
-  Inbox,
-  Link2,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { ImportRow } from "./inbox-row";
+import { inboxCanImport } from "./inbox-summary";
+import { useCallback, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { FileCheck2, Inbox, Link2, RefreshCw } from "lucide-react";
 
 import { ErrorState } from "@/components/ui/error-state";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -37,8 +26,7 @@ import {
 import { inboxApi, useInboxSnapshot, useInboxCommands } from "@/lib/queries/inbox";
 import { timeAgo } from "@/lib/format";
 import { uiText } from "@/lib/locale";
-import { getErrorMessage, userMessage } from "@/lib/errors";
-import { Link } from "@/lib/link";
+import { userMessage } from "@/lib/errors";
 import { useRouter } from "@/lib/navigation";
 import { useI18n } from "@/lib/i18n";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -64,243 +52,15 @@ const EMPTY_INBOX: InboxItem[] = [];
 
 type InboxTab = "queue" | "completed";
 
-const ImportRow = memo(function ImportRow({
-  item,
-  age,
-  retry,
-  deleting,
-  onDelete,
-  selected,
-  onSelect,
-  onImport,
-}: {
-  item: InboxItem;
-  age: string;
-  retry: typeof retryPendingImport;
-  deleting: boolean;
-  onDelete: (item: InboxItem) => void;
-  selected: boolean;
-  onSelect: (id: number) => void;
-  onImport: (ids: number[]) => void;
-}) {
-  const { locale, t } = useI18n();
-  const title = capturedTitle(item) || item.source_hostname || t("inbox.pendingImport");
-  const provider = inboxProviderLabel(item) || t("inbox.sourcePreparing");
-  const fileCount = inboxFiles(item).length;
-  const resultPath = inboxResultPath(item);
-  return (
-    <li className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
-      <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
-        {inboxCanImport(item) && (
-          <div className="pt-1">
-            <Checkbox
-              checked={selected}
-              onChange={() => onSelect(item.id)}
-              ariaLabel={t("inbox.selectFile", { name: title })}
-            />
-          </div>
-        )}
-        {item.thumbnail_url && (
-          <ProtectedThumbnail
-            path={item.thumbnail_url}
-            alt=""
-            placeholder={null}
-            className="size-12 shrink-0 overflow-hidden rounded-md bg-muted"
-            imageClassName="size-full object-cover"
-          />
-        )}
-        <span className="sr-only">
-          <StateIcon item={item} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">
-            {title}
-          </h3>
-          {item.data_unreadable && item.error_code !== "pending_import_data_unreadable" && (
-            <p className="mt-1 text-sm text-destructive">
-              {getErrorMessage("pending_import_data_unreadable")}
-            </p>
-          )}
-          {item.state === "failed" && (
-            <>
-              {item.error_code && (
-                <p className="mt-1 text-sm text-destructive">{getErrorMessage(item.error_code)}</p>
-              )}
-              {item.source_url && (
-                <p className="mt-1 break-all text-sm text-muted-foreground">{item.source_url}</p>
-              )}
-            </>
-          )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span className="text-muted-foreground">{provider}</span>
-            <span className="inline-flex items-center gap-1">
-              ·{" "}
-              <time
-                dateTime={item.completed_at || item.created_at}
-                title={new Date(item.completed_at || item.created_at).toLocaleString(locale)}
-              >
-                {age}
-              </time>
-            </span>
-            {fileCount > 0 && (
-              <span className="inline-flex items-center gap-1">
-                · {t("inbox.fileSummary", { count: String(fileCount) })}
-              </span>
-            )}
-            {item.results.length > 0 && (
-              <span>{t("inbox.resultSummary", { count: String(item.results.length) })}</span>
-            )}
-            <Badge variant={statusVariant(item)}>{statusLabel(item, t)}</Badge>
-          </div>
-        </div>
-      </div>
-      <div className="flex min-w-0 shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:justify-end sm:border-0 sm:pt-0">
-        <div className="flex flex-wrap justify-end gap-2">
-          {inboxCanImport(item) && (
-            <Button size="xs" variant="outline" onClick={() => onImport([item.id])}>
-              {t("inbox.import")}
-            </Button>
-          )}
-          {item.state === "failed" && item.retryable && (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                const session = getSessionVersion();
-                void retry(item.id)
-                  .then(() => {
-                    if (getSessionVersion() === session) toast.success(t("inbox.retryQueued"));
-                  })
-                  .catch((error) => {
-                    if (getSessionVersion() === session) toast.error(error);
-                  });
-              }}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-              {t("inbox.retry")}
-            </Button>
-          )}
-          {resultPath &&
-          item.completion !== "partial" &&
-          (item.results.length <= 1 || item.resulting_multipart_model_id !== null) ? (
-            <Button size="xs" variant="outline" asChild>
-              <Link href={resultPath}>
-                {item.resulting_multipart_model_id === null
-                  ? t("inbox.openModel")
-                  : t("inbox.openMultipart")}
-              </Link>
-            </Button>
-          ) : (
-            <Button size="xs" variant="outline" asChild>
-              <Link href={`/inbox/${item.id}`}>
-                {item.state === "review" ? t("inbox.review") : t("inbox.view")}
-              </Link>
-            </Button>
-          )}
-          {item.state !== "importing" && item.state !== "resolving" && (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t("inbox.delete")}
-              title={t("inbox.delete")}
-              loading={deleting}
-              onClick={() => onDelete(item)}
-            >
-              <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            </Button>
-          )}
-        </div>
-      </div>
-    </li>
-  );
-});
-
-function capturedTitle(item: InboxItem): string | null {
-  if (item.manifest.schema_version === 2) {
-    const title = item.manifest.source.fields.title?.value.trim();
-    if (title) return title;
-  }
-  return item.display_title?.trim() || null;
-}
-
-function StateIcon({ item }: { item: InboxItem }) {
-  if (item.state === "completed")
-    return <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />;
-  if (item.state === "failed")
-    return <CircleAlert className="h-4 w-4 text-destructive" aria-hidden="true" />;
-  if (item.state === "review")
-    return <FileCheck2 className="h-4 w-4 text-primary" aria-hidden="true" />;
-  return <Clock3 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />;
-}
-
-function statusVariant(item: InboxItem): "destructive" | "success" | "warning" | "secondary" {
-  if (item.state === "failed") return "destructive";
-  if (item.state === "completed") return "success";
-  if (item.state === "review") return "warning";
-  return "secondary";
-}
-
-function statusLabel(item: InboxItem, t: ReturnType<typeof useI18n>["t"]): string {
-  if (item.completion === "partial") return t("inbox.partial");
-  if (item.state === "review") return t("inbox.needsReview");
-  if (item.state === "completed") return t("inbox.completed");
-  switch (item.state) {
-    case "captured":
-      return t("inbox.state.captured");
-    case "resolving":
-      return t("inbox.state.resolving");
-    case "importing":
-      return t("inbox.state.importing");
-    case "failed":
-      return t("inbox.state.failed");
-    default:
-      return item.state;
-  }
-}
-
-export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDeps }) {
+function useImportSelection(batch: ReturnType<typeof useInboxCommands>["batch"]["mutateAsync"]) {
   const { t } = useI18n();
-  const snapshot = useInboxSnapshot(deps);
-  const commands = useInboxCommands({ ...inboxApi, ...deps });
-  const router = useRouter();
-  const sourceUrlId = useId();
-  const captureFormId = useId();
-  const captureValidation = useFormValidation();
-  const captureInFlight = useRef(false);
-  const [addUrlOpen, setAddUrlOpen] = useState(false);
-  const [sourceUrl, setSourceUrl] = useState("");
-  const items = snapshot.data ?? EMPTY_INBOX;
-  const loading = snapshot.isPending;
   const [selected, setSelected] = useState<number[]>([]);
-  const [activeTab, setActiveTab] = useState<InboxTab>("queue");
-  const [deleteTarget, setDeleteTarget] = useState<InboxItem | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [clearCompletedOpen, setClearCompletedOpen] = useState(false);
-  const [clearingCompleted, setClearingCompleted] = useState(false);
-  const groups = useMemo(
-    () => ({
-      queue: items.filter((item) => item.state !== "completed" && item.state !== "dismissed"),
-      done: items.filter((item) => item.state === "completed"),
-    }),
-    [items],
-  );
-
   const selectedIds = useMemo(() => new Set(selected), [selected]);
   const selectItem = useCallback((id: number) => {
     setSelected((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     );
   }, []);
-  const { mutateAsync: retry } = commands.retry;
-  const retryItem = useCallback(
-    (id: number) => retry({ id, session: getSessionVersion() }),
-    [retry],
-  );
-  const { mutateAsync: batch } = commands.batch;
-  const selectedReady = groups.queue.filter(
-    (item) => selectedIds.has(item.id) && inboxCanImport(item),
-  );
   const importItems = useCallback(
     async (ids: number[]) => {
       const session = getSessionVersion();
@@ -328,7 +88,44 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
     },
     [batch, t],
   );
+  return { selectedIds, selectItem, importItems };
+}
 
+export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDeps }) {
+  const { t } = useI18n();
+  const snapshot = useInboxSnapshot(deps);
+  const commands = useInboxCommands({ ...inboxApi, ...deps });
+  const router = useRouter();
+  const sourceUrlId = useId();
+  const captureFormId = useId();
+  const captureValidation = useFormValidation();
+  const captureInFlight = useRef(false);
+  const [addUrlOpen, setAddUrlOpen] = useState(false);
+  const [sourceUrl, setSourceUrl] = useState("");
+  const items = snapshot.data ?? EMPTY_INBOX;
+  const loading = snapshot.isPending;
+  const [activeTab, setActiveTab] = useState<InboxTab>("queue");
+  const [deleteTarget, setDeleteTarget] = useState<InboxItem | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [clearCompletedOpen, setClearCompletedOpen] = useState(false);
+  const [clearingCompleted, setClearingCompleted] = useState(false);
+  const groups = useMemo(
+    () => ({
+      queue: items.filter((item) => item.state !== "completed" && item.state !== "dismissed"),
+      done: items.filter((item) => item.state === "completed"),
+    }),
+    [items],
+  );
+
+  const { mutateAsync: retry } = commands.retry;
+  const retryItem = useCallback(
+    (id: number) => retry({ id, session: getSessionVersion() }),
+    [retry],
+  );
+  const { selectedIds, selectItem, importItems } = useImportSelection(commands.batch.mutateAsync);
+  const selectedReady = groups.queue.filter(
+    (item) => selectedIds.has(item.id) && inboxCanImport(item),
+  );
   function closeAddUrl() {
     if (captureInFlight.current) return;
     setAddUrlOpen(false);

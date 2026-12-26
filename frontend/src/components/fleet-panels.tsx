@@ -22,21 +22,14 @@ import {
 } from "@/features/printers/compatibility-confirmation";
 import { createPortal } from "react-dom";
 import {
-  FileBox,
-  Layers3,
   ListOrdered,
   GitFork,
   Network,
   Table2,
-  ArrowDown,
-  ArrowUp,
-  Pencil,
-  Trash2,
   Wrench,
   RefreshCw,
   PackageSearch,
 } from "lucide-react";
-import { Printer3D } from "@/components/ui/printer-3d";
 
 import {
   checkFleetCompatibility,
@@ -81,10 +74,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
+import { QueueSection, WaitingJobs } from "./fleet-queue-rows";
 import { DURATION, useMountTransition } from "@printstash/ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
+import { visibleQueue } from "@/lib/queue-lanes";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
@@ -312,20 +307,6 @@ function queueSnapshot(jobs: PrintJobRead[]) {
 }
 
 const NO_QUEUED_JOBS: PrintJobRead[] = [];
-
-function visibleQueue(queued: PrintJobRead[], matches: (job: PrintJobRead) => boolean) {
-  const sizes = { low: 0, normal: 0, rush: 0 } satisfies Record<JobPriority, number>;
-  const jobs: PrintJobRead[] = [];
-  const indices: number[] = [];
-  for (const job of queued) {
-    const index = sizes[job.priority ?? "normal"]++;
-    if (matches(job)) {
-      jobs.push(job);
-      indices.push(index);
-    }
-  }
-  return { jobs, indices, sizes };
-}
 
 export function FleetQueuePanel({
   printers,
@@ -818,104 +799,7 @@ export function FleetQueuePanel({
     );
   }
 
-  const queuedTitle = uiText("Queued");
   const visible = useMemo(() => visibleQueue(queued, matchesFilters), [queued, matchesFilters]);
-  const queuedEmptyAction = visible.jobs.length ? null : emptyAction;
-  const queuedSection = useMemo(
-    () => (
-      <QueueSection
-        emptyState={emptyState}
-        emptyAction={queuedEmptyAction}
-        title={queuedTitle}
-        jobs={visible.jobs}
-        printerNames={printerNames}
-        busy={busy}
-        actions={(job, index) => {
-          const laneIndex = visible.indices[index];
-          const laneSize = visible.sizes[job.priority ?? "normal"];
-          return (
-            <>
-              <div className="flex basis-full justify-end empty:hidden">
-                {restoredReleaseAction(job)}
-              </div>
-              {stockReviewAction(job)}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={uiText("Move {value1} up", {
-                  value1: String(job.remote_filename),
-                })}
-                disabled={busy === job.id || laneIndex === 0}
-                onClick={() =>
-                  void mutate(job.id, () =>
-                    updateJob(job.id, {
-                      queue_position: laneIndex,
-                      expected_updated_at: job.updated_at,
-                    }),
-                  )
-                }
-              >
-                <ArrowUp className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={uiText("Move {value1} down", {
-                  value1: String(job.remote_filename),
-                })}
-                disabled={busy === job.id || laneIndex === laneSize - 1}
-                onClick={() =>
-                  void mutate(job.id, () =>
-                    updateJob(job.id, {
-                      queue_position: laneIndex + 2,
-                      expected_updated_at: job.updated_at,
-                    }),
-                  )
-                }
-              >
-                <ArrowDown className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={uiText("Edit {value1}", {
-                  value1: String(job.remote_filename),
-                })}
-                disabled={busy === job.id}
-                onClick={() => beginEdit(job)}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={uiText("Delete {value1}", {
-                  value1: String(job.remote_filename),
-                })}
-                disabled={busy === job.id}
-                onClick={() => setDeleteTarget(job)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </>
-          );
-        }}
-      />
-    ),
-    [
-      beginEdit,
-      busy,
-      emptyState,
-      mutate,
-      printerNames,
-      queuedEmptyAction,
-      queuedTitle,
-      restoredReleaseAction,
-      stockReviewAction,
-      updateJob,
-      visible,
-    ],
-  );
 
   // A fresh job or printer read can withdraw a control while its dialog is open.
   if (focusMode) {
@@ -1407,7 +1291,21 @@ export function FleetQueuePanel({
                   </Button>
                 </div>
               )}
-              {queueView === "queued" && queuedSection}
+              {queueView === "queued" && (
+                <WaitingJobs
+                  emptyState={emptyState}
+                  emptyAction={visible.jobs.length ? null : emptyAction}
+                  queue={visible}
+                  printerNames={printerNames}
+                  busy={busy}
+                  releaseAction={restoredReleaseAction}
+                  stockAction={stockReviewAction}
+                  mutate={mutate}
+                  updateJob={updateJob}
+                  onEdit={beginEdit}
+                  onDelete={setDeleteTarget}
+                />
+              )}
               {queueView === "active" && (
                 <QueueSection
                   emptyState={emptyState}
@@ -1456,163 +1354,6 @@ export function FleetQueuePanel({
           </>
         )}
       </div>
-    </Localized>
-  );
-}
-
-function QueueSection({
-  title,
-  emptyState,
-  emptyAction,
-  jobs,
-  printerNames,
-  busy,
-  actions,
-  focusRow,
-}: {
-  title: string;
-  emptyState: string;
-  emptyAction: React.ReactNode;
-  jobs: PrintJobRead[];
-  printerNames: Map<number, string>;
-  busy: number | null;
-  actions?: (job: PrintJobRead, index: number) => React.ReactNode;
-  focusRow?: (element: HTMLDivElement | null) => void;
-}) {
-  useUiLocale();
-  const groups = Array.from(
-    jobs.reduce((result, job, index) => {
-      const key = job.batch_id == null ? `job-${job.id}` : `batch-${job.batch_id}`;
-      const current = result.get(key) ?? [];
-      current.push({ job, index });
-      result.set(key, current);
-      return result;
-    }, new Map<string, Array<{ job: PrintJobRead; index: number }>>()),
-  );
-  const row = (job: PrintJobRead, index: number) => (
-    <div
-      key={job.id}
-      ref={focusRow}
-      tabIndex={focusRow ? -1 : undefined}
-      className="queue-register-row"
-    >
-      <div className="queue-register-name">
-        <span className="queue-file-mark">
-          <FileBox size={17} />
-        </span>
-        <div>
-          <strong title={job.remote_filename}>
-            {dispatchName(job.remote_filename)}
-            {job.copy_index != null
-              ? uiText(" · copy {value1}", { value1: String(job.copy_index) })
-              : ""}
-          </strong>
-          <small>
-            {job.state === "queued"
-              ? uiText("Position {value1}", { value1: String(job.queue_position) })
-              : "#" + job.id}{" "}
-            · {knownUiText(job.priority ?? "normal")}
-            {job.plate_index != null && " · " + uiText("Sliced plate") + " " + job.plate_index}
-          </small>
-        </div>
-      </div>
-      <div className="queue-register-destination">
-        <Printer3D size={15} />
-        <div>
-          <strong>
-            {job.printer_id
-              ? (printerNames.get(job.printer_id) ??
-                uiText("Printer {value1}", { value1: String(job.printer_id) }))
-              : uiText("Unassigned")}
-          </strong>
-          <small>
-            {knownUiText(job.routing_strategy)}
-            {job.target_group && " · " + job.target_group}
-          </small>
-        </div>
-      </div>
-      <div
-        className="queue-register-state"
-        data-state={
-          job.stock_held ||
-          job.hold_reason ||
-          job.blocked_reason ||
-          job.operator_gate_state === "pending"
-            ? "held"
-            : job.state
-        }
-      >
-        <strong>
-          <i />
-          {knownUiText(job.state)}
-        </strong>
-        {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
-        {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
-        {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
-        {job.error === "dispatch_outcome_unknown" && (
-          <small>{uiText("Print outcome unknown")}</small>
-        )}
-        {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
-          <small>{uiText("Spool replaced")}</small>
-        )}
-        {job.operator_gate_state === "pending" && <small>{uiText("release needed")}</small>}
-        {["printing", "paused"].includes(job.state) && (
-          <div className="queue-register-progress">
-            <progress aria-label={uiText("Progress")} max={1} value={job.progress} />
-            <span>{Math.round(job.progress * 100)}%</span>
-          </div>
-        )}
-      </div>
-      <div
-        className={
-          job.stock_held || job.hold_reason === RESTORED_FROM_BACKUP
-            ? "queue-register-actions flex-wrap"
-            : "queue-register-actions"
-        }
-        aria-busy={busy === job.id}
-      >
-        {actions?.(job, index)}
-      </div>
-    </div>
-  );
-  return (
-    <Localized>
-      <section
-        className="space-y-2"
-        aria-label={uiText("{value1} print jobs", { value1: String(title) })}
-      >
-        <div className="queue-register-entries">
-          {jobs.length ? (
-            <div className="queue-register-columns" aria-hidden="true">
-              <span>{uiText("Revision")}</span>
-              <span>{uiText("Destination")}</span>
-              <span>{uiText("Status")}</span>
-              <span>{uiText("Actions")}</span>
-            </div>
-          ) : (
-            <div className="queue-register-empty">
-              <Layers3 size={22} />
-              <strong>{emptyState}</strong>
-              {emptyAction}
-            </div>
-          )}
-          {groups.map(([key, entries]) =>
-            entries[0].job.batch_id == null ? (
-              row(entries[0].job, entries[0].index)
-            ) : (
-              <section key={key} className="border-b border-border last:border-b-0">
-                <h4 className="bg-muted/30 px-4 py-3 text-sm font-semibold text-foreground">
-                  {uiText("Batch #{value1} · {value2} copies", {
-                    value1: String(entries[0].job.batch_id ?? ""),
-                    value2: String(entries.length ?? ""),
-                  })}
-                </h4>
-                {entries.map(({ job, index }) => row(job, index))}
-              </section>
-            ),
-          )}
-        </div>
-      </section>
     </Localized>
   );
 }
