@@ -418,7 +418,7 @@ describe("localized error recovery", () => {
     try {
       expect(getErrorMessage("invalid_credentials")).toBe("Usuario o contraseña incorrectos.");
       expect(getErrorMessage("artifact_upload_expired")).toBe(
-        "Esta carga ha caducado. Iníciala de nuevo.",
+        "Esta subida ha caducado. Iníciala de nuevo.",
       );
       expect(getErrorMessage("storage_ownership_unverified")).toMatch(/almacenamiento/);
       expect(getErrorMessage("storage_risk_confirmation_required")).toMatch(/confirmar/);

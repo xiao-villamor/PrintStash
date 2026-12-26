@@ -125,8 +125,11 @@ describe("added catalogs", () => {
     expect(message).toContain("承認した項目だけをカタログから削除");
   });
 
-  it("names the settings and dismissal actions used in recovery instructions", () => {
+  it("names Settings in the Spanish empty scan instructions", () => {
     expect(translate("es", "setup.scanEmpty")).toContain(translate("es", "nav.settings"));
+  });
+
+  it("names the dismissal action in the Chinese collection warning", () => {
     expect(
       translate(
         "zh-CN",
