@@ -18,16 +18,18 @@ Mapping (Spoolman ``filament`` → ``FilamentProfile``):
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Optional
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import FilamentProfile
 from app.db.setup_state import spoolman_enabled
+from app.db.transactions import begin_write
 from app.modules.printing.spoolman import (
     SpoolmanError,
     SpoolmanFailure,
@@ -82,18 +84,29 @@ def _norm(value: Optional[str]) -> str:
     return (value or "").strip().lower()
 
 
-def _unique_name(session: Session, base: str, exclude_id: Optional[int]) -> str:
+def _unique_name(names: set[str], base: str) -> str:
     """Return ``base`` or a ``base (2)`` style suffix so the unique name holds."""
     name = base
     suffix = 2
-    while True:
-        clash = session.exec(
-            select(FilamentProfile).where(FilamentProfile.name == name)
-        ).first()
-        if clash is None or clash.id == exclude_id:
-            return name
+    while name in names:
         name = f"{base} ({suffix})"
         suffix += 1
+    names.add(name)
+    return name
+
+
+def _local_presets(
+    session: Session, names: set[str]
+) -> dict[tuple[str, str], deque[FilamentProfile]]:
+    local: defaultdict[tuple[str, str], deque[FilamentProfile]] = defaultdict(deque)
+    for row in session.exec(
+        select(FilamentProfile)
+        .where(col(FilamentProfile.spoolman_filament_id).is_(None))
+        .with_for_update()
+    ):
+        names.add(row.name)
+        local[_norm(row.name), _norm(row.material_type)].append(row)
+    return local
 
 
 async def sync_from_spoolman(session: Session) -> SyncResult:
@@ -108,6 +121,19 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
     client = get_spoolman_client(session)
     filaments = await client.list_filaments()
 
+    begin_write(session, immediate=True)
+    linked = session.exec(
+        select(FilamentProfile)
+        .where(col(FilamentProfile.spoolman_filament_id).is_not(None))
+        .with_for_update()
+    ).all()
+    by_id: dict[int, FilamentProfile] = {}
+    names = {row.name for row in linked}
+    for row in linked:
+        assert row.spoolman_filament_id is not None
+        by_id.setdefault(row.spoolman_filament_id, row)
+    local: dict[tuple[str, str], deque[FilamentProfile]] | None = None
+
     result = SyncResult()
     seen_ids: set[int] = set()
 
@@ -116,6 +142,8 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
         if fid is None:
             continue
         fid = int(fid)
+        if fid in seen_ids:
+            session.flush()
         seen_ids.add(fid)
 
         vendor = filament.get("vendor") or {}
@@ -126,34 +154,31 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
         density = filament.get("density")
         diameter = filament.get("diameter")
 
-        profile = session.exec(
-            select(FilamentProfile).where(FilamentProfile.spoolman_filament_id == fid)
-        ).first()
-
+        profile = by_id.get(fid)
+        renamed = False
         adopted = False
         if profile is None:
             # First sync: adopt an existing local preset that clearly refers to
             # the same filament (name + material) rather than creating a dup.
-            for candidate in session.exec(
-                select(FilamentProfile).where(
-                    FilamentProfile.spoolman_filament_id.is_(None)  # type: ignore[attr-defined]
-                )
-            ).all():
-                if _norm(candidate.name) == _norm(name) and _norm(
-                    candidate.material_type
-                ) == _norm(material):
-                    profile = candidate
-                    adopted = True
-                    break
+            if local is None:
+                local = _local_presets(session, names)
+            candidates = local.get((_norm(name), _norm(material)))
+            if candidates:
+                profile = candidates.popleft()
+                adopted = True
 
         if profile is None:
-            profile = FilamentProfile(name=_unique_name(session, name, None))
-            session.add(profile)
+            profile = FilamentProfile(name=_unique_name(names, name))
             result.created += 1
         else:
             # Keep the unique-name invariant if Spoolman renamed the filament.
             if _norm(profile.name) != _norm(name):
-                profile.name = _unique_name(session, name, profile.id)
+                if local is None:
+                    local = _local_presets(session, names)
+                names.remove(profile.name)
+                replacement = _unique_name(names, name)
+                renamed = replacement != profile.name
+                profile.name = replacement
             if adopted:
                 result.adopted += 1
             else:
@@ -168,14 +193,13 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
         profile.diameter_mm = float(diameter) if diameter else None
         profile.updated_at = utcnow()
         session.add(profile)
+        by_id[fid] = profile
+        if renamed:
+            session.flush()
 
     # Filaments removed in Spoolman: unlink (revert to editable local), never
     # delete — the preset may still back historical prints and cost figures.
-    for orphan in session.exec(
-        select(FilamentProfile).where(
-            FilamentProfile.spoolman_filament_id.is_not(None)  # type: ignore[attr-defined]
-        )
-    ).all():
+    for orphan in linked:
         if orphan.spoolman_filament_id not in seen_ids:
             orphan.spoolman_filament_id = None
             orphan.updated_at = utcnow()
