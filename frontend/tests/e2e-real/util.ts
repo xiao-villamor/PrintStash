@@ -418,7 +418,7 @@ export async function createCollectionViaVault(
   name: string,
   parent?: string,
 ): Promise<void> {
-  await page.goto(parent ? `/?c=${encodeURIComponent(parent)}` : "/");
+  await page.goto(parent ? `/?c=${encodeURIComponent(parent)}` : "/?type=all");
   // The creation controls appear before the selected parent has resolved.
   // Its heading is published with the loaded collection snapshot.
   if (parent) {
@@ -679,7 +679,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
     await page.getByRole("button", { name: "Notifications" }).click();
   }
 
-  const view = collection ? `/?c=${encodeURIComponent(collection)}` : "/";
+  const view = collection ? `/?c=${encodeURIComponent(collection)}` : "/?type=all";
   await page.goto(view);
   await settleLibraryRead(page, modelCard(page, name));
   if (tag) {
