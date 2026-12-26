@@ -1,4 +1,7 @@
-import type { UserAdministration } from "@/components/settings/use-user-administration";
+import type {
+  UserAdministration,
+  UserDirectory,
+} from "@/components/settings/use-user-administration";
 import { SettingsRowMenu } from "@/components/settings-card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Input } from "@/components/ui/input";
@@ -14,7 +17,7 @@ export function UserMenu({
   withPassword = false,
 }: {
   row: UserRead;
-  accounts: UserAdministration;
+  accounts: UserDirectory;
   withPassword?: boolean;
 }) {
   useUiLocale();
@@ -28,7 +31,7 @@ export function UserMenu({
           ? [
               {
                 label: uiText("Reset password"),
-                onSelect: () => accounts.password.ask(row.id),
+                onSelect: () => accounts.askPassword(row.id),
               },
             ]
           : []),
@@ -50,7 +53,7 @@ export function UserMenu({
               {
                 label: uiText("Delete user…"),
                 danger: true,
-                onSelect: () => accounts.deletion.ask(row.id),
+                onSelect: () => accounts.askDelete(row.id),
               },
             ]),
       ]}

@@ -1,5 +1,5 @@
 import { ChevronLeft, ShieldCheck } from "lucide-react";
-import type { UserAdministration } from "@/components/settings/use-user-administration";
+import type { UserDirectory } from "@/components/settings/use-user-administration";
 import { UserCollectionsCard } from "@/components/settings/user-collections-card";
 import { UserMenu } from "@/components/settings/user-dialogs";
 import { UserAvatar, UserStatus } from "@/components/settings/user-identity";
@@ -12,7 +12,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import type { UserRead } from "@/types";
 
-function Person({ person, accounts }: { person: UserRead; accounts: UserAdministration }) {
+function Person({ person, accounts }: { person: UserRead; accounts: UserDirectory }) {
   useUiLocale();
   return (
     <>
@@ -32,7 +32,7 @@ function Person({ person, accounts }: { person: UserRead; accounts: UserAdminist
             variant="outline"
             size="sm"
             disabled={accounts.blocked}
-            onClick={() => accounts.password.ask(person.id)}
+            onClick={() => accounts.askPassword(person.id)}
           >
             {uiText("Reset password")}
           </Button>
@@ -68,7 +68,7 @@ export function UserPage({
   onBack,
 }: {
   userId: number;
-  accounts: UserAdministration;
+  accounts: UserDirectory;
   onBack: () => void;
 }) {
   useUiLocale();

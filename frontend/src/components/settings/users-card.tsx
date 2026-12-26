@@ -1,7 +1,8 @@
+import { memo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
 import { formatDate } from "@/components/settings/settings-format";
-import type { UserAdministration } from "@/components/settings/use-user-administration";
+import type { UserDirectory } from "@/components/settings/use-user-administration";
 import { UserMenu } from "@/components/settings/user-dialogs";
 import { UserAvatar, UserStatus } from "@/components/settings/user-identity";
 import { SettingsCard } from "@/components/settings-card";
@@ -56,7 +57,7 @@ function PersonRow({
   onOpen,
 }: {
   row: UserRead;
-  accounts: UserAdministration;
+  accounts: UserDirectory;
   access: UserAccessOverview | undefined;
   onOpen: (id: number) => void;
 }) {
@@ -99,11 +100,11 @@ function PersonRow({
 }
 
 /** Everyone who can sign in, with how much each of them can reach. */
-export function UsersCard({
+export const UsersCard = memo(function UsersCard({
   accounts,
   onOpen,
 }: {
-  accounts: UserAdministration;
+  accounts: UserDirectory;
   onOpen: (id: number) => void;
 }) {
   const { t } = useI18n();
@@ -114,7 +115,7 @@ export function UsersCard({
     <SettingsCard
       title={query.isSuccess ? t("access.people", { count: users.length }) : uiText("Users")}
       action={
-        <Button size="sm" onClick={accounts.creation.start} disabled={query.isError}>
+        <Button size="sm" onClick={accounts.startCreation} disabled={query.isError}>
           <Plus className="size-4" aria-hidden />
           {t("Create user")}
         </Button>
@@ -174,4 +175,4 @@ export function UsersCard({
       )}
     </SettingsCard>
   );
-}
+});

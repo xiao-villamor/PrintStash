@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import { useAuth } from "@/lib/auth-context";
@@ -13,9 +13,12 @@ import type { UserUpdate } from "@/types";
 
 export type UserAdministration = ReturnType<typeof useUserAdministration>;
 
+export type UserDirectory = UserAdministration["directory"];
+
 const EMPTY_CREATE_USER = { username: "", email: "", password: "", confirmation: "" };
 
-function useUserList(shown: boolean) {
+export function useUserList(shown: boolean) {
+  const accountCurrent = useAccountGuard();
   const { user } = useAuth();
   const usersQuery = useQuery({
     ...adminUsersOptions(user?.is_superuser ? user.id : null),
@@ -31,7 +34,38 @@ function useUserList(shown: boolean) {
       : userCommand.variables.id
     : null;
   const blocked = usersBusy !== null || usersQuery.isError || usersQuery.isPending;
-  return { usersQuery, userCommand, users, usersBusy, blocked };
+  async function patchUser(id: number, payload: UserUpdate) {
+    if (!user?.is_superuser || blocked) return;
+    const session = getSessionVersion();
+    try {
+      await userCommand.mutateAsync({ kind: "update", id, payload, userId: user.id, session });
+      if (accountCurrent(session)) toast.success(uiText("User updated."));
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+    }
+  }
+  async function deactivateUser(id: number) {
+    if (!user?.is_superuser || blocked) return;
+    const session = getSessionVersion();
+    try {
+      await userCommand.mutateAsync({ kind: "deactivate", id, userId: user.id, session });
+      if (accountCurrent(session)) toast.success(uiText("User deactivated."));
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+    }
+  }
+
+  return {
+    user,
+    accountCurrent,
+    usersQuery,
+    userCommand,
+    users,
+    usersBusy,
+    blocked,
+    patchUser,
+    deactivateUser,
+  };
 }
 
 function useCreateUserForm() {
@@ -59,7 +93,7 @@ function useCreateUserForm() {
     setPasswordsShown,
     validation,
     open,
-    start: () => setOpen(true),
+    setOpen,
     close,
     finish(sent: typeof EMPTY_CREATE_USER) {
       setDraft((current) => (current === sent ? EMPTY_CREATE_USER : current));
@@ -69,14 +103,16 @@ function useCreateUserForm() {
 }
 
 /** The accounts of this Vault, with the changes to them that are still being written. */
-export function useUserAdministration(shown: boolean, onOpenUser: (id: number | null) => void) {
-  const { user } = useAuth();
-  const accountCurrent = useAccountGuard();
+export function useUserAdministration(
+  list: ReturnType<typeof useUserList>,
+  shown: boolean,
+  onOpenUser: (id: number | null) => void,
+) {
+  const { user, accountCurrent, usersQuery, userCommand, users, usersBusy, blocked } = list;
   const shownNow = useRef(shown);
   useEffect(() => {
     shownNow.current = shown;
   }, [shown]);
-  const { usersQuery, userCommand, users, usersBusy, blocked } = useUserList(shown);
   const creation = useCreateUserForm();
   const [deleteUserTarget, setDeleteUserTarget] = useState<number | null>(null);
   const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
@@ -91,6 +127,24 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
         setPasswordTarget(null);
       }),
     [],
+  );
+
+  const { setOpen } = creation;
+  const directory = useMemo(
+    () => ({
+      query: list.usersQuery,
+      users: list.users,
+      blocked: list.blocked,
+      patchUser: list.patchUser,
+      deactivateUser: list.deactivateUser,
+      startCreation: () => setOpen(true),
+      askPassword: setPasswordTarget,
+      askDelete(id: number) {
+        setDeleteUserError(null);
+        setDeleteUserTarget(id);
+      },
+    }),
+    [list, setOpen],
   );
 
   async function createUser() {
@@ -115,16 +169,6 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
       if (accountCurrent(session)) toast.error(error);
     }
   }
-  async function patchUser(id: number, payload: UserUpdate) {
-    if (!user?.is_superuser || blocked) return;
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({ kind: "update", id, payload, userId: user.id, session });
-      if (accountCurrent(session)) toast.success(uiText("User updated."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
   async function resetUserPassword(id: number) {
     if (!user?.is_superuser || blocked) return;
     const captured = passwordDrafts[id];
@@ -143,17 +187,6 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
       if (accountCurrent(session)) toast.error(error);
     }
   }
-  async function deactivateUser(id: number) {
-    if (!user?.is_superuser || blocked) return;
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({ kind: "deactivate", id, userId: user.id, session });
-      if (accountCurrent(session)) toast.success(uiText("User deactivated."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-
   async function deleteUser(id: number) {
     if (!user?.is_superuser || id === user.id || usersBusy !== null || !usersQuery.isSuccess)
       return;
@@ -175,8 +208,7 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
     users,
     busy: usersBusy,
     blocked,
-    patchUser,
-    deactivateUser,
+    directory,
     creation: {
       ...creation,
       close: () => {
@@ -187,17 +219,12 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
     deletion: {
       target: deleteUserTarget,
       error: deleteUserError,
-      ask(id: number) {
-        setDeleteUserError(null);
-        setDeleteUserTarget(id);
-      },
       close: () => setDeleteUserTarget(null),
       confirm: deleteUser,
     },
     password: {
       target: passwordTarget,
       drafts: passwordDrafts,
-      ask: setPasswordTarget,
       edit: (id: number, text: string) =>
         setPasswordDrafts((current) => ({ ...current, [id]: text })),
       close: () => setPasswordTarget(null),

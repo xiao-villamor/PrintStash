@@ -287,6 +287,7 @@
 
 - **Print queue.** A queue with hundreds of waiting jobs stays responsive while active prints report progress. On SQLite, members with access to several printers load the queue faster when the print history is long.
 - **Long Pending Imports lists.** Typing a source URL or selecting a file no longer redraws every item in the list.
+- **Many user accounts.** Typing a new user's details or a replacement password no longer redraws the whole list of people.
 - **Comparing Revisions.** Print results for the compared files use less memory when a Model has thousands of prints.
 - **Large G-code previews.** PrintStash sends plain-text G-code to the viewer in small chunks, so a slow connection no longer keeps the whole file in memory.
 - **Design Versions.** Comparing meshes is faster on flat faces and uses fewer temporary objects when splitting long edges. The bundled proxy compresses long design histories for faster downloads. Activating a version with many Revisions uses less memory to choose its thumbnail. Importing a portable archive checks long histories faster.
