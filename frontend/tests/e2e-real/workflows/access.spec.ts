@@ -32,7 +32,7 @@ test.describe("access", () => {
       return names;
     };
     const seeNothing = async () => {
-      await theirs.goto("/");
+      await theirs.goto("/?type=all");
       await expect(theirs.getByText("No models found", { exact: true })).toBeVisible();
       await expect(card(shared)).toHaveCount(0);
     };
@@ -47,7 +47,7 @@ test.describe("access", () => {
     );
     await workflow.step(theirs, "See only the granted collection", async () => {
       expect(await visible("models of the guest with the grant")).toEqual([`${shared}-part`]);
-      await theirs.goto("/");
+      await theirs.goto("/?type=all");
       await expect(card(shared).first()).toBeVisible();
       await expect(card(closed)).toHaveCount(0);
     });
@@ -61,7 +61,7 @@ test.describe("access", () => {
       const names = await visible("models of the guest after the withdrawal");
       const direct = await theirs.request.get(`/api/v1/models/${id}`);
       workflow.fact("status of a direct read after the withdrawal", direct.status());
-      await theirs.goto("/");
+      await theirs.goto("/?type=all");
       expect(names).toEqual([]);
       expect([403, 404]).toContain(direct.status());
       await seeNothing();

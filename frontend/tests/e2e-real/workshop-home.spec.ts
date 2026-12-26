@@ -1,4 +1,4 @@
-/** Home is an optional browser preference that preserves explicit routes and account boundaries. */
+/** Home opens by default while preserving explicit routes and account boundaries. */
 import type { APIRequestContext } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "../playwright-desktop";
 import { PIXEL_9 } from "../playwright-mobile";
@@ -186,15 +186,12 @@ function scopedLibrary(collection: LibraryFixture["collection"]) {
 }
 
 test.describe("Workshop Home", () => {
-  test("keeps Library as the default until Home is selected", async ({ interactivePage: page }) => {
+  test("opens Home by default across sign-ins", async ({ interactivePage: page }) => {
     await page.goto("/login");
     await signIn(page);
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page).toHaveURL(/\/home$/);
     await collapseNavigationSidebar(page);
-
-    await page.getByRole("link", { name: "Home", exact: true }).click();
     await expectHome(page);
-    await optIntoHome(page);
     await page.goto("/");
     await expect(page).toHaveURL(/\/home$/);
     await expectHome(page);
@@ -420,9 +417,8 @@ test.describe("Workshop Home", () => {
 
         await signOut(page);
         await signIn(page, { username, password: memberPassword });
-        await expect(page).toHaveURL((url) => url.pathname === "/");
+        await expect(page).toHaveURL(/\/home$/);
         await collapseNavigationSidebar(page);
-        await page.getByRole("link", { name: "Home", exact: true }).click();
         await expectHome(page);
         // Nothing is shared with the new member, so Home says so instead of an empty list.
         await expect(
@@ -450,7 +446,7 @@ test.describe("Workshop Home", () => {
         await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
         await page.goto(designSettings);
         await collapseNavigationSidebar(page);
-        await expect(startupPicker(page)).toHaveValue("/");
+        await expect(startupPicker(page)).toHaveValue("/home");
         const brand = page
           .getByRole("navigation", { name: "Navigation", exact: true })
           .getByRole("link", { name: "PrintStash", exact: true });

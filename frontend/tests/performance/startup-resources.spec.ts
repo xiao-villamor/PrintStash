@@ -32,6 +32,8 @@ test.describe("instrumented startup resources", () => {
       ]);
     await page.addInitScript((user) => {
       localStorage.setItem("printstash.user", user);
+      const { id }: { id: number } = JSON.parse(user);
+      localStorage.setItem(`printstash.startup-page.${id}`, "/");
       localStorage.setItem("printstash.locale", "en");
       const state = { commits: 0, blobBytes: 0, blobUrls: 0 };
       window.__startupResources = state;

@@ -630,7 +630,7 @@ export async function selectUploadCollection(page: Page, dialog: Locator, collec
 // surface it. With a collection it lands inside that collection, not at root.
 export async function uploadModel(page: Page, name: string, opts: UploadOpts = {}): Promise<void> {
   const { mesh = Boolean(opts.meshFile), gcode = true, collection, tag } = opts;
-  await page.goto("/");
+  await page.goto("/?type=all");
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Upload model" });
   await expect(dialog).toBeVisible();

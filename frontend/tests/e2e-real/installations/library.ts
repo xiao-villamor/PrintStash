@@ -77,7 +77,7 @@ export async function createLibrary(page: Page, name: string): Promise<Library> 
 
 /** Read the whole Library back from the screen, the API and the stored bytes. */
 export async function expectLibrary(page: Page, library: Library): Promise<void> {
-  await page.goto("/");
+  await page.goto("/?type=all");
   await collapseNavigationSidebar(page);
   await settleLibraryRead(page, modelCard(page, library.name).first());
   await expect(page.getByRole("main").getByRole("article")).toHaveCount(1);

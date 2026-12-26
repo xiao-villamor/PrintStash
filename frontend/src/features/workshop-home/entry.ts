@@ -20,7 +20,7 @@ function writeLocal(key: string, value: string) {
 }
 
 export function readStartupPage(userId: number): StartupPage {
-  return readLocal(`printstash.startup-page.${userId}`) === "/home" ? "/home" : "/";
+  return readLocal(`printstash.startup-page.${userId}`) === "/" ? "/" : "/home";
 }
 
 export function setStartupPage(userId: number, page: StartupPage) {

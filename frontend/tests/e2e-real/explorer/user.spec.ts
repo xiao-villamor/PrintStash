@@ -33,7 +33,7 @@ const PAGE = `<nav aria-label="Navigation"></nav>
     rename.hidden = false;
   };
 </script>`;
-const LOGIN = `<form onsubmit="event.preventDefault(); document.body.innerHTML = '<button>Upload</button>'">
+const LOGIN = `<form onsubmit="event.preventDefault(); fetch('/api/v1/auth/login', { method: 'POST' }).then(() => location.href = '/home')">
   <label>Username <input /></label><label>Password <input type="password" /></label>
   <button>Sign in</button>
 </form>`;
@@ -45,7 +45,12 @@ const test = base.extend<{ user: User }>({
       const { pathname } = new URL(route.request().url());
       return route.fulfill({
         contentType: "text/html",
-        body: pathname === "/login" ? LOGIN : PAGE,
+        body:
+          pathname === "/login"
+            ? LOGIN
+            : pathname === "/home"
+              ? `<main><a href="/?type=all">Library</a></main>`
+              : PAGE,
       });
     });
     const admin = { username: "admin", password: "synthetic-password" };

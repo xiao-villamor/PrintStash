@@ -125,6 +125,7 @@ export async function signInUser(
       if (answer.status() !== 429) break;
       await pause(TOO_MANY_MS);
     }
+    await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
     await button(page, "Upload").first().waitFor();
   };
   const signOut = async (page: Page) => {
@@ -140,7 +141,7 @@ export async function signInUser(
 
   await tabs[0].goto("/login");
   await signIn(tabs[0]);
-  await tabs[0].goto("/");
+  await tabs[0].goto("/?type=all");
   await mark(tabs[0]);
 
   const seat: Seat = {

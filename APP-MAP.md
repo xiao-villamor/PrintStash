@@ -59,7 +59,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Setup → sampling interval and retention in Settings | `components/telemetry-sampling.tsx` `components/telemetry-retention-settings.tsx` | `analytics.py` | `analytics/telemetry_sampling.py` `analytics/retention.py` | `administration.py` `analytics.py` |
 | Getting started → import files or connect a source | `features/setup/guide.ts` `components/setup-folder.tsx` | `ingest.py` `external_libraries.py` | `ingestion/ingestion.py` `sources/external_library/` | `ingestion.py` `sources.py` |
 | Home → add, arrange and save widgets | `features/workshop-home/home-dashboard.tsx` `features/workshop-home/use-home-editor.ts` | `home.py` | `workshop_home/layout.py` | `home.py` |
-| Settings → Design → choose startup destination (local storage) | `features/workshop-home/entry.ts` `features/workshop-home/startup-setting.tsx` | — | — | — |
+| Getting started or Settings → Appearance → On startup (Home by default, per account in local storage) | `features/workshop-home/entry.ts` `features/workshop-home/startup-setting.tsx` | — | — | — |
 | Task list → inspect, cancel, retry or discard staging | `components/task-list.tsx` `lib/task-center.ts` | `jobs.py` | `work/service.py` `ingestion/staging_leases.py` | `work.py` `ingestion.py` |
 
 ### Bring files into the library

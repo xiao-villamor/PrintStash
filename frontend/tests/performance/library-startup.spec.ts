@@ -34,6 +34,8 @@ async function prepared(browser: Browser, locale: "en" | "es", token: string, us
   await context.addInitScript(
     ({ user, locale, distribution }) => {
       localStorage.setItem("printstash.user", user);
+      const { id }: { id: number } = JSON.parse(user);
+      localStorage.setItem(`printstash.startup-page.${id}`, "/");
       localStorage.setItem("printstash.locale", locale);
       const mark = (name: string) => {
         if (!performance.getEntriesByName(name).length) performance.mark(name);

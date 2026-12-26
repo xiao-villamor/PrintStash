@@ -42,7 +42,7 @@ export async function captureFixtureForReview(page: Page): Promise<void> {
 }
 
 /** Start the mock API for the file, reset its state per test, seed an auth'd user. */
-export function useMockApi(): void {
+export function useMockApi(startup: "library" | "default" = "library"): void {
   let api: Server;
 
   test.beforeAll(async () => {
@@ -57,6 +57,12 @@ export function useMockApi(): void {
 
   test.beforeEach(async ({ page }) => {
     resetMockApiState();
+    if (startup === "library") {
+      await page.addInitScript(() => {
+        if (localStorage.getItem("printstash.startup-page.1") === null)
+          localStorage.setItem("printstash.startup-page.1", "/");
+      });
+    }
     await page.addInitScript(() => {
       // Vite's debug launcher is absent from production and covers the mobile
       // More button. Keep developer chrome out of user-facing browser flows.

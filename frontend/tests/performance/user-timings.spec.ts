@@ -104,6 +104,7 @@ test.beforeEach(async ({ page }) => {
   await installPerformanceObservers(page);
   await page.addInitScript(() => {
     localStorage.setItem("printstash.token", "test-token");
+    localStorage.setItem("printstash.startup-page.1", "/");
     localStorage.setItem("printstash.collections-pane.1", "closed");
     localStorage.setItem(
       "printstash.user",

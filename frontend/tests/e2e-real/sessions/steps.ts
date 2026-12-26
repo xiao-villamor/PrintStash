@@ -21,6 +21,7 @@ export async function expectSignedInAs(page: Page, { username }: Admin): Promise
 export async function signIn(page: Page, account: Admin): Promise<void> {
   await page.goto("/login");
   await fillSignIn(page, account);
+  await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
   await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
 }
 

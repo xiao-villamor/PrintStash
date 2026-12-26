@@ -64,6 +64,7 @@ export class Site {
     await page.getByLabel("Username").fill(username);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
     await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
     return page;
   }

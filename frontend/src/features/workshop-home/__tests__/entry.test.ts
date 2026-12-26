@@ -20,14 +20,14 @@ beforeEach(() => {
 });
 
 describe("Workshop startup", () => {
-  it("defaults to Library without a browser preference", () => {
-    expect(landingAfterSignIn(1, null)).toBe("/");
+  it("defaults to Home without a browser preference", () => {
+    expect(landingAfterSignIn(1, null)).toBe("/home");
   });
 
   it("isolates a startup preference to its user", () => {
-    expect(setStartupPage(1, "/home")).toBe(true);
-    expect(landingAfterSignIn(1, null)).toBe("/home");
-    expect(landingAfterSignIn(2, null)).toBe("/");
+    expect(setStartupPage(1, "/")).toBe(true);
+    expect(landingAfterSignIn(1, null)).toBe("/");
+    expect(landingAfterSignIn(2, null)).toBe("/home");
   });
 
   it.each([

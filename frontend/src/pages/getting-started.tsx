@@ -25,6 +25,8 @@ import {
   usePrepareGuideStorage,
 } from "@/features/setup/guide";
 import { listTasks, subscribeTasks, taskDetail, type TaskItem } from "@/lib/task-center";
+import { readStartupPage, type StartupPage } from "@/features/workshop-home/entry";
+import { StartupSetting } from "@/features/workshop-home/startup-setting";
 import { SetupFolder } from "@/components/setup-folder";
 import { SetupStorageChoice } from "@/components/setup-storage-choice";
 import { addSampleCollection } from "@/lib/api/config";
@@ -126,13 +128,13 @@ export default function GettingStartedPage() {
   useEffect(() => {
     heading.current?.focus();
   }, [folder]);
-  function finish() {
+  function finish(destination: StartupPage) {
     try {
       localStorage.setItem("printstash.getting-started", "deferred");
     } catch {
       /* Optional preference. */
     }
-    router.push("/");
+    router.push(destination);
   }
   const uploading = task?.status === "running" || task?.status === "pending";
   // The owner provisioned from VAULT_SETUP_ADMIN_* is still on the storage step.
@@ -286,7 +288,7 @@ export default function GettingStartedPage() {
                             </li>
                           ))}
                         </ul>
-                        <Button className="h-11 w-full" onClick={finish}>
+                        <Button className="h-11 w-full" onClick={() => finish("/")}>
                           {t("setup.library")}
                           <ArrowRight className="h-4 w-4" aria-hidden />
                         </Button>
@@ -421,11 +423,12 @@ export default function GettingStartedPage() {
                   <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                 </Link>
               </nav>
+              <StartupSetting layout="setup" />
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {t("setup.resumeHelp")}
               </p>
               {!models.length && (
-                <Button variant="ghost" onClick={finish}>
+                <Button variant="ghost" onClick={() => finish(readStartupPage(user.id))}>
                   {t("setup.later")}
                 </Button>
               )}

@@ -32,6 +32,8 @@ test.describe("production library startup", () => {
       ]);
     await page.addInitScript((user) => {
       localStorage.setItem("printstash.user", user);
+      const { id }: { id: number } = JSON.parse(user);
+      localStorage.setItem(`printstash.startup-page.${id}`, "/");
       localStorage.setItem("printstash.locale", "en");
     }, user);
   });

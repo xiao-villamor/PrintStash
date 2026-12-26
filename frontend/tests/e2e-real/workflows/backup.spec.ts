@@ -28,7 +28,7 @@ test.describe("backup", () => {
     workflow.fact("backup", backup);
 
     await workflow.step(page, "Delete the Model forever", async () => {
-      await page.goto("/");
+      await page.goto("/?type=all");
       await openModelPage(page, kept);
       await clickModelAction(page, "Delete model");
       await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
@@ -54,7 +54,7 @@ test.describe("backup", () => {
     await workflow.step(page, "Sign in again and see the Model", async () => {
       await workflow.enter(page, workflow.admin);
       workflow.fact("models after the restore", await names());
-      await page.goto("/");
+      await page.goto("/?type=all");
       await expect(modelCard(page, kept)).toBeVisible();
       await expect(modelCard(page, later)).toHaveCount(0);
     });

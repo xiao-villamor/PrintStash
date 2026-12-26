@@ -200,7 +200,10 @@ describe("SidebarNav", () => {
       localStorage.setItem("printstash.last.collection", "Old private folder");
       renderNav({ at: "/settings", auth: memberSession({ verified: true }) });
 
-      expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute("href", "/");
+      expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute(
+        "href",
+        "/?type=all",
+      );
     });
 
     it("does not expose a stored path for an unverified account", () => {

@@ -67,6 +67,13 @@ async function ensureAuth(): Promise<{ token: string; user: string }> {
   return { token: cachedToken!, user: cachedUser! };
 }
 
+function seedLibraryUser(user: string) {
+  localStorage.setItem("printstash.user", user);
+  const { id }: { id: number } = JSON.parse(user);
+  const key = `printstash.startup-page.${id}`;
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, "/");
+}
+
 // `page` seeds the real HttpOnly cookie unless a login test requests no session.
 // The account still exists on the server in both cases.
 /* eslint-disable react-hooks/rules-of-hooks -- `use` here is Playwright's fixture callback, not a React hook. */
@@ -84,9 +91,7 @@ export const test = base.extend<{ authenticated: boolean }>({
           sameSite: "Strict",
         },
       ]);
-      await page.addInitScript((u) => {
-        localStorage.setItem("printstash.user", u);
-      }, user);
+      await page.addInitScript(seedLibraryUser, user);
     }
     await use(page);
   },
@@ -130,9 +135,7 @@ export async function authedContext(
     },
   ]);
   const page = await context.newPage();
-  await page.addInitScript((u) => {
-    localStorage.setItem("printstash.user", u);
-  }, bundle.user);
+  await page.addInitScript(seedLibraryUser, bundle.user);
   return { context, page };
 }
 
