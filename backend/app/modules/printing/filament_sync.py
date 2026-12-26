@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Optional
 
-from sqlalchemy import func
+from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -101,9 +101,9 @@ def _local_presets(
 ) -> dict[tuple[str, str], deque[FilamentProfile]]:
     local: defaultdict[tuple[str, str], deque[FilamentProfile]] = defaultdict(deque)
     for row in session.exec(
-        select(FilamentProfile)
-        .where(col(FilamentProfile.spoolman_filament_id).is_(None))
-        .with_for_update()
+        select(FilamentProfile).where(
+            col(FilamentProfile.spoolman_filament_id).is_(None)
+        )
     ):
         names.add(row.name)
         local[_norm(row.name), _norm(row.material_type)].append(row)
@@ -112,17 +112,22 @@ def _local_presets(
 
 def _has_linked_presets(session: Session) -> bool:
     linked = col(FilamentProfile.spoolman_filament_id).is_not(None)
-    return session.exec(select(FilamentProfile.id).where(linked)).first() is not None
+    return (
+        session.exec(select(FilamentProfile.id).where(linked).limit(1)).first()
+        is not None
+    )
 
 
-def _serialize_syncs(session: Session) -> None:
-    """Hold the inventory read through commit.
+def _hold_presets(session: Session) -> None:
+    """Keep every other preset writer out, so names stay free until the commit.
 
-    Row locks alone are not enough on PostgreSQL: a sync that waits for another
-    one's rows does not see the presets that one inserted.
+    PostgreSQL needs the table: row locks do not stop a preset someone creates
+    meanwhile, and waiting for one hides the rows its owner inserted.
     """
     if session.get_bind().dialect.name == "postgresql":
-        session.exec(select(func.pg_advisory_xact_lock(72816409541))).one()
+        session.connection().execute(
+            text("LOCK TABLE filament_profiles IN EXCLUSIVE MODE")
+        )
     else:
         begin_write(session, immediate=True)
 
@@ -137,17 +142,21 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
         raise SpoolmanError("Spoolman is not enabled", code=SpoolmanFailure.DISABLED)
 
     client = get_spoolman_client(session)
-    filaments = await client.list_filaments()
+    filaments = [
+        filament
+        for filament in await client.list_filaments()
+        if filament.get("id") is not None
+    ]
 
     if not filaments and not _has_linked_presets(session):
         session.commit()
         return SyncResult()
 
-    _serialize_syncs(session)
+    _hold_presets(session)
     linked = session.exec(
-        select(FilamentProfile)
-        .where(col(FilamentProfile.spoolman_filament_id).is_not(None))
-        .with_for_update()
+        select(FilamentProfile).where(
+            col(FilamentProfile.spoolman_filament_id).is_not(None)
+        )
     ).all()
     by_id: dict[int, FilamentProfile] = {}
     names = {row.name for row in linked}
@@ -160,10 +169,7 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
     seen_ids: set[int] = set()
 
     for filament in filaments:
-        fid = filament.get("id")
-        if fid is None:
-            continue
-        fid = int(fid)
+        fid = int(filament["id"])
         if fid in seen_ids:
             session.flush()
         seen_ids.add(fid)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 import app.modules.printing.costing as models_costing
@@ -82,7 +83,13 @@ def create_filament_profile(
         notes=_clean(payload.notes),
     )
     session.add(profile)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409, detail="filament_profile_already_exists"
+        ) from exc
     session.refresh(profile)
     return _read(profile)
 

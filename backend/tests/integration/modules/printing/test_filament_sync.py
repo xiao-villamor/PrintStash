@@ -158,7 +158,8 @@ class TestSync:
         ).one()
         assert prof.spoolman_filament_id is None  # reverted to local, still present
 
-    def test_empty_sync_ignores_a_busy_database(self, tmp_path):
+    @pytest.mark.parametrize("inventory", [[], [{"name": "Unnamed"}]])
+    def test_empty_sync_ignores_a_busy_database(self, tmp_path, inventory):
         engine = create_engine(
             f"sqlite:///{tmp_path / 'busy.sqlite'}", connect_args={"timeout": 0}
         )
@@ -167,7 +168,7 @@ class TestSync:
             with Session(engine) as session, engine.connect() as writer:
                 _enable(session)
                 writer.exec_driver_sql("BEGIN IMMEDIATE")
-                result = _sync(session, [])
+                result = _sync(session, inventory)
         finally:
             engine.dispose()
 
