@@ -219,6 +219,46 @@ describe("InboxPage", () => {
     expect(screen.getByRole("link", { name: "Revisar" })).toHaveAttribute("href", "/inbox/1");
   });
 
+  function renderReadyImports() {
+    const title = vi.fn<() => string>(() => "Spare.stl");
+    const first = { ...pendingImport, display_title: "Bracket.stl" };
+    const second = Object.defineProperty({ ...pendingImport, id: 2 }, "display_title", {
+      get: title,
+      enumerable: true,
+    });
+    listPendingImports.mockResolvedValue([first, second]);
+    const app = renderApp(<InboxPage deps={deps} />, { at: "/inbox", routePath: "/inbox" });
+    return { title, first, second, client: app.client };
+  }
+
+  it("skips unchanged import titles when typing a URL", async () => {
+    const { title } = renderReadyImports();
+    await screen.findByText("Spare.stl");
+    await userEvent.click(screen.getByRole("button", { name: "Add URL" }));
+    const input = screen.getByRole("textbox", { name: "Source URL" });
+    title.mockClear();
+    await userEvent.type(input, "https://example.test");
+    expect(input).toHaveValue("https://example.test");
+    expect(title).not.toHaveBeenCalled();
+  });
+
+  it("skips unrelated import titles when selecting a file", async () => {
+    const { title } = renderReadyImports();
+    const box = await screen.findByRole("checkbox", { name: "Select Bracket.stl" });
+    expect(title).toHaveBeenCalled();
+    title.mockClear();
+    await userEvent.click(box);
+    expect(box).toBeChecked();
+    expect(title).not.toHaveBeenCalled();
+  });
+
+  it("updates the label of a selected import after refresh", async () => {
+    const { client, first, second } = renderReadyImports();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Bracket.stl" }));
+    client.setQueryData(inboxKeys.history, [{ ...first, display_title: "Revised.stl" }, second]);
+    expect(await screen.findByRole("checkbox", { name: "Select Revised.stl" })).toBeChecked();
+  });
+
   it("reserves the primary action for Add URL or a selected batch", async () => {
     const readyImport: InboxItem = {
       ...pendingImport,

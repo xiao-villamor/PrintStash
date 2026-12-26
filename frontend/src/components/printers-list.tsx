@@ -168,6 +168,10 @@ export function PrintersPage() {
   // queryKeys.printers, so this list refetches itself after add/delete.
   const printersQuery = usePrinters({ refetchInterval: 15_000 });
   const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
+  const permittedPrinters = useMemo(
+    () => printers.filter((printer) => printer.access.can_print),
+    [printers],
+  );
   const loading = printersQuery.isLoading;
   const [addOpen, setAddOpen] = useState(false);
   const [addJobOpen, setAddJobOpen] = useState(false);
@@ -203,9 +207,11 @@ export function PrintersPage() {
   }
   const [queueView, setQueueView] = useState<FleetQueueView>("queued");
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
-  const permittedPrinters = printers.filter((printer) => printer.access.can_print);
   const canSeeQueue = Boolean(user?.is_superuser || permittedPrinters.length);
-  const queuePrinters = permittedPrinters.filter(canSchedulePrinter);
+  const queuePrinters = useMemo(
+    () => permittedPrinters.filter(canSchedulePrinter),
+    [permittedPrinters],
+  );
   const addJob =
     queuePrinters.length || printers.length === 0 ? () => setAddJobOpen(true) : undefined;
   const manageablePrinters = printers.filter((printer) => printer.access.can_admin);
