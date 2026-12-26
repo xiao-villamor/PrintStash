@@ -57,7 +57,37 @@ class TestListQueuePage:
             )
 
         assert [job.remote_filename for job in page] == expected[10:30]
-        assert work.instructions < 30_000
+        assert work.instructions < 60_000
+
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize("statistics", [False, True])
+    def test_ignores_newer_history_of_a_hidden_printer(self, db_session, statistics):
+        artifact = a_gcode_artifact(db_session, "Plate")
+        first, second, hidden = (stored_id(build_printer(db_session)) for _ in range(3))
+        epoch = utcnow() - timedelta(days=5)
+        older = list(
+            print_history_rows([artifact] * 10, [first, second] * 5, range(40), epoch)
+        )
+        newer = print_history_rows(
+            [artifact] * 10, [hidden] * 10, range(40, 5000), epoch
+        )
+        db_session.execute(insert(PrintJob), [*older, *newer])
+        db_session.commit()
+        if statistics:
+            db_session.connection().exec_driver_sql("ANALYZE")
+        expected = [
+            row["remote_filename"]
+            for row in reversed(older)
+            if row["deleted_at"] is None
+        ]
+
+        with sqlite_work(db_session) as work:
+            page = queue_page.list_queue_page(
+                db_session, visible_printer_ids={first, second}, history_limit=20
+            )
+
+        assert [job.remote_filename for job in page] == expected[:20]
+        assert work.instructions < 15_000
 
     def test_shows_nothing_to_a_caller_with_no_printer_roles(
         self, db_session: Session

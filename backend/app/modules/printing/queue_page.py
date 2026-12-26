@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from sqlalchemy import and_, case, func, or_, true
+from sqlalchemy import and_, case, or_
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
-from app.db.models import JobPriority, PrintJob, PrintJobState
+from app.db.models import JobPriority, Printer, PrintJob, PrintJobState
 from app.db.models.printing import (
     ACTIVE_PRINT_STATE_PREDICATE,
     ACTIVE_PRINT_STATES,
     PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
+
+_ENDED = aliased(PrintJob)
+_NEWEST = aliased(PrintJob)
 
 
 def visible_jobs(
@@ -74,28 +78,19 @@ def list_queue_page(
             .order_by(*queue_order())
         ).all()
     )
-    history_scope = true()
+    history = select(PrintJob).where(
+        col(PrintJob.state).notin_(ACTIVE_PRINT_STATES), live(PrintJob)
+    )
     if visible_printer_ids is not None:
-        assigned = col(PrintJob.printer_id).in_(visible_printer_ids)
-        history_scope = (
-            func.likely(assigned)
+        history = history.where(
+            _in_newest_per_printer(visible_printer_ids, history_offset + history_limit)
             if len(visible_printer_ids) > 1
             and session.get_bind().dialect.name == "sqlite"
-            else assigned
+            else col(PrintJob.printer_id).in_(visible_printer_ids)
         )
     terminal = list(
         session.exec(
-            select(PrintJob)
-            .where(
-                col(PrintJob.state).notin_(ACTIVE_PRINT_STATES),
-                live(PrintJob),
-                history_scope,
-            )
-            .order_by(
-                col(PrintJob.finished_at).desc(),
-                col(PrintJob.created_at).desc(),
-                col(PrintJob.id).desc(),
-            )
+            history.order_by(*_newest_first(PrintJob))
             .offset(history_offset)
             .limit(history_limit)
         ).all()
@@ -108,6 +103,40 @@ def list_queue_page(
             if job.id not in listed
         ]
     return [*active, *terminal]
+
+
+def _newest_first(job: type[PrintJob]):
+    return (
+        col(job.finished_at).desc(),
+        col(job.created_at).desc(),
+        col(job.id).desc(),
+    )
+
+
+def _in_newest_per_printer(printer_ids: set[int], count: int) -> ColumnElement[bool]:
+    """Match the newest ended jobs of each printer, enough to fill a page.
+
+    Without statistics SQLite reads and sorts every visible printer's whole
+    history. A bounded run of each printer's index costs the same however the
+    history is spread between visible and hidden printers.
+    """
+    run = (
+        select(_ENDED.id)
+        .where(
+            col(_ENDED.printer_id) == Printer.id,
+            col(_ENDED.state).notin_(ACTIVE_PRINT_STATES),
+            live(_ENDED),
+        )
+        .order_by(*_newest_first(_ENDED))
+        .limit(count)
+        .correlate(Printer)
+    )
+    return col(PrintJob.id).in_(
+        select(_NEWEST.id)
+        .select_from(Printer)
+        .join(_NEWEST, col(_NEWEST.id).in_(run))
+        .where(col(Printer.id).in_(printer_ids))
+    )
 
 
 def _awaiting_release(
