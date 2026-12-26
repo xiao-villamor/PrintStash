@@ -327,6 +327,20 @@ class TestExpenseCatalog:
         assert conflict.json()["detail"] == "expense_idempotency_conflict"
         assert client.get(item_url, headers=auth_headers).json() == archived.json()
 
+    def test_catalog_searches_names_outside_ascii(
+        self, client: TestClient, template_item: dict, auth_headers: dict[str, str]
+    ) -> None:
+        rent = client.post(
+            ITEMS,
+            json=TEMPLATE | {"line": TEMPLATE["line"] | {"label": "Аренда"}},
+            headers=command(auth_headers, "rent"),
+        )
+        assert rent.status_code == 201, rent.text
+
+        found = client.get(ITEMS, params={"q": "аренда"}, headers=auth_headers).json()
+
+        assert [row["id"] for row in found["items"]] == [rent.json()["id"]]
+
     def test_catalog_filters_current_versions(
         self, client: TestClient, template_item: dict, auth_headers: dict[str, str]
     ) -> None:
@@ -377,6 +391,24 @@ class TestExpenseCatalog:
             ).json()["items"]
             == []
         )
+
+    def test_periods_search_references_outside_ascii(
+        self, client: TestClient, template_item: dict, auth_headers: dict[str, str]
+    ) -> None:
+        created = client.post(
+            PERIODS,
+            json=PERIOD
+            | {
+                "reference": "Декабрь",
+                "lines": [select_catalog(template_item["id"], scope="period")],
+            },
+            headers=command(auth_headers, "reference"),
+        )
+        assert created.status_code == 201, created.text
+
+        page = client.get(PERIODS, params={"q": "декабрь"}, headers=auth_headers).json()
+
+        assert [row["id"] for row in page["items"]] == [created.json()["id"]]
 
     def test_period_keeps_original_expense(
         self, client: TestClient, template_item: dict, auth_headers: dict[str, str]

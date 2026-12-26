@@ -89,7 +89,7 @@ def require_backup_archive_owned(
                 # A root-level metadata repair can change ctime, but it cannot
                 # replace the directory entry. Require the original inode in
                 # addition to exact bytes before refreshing the receipt.
-                if (refreshed.device, refreshed.inode) != (row.device, row.inode):
+                if refreshed.inode != row.inode:
                     continue
                 owned = record_creation(
                     session,

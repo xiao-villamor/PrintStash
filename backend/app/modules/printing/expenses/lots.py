@@ -33,6 +33,7 @@ from app.db.models.cost_lots import (
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.shipments import ShipmentClaim
 from app.db.scopes import live
+from app.db.text_search import contains_text
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
 from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.expenses.allocation import (
@@ -793,7 +794,7 @@ def candidates(
         )
         if q:
             query = query.where(
-                col(ProductionAttempt.remote_filename).icontains(q, autoescape=True)
+                contains_text(col(ProductionAttempt.remote_filename), q)
             )
         if cursor:
             query = query.where(col(ProductionAttempt.id) < cursor)

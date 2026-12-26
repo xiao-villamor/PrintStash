@@ -23,11 +23,7 @@ from app.db.models import (
     Tag,
 )
 from app.db.scopes import live
-
-
-def _escaped_like(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
+from app.db.text_search import contains_text
 
 
 def _tagged_collections():
@@ -140,14 +136,13 @@ def effective_tag_pairs(visible_collection_ids=None, *, model_scope=None):
 
 
 def _text_match_model_ids(query: str):
-    pattern = _escaped_like(query)
     tag_pairs = effective_tag_pairs().subquery("search_effective_tags")
     model_collection = aliased(Collection)
     ancestor_collection = aliased(Collection)
 
     artifacts = select(File.model_id).where(
         live(File),
-        col(File.original_filename).ilike(pattern, escape="\\"),
+        contains_text(col(File.original_filename), query),
     )
     collections = (
         select(Model.id)
@@ -164,8 +159,8 @@ def _text_match_model_ids(query: str):
             live(model_collection),
             live(ancestor_collection),
             or_(
-                col(ancestor_collection.name).ilike(pattern, escape="\\"),
-                col(ancestor_collection.path).ilike(pattern, escape="\\"),
+                contains_text(col(ancestor_collection.name), query),
+                contains_text(col(ancestor_collection.path), query),
             ),
         )
     )
@@ -175,17 +170,17 @@ def _text_match_model_ids(query: str):
         .where(
             live(Tag),
             or_(
-                col(Tag.name).ilike(pattern, escape="\\"),
-                col(Tag.slug).ilike(pattern, escape="\\"),
+                contains_text(col(Tag.name), query),
+                contains_text(col(Tag.slug), query),
             ),
         )
     )
     provenance_sources = select(ModelProvenanceSource.model_id).where(
         or_(
-            col(ModelProvenanceSource.provider).ilike(pattern, escape="\\"),
-            col(ModelProvenanceSource.source_item_id).ilike(pattern, escape="\\"),
-            col(ModelProvenanceSource.canonical_url).ilike(pattern, escape="\\"),
-            col(ModelProvenanceSource.tags_json).ilike(pattern, escape="\\"),
+            contains_text(col(ModelProvenanceSource.provider), query),
+            contains_text(col(ModelProvenanceSource.source_item_id), query),
+            contains_text(col(ModelProvenanceSource.canonical_url), query),
+            contains_text(col(ModelProvenanceSource.tags_json), query),
         )
     )
     provenance_fields = (
@@ -196,10 +191,8 @@ def _text_match_model_ids(query: str):
         )
         .where(
             or_(
-                col(ModelProvenanceField.captured_value_json).ilike(
-                    pattern, escape="\\"
-                ),
-                col(ModelProvenanceField.user_value_json).ilike(pattern, escape="\\"),
+                contains_text(col(ModelProvenanceField.captured_value_json), query),
+                contains_text(col(ModelProvenanceField.user_value_json), query),
             )
         )
     )
@@ -221,12 +214,11 @@ def apply_library_search(
         stmt = stmt.where(col(Model.id).in_(select(matches.c.model_id)))
     elif normalized_query:
         matching_ids = _text_match_model_ids(normalized_query)
-        pattern = _escaped_like(normalized_query)
         stmt = stmt.where(
             or_(
-                col(Model.name).ilike(pattern, escape="\\"),
-                col(Model.description).ilike(pattern, escape="\\"),
-                col(Model.source_url).ilike(pattern, escape="\\"),
+                contains_text(col(Model.name), normalized_query),
+                contains_text(col(Model.description), normalized_query),
+                contains_text(col(Model.source_url), normalized_query),
                 col(Model.id).in_(matching_ids),
             )
         )

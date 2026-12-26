@@ -38,6 +38,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
 from app.modules.library.model_views.filters import _filtered_stmt
@@ -537,7 +538,7 @@ def _entry_rows(session: Session, user: User, query: OutlinerQuery, *, searching
     if searching:
         assert query.q is not None
         needle = query.q.strip()
-        source = source.where(entries.c.name.icontains(needle, autoescape=True))
+        source = source.where(contains_text(entries.c.name, needle))
         folder_ids = _folders(session, user, query, entries)
         folders = select(
             col(Collection.id),
@@ -549,7 +550,7 @@ def _entry_rows(session: Session, user: User, query: OutlinerQuery, *, searching
             literal(None).label("edit_epoch"),
         ).where(
             col(Collection.id).in_(folder_ids),
-            col(Collection.name).icontains(needle, autoescape=True),
+            contains_text(col(Collection.name), needle),
         )
         source = union_all(source, folders)
     else:

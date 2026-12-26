@@ -65,6 +65,8 @@ it never grants additional local staging space.
 The **Delete expired temporary files** and **Delete generated cache files** actions require explicit
 confirmation and are audited. Staging cleanup calls the existing staging owner: only
 expired files whose device/inode/ctime/size still match their receipts can be removed.
+If a remount changed the device number, [the next startup](adr/0028-remounted-files.md)
+proves the files by their SHA-256 and updates their receipts.
 Derived-cache cleanup queues exact, receipt-verified `stl_cache` objects through the
 durable deletion outbox. Replaced or uncertain files stay in place and remain charged.
 Both actions refresh the saved inventory. Thumbnails, Library artifacts, trash,

@@ -979,6 +979,34 @@ class TestMultipartModels:
         listed = client.get("/api/v1/multipart-models?q=Renamed", headers=auth_headers)
         assert [item["id"] for item in listed.json()] == [aggregate_id]
 
+    def test_lists_names_outside_ascii_in_any_case(
+        self, client, auth_headers, make_multipart_model
+    ) -> None:
+        group = make_multipart_model("Корпус робота")
+        make_multipart_model("Крышка")
+
+        listed = client.get(
+            "/api/v1/multipart-models", params={"q": "корпус"}, headers=auth_headers
+        )
+
+        assert [item["id"] for item in listed.json()] == [group.id]
+
+    def test_offers_candidates_outside_ascii_in_any_case(
+        self, client, auth_headers, make_multipart_model, make_model
+    ) -> None:
+        group = make_multipart_model("Assembly")
+        wheel = make_model("Колесо")
+        make_model("Крышка")
+
+        response = client.get(
+            f"/api/v1/multipart-models/{group.id}/candidates",
+            params={"q": "колесо"},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert [item["id"] for item in response.json()] == [wheel.id]
+
     def test_patch_moves_the_set_into_a_collection(
         self, client, auth_headers, make_collection
     ) -> None:

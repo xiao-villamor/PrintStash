@@ -425,6 +425,45 @@ class TestStorageComposition:
 
         assert orphan.exists() is not owner
 
+    @pytest.mark.parametrize("owner", [True, False], ids=["owner", "not-owner"])
+    def test_owner_startup_recovers_a_pending_import_from_a_remounted_volume(
+        self,
+        db_session,
+        _local_storage: None,
+        make_user,
+        make_ingest_request,
+        owner: bool,
+    ) -> None:
+        """A reboot can give the staging volume another device number (#1063)."""
+        import hashlib
+
+        from app.core.config import settings
+        from app.db.models import IngestRequestKind
+        from app.modules.ingestion import staging_leases
+
+        settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+        staged = settings.incoming_dir / "part.stl"
+        staged.write_bytes(b"staged before the reboot")
+        user = make_user()
+        request = make_ingest_request(user, kind=IngestRequestKind.UPLOAD)
+        lease = staging_leases.create_job_lease(
+            db_session,
+            job_id=request.job_id,
+            owner_user_id=user.id,
+            path=staged,
+            size_bytes=staged.stat().st_size,
+            sha256=hashlib.sha256(staged.read_bytes()).hexdigest(),
+        )
+        lease.device += 1
+        db_session.add(lease)
+        db_session.commit()
+        storage_runtime._backend = None
+
+        lifecycle._prepare_storage_for_startup(recover_publications=owner)
+
+        db_session.expire_all()
+        assert staging_leases.still_received(lease) is owner
+
 
 async def _done() -> None:
     pass

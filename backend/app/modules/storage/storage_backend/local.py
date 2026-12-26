@@ -88,8 +88,7 @@ def _read_proof(
         if not stat_module.S_ISREG(before.st_mode) or before.st_size != expected_size:
             raise StorageCollisionError("legacy_storage_content_mismatch")
         if receipt is not None and (
-            before.st_dev != receipt.device
-            or before.st_ino != receipt.inode
+            before.st_ino != receipt.inode
             or (path == Path(receipt.key) and before.st_ctime_ns != receipt.ctime_ns)
         ):
             raise StorageCollisionError("legacy_storage_object_changed")

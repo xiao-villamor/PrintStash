@@ -10,6 +10,7 @@ granted and nothing above it.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.time import utcnow
@@ -567,6 +568,42 @@ class TestSearchCollections:
         response = client.get(SEARCH, params={"q": "BRACK"}, headers=auth_headers)
 
         assert _names(response) == ["Wall Brackets"]
+
+    @pytest.mark.parametrize("query", ["Принтер", "принтер", "ПРИНТЕР", "ринтер"])
+    def test_ignores_case_outside_ascii(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_collection: MakeCollection,
+        query: str,
+    ) -> None:
+        make_collection("Принтер")
+        make_collection("Сканер")
+
+        response = client.get(SEARCH, params={"q": query}, headers=auth_headers)
+
+        assert _names(response) == ["Принтер"]
+
+    def test_pages_names_outside_ascii(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_collection: MakeCollection,
+    ) -> None:
+        for name in ("Деталь А", "деталь Б", "ДЕТАЛЬ В"):
+            make_collection(name)
+        params = {"q": "деталь", "limit": 2}
+
+        first = client.get(SEARCH, params=params, headers=auth_headers)
+        second = client.get(
+            SEARCH,
+            params={**params, "cursor": first.json()["next_cursor"]},
+            headers=auth_headers,
+        )
+
+        found = _names(first) + _names(second)
+        assert sorted(found) == sorted(["Деталь А", "деталь Б", "ДЕТАЛЬ В"])
+        assert second.json()["next_cursor"] is None
 
     def test_pages_equal_search_names_by_id(
         self,

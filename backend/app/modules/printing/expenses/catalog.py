@@ -25,6 +25,7 @@ from app.db.models.expense_catalog import (
     ExpenseVersion,
 )
 from app.db.scopes import live
+from app.db.text_search import contains_text
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.expenses.calculation import (
@@ -237,9 +238,7 @@ def list_items(
     if not include_archived:
         statement = statement.where(col(ExpenseItem.archived_at).is_(None))
     if q is not None:
-        statement = statement.where(
-            col(ExpenseVersion.name).icontains(q, autoescape=True)
-        )
+        statement = statement.where(contains_text(col(ExpenseVersion.name), q))
     if category is not None:
         statement = statement.where(col(ExpenseVersion.category) == category)
     rows = session.exec(statement).all()
@@ -612,9 +611,7 @@ def list_periods(
     if currency is not None:
         statement = statement.where(col(ExpensePeriod.currency) == currency)
     if q is not None:
-        statement = statement.where(
-            col(ExpensePeriod.reference).icontains(q, autoescape=True)
-        )
+        statement = statement.where(contains_text(col(ExpensePeriod.reference), q))
     rows = session.exec(statement).all()
     lines = _period_lines(session, [_id(row) for row in rows[:limit]])
     return Page(

@@ -713,6 +713,22 @@ class TestLiveSurvivorBoundaries:
         with pytest.raises(RetryRefused, match="backup_retry_source_unverified"):
             owned_for(result, run)
 
+    def test_a_renumbered_volume_still_supplies_retry_bytes(self, backup_env, survivor):
+        from pathlib import Path
+
+        from app.db.models import OwnedStorageObject
+        from app.modules.backups import backup_replica_retry
+
+        run, result = survivor
+        with backup_env.new_session() as session:
+            owned = session.get(OwnedStorageObject, result.ownership_id)
+            owned.device += 1
+            session.add(owned)
+            session.commit()
+
+        with backup_replica_retry.verified_survivor(result, run) as copy:
+            assert copy.read_bytes() == Path(result.key).read_bytes()
+
     @pytest.mark.parametrize(
         "change", ["replaced_inode", "during_read", "incompatible"]
     )

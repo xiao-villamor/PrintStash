@@ -59,6 +59,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.text_search import contains_text
 from app.db.transactions import read_snapshot
 from app.modules.identity import rbac
 from app.modules.library import collection_covers, multipart_models
@@ -272,29 +273,19 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
             )
         )
     if filters.q and filters.q.strip():
-        # LIKE wildcards are literal input, not a secondary query language.
-        needle = filters.q.strip().translate(
-            str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-        )
-        pattern = (
-            "%"
-            + needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            + "%"
-        )
+        needle = filters.q.strip()
         stmt = stmt.where(
             or_(
-                _fold(session, col(MultipartModel.name)).like(pattern, escape="\\"),
-                _fold(session, col(MultipartModel.description)).like(
-                    pattern, escape="\\"
-                ),
+                contains_text(col(MultipartModel.name), needle),
+                contains_text(col(MultipartModel.description), needle),
                 col(MultipartModel.id).in_(
                     select(col(MultipartModelTagLink.multipart_model_id))
                     .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
                     .where(
                         live(Tag),
                         or_(
-                            _fold(session, col(Tag.name)).like(pattern, escape="\\"),
-                            _fold(session, col(Tag.slug)).like(pattern, escape="\\"),
+                            contains_text(col(Tag.name), needle),
+                            contains_text(col(Tag.slug), needle),
                         ),
                     )
                 ),

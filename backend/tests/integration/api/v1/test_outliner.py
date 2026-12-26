@@ -608,6 +608,22 @@ class TestOutliner:
         assert last["next_cursor"] is None
 
 
+class TestOutlinerSearchText:
+    def test_ignores_case_outside_ascii(
+        self, client, auth_headers, make_collection, make_model
+    ):
+        folder = make_collection("Шестерня корпуса")
+        wheel = make_model("Большая Шестерня")
+        make_model("Крышка")
+
+        page = _read(client, auth_headers, SEARCH, q="шестерня")
+
+        assert {(row["kind"], row["id"]) for row in page["items"]} == {
+            ("collection", folder.id),
+            ("model", wheel.id),
+        }
+
+
 class TestOutlinerQueryAuthority:
     @pytest.mark.parametrize(
         "path", [ENTRIES, COLLECTIONS, SEARCH], ids=["entries", "collections", "search"]
