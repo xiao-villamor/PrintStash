@@ -2,7 +2,7 @@
 
 import type { LibraryEntry } from "@/features/library/navigation-state";
 import { writeFailure } from "@/lib/errors";
-import { formatDuration, formatNumber } from "@/lib/format";
+import { formatCardDuration, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -50,7 +50,7 @@ const REVISION_CONFIG = {
   },
   failed: {
     get label() {
-      return uiText("Failed");
+      return uiText("revision.failed");
     },
     classes: "text-destructive",
   },
@@ -78,7 +78,7 @@ const METRIC_CONFIG = {
     },
     getValue: (m) =>
       m.print_summary?.estimated_time_s != null
-        ? formatDuration(m.print_summary.estimated_time_s)
+        ? formatCardDuration(m.print_summary.estimated_time_s)
         : "—",
   },
   filament_weight: {

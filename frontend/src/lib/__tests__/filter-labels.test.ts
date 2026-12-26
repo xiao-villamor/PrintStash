@@ -11,7 +11,11 @@ describe("filterValueText", () => {
 
   it("localizes controlled revision states", () => {
     setLocale("es");
-    expect(filterValueText("revision_status", "known_good")).toBe("Verificado");
+    expect(filterValueText("revision_status", "known_good")).toBe("Verificada");
+    expect(filterValueText("revision_status", "needs_test")).toBe("Pendiente de prueba");
+    expect(filterValueText("revision_status", "failed")).toBe("Fallida");
+    expect(filterValueText("revision_status", "archived")).toBe("Archivada");
+    expect(filterValueText("print_outcome", "failed")).toBe("Fallido");
   });
   it("preserves user-authored facet values", () => {
     setLocale("es");

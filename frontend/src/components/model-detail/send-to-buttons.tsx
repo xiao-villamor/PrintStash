@@ -183,7 +183,7 @@ export function SendToButtons({
   dialogTitle?: string;
   onDelivered?: (fileId: number, message: string) => void;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const preparingModel = onDelivered !== undefined;
   const commandClient = useQueryClient();
   const auth = useRequireAuth();
@@ -1760,10 +1760,13 @@ export function SendToButtons({
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
                       {uiText("Already uploaded to {value1}.", {
-                        value1: String(
-                          selectedUploads
-                            .map((upload) => `${upload.printer_name} as ${upload.remote_filename}`)
-                            .join(", ") ?? "",
+                        value1: new Intl.ListFormat(locale).format(
+                          selectedUploads.map((upload) =>
+                            uiText("modelDetail.uploadedFile", {
+                              printer: upload.printer_name,
+                              filename: upload.remote_filename,
+                            }),
+                          ),
                         ),
                       })}
                     </div>

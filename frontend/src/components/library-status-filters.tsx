@@ -23,7 +23,7 @@ export function LibraryStatusFilters({
       { key: "all", label: uiText("All"), count: total },
       {
         key: "known_good",
-        label: uiText("Ready"),
+        label: uiText("revision.ready"),
         count: counts && (counts.find((item) => item.value === "known_good")?.count ?? 0),
         dot: "library-status-ready",
       },
@@ -35,7 +35,7 @@ export function LibraryStatusFilters({
       },
       {
         key: "failed",
-        label: uiText("Failed"),
+        label: uiText("revision.failed"),
         count: counts && (counts.find((item) => item.value === "failed")?.count ?? 0),
         dot: "library-status-failed",
       },

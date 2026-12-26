@@ -1,4 +1,4 @@
-import { currentLocale, knownUiText } from "./locale";
+import { currentLocale, knownUiText, uiText } from "./locale";
 import { formatDuration } from "./format";
 import type { ArtifactFileType } from "@/types";
 
@@ -35,6 +35,10 @@ export function filterValueText(key: string, value: string): string {
     if (Number.isFinite(seconds) && seconds >= 0) {
       return seconds === 0 ? "0s" : formatDuration(seconds);
     }
+  }
+  if (key === "revision_status") {
+    if (value === "failed") return uiText("revision.failed");
+    if (value === "archived") return uiText("Archived");
   }
   return ["revision_status", "print_outcome", "storage", "printed"].includes(key)
     ? sentenceCase(knownUiText(value))

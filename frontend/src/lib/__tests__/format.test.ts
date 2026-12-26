@@ -3,6 +3,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatBytes,
+  formatCalendarDate,
+  formatCardDuration,
+  formatGrams,
   formatNumber,
   isEarlierApiInstant,
   parseApiInstant,
@@ -17,6 +20,32 @@ afterEach(() => {
   setLocale("en");
 });
 describe("localized display", () => {
+  it.each([
+    ["en", "1h 24m", "30m 12s", "6.8"],
+    ["es", "1h 24min", "30min 12s", "6,8"],
+    ["de", "1h 24min", "30min 12s", "6,8"],
+    ["fr", "1h 24min", "30min 12s", "6,8"],
+    ["ja", "1時間 24分", "30分 12秒", "6.8"],
+    ["zh-CN", "1小时 24分钟", "30分钟 12秒", "6.8"],
+  ] as const)(
+    "keeps compact card units and regional formats in %s",
+    (locale, long, short, decimal) => {
+      setLocale(locale);
+      expect(formatCardDuration(5040)).toBe(long);
+      expect(formatCardDuration(1812)).toBe(short);
+      expect(formatGrams(6.8)).toBe(`${decimal}g`);
+      expect(formatNumber(6.8)).toBe(decimal);
+      expect(formatCurrency(1234.5, "EUR")).toBe(
+        new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(1234.5),
+      );
+      const instant = "2026-05-01T12:00:00Z";
+      expect(formatCalendarDate(instant)).toBe(
+        new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(
+          new Date(instant),
+        ),
+      );
+    },
+  );
   it.each([
     "2026-01-01T03:23:06.123456",
     "2026-01-01 03:23:06.123456",

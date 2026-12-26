@@ -1,5 +1,5 @@
 import * as display from "@printstash/domain/format";
-import { currentLocale } from "./locale";
+import { currentLocale, uiText } from "./locale";
 
 /** SQLite can omit the UTC offset when serializing API timestamps. */
 export function parseApiInstant(value: string | null | undefined): Date | null {
@@ -31,6 +31,12 @@ export const formatBytes = (value: number | null | undefined) =>
   display.formatBytes(value, currentLocale());
 export const formatDuration = (value: number | null | undefined) =>
   display.formatDuration(value, currentLocale());
+export const formatCardDuration = (value: number | null | undefined) =>
+  display.formatDuration(value, currentLocale(), {
+    hour: uiText("card.durationHour"),
+    minute: uiText("card.durationMinute"),
+    second: uiText("card.durationSecond"),
+  });
 export const formatMillimeters = (value: number | null | undefined) =>
   display.formatMillimeters(value, currentLocale());
 export const formatPercent = (value: number | null | undefined) =>

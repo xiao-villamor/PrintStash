@@ -20,7 +20,7 @@ import {
 } from "@/lib/api";
 import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useTags } from "@/lib/queries";
-import { formatBytes, timeAgo } from "@/lib/format";
+import { formatBytes, formatNumber, timeAgo } from "@/lib/format";
 import { useGcodePlates } from "@/lib/queries/file-plates";
 import { useFileReading } from "@/lib/queries/file-reading";
 import { toast } from "@/lib/toast";
@@ -60,6 +60,7 @@ const NO_OUTCOMES: ArtifactOutcomeRead[] = [];
 const REVISION_STATUS_CHOICES = ["", "known_good", "needs_test", "failed", "archived"] as const;
 
 function RevisionResults({ fileId, jobs }: { fileId: number; jobs: ModelPrintJobRead[] | null }) {
+  useUiLocale();
   if (jobs === null) return <span className="text-muted-foreground">{uiText("Not recorded")}</span>;
   const results = new Map<
     string,
@@ -76,10 +77,15 @@ function RevisionResults({ fileId, jobs }: { fileId: number; jobs: ModelPrintJob
     <div className="flex flex-wrap gap-x-3 gap-y-1">
       {[...results.entries()].map(([key, result]) => (
         <span key={key} className={result.state === "failed" ? "text-destructive" : undefined}>
-          {result.printer} · {result.count}{" "}
+          {result.printer} ·{" "}
           {result.state === "completed"
-            ? uiText("Successful")
-            : PRINT_JOB_PRESENTATION[result.state].label}
+            ? uiText("modelDetail.successfulPrints", { count: result.count })
+            : result.state === "failed"
+              ? uiText("modelDetail.failedPrints", { count: result.count })
+              : uiText("modelDetail.printStateCount", {
+                  status: PRINT_JOB_PRESENTATION[result.state].label,
+                  count: formatNumber(result.count),
+                })}
         </span>
       ))}
     </div>

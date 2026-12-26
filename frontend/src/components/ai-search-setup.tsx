@@ -836,7 +836,9 @@ export function AiSearchSetup({
                                                 count: model.languages.length,
                                               })
                                             : model.languages.join(", "),
-                                          ...(model.recommended ? [t("Recommended")] : []),
+                                          ...(model.recommended
+                                            ? [t("aiSearch.recommendedModel")]
+                                            : []),
                                         ].join(" · ")}
                                       </span>
                                     </span>

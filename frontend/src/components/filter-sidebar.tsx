@@ -1409,7 +1409,7 @@ export function FilterSidebarContent({
               <div
                 className="min-w-0 space-y-0.5 pr-2"
                 role={outlinerQ === "" ? "tree" : undefined}
-                aria-label={uiText("Library")}
+                aria-label={t("Library")}
               >
                 <DroppableAllModels
                   selected={selectedCollection === null}

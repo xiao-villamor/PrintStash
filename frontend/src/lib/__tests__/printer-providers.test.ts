@@ -16,7 +16,8 @@
  */
 // @vitest-environment node
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLocale } from "@/lib/locale";
 
 import type { PrinterProvider } from "@/types";
 import type { PrinterVariant } from "@/types/printers";
@@ -124,6 +125,22 @@ describe("providerAddress", () => {
 });
 
 describe("PRINTER_SETUP_OPTIONS", () => {
+  afterEach(() => setLocale("en"));
+
+  it.each([
+    ["en", "Elegoo Neptune 4 family"],
+    ["es", "Serie Elegoo Neptune 4"],
+    ["de", "Elegoo Neptune 4-Serie"],
+    ["fr", "Gamme Elegoo Neptune 4"],
+    ["ja", "Elegoo Neptune 4シリーズ"],
+    ["zh-CN", "Elegoo Neptune 4 系列"],
+  ] as const)("names the Neptune family in %s", (locale, expected) => {
+    setLocale(locale);
+    expect(PRINTER_SETUP_OPTIONS.find((option) => option.value === "elegoo_neptune4")?.label).toBe(
+      expected,
+    );
+  });
+
   it("keeps setup kinds, labels, and transport mappings stable", () => {
     expect(
       PRINTER_SETUP_OPTIONS.map(({ value, label }) => {
