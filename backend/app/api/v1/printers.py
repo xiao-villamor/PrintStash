@@ -61,6 +61,7 @@ from app.db.models import (
     User,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
+from app.db.models.types import MONITORING_PROVIDERS
 from app.db.scopes import live
 from app.db.session import get_session, get_session_factory
 from app.db.stored_ids import stored_id
@@ -84,6 +85,7 @@ from app.modules.printing import (
     production_costing,
     remote_start,
 )
+from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_files import (
     deletion_etag,
     list_printer_files,
@@ -227,7 +229,7 @@ def _to_read(
     request: Request, p: Printer, role: PrinterRole = PrinterRole.ADMIN
 ) -> PrinterRead:
     registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
-    caps = registry.capabilities(p.provider.value)
+    caps = effective_capabilities(p, registry.capabilities(p.provider.value))
     can_admin = printer_rbac.role_allows(role, PrinterRole.ADMIN)
     return PrinterRead(
         id=stored_id(p),
@@ -280,7 +282,8 @@ def _to_read(
         drain_reason=p.drain_reason,
         drain_updated_at=p.drain_updated_at,
         provider_material_sync_enabled=p.provider_material_sync_enabled,
-        operator_release_required=p.operator_release_required,
+        operator_release_required=p.operator_release_required
+        or (p.provider in MONITORING_PROVIDERS and can_schedule_printer(caps)),
         status=p.status,
         last_seen_at=p.last_seen_at,
         last_error=p.last_error,
@@ -486,7 +489,7 @@ async def printer_diagnostics(
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
 
     summary = provider_diagnostic_summary(
-        p.provider, registry=request.app.state.printer_provider_registry
+        p.provider, registry=request.app.state.printer_provider_registry, printer=p
     )
     checks: list[dict[str, object]] = []
 

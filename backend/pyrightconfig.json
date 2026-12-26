@@ -195,6 +195,7 @@
     "app/modules/printing/materials.py",
     "app/modules/printing/moonraker.py",
     "app/modules/printing/multipart_builds.py",
+    "app/modules/printing/native_dispatch.py",
     "app/modules/printing/observations.py",
     "app/modules/printing/octoprint.py",
     "app/modules/printing/print_options.py",

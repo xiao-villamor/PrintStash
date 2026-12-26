@@ -24,6 +24,7 @@ from app.modules.derivatives.sliced_reads import plate_metadata
 from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
+from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     capabilities_for_provider,
@@ -94,6 +95,8 @@ def print_options(
     rates = cost_profiles(session)
     hourly = printer_hourly_cost(session, printer)
     provider = routing_capabilities(capabilities, printer.provider)
+    if provider is not None:
+        provider = effective_capabilities(printer, provider)
     excluded: Counter[PrintOptionExclusion] = Counter()
     options: list[tuple[Decimal, PrintOption]] = []
 
