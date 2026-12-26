@@ -482,10 +482,10 @@ test.describe("Library responsive layout", () => {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
     await page.goto("/");
-    await page.getByRole("button", { name: "Nuevo conjunto multiparte" }).click();
+    await page.getByRole("button", { name: "Nuevo conjunto multipieza" }).click();
     const dialog = page.getByRole("dialog");
     const cancel = dialog.getByRole("button", { name: "Cancelar" });
-    const create = dialog.getByRole("button", { name: "Crear conjunto multiparte" });
+    const create = dialog.getByRole("button", { name: "Crear conjunto multipieza" });
     await create.scrollIntoViewIfNeeded();
     await expect(create).toBeInViewport({ ratio: 1 });
     await expect(cancel).toBeInViewport({ ratio: 1 });

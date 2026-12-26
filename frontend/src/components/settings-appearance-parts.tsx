@@ -3,7 +3,7 @@ import { useId } from "react";
 import metricBracket from "@/assets/metric-bracket.webp";
 import { SettingsSwitch } from "@/components/settings-card";
 import { SETTINGS_FIELD } from "@/components/settings-controls";
-import { formatCalendarDate, formatDuration, formatNumber } from "@/lib/format";
+import { formatCalendarDate, formatCardDuration, formatNumber } from "@/lib/format";
 import { RevisionStatusBadge } from "@/components/revision-status-badge";
 import "./library-items.css";
 import "./settings-appearance-parts.css";
@@ -124,7 +124,7 @@ export function CardMetricsEditor({
   const id = useId();
   const sampleValues = {
     layer_height: `${formatNumber(0.2, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} mm`,
-    print_time: formatDuration(84 * 60),
+    print_time: formatCardDuration(84 * 60),
     filament_weight: `${formatNumber(32)} g`,
     material: "PLA",
     slicer: "OrcaSlicer",

@@ -1280,7 +1280,7 @@ describe("MultipartModelDetailPage", () => {
     });
 
     expect(
-      await screen.findByText("Este modelo multiparte o colección ya no existe."),
+      await screen.findByText("Este modelo multipieza o colección ya no existe."),
     ).toBeVisible();
     expect(screen.queryByText("collection_not_found")).not.toBeInTheDocument();
   });

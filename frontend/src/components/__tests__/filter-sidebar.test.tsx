@@ -238,7 +238,7 @@ describe("FilterSidebar", () => {
     const leaf = await screen.findByRole("treeitem", { name: "Dragon figure" }, { timeout: 5000 });
     expect(leaf).toHaveAttribute("title", "Dragon figure · Multipart set");
     act(() => setLocale("es"));
-    expect(leaf).toHaveAttribute("title", "Dragon figure · Conjunto multiparte");
+    expect(leaf).toHaveAttribute("title", "Dragon figure · Conjunto multipieza");
   });
 
   it("describes collection dragging in the selected language", async () => {

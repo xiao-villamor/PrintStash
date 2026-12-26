@@ -67,7 +67,7 @@ import { useSettingsFrame } from "@/components/use-settings-frame";
 import { EnergyConnectionsPanel } from "@/features/printers/energy";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale, type MessageKey } from "@/lib/i18n";
-import { uiText } from "@/lib/locale";
+import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   ADMIN_SECTIONS,
@@ -165,6 +165,8 @@ const SETTINGS_SUBTITLES = {
 
 const PRICING_PAGE = "/profiles?tab=pricing";
 
+const languageNames = SUPPORTED_LOCALES.map((locale) => localeDefinitions[locale].name);
+
 function keywordList(message: string): string[] {
   return message.split(",").map((word) => word.trim());
 }
@@ -222,7 +224,10 @@ function SettingsSections() {
         id,
         label: t(SETTINGS_SECTION_LABELS[id]),
         icon: SECTION_ICONS[id],
-        keywords: keywordList(t(SECTION_KEYWORDS[id])),
+        keywords:
+          id === "design"
+            ? [...keywordList(t(SECTION_KEYWORDS[id])), ...languageNames]
+            : keywordList(t(SECTION_KEYWORDS[id])),
       })),
   }));
   const shortcuts = [

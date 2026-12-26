@@ -1,4 +1,4 @@
-import { uiText, knownUiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 /**
  * Presentation maps and derived-row builders shared by the model-detail tabs.
  */
@@ -111,9 +111,9 @@ export function normalizeRecommendedGcodeFiles<
 const REVISION_STATUS_LABELS = {
   known_good: "Known good",
   needs_test: "Needs test",
-  failed: "Failed",
+  failed: "revision.failed",
   archived: "Archived",
-} satisfies Record<FileRevisionStatus, string>;
+} as const satisfies Record<FileRevisionStatus, string>;
 
 export function slicerDisplayName(meta: MetadataRead | null | undefined) {
   const name = meta?.slicer_name?.trim();
@@ -123,7 +123,7 @@ export function slicerDisplayName(meta: MetadataRead | null | undefined) {
 }
 
 export function revisionStatusLabel(status: FileRevisionStatus | null): string {
-  return knownUiText(status ? REVISION_STATUS_LABELS[status] : "Unmarked");
+  return uiText(status ? REVISION_STATUS_LABELS[status] : "Unmarked");
 }
 
 export type PrintJobTone = "success" | "error" | "progress";

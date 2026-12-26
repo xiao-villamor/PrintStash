@@ -1,5 +1,6 @@
 /** Locale selection reaches React, persisted settings and the offline shell. */
 import { test, expect } from "@playwright/test";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { useMockApi } from "./_setup";
 useMockApi();
 
@@ -38,6 +39,21 @@ test.describe("localization", () => {
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
     });
   }
+
+  test("switches languages from a native name search", async ({ page }) => {
+    await page.goto("/settings");
+    await collapseNavigationSidebar(page);
+    const search = page.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("espanol");
+    await page.getByRole("button", { name: "Appearance Español" }).click();
+    await page.getByRole("button", { name: "Language: English" }).click();
+    await page.getByRole("menuitemradio", { name: "Español" }).click();
+    await expect(page.getByRole("heading", { name: "Apariencia", level: 1 })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Idioma: Español" })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Buscar ajustes" }).fill("日本語");
+    await expect(page.getByRole("button", { name: "Apariencia 日本語" })).toBeVisible();
+  });
 
   for (const width of [1280, 390]) {
     test(`language selection survives reload at ${width}px`, async ({ page }) => {
@@ -78,6 +94,40 @@ test.describe("localization", () => {
     await expect(
       page.getByRole("searchbox", { name: "Buscar en la biblioteca", exact: true }),
     ).toBeFocused();
+  });
+
+  test("renames the collection tree after switching languages", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("tree", { name: "Library" })).toBeAttached();
+    await page.getByRole("button", { name: "My workspace", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Language: English", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Español" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tree", { name: "Biblioteca" })).toBeAttached();
+  });
+
+  test("names the existing printer file in Spanish", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/models/1?tab=revisions");
+    await page.getByRole("button", { name: "Preparar impresión", exact: true }).first().click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "Ya se ha subido a ender como skadis_kitchen-roll_screw_PLA_30m12s.gcode.",
+    );
+  });
+
+  test("labels the successful print total in Spanish", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/models/1?tab=revisions");
+    await expect(page.getByText("ender · 2 impresiones correctas", { exact: true })).toBeVisible();
+  });
+
+  test("keeps all three default measurements visible in German", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "de"));
+    await page.goto("/");
+    const facts = page.locator(".library-card-facts").filter({ hasText: "0,20 mm" }).first();
+    await expect(facts).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await facts.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
   });
 
   test("localizes the offline shell without an API or network", async ({ page, context }) => {

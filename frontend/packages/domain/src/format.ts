@@ -35,13 +35,19 @@ export function formatBytes(bytes: number | null | undefined, locale = "en"): st
   );
 }
 
-export function formatDuration(seconds: number | null | undefined, locale = "en"): string {
+export function formatDuration(
+  seconds: number | null | undefined,
+  locale = "en",
+  units?: Record<"hour" | "minute" | "second", string>,
+): string {
   if (seconds == null || Number.isNaN(seconds) || seconds < 0) return "—";
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
-  const unit = (value: number, name: string) =>
-    numberFormat(locale, { style: "unit", unit: name, unitDisplay: "narrow" }).format(value);
+  const unit = (value: number, name: "hour" | "minute" | "second") =>
+    units
+      ? numberFormat(locale).format(value) + units[name]
+      : numberFormat(locale, { style: "unit", unit: name, unitDisplay: "narrow" }).format(value);
   if (h > 0) return `${unit(h, "hour")} ${unit(m, "minute")}`;
   if (m > 0) return `${unit(m, "minute")} ${unit(s, "second")}`;
   return unit(s, "second");
