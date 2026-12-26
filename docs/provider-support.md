@@ -570,6 +570,20 @@ empty list confirms that the folder is empty. A folder entry without its list
 of children leaves the contents unknown and stops the sync. PrusaLink can
 still identify a file by its short name when its display label is missing.
 
+PrintStash links a listed file to a Library Revision by the first evidence that
+fits:
+
+1. the Vault marker in the name of a file it uploaded, checked against the
+   Revision's digest
+2. its own record of uploading that name to this printer
+3. the stored filename, in any folder and any letter case
+4. the sliced archive the file may come from: `bracket.gcode` matches a stored
+   `bracket.gcode.3mf` if only one Revision has that name
+5. the file size
+
+Only the first two confirm which Revision is on the printer. A match with a
+sliced archive does not say which plate was extracted.
+
 PrintStash preserves spaces at the beginning and end of a listed filename.
 Use the exact listed name when starting a print through the API.
 
@@ -604,7 +618,8 @@ Current behavior:
 - live printer status over WebSocket, including nozzle and bed readings and
   targets, toolhead position and homing, extrusion readiness, speed and flow
   overrides, and the part-cooling output when the Klipper `fan` object is
-  configured
+  configured. Status resumes by itself after Klipper restarts. If Klipper stays
+  away for a minute, the printer shows as offline until it answers again
 - heater targets, per-axis or all-axis homing, signed axis jogs and manual
   filament feed/retract on the printer dashboard. Homing and motion require
   ready firmware with no print running or paused. Jogging requires the
@@ -920,6 +935,10 @@ finished run becomes one attempt, so a run the printer finished while
 PrintStash was stopped or unreachable still counts in Statistics. A run whose
 file is a single Library G-code revision is attributed to it; any other run is
 recorded as an unattributed attempt, like a print started outside PrintStash.
+The file is recognized by its Vault marker, by its name in any folder and any
+letter case, or as the plain `.gcode` of the only stored `.gcode.3mf` with that
+name. Importing history into one Model accepts several archives with the name if
+they all belong to that Model, and takes the newest.
 The first read of a printer starts when it was added to PrintStash, so older
 history does not appear in Statistics at once.
 

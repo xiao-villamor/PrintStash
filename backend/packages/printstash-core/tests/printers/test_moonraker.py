@@ -639,7 +639,7 @@ class TestSpoolmanMaterialSlots:
     def test_reports_unknown_for_anything_that_is_not_a_spool_id(
         self, spool_id: object
     ) -> None:
-        slot = MoonrakerClient._spoolman_material_slots(spool_id)[0]
+        slot = MoonrakerClient.spoolman_material_slots(spool_id)[0]
 
         # `True` is the one worth naming: in Python it is an int, so a
         # `spool_id: true` from a misbehaving Spoolman would become spool 1.
@@ -656,7 +656,7 @@ class TestSpoolmanMaterialSlots:
     def test_normalizes_a_spool_id_to_an_int(
         self, spool_id: object, expected: int
     ) -> None:
-        slot = MoonrakerClient._spoolman_material_slots(spool_id)[0]
+        slot = MoonrakerClient.spoolman_material_slots(spool_id)[0]
 
         assert (slot["state"], slot["external_spool_id"]) == ("loaded", expected)
 
@@ -2293,6 +2293,170 @@ class TestSubscribe:
         await client.aclose()
 
         assert (len(attempts), seen) == (2, [{"print_stats": {}}])
+
+
+def _notice(method: str, *params: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "method": method, "params": list(params)}
+
+
+_KLIPPER_LEFT = _notice("notify_klippy_disconnected")
+_KLIPPER_READY = _notice("notify_klippy_ready")
+_REFUSED = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {"code": 503, "message": "Klippy Host not connected"},
+}
+
+
+class TestKlipperRestart:
+    """Moonraker keeps the WebSocket open but forgets who subscribed."""
+
+    @staticmethod
+    async def _collect(websocket: _FakeWebSocket, count: int) -> list[dict[str, Any]]:
+        stop = asyncio.Event()
+        history = {"result": {"jobs": [_history_job("00000A")]}}
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(websocket),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _r: httpx.Response(200, json=history)
+                )
+            ),
+        )
+        seen: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            seen.append(status)
+            if len(seen) == count:
+                stop.set()
+
+        async with asyncio.timeout(5):
+            await client.subscribe(on_status, stop_event=stop, reconnect=False)
+        await client.aclose()
+        return seen
+
+    @pytest.mark.asyncio
+    async def test_subscribes_again_once_klipper_is_ready(self) -> None:
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(1, {"heater_bed": {"temperature": 60.0}}),
+                _KLIPPER_LEFT,
+                _KLIPPER_READY,
+                _subscribe_result(2, {"heater_bed": {"temperature": 25.0}}),
+            ]
+        )
+
+        seen = await self._collect(websocket, 2)
+
+        assert [(one["method"], one["params"]) for one in websocket.sent] == [
+            ("printer.objects.subscribe", {"objects": SUBSCRIPTIONS})
+        ] * 2
+        assert seen[1] == {"heater_bed": {"temperature": 25.0}}
+
+    @pytest.mark.asyncio
+    async def test_retracts_the_run_klipper_forgot(self) -> None:
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(
+                    1, {"print_stats": {"state": "complete", "filename": "cube.gcode"}}
+                ),
+                _KLIPPER_LEFT,
+                _KLIPPER_READY,
+                _subscribe_result(
+                    2, {"print_stats": {"state": "standby", "filename": ""}}
+                ),
+            ]
+        )
+
+        before, after = await self._collect(websocket, 2)
+
+        assert before["print_stats"]["run_id"] == "00000A"
+        assert after["print_stats"] == {
+            "state": "standby",
+            "filename": "",
+            "run_id": None,
+            "run_started_at": None,
+        }
+
+    @pytest.mark.asyncio
+    async def test_drops_a_reply_from_before_the_restart(self) -> None:
+        websocket = _FakeWebSocket(
+            [
+                _KLIPPER_LEFT,
+                _KLIPPER_READY,
+                _subscribe_result(1, {"heater_bed": {"temperature": 60.0}}),
+                _subscribe_result(2, {"heater_bed": {"temperature": 25.0}}),
+            ]
+        )
+
+        assert await self._collect(websocket, 1) == [
+            {"heater_bed": {"temperature": 25.0}}
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_refused_subscription_waits_for_klipper(self) -> None:
+        websocket = _FakeWebSocket(
+            [_REFUSED, _KLIPPER_READY, _subscribe_result(2, {"print_stats": {}})]
+        )
+
+        assert await self._collect(websocket, 1) == [{"print_stats": {}}]
+
+    @pytest.mark.parametrize(
+        ("message", "reason"),
+        [
+            pytest.param(_KLIPPER_LEFT, "disconnected", id="left"),
+            pytest.param(_REFUSED, "Klippy Host not connected", id="refused"),
+            pytest.param(
+                {"jsonrpc": "2.0", "id": 1, "error": "malformed"},
+                "subscription refused",
+                id="refused-without-detail",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_ends_the_subscription_when_klipper_stays_away(
+        self, message: dict[str, Any], reason: str
+    ) -> None:
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(_FakeWebSocket([message])),
+            klipper_restart_grace=0.0,
+        )
+
+        async def on_status(_status: dict[str, Any]) -> None:
+            raise AssertionError("no status was delivered")
+
+        with pytest.raises(MoonrakerError, match=f"klipper unavailable: {reason}"):
+            async with asyncio.timeout(5):
+                await client.subscribe_status(on_status)
+        await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_reconnects_when_klipper_stays_away_from_a_lasting_subscriber(
+        self,
+    ) -> None:
+        stop = asyncio.Event()
+        connections = [
+            _FakeWebSocket([_KLIPPER_LEFT]),
+            _FakeWebSocket([_subscribe_result(1, {"print_stats": {}})]),
+        ]
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=lambda *_args, **_kwargs: _connector(
+                connections.pop(0)
+            )(),
+            klipper_restart_grace=0.0,
+        )
+
+        async def on_status(_status: dict[str, Any]) -> None:
+            stop.set()
+
+        async with asyncio.timeout(5):
+            await client.subscribe(on_status, stop_event=stop)
+        await client.aclose()
+
+        assert connections == []
 
 
 class TestSubscribeSnapshots:

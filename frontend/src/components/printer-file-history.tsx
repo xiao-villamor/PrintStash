@@ -152,6 +152,8 @@ function matchLabel(method: string) {
       return uiText("Saved Revision ID");
     case "filename":
       return uiText("Original filename");
+    case "sliced_archive":
+      return uiText("Sliced archive name");
     case "size":
       return uiText("File size");
     default:

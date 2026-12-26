@@ -92,6 +92,10 @@ class _AlreadyPrinting(MoonrakerError):
     code = StartRefusal.BUSY.value
 
 
+class _KlipperUnavailable(MoonrakerError):
+    """Moonraker still answers, but Klipper has not come back behind it."""
+
+
 _GCODE_FILES_PATH = "/server/files/list?root=gcodes"
 _SD_BUSY = re.compile(r'"message":\s*"SD busy"')
 
@@ -146,6 +150,8 @@ _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary req
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
 _LAST_RUN_TIMEOUT = 4.5
+_IDLE_PING_S = 60.0
+_KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
 _UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
@@ -207,8 +213,10 @@ class MoonrakerClient:
         http_client_factory: HttpClientFactory | None = None,
         websocket_connector: WebSocketConnector | None = None,
         logger: logging.Logger | None = None,
+        klipper_restart_grace: float = _KLIPPER_RESTART_GRACE_S,
     ) -> None:
         self.config = config
+        self.klipper_restart_grace = klipper_restart_grace
         self.base_url = config.base_url.rstrip("/")
         self.api_key = config.api_key
         self.timeout = timeout
@@ -364,7 +372,7 @@ class MoonrakerClient:
         else:
             result = spool.get("result")
             spool_id = result.get("spool_id") if isinstance(result, Mapping) else result
-        material_slots = self._spoolman_material_slots(spool_id)
+        material_slots = self.spoolman_material_slots(spool_id)
         status_result = status.get("result")
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
@@ -375,7 +383,7 @@ class MoonrakerClient:
             tracker = RunTracker()
             tracker.observe_status(live_status)
             if tracker.has_file:
-                tracker.observe_history_job(await self._latest_history_job())
+                tracker.observe_history_job(await self.latest_history_job())
             run = tracker.changed()
             print_stats = live_status.get("print_stats")
             if run is not None and isinstance(print_stats, dict):
@@ -450,7 +458,7 @@ class MoonrakerClient:
             history_empty=isinstance(jobs, list) and not jobs,
         )
 
-    async def _latest_history_job(self) -> Mapping[str, Any] | None:
+    async def latest_history_job(self) -> Mapping[str, Any] | None:
         """The newest history job, or None when history is unavailable.
 
         Moonraker's history component is optional; live status must not
@@ -471,7 +479,7 @@ class MoonrakerClient:
         return None
 
     @staticmethod
-    def _spoolman_material_slots(spool_id: object) -> list[dict[str, Any]]:
+    def spoolman_material_slots(spool_id: object) -> list[dict[str, Any]]:
         if isinstance(spool_id, bool) or (
             isinstance(spool_id, float) and not spool_id.is_integer()
         ):
@@ -878,22 +886,20 @@ class MoonrakerClient:
                                 f"moonraker websocket authentication failed: {detail}"
                             )
 
-                    request_id += 1
-                    subscribe_payload = {
-                        "jsonrpc": "2.0",
-                        "method": "printer.objects.subscribe",
-                        "params": {"objects": SUBSCRIPTIONS},
-                        "id": request_id,
-                    }
-                    await websocket.send(json.dumps(subscribe_payload))
+                    subscription = _StatusSubscription(
+                        self, websocket, on_status, last_request_id=request_id
+                    )
+                    await subscription.request()
                     backoff = 1.0
-                    runs = RunTracker()
 
                     while True:
                         if stop_event is not None and stop_event.is_set():
                             return
+                        patience = subscription.patience()
                         try:
-                            raw = await asyncio.wait_for(websocket.recv(), timeout=60.0)
+                            raw = await asyncio.wait_for(
+                                websocket.recv(), timeout=patience
+                            )
                         except asyncio.TimeoutError:
                             await websocket.ping()
                             # Python 3.12 reimplemented `asyncio.wait_for` to
@@ -909,65 +915,11 @@ class MoonrakerClient:
                             message = cast(dict[str, Any], json.loads(raw))
                         except ValueError:
                             continue
-
-                        if message.get("id") == request_id and "result" in message:
-                            result = message["result"]
-                            status = (
-                                result.get("status", {})
-                                if isinstance(result, Mapping)
-                                else {}
-                            )
-                            if status:
-                                runs.observe_status(status)
-                                if runs.has_file:
-                                    runs.observe_history_job(
-                                        await self._latest_history_job()
-                                    )
-                                await on_status(
-                                    _with_run(_without_cfs_identity(status), runs)
-                                )
-                            continue
-
-                        if message.get("method") == "notify_status_update":
-                            params = message.get("params") or []
-                            if isinstance(params, list) and params:
-                                status = params[0]
-                                if isinstance(status, Mapping):
-                                    runs.observe_status(status)
-                                    await on_status(
-                                        _with_run(_without_cfs_identity(status), runs)
-                                    )
-                            continue
-                        if message.get("method") == "notify_history_changed":
-                            params = message.get("params") or []
-                            change = (
-                                params[0]
-                                if isinstance(params, list) and params
-                                else None
-                            )
-                            if isinstance(change, Mapping):
-                                runs.observe_history_job(change.get("job"))
-                                run = runs.changed()
-                                if run is not None:
-                                    await on_status({"print_stats": run})
-                            continue
-                        if message.get("method") == "notify_active_spool_set":
-                            params = message.get("params") or []
-                            spool_id = (
-                                params[0]
-                                if isinstance(params, list) and params
-                                else None
-                            )
-                            await on_status(
-                                {
-                                    "material_slots": self._spoolman_material_slots(
-                                        spool_id
-                                    )
-                                }
-                            )
-                            continue
-            except (WebSocketException, OSError) as exc:
+                        await subscription.receive(message)
+            except (WebSocketException, OSError, _KlipperUnavailable) as exc:
                 if not reconnect:
+                    if isinstance(exc, _KlipperUnavailable):
+                        raise
                     raise MoonrakerError("moonraker websocket disconnected") from exc
                 self._logger.warning(
                     "moonraker ws error (%s); reconnect in %.1fs", exc, backoff
@@ -1102,6 +1054,104 @@ def _without_cfs_identity(status: Mapping[str, Any]) -> dict[str, Any]:
         if report:
             shared["box"] = report
     return shared
+
+
+class _StatusSubscription:
+    """One connection's status subscription, renewed when Klipper restarts.
+
+    Moonraker drops every subscription when Klipper disconnects but keeps the
+    WebSocket open, and announces when Klipper is ready to be asked again. The
+    run tracker outlives the restart so the next report retracts the old run.
+    """
+
+    def __init__(
+        self,
+        client: MoonrakerClient,
+        websocket: _WebSocket,
+        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        last_request_id: int,
+    ) -> None:
+        self._client = client
+        self._websocket = websocket
+        self._on_status = on_status
+        self._request_id = last_request_id
+        self._runs = RunTracker()
+        self._outage: tuple[str, float] | None = None
+
+    async def request(self) -> None:
+        self._outage = None
+        self._request_id += 1
+        await self._websocket.send(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "printer.objects.subscribe",
+                    "params": {"objects": SUBSCRIPTIONS},
+                    "id": self._request_id,
+                }
+            )
+        )
+
+    def patience(self) -> float:
+        """How long to wait for a message; raises once Klipper stayed away too long."""
+        if self._outage is None:
+            return _IDLE_PING_S
+        reason, deadline = self._outage
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise _KlipperUnavailable(f"klipper unavailable: {reason}")
+        return min(remaining, _IDLE_PING_S)
+
+    async def receive(self, message: Mapping[str, Any]) -> None:
+        if message.get("id") == self._request_id:
+            await self._receive_reply(message)
+            return
+        params = message.get("params")
+        first = params[0] if isinstance(params, list) and params else None
+        match message.get("method"):
+            case "notify_status_update":
+                if isinstance(first, Mapping):
+                    self._runs.observe_status(first)
+                    await self._report(first)
+            case "notify_history_changed":
+                if isinstance(first, Mapping):
+                    self._runs.observe_history_job(first.get("job"))
+                    run = self._runs.changed()
+                    if run is not None:
+                        await self._on_status({"print_stats": run})
+            case "notify_active_spool_set":
+                slots = self._client.spoolman_material_slots(first)
+                await self._on_status({"material_slots": slots})
+            case "notify_klippy_disconnected":
+                self._begin_outage("disconnected")
+            case "notify_klippy_ready":
+                await self.request()
+
+    async def _receive_reply(self, message: Mapping[str, Any]) -> None:
+        if "error" in message:
+            error = message["error"]
+            detail = error.get("message") if isinstance(error, Mapping) else None
+            self._begin_outage(str(detail or "subscription refused"))
+            return
+        result = message.get("result")
+        status = result.get("status") if isinstance(result, Mapping) else None
+        if not isinstance(status, Mapping) or not status:
+            return
+        self._runs.observe_status(status)
+        if self._runs.has_file:
+            self._runs.observe_history_job(await self._client.latest_history_job())
+        await self._report(status)
+
+    async def _report(self, status: Mapping[str, Any]) -> None:
+        await self._on_status(_with_run(_without_cfs_identity(status), self._runs))
+
+    def _begin_outage(self, reason: str) -> None:
+        if self._outage is None:
+            deadline = (
+                asyncio.get_running_loop().time() + self._client.klipper_restart_grace
+            )
+            self._outage = (reason, deadline)
 
 
 def _with_run(status: dict[str, Any], runs: RunTracker) -> dict[str, Any]:

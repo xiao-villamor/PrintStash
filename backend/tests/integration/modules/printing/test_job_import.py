@@ -26,6 +26,7 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
+    Model,
     Printer,
     PrintFailure,
     PrintJob,
@@ -54,6 +55,7 @@ from app.modules.printing import (
     production_attempts,
 )
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
+from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.production_costing import JobCostRates
 from tests.containers import fresh_postgres_database
@@ -496,6 +498,175 @@ class TestUnattributedCapture:
         _import(db_session, gcode, printer, [_run()])
 
         assert db_session.get_one(File, gcode.id).revision_status is None
+
+
+class TestRevisionNames:
+    """A printer's filename is rarely the exact name the Library stores."""
+
+    @pytest.fixture
+    def archive(self, make_model, make_file) -> File:
+        return make_file(
+            make_model(), filename="Benchy.gcode.3mf", file_type=FileType.GCODE
+        )
+
+    @pytest.fixture(params=["model", "library"])
+    def attributed(self, request, db_session, printer):
+        """The revision one run is attributed to, through either kind of import."""
+
+        def run(revision: File, filename: str) -> int | None:
+            report = job_import.import_runs(
+                db_session,
+                printer_id=printer.id,
+                runs=[_provider_run(filename=filename)],
+                model_id=revision.model_id if request.param == "model" else None,
+            )
+            db_session.expire_all()
+            return report[0].file_id if report else None
+
+        return run
+
+    @pytest.mark.parametrize(
+        ("stored", "reported"),
+        [
+            pytest.param("Benchy.gcode.3mf", "Benchy.gcode", id="extracted"),
+            pytest.param("Benchy.gcode.3mf", "benchy.GCODE", id="extracted-any-case"),
+            pytest.param("Benchy.gcode.3mf", "boats/Benchy.gcode", id="folder-extract"),
+            pytest.param("Benchy.gcode", "boats/Benchy.gcode", id="folder"),
+            pytest.param("RÉVISION.gcode", "RÉVISION.gcode", id="non-ascii"),
+            pytest.param(
+                "RÉVISION.gcode.3mf", "RÉVISION.gcode", id="non-ascii-extract"
+            ),
+        ],
+    )
+    def test_attributes_a_run_of_the_same_revision(
+        self, make_model, make_file, attributed, stored, reported
+    ):
+        revision = make_file(make_model(), filename=stored, file_type=FileType.GCODE)
+
+        assert attributed(revision, reported) == revision.id
+
+    @pytest.mark.parametrize("filename", ["part.gcode", "part.gcode.3mf"])
+    def test_attributes_a_verified_marker(
+        self, make_model, make_file, attributed, filename
+    ):
+        revision = make_file(make_model(), filename=filename, file_type=FileType.GCODE)
+
+        remote = f"renamed/{build_traceable_remote_filename(revision)}"
+
+        assert attributed(revision, remote) == revision.id
+
+    def test_refuses_a_marker_with_another_digest(self, gcode, attributed):
+        assert attributed(gcode, f"Benchy__vault-f{gcode.id}-{'f' * 12}.gcode") is None
+
+    def test_prefers_a_stored_plain_file_to_the_archive(
+        self, archive, make_file, attributed, db_session
+    ):
+        plain = make_file(
+            db_session.get_one(Model, archive.model_id),
+            filename="Benchy.gcode",
+            file_type=FileType.GCODE,
+            version=2,
+        )
+
+        assert attributed(archive, "Benchy.gcode") == plain.id
+
+    def test_leaves_an_archive_name_two_models_share(
+        self, archive, make_model, make_file, attributed
+    ):
+        make_file(make_model(), filename="Benchy.gcode.3mf", file_type=FileType.GCODE)
+
+        assert attributed(archive, "Benchy.gcode") is None
+
+    def test_leaves_a_plain_name_another_model_stores(
+        self, archive, printer, make_model, make_file, db_session
+    ):
+        make_file(make_model(), filename="Benchy.gcode", file_type=FileType.GCODE)
+
+        assert _import(db_session, archive, printer, [_run()]) == []
+
+    def test_ignores_an_archive_in_the_trash(
+        self, archive, make_model, make_file, attributed
+    ):
+        make_file(
+            make_model(),
+            filename="Benchy.gcode.3mf",
+            file_type=FileType.GCODE,
+            deleted_at=_instant(FIRST_START),
+        )
+
+        assert attributed(archive, "Benchy.gcode") == archive.id
+
+    def test_ignores_an_archive_that_is_not_a_revision(
+        self, make_model, make_file, attributed
+    ):
+        project = make_file(
+            make_model(), filename="Benchy.gcode.3mf", file_type=FileType.THREE_MF
+        )
+
+        assert attributed(project, "Benchy.gcode") is None
+
+    @pytest.fixture
+    def newer_archive(self, archive, make_file, db_session) -> File:
+        return make_file(
+            db_session.get_one(Model, archive.model_id),
+            filename="Benchy.gcode.3mf",
+            file_type=FileType.GCODE,
+            version=2,
+        )
+
+    def test_a_model_import_takes_its_newest_archive(
+        self, archive, newer_archive, printer, db_session
+    ):
+        [entry] = _import(db_session, archive, printer, [_run()])
+
+        assert entry.matched_file_id == newer_archive.id
+
+    def test_a_printer_import_refuses_to_choose_between_archives(
+        self, archive, newer_archive, printer, db_session
+    ):
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        assert result.file_id is None
+
+    def test_a_manual_log_of_the_archive_counts_once(
+        self, archive, printer, make_print_job, db_session
+    ):
+        make_print_job(
+            archive,
+            printer=printer,
+            remote_filename="Benchy.gcode.3mf",
+            state=PrintJobState.COMPLETED,
+            source="manual",
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+        )
+
+        results = [
+            _sync(db_session, printer, [_provider_run()])[0].imported for _ in range(2)
+        ]
+
+        assert results == [False, False]
+        assert len(_printer_attempts(db_session, printer)) == 1
+
+    def test_attaches_a_live_capture_of_the_extracted_file(
+        self, archive, printer, make_print_job, db_session
+    ):
+        external_id, _ = ensure_unattributed_artifact(db_session)
+        captured = make_print_job(
+            db_session.get_one(File, external_id),
+            printer=printer,
+            remote_filename="Benchy.gcode",
+            state=PrintJobState.COMPLETED,
+            source="external",
+            started_at=_instant(FIRST_START + 2),
+            finished_at=_instant(FIRST_END + 3),
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert [
+            (job.id, job.file_id) for job in _printer_attempts(db_session, printer)
+        ] == [(captured.id, archive.id)]
 
 
 class TestStatistics:

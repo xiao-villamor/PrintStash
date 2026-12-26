@@ -6449,6 +6449,7 @@
   "Upload history": "上传历史记录",
   "Saved Revision ID": "已保存的修订版 ID",
   "Other match method": "其他匹配方式",
+  "Sliced archive name": "切片压缩包名称",
   "Upload from library": "从模型库上传",
   "Inspect file": "查看文件详情",
   "Uploaded {value1}": "上传于 {value1}",

@@ -10,7 +10,9 @@ So the matching is a strict ladder, and this file pins the order:
 
 1. **Upload history** — we recorded sending this exact file. Strongest evidence.
 2. **A vault marker** embedded in the G-code. Ours by construction.
-3. **Filename**, last and weakest, because two models can produce `cube.gcode`.
+3. **Filename**, weaker, because two models can produce `cube.gcode`. The plain
+   `<stem>.gcode` of a stored `<stem>.gcode.3mf` counts only when one revision fits.
+4. **Size**, last and weakest: any two files can happen to weigh the same.
 
 The refusals matter as much as the ladder. A marker that is present but does not
 match reports a *mismatch* rather than falling through to filename — falling
@@ -35,6 +37,7 @@ from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     sync_printer_files,
 )
+from app.modules.printing.revision_names import VaultMarker
 from tests.factories import build_file, build_model, build_print_job, build_printer
 
 
@@ -63,17 +66,17 @@ class TestTraceableFilename:
     def test_marker_round_trips_through_regex(self) -> None:
         f = _FakeFile(42, "My Cool Part.gcode", "abcdef0123456789" * 4)
         name = build_traceable_remote_filename(f)
-        match = pf._VAULT_MARKER_RE.search(name)
-        assert match is not None
-        assert match.group("file_id") == "42"
-        assert f.sha256.lower().startswith(match.group("sha").lower())
+        marker = VaultMarker.read(name)
+        assert marker is not None
+        assert marker.file_id == 42
+        assert marker.names(f.sha256)
 
     def test_unsafe_characters_are_sanitised(self) -> None:
         f = _FakeFile(1, "../weird name!@#.gcode", "a" * 64)
         name = build_traceable_remote_filename(f)
         # Stem keeps only [A-Za-z0-9._-]; no path separators or specials survive.
         assert "/" not in name and "!" not in name and "@" not in name
-        assert pf._VAULT_MARKER_RE.search(name) is not None
+        assert VaultMarker.read(name) is not None
 
     def test_empty_stem_falls_back_to_print(self) -> None:
         f = _FakeFile(7, "....gcode", "deadbeef" * 8)
@@ -115,25 +118,25 @@ class TestTraceableFilename:
         f = _FakeFile(123, "x" * 1000 + ".gcode", "b" * 64)
         name = build_traceable_remote_filename(f)
         assert len(name) <= 512
-        assert pf._VAULT_MARKER_RE.search(name) is not None
+        assert VaultMarker.read(name) is not None
 
     def test_trailing_marker_wins_over_decoy_in_stem(self) -> None:
         # A user-chosen stem that itself looks like a marker must not be matched
         # ahead of the genuine trailing marker.
         spoof = "vault-f99-deadbeef12__vault-f42-abcdef012345.gcode"
-        match = pf._VAULT_MARKER_RE.search(spoof)
-        assert match is not None
-        assert match.group("file_id") == "42"
+        marker = VaultMarker.read(spoof)
+        assert marker is not None
+        assert marker.file_id == 42
 
     def test_bare_lookalike_without_delimiter_is_not_a_marker(self) -> None:
         # No "__" delimiter => not a vault-generated marker (e.g. an external
         # file a user happened to name this way).
-        assert pf._VAULT_MARKER_RE.search("vault-f99-deadbeef12.gcode") is None
+        assert VaultMarker.read("vault-f99-deadbeef12.gcode") is None
 
     def test_build_from_lookalike_stem_still_matches_real_id(self) -> None:
         f = _FakeFile(7, "vault-f99-deadbeef12.gcode", "cafe" * 16)
-        match = pf._VAULT_MARKER_RE.search(build_traceable_remote_filename(f))
-        assert match is not None and match.group("file_id") == "7"
+        marker = VaultMarker.read(build_traceable_remote_filename(f))
+        assert marker is not None and marker.file_id == 7
 
 
 class TestRemoteFieldParsers:
@@ -606,6 +609,79 @@ class TestSyncPrinterFiles:
         rows = sync_printer_files(db_session, printer_id=printer.id, remote_files=[])
         assert rows[0].missing_since is not None
         assert pf.list_printer_files(db_session, printer_id=printer.id) == []
+
+    @pytest.mark.parametrize(
+        ("stored", "remote", "matched_by"),
+        [
+            ("Part.gcode.3mf", "Part.gcode", "sliced_archive"),
+            ("Part.gcode.3mf", "sub/part.GCODE", "sliced_archive"),
+            ("Ñandú.gcode.3mf", "Ñandú.gcode", "sliced_archive"),
+            ("Part.gcode", "PART.gcode", "filename"),
+        ],
+    )
+    def test_matches_a_name_that_differs_from_the_stored_one(
+        self, db_session, make_printer, stored, remote, matched_by
+    ):
+        _, revision = _make_gcode(db_session, name=stored)
+        rows = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": remote, "size": 999}],
+        )
+
+        assert [(row.file_id, row.matched_by) for row in rows] == [
+            (revision.id, matched_by)
+        ]
+        assert pf.confirmed_revision_id(db_session, rows[0]) is None
+
+    def test_prefers_the_name_as_written_to_a_newer_one_in_another_case(
+        self, db_session, make_printer
+    ):
+        _, exact = _make_gcode(db_session, name="part.gcode")
+        _make_gcode(db_session, name="PART.gcode", model_slug="other")
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode"}],
+        )
+
+        assert row.file_id == exact.id
+
+    def test_prefers_the_archive_to_a_file_of_the_same_size(
+        self, db_session, make_printer
+    ):
+        _, archive = _make_gcode(db_session, name="part.gcode.3mf")
+        _make_gcode(db_session, name="unrelated.gcode", size=999, model_slug="other")
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode", "size": 999}],
+        )
+
+        assert (row.file_id, row.matched_by) == (archive.id, "sliced_archive")
+
+    def test_refuses_to_choose_between_archives(self, db_session, make_printer):
+        _make_gcode(db_session, name="part.gcode.3mf")
+        _make_gcode(db_session, name="PART.gcode.3mf", model_slug="other")
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode", "size": 999}],
+        )
+
+        assert (row.file_id, row.matched_by) == (None, "external")
+
+    def test_ignores_an_archive_in_the_trash(self, db_session, make_printer):
+        _, archive = _make_gcode(db_session, name="part.gcode.3mf")
+        archive.deleted_at = datetime.now(timezone.utc)
+        db_session.commit()
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode", "size": 999}],
+        )
+
+        assert row.file_id is None
 
     def test_reads_report_mappings_in_filename_order(self, db_session, make_printer):
         from types import MappingProxyType
