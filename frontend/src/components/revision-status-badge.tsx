@@ -9,7 +9,7 @@ import { Chip } from "@/components/ui/chip";
 function statusWord(status: FileRevisionStatus) {
   switch (status) {
     case "known_good":
-      return uiText("Ready");
+      return uiText("revision.ready");
     case "needs_test":
       return uiText("Needs test");
     case "failed":

@@ -108,6 +108,33 @@ describe("added catalogs", () => {
     );
   });
 
+  it.each(["es", "de", "fr", "ja", "zh-CN"] as const)(
+    "uses the same verified status on cards and revisions in %s",
+    (locale) => {
+      expect(translate(locale, "revision.ready")).toBe(translate(locale, "Known good"));
+    },
+  );
+
+  it("explains the scope of missing-file approval in Japanese", () => {
+    const message = translate(
+      "ja",
+      'Only approve this if the files were deleted from "{value1}" on purpose. Models left without files move to the trash; nothing in the folder is touched. A full scan applies exactly these removals and stops again if more files are missing by then.',
+      { value1: "studio" },
+    );
+    expect(message).toContain("フォルダー内のファイルは変更されません");
+    expect(message).toContain("承認した項目だけをカタログから削除");
+  });
+
+  it("names the settings and dismissal actions used in recovery instructions", () => {
+    expect(translate("es", "setup.scanEmpty")).toContain(translate("es", "nav.settings"));
+    expect(
+      translate(
+        "zh-CN",
+        "A Pending Import still targets this collection. Finish, retarget or dismiss it first.",
+      ),
+    ).toContain(translate("zh-CN", "inbox.dismissConfirm"));
+  });
+
   it("uses the Spanish Vault name in the backup warning", () => {
     expect(translate("es", "This Vault has never been backed up")).toContain(
       translate("es", "Vault").toLowerCase(),
