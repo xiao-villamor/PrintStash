@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import secrets
 from dataclasses import dataclass, field
 from ipaddress import ip_address
@@ -19,6 +20,7 @@ from typing import Any, Literal, get_args
 
 import uvicorn
 from fastapi import FastAPI, Request
+from starlette.datastructures import UploadFile
 
 Scenario = Literal["running", "paused", "idle", "completed", "stopped", "busy", "error"]
 
@@ -28,6 +30,9 @@ class Raise3DDevice:
     password: str = field(default="test-password", repr=False)
     status: Scenario = "running"
     tokens: dict[str, float] = field(default_factory=dict, repr=False)
+    uploaded: bytes = b""
+    name: str = "demo.gcode"
+    starts: int = 0
     logins: int = 0
     requests: int = 0
 
@@ -36,8 +41,10 @@ class Raise3DDevice:
             return {}
         finished = self.status == "completed"
         return {
-            "file_name": "Local/demo.gcode",
-            "job_id": "TESTSERIAL01_TESTSERIAL02_demo",
+            "file_name": f"Local/{self.name}",
+            "job_id": f"TESTSERIAL01_TESTSERIAL02_{self.starts}"
+            if self.starts
+            else "TESTSERIAL01_TESTSERIAL02_demo",
             "job_status": self.status,
             "print_progress": 100 if finished else 1.1019070148468018,
             "printed_layer": 43 if finished else 6,
@@ -47,7 +54,49 @@ class Raise3DDevice:
         }
 
 
-def create_app() -> tuple[FastAPI, Raise3DDevice]:
+def _enable_queue(app: FastAPI, device: Raise3DDevice) -> None:
+    @app.post("/v1/fileops/upload")
+    @app.post("/v1/job/newjob/set")
+    @app.post("/v1/job/currentjob/set")
+    async def write(request: Request, token: str = "") -> dict[str, int]:
+        if device.tokens.get(token, 0) <= monotonic():
+            return {"status": 0}
+        if request.url.path.endswith("/upload"):
+            async with request.form() as form:
+                file = form.get("file")
+                desc = form.get("desc")
+                if (
+                    not isinstance(file, UploadFile)
+                    or not file.filename
+                    or not isinstance(desc, str)
+                    or json.loads(desc) != {"dir_path": "Local"}
+                ):
+                    return {"status": 0}
+                device.uploaded = await file.read()
+                device.name = file.filename
+        elif request.url.path.endswith("/newjob/set"):
+            if (
+                device.status != "idle"
+                or not device.uploaded
+                or await request.json() != {"file_path": f"Local/{device.name}"}
+            ):
+                return {"status": 0}
+            device.starts += 1
+            device.status = "running"
+        else:
+            match (await request.json()).get("operate"), device.status:
+                case "pause", "running":
+                    device.status = "paused"
+                case "resume", "paused":
+                    device.status = "running"
+                case "stop", "running" | "paused":
+                    device.status = "stopped"
+                case _:
+                    return {"status": 0}
+        return {"status": 1}
+
+
+def create_app(*, allow_writes: bool = False) -> tuple[FastAPI, Raise3DDevice]:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     device = Raise3DDevice()
 
@@ -124,6 +173,8 @@ def create_app() -> tuple[FastAPI, Raise3DDevice]:
         device.status = status
         return {"status": status}
 
+    if allow_writes:
+        _enable_queue(app, device)
     return app, device
 
 

@@ -118,6 +118,9 @@ class Settings(BaseSettings):
 
     storage_backend: str = "local"
     storage_provider: str = ""
+    native_printer_queues: dict[str, SecretStr] = Field(
+        default_factory=dict, repr=False
+    )
     storage_provider_config: str = ""
     storage_provider_secrets: str = ""
     storage_identity: str = ""

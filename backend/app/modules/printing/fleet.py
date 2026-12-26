@@ -75,6 +75,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import (
@@ -525,11 +526,16 @@ def choose_printer(
         caps = support[printer.provider]
         if caps is None:
             raise FleetError("unknown_provider")
-        return artifact_format is None or caps.accepts_format(artifact_format)
+        return artifact_format is None or effective_capabilities(
+            printer, caps
+        ).accepts_format(artifact_format)
 
     def ready(printer: Printer) -> bool:
-        return can_schedule_printer(support[printer.provider]) and _idle(
-            session, printer, snapshot
+        caps = support[printer.provider]
+        return (
+            caps is not None
+            and can_schedule_printer(effective_capabilities(printer, caps))
+            and _idle(session, printer, snapshot)
         )
 
     def feed_reason(printer: Printer) -> str | None:
@@ -1655,7 +1661,9 @@ def update_routing(
     if payload.is_default is not None:
         if payload.is_default:
             caps = routing_capabilities(capabilities, printer.provider)
-            if not can_schedule_printer(caps):
+            if caps is None or not can_schedule_printer(
+                effective_capabilities(printer, caps)
+            ):
                 raise FleetError("default_printer_conflict")
             for row in session.exec(
                 select(Printer).where(Printer.is_default == True)  # noqa: E712

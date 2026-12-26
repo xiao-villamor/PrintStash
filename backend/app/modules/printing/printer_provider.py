@@ -50,6 +50,7 @@ from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core.printers.duet import DuetClient
 from printstash_core.printers.flashforge import FlashForgeClient
 from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
+from printstash_core.printers.native_queue import NativeQueue
 from printstash_core.printers.raise3d import Raise3DClient
 from printstash_core.printers.ultimaker import UltiMakerClient
 from pydantic import JsonValue
@@ -61,6 +62,7 @@ from app.modules.printing.elegoo_centauri import (
     ElegooCentauriError,
 )
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
+from app.modules.printing.native_dispatch import authorization, effective_capabilities
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
 
@@ -271,6 +273,7 @@ class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClie
 
     def __init__(self, client: Client) -> None:
         self.client = client
+        self.native_queue: NativeQueue | None = None
 
     @contextmanager
     def _operation(self, method: str | None = None) -> Generator[None]:
@@ -327,6 +330,9 @@ class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClie
         self, local_path: Path, remote_filename: str
     ) -> dict[str, JsonValue]:
         with self._operation("upload"):
+            if self.native_queue is not None:
+                await self.native_queue.upload(local_path, remote_filename)
+                return {"result": "ok"}
             return await self.client.upload(local_path, remote_filename)
 
     async def delete_file(self, remote_filename: str) -> dict[str, JsonValue]:
@@ -335,18 +341,30 @@ class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClie
 
     async def start(self, remote_filename: str) -> dict[str, JsonValue]:
         with self._operation("start"):
+            if self.native_queue is not None:
+                await self.native_queue.start(remote_filename)
+                return {"result": "ok"}
             return await self.client.start(remote_filename)
 
     async def pause(self) -> dict[str, JsonValue]:
         with self._operation("pause"):
+            if self.native_queue is not None:
+                await self.native_queue.pause()
+                return {"result": "ok"}
             return await self.client.pause()
 
     async def resume(self) -> dict[str, JsonValue]:
         with self._operation("resume"):
+            if self.native_queue is not None:
+                await self.native_queue.resume()
+                return {"result": "ok"}
             return await self.client.resume()
 
     async def cancel(self) -> dict[str, JsonValue]:
         with self._operation("cancel"):
+            if self.native_queue is not None:
+                await self.native_queue.cancel()
+                return {"result": "ok"}
             return await self.client.cancel()
 
     async def run_gcode(self, script: str) -> dict[str, JsonValue]:
@@ -805,7 +823,26 @@ class PrinterProviderRegistry(ProviderRegistry):
         return printer_config_from_model(printer, adapters=self._adapters)
 
     def build_for_printer(self, printer: Printer) -> PrinterClient:
-        return self.build(printer.provider.value, self.config_for_printer(printer))
+        config = self.config_for_printer(printer)
+        client = self.build(printer.provider.value, config)
+        permission = authorization(printer)
+        if (
+            permission is not None
+            and isinstance(client, DelegatingProvider)
+            and isinstance(
+                config,
+                (
+                    Raise3DConfig,
+                    UltiMakerConfig,
+                    DuetConfig,
+                    FlashForgeConfig,
+                    CrealityLanConfig,
+                ),
+            )
+        ):
+            client.native_queue = NativeQueue(config, permission)
+            client.capabilities = effective_capabilities(printer, client.capabilities)
+        return client
 
 
 def build_provider_registry() -> PrinterProviderRegistry:
@@ -836,13 +873,18 @@ def detect_printer_model(printer: Printer) -> Optional[str]:
 
 
 def provider_diagnostic_summary(
-    provider: PrinterProvider, *, registry: ProviderRegistry | None = None
+    provider: PrinterProvider,
+    *,
+    registry: ProviderRegistry | None = None,
+    printer: Printer | None = None,
 ) -> dict[str, object]:
     capabilities = (
         capabilities_for_provider(provider)
         if registry is None
         else registry.capabilities(provider.value)
     )
+    if printer is not None:
+        capabilities = effective_capabilities(printer, capabilities)
     return {
         "provider": provider.value,
         "capabilities": capabilities.action_flags(),

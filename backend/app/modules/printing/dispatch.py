@@ -65,6 +65,7 @@ from app.modules.printing.printer_jobs import (
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
+    UltiMakerProvider,
 )
 from app.modules.printing.unattributed import forget_unused_unattributed_artifact
 from app.modules.storage.storage_backend.contracts import StorageBackend
@@ -223,7 +224,9 @@ async def _admit_send(
     printer = require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
     authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
     provider = provider_builder(printer)
-    if not provider.capabilities.can_upload:
+    if not provider.capabilities.can_upload or (
+        isinstance(provider, UltiMakerProvider) and not payload.start_print
+    ):
         raise OperationError(
             "operation_not_supported_for_provider", kind=ErrorKind.CONFLICT
         )
