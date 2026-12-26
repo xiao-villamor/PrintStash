@@ -3,10 +3,12 @@
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import event
 from sqlmodel import Session
 
 from app.core.errors import OperationError
-from app.db.models import LibrarySourceKind
+from app.db.models import LibrarySourceKind, PrintJob, PrintJobState
+from app.db.stored_ids import stored_id
 from app.modules.administration.runtime_config import set_external_libraries_enabled
 from app.modules.library import provenance
 from app.modules.library.model_views.detail import (
@@ -91,7 +93,7 @@ class TestProvenanceDetail:
         self, db_session: Session, sql_statements: StatementLog
     ):
         model = build_model(db_session)
-        model_id = model.id
+        model_id = stored_id(model)
         build_cover(db_session, build_provenance_source(db_session, model))
         with sql_statements.recording():
             first = provenance_detail(db_session, model_id)
@@ -109,6 +111,50 @@ class TestProvenanceDetail:
 
 
 class TestArtifactOutcomes:
+    def test_compares_measurements_without_loading_job_entities(
+        self, db_session, make_model, make_file, make_print_job
+    ):
+        model = make_model()
+        file = make_file(model)
+        empty = make_file(model)
+        for state, seconds, grams, cost in (
+            (PrintJobState.COMPLETED, 11, 3.5, 0.1),
+            (PrintJobState.FAILED, None, 2.0, 0.2),
+            (PrintJobState.CANCELLED, 0, None, 0.3),
+        ):
+            make_print_job(
+                file,
+                state=state,
+                actual_duration_s=seconds,
+                filament_g_effective=grams,
+                cost=cost,
+            )
+        model_id, file_id, empty_id = model.id, file.id, empty.id
+        db_session.expunge_all()
+        loaded = []
+
+        @event.listens_for(db_session, "loaded_as_persistent")
+        def record_job(_session, row):
+            if isinstance(row, PrintJob):
+                loaded.append(row.id)
+
+        rows = artifact_outcomes(db_session, model_id, [empty_id, file_id])
+
+        assert rows[0]["print_count"] == 0
+        assert rows[0]["total_cost"] is None
+        assert rows[1] == {
+            "file_id": file_id,
+            "print_count": 3,
+            "completed_count": 1,
+            "failed_count": 1,
+            "cancelled_count": 1,
+            "success_rate": 0.5,
+            "average_duration_s": 5.5,
+            "total_filament_g": 5.5,
+            "total_cost": 0.6,
+        }
+        assert loaded == []
+
     def test_rejects_mixed_model_outcomes(self, db_session, make_model, make_file):
         model = make_model()
         first = make_file(model)
@@ -267,7 +313,7 @@ class TestLibrarySource:
         model = build_model(db_session)
         build_file(db_session, model, filename="part.stl")
 
-        result = detail(db_session, model.id, admin)
+        result = detail(db_session, stored_id(model), admin)
 
         assert result is not None
         assert result.library_source is None
