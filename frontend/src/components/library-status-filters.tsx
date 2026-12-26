@@ -35,7 +35,7 @@ export function LibraryStatusFilters({
       },
       {
         key: "failed",
-        label: uiText("Failed"),
+        label: uiText("revision.failed"),
         count: counts && (counts.find((item) => item.value === "failed")?.count ?? 0),
         dot: "library-status-failed",
       },

@@ -273,7 +273,7 @@ describe("TaskList", () => {
       }),
     ]);
 
-    expect(screen.getByText("Cargar Cube {count}")).toBeVisible();
+    expect(screen.getByText("Subir Cube {count}")).toBeVisible();
     expect(screen.getByText("En cola")).toBeVisible();
     expect(screen.getByText("Completado")).toBeVisible();
     expect(screen.getByRole("button", { name: "Borrar completadas" })).toBeVisible();

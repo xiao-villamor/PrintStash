@@ -96,6 +96,40 @@ test.describe("localization", () => {
     ).toBeFocused();
   });
 
+  test("renames the collection tree after switching languages", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("tree", { name: "Library" })).toBeAttached();
+    await page.getByRole("button", { name: "My workspace", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Language: English", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Español" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tree", { name: "Biblioteca" })).toBeAttached();
+  });
+
+  test("names the existing printer file in Spanish", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/models/1?tab=revisions");
+    await page.getByRole("button", { name: "Preparar impresión", exact: true }).first().click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "Ya se ha subido a ender como skadis_kitchen-roll_screw_PLA_30m12s.gcode.",
+    );
+  });
+
+  test("labels the successful print total in Spanish", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/models/1?tab=revisions");
+    await expect(page.getByText("ender · 2 impresiones correctas", { exact: true })).toBeVisible();
+  });
+
+  test("keeps all three default measurements visible in German", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "de"));
+    await page.goto("/");
+    const facts = page.locator(".library-card-facts").filter({ hasText: "0,20 mm" }).first();
+    await expect(facts).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await facts.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+  });
+
   test("localizes the offline shell without an API or network", async ({ page, context }) => {
     await page.goto("/offline.html");
     await page.evaluate(async () => {

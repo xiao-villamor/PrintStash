@@ -2026,12 +2026,12 @@ describe("task localization", () => {
     const task = tc.listTasks()[0];
     expect(tc.taskTitle(task)).toBe("Upload Files {value2}");
     setLocale("es");
-    expect(tc.taskTitle(task)).toBe("Cargar Files {value2}");
+    expect(tc.taskTitle(task)).toBe("Subir Files {value2}");
     expect(tc.taskDetail(task)).toBe("En cola");
     // Reloading task storage keeps the descriptor, not just the original English snapshot.
     vi.resetModules();
     const reloaded = await loadTaskCenter();
-    expect(reloaded.taskTitle(reloaded.listTasks()[0])).toBe("Cargar Files {value2}");
+    expect(reloaded.taskTitle(reloaded.listTasks()[0])).toBe("Subir Files {value2}");
   });
 
   it("relocalizes the queued stage of a linked upload without a progress report", async () => {

@@ -85,6 +85,11 @@ The choice applies immediately and stays in this browser, including when
 someone else signs in. It does not change the names you gave your models
 or collections.
 
+When you create a filament preset in **Profiles**, you can enter the spool
+price and net filament weight with either a comma or a decimal point.
+For example, a spool that costs **12,50** and contains **500 g** of filament
+costs **25** per kilogram. Leave out the weight of the empty spool.
+
 ## Choose where to start
 
 PrintStash opens the **Library** by default. To start with a short workshop

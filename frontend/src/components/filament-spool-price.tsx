@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { formatNumber, parseDecimalInput } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 
 export function FilamentSpoolPrice({
@@ -17,9 +18,10 @@ export function FilamentSpoolPrice({
   const weightId = useId();
   const [price, setPrice] = useState("");
   const [weight, setWeight] = useState("");
-  const cost = (Number(price) / Number(weight)) * 1000;
-  const valid =
-    price.trim() && weight.trim() && Number(weight) > 0 && Number.isFinite(cost) && cost >= 0;
+  const amount = parseDecimalInput(price);
+  const grams = parseDecimalInput(weight);
+  const cost = amount !== null && grams !== null && grams > 0 ? (amount / grams) * 1000 : null;
+  const valid = cost !== null && Number.isFinite(cost);
 
   return (
     <fieldset className="col-span-full space-y-3 border-y py-3">
@@ -31,9 +33,7 @@ export function FilamentSpoolPrice({
         >
           <Input
             id={priceId}
-            type="number"
-            min="0"
-            step="any"
+            inputMode="decimal"
             value={price}
             disabled={disabled}
             onChange={(event) => setPrice(event.target.value)}
@@ -46,9 +46,7 @@ export function FilamentSpoolPrice({
         >
           <Input
             id={weightId}
-            type="number"
-            min="0"
-            step="any"
+            inputMode="decimal"
             value={weight}
             disabled={disabled}
             onChange={(event) => setWeight(event.target.value)}
@@ -66,7 +64,10 @@ export function FilamentSpoolPrice({
           type="button"
           variant="outline"
           disabled={!valid || disabled}
-          onClick={() => onApply(String(Number(cost.toFixed(4))))}
+          onClick={() => {
+            if (valid)
+              onApply(formatNumber(cost, { maximumFractionDigits: 4, useGrouping: false }));
+          }}
         >
           {uiText("Use calculated cost per kg")}
         </Button>

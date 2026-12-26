@@ -13,7 +13,7 @@ function statusWord(status: FileRevisionStatus) {
     case "needs_test":
       return uiText("Needs test");
     case "failed":
-      return uiText("Failed");
+      return uiText("revision.failed");
     case "archived":
       return uiText("Archived");
   }
