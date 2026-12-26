@@ -48,6 +48,7 @@ class SeriesName(StrEnum):
     NOZZLE_TARGET = "nozzle_target"
     BED_TARGET = "bed_target"
     FAN = "fan"
+    SPEED = "speed"
     PROGRESS = "progress"
 
     @property
@@ -59,6 +60,7 @@ class SeriesName(StrEnum):
             self.NOZZLE_TARGET: "nozzle_target_c",
             self.BED_TARGET: "bed_target_c",
             self.FAN: "fan",
+            self.SPEED: "speed",
             self.PROGRESS: "progress",
         }[self]
 
@@ -66,7 +68,7 @@ class SeriesName(StrEnum):
     def kind(self) -> "SeriesKind":
         if self in (self.NOZZLE_TARGET, self.BED_TARGET):
             return SeriesKind.SETPOINT
-        if self in (self.FAN, self.PROGRESS):
+        if self in (self.FAN, self.SPEED, self.PROGRESS):
             return SeriesKind.LAST
         return SeriesKind.GAUGE
 
@@ -476,4 +478,6 @@ def _columns(
         return GaugeSeries(avg=avg, min=lo, max=hi, n=n)
     if name.kind is SeriesKind.SETPOINT:
         return SetpointSeries(last=last, n=n)
+    if name in (SeriesName.FAN, SeriesName.SPEED):
+        last = [round(value * 100, 6) if value is not None else None for value in last]
     return LastSeries(last=last, n=n)

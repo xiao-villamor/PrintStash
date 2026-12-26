@@ -75,6 +75,7 @@ def _status_payload(sim: PrintSim) -> dict[str, Any]:
         "TempOfHotbed": 60.0 if active else 25.0,
         "TempTargetHotbed": 60.0 if active else 0.0,
         "TempOfBox": 32.0 if active else 22.0,
+        "CurrentFanSpeed": {"ModelFan": 58 if active else 0, "BoxFan": 68},
         "PrintInfo": {
             "Status": _STATE_CODES.get(sim.state, int(PrintStatus.ERROR)),
             "Filename": sim.filename,
@@ -103,6 +104,7 @@ def start_cc1_server(
     first_start: StartFault | None = None,
     after_answer: list[Callable[[], None]] | None = None,
     first_push: FirstPush = FirstPush.AT_ONCE,
+    print_counters: dict[str, int] | None = None,
 ) -> RunningCentauriServer:
     """Run SDCP v3 over a real loopback WebSocket for CC1 tests.
 
@@ -122,6 +124,8 @@ def start_cc1_server(
         while steps:
             steps.pop()()
         status = {"MainboardID": MAINBOARD_ID, **_status_payload(sim)}
+        if print_counters is not None:
+            status["PrintInfo"].update(print_counters)
         topic = f"sdcp/status/{MAINBOARD_ID}"
         await ws.send(json.dumps({"Id": MAINBOARD_ID, "Topic": topic, "Data": status}))
 

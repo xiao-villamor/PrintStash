@@ -35,13 +35,22 @@ describe("printerArtwork", () => {
     );
   });
 
-  it("uses local artwork for custom models", () => {
-    expect(printerArtwork("Homebrew CoreXY")).toEqual({
-      imageUrl: genericPrinter,
-      sourceUrl: "https://github.com/SoftFever/OrcaSlicer",
-      source: "fallback",
-    });
+  it("maps the UltiMaker S5 to its OrcaSlicer cover", () => {
+    expect(printerArtwork("UltiMaker S5").imageUrl).toContain(
+      "OrcaSlicer/main/resources/profiles/UltiMaker/UltiMaker%20S5_cover.png",
+    );
   });
+
+  it.each(["Homebrew CoreXY", "UltiMaker 3", "UltiMaker 3 Extended", "Raise3D Pro2"])(
+    "uses local artwork for custom model %s",
+    (model) => {
+      expect(printerArtwork(model)).toEqual({
+        imageUrl: genericPrinter,
+        sourceUrl: "https://github.com/SoftFever/OrcaSlicer",
+        source: "fallback",
+      });
+    },
+  );
 
   it("serves the fallback from the bundled assets, which browsers keep between visits", () => {
     expect(printerArtwork(null).imageUrl).toMatch(/^\/src\/assets\//);

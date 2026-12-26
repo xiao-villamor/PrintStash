@@ -139,6 +139,7 @@ for _profile in (FilamentProfile, PrinterProfile):
 class Printer(SQLModel, table=True):
     __tablename__ = "printers"
     __table_args__ = (
+        enum_check("provider", PrinterProvider),
         Index(
             "uq_printers_live_default",
             "is_default",
@@ -156,7 +157,7 @@ class Printer(SQLModel, table=True):
     name: str = Field(max_length=128)
     provider: PrinterProvider = Field(
         default=PrinterProvider.MOONRAKER,
-        index=True,
+        sa_column=Column(EnumText(PrinterProvider), nullable=False, index=True),
     )
     # Base URL of Moonraker, e.g. "http://mainsailos.local" or "http://10.0.0.42:7125".
     moonraker_url: str = Field(default="", max_length=512)
@@ -185,6 +186,21 @@ class Printer(SQLModel, table=True):
     elegoo_centauri_mainboard_id: Optional[str] = Field(default=None, max_length=128)
     octoprint_url: Optional[str] = Field(default=None, max_length=512)
     octoprint_api_key: Optional[str] = Field(
+        default=None, sa_column=Column(EncryptedText(), nullable=True)
+    )
+    creality_url: str | None = Field(default=None, max_length=512)
+    duet_url: str | None = Field(default=None, max_length=512)
+    duet_password: str | None = Field(
+        default=None, sa_column=Column(EncryptedText(), nullable=True)
+    )
+    ultimaker_url: str | None = Field(default=None, max_length=512)
+    raise3d_url: str | None = Field(default=None, max_length=512)
+    raise3d_password: str | None = Field(
+        default=None, sa_column=Column(EncryptedText(), nullable=True)
+    )
+    flashforge_url: str | None = Field(default=None, max_length=512)
+    flashforge_serial: str | None = Field(default=None, max_length=128)
+    flashforge_check_code: str | None = Field(
         default=None, sa_column=Column(EncryptedText(), nullable=True)
     )
     # Hardware model label shown on the printer card. ``model_name`` is a
@@ -648,7 +664,9 @@ class PrinterHistorySync(SQLModel, table=True):
     ``requested_at`` is the intent: the printer reconnected or finished a
     print, so its history may hold runs PrintStash has not recorded.
     ``cursor`` is the printer-clock start of the newest run read, so the next
-    read continues after it. ``printer_total_runs`` is the printer's own
+    read continues after it. ``cursor_run_id`` distinguishes runs when the
+    clock rounds more than one start to the same microsecond.
+    ``printer_total_runs`` is the printer's own
     lifetime count of runs, when it keeps one.
     """
 
@@ -661,6 +679,7 @@ class PrinterHistorySync(SQLModel, table=True):
     attempted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     synced_at: Optional[NaiveDatetime] = None
     cursor: Optional[NaiveDatetime] = None
+    cursor_run_id: str | None = Field(default=None, max_length=255)
     printer_total_runs: Optional[int] = None
     last_error: Optional[str] = Field(default=None, max_length=255)
 

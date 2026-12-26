@@ -7,8 +7,9 @@ import json
 import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from typing import Any, AsyncContextManager, Protocol, cast
 from urllib.parse import quote
@@ -23,6 +24,8 @@ from .contracts import PrinterClient, SnapshotCallback
 from .creality_cfs import CREALITY_CFS_OBJECTS, creality_cfs_report
 from .history import HistoryPage, LastRun, ProviderRun
 from .models import (
+    CHAMBER_HEATER,
+    CHAMBER_SENSOR,
     Capability,
     MachineControlConflict,
     MachineControlError,
@@ -36,6 +39,7 @@ from .models import (
     ProviderId,
     StartRefusal,
     TuningControl,
+    telemetry_counter,
 )
 from .moonraker_runs import (
     HistoryEntryError,
@@ -54,6 +58,7 @@ from .moonraker_spoolman import (
     native_spoolman_status,
     spoolman_component,
 )
+from .moonraker_variants import VariantStatus
 from .qidi_box import QIDI_BOX_OBJECTS
 
 
@@ -122,6 +127,8 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "virtual_sdcard": ["progress", "file_position", "file_size"],
     "heater_bed": ["temperature", "target"],
     "extruder": ["temperature", "target", "can_extrude"],
+    CHAMBER_SENSOR: ["temperature"],
+    CHAMBER_HEATER: ["temperature"],
     "toolhead": ["position", "homed_axes", "axis_minimum", "axis_maximum", "extruder"],
     "gcode_move": [
         "gcode_position",
@@ -364,7 +371,8 @@ class MoonrakerClient:
         return await self._request("GET", f"/printer/objects/query?{params}")
 
     async def query_status(self) -> dict[str, Any]:
-        status = await self._query_objects(SUBSCRIPTIONS)
+        variant = VariantStatus(self.config.variant)
+        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
         try:
             spool = await self._request("GET", "/server/spoolman/spool_id")
         except MoonrakerError:
@@ -377,7 +385,9 @@ class MoonrakerClient:
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
         ):
-            live_status = _without_cfs_identity(status_result["status"])
+            live_status = variant.normalize(
+                _without_cfs_identity(status_result["status"])
+            )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
             tracker = RunTracker()
@@ -792,7 +802,7 @@ class MoonrakerClient:
         jobs = result.get("jobs") if isinstance(result, Mapping) else None
         if not isinstance(jobs, list):
             raise MoonrakerError("invalid Moonraker history: expected a job list")
-        runs: list[ProviderRun] = []
+        runs: list[tuple[float, ProviderRun]] = []
         for job in jobs:
             if not isinstance(job, Mapping):
                 raise MoonrakerError("invalid Moonraker history: expected job objects")
@@ -801,10 +811,10 @@ class MoonrakerClient:
             except HistoryEntryError as exc:
                 raise MoonrakerError(str(exc)) from exc
             if run is not None:
-                runs.append(run)
-        runs.sort(key=lambda run: run.started_at)
+                runs.append((job["start_time"], run))
+        runs.sort(key=lambda entry: entry[0])
         return HistoryPage(
-            runs=tuple(runs),
+            runs=tuple(run for _, run in runs),
             complete=len(jobs) < limit,
             total_runs=await self._total_jobs(),
         )
@@ -817,7 +827,7 @@ class MoonrakerClient:
         result = data.get("result")
         totals = result.get("job_totals") if isinstance(result, Mapping) else None
         total = totals.get("total_jobs") if isinstance(totals, Mapping) else None
-        return total if isinstance(total, int) and not isinstance(total, bool) else None
+        return telemetry_counter(total) if isinstance(total, (int, float)) else None
 
     def _ws_url(self) -> str:
         if self.base_url.startswith("https://"):
@@ -841,7 +851,7 @@ class MoonrakerClient:
             raise MoonrakerError(f"transport error: {exc}") from exc
         url = self._ws_url()
         backoff = 1.0
-        request_id = 0
+        request_ids = count(1)
 
         while True:
             if stop_event is not None and stop_event.is_set():
@@ -852,7 +862,7 @@ class MoonrakerClient:
                     url, max_size=8 * 1024 * 1024
                 ) as websocket:
                     if self.api_key:
-                        request_id += 1
+                        request_id = next(request_ids)
                         identify_payload = {
                             "jsonrpc": "2.0",
                             "method": "server.connection.identify",
@@ -887,7 +897,7 @@ class MoonrakerClient:
                             )
 
                     subscription = _StatusSubscription(
-                        self, websocket, on_status, last_request_id=request_id
+                        self, websocket, on_status, request_ids
                     )
                     await subscription.request()
                     backoff = 1.0
@@ -1069,25 +1079,27 @@ class _StatusSubscription:
         client: MoonrakerClient,
         websocket: _WebSocket,
         on_status: Callable[[dict[str, Any]], Awaitable[None]],
-        *,
-        last_request_id: int,
+        request_ids: Iterator[int],
     ) -> None:
         self._client = client
         self._websocket = websocket
         self._on_status = on_status
-        self._request_id = last_request_id
+        self._request_ids = request_ids
+        self._request_id = 0
         self._runs = RunTracker()
+        self._variant = VariantStatus(client.config.variant)
         self._outage: tuple[str, float] | None = None
 
     async def request(self) -> None:
         self._outage = None
-        self._request_id += 1
+        self._variant = VariantStatus(self._client.config.variant)
+        self._request_id = next(self._request_ids)
         await self._websocket.send(
             json.dumps(
                 {
                     "jsonrpc": "2.0",
                     "method": "printer.objects.subscribe",
-                    "params": {"objects": SUBSCRIPTIONS},
+                    "params": {"objects": self._variant.objects(SUBSCRIPTIONS)},
                     "id": self._request_id,
                 }
             )
@@ -1146,7 +1158,7 @@ class _StatusSubscription:
         await self._report(status)
 
     async def _report(self, status: Mapping[str, Any]) -> None:
-        await self._on_status(_with_run(_without_cfs_identity(status), self._runs))
+        await self._on_status(_subscription_status(status, self._runs, self._variant))
 
     def _begin_outage(self, reason: str) -> None:
         if self._outage is None:
@@ -1156,8 +1168,11 @@ class _StatusSubscription:
             self._outage = (reason, deadline)
 
 
-def _with_run(status: dict[str, Any], runs: RunTracker) -> dict[str, Any]:
+def _subscription_status(
+    frame: Mapping[str, Any], runs: RunTracker, variant: VariantStatus
+) -> dict[str, Any]:
     """Attach a changed run identity to the status delta it belongs to."""
+    status = variant.normalize(_without_cfs_identity(frame))
     run = runs.changed()
     if run is None:
         return status

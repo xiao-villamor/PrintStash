@@ -82,6 +82,9 @@ PRINTING_ENVELOPE = {
                 "filename": "cube.gcode",
                 "message": "Printing",
                 "print_duration": 120.0,
+                "remaining_minutes": None,
+                "external_current_layer": None,
+                "external_total_layers": None,
                 # Always present, so a run ID from an earlier reading never
                 # lingers in a merged snapshot.
                 "run_id": None,
@@ -89,6 +92,8 @@ PRINTING_ENVELOPE = {
             "virtual_sdcard": {"progress": 0.25},
             "heater_bed": {"temperature": 59.5, "target": 60.0},
             "extruder": {"temperature": 214.5, "target": 215.0},
+            "fan": {"speed": None},
+            "gcode_move": {"speed_factor": None},
             "temperature_sensor chamber": {"temperature": 31.0},
         }
     }
@@ -271,7 +276,7 @@ class Carbon2Publisher:
     def __init__(self, *results: object) -> None:
         self.methods: list[int] = []
         self._results = list(results)
-        self._printer = cc2_transport.CC2Printer(
+        self._printer = elegoo_module._Carbon2Printer(
             HOST,
             enable_control=True,
             access_code=ACCESS_CODE,
@@ -487,6 +492,68 @@ class TestServerInfo:
 class TestQueryStatus:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
+        ("fans", "expected"),
+        [
+            ({}, None),
+            ({"aux_fan": {"speed": 37}}, None),
+            ({"fan": {"speed": 0}}, 0.0),
+            ({"fan": {"speed": 25.5}}, 0.1),
+            ({"fan": {"speed": 100}}, 100 / 255),
+            ({"fan": {"speed": 255}}, 1.0),
+            ({"fan": {"speed": -1}}, None),
+            ({"fan": {"speed": 256}}, None),
+            ({"fan": {"speed": True}}, None),
+            ({"fan": {"speed": "100"}}, None),
+        ],
+    )
+    async def test_uses_carbon_2_fan_pwm(
+        self, fans: dict, expected: float | None
+    ) -> None:
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {"status": 2},
+                "gcode_move": {"speed_mode": 1},
+                "ztemperature_sensor": {"temperature": 22.0},
+                "fans": fans,
+            }
+        )
+        snapshot = await publisher.client().query_snapshot()
+        assert snapshot.fan_speed == expected
+        assert snapshot.gcode_move.speed_factor is None
+        assert snapshot.chamber and snapshot.chamber.temperature == 22.0
+        assert publisher.methods == [1002]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("fields", "expected"),
+        [
+            pytest.param({}, None, id="omitted"),
+            pytest.param({"remaining_time_sec": None}, None, id="null"),
+            pytest.param({"remaining_time_sec": False}, None, id="boolean"),
+            pytest.param({"remaining_time_sec": 0}, 0, id="explicit-zero"),
+            pytest.param({"remaining_time_sec": 0.1}, 1, id="final-second"),
+            pytest.param({"remaining_time_sec": -1}, None, id="negative"),
+            pytest.param({"remaining_time_sec": 2**32 - 1}, None, id="unsigned-max"),
+        ],
+    )
+    async def test_reads_carbon_2_remaining_seconds_only_when_reported(
+        self, fields: dict[str, object], expected: int | None
+    ) -> None:
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {"status": 2, "sub_status": 2502},
+                "print_status": {"print_duration": 30, **fields},
+            }
+        )
+
+        response = await publisher.client().query_status()
+
+        assert (
+            response["result"]["status"]["print_stats"]["remaining_minutes"] == expected
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
         ("fields", "expected"),
         [
             ({}, None),
@@ -526,6 +593,37 @@ class TestQueryStatus:
         assert snapshot.progress is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "machine,latest,expected",
+        [
+            ({}, True, None),
+            (None, True, None),
+            ({"progress": 0}, False, None),
+            ({"progress": 0}, True, 0.0),
+            ({"progress": None}, True, None),
+        ],
+    )
+    async def test_requires_matching_native_progress_for_a_carbon_2_zero(
+        self, machine: object, latest: bool, expected: float | None
+    ) -> None:
+        reading = _status(PrintInfo={"Status": PRINTING_CODE, "Progress": 0}, _cc2={})
+
+        class CachedConnection(FakeConnection):
+            _last_full_result = {"machine_status": machine}
+            _latest_status = reading if latest else _status()
+
+        snapshot = await make_client(CachedConnection(reading)).query_snapshot()
+
+        assert snapshot.progress == expected
+
+    @pytest.mark.asyncio
+    async def test_omits_a_malformed_carbon_2_estimate(self) -> None:
+        snapshot = await make_client(FakeConnection(_status(_cc2=[]))).query_snapshot()
+
+        assert snapshot.print.remaining_minutes is None
+        assert snapshot.print.external_total_layers is None
+
+    @pytest.mark.asyncio
     async def test_normalizes_a_status_into_the_shared_envelope(self) -> None:
         assert await make_client().query_status() == PRINTING_ENVELOPE
 
@@ -551,6 +649,30 @@ class TestQueryStatus:
 
 class TestQuerySnapshot:
     @pytest.mark.asyncio
+    async def test_reads_carbon_2_live_statistics_from_status_only(self) -> None:
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {"status": 2, "sub_status": 2075, "progress": 19},
+                "print_status": {
+                    "filename": "duck.gcode",
+                    "uuid": "abc-123",
+                    "current_layer": 43,
+                    "print_duration": 10427,
+                    "remaining_time_sec": 40683,
+                    "total_duration": 10599,
+                },
+            }
+        )
+
+        snapshot = await publisher.client().query_snapshot()
+
+        assert snapshot.print.run_id == "abc-123"
+        assert snapshot.print.remaining_minutes == 679
+        assert snapshot.print.external_current_layer == 43
+        assert snapshot.print.external_total_layers is None
+        assert publisher.methods == [1002]
+
+    @pytest.mark.asyncio
     async def test_returns_the_same_reading_as_the_legacy_envelope(self) -> None:
         client = make_client()
 
@@ -561,6 +683,172 @@ class TestQuerySnapshot:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize(
+        ("fans", "expected"),
+        [
+            ({"ModelFan": 58, "AuxiliaryFan": 0, "BoxFan": 68}, 0.58),
+            ({"ModeFan": 50}, 0.5),
+            ({"ModelFan": 0}, 0),
+            ({"ModelFan": 100}, 1),
+            ({"ModelFan": None, "ModeFan": 100}, None),
+            ({"PrintFan": 52, "BoxFan": 42}, None),
+            ({"ModelFan": True}, None),
+            ({"ModelFan": -1}, None),
+            ({"ModelFan": 101}, None),
+            ({"ModelFan": "50"}, None),
+        ],
+    )
+    def test_reads_only_the_model_fan(self, fans: dict, expected: float | None) -> None:
+        status = ElegooCentauriClient.normalize_status(_status(CurrentFanSpeed=fans))
+        assert status["fan"]["speed"] == expected
+
+    @pytest.mark.parametrize(
+        ("speed", "expected"),
+        [
+            (50, 0.5),
+            (100, 1.0),
+            (130, 1.3),
+            (160, 1.6),
+            (0, None),
+            (90, None),
+            (None, None),
+            (True, None),
+            ("100", None),
+        ],
+    )
+    def test_reads_carbon_speed_presets(
+        self, speed: object, expected: float | None
+    ) -> None:
+        source = _status(PrintInfo={"Status": PRINTING_CODE, "PrintSpeedPct": speed})
+        status = ElegooCentauriClient.normalize_status(source)
+        assert status["gcode_move"]["speed_factor"] == expected
+
+    @pytest.mark.parametrize(
+        ("code", "elapsed", "total", "expected"),
+        [
+            pytest.param(13, 364.98, 4504, 69, id="carbon-status"),
+            pytest.param(6, 60, 120, 1, id="paused"),
+            pytest.param(13, 0, 61, 2, id="start"),
+            pytest.param(13, 119.9, 120, 1, id="final-second"),
+            pytest.param(13, 120, 120, 0, id="elapsed"),
+        ],
+    )
+    def test_converts_carbon_ticks_to_remaining_minutes(
+        self, code: int, elapsed: float, total: float, expected: int
+    ) -> None:
+        status = _status(
+            PrintInfo={"Status": code, "CurrentTicks": elapsed, "TotalTicks": total}
+        )
+
+        stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert stats["remaining_minutes"] == expected
+
+    @pytest.mark.parametrize(
+        ("fields", "extras", "expected"),
+        [
+            pytest.param(
+                {"CurrentLayer": 34, "TotalLayer": 438}, {}, (34, 438), id="sample"
+            ),
+            pytest.param({"TotalLayer": 50}, {}, (None, 50), id="total-only"),
+            pytest.param(
+                {"CurrentLayer": 0, "TotalLayer": 429},
+                {},
+                (None, 429),
+                id="unset-current",
+            ),
+            pytest.param({"CurrentLayer": 8}, {}, (8, None), id="current-only"),
+            pytest.param(
+                {"CurrentLayer": 0, "TotalLayer": 0}, {}, (None, None), id="unset"
+            ),
+            pytest.param(
+                {"CurrentLayer": True, "TotalLayer": 50}, {}, (None, 50), id="bool"
+            ),
+            pytest.param(
+                {"CurrentLayer": 8, "TotalLayer": -1}, {}, (8, None), id="negative"
+            ),
+            pytest.param({"CurrentLayer": 2**31}, {}, (None, None), id="overflow"),
+            pytest.param(
+                {"CurrentLayer": 8, "TotalLayer": 7}, {}, (None, None), id="conflict"
+            ),
+            pytest.param(
+                {"CurrentLayer": 8, "TotalLayer": 50},
+                {"_cc2": {}},
+                (8, None),
+                id="cached-file-total",
+            ),
+        ],
+    )
+    def test_keeps_only_supported_layer_counters(
+        self,
+        fields: dict[str, object],
+        extras: dict[str, object],
+        expected: tuple[int | None, int | None],
+    ) -> None:
+        status = Status.from_payload(
+            {"PrintInfo": {"Status": PRINTING_CODE, **fields}, **extras}
+        )
+
+        stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert (
+            stats["external_current_layer"],
+            stats["external_total_layers"],
+        ) == expected
+
+    @pytest.mark.parametrize(
+        ("code", "machine"),
+        [
+            pytest.param(0, 0, id="idle"),
+            pytest.param(8, 0, id="stopped"),
+            pytest.param(9, 0, id="complete"),
+            pytest.param(14, 0, id="error"),
+            pytest.param(15, 5, id="busy"),
+        ],
+    )
+    def test_clears_inactive_print_statistics(self, code: int, machine: int) -> None:
+        status = _status(
+            CurrentStatus=[machine],
+            PrintInfo={
+                "Status": code,
+                "CurrentTicks": 0,
+                "TotalTicks": 9749,
+                "CurrentLayer": 12,
+                "TotalLayer": 165,
+            },
+        )
+
+        stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert stats["remaining_minutes"] is None
+        assert stats["external_current_layer"] is None
+        assert stats["external_total_layers"] is None
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({"TotalTicks": 61}, id="missing-elapsed"),
+            pytest.param({"CurrentTicks": 60}, id="missing-total"),
+            pytest.param({"CurrentTicks": True, "TotalTicks": 61}, id="bool-elapsed"),
+            pytest.param({"CurrentTicks": 0, "TotalTicks": True}, id="bool-total"),
+            pytest.param({"CurrentTicks": 0, "TotalTicks": 0}, id="unset"),
+            pytest.param({"CurrentTicks": -1, "TotalTicks": 61}, id="negative"),
+            pytest.param({"CurrentTicks": 61, "TotalTicks": 60}, id="overrun"),
+            pytest.param({"CurrentTicks": 1, "TotalTicks": 2**31}, id="overflow"),
+            pytest.param(
+                {"CurrentTicks": 0, "TotalTicks": float("inf")}, id="infinite"
+            ),
+        ],
+    )
+    def test_rejects_unusable_carbon_tick_pairs(
+        self, fields: dict[str, object]
+    ) -> None:
+        status = _status(PrintInfo={"Status": PRINTING_CODE, **fields})
+
+        stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert stats["remaining_minutes"] is None
+
     @pytest.mark.parametrize(
         ("code", "state"),
         [
@@ -939,6 +1227,145 @@ class TestCloseQuietly:
 
 
 class TestSubscribeStatus:
+    @pytest.mark.asyncio
+    async def test_resets_carbon_2_progress_on_a_new_run(self) -> None:
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {"status": 2, "progress": 81},
+                "print_status": {"uuid": "a", "print_duration": 102},
+            }
+        )
+        stop = asyncio.Event()
+        readings: list[float | None] = []
+
+        async def collect(status: dict[str, Any]) -> None:
+            readings.append(status["virtual_sdcard"]["progress"])
+            if len(readings) == 1:
+                push = publisher._printer._apply_push
+                push({"heater_bed": {"temperature": 54}})
+                push({"print_status": {"uuid": "b"}})
+                push(
+                    {
+                        "machine_status": {"progress": 4},
+                        "print_status": {"print_duration": 10},
+                    }
+                )
+                push({"print_status": {"print_duration": 0}})
+                push({"machine_status": {"progress": 100, "status": 1}})
+                push({"machine_status": {"status": 2}})
+                push({"print_status": {"uuid": "c"}, "machine_status": {"progress": 0}})
+            elif len(readings) == 8:
+                stop.set()
+
+        await publisher.client().subscribe_status(collect, stop_event=stop)
+
+        assert readings == [0.81, 0.81, None, 0.04, None, 1.0, None, 0.0]
+        assert publisher.methods == [1002]
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_native_fan_with_each_push(self) -> None:
+        publisher = Carbon2Publisher({"machine_status": {"status": 2}})
+        stop = asyncio.Event()
+        readings: list[tuple[float | None, float | None]] = []
+
+        async def collect(status: dict[str, Any]) -> None:
+            readings.append(
+                (status["fan"]["speed"], status["virtual_sdcard"]["progress"])
+            )
+            if len(readings) == 1:
+                push = publisher._printer._apply_push
+                push(
+                    {
+                        "fans": {"fan": {"speed": 25.5}},
+                        "machine_status": {"progress": 0},
+                    }
+                )
+                push({"heater_bed": {"temperature": 55}})
+                push(
+                    {
+                        "fans": {"fan": {"speed": 127.5}},
+                        "machine_status": {"progress": 5},
+                    }
+                )
+                push({"fans": {"fan": {"speed": 252}}})
+            elif len(readings) == 5:
+                stop.set()
+
+        await publisher.client().subscribe_status(collect, stop_event=stop)
+
+        assert readings == [
+            (None, None),
+            (0.1, 0.0),
+            (0.1, 0.0),
+            (0.5, 0.05),
+            (252 / 255, 0.05),
+        ]
+        assert publisher.methods == [1002]
+
+    @pytest.mark.asyncio
+    async def test_isolates_carbon_2_statistics_across_pushes(self) -> None:
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {"status": 2},
+                "print_status": {
+                    "uuid": "a",
+                    "filename": "cube.gcode",
+                    "remaining_time_sec": 61,
+                    "current_layer": 8,
+                },
+            }
+        )
+        stop = asyncio.Event()
+        readings: list[tuple[str, int | None, int | None]] = []
+
+        async def collect(status: dict[str, Any]) -> None:
+            stats = status["print_stats"]
+            readings.append(
+                (
+                    stats["run_id"],
+                    stats["remaining_minutes"],
+                    stats["external_current_layer"],
+                )
+            )
+            if len(readings) == 1:
+                push = publisher._printer._apply_push
+                push({"heater_bed": {"temperature": 54}})
+                push({"print_status": {"remaining_time_sec": None}})
+                push({"print_status": {"remaining_time_sec": 60}})
+                push({"print_status": {"uuid": "b", "current_layer": 1}})
+                push(
+                    {
+                        "print_status": {
+                            "filename": "part.gcode",
+                            "remaining_time_sec": 121,
+                        }
+                    }
+                )
+                push({"print_status": {"print_duration": 20}})
+                push({"print_status": {"print_duration": 0}})
+                push({"print_status": {"remaining_time_sec": 420}})
+                push({"machine_status": {"status": 1}})
+                push({"machine_status": {"status": 2}})
+            elif len(readings) == 11:
+                stop.set()
+
+        await publisher.client().subscribe_status(collect, stop_event=stop)
+
+        assert readings == [
+            ("a", 2, 8),
+            ("a", 2, 8),
+            ("a", None, 8),
+            ("a", 1, 8),
+            ("b", None, 1),
+            ("b", 3, None),
+            ("b", 3, None),
+            ("b", None, None),
+            ("b", 7, None),
+            ("b", None, None),
+            ("b", None, None),
+        ]
+        assert publisher.methods == [1002]
+
     @pytest.mark.asyncio
     async def test_distinguishes_queued_carbon_2_readings(self) -> None:
         publisher = Carbon2Publisher({"machine_status": {"status": 2}})

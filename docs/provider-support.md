@@ -7,12 +7,90 @@ certification claim.
 PrintStash is Moonraker/Klipper-first. Other printer providers can exist, but
 they must make unsupported actions explicit in the API and UI.
 
+## Which printers contribute to Statistics?
+
+All ten integrations can record live readings and count prints they observe.
+PrintStash can also recover results from some printers after a disconnection.
+Choose the **Integration** in **Printers → Add printer** to match the API
+available on your printer. Choosing a model image alone leaves the integration
+unchanged.
+
+| Integration | History available after a gap | Filament evidence |
+| --- | --- | --- |
+| Moonraker / Klipper and its presets | Job history when enabled | Reported extrusion in mm, including a reported zero |
+| Bambu LAN | Live observation only | Slicer estimate for the selected plate of a sliced project |
+| PrusaLink | Live observation only | Local file metadata or the printer's slicer estimate when available |
+| OctoPrint | Last print of each local file | Local slicer data when available |
+| Elegoo Centauri Carbon and Carbon 2 | Task history while idle | No measured grams from the task list |
+| Flashforge | Live observation only | A positive single-nozzle job weight is an estimate on the 5M family and AD5X |
+| Creality LAN | Live observation only | Firmware-reported length in mm, with no assumed material or density |
+| Duet 3 SBC | Live observation only | Requested extrusion and planned length cannot establish consumption |
+| UltiMaker | Local print history with an explicit result | Lifetime print-core counters do not identify per-job usage |
+| Raise3D | Live observation only | No measured filament in the monitored responses |
+
+The [Statistics guide](statistics.md#printer-telemetry-history) explains the
+charts. A print can count toward outcomes and time even if its filament or
+cost is unknown. A slicer estimate alone never authorizes a spool deduction.
+
+## Read-only LAN integrations
+
+These connections monitor prints started at the printer or by another client.
+PrintStash omits them from queue destinations and sends no file uploads,
+print commands, heater settings or motion commands. Configure the printer on
+a trusted local network. Use an address reachable from the PrintStash server,
+with no path, query or embedded credentials. Only a superuser can change the
+connection. Leave the password or check code blank to keep the saved value
+when changing an address. To switch Duet to an open connection, choose
+**Remove saved password** and save the change.
+
+After restoring a backup without its encryption key, you can still rename
+the printer. A superuser must re-enter the Flashforge check code or Raise3D
+API password in the printer's connection settings before it can reconnect.
+
+| Integration | Supported setup | Example address | What to enable or enter |
+| --- | --- | --- | --- |
+| Flashforge | Adventurer 5M, 5M Pro, AD5X, Creator 5 and Creator 5 Pro | `http://printer.local:8898` | LAN mode, serial number and check code |
+| Creality LAN | K1, K1 Max, K1C, K2, K2 Pro, K2 Plus, K3, Hi and Ender-3 V3 KE | `ws://printer.local:9999` | Stock firmware's local WebSocket |
+| Duet 3 SBC | Duet Software Framework running on a single-board computer | `http://duet.local` | Optional DSF password. Standalone RepRapFirmware uses a different API. |
+| UltiMaker | 3, 3 Extended and S5 | `http://printer.local` | Allow local reads of the v1 printer, print job and history endpoints |
+| Raise3D | Pro2 with RaiseTouch | `http://printer.local:10800` | Enable the [developer API](https://support.raise3d.com/RaiseTouch/1-5-1-9-developer-17-1264.html) and set its API password |
+
+PrintStash waits for a job result. Reaching 100%, losing a connection, returning
+to idle or waiting for the operator to clear the build plate cannot establish
+success or failure. A job that disappears remains in Jobs with the reason
+the printer stopped reporting it. Statistics excludes that unresolved outcome.
+If UltiMaker history later supplies the result, PrintStash updates the same
+record using its job ID. This includes a print that was already running when
+you added the printer. Other older jobs require a separate history import.
+
+- **Flashforge** reports layers, progress, elapsed time and a countdown while
+  printing. Creator 5 models can report four nozzle temperatures. A valid
+  tool selection identifies the active nozzle. AD5X material slots share one
+  nozzle. Negative chamber readings on Creator 5 are unavailable readings.
+- **Creality LAN** keeps the last reported fields across partial updates.
+  At a new print, PrintStash can read one additional greeting to confirm
+  counters omitted by the firmware. Print progress can fall after reaching
+  100%. The printer's final state decides the outcome.
+- **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
+  counts and remaining time estimates. Simulations stay out of print totals.
+- **UltiMaker** preserves separate print-core readings. The first core
+  supplies the main temperature. A cleanup screen can follow a cancellation.
+  History distinguishes `Finished`, `Aborted` and `Failed` and keeps the
+  reported elapsed time, which may include pauses. Explicit offsets are
+  converted to UTC. PrintStash assumes UTC for legacy timestamps without an
+  offset. Check the printer clock if your history appears shifted. A scan
+  exceeding 5,000 records reports an incomplete history.
+- **Raise3D** uses the left nozzle for the main reading and keeps the right
+  nozzle separately when present. RaiseTouch reports progress as a percentage.
+  The countdown uses estimated total seconds and elapsed seconds. An explicit
+  stopped job counts as cancelled. The printer does not give the cause.
+
 ## Sliced G-code archives (since 0.16.0)
 
 Files named `.gcode.3mf` can be stored as one Revision with several sliced plates.
 Sending, queuing or batching requires a selected plate when more than one exists.
 Bambu LAN receives the original archive over FTPS and starts the selected plate with
-a project command. Other providers receive the extracted G-code for that plate.
+a project command. Other integrations that support upload receive the extracted G-code for that plate.
 Slice for the target printer before sending. Ordinary unsliced `.3mf` projects remain source files.
 
 ## Material and tool state
@@ -389,8 +467,9 @@ Administrators can assign, change or remove the outlet from the card's
 
 When analytics and telemetry are enabled, PrintStash records a sample at the
 chosen interval (every 30 seconds by default; 5, 15 or 60 seconds under
-**Settings → Maintenance → Printer readings**) for each printer whose integration reports live status: Moonraker, Bambu LAN,
-PrusaLink, OctoPrint and the Elegoo integrations. A sample keeps the printer
+**Settings → Maintenance → Printer readings**) for each printer whose integration
+reports live status, including [read-only LAN monitors](#read-only-lan-integrations).
+A sample keeps the printer
 state, the active print, nozzle, bed and chamber temperatures with their
 targets, progress, fan output and speed factor, as far as that integration
 reports them. A value the printer does not report is stored empty and charts
@@ -400,6 +479,12 @@ readings. The samples feed the **Telemetry** tab, per-print thermal summaries
 and utilization. They follow the
 [telemetry retention](deployment.md#api-settings-reference) setting and are
 included in backups. See [Statistics](statistics.md#printer-telemetry-history).
+
+The speed factor is the printer's override relative to normal speed.
+For example, Bambu's 124% override is recorded as 1.24. It does not measure
+toolhead velocity. PrusaLink fan readings in RPM cannot supply a fan percentage.
+PrusaLink, OctoPrint and Centauri countdowns use reported seconds rounded up
+to whole minutes. Bambu already reports minutes. Missing readings stay blank.
 
 If you lose permission to print or edit the linked collection while
 PrintStash checks the printer or uploads a file, the next command is
@@ -609,6 +694,21 @@ Changes made directly on the printer may remain invisible until the next sync.
 
 ## Moonraker / Klipper
 
+The **Sovol SV08 family** (SV08 and SV08 MAX), **Sovol SV06 ACE family**
+(SV06 ACE and SV06 Plus ACE), **Sovol Zero**, **Snapmaker U1**, **RatRig
+with RatOS** and **Voron with Moonraker** presets use the same local API.
+Enter the reachable Moonraker URL, typically `http://printer.local:7125`,
+and its API key if required. The ACE preset is specific to the ACE models.
+RatRig and Voron require an existing Moonraker installation.
+
+U1 follows the selected nozzle across the four toolheads. Its reported
+extrusion is the aggregate across tools. It cannot say which spool supplied
+each millimetre. U1's cavity sensor and the optional chamber heaters on
+SV08 MAX and Zero fill in the chamber reading when standard sources are
+missing. A dedicated chamber sensor takes priority over a chamber heater,
+including at 0 °C. SV08, SV08 MAX and Zero use the part cooling channel
+`fan0` when the standard fan is absent.
+
 Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.
 
 Support level: stable.
@@ -745,6 +845,13 @@ Physical firmware validation is pending.
 | H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
 | AMS-HT, AMS 2 Pro and rack systems | `feed_mapping_unsupported` |
 
+For a completed sliced 3MF, Statistics uses the weight and filament cost
+for the selected plate. If the plate has no total weight, PrintStash can
+add up its filament requirements when every used filament has a weight.
+For a project started outside PrintStash, the printer must identify the
+plate and the archived project's plate estimates must be ready when the
+print finishes. A missing plate never borrows another plate's figures.
+
 Per-filament grams come from slicer estimates. When the start and terminal
 reports include RFID percentages for the same spool, the job details show
 the change in remaining percentage points as printer-estimated usage.
@@ -796,6 +903,13 @@ send printer credentials or jobs through Prusa Connect cloud. Supported:
   PrusaSlicer binary G-code (`.bgcode`)
 - remote G-code inventory and deletion
 - pause, resume, and cancel controls
+
+When local slicer weights are unavailable, Statistics can use the estimated
+grams in the job's file metadata from PrusaLink. PrintStash uses the total
+or, if absent, the sum of a complete set of per-tool weights. This also
+works for prints started on the printer. Some firmware and file formats
+omit this metadata. A new job ID clears the previous estimate even if the
+filename stays the same.
 
 Raw G-code commands and measured filament consumption are not supported.
 PrusaLink's job ID tells a reprint finished while PrintStash was disconnected
@@ -863,6 +977,12 @@ Both models keep a task history. PrintStash reads it only while the printer is
 not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
 task's ID tells a reprint apart from the previous run.
 
+Both report chamber temperature, part cooling, current layer and remaining
+time when available. The original Carbon can also report total layers and
+its selected speed override. Carbon 2 uses the remaining seconds supplied
+in the status response. PrintStash leaves the layer total and speed override
+blank when the device supplies no reliable values.
+
 File inventory/deletion, raw G-code, and measured consumption are not
 advertised. Original Carbon file-list probes can terminate
 its printer daemon when sent with an empty payload; Carbon 2's documented
@@ -881,6 +1001,64 @@ reconnect-while-paused were not exercised because that printer could not start
 a job due to a separate hardware filament-runout fault, so this is still a
 partial hardware smoke rather than a complete Validation Log entry. CC2's
 upload path (`upload_cc2`, PUT with `Content-Range`) has no real-hardware report.
+
+## Emulator sources and limits
+
+The [manual test stack](../deploy/manual-testing/README.md#replay-native-printer-telemetry)
+can replay local status changes without a printer. The testkit keeps selected
+measurements, replaces identifying data and uses synthetic names, times and
+credentials. A replay verifies the client against those inputs. Physical
+validation is tracked [separately](#hardware-validation-log).
+
+### Flashforge
+
+Run `printstash_core_testkit.mock_flashforge` with `--trace`. For a sequence,
+advance one reading with `POST /emulator/advance`.
+
+| Trace | Evidence |
+| --- | --- |
+| `5m`, `5m-pro`, `creator5-pro-example` | Synthetic demonstrations of the local status format |
+| `5m-start`, `5m-pro-ready` | Reconstructed [start observation](https://github.com/KeganHollern/waybar-flashforge/blob/26dfc4aa025d9e2033014e99d83132d9828d7208/README.md#L48-L59) and partial [Pro idle response](https://github.com/nvs161023/tridi-project/blob/788e1629c58b60e8e6f0defbfcf11f33c07c563f/PROJECT.md#L8623-L8637) |
+| `ad5x`, `ad5x-finish` | [Running job](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [paired printing and completion readings](https://github.com/tombanbury-cyber/hass_flashforge/blob/c8b4abed9b0059bd05f42b745342a4d7e8560c99/tests/http_response.py#L132-L268) with the same estimated weight |
+| `creator5-printing`, `creator5` | Separate [printing](https://github.com/fisromildojr/favo3d_vigia/blob/977fa18ac3aa23975bdb5a7bc2d0d185d0d95a9d/tests/captures/creator5_api.json) and [completed](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) samples with four toolheads |
+| `creator5-pro` | [Owner's tool change and cancellation sequence](https://github.com/danm1989/spoolio-orcaslicer/issues/25#issuecomment-8047561128) |
+
+### Creality
+
+Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
+the initial WebSocket greeting and subsequent changes without sending
+commands. The HTTP advance endpoint controls the emulator.
+
+| Trace | Evidence |
+| --- | --- |
+| `start`, `finish`, `runout`, `cancel` | Reduced [K1C startup](https://github.com/3dg1luk43/ha_creality_ws/blob/58c00818e8303a0d636bd05929cad215aed9ccb3/tools/tests/fixtures/k1c_print_start.jsonl), [completion](https://github.com/3dg1luk43/ha_creality_ws/blob/58c00818e8303a0d636bd05929cad215aed9ccb3/tools/tests/fixtures/k1c_print_end.jsonl), [filament runout](https://github.com/3dg1luk43/ha_creality_ws/blob/58c00818e8303a0d636bd05929cad215aed9ccb3/tools/tests/fixtures/k1c_runout.jsonl) and [self-test cancellation](https://github.com/3dg1luk43/ha_creality_ws/blob/58c00818e8303a0d636bd05929cad215aed9ccb3/tools/tests/fixtures/k1c_cancel_during_self_test.jsonl) |
+| `k1-max`, `k2-pro` | [K1 Max greeting and changes](https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k1-max/device-b/events.ndjson) and [K2 Pro split start](https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k2-pro-cfs/scenarios/benchy-print-command/events.ndjson) |
+| `k2`, `k2-plus` | [K2 start and stop](https://github.com/sairaph/creality-k2-mcp/blob/25f789cc64b077db30c93f1742c44c9565b8585e/internal/printerstate/testdata/ws9999_screen_start_stop_20261006.jsonl) and [K2 Plus readings](https://github.com/DaviBe92/k2-websocket-re/blob/bc33fd2bdf4d8564907bbdc5da3fa16c3c4362de/readme.md) |
+| `k1`, `ender-ke`, `hi` | Selected fields from [K1 and Ender diagnostics](https://github.com/3dg1luk43/ha_creality_ws/issues/47) and the [Hi diagnostic](https://github.com/user-attachments/files/24818923/CREALITY.DIAGNOSTIC.DATA.json). These are snapshots. |
+| `k3` | [K3 completion sequence](https://github.com/user-attachments/files/34208660/k3-print-finish.json) including a progress reversal and terminal counters |
+
+### Duet, UltiMaker and Raise3D
+
+- **Duet** uses an [MB6HC idle sample](https://github.com/DanalEstes/DuetWebAPI/issues/2#issuecomment-750845479)
+  and synthetic job transitions based on the [DSF API](https://github.com/Duet3D/DuetSoftwareFramework/blob/7ad51f2c58c0e12537bd7ccac228b59303e70f2d/OpenAPI.yaml).
+- **UltiMaker** combines [printing counters](https://github.com/helloingob/Ultimaster/blob/231090a155db6502307087f02341c5ce033344f1/Ultimaster-API/src/test/resources/de/fhl/ultimaster/api/v1/response/print_job/PrintJobGetLive.json) with synthetic
+  temperatures. Cleanup uses [a separate observation](https://github.com/Ultimaker/Cura/issues/1110#issuecomment-332885291).
+  The optional history replay preserves the elapsed and estimated seconds
+  from [four finished runs](https://github.com/helloingob/Ultimaster/blob/231090a155db6502307087f02341c5ce033344f1/Ultimaster-API/src/test/resources/de/fhl/ultimaster/api/v1/response/history/print_jobs/HistoryPrintJobsGetLive.json). The failure, cancellation
+  and unresolved history records are synthetic.
+- **Raise3D** uses [a published running job and heater readings](https://github.com/ptro46/kore.io.raise3d/blob/c37ac8620e999322f870a335312ba8e8e61ecc40/README.md)
+  and the [RaiseTouch login format](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/user/user.md). Pause, completion,
+  stop and expired-session transitions are synthetic.
+
+### Moonraker model profiles
+
+Use `printstash_core_testkit.mock_printer --profile` with `snapmaker_u1`,
+`sovol_sv08`, `sovol_sv08_max`, `sovol_sv06_ace`, `sovol_sv06_plus_ace` or
+`sovol_zero`. The profiles use synthetic temperatures with object names
+from the [U1 configuration](https://github.com/Snapmaker/u1-klipper/blob/ec74215dee209a47fcde0f5db42894fd1d4f2532/lava/printer.cfg#L614-L1198), [Sovol configurations](https://github.com/Sovol3d/SV08/blob/a60644875f8c756d20b3828c9416518b414b5491/home/sovol/printer_data/config/printer.cfg)
+and the optional chamber definitions for [SV08 MAX](https://github.com/Sovol3d/SV08MAX/blob/68c28ea4ef5a81279d69c0e7d3b6433f0945192b/home/sovol/printer_data/config/chamber_hot.cfg) and
+[Zero](https://github.com/Sovol3d/SOVOL-ZERO/blob/d745b00b87eab492a1917b6f16550f740fa1cffe/sovol/printer_data/config/chamber_hot.cfg). The history tests reproduce the fractional timestamps and
+floating-point totals of the [SV06 ACE sample database](https://github.com/Sovol3d/SV06-ACE/blob/b8b1275a258dddbeda2ec964e4beb953ce1d6583/sovol/printer_data/database/moonraker-sql.db).
 
 ## Hardware Validation Log
 
@@ -928,7 +1106,7 @@ secrets.
 
 ## Printer History
 
-Moonraker, OctoPrint and Elegoo Centauri printers keep their own record of
+Moonraker, OctoPrint, Elegoo Centauri and UltiMaker printers keep a record of
 finished runs. PrintStash reads it in the **Printer history sync** background
 Job when a printer comes online, when one of its prints ends, and hourly. Each
 finished run becomes one attempt, so a run the printer finished while
@@ -941,6 +1119,11 @@ name. Importing history into one Model accepts several archives with the name if
 they all belong to that Model, and takes the newest.
 The first read of a printer starts when it was added to PrintStash, so older
 history does not appear in Statistics at once.
+
+On Moonraker, PrintStash resumes from the timestamp and job ID together.
+When several prints start within the same stored microsecond, each distinct
+job still counts once. An invalid lifetime total leaves the count unknown
+without discarding valid runs.
 
 A print sent from the Library that history reports as completed marks its
 Revision as known good, as a live report does, if **Auto-mark known good on

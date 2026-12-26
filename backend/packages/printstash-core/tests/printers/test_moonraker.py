@@ -41,6 +41,7 @@ from printstash_core.printers.models import (
     MotionAxis,
     OctoPrintConfig,
     PrinterSnapshot,
+    TemperatureSnapshot,
     TuningControl,
 )
 from printstash_core.printers.moonraker import (
@@ -506,8 +507,48 @@ class TestQueryStatus:
         finally:
             await client.aclose()
 
+        assert [url.path for url in seen] == [
+            "/printer/objects/query",
+            "/server/spoolman/spool_id",
+        ]
         assert set(seen[0].params) == set(SUBSCRIPTIONS)
+        assert seen[0].params["temperature_sensor chamber"] == "temperature"
+        assert seen[0].params["heater_generic chamber"] == "temperature"
         assert seen[0].params["fan"] == "speed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status",
+        [
+            pytest.param({}, id="absent"),
+            pytest.param({"temperature_sensor MCU": {"temperature": 42}}, id="other"),
+            pytest.param({"temperature_sensor chamber": {}}, id="missing-field"),
+            pytest.param(
+                {"temperature_sensor chamber": {"temperature": None}}, id="null"
+            ),
+            pytest.param(
+                {"temperature_sensor chamber": {"temperature": False}}, id="bool"
+            ),
+            pytest.param(
+                {"temperature_sensor chamber": {"temperature": "bad"}}, id="text"
+            ),
+        ],
+    )
+    async def test_reports_no_chamber_reading_without_sensor_data(
+        self, status: dict[str, Any]
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/spoolman/spool_id":
+                return httpx.Response(404)
+            return httpx.Response(200, json={"result": {"status": status}})
+
+        client = _client(handler)
+        try:
+            snapshot = await client.query_snapshot()
+        finally:
+            await client.aclose()
+
+        assert snapshot.chamber is None or snapshot.chamber.temperature is None
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1497,7 +1538,7 @@ def _history_job(
 def _history_client(
     jobs: list[dict[str, Any]],
     *,
-    total: int | None = 7,
+    total: object = 7,
     seen: list[httpx.URL] | None = None,
 ) -> MoonrakerClient:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1506,9 +1547,8 @@ def _history_client(
         if request.url.path == "/server/history/totals":
             if total is None:
                 return httpx.Response(404, text="history disabled")
-            return httpx.Response(
-                200, json={"result": {"job_totals": {"total_jobs": total}}}
-            )
+            payload = {"result": {"job_totals": {"total_jobs": total}}}
+            return httpx.Response(200, content=json.dumps(payload))
         return httpx.Response(200, json={"result": {"count": len(jobs), "jobs": jobs}})
 
     return _client(handler)
@@ -1625,6 +1665,44 @@ class TestPrintHistory:
         assert page.complete is True
         assert page.total_runs == 7
 
+    @pytest.mark.parametrize(
+        ("total", "expected"),
+        [
+            pytest.param(7.0, 7, id="sv06-ace"),
+            pytest.param(1.0, 1, id="sv06-plus-ace"),
+            pytest.param(0.0, 0, id="real-zero"),
+            pytest.param(0, 0, id="integer-zero"),
+            pytest.param(2**31 - 1, 2**31 - 1, id="largest-persistable-total"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reads_integral_job_totals(self, total: float, expected: int) -> None:
+        client = _history_client([_history_job()], total=total)
+        try:
+            page = await client.print_history(since=None, limit=10)
+        finally:
+            await client.aclose()
+
+        assert type(page.total_runs) is int
+        assert page.total_runs == expected
+
+    @pytest.mark.asyncio
+    async def test_orders_jobs_by_submicrosecond_start(self) -> None:
+        client = _history_client(
+            [
+                _history_job("00000B", start=1729927669.6087024, end=None),
+                _history_job("000009", start=1729927669.6087022, end=None),
+                _history_job("00000A", start=1729927669.6087022, end=None),
+            ]
+        )
+        try:
+            page = await client.print_history(since=None, limit=3)
+        finally:
+            await client.aclose()
+
+        assert [run.run_id for run in page.runs] == ["000009", "00000A", "00000B"]
+        assert page.runs[0].started_at.timestamp() == 1729927669.608702
+
     @pytest.mark.asyncio
     async def test_a_full_page_is_reported_incomplete(self) -> None:
         client = _history_client(
@@ -1667,6 +1745,33 @@ class TestPrintHistory:
 
         assert page.total_runs is None
         assert len(page.runs) == 1
+
+    @pytest.mark.parametrize(
+        "total",
+        [
+            pytest.param(-1, id="negative-integer"),
+            pytest.param(-1.0, id="negative-real"),
+            pytest.param(2**31, id="integer-overflow"),
+            pytest.param(1e30, id="real-overflow"),
+            pytest.param(1.5, id="fraction"),
+            pytest.param(True, id="true"),
+            pytest.param(False, id="false"),
+            pytest.param("7", id="numeric-string"),
+            pytest.param(float("nan"), id="nan"),
+            pytest.param(float("inf"), id="infinite"),
+            pytest.param(float("-inf"), id="negative-infinite"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_ignores_invalid_job_totals(self, total: object) -> None:
+        client = _history_client([_history_job()], total=total)
+        try:
+            page = await client.print_history(since=None, limit=10)
+        finally:
+            await client.aclose()
+
+        assert page.total_runs is None
+        assert [run.run_id for run in page.runs] == ["000001"]
 
     @pytest.mark.asyncio
     async def test_a_finished_run_without_a_start_is_refused(self) -> None:
@@ -1944,8 +2049,14 @@ class TestSubscribe:
 
         assert websocket.sent[0]["method"] == "printer.objects.subscribe"
         assert websocket.sent[0]["params"] == {"objects": SUBSCRIPTIONS}
-        assert websocket.sent[0]["params"]["objects"]["fan"] == ["speed"]
-        assert websocket.sent[0]["params"]["objects"]["idle_timeout"] == ["state"]
+        objects = websocket.sent[0]["params"]["objects"]
+        assert objects["temperature_sensor chamber"] == ["temperature"]
+        assert objects["heater_generic chamber"] == ["temperature"]
+        assert objects["multi_color_controller"] is None
+        assert objects["save_variables"] == ["variables"]
+        assert objects["box"] == ["same_material", "T1", "T2", "T3", "T4"]
+        assert objects["fan"] == ["speed"]
+        assert objects["idle_timeout"] == ["state"]
 
     @pytest.mark.asyncio
     async def test_identifies_itself_before_subscribing_when_a_key_is_set(self) -> None:
@@ -2439,7 +2550,7 @@ class TestKlipperRestart:
         stop = asyncio.Event()
         connections = [
             _FakeWebSocket([_KLIPPER_LEFT]),
-            _FakeWebSocket([_subscribe_result(1, {"print_stats": {}})]),
+            _FakeWebSocket([_subscribe_result(2, {"print_stats": {}})]),
         ]
         client = MoonrakerClient(
             MoonrakerConfig(BASE_URL, None),
@@ -2460,6 +2571,49 @@ class TestKlipperRestart:
 
 
 class TestSubscribeSnapshots:
+    @pytest.mark.asyncio
+    async def test_keeps_chamber_sources_distinct_in_partial_updates(self) -> None:
+        initial = {
+            "temperature_sensor chamber": {"temperature": 0},
+            "heater_generic chamber": {"temperature": 35},
+        }
+        updates = [
+            {"heater_generic chamber": {"temperature": 36}},
+            {"fan": {"speed": 0.5}},
+            {"temperature_sensor chamber": {"temperature": 28.5}},
+        ]
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(1, initial),
+                *[
+                    {"method": "notify_status_update", "params": [patch, 100.0]}
+                    for patch in updates
+                ],
+            ]
+        )
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None), websocket_connector=_connector(websocket)
+        )
+        stop = asyncio.Event()
+        received: list[PrinterSnapshot] = []
+
+        async def on_snapshot(snapshot: PrinterSnapshot) -> None:
+            received.append(snapshot)
+            if len(received) == 1 + len(updates):
+                stop.set()
+
+        try:
+            async with asyncio.timeout(2):
+                await client.subscribe_snapshots(on_snapshot, stop_event=stop)
+        finally:
+            await client.aclose()
+
+        assert [frame.to_legacy_payload() for frame in received] == [initial, *updates]
+        assert received[0].chamber == TemperatureSnapshot(0)
+        assert received[1].chamber == TemperatureSnapshot(36)
+        assert received[2].chamber is None
+        assert received[3].chamber == TemperatureSnapshot(28.5)
+
     @pytest.mark.asyncio
     async def test_delivers_the_same_payload_as_the_legacy_callback(self) -> None:
         status = {

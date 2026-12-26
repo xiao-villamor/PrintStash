@@ -23,7 +23,10 @@ from typing import (
 
 from printstash_core.printers import (
     Capability,
+    CrealityLanConfig,
+    DuetConfig,
     ElegooCentauriConfig,
+    FlashForgeConfig,
     HistoryPage,
     LastRun,
     MoonrakerConfig,
@@ -37,11 +40,18 @@ from printstash_core.printers import (
     ProviderId,
     ProviderRegistry,
     PrusaLinkConfig,
+    Raise3DConfig,
     SnapshotCallback,
     TuningControl,
+    UltiMakerConfig,
 )
-from printstash_core.printers.catalog import PROVIDER_DEFINITIONS
+from printstash_core.printers.catalog import PROVIDER_DEFINITIONS, SETUP_OPTIONS
+from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core.printers.duet import DuetClient
+from printstash_core.printers.flashforge import FlashForgeClient
 from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
+from printstash_core.printers.raise3d import Raise3DClient
+from printstash_core.printers.ultimaker import UltiMakerClient
 from pydantic import JsonValue
 
 from app.db.models import Printer, PrinterProvider
@@ -244,10 +254,17 @@ class BaseProvider:
         raise NotImplementedError
 
 
-type _HistoryClient = MoonrakerClient | OctoPrintClient | ElegooCentauriClient
+type _HistoryClient = (
+    MoonrakerClient | OctoPrintClient | ElegooCentauriClient | UltiMakerClient
+)
 
 
-class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient](BaseProvider):
+type _MonitorClient = CrealityLanClient | DuetClient | FlashForgeClient | Raise3DClient
+
+
+class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClient](
+    BaseProvider
+):
     """Check capabilities before touching the transport and translate its errors."""
 
     client_error: type[Exception]
@@ -263,7 +280,10 @@ class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient](BaseProvider)
             yield
         except self.client_error as exc:
             raise ProviderError(
-                str(exc), code=getattr(exc, "code", "provider_transport_error")
+                str(exc),
+                code=getattr(exc, "code", "provider_transport_error"),
+                action_code=getattr(exc, "action_code", None),
+                retryable=getattr(exc, "retryable", False),
             ) from exc
 
     async def query_snapshot(self) -> PrinterSnapshot:
@@ -384,8 +404,10 @@ class MoonrakerProvider(_HistoryProvider[MoonrakerClient]):
     capabilities = PROVIDER_DEFINITIONS[ProviderId.MOONRAKER].capabilities
     client_error = MoonrakerError
 
-    def __init__(self, base_url: str, api_key: str | None = None) -> None:
-        super().__init__(MoonrakerClient(base_url, api_key))
+    def __init__(
+        self, base_url: str, api_key: str | None = None, *, variant: str | None = None
+    ) -> None:
+        super().__init__(MoonrakerClient(base_url, api_key, variant=variant))
 
     async def server_info(self) -> dict[str, JsonValue]:
         with self._operation("server_info"):
@@ -409,7 +431,7 @@ class MoonrakerProvider(_HistoryProvider[MoonrakerClient]):
 
     @classmethod
     def from_config(cls, config: MoonrakerConfig) -> MoonrakerProvider:
-        return cls(config.base_url, config.api_key)
+        return cls(config.base_url, config.api_key, variant=config.variant)
 
     @classmethod
     def build(cls, printer: Printer) -> MoonrakerProvider:
@@ -603,6 +625,105 @@ class ElegooCentauriProvider(_HistoryProvider[ElegooCentauriClient]):
         return cls.from_config(cls.config_from_model(printer))
 
 
+@register
+class CrealityLanProvider(DelegatingProvider[CrealityLanClient]):
+    provider = PrinterProvider.CREALITY_LAN
+    capabilities = PROVIDER_DEFINITIONS[ProviderId.CREALITY_LAN].capabilities
+    client_error = ProviderError
+
+    @staticmethod
+    def config_from_model(printer: Printer) -> CrealityLanConfig:
+        return CrealityLanConfig(printer.creality_url or "")
+
+    @classmethod
+    def from_config(cls, config: CrealityLanConfig) -> CrealityLanProvider:
+        return cls(CrealityLanClient.from_config(config))
+
+    @classmethod
+    def build(cls, printer: Printer) -> CrealityLanProvider:
+        return cls.from_config(cls.config_from_model(printer))
+
+
+@register
+class DuetProvider(DelegatingProvider[DuetClient]):
+    provider = PrinterProvider.DUET
+    capabilities = PROVIDER_DEFINITIONS[ProviderId.DUET].capabilities
+    client_error = ProviderError
+
+    @staticmethod
+    def config_from_model(printer: Printer) -> DuetConfig:
+        return DuetConfig(printer.duet_url or "", printer.duet_password)
+
+    @classmethod
+    def from_config(cls, config: DuetConfig) -> DuetProvider:
+        return cls(DuetClient.from_config(config))
+
+    @classmethod
+    def build(cls, printer: Printer) -> DuetProvider:
+        return cls.from_config(cls.config_from_model(printer))
+
+
+@register
+class FlashForgeProvider(DelegatingProvider[FlashForgeClient]):
+    provider = PrinterProvider.FLASHFORGE
+    capabilities = PROVIDER_DEFINITIONS[ProviderId.FLASHFORGE].capabilities
+    client_error = ProviderError
+
+    @staticmethod
+    def config_from_model(printer: Printer) -> FlashForgeConfig:
+        return FlashForgeConfig(
+            base_url=printer.flashforge_url or "",
+            serial=printer.flashforge_serial or "",
+            check_code=printer.flashforge_check_code or "",
+        )
+
+    @classmethod
+    def from_config(cls, config: FlashForgeConfig) -> FlashForgeProvider:
+        return cls(FlashForgeClient.from_config(config))
+
+    @classmethod
+    def build(cls, printer: Printer) -> FlashForgeProvider:
+        return cls.from_config(cls.config_from_model(printer))
+
+
+@register
+class UltiMakerProvider(_HistoryProvider[UltiMakerClient]):
+    provider = PrinterProvider.ULTIMAKER
+    capabilities = PROVIDER_DEFINITIONS[ProviderId.ULTIMAKER].capabilities
+    client_error = ProviderError
+
+    @staticmethod
+    def config_from_model(printer: Printer) -> UltiMakerConfig:
+        return UltiMakerConfig(printer.ultimaker_url or "")
+
+    @classmethod
+    def from_config(cls, config: UltiMakerConfig) -> UltiMakerProvider:
+        return cls(UltiMakerClient.from_config(config))
+
+    @classmethod
+    def build(cls, printer: Printer) -> UltiMakerProvider:
+        return cls.from_config(cls.config_from_model(printer))
+
+
+@register
+class Raise3DProvider(DelegatingProvider[Raise3DClient]):
+    provider = PrinterProvider.RAISE3D
+    capabilities = PROVIDER_DEFINITIONS[ProviderId.RAISE3D].capabilities
+    client_error = ProviderError
+
+    @staticmethod
+    def config_from_model(printer: Printer) -> Raise3DConfig:
+        return Raise3DConfig(printer.raise3d_url or "", printer.raise3d_password or "")
+
+    @classmethod
+    def from_config(cls, config: Raise3DConfig) -> Raise3DProvider:
+        return cls(Raise3DClient.from_config(config))
+
+    @classmethod
+    def build(cls, printer: Printer) -> Raise3DProvider:
+        return cls.from_config(cls.config_from_model(printer))
+
+
 def _adapter_capabilities(adapter: type[DeclaresProvider]) -> ProviderCapabilities:
     capabilities = getattr(adapter, "capabilities", None)
     if not isinstance(capabilities, ProviderCapabilities):
@@ -615,6 +736,10 @@ CapabilityLookup = Callable[[PrinterProvider], ProviderCapabilities]
 
 def capabilities_for_provider(provider: PrinterProvider) -> ProviderCapabilities:
     return _adapter_capabilities(PROVIDERS[provider])
+
+
+def can_schedule_printer(caps: ProviderCapabilities | None) -> bool:
+    return caps is not None and caps.can_upload and caps.can_start
 
 
 def routing_capabilities(
@@ -697,10 +822,8 @@ _BAMBU_SERIAL_MODEL_PREFIXES: dict[str, str] = {
     "039": "Bambu Lab A1",
 }
 
-_PROVIDER_VARIANT_MODEL_NAMES: dict[str, str] = {
-    "elegoo_neptune4": "Elegoo Neptune 4 family",
-    "elegoo_centauri_carbon": "Elegoo Centauri Carbon",
-    "elegoo_centauri_carbon_2": "Elegoo Centauri Carbon 2",
+_PROVIDER_VARIANT_MODEL_NAMES = {
+    option.variant: option.label for option in SETUP_OPTIONS if option.variant
 }
 
 

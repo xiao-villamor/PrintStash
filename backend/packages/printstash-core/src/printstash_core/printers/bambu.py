@@ -65,7 +65,7 @@ def _decode_message(payload: bytes) -> object:
     if isinstance(report, dict):
         rounded = [
             key
-            for key in _PRINT_COUNTERS
+            for key in (*_PRINT_COUNTERS, "mc_remaining_time", "spd_mag")
             if isinstance(value := report.get(key), float) and value.is_integer()
         ]
         if rounded:
@@ -823,13 +823,21 @@ class BambuClient:
         )
         if filename:
             print_stats["filename"] = str(filename)
-        if "mc_remaining_time" in print_report:
-            minutes = telemetry_number(print_report["mc_remaining_time"])
-            print_stats["remaining_minutes"] = (
-                int(minutes)
-                if minutes is not None and minutes >= 0 and minutes.is_integer()
-                else None
+        full_status = self._is_full_status(report)
+        if "mc_remaining_time" in print_report or full_status:
+            print_stats["remaining_minutes"] = telemetry_counter(
+                print_report.get("mc_remaining_time")
             )
+        if full_status or (
+            "spd_mag" in print_report
+            and print_report.get("command") in (None, "push_status")
+        ):
+            speed_percent = telemetry_counter(print_report.get("spd_mag"))
+            status["gcode_move"] = {
+                "speed_factor": speed_percent / 100
+                if speed_percent is not None
+                else None
+            }
         if isinstance(print_report.get("sdcard"), bool):
             status["bambu_storage"] = {"card_present": print_report["sdcard"]}
         chamber = telemetry_number(print_report.get("chamber_temper"))
@@ -840,7 +848,7 @@ class BambuClient:
         if print_stats:
             status["print_stats"] = print_stats
         percent = print_report.get("mc_percent")
-        if percent is not None or self._is_full_status(report):
+        if percent is not None or full_status:
             status["virtual_sdcard"] = {"progress": progress_fraction(percent)}
 
         for heater, fields in _TEMPERATURE_FIELDS.items():
@@ -1086,6 +1094,8 @@ class BambuClient:
                 payload,
                 accepts=lambda report: bool(
                     isinstance(report.get("print"), dict)
+                    and report["print"].get("msg", 0) == 0
+                    and report["print"].get("command") in (None, "push_status")
                     and {
                         "gcode_state",
                         "mc_percent",

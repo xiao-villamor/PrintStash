@@ -183,6 +183,9 @@ export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
     has_prusalink_api_key: false,
     has_elegoo_centauri_access_code: false,
     has_octoprint_api_key: false,
+    has_duet_password: false,
+    has_raise3d_password: false,
+    has_flashforge_check_code: false,
     has_api_key: false,
     capabilities: printerCapabilities(),
     access: printerAccess(),
@@ -199,6 +202,76 @@ export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
     updated_at: FROZEN_NOW,
     ...override,
   };
+}
+
+function monitoringPrinter(connection: Partial<PrinterRead>): PrinterRead {
+  return aPrinter({
+    moonraker_url: "",
+    capabilities: printerCapabilities({
+      can_start: false,
+      can_pause: false,
+      can_resume: false,
+      can_cancel: false,
+      can_live_status: true,
+      can_upload: false,
+      can_list_files: false,
+      can_send_gcode: false,
+      can_measure_consumption: false,
+      can_report_material_state: false,
+      can_import_history: false,
+      accepted_print_formats: [],
+    }),
+    ...connection,
+  });
+}
+
+export function aCrealityPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "K1",
+    provider: "creality_lan",
+    creality_url: "ws://192.168.1.50:9999",
+    ...override,
+  });
+}
+
+export function aDuetPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "Duet",
+    provider: "duet",
+    duet_url: "http://192.168.1.50",
+    has_duet_password: true,
+    ...override,
+  });
+}
+
+export function anUltiMakerPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "S5",
+    provider: "ultimaker",
+    ultimaker_url: "http://192.168.1.50",
+    ...override,
+  });
+}
+
+export function aRaise3DPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "Pro2",
+    provider: "raise3d",
+    raise3d_url: "http://192.168.1.50:10800",
+    has_raise3d_password: true,
+    ...override,
+  });
+}
+
+export function aFlashforgePrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "AD5X",
+    provider: "flashforge",
+    flashforge_url: "http://192.168.1.50:8898",
+    flashforge_serial: "TEST-AD5X",
+    has_flashforge_check_code: true,
+    ...override,
+  });
 }
 
 /**

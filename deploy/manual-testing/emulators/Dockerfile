@@ -10,11 +10,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /build
 RUN python -m venv /opt/venv
 COPY backend/packages/printstash-core/pyproject.toml ./pyproject.toml
-COPY backend/packages/printstash-core/src ./src
+COPY backend/packages/printstash-core/src/printstash_core ./src/printstash_core
 RUN /opt/venv/bin/pip install --no-cache-dir ".[testkit]"
 
 WORKDIR /app
+COPY backend/packages/printstash-core/src/printstash_core_testkit/*.py ./printstash_core_testkit/
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin testkit
 USER testkit
+RUN python -c "from printstash_core_testkit import mock_creality, mock_duet, mock_flashforge, mock_octoprint, mock_printer, mock_prusalink, mock_raise3d, mock_ultimaker"
 
 CMD ["python", "-m", "printstash_core_testkit.mock_printer", "--host", "0.0.0.0", "--port", "7125"]

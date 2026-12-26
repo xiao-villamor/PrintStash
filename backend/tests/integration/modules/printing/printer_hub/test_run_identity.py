@@ -95,6 +95,156 @@ def _admitted(session: Session, printer: Printer) -> PrintJob:
     return job
 
 
+class TestPrusaLinkEstimates:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("filename", "run_id", "expected"),
+        [
+            pytest.param(FILE, "41", 25, id="same-job"),
+            pytest.param(None, None, 25, id="retired-job"),
+            pytest.param(FILE, "42", None, id="reprint"),
+            pytest.param("other.gcode", "41", None, id="different-file"),
+            pytest.param(FILE, None, None, id="unknown-id"),
+        ],
+    )
+    async def test_keeps_estimates_with_their_run(
+        self, hub, make_printer, filename, run_id, expected
+    ):
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        active = {
+            "filename": FILE,
+            "run_id": "41",
+            "state": "printing",
+            "slicer_filament_g": 25,
+        }
+        await hub._handle_status(
+            printer.id, {"print_stats": active}, provider=printer.provider
+        )
+        finished = {"filename": filename, "run_id": run_id, "state": "complete"}
+
+        await hub._handle_status(
+            printer.id, {"print_stats": finished}, provider=printer.provider
+        )
+
+        [completed] = [
+            job
+            for job in _recorded_attempts(printer)
+            if job.state == PrintJobState.COMPLETED
+        ]
+        assert completed.filament_g_effective == expected
+        assert completed.filament_used_g is None
+
+    @pytest.mark.asyncio
+    async def test_counts_rapid_prusalink_reprints(self, hub, make_printer):
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        first = {
+            "state": "complete",
+            "filename": FILE,
+            "run_id": "41",
+            "slicer_filament_g": 10,
+        }
+        second = {**first, "run_id": "42", "slicer_filament_g": 20}
+        await hub._handle_status(
+            printer.id, {"print_stats": first}, provider=printer.provider
+        )
+
+        await hub._handle_status(
+            printer.id, {"print_stats": second}, provider=printer.provider
+        )
+        await hub._handle_status(
+            printer.id, {"print_stats": second}, provider=printer.provider
+        )
+
+        assert [
+            (job.provider_job_id, job.filament_g_effective)
+            for job in _recorded_attempts(printer)
+        ] == [("41", 10), ("42", 20)]
+
+    @pytest.mark.asyncio
+    async def test_forgets_estimate_when_elapsed_time_restarts(self, hub, make_printer):
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        start = {
+            "state": "printing",
+            "filename": FILE,
+            "run_id": "41",
+            "print_duration": 600,
+            "slicer_filament_g": 25,
+        }
+        await hub._handle_status(
+            printer.id, {"print_stats": start}, provider=printer.provider
+        )
+        restart = {
+            "state": "printing",
+            "filename": FILE,
+            "run_id": "41",
+            "print_duration": 1,
+        }
+
+        await hub._handle_status(
+            printer.id, {"print_stats": restart}, provider=printer.provider
+        )
+        await hub._handle_status(
+            printer.id,
+            {"print_stats": {**restart, "state": "complete"}},
+            provider=printer.provider,
+        )
+
+        [job] = _recorded_attempts(printer)
+        assert job.state is PrintJobState.COMPLETED
+        assert job.filament_g_effective is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("next_id", "terminal_id"),
+        [
+            pytest.param("42", None, id="unmatched-new-print"),
+            pytest.param("41", "42", id="conflicting-finish"),
+        ],
+    )
+    async def test_does_not_close_a_previous_run_on_an_unmatched_finish(
+        self, hub, make_printer, monkeypatch, next_id, terminal_id
+    ):
+        from app.modules.printing import printer_hub
+
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 600)
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        first = {
+            "state": "printing",
+            "filename": FILE,
+            "run_id": "41",
+            "slicer_filament_g": 10,
+        }
+        second = {**first, "run_id": next_id, "slicer_filament_g": 20}
+        await hub._handle_status(
+            printer.id, {"print_stats": first}, provider=printer.provider
+        )
+        await hub._handle_status(
+            printer.id, {"print_stats": second}, provider=printer.provider
+        )
+
+        finish = {"state": "complete", "filename": None, "run_id": terminal_id}
+        await hub._handle_status(
+            printer.id, {"print_stats": finish}, provider=printer.provider
+        )
+
+        [original] = _recorded_attempts(printer)
+        assert original.provider_job_id == "41"
+        assert original.finished_at is None
+        assert original.filament_g_effective is None
+
+    @pytest.mark.parametrize("state", ["cancelled", "failed"])
+    def test_discards_an_unfinished_estimate(self, hub, make_printer, state):
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        _tick(hub, printer, "printing", run_id="41", slicer_filament_g=25)
+
+        _tick(hub, printer, state, run_id="41", slicer_filament_g=25)
+
+        [job] = _recorded_attempts(printer)
+        assert job.finished_at is not None
+        assert job.filament_g_effective is None
+        assert job.filament_used_g is None
+
+
 class TestRunId:
     def test_a_reprint_finished_unseen_is_its_own_attempt(
         self, db_session: Session, hub: PrinterHub

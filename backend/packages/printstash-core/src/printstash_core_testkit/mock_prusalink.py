@@ -62,6 +62,7 @@ def create_app(
     username: Optional[str] = None,
     password: Optional[str] = None,
     storage_path: str = "/local",
+    file_metadata: dict[str, object] | None = None,
 ) -> tuple[FastAPI, PrintSim]:
     storage_name = storage_path.strip("/")
     if not storage_name or "/" in storage_name:
@@ -164,6 +165,8 @@ def create_app(
                 "target_bed": 60.0 if active else 0.0,
                 "temp_nozzle": 210.0 if active else 25.0,
                 "target_nozzle": 210.0 if active else 0.0,
+                "speed": 100,
+                "flow": 95,
             }
         }
         if sim.filename:
@@ -200,13 +203,16 @@ def create_app(
         progress = sim.progress()
         if not sim.filename:
             return Response(status_code=204)
+        elapsed = sim.elapsed()
         return {
             "id": 1,
             "state": _reported_state(sim.state),
             "progress": round(progress * 100, 2),
-            "time_printing": round(sim.elapsed(), 2),
+            "time_printing": round(elapsed, 2),
+            "time_remaining": max(0, round(sim.total_seconds - elapsed)),
             "file": {
                 "name": sim.filename,
+                **({"meta": file_metadata} if file_metadata is not None else {}),
                 "path": f"{storage_root}/{sim.filename}",
             },
         }

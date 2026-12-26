@@ -45,10 +45,15 @@ class MoonrakerClient(_CoreMoonrakerClient):
     """Legacy constructor over the framework-neutral core implementation."""
 
     def __init__(
-        self, base_url: str, api_key: Optional[str] = None, *, timeout: float = 30.0
+        self,
+        base_url: str,
+        api_key: Optional[str] = None,
+        *,
+        timeout: float = 30.0,
+        variant: str | None = None,
     ) -> None:
         super().__init__(
-            MoonrakerConfig(base_url, api_key),
+            MoonrakerConfig(base_url, api_key, variant=variant),
             timeout=timeout,
             http_client_factory=cast(HttpClientFactory, _dynamic_http_client_factory),
             logger=logger,

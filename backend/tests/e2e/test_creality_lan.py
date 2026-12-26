@@ -1,0 +1,120 @@
+"""An observed stock Creality print should produce one result with the device counters."""
+
+import asyncio
+
+import pytest
+import pytest_asyncio
+from printstash_core_testkit.mock_creality import create_app
+
+from app.db.models import PrintJob
+from app.main import app
+from tests.e2e._native_monitors import observed_job, read
+from tests.fakes.server import start_server
+
+
+@pytest_asyncio.fixture
+async def monitor(api, superuser_headers, request):
+    emulator, device = create_app(request.param)
+    server = start_server(emulator)
+    try:
+        registered = await api.post(
+            "/api/v1/printers",
+            headers=superuser_headers,
+            json={
+                "name": "Workshop K1C",
+                "provider": "creality_lan",
+                "creality_url": f"ws://127.0.0.1:{server.port}",
+            },
+        )
+        assert registered.status_code == 201, registered.text
+        async with asyncio.timeout(10):
+            while device.connections < 2:
+                await asyncio.sleep(0.05)
+        yield device, registered.json()["id"]
+    finally:
+        await app.state.printer_hub.stop_all()
+        server.stop()
+
+
+class TestCrealityLan:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("monitor", "outcome", "seconds", "millimetres"),
+        [
+            ("finish", "completed", 1972, 3984),
+            ("runout", "cancelled", 122, 102),
+        ],
+        indirect=["monitor"],
+    )
+    async def test_records_only_confirmed_outcomes(
+        self, api, superuser_headers, e2e_db, monitor, outcome, seconds, millimetres
+    ):
+        device, printer_id = monitor
+        printing = await observed_job(api, superuser_headers, printer_id, "printing")
+        assert printing["provider_job_id"] == "123"
+        assert printing["remote_filename"] == "demo0.gcode"
+        while device.advance():
+            if device.frames[device.position].get("state") == 5:
+                paused = await observed_job(
+                    api, superuser_headers, printer_id, "paused"
+                )
+                assert paused["id"] == printing["id"]
+        result = await observed_job(api, superuser_headers, printer_id, outcome)
+        assert result["id"] == printing["id"]
+        assert result["actual_duration_s"] == seconds
+        job = e2e_db.get(PrintJob, result["id"])
+        assert job.filament_used_mm == millimetres
+        assert job.filament_used_g is None
+        stats = await read(api, superuser_headers, "models/stats/prints")
+        assert stats["total_prints"] == int(outcome == "completed")
+        assert stats["outcomes"]["cancelled"] == int(outcome == "cancelled")
+        assert stats["outcomes"]["failed"] == 0
+        assert stats["data_coverage"]["recorded_filament"] == 0
+        assert device.commands == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["finish"], indirect=True)
+    async def test_does_not_complete_on_progress_alone(
+        self, api, superuser_headers, monitor
+    ):
+        device, printer_id = monitor
+        await observed_job(api, superuser_headers, printer_id, "printing")
+        while device.frames[device.position].get("printProgress") != 100:
+            assert device.advance()
+        async with asyncio.timeout(10):
+            while True:
+                fleet = await read(api, superuser_headers, "fleet/summary")
+                (printer,) = fleet["printers"]
+                if printer["progress"] == 1:
+                    break
+                await asyncio.sleep(0.05)
+        assert printer["status"] == "printing"
+        active = await observed_job(api, superuser_headers, printer_id, "printing")
+        assert active["finished_at"] is None
+        assert device.commands == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["start"], indirect=True)
+    async def test_ignores_previous_cancellation(self, api, superuser_headers, monitor):
+        device, printer_id = monitor
+        assert await read(api, superuser_headers, f"printers/{printer_id}/jobs") == []
+        while device.advance():
+            pass
+        printing = await observed_job(api, superuser_headers, printer_id, "printing")
+        assert printing["provider_job_id"] == "124"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["k2-pro"], indirect=True)
+    async def test_accepts_a_late_job_id(self, api, superuser_headers, monitor):
+        device, printer_id = monitor
+        while device.frames[device.position].get("state") != 1:
+            assert device.advance()
+        first = await observed_job(api, superuser_headers, printer_id, "printing")
+        assert first["provider_job_id"] is None
+        assert first["remote_filename"] == "demo1.gcode"
+        while device.advance():
+            pass
+        finished = await observed_job(api, superuser_headers, printer_id, "completed")
+        assert finished["id"] == first["id"]
+        assert finished["provider_job_id"] == "124"
+        assert device.commands == 0

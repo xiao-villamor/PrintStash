@@ -1,7 +1,11 @@
 """Deterministic SQLite instruction counts for bounded-query regressions."""
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from sqlite3 import Connection
+
+from sqlalchemy.orm import Session
 
 
 @dataclass
@@ -10,15 +14,17 @@ class Work:
 
 
 @contextmanager
-def sqlite_work(session):
+def sqlite_work(session: Session, *, exact: bool = False) -> Generator[Work]:
     connection = session.connection().connection.driver_connection
+    assert isinstance(connection, Connection)
     work = Work()
+    interval = 1 if exact else 100
 
-    def progress():
-        work.instructions += 100
+    def progress() -> int:
+        work.instructions += interval
         return 0
 
-    connection.set_progress_handler(progress, 100)
+    connection.set_progress_handler(progress, interval)
     try:
         yield work
     finally:

@@ -112,6 +112,9 @@ def build_every_secret(session: Session, owner: User) -> None:
         prusalink_api_key="prusalink-key",
         elegoo_centauri_access_code="elegoo-code",
         octoprint_api_key="octoprint-key",
+        flashforge_check_code="flashforge-code",
+        duet_password="duet-password",
+        raise3d_password="raise3d-password",
     )
     build_printer(session, "Bambu", provider=PrinterProvider.BAMBU_LAN)
     assert printer.id is not None

@@ -32,6 +32,17 @@ POST_V2_IGNORED_FIELDS = {
 # the browse revision. Feed holds and spool selection provenance belong to
 # fleet and printing. The command timestamps record dispatch evidence.
 POST_V6_TELEMETRY_FIELDS = {
+    "printers": {
+        "creality_url",
+        "duet_url",
+        "duet_password",
+        "ultimaker_url",
+        "raise3d_url",
+        "raise3d_password",
+        "flashforge_url",
+        "flashforge_serial",
+        "flashforge_check_code",
+    },
     "print_jobs": {
         "hold_reason",
         "hold_reason_before_restore",
@@ -39,7 +50,7 @@ POST_V6_TELEMETRY_FIELDS = {
         "last_run_before_start",
         "start_confirmed_at",
         "start_requested_at",
-    }
+    },
 }
 
 

@@ -28,6 +28,7 @@ from app.db.models import (
     FileType,
     Model,
     Printer,
+    PrinterProvider,
     PrintFailure,
     PrintJob,
     PrintJobSpool,
@@ -760,6 +761,27 @@ def _failure(session: Session, job: PrintJob) -> FailureCategory | None:
 class TestPrinterWideImport:
     """The history sync Job records every run, in the Library or not."""
 
+    @pytest.mark.parametrize(
+        "ids",
+        [
+            pytest.param([None, "8", "9"], id="leading"),
+            pytest.param(["9", None, "8"], id="between"),
+            pytest.param(["8", "9", None], id="trailing"),
+        ],
+    )
+    def test_prefers_identified_runs_at_a_shared_start(self, db_session, printer, ids):
+        runs = [_provider_run(run_id=identifier) for identifier in ids]
+
+        results = _sync(db_session, printer, runs)
+        replay = _sync(db_session, printer, runs)
+
+        assert [result.imported for result in results] == [
+            identifier is not None for identifier in ids
+        ]
+        assert not any(result.imported for result in replay)
+        jobs = _printer_attempts(db_session, printer)
+        assert sorted(job.provider_job_id for job in jobs) == ["8", "9"]
+
     def test_attributes_a_run_of_one_library_file(self, db_session, gcode, printer):
         [result] = _sync(db_session, printer, [_provider_run(run_id="9")])
 
@@ -865,6 +887,68 @@ class TestPrinterWideImport:
 
 class TestRecordedRunCompletion:
     """A run PrintStash saw live is completed from history, not duplicated."""
+
+    def test_does_not_create_a_job_for_a_stale_watched_uuid(
+        self, db_session, gcode, make_printer, make_print_job
+    ):
+        printer = make_printer(provider=PrinterProvider.ULTIMAKER)
+        current = make_print_job(
+            gcode,
+            printer=printer,
+            source="external",
+            state=PrintJobState.PRINTING,
+            provider_job_id="newer",
+            started_at=_instant(FIRST_START),
+        )
+
+        results = job_import.import_runs(
+            db_session,
+            printer_id=printer.id,
+            runs=[_provider_run(run_id="old")],
+            recover_only=True,
+        )
+
+        assert results == []
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.id, job.state) == (current.id, PrintJobState.PRINTING)
+
+    @pytest.mark.parametrize("skew", [0, 900], ids=["aligned", "ahead"])
+    def test_ultimaker_uuid_keeps_the_observed_file(
+        self, db_session, gcode, make_printer, make_print_job, skew
+    ):
+        printer = make_printer(provider=PrinterProvider.ULTIMAKER)
+        external_id, _ = ensure_unattributed_artifact(db_session)
+        run_id = "5504ddbe-b785-4aba-8e98-e18851fe0f09"
+        recorded = make_print_job(
+            db_session.get_one(File, external_id),
+            printer=printer,
+            remote_filename="observed.gcode",
+            state=PrintJobState.COMPLETED,
+            source="external",
+            provider_job_id=run_id,
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+        )
+        run = _provider_run(
+            FIRST_START + skew,
+            FIRST_END + skew,
+            run_id=run_id,
+            filename=gcode.original_filename,
+        )
+
+        [result] = _sync(db_session, printer, [run])
+        [replay] = _sync(db_session, printer, [run])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.id, job.file_id, job.remote_filename) == (
+            recorded.id,
+            external_id,
+            "observed.gcode",
+        )
+        assert (result.imported, result.updated, result.file_id) == (False, True, None)
+        assert not replay.imported and not replay.updated
+        [attempt] = db_session.exec(select(ProductionAttempt)).all()
+        assert (attempt.job_id, attempt.file_id) == (recorded.id, external_id)
 
     def test_pairs_by_run_id_across_clock_skew(
         self, db_session, gcode, printer, make_print_job
@@ -1782,6 +1866,24 @@ class TestReportedSpools:
             ("spoolman", 15, None, None),
             ("filaman", 1, None, None),
         ]
+
+    def test_separates_coincident_run_ids(self, db_session, gcode, printer):
+        first = _run(
+            1729927669.608702, 1729927789, job_id="000008", spools={"spoolman": [12]}
+        )
+        second = _run(
+            1729927669.6087022, 1729927789, job_id="000009", spools={"spoolman": [15]}
+        )
+        report = _import(db_session, gcode, printer, [first, second, second])
+        assert [entry.imported for entry in report] == [True, True, False]
+        replay = _import(db_session, gcode, printer, [second, first])
+        assert not any(entry.imported for entry in replay)
+        jobs = _attempts(db_session, gcode)
+        assert len(jobs) == 2
+        assert {job.provider_job_id: _reported(db_session, job) for job in jobs} == {
+            "000008": [("spoolman", 12, None, None)],
+            "000009": [("spoolman", 15, None, None)],
+        }
 
     def test_keeps_each_repeated_runs_report_apart(self, db_session, gcode, printer):
         _import(

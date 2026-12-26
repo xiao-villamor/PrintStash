@@ -13,7 +13,7 @@ a rule whose query leaves out a job it would have accepted fails here.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from random import Random
@@ -31,7 +31,11 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATES
-from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, FeedHoldReason
+from app.db.models.types import (
+    DISPATCH_OUTCOME_UNKNOWN,
+    MONITORING_PROVIDERS,
+    FeedHoldReason,
+)
 from app.db.session import get_session_factory
 from app.modules.printing import dispatch_leases, run_reconciliation
 from app.modules.printing.printer_hub import PrinterHub
@@ -57,8 +61,17 @@ IDENTITIES: dict[PrinterProvider, Callable[[int], dict[str, Any]]] = {
     PrinterProvider.PRUSALINK: lambda run: {"run_id": str(run)},
     PrinterProvider.ELEGOO_CENTAURI: lambda run: {"run_id": f"centauri-{run}"},
     PrinterProvider.OCTOPRINT: lambda run: {},
+    PrinterProvider.CREALITY_LAN: lambda run: {
+        "run_id": f"creality-{run}",
+        "run_started_at": _epoch(run),
+    },
+    PrinterProvider.DUET: lambda run: {},
+    PrinterProvider.FLASHFORGE: lambda run: {},
+    PrinterProvider.RAISE3D: lambda run: {"run_id": f"{run:064x}"},
+    PrinterProvider.ULTIMAKER: lambda run: {
+        "run_id": f"00000000-0000-4000-8000-{run:012x}"
+    },
 }
-NAMES_ITS_RUNS = [p for p in PrinterProvider if p is not PrinterProvider.OCTOPRINT]
 
 
 def _printed_at(run: int) -> datetime:
@@ -67,6 +80,9 @@ def _printed_at(run: int) -> datetime:
 
 def _epoch(run: int) -> float:
     return _printed_at(run).replace(tzinfo=UTC).timestamp()
+
+
+NAMES_ITS_RUNS = [provider for provider in PrinterProvider if IDENTITIES[provider](1)]
 
 
 def _recorded_identity(provider: PrinterProvider, run: int) -> dict[str, Any]:
@@ -110,18 +126,22 @@ def reprinted(make_printer: MakePrinter, make_print_job: MakePrintJob, artifact:
 def waiting(db_session: Session, make_print_job: MakePrintJob, artifact: File):
     """A dispatched job older than every finished print on its printer."""
 
-    def _waiting(printer_id: int, **fields: Any) -> int:
+    def _waiting(
+        printer_id: int,
+        *,
+        state: PrintJobState = PrintJobState.PRINTING,
+        remote_filename: str = FILE,
+        **fields: Any,
+    ) -> int:
+        fields.setdefault("started_at", utcnow() - timedelta(minutes=5))
         job = make_print_job(
             artifact,
-            **{
-                "printer_id": printer_id,
-                "state": PrintJobState.PRINTING,
-                "source": "vault",
-                "remote_filename": FILE,
-                "created_at": FIRST_PRINT - timedelta(hours=1),
-                "started_at": utcnow() - timedelta(minutes=5),
-                **fields,
-            },
+            printer_id=printer_id,
+            state=state,
+            source="vault",
+            remote_filename=remote_filename,
+            created_at=FIRST_PRINT - timedelta(hours=1),
+            **fields,
         )
         assert job.id is not None
         return job.id
@@ -192,6 +212,7 @@ class TestEveryProvider:
         fields: dict[str, Any],
     ) -> None:
         printer = make_printer(provider=provider)
+        assert printer.id is not None
         job_id = waiting(printer.id, **fields)
 
         matched = _report(hub, printer.id, "printing", **IDENTITIES[provider](1))
@@ -243,8 +264,12 @@ class TestCopiesOfOneBatch:
         assert decision.job.id == copies[-1]
 
 
-@pytest.mark.parametrize("provider", NAMES_ITS_RUNS, ids=lambda p: p.value)
 class TestNamedRun:
+    @pytest.mark.parametrize(
+        "provider",
+        [p for p in NAMES_ITS_RUNS if p not in MONITORING_PROVIDERS],
+        ids=lambda p: p.value,
+    )
     def test_a_run_nobody_recorded_is_recorded_once(
         self, hub: PrinterHub, reprinted, provider: PrinterProvider
     ) -> None:
@@ -256,6 +281,22 @@ class TestNamedRun:
 
         assert len(_states(printer_id)) == EARLIER_PRINTS + 1
 
+    @pytest.mark.parametrize(
+        "provider", sorted(MONITORING_PROVIDERS), ids=lambda p: p.value
+    )
+    def test_ignores_monitor_results_without_observation(
+        self, hub: PrinterHub, reprinted, provider: PrinterProvider
+    ) -> None:
+        printer_id = reprinted(provider)
+        before = _states(printer_id)
+        unseen = IDENTITIES[provider](EARLIER_PRINTS)
+
+        _report(hub, printer_id, "complete", **unseen)
+        _report(hub, printer_id, "complete", **unseen)
+
+        assert _states(printer_id) == before
+
+    @pytest.mark.parametrize("provider", NAMES_ITS_RUNS, ids=lambda p: p.value)
     def test_the_oldest_run_is_still_recognised(
         self, hub: PrinterHub, reprinted, provider: PrinterProvider
     ) -> None:
@@ -472,7 +513,7 @@ class _RandomPrints:
         subject = self.random.choice(jobs)
         began = subject.provider_started_at or subject.start_requested_at or self.now
         began += timedelta(seconds=self.random.choice([-3, -2, 0, 2, 3]))
-        identified = self.provider is not PrinterProvider.OCTOPRINT
+        identified = self.provider in NAMES_ITS_RUNS
         stats: dict[str, Any] = {
             "total_duration": self.random.choice([None, 10.0, 120.0, 5000.0]),
             "run_id": self.sometimes(self.random.choice(RUN_IDS), identified * 0.5),
@@ -568,7 +609,7 @@ class TestRecordedJobs:
 
 
 @contextmanager
-def _jobs_loaded() -> Iterator[list[PrintJob]]:
+def _jobs_loaded() -> Generator[list[PrintJob]]:
     loaded: list[PrintJob] = []
 
     def record(job: PrintJob, _context: object) -> None:
@@ -597,7 +638,7 @@ class TestLookupCost:
     @staticmethod
     def _instructions(session: Session, report: RunReport) -> int:
         session.expunge_all()
-        with sqlite_work(session) as work:
+        with sqlite_work(session, exact=True) as work:
             decision = run_reconciliation._match_report(session, RunMemory(), report)
         assert isinstance(decision, Matched)
         return work.instructions

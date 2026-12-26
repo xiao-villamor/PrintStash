@@ -2,14 +2,15 @@ import { OctagonAlert, RefreshCw } from "lucide-react";
 
 import { CommandReceipt } from "@/components/printer-controls";
 import { MachinePortrait } from "@/components/printer-machine";
-import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { PrinterStatusBadge, type PrinterBadgeStatus } from "@/components/printer-status-badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { printerControlAvailability } from "@/features/printers/controls";
 import { printerKeys, type usePrinterResources } from "@/features/printers/queries";
+import { activePrintState } from "@/features/printers/telemetry";
 import { uiText } from "@/lib/locale";
 import { providerLabel } from "@/lib/printer-providers";
-import type { PrinterRead } from "@/types";
+import type { PrinterRead, PrinterStatus } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
 import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
 import type { PrinterTab } from "./use-printer-tabs";
@@ -43,6 +44,44 @@ function hasOwnActions(tab: PrinterTab, printer: PrinterRead) {
   );
 }
 
+function headingStatus(
+  saved: PrinterStatus,
+  { state, snapshot }: PrinterTelemetry,
+): PrinterBadgeStatus {
+  if (state === "offline") return "offline";
+  if (state === "lost") return "unknown";
+  if (state === "waiting") return saved;
+
+  const printState = snapshot.print_stats?.state;
+  if (!printState) {
+    const controller = snapshot.webhooks?.state;
+    if (controller === "ready" || controller === "error") return controller;
+    if (controller === "shutdown") return "offline";
+    return controller || saved === "offline" ? "unknown" : saved;
+  }
+
+  switch (printState) {
+    case "busy":
+    case "cancelling":
+      return "busy";
+    case "standby":
+    case "idle":
+    case "ready":
+    case "prepare":
+    case "complete":
+    case "cancelled":
+      return "ready";
+    case "attention":
+    case "error":
+    case "failed":
+      return "error";
+    case "shutdown":
+      return "offline";
+    default:
+      return activePrintState(printState) ?? "unknown";
+  }
+}
+
 /**
  * Which printer this is, whether it answers, and the actions that concern all of it. Tabs
  * that carry their own refresh leave the page's out.
@@ -61,6 +100,10 @@ export function PrinterHeading({
   commands: PrinterCommands;
 }) {
   const availability = printerControlAvailability(printer, telemetry.snapshot, telemetry.live);
+  const connection =
+    telemetry.state === "lost"
+      ? uiText("Reconnecting…")
+      : connectionLabel(printer, telemetry.state);
   return (
     <div className="flex items-start gap-4">
       <MachinePortrait printer={printer} />
@@ -69,8 +112,8 @@ export function PrinterHeading({
           title={printer.name}
           description={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <PrinterStatusBadge status={printer.status} />
-              {providerLabel(printer)} · {connectionLabel(printer, telemetry.state)}
+              <PrinterStatusBadge status={headingStatus(printer.status, telemetry)} />
+              {providerLabel(printer)} · {connection}
             </span>
           }
           actions={

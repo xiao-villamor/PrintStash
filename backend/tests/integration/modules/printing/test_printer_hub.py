@@ -466,6 +466,51 @@ class TestPrinterHubMarkStatus:
 
 class TestPrinterHubHandleStatus:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "provider",
+        [
+            PrinterProvider.FLASHFORGE,
+            PrinterProvider.ULTIMAKER,
+            PrinterProvider.RAISE3D,
+        ],
+    )
+    async def test_clears_a_missing_optional_heater_in_full_polls(
+        self, make_printer, hub, provider
+    ):
+        printer = make_printer(provider=provider)
+        first = {
+            "print_stats": {"state": "standby"},
+            "extruder": {"temperature": 22.8, "target": 0},
+            "temperature_sensor nozzle T1": {"temperature": 210, "target": 215},
+        }
+        if provider is PrinterProvider.FLASHFORGE:
+            first["toolhead"] = {"extruder": "extruder1"}
+            first["temperature_sensor chamber"] = {"temperature": 27, "target": 0}
+        await hub._handle_status(printer.id, first, provider=provider)
+        sink = AsyncMock()
+        await hub.attach(printer.id, sink)
+        await hub._handle_status(
+            printer.id,
+            {
+                "print_stats": {"state": "standby"},
+                "extruder": {"temperature": 25, "target": 0},
+            },
+            provider=provider,
+        )
+        for frame in (hub.snapshots[printer.id], sink.await_args.args[0]["data"]):
+            assert frame["temperature_sensor nozzle T1"] == {
+                "temperature": None,
+                "target": None,
+            }
+            assert frame["extruder"] == {"temperature": 25, "target": 0}
+            if provider is PrinterProvider.FLASHFORGE:
+                assert frame["toolhead"]["extruder"] is None
+                assert frame["temperature_sensor chamber"] == {
+                    "temperature": None,
+                    "target": None,
+                }
+
+    @pytest.mark.asyncio
     async def test_telemetry_deltas_keep_independent_observations(
         self, printer: Printer, hub
     ):
@@ -692,6 +737,64 @@ class TestPrinterHubHandleStatus:
 
         assert hub.snapshots[printer.id]["virtual_sdcard"]["progress"] is None
         assert sink.await_args.args[0]["data"]["virtual_sdcard"] == {"progress": None}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("state", "delta", "minutes", "speed"),
+        [
+            ("complete", {}, None, None),
+            ("standby", {}, None, None),
+            ("printing", {"task_id": "B"}, None, None),
+            ("printing", {"gcode_file": "new.gcode"}, None, None),
+            ("printing", {"subtask_name": "Cube"}, 17, 1.24),
+            ("paused", {"task_id": "A"}, 17, 1.24),
+            (
+                "printing",
+                {"task_id": "B", "mc_remaining_time": 0, "spd_mag": 166},
+                0,
+                1.66,
+            ),
+        ],
+    )
+    async def test_keeps_telemetry_with_the_bambu_job(
+        self, make_printer, hub, state, delta, minutes, speed
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        hub.snapshots[printer.id] = {
+            "print_stats": {
+                "state": state,
+                "filename": "cube.gcode",
+                "external_gcode_file": "cube.gcode",
+                "external_task_id": "A",
+                "remaining_minutes": 17,
+            },
+            "gcode_move": {"speed_factor": 1.24, "extrude_factor": 0.95},
+        }
+        client = BambuLanProvider("printer.invalid", "TEST-SERIAL", "test-code")
+        frame = client._normalize_status(
+            {
+                "print": {
+                    "command": "push_status",
+                    "msg": 1,
+                    "gcode_state": "RUNNING",
+                    **delta,
+                }
+            }
+        )
+        sink = AsyncMock()
+        await hub.attach(printer.id, sink)
+        await hub._handle_status(printer.id, frame, provider=printer.provider)
+
+        snapshot = hub.snapshots[printer.id]
+        assert snapshot["print_stats"]["remaining_minutes"] == minutes
+        assert snapshot["gcode_move"] == {"speed_factor": speed, "extrude_factor": 0.95}
+        changes = sink.await_args.args[0]["data"]
+        if minutes == 17:
+            assert "remaining_minutes" not in changes["print_stats"]
+            assert "gcode_move" not in changes
+        else:
+            assert changes["print_stats"]["remaining_minutes"] == minutes
+            assert changes["gcode_move"]["speed_factor"] == speed
 
     def test_handle_status_updates_existing(self, printer: Printer, hub):
         hub.snapshots[1] = {

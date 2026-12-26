@@ -80,10 +80,27 @@ export function createLocalizationAssets(): Map<string, string> {
   return assets;
 }
 
+/** Ship a literal English label once when its message is already its key. */
+export function englishCatalogModule(): string {
+  const entries = Object.entries(localeDefinitions.en.messages).map(([key, message]) =>
+    key === message ? key : [key, message],
+  );
+  return `export default Object.fromEntries(${JSON.stringify(entries)}.map(entry =>
+    typeof entry === "string" ? [entry, entry] : entry
+  ));`;
+}
+
 export function localizationAssets(): Plugin {
   const assets = createLocalizationAssets();
   return {
     name: "printstash-localization-assets",
+    transform: {
+      order: "post",
+      filter: { id: /\/src\/locales\/en\.json$/ },
+      handler() {
+        if (this.environment.config.command === "build") return englishCatalogModule();
+      },
+    },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const pathname = request.url?.split("?")[0] ?? "";

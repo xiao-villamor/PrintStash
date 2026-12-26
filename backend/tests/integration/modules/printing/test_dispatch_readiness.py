@@ -22,6 +22,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import MONITORING_PROVIDERS
 from app.modules.printing import printer_jobs
 from app.modules.printing.printer_jobs import dispatch_next, drain_dispatch_queue
 from app.modules.printing.printer_provider import (
@@ -37,6 +38,7 @@ def _status(state):
     return {"result": {"status": {"print_stats": {"state": state}}}}
 
 
+_DISPATCH_PROVIDERS = [p for p in PrinterProvider if p not in MONITORING_PROVIDERS]
 _BUSY = ["printing", "paused", "cancelling", "attention", "busy"]
 _NOT_READY = [
     pytest.param(_status("failed"), id="failed"),
@@ -286,7 +288,24 @@ class TestDispatchReadiness:
         _answer(commands, provider, "standby", "standby")
         assert _dispatch_next(app) == job_id
 
-    @pytest.mark.parametrize("provider", list(PrinterProvider))
+    @pytest.mark.parametrize(
+        "provider", sorted(MONITORING_PROVIDERS), ids=lambda p: p.value
+    )
+    @pytest.mark.parametrize("route", ["send", "start"])
+    def test_refuses_monitor_dispatch_before_readiness(
+        self, commands, deliver, db_session, provider, route
+    ) -> None:
+        response = deliver(route, provider)
+
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "operation_not_supported_for_provider",
+        )
+        assert _calls(commands) == []
+        assert db_session.exec(select(PrintJob)).all() == []
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize("provider", _DISPATCH_PROVIDERS)
     @pytest.mark.parametrize("route", ["send", "start"])
     def test_http_keeps_the_failure_of_an_unreadable_answer(
         self, commands, deliver, db_session, provider, route
@@ -308,7 +327,7 @@ class TestDispatchReadiness:
         assert job.start_requested_at is None
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
-    @pytest.mark.parametrize("provider", list(PrinterProvider))
+    @pytest.mark.parametrize("provider", _DISPATCH_PROVIDERS)
     def test_queue_waits_for_a_readable_answer(
         self, commands, deliver, db_session, provider
     ):
@@ -323,7 +342,7 @@ class TestDispatchReadiness:
         )
         assert _calls(commands) == [_question(provider)]
 
-    @pytest.mark.parametrize("provider", list(PrinterProvider))
+    @pytest.mark.parametrize("provider", _DISPATCH_PROVIDERS)
     @pytest.mark.parametrize("route", ["send", "start"])
     @pytest.mark.parametrize("state", _BUSY)
     def test_http_refuses_a_busy_printer(
@@ -341,7 +360,7 @@ class TestDispatchReadiness:
         assert db_session.exec(select(PrintJob)).all() == []
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
-    @pytest.mark.parametrize("provider", list(PrinterProvider))
+    @pytest.mark.parametrize("provider", _DISPATCH_PROVIDERS)
     @pytest.mark.parametrize("state", _BUSY)
     def test_queue_waits_for_a_busy_printer(
         self, commands, deliver, db_session, app, provider, state
@@ -493,7 +512,10 @@ class _Farm:
 
     SILENCE_SECONDS = 5.0
 
-    def __init__(self, app, printers):
+    def __init__(
+        self, app, printers: list[int], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._patch = monkeypatch
         self._build = partial(
             get_provider_client, registry=app.state.printer_provider_registry
         )
@@ -518,9 +540,9 @@ class _Farm:
             self.started.append(printer_id)
             return {}
 
-        client.last_run = last_run
-        client.upload = AsyncMock(return_value={})
-        client.start = start
+        self._patch.setattr(client, "last_run", last_run)
+        self._patch.setattr(client, "upload", AsyncMock(return_value={}))
+        self._patch.setattr(client, "start", start)
         return client
 
     def work_pass(self):
@@ -543,7 +565,7 @@ class TestSilentPrinters:
                 ).id
                 for number in range(count)
             ]
-            farm = _Farm(app, printers)
+            farm = _Farm(app, printers, monkeypatch)
             monkeypatch.setattr(
                 printer_jobs, "time", SimpleNamespace(monotonic=lambda: farm.now)
             )
