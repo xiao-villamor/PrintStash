@@ -178,7 +178,9 @@ def _hotends(detail: Mapping[str, object]) -> dict[str, Any]:
         status[f"temperature_sensor nozzle T{index}"] = heater
         if slot == index + 1:
             status["extruder"] = heater.copy()
-            status["toolhead"]["extruder"] = f"extruder{index}" if index else "extruder"
+            status["toolhead"] = {
+                "extruder": f"extruder{index}" if index else "extruder"
+            }
     if pro:
         current = telemetry_number(detail.get("chamberTemp"))
         target = telemetry_number(detail.get("chamberTargetTemp"))

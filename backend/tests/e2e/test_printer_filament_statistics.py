@@ -31,7 +31,7 @@ require_fixtures(BAMBU_SLICE, PRUSA_SLICE)
 
 @pytest.fixture
 def prusalink(e2e_db):
-    metadata = {"filament used [g]": 12.5}
+    metadata: dict[str, object] = {"filament used [g]": 12.5}
     emulator, sim = create_app(
         api_key="test-key", file_metadata=metadata, print_seconds=600
     )
@@ -76,8 +76,9 @@ class TestPrinterFilamentStatistics:
     async def test_counts_only_the_selected_bambu_plate(
         self, api, superuser_headers, e2e_db, monkeypatch, plate, grams, cost
     ):
+        serial = "01P00A000000000"
         printer = build_printer(
-            e2e_db, provider=PrinterProvider.BAMBU_LAN, bambu_serial="01P00A000000000"
+            e2e_db, provider=PrinterProvider.BAMBU_LAN, bambu_serial=serial
         )
         artifact = build_file(
             e2e_db,
@@ -107,7 +108,7 @@ class TestPrinterFilamentStatistics:
         )
         provider = BambuLanProvider(
             host="127.0.0.1",
-            serial=printer.bambu_serial,
+            serial=serial,
             access_code="12345678",
             mqtt_client_factory=factory,
         )

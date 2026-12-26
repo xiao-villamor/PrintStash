@@ -118,10 +118,13 @@ class TestFleetProviders:
         db_session.refresh(monitor)
         assert not monitor.is_default
 
+    @pytest.mark.parametrize(
+        "provider", sorted(MONITORING_PROVIDERS), ids=lambda p: p.value
+    )
     def test_refuses_to_queue_directly_on_a_monitor(
-        self, client, auth_headers, db_session
-    ):
-        monitor = build_printer(db_session, provider=PrinterProvider.FLASHFORGE)
+        self, client, auth_headers, db_session, provider
+    ) -> None:
+        monitor = build_printer(db_session, provider=provider)
         artifact = a_gcode_artifact(db_session)
 
         response = client.post(
@@ -138,11 +141,14 @@ class TestFleetProviders:
         assert response.json()["detail"] == "artifact_format_not_supported"
         assert not db_session.exec(select(PrintJob)).all()
 
+    @pytest.mark.parametrize(
+        "provider", sorted(MONITORING_PROVIDERS), ids=lambda p: p.value
+    )
     def test_refuses_to_move_a_queued_job_to_a_monitor(
-        self, client, auth_headers, db_session
-    ):
+        self, client, auth_headers, db_session, provider
+    ) -> None:
         printer = build_printer(db_session)
-        monitor = build_printer(db_session, provider=PrinterProvider.FLASHFORGE)
+        monitor = build_printer(db_session, provider=provider)
         job = _queue(client, auth_headers, a_gcode_artifact(db_session))
 
         response = client.patch(

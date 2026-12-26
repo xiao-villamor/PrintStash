@@ -11,11 +11,14 @@ from printstash_core_testkit import (
     mock_raise3d,
     mock_ultimaker,
 )
+from printstash_core_testkit.mock_printer import ChamberSource
 from pydantic import SecretStr
+from sqlmodel import Session
+from starlette.applications import Starlette
 
 from app.core.config import _overlay
 from app.core.telemetry_sampling import TelemetryInterval
-from app.db.models import PrinterProvider
+from app.db.models import Printer, PrinterProvider
 from app.modules.analytics import telemetry_jobs
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.telemetry import append_duckdb
@@ -28,7 +31,7 @@ from tests.factories import build_printer
 from tests.fakes import mock_octoprint, mock_printer, mock_prusalink
 from tests.fakes.mock_centauri import start_cc1_server
 from tests.fakes.print_sim import PrintSim
-from tests.fakes.server import start_server
+from tests.fakes.server import RunningServer, start_server
 
 _START = datetime(2026, 3, 1, tzinfo=UTC)
 _INTERVAL = TelemetryInterval.SECONDS_30
@@ -60,26 +63,80 @@ def printing_device(request, e2e_db, monkeypatch, carbon_counters):
         server = start_cc1_server(sim, print_counters=carbon_counters)
         request.addfinalizer(server.stop)
         monkeypatch.setattr(pycentauri_client, "WS_PORT", server.port)
-        connection = {"elegoo_centauri_host": "127.0.0.1"}
+        printer = build_printer(
+            e2e_db, provider=provider, elegoo_centauri_host="127.0.0.1"
+        )
     elif provider is PrinterProvider.PRUSALINK:
         app, sim = mock_prusalink.create_app(total_seconds=61, api_key="test-key")
         server = start_server(app)
         request.addfinalizer(server.stop)
-        connection = {
-            "prusalink_url": server.base_url,
-            "prusalink_auth_mode": "api_key",
-            "prusalink_api_key": "test-key",
-        }
+        printer = build_printer(
+            e2e_db,
+            provider=provider,
+            prusalink_url=server.base_url,
+            prusalink_auth_mode="api_key",
+            prusalink_api_key="test-key",
+        )
     elif provider is PrinterProvider.OCTOPRINT:
         app, sim = mock_octoprint.create_app(total_seconds=61, api_key="test-key")
         server = start_server(app)
         request.addfinalizer(server.stop)
-        connection = {"octoprint_url": server.base_url, "octoprint_api_key": "test-key"}
+        printer = build_printer(
+            e2e_db,
+            provider=provider,
+            octoprint_url=server.base_url,
+            octoprint_api_key="test-key",
+        )
     else:
         raise ValueError(provider)
     sim.speed = 0
     sim.start("demo.gcode")
-    return build_printer(e2e_db, provider=provider, **connection)
+    return printer
+
+
+@pytest.fixture
+def native_printer(request: pytest.FixtureRequest, e2e_db: Session) -> Printer:
+    def serve(app: Starlette) -> RunningServer:
+        server = start_server(app)
+        request.addfinalizer(server.stop)
+        return server
+
+    provider = request.param
+    if provider is PrinterProvider.CREALITY_LAN:
+        server = serve(mock_creality.printing_device())
+        return build_printer(
+            e2e_db, provider=provider, creality_url=f"ws://127.0.0.1:{server.port}"
+        )
+    if provider is PrinterProvider.DUET:
+        return build_printer(
+            e2e_db,
+            provider=provider,
+            duet_url=serve(mock_duet.printing_device()).base_url,
+        )
+    if provider is PrinterProvider.ULTIMAKER:
+        return build_printer(
+            e2e_db,
+            provider=provider,
+            ultimaker_url=serve(mock_ultimaker.printing_device()).base_url,
+        )
+    if provider is PrinterProvider.RAISE3D:
+        app, pro2 = mock_raise3d.create_app()
+        return build_printer(
+            e2e_db,
+            provider=provider,
+            raise3d_url=serve(app).base_url,
+            raise3d_password=pro2.password,
+        )
+    if provider is PrinterProvider.FLASHFORGE:
+        app, device = mock_flashforge.create_app("ad5x")
+        return build_printer(
+            e2e_db,
+            provider=provider,
+            flashforge_url=serve(app).base_url,
+            flashforge_serial=device.serial,
+            flashforge_check_code=device.check_code,
+        )
+    raise ValueError(provider)
 
 
 async def _sample(printer, path, at=_START):
@@ -98,7 +155,7 @@ async def _poll(hub, printer):
     status = status_from_reply(await client.query_status())
     assert status is not None
     await hub._handle_status(
-        printer.id, status, client=client, provider=client.provider
+        printer.id, status, client=client, provider=printer.provider
     )
 
 
@@ -142,8 +199,22 @@ class TestPrinterTelemetry:
             ("snapmaker_u1", "snapmaker_u1", "extruder2", None, 220, 34),
             ("snapmaker_u1", "snapmaker_u1", "extruder3", None, 205, 34),
             ("sovol_sv08", "sovol_sv08", "extruder", None, 215, None),
-            ("sovol_sv08_max", "sovol_sv08", "extruder", "chamber_temp", 215, 36),
-            ("sovol_zero", "sovol_zero", "extruder", "chamber_heater", 215, 36),
+            (
+                "sovol_sv08_max",
+                "sovol_sv08",
+                "extruder",
+                "heater_generic chamber_temp",
+                215,
+                36,
+            ),
+            (
+                "sovol_zero",
+                "sovol_zero",
+                "extruder",
+                "heater_generic chamber_heater",
+                215,
+                36,
+            ),
             ("sovol_sv06_ace", "sovol_sv06_ace", "extruder", None, 215, None),
             ("sovol_sv06_plus_ace", "sovol_sv06_ace", "extruder", None, 215, None),
         ],
@@ -156,14 +227,15 @@ class TestPrinterTelemetry:
         profile,
         variant,
         tool,
-        heater,
+        heater: ChamberSource | None,
         nozzle,
-        chamber,
+        chamber: float | None,
     ):
         app, state = mock_printer.create_app(profile=profile)
         state.active_extruder = tool
-        if heater:
-            state.chamber_temperatures[f"heater_generic {heater}"] = chamber
+        if heater is not None:
+            assert chamber is not None
+            state.chamber_temperatures[heater] = chamber
         server = start_server(app)
         try:
             printer = build_printer(
@@ -274,9 +346,14 @@ class TestPrinterTelemetry:
             provider = PrinterProvider.MOONRAKER
         server = start_server(app)
         try:
-            printer = build_printer(
-                e2e_db, provider=provider, **{f"{provider.value}_url": server.base_url}
-            )
+            if provider is PrinterProvider.OCTOPRINT:
+                printer = build_printer(
+                    e2e_db, provider=provider, octoprint_url=server.base_url
+                )
+            else:
+                printer = build_printer(
+                    e2e_db, provider=provider, moonraker_url=server.base_url
+                )
             await _sample(printer, telemetry_path)
         finally:
             server.stop()
@@ -383,7 +460,7 @@ class TestPrinterTelemetry:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("provider", "expected"),
+        ("native_printer", "expected"),
         [
             (PrinterProvider.CREALITY_LAN, (255.02, 99.37, 0.99, 0.15, 34, 1)),
             (PrinterProvider.RAISE3D, (276, 99, 0.011019070148468018, 0.5, None, 1)),
@@ -394,46 +471,16 @@ class TestPrinterTelemetry:
             (PrinterProvider.DUET, (218.5, 59.5, 0.25, 0.5, None, 1.25)),
             (PrinterProvider.FLASHFORGE, (218.62, 54.8, 0.611906, 0, None, 1)),
         ],
+        indirect=["native_printer"],
     )
     async def test_records_native_measurements(
-        self, api, e2e_db, telemetry_path, provider, expected
-    ):
-        if provider is PrinterProvider.CREALITY_LAN:
-            app = mock_creality.printing_device()
-        elif provider is PrinterProvider.DUET:
-            app = mock_duet.printing_device()
-        elif provider is PrinterProvider.ULTIMAKER:
-            app = mock_ultimaker.printing_device()
-        elif provider is PrinterProvider.RAISE3D:
-            app, pro2 = mock_raise3d.create_app()
-        else:
-            app, device = mock_flashforge.create_app("ad5x")
-        server = start_server(app)
-        try:
-            if provider is PrinterProvider.CREALITY_LAN:
-                connection = {"creality_url": f"ws://127.0.0.1:{server.port}"}
-            elif provider is PrinterProvider.DUET:
-                connection = {"duet_url": server.base_url}
-            elif provider is PrinterProvider.ULTIMAKER:
-                connection = {"ultimaker_url": server.base_url}
-            elif provider is PrinterProvider.RAISE3D:
-                connection = {
-                    "raise3d_url": server.base_url,
-                    "raise3d_password": pro2.password,
-                }
-            else:
-                connection = {
-                    "flashforge_url": server.base_url,
-                    "flashforge_serial": device.serial,
-                    "flashforge_check_code": device.check_code,
-                }
-            printer = build_printer(e2e_db, provider=provider, **connection)
-            await _sample(printer, telemetry_path)
-        finally:
-            server.stop()
+        self, api, telemetry_path, native_printer: Printer, expected
+    ) -> None:
+        await _sample(native_printer, telemetry_path)
+
         with connect(telemetry_path) as ledger:
             rows = ledger.execute(
                 "SELECT nozzle_c, bed_c, progress, fan, chamber_c, speed FROM printer_telemetry WHERE printer_id = ?",
-                [printer.id],
+                [native_printer.id],
             ).fetchall()
         assert rows == [pytest.approx(expected)]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import TracebackType
+
 import httpx
 import pytest
 from printstash_core.printers.duet import DuetClient
@@ -20,9 +22,14 @@ from printstash_core_testkit import (
 class ConnectionPool(httpx.AsyncHTTPTransport):
     closed = False
 
-    async def __aexit__(self, *exc) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None = None,
+        exc_value: BaseException | None = None,
+        traceback: TracebackType | None = None,
+    ) -> None:
         self.closed = True
-        await super().__aexit__(*exc)
+        await super().__aexit__(exc_type, exc_value, traceback)
 
     async def aclose(self) -> None:
         self.closed = True

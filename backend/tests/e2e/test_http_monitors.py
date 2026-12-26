@@ -27,7 +27,7 @@ async def monitor(api, superuser_headers, request):
             "name": "Workshop",
             f"{provider}_url": server.base_url,
         }
-        if provider == "raise3d":
+        if isinstance(device, mock_raise3d.Raise3DDevice):
             config["raise3d_password"] = device.password
         registered = await api.post(
             "/api/v1/printers", headers=superuser_headers, json=config

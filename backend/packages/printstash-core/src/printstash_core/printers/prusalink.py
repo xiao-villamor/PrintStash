@@ -165,7 +165,7 @@ class _ReplayableFileStream(httpx.AsyncByteStream):
         self.path = path
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        file = await asyncio.to_thread(self.path.open, "rb")
+        file = await asyncio.to_thread(lambda: self.path.open("rb"))
         try:
             while chunk := await asyncio.to_thread(file.read, 1024 * 1024):
                 yield chunk

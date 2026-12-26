@@ -1,18 +1,25 @@
 """A LAN monitor authenticates every status request against the paired printer."""
 
+from collections.abc import Iterator
+
 import httpx
 import pytest
 from printstash_core.printers import ProviderError
-from printstash_core_testkit.mock_flashforge import create_app
+from printstash_core_testkit.mock_flashforge import FlashForgeDevice, create_app
 
-from app.db.models import PrinterProvider
-from app.modules.printing.printer_provider import build_provider_registry
+from app.db.models import Printer, PrinterProvider
+from app.modules.printing.printer_provider import (
+    FlashForgeProvider,
+    build_provider_registry,
+)
 from tests.factories import printer_config
 from tests.fakes.server import start_server
 
 
 @pytest.fixture
-def printer(request):
+def printer(
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[FlashForgeDevice, Printer]]:
     app, device = create_app(getattr(request, "param", "5m"))
     server = start_server(app)
     try:
@@ -29,11 +36,17 @@ def printer(request):
         server.stop()
 
 
+def _flashforge_provider(config: Printer) -> FlashForgeProvider:
+    provider = build_provider_registry()(config)
+    assert isinstance(provider, FlashForgeProvider)
+    return provider
+
+
 class TestFlashForge:
     @pytest.mark.asyncio
     async def test_reads_native_status_over_http(self, printer):
         device, config = printer
-        provider = build_provider_registry()(config)
+        provider = _flashforge_provider(config)
 
         snapshot = await provider.query_snapshot()
 
@@ -45,6 +58,8 @@ class TestFlashForge:
         assert snapshot.print.remaining_minutes == 2
         assert snapshot.print.external_current_layer == 10
         assert snapshot.print.external_total_layers == 40
+        assert snapshot.extruder is not None
+        assert snapshot.bed is not None
         assert snapshot.extruder.temperature == 218.5
         assert snapshot.bed.temperature == 59.5
         assert snapshot.fan_speed == 0.5
@@ -54,7 +69,7 @@ class TestFlashForge:
     async def test_refuses_an_unpaired_client(self, printer):
         device, config = printer
         config.flashforge_check_code = "wrong-code"
-        provider = build_provider_registry()(config)
+        provider = _flashforge_provider(config)
 
         with pytest.raises(ProviderError) as failure:
             await provider.query_snapshot()
@@ -90,17 +105,19 @@ class TestFlashForge:
                 flashforge_serial=device.serial,
                 flashforge_check_code=device.check_code,
             )
-            snapshot = await build_provider_registry()(config).query_snapshot()
+            snapshot = await _flashforge_provider(config).query_snapshot()
         finally:
             server.stop()
 
         assert snapshot.state == state
         assert snapshot.print.remaining_minutes == minutes
         assert snapshot.print.external_current_layer == layer
+        assert snapshot.extruder is not None
         assert snapshot.extruder.temperature == temperature
         assert snapshot.print.slicer_filament_g == estimate
         assert snapshot.print.filament_used is None
         if trace == "creator5-pro-example":
+            assert snapshot.chamber is not None
             assert snapshot.chamber.temperature == 38.2
         else:
             assert snapshot.chamber is None
@@ -110,7 +127,7 @@ class TestFlashForge:
     @pytest.mark.parametrize("printer", ["creator5-pro"], indirect=True)
     async def test_replays_tool_changes(self, printer):
         device, config = printer
-        provider = build_provider_registry()(config)
+        provider = _flashforge_provider(config)
         expected = [
             ("printing", 1, 215, 215, 22, 16),
             ("printing", 12, 209, 210, 26, 14),
@@ -121,6 +138,8 @@ class TestFlashForge:
         async with httpx.AsyncClient(base_url=config.flashforge_url) as control:
             for index, row in enumerate(expected):
                 snapshot = await provider.query_snapshot()
+                assert snapshot.chamber is not None
+                assert snapshot.extruder is not None
                 assert (
                     snapshot.state,
                     snapshot.print.external_current_layer,
@@ -142,12 +161,13 @@ class TestFlashForge:
     @pytest.mark.parametrize("printer", ["ad5x-finish"], indirect=True)
     async def test_replays_an_ad5x_completion(self, printer):
         device, config = printer
-        provider = build_provider_registry()(config)
+        provider = _flashforge_provider(config)
 
         printing = await provider.query_snapshot()
         assert device.advance()
         finished = await provider.query_snapshot()
 
+        assert printing.extruder is not None
         assert printing.extruder.temperature == pytest.approx(220.22)
         assert printing.print.remaining_minutes == 14
         assert finished.print.remaining_minutes is None

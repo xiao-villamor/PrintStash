@@ -210,14 +210,12 @@ def build_routing_snapshot(
     if printer_ids:
         for row in session.exec(
             select(PrinterMaterialSlot).where(
-                PrinterMaterialSlot.printer_id.in_(printer_ids)  # type: ignore[union-attr]
+                col(PrinterMaterialSlot.printer_id).in_(printer_ids)
             )
         ).all():
             slots_by_printer.setdefault(row.printer_id, []).append(row)
         for row in session.exec(
-            select(PrinterTool).where(
-                PrinterTool.printer_id.in_(printer_ids)  # type: ignore[union-attr]
-            )
+            select(PrinterTool).where(col(PrinterTool.printer_id).in_(printer_ids))
         ).all():
             tools_by_printer.setdefault(row.printer_id, []).append(row)
     requirements_by_file: dict[int, list[ArtifactMaterialRequirement]] = {}
@@ -237,13 +235,13 @@ def build_routing_snapshot(
             )
         for row in session.exec(
             select(ArtifactMaterialRequirement).where(
-                ArtifactMaterialRequirement.file_id.in_(file_ids)  # type: ignore[union-attr]
+                col(ArtifactMaterialRequirement.file_id).in_(file_ids)
             )
         ).all():
             requirements_by_file.setdefault(row.file_id, []).append(row)
         for file_id, nozzle in session.exec(
             select(Metadata.file_id, Metadata.nozzle_diameter_mm).where(
-                Metadata.file_id.in_(file_ids)  # type: ignore[union-attr]
+                col(Metadata.file_id).in_(file_ids)
             )
         ).all():
             nozzle_by_file[int(file_id)] = nozzle
