@@ -40,9 +40,10 @@ class TestPrintFailureCategoriesMigration:
             command.upgrade(config, _PREVIOUS)
         engine = create_engine(url)
         try:
-            with orm_writable(engine), Session(engine) as session:
+            with orm_writable(engine, seed_printers=True), Session(engine) as session:
                 vault = build_statistics_vault(session)
                 job_id = vault.failed.id
+                assert job_id is not None
             run_migrations(url)
             key = (AnalyticsFactKind.PRINT_JOB, job_id)
             with Session(engine) as session:

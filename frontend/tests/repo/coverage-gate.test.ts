@@ -149,6 +149,18 @@ describe("coverage floors", () => {
     expect(result.status).toBe(0);
   });
 
+  test.each([0, 100])("accepts a re-export with zero counts reported with percentage %i", (pct) => {
+    const result = runGate(100, {
+      edit(prefix, _total, files) {
+        if (prefix) return;
+        const empty = files.at(-1)!;
+        empty.statements.pct = pct;
+        empty.branches.pct = pct;
+      },
+    });
+    expect(result.status).toBe(0);
+  });
+
   test("accepts a measured area without branches", () => {
     const result = runGate(100, {
       edit(prefix, total, files) {
@@ -289,6 +301,7 @@ describe("coverage floors", () => {
   test.each([
     ["missing metric", undefined],
     ["null metric", null],
+    ["invented percentage without branches", { total: 0, covered: 0, skipped: 0, pct: 50 }],
     ["invalid skipped count", { total: 100, covered: 100, skipped: -1, pct: 100 }],
     ["negative count", { total: -1, covered: -1, pct: 100 }],
     ["fractional count", { total: 100, covered: 99.5, pct: 99.5 }],

@@ -264,7 +264,11 @@ test.describe("Browser onboarding", () => {
           url.searchParams.get("type") === "all" &&
           url.searchParams.get("sort") === "date-desc",
       );
-      await page.getByRole("button", { name: "Resume the getting-started guide" }).press("Enter");
+      const resume = page.getByRole("button", { name: "Resume the getting-started guide" });
+      await expect(resume).toBeVisible();
+      await resume.focus();
+      await expect(resume).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect(page).toHaveURL(/\/getting-started$/);
       await page.goto("/");
       await page.getByRole("button", { name: "Don't show again", exact: true }).click();

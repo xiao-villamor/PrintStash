@@ -196,7 +196,7 @@ _V0121_POSTGRES_DDL_B85 = (
 
 
 @contextmanager
-def orm_writable(engine: Engine) -> Generator[None]:
+def orm_writable(engine: Engine, *, seed_printers: bool = False) -> Generator[None]:
     """Let the current ORM factories seed a database at an older revision.
 
     The factories build rows through the current models, which map every
@@ -215,7 +215,8 @@ def orm_writable(engine: Engine) -> Generator[None]:
         schema = inspect(connection)
         existing = set(schema.get_table_names())
         legacy_provider = (
-            "printers" in existing
+            seed_printers
+            and "printers" in existing
             and connection.dialect.name == "postgresql"
             and any(
                 column["name"] == "provider"

@@ -128,7 +128,8 @@ function validMetric(value) {
     skipped > total
   )
     return false;
-  return pct === (total === 0 ? 100 : Math.floor((100_000 * covered) / total / 10) / 100);
+  if (total === 0) return pct === 0 || pct === 100;
+  return pct === Math.floor((100_000 * covered) / total / 10) / 100;
 }
 
 function reportProblem(total, files) {

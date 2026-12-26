@@ -289,14 +289,13 @@ test.describe("Klipper printer dashboard", () => {
     });
     expect(registered.status()).toBe(201);
     const printer: PrinterRead = await registered.json();
-    const printerJobs = async (): Promise<PrintJobRead[]> => {
+    let submittedFileId: number | undefined;
+    const queued = async (): Promise<PrintJobRead[]> => {
       const response = await page.request.get("/api/v1/fleet/queue");
       expect(response.ok()).toBe(true);
       const jobs: PrintJobRead[] = await response.json();
-      return jobs.filter((job) => job.printer_id === printer.id);
+      return jobs.filter((job) => job.printer_id === printer.id && job.file_id === submittedFileId);
     };
-    const existing = new Set((await printerJobs()).map((job) => job.id));
-    const queued = async () => (await printerJobs()).filter((job) => !existing.has(job.id));
     try {
       const routing = await page.request.patch(`/api/v1/fleet/printers/${printer.id}/routing`, {
         data: { drain_mode: true },
@@ -319,6 +318,8 @@ test.describe("Klipper printer dashboard", () => {
         async (route) => {
           const response = await route.fetch();
           expect(response.status()).toBe(201);
+          const submitted: PrintJobRead = await response.json();
+          submittedFileId = submitted.file_id;
           await route.abort("failed");
         },
         { times: 1 },
