@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Optional
 
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -109,6 +110,23 @@ def _local_presets(
     return local
 
 
+def _has_linked_presets(session: Session) -> bool:
+    linked = col(FilamentProfile.spoolman_filament_id).is_not(None)
+    return session.exec(select(FilamentProfile.id).where(linked)).first() is not None
+
+
+def _serialize_syncs(session: Session) -> None:
+    """Hold the inventory read through commit.
+
+    Row locks alone are not enough on PostgreSQL: a sync that waits for another
+    one's rows does not see the presets that one inserted.
+    """
+    if session.get_bind().dialect.name == "postgresql":
+        session.exec(select(func.pg_advisory_xact_lock(72816409541))).one()
+    else:
+        begin_write(session, immediate=True)
+
+
 async def sync_from_spoolman(session: Session) -> SyncResult:
     """Pull Spoolman filaments and reconcile local presets.
 
@@ -121,7 +139,11 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
     client = get_spoolman_client(session)
     filaments = await client.list_filaments()
 
-    begin_write(session, immediate=True)
+    if not filaments and not _has_linked_presets(session):
+        session.commit()
+        return SyncResult()
+
+    _serialize_syncs(session)
     linked = session.exec(
         select(FilamentProfile)
         .where(col(FilamentProfile.spoolman_filament_id).is_not(None))

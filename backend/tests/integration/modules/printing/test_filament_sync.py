@@ -6,7 +6,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.db.models import FilamentProfile
 from app.modules.administration import runtime_config
@@ -157,6 +157,21 @@ class TestSync:
             select(FilamentProfile).where(FilamentProfile.name == "PLA Black")
         ).one()
         assert prof.spoolman_filament_id is None  # reverted to local, still present
+
+    def test_empty_sync_ignores_a_busy_database(self, tmp_path):
+        engine = create_engine(
+            f"sqlite:///{tmp_path / 'busy.sqlite'}", connect_args={"timeout": 0}
+        )
+        SQLModel.metadata.create_all(engine)
+        try:
+            with Session(engine) as session, engine.connect() as writer:
+                _enable(session)
+                writer.exec_driver_sql("BEGIN IMMEDIATE")
+                result = _sync(session, [])
+        finally:
+            engine.dispose()
+
+        assert set(result.as_dict().values()) == {0}
 
     def test_disabled_raises(self, db_session: Session):
         with pytest.raises(SpoolmanError):
