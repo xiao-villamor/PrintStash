@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlmodel import col
 
 from app.db.models import (
@@ -73,7 +73,7 @@ def projected_failure_category():
     ).label("failure_category")
 
 
-def confirmed_terminal_print():
+def confirmed_terminal_print() -> ColumnElement[bool]:
     """A read-only monitor losing a live job does not establish a failed print."""
     recorded_provider = (
         select(col(ProductionAttempt.provider))

@@ -107,6 +107,7 @@
     "app/db/models",
     "app/db/notification_edit_contracts_v1.py",
     "app/db/printer_edit_contracts_v1.py",
+    "app/db/printer_edit_contracts_v2.py",
     "app/db/profile_edit_contracts_v1.py",
     "app/db/search_edit_contracts_v1.py",
     "app/db/search_vector.py",

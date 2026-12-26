@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Hashable, Sequence
 from contextvars import ContextVar
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from sqlalchemy import event, insert, inspect
+from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.orm import Session as SASession
+from sqlmodel import SQLModel
 
 from app.core.time import utcnow
 from app.db.models import AuditLog
@@ -184,8 +187,12 @@ def _write_entries(session: SASession, entries: list[_Entry]) -> None:
 
 
 def insert_audited_rows(
-    session: SASession, rows: list, correlation_key, *, log_identity: bool = False
-) -> dict[Any, int]:
+    session: SASession,
+    rows: Sequence[SQLModel],
+    correlation_key: Hashable,
+    *,
+    log_identity: bool = False,
+) -> dict[Hashable, int]:
     """Insert one type of new row; the caller's key is unique within this batch.
 
     RETURNING order varies by dialect. Use the returned business key to tie
@@ -195,15 +202,16 @@ def insert_audited_rows(
     """
     if not rows:
         return {}
-    columns = (
-        correlation_key if isinstance(correlation_key, tuple) else (correlation_key,)
+    columns = cast(
+        "tuple[QueryableAttribute[Hashable], ...]",
+        correlation_key if isinstance(correlation_key, tuple) else (correlation_key,),
     )
-    table = columns[0].class_
+    table = columns[0].parent.class_
 
-    def key_for(values: tuple[Any, ...]) -> Any:
+    def key_for(values: tuple[Hashable, ...]) -> Hashable:
         return values[0] if len(values) == 1 else values
 
-    identities: dict[Any, int] = {
+    identities: dict[Hashable, int] = {
         key_for(tuple(values)): identity
         for *values, identity in session.execute(
             insert(table)

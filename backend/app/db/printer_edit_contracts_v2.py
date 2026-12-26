@@ -1,6 +1,6 @@
 """Frozen printer settings edit trigger including native LAN connection fields."""
 
-from sqlalchemy import DDL, Connection, event, inspect
+from sqlalchemy import DDL, Connection, MetaData, event, inspect
 from sqlalchemy.engine.mock import MockConnection
 from sqlmodel import SQLModel
 
@@ -70,7 +70,9 @@ def uninstall(connection: Connection | MockConnection) -> None:
         raise ValueError("printer_edit_contract_dialect_unsupported")
 
 
-def _fresh_contract(metadata, connection: Connection, **_kwargs) -> None:
+def _fresh_contract(
+    metadata: MetaData, connection: Connection, **_kwargs: object
+) -> None:
     if (
         isinstance(connection, Connection)
         and "printers" in inspect(connection).get_table_names()
