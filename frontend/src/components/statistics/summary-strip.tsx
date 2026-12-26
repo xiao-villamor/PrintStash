@@ -56,6 +56,7 @@ export function SummaryStrip({
             better={item.better}
             series={item.series}
             seriesMax={item.seriesMax}
+            fitSparkline={fill}
             size="md"
             // A filled strip is a panel's body, so its cells keep the panel's inset
             // and line up with its title; a fixed preview packs tighter.

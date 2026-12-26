@@ -84,6 +84,7 @@
 
 ### Fixed
 
+- **Last 30 days.** The full-width Home widget now fits all six readings and both trend lines without an internal scrollbar.
 - **Home.** Opening or closing the sidebar no longer makes widgets slide a second time. Lists adjust to the available space once the sidebar settles.
 - **Keyboard shortcuts.** The dialog now scales smoothly as it fades in and out. With reduced motion enabled, it stays at full size.
 - **Printer readings and history.** The telemetry chart and [series API](docs/statistics.md#printer-telemetry-series-api) now report half fan speed as 50%. Chamber temperature reaches the chart even when it comes from a chamber heater. The printer heading follows live pauses. Moonraker history sync keeps separate runs whose start times round to the same microsecond.
