@@ -13,7 +13,6 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
-import type { InboxItem } from "../../src/types";
 import { captureFixtureForReview, collectPageProblems, useMockApi } from "./_setup";
 
 useMockApi();
@@ -23,37 +22,9 @@ async function seedCapture(page: Page) {
     data: { url: "https://www.printables.com/model/41-capture-bracket" },
   });
   expect(response.status()).toBe(201);
-  return response;
 }
 
 test.describe("pending imports", () => {
-  test("defers rendering distant captures without removing their rows", async ({ page }) => {
-    const response = await seedCapture(page);
-    const capture: InboxItem = await response.json();
-    await page.addInitScript(() => localStorage.setItem("printstash.collections-pane.1", "closed"));
-    await page.route(
-      (url) => url.pathname === "/api/v1/inbox",
-      async (route) => {
-        await route.fulfill({
-          json: Array.from({ length: 500 }, (_, index) => ({ ...capture, id: index + 41 })),
-        });
-      },
-    );
-    await page.goto("/inbox");
-
-    const rows = page.locator('ul[aria-label="Captures"] > li');
-    const titles = rows.locator("h3");
-    await expect(titles).toHaveCount(500);
-    const renderedCount = () =>
-      titles.evaluateAll(
-        (items) =>
-          items.filter((item) => item.checkVisibility({ contentVisibilityAuto: true })).length,
-      );
-    await expect.poll(renderedCount).toBeLessThan(100);
-    await rows.last().evaluate((row) => row.scrollIntoView());
-    await expect(rows.last().getByRole("link", { name: "Review" })).toBeInViewport();
-  });
-
   test("pending imports render as a responsive review queue", async ({ page }) => {
     const problems = await collectPageProblems(page);
     await page.setViewportSize({ width: 390, height: 844 });

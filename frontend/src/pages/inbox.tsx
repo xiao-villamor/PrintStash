@@ -33,8 +33,6 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { InboxItem } from "@/types";
 
-const EAGER_ROW_LIMIT = 100;
-
 export interface InboxPageDeps {
   listPendingImports: typeof listPendingImports;
   capturePendingImport?: typeof inboxApi.capturePendingImport;
@@ -297,7 +295,6 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
                 <ImportRow
                   key={item.id}
                   item={item}
-                  deferRendering={visibleItems.length > EAGER_ROW_LIMIT}
                   age={timeAgo(item.completed_at || item.created_at)}
                   retry={retryItem}
                   deleting={deletingId === item.id}
