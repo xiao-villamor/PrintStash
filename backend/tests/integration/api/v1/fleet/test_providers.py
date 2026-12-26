@@ -5,8 +5,10 @@ from dataclasses import replace
 
 import pytest
 from printstash_core.printers import Capability, PrintArtifactFormat
+from pydantic import SecretStr
 from sqlmodel import select
 
+from app.core.config import settings
 from app.db.models import (
     FileRevisionStatus,
     PrinterDispatchLease,
@@ -58,6 +60,35 @@ def _queue(client, headers, artifact):
 
 
 class TestFleetProviders:
+    @pytest.mark.parametrize("provider", list(MONITORING_PROVIDERS))
+    def test_scopes_writes(self, db_session, provider, monkeypatch):
+        printer = build_printer(db_session, provider=provider)
+        registry = printer_provider.build_provider_registry()
+        field = (
+            "creality_url"
+            if provider == PrinterProvider.CREALITY_LAN
+            else f"{provider.value}_url"
+        )
+        base_url = getattr(printer, field)
+        key = f"{provider.value}:{printer.id}:{base_url}"
+        assert not registry(printer).capabilities.can_start
+        monkeypatch.setitem(
+            settings.frozen.native_printer_queues,
+            key,
+            SecretStr("id:key" if provider == PrinterProvider.ULTIMAKER else "enabled"),
+        )
+        caps = registry(printer).capabilities
+        assert caps.can_start and caps.can_upload
+        assert caps.can_pause and caps.can_resume and caps.can_cancel
+        assert not caps.can_send_gcode
+        assert caps.accepts_format(PrintArtifactFormat.GCODE_TEXT)
+        assert not caps.accepts_format(PrintArtifactFormat.BGCODE_BINARY)
+        assert not registry(
+            build_printer(db_session, provider=provider)
+        ).capabilities.can_start
+        setattr(printer, field, base_url.replace("://", "://other-"))
+        assert not registry(printer).capabilities.can_start
+
     def test_checks_the_default_against_the_serving_registry(
         self, client, auth_headers, db_session
     ):

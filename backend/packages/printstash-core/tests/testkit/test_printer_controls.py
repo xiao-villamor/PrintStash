@@ -190,6 +190,51 @@ class TestReports:
         assert told[0]["params"][0]["print_stats"]["state"] == "printing"
 
 
+class TestKlipperRestart:
+    def test_forgets_the_subscription_but_keeps_the_line_open(self) -> None:
+        app, state = create_app(print_seconds=600)
+        printer = TestClient(app)
+        subscribe = {
+            "method": "printer.objects.subscribe",
+            "params": {"objects": {"print_stats": ["state"]}},
+        }
+        with printer.websocket_connect("/websocket") as line:
+            line.send_json({"id": 1, **subscribe})
+            line.receive_json()
+            state.stop_klipper()
+            while (left := line.receive_json())["method"] == "notify_status_update":
+                pass
+            line.send_json({"id": 2, **subscribe})
+            refused = line.receive_json()
+            state.start_klipper()
+            ready = line.receive_json()
+            line.send_json({"id": 3, **subscribe})
+            accepted = line.receive_json()
+
+        assert left["method"] == "notify_klippy_disconnected"
+        assert refused["error"]["code"] == 503
+        assert ready["method"] == "notify_klippy_ready"
+        assert accepted["result"]["status"] == {"print_stats": {"state": "standby"}}
+
+    def test_refuses_printer_requests_while_klipper_is_away(self) -> None:
+        app, state = create_app()
+        printer = TestClient(app)
+        state.stop_klipper()
+
+        assert printer.get("/printer/objects/query").status_code == 503
+        assert printer.get("/server/info").json()["result"]["klippy_connected"] is False
+
+    def test_ends_a_running_print_in_the_history(self) -> None:
+        app, state = create_app(print_seconds=600, controls=True)
+        printer = TestClient(app)
+        _upload(printer)
+        _start(printer)
+        state.stop_klipper()
+        [run] = printer.get("/server/history/list").json()["result"]["jobs"]
+
+        assert run["status"] == "klippy_disconnect"
+
+
 class TestHeaters:
     def test_keeps_a_sample_of_each_heater(self, printer: TestClient) -> None:
         _upload(printer)

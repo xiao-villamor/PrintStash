@@ -75,6 +75,7 @@ from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
     PrusaLinkProvider,
+    UltiMakerProvider,
     capabilities_for_provider,
 )
 from app.modules.storage.artifact_content import (
@@ -353,13 +354,18 @@ async def transfer_artifact(
                     provider if isinstance(provider, PrusaLinkProvider) else None
                 )
                 storage_root = None
+                combined = (
+                    provider.native_queue
+                    if isinstance(provider, UltiMakerProvider) and start_print
+                    else None
+                )
                 if prusalink is not None:
                     storage_root = await prusalink.upload_with_storage(
                         local, remote_filename
                     )
-                else:
+                elif combined is None:
                     await provider.upload(local, remote_filename)
-                if printer_id is not None:
+                if printer_id is not None and combined is None:
                     assert artifact.id is not None
                     await asyncio.to_thread(
                         record_upload,
@@ -456,6 +462,8 @@ async def transfer_artifact(
                                     else None
                                 ),
                             )
+                        elif combined is not None:
+                            await combined.submit(local, remote_filename)
                         else:
                             await provider.start(remote_filename)
                     except Exception as exc:

@@ -17,9 +17,10 @@ live tracking saw start outside PrintStash.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from itertools import batched
 
 from printstash_core.printers import (
     Capability,
@@ -29,7 +30,7 @@ from printstash_core.printers import (
     ProviderRun,
     RunOutcome,
 )
-from sqlalchemy import func, or_
+from sqlalchemy import NotNullable, func, or_
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
@@ -62,6 +63,7 @@ from app.modules.printing import (
     print_spools,
     production_attempts,
     production_costing,
+    revision_names,
     spool_consumption,
     spool_receipts,
 )
@@ -73,6 +75,7 @@ from app.modules.printing.printer_reports import (
     ReportedRun,
     epoch_instant,
 )
+from app.modules.printing.revision_names import LibraryRevision
 from app.modules.printing.start_evidence import (
     CLOCK_ERROR_LIMIT,
     RunAge,
@@ -129,11 +132,29 @@ class _Run:
     run: ProviderRun
     name: str
     # The Library revision it is attributed to; None for an unattributed run.
-    file_id: int | None
-    model_id: int | None
+    revision: LibraryRevision | None
     state: PrintJobState
     started_at: datetime
     finished_at: datetime | None
+
+    @property
+    def file_id(self) -> int | None:
+        return self.revision.file_id if self.revision is not None else None
+
+    @property
+    def model_id(self) -> int | None:
+        return self.revision.model_id if self.revision is not None else None
+
+    def logged_as(self, remote_filename: str) -> bool:
+        """Whether a manual log of this run would carry this filename.
+
+        A person logs the stored revision, whose name can differ from the
+        printer's: it may be in a folder there or extracted from its archive.
+        """
+        name = remote_filename.lower()
+        return name == self.name or (
+            self.revision is not None and name == self.revision.filename.lower()
+        )
 
     @property
     def midpoint(self) -> datetime:
@@ -436,7 +457,13 @@ def _pair_recorded_attempts(
                     continue
                 elif _id_match(run, job):
                     candidates.append((-2.0, run.index, job))
-        for job in by_name.get(run.name, ()):
+        named = by_name.get(run.name, [])
+        if run.revision is not None:
+            stored_name = run.revision.filename.lower()
+            if stored_name != run.name:
+                logged = by_name.get(stored_name, [])
+                named = named + [job for job in logged if job.source == "manual"]
+        for job in named:
             if isinstance(job, PrintJob) and job.source == "manual":
                 continue
             if isinstance(job, PrintJob) and job.id in selected_dispatches:
@@ -477,7 +504,11 @@ def _pair_recorded_attempts(
             for run in runs
             if run.index not in pairs
             and run.model_id == job.model_id
-            and run.name == job.remote_filename.lower()
+            and (
+                run.logged_as(job.remote_filename)
+                if job.source == "manual"
+                else run.name == job.remote_filename.lower()
+            )
         ]
         if not remaining:
             continue
@@ -493,52 +524,92 @@ def _pair_recorded_attempts(
     return pairs
 
 
-def _model_files(session: Session, model_id: int) -> dict[str, tuple[int, int]]:
-    """This Model's G-code revisions by lower-case filename (newest wins)."""
-    rows = session.exec(
-        select(col(File.id), col(File.original_filename))
-        .where(File.model_id == model_id)
-        .where(live(File))
-        .where(File.file_type == FileType.GCODE)
-        .order_by(col(File.version).asc())
-    ).all()
-    return {
-        name.lower(): (file_id, model_id)
-        for file_id, name in rows
-        if file_id is not None
-    }
+def _revisions_named(
+    session: Session,
+    remote_names: Collection[str],
+    model_id: int | None,
+    sentinel_model_id: int | None,
+) -> dict[str, list[LibraryRevision]]:
+    """G-code revisions by lower-case filename, oldest version first.
 
-
-def _library_files(
-    session: Session, names: Iterable[str], sentinel_model_id: int | None
-) -> dict[str, tuple[int, int]]:
-    """The one Library G-code revision each filename names, where unique.
-
-    A filename that more than one Model uses names no revision: the run stays
-    unattributed rather than being credited to a guess.
+    This Model's files are all read, so any case compares in Python; SQLite's
+    lower() folds ASCII only. Other Models' files are read by name.
     """
-    wanted = sorted(set(names))
-    found: dict[str, dict[int, tuple[int, int]]] = {}
-    for offset in range(0, len(wanted), 500):
-        query = (
-            select(col(File.id), col(File.model_id), col(File.original_filename))
-            .where(
-                func.lower(File.original_filename).in_(wanted[offset : offset + 500])
-            )
-            .where(live(File))
-            .where(File.file_type == FileType.GCODE)
-            .order_by(col(File.version).asc())
+    wanted = {revision_names.basename(name) for name in remote_names}
+    wanted.update(
+        archive
+        for name in remote_names
+        if (archive := revision_names.sliced_archive_name(name)) is not None
+    )
+    base = select(
+        File.version,
+        NotNullable(col(File.id)),
+        File.model_id,
+        File.original_filename,
+    ).where(live(File), File.file_type == FileType.GCODE)
+    if sentinel_model_id is not None:
+        base = base.where(col(File.model_id) != sentinel_model_id)
+    queries = [
+        base.where(
+            func.lower(File.original_filename).in_({name.lower() for name in batch})
+            | col(File.original_filename).in_(batch)
         )
-        if sentinel_model_id is not None:
-            query = query.where(col(File.model_id) != sentinel_model_id)
-        for file_id, model_id, name in session.exec(query).all():
-            if file_id is not None:
-                found.setdefault(name.lower(), {})[model_id] = (file_id, model_id)
-    return {
-        name: next(iter(models.values()))
-        for name, models in found.items()
-        if len(models) == 1
+        for batch in batched(sorted(wanted), 250, strict=False)
+    ]
+    if model_id is not None:
+        queries.append(base.where(File.model_id == model_id))
+    versions = {
+        LibraryRevision(file_id, owner_id, filename): version
+        for query in queries
+        for version, file_id, owner_id, filename in session.exec(query)
     }
+    named: dict[str, list[LibraryRevision]] = {}
+    for revision in sorted(versions, key=lambda row: (versions[row], row.file_id)):
+        named.setdefault(revision.filename.lower(), []).append(revision)
+    return named
+
+
+def _revision_for(
+    remote_name: str, named: dict[str, list[LibraryRevision]], model_id: int | None
+) -> LibraryRevision | None:
+    """The revision a filename stands for, or None rather than a guess.
+
+    A stored filename names the newest revision of the one Model that uses it,
+    or of the Model being imported. Failing that, ``<stem>.gcode`` can come from
+    the sliced archive ``<stem>.gcode.3mf``. That is weaker evidence, so no other
+    Model may use the archive's name, and the whole Library only one revision.
+    """
+    exact = named.get(revision_names.basename(remote_name).lower(), [])
+    if exact:
+        if model_id is not None:
+            exact = [revision for revision in exact if revision.model_id == model_id]
+        return exact[-1] if len({row.model_id for row in exact}) == 1 else None
+    archive = revision_names.sliced_archive_name(remote_name)
+    archives = named.get(archive.lower(), []) if archive is not None else []
+    if model_id is None:
+        return archives[0] if len(archives) == 1 else None
+    return archives[-1] if {row.model_id for row in archives} == {model_id} else None
+
+
+def _attributed_revisions(
+    session: Session,
+    remote_names: Collection[str],
+    model_id: int | None,
+    sentinel_model_id: int | None,
+) -> dict[str, LibraryRevision]:
+    """The Library revision of each printer filename that names one."""
+    marked = revision_names.marked_revisions(session, remote_names)
+    named = _revisions_named(session, remote_names, model_id, sentinel_model_id)
+    found: dict[str, LibraryRevision] = {}
+    for name in remote_names:
+        proven = marked.get(name)
+        if proven is None:
+            revision = _revision_for(name, named, model_id)
+        else:
+            revision = proven if model_id in (None, proven.model_id) else None
+        if revision is not None:
+            found[name] = revision
+    return found
 
 
 def _grams(session: Session, job: PrintJob, used_mm: float) -> float | None:
@@ -650,7 +721,7 @@ def _complete_recorded(
 
 def _select_runs(
     runs: Sequence[ProviderRun],
-    files: dict[str, tuple[int, int]],
+    revisions: Mapping[str, LibraryRevision],
     *,
     require_match: bool,
 ) -> tuple[list[_Run], dict[int, RunImport]]:
@@ -661,8 +732,8 @@ def _select_runs(
     results: dict[int, RunImport] = {}
     for index, reported in enumerate(runs):
         name = reported.filename.lower()
-        match = files.get(name)
-        if match is None and require_match:
+        revision = revisions.get(reported.filename)
+        if revision is None and require_match:
             continue
         started_at = _naive(reported.started_at)
         key = (started_at, reported.run_id)
@@ -670,7 +741,7 @@ def _select_runs(
             reported.run_id is None and reported.started_at in identified
         ):
             results[index] = RunImport(
-                reported, match[0] if match else None, imported=False
+                reported, revision.file_id if revision else None, imported=False
             )
             continue
         seen.add(key)
@@ -679,8 +750,7 @@ def _select_runs(
                 index=index,
                 run=reported,
                 name=name,
-                file_id=match[0] if match else None,
-                model_id=match[1] if match else None,
+                revision=revision,
                 state=_STATES[reported.outcome],
                 started_at=started_at,
                 finished_at=_naive(reported.finished_at)
@@ -724,14 +794,17 @@ def import_runs(
             select(col(Model.id)).where(Model.hash == SENTINEL_MODEL_HASH)
         ).one_or_none()
     )
-    names = {run.filename.lower() for run in runs}
-    files = (
-        _model_files(session, model_id)
-        if model_id is not None
-        else _library_files(session, names, sentinel_model_id)
+    revisions = _attributed_revisions(
+        session, {run.filename for run in runs}, model_id, sentinel_model_id
     )
+    names = {run.filename.lower() for run in runs}
+    logged_names = names | {
+        revision.filename.lower() for revision in revisions.values()
+    }
 
-    selected, results = _select_runs(runs, files, require_match=model_id is not None)
+    selected, results = _select_runs(
+        runs, revisions, require_match=model_id is not None
+    )
 
     # Filenames compare in Python: SQLite's lower() folds ASCII only. An
     # attempt that finished before the oldest reported run cannot be one.
@@ -771,7 +844,8 @@ def import_runs(
                 .order_by(col(PrintJob.id))
                 .with_for_update()
             )
-            if job.remote_filename.lower() in names
+            if job.remote_filename.lower()
+            in (logged_names if job.source == "manual" else names)
             or job.provider_job_id in provider_ids
         ]
         if oldest is not None
@@ -807,7 +881,12 @@ def import_runs(
                 )
                 .order_by(col(ProductionAttempt.id))
             )
-            if attempt.remote_filename.lower() in names
+            if attempt.remote_filename.lower()
+            in (
+                logged_names
+                if attempt.source is ProductionAttemptSource.MANUAL
+                else names
+            )
             or attempt.provider_job_id in provider_ids
         ]
         confirmed_manual_ids = {row.job_id for row in archived if row.is_current}
@@ -855,7 +934,7 @@ def import_runs(
             and recorded_job is not None
             and recorded_job.remote_filename.lower() != run.name
         ):
-            run = replace(run, file_id=None, model_id=None)
+            run = replace(run, revision=None)
         report = _reported_spools(reported)
         if isinstance(recorded_job, ProductionAttempt):
             was_completed = recorded_job.state is PrintJobState.COMPLETED

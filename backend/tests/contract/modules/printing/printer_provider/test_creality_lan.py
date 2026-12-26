@@ -5,11 +5,13 @@ The emulator holds each update until this test advances it.
 """
 
 import asyncio
+import json
 
 import pytest
 from fastapi import FastAPI, WebSocket
-from printstash_core.printers import PrinterSnapshot, ProviderError
+from printstash_core.printers import CrealityLanConfig, PrinterSnapshot, ProviderError
 from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core.printers.native_queue import NativeQueue
 from printstash_core_testkit.mock_creality import CrealityDevice, create_app
 from starlette.responses import RedirectResponse
 
@@ -247,5 +249,107 @@ class TestCrealityLan:
             updated = await client.query_snapshot()
             assert updated.print.run_id == "124"
             assert updated.print.run_started_at == snapshot.print.run_started_at
+        finally:
+            server.stop()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "scenario", ["legacy", "modern", "missing", "busy", "foreign"]
+    )
+    async def test_starts_listed_file(self, scenario):
+
+        emulator = FastAPI()
+        commands = []
+        root = "/usr/data/printer_data/gcodes"
+        filename = "cube.gcode"
+
+        @emulator.websocket("/")
+        async def socket(ws: WebSocket):
+            await ws.accept()
+            if commands:
+                await ws.send_json({"state": 1, "printFileName": filename})
+                return
+            await ws.send_json({"state": 0})
+            assert await ws.receive_json() == {
+                "method": "get",
+                "params": {"reqGcodeFile": 1},
+            }
+            if scenario == "busy":
+                await ws.send_json({"state": 5})
+            elif scenario == "legacy":
+                await ws.send_json(
+                    {
+                        "retGcodeFileInfo": {
+                            "fileInfo": f"bad;{root}:other.gcode:7:1;{root}:{filename}:12:1;"
+                        }
+                    }
+                )
+            else:
+                path = {
+                    "missing": f"{root}/other.gcode",
+                    "foreign": "/tmp/cube.gcode",
+                }.get(scenario, f"{root}/{filename}")
+                await ws.send_json({"retGcodeFileInfo2": [{"path": path}]})
+            message = await ws.receive()
+            if message["type"] == "websocket.receive":
+                commands.append(message["text"])
+
+        server = start_server(emulator)
+        try:
+            queue = NativeQueue(
+                CrealityLanConfig(f"ws://127.0.0.1:{server.port}"), "enabled"
+            )
+            if scenario in ("legacy", "modern"):
+                await queue.start(filename)
+                assert [json.loads(command) for command in commands] == [
+                    {
+                        "method": "set",
+                        "params": {"opGcodeFile": f"printprt:{root}/{filename}"},
+                    }
+                ]
+            else:
+                with pytest.raises(ProviderError):
+                    await queue.start(filename)
+                assert not commands
+        finally:
+            server.stop()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("action", "initial", "params", "terminal"),
+        [
+            ("pause", 1, {"pause": 1}, 5),
+            ("resume", 5, {"pause": 0}, 1),
+            ("cancel", 1, {"stop": 1}, 4),
+            ("cancel", 5, {"stop": 1}, 4),
+            ("pause", 0, None, 0),
+        ],
+    )
+    async def test_confirms_live_control(self, action, initial, params, terminal):
+        emulator = FastAPI()
+        commands = []
+
+        @emulator.websocket("/")
+        async def socket(ws: WebSocket):
+            await ws.accept()
+            await ws.send_json({"state": initial, "printId": "123"})
+            message = await ws.receive()
+            if message["type"] == "websocket.receive":
+                commands.append(json.loads(message["text"]))
+                await ws.send_json({"nozzleTemp": "225.0"})
+                await ws.send_json({"state": terminal})
+
+        server = start_server(emulator)
+        try:
+            queue = NativeQueue(
+                CrealityLanConfig(f"ws://127.0.0.1:{server.port}"), "enabled"
+            )
+            if params is None:
+                with pytest.raises(ProviderError):
+                    await queue.pause()
+                assert not commands
+            else:
+                await getattr(queue, action)()
+                assert commands == [{"method": "set", "params": params}]
         finally:
             server.stop()

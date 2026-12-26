@@ -32,6 +32,14 @@ A CFS slot also names a material, unlike a Box slot. That material can outlive t
 
 [Hub tests](../../backend/tests/integration/modules/printing/test_printer_hub.py) exercise reconnects, simultaneous reports and capture. Raw executor threads need explicit session context to reproduce the worker's database access. Capture stages beside the library so publication can use a hard link across directories on the same filesystem. Cancellation must reach an in-flight download so shutdown can finish.
 
+Moonraker outlives Klipper. When Klipper restarts, Moonraker drops every status subscription and leaves the WebSocket open, so a listener that only watches the socket shows the last report forever. The [Moonraker client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker.py) subscribes again when Moonraker announces that Klipper is ready. Reconnecting instead would raise an offline alert after every print on machines that restart Klipper each time. The client gives up only when Klipper stays away for a minute, and the hub then reports the printer offline and retries. The run tracker survives the restart so that the first new report retracts the old run ID. The active spool needs no new read, because Moonraker announces it with or without Klipper.
+
+## Recognize a file by the strongest evidence in its name
+
+[Revision names](../../backend/app/modules/printing/revision_names.py) reads the evidence that a file sync and a history import share. A marker whose digest matches is proof. A stored filename and a sliced archive's name are likely matches, and a size is a coincidence that happens to help, so the archive ranks above it. An archive's name counts only when it leaves no choice: one revision in the Library, or one Model when a person imports history into it. The plate stays unknown. A manual log carries the stored filename, so the import looks for it under that name too, or the same print would count twice.
+
+A file sync refuses a marker it cannot verify. A history import falls back to the stored filename, because a file downloaded from a printer and uploaded to another installation keeps its old marker.
+
 ## Retain meter readings outside print attempts
 
 [Attribution](../../backend/app/modules/printing/energy/attribution.py) charges a print only for its own interval. [Retention](../../backend/app/modules/printing/energy/retention.py) also needs power readings between prints. Both use the same rules for pairing observations. A meter reset starts a new epoch, so readings on opposite sides of the reset cannot form a pair.

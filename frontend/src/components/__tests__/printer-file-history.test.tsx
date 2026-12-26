@@ -114,6 +114,7 @@ describe("Printer files", () => {
     ["vault_marker", "Saved Revision ID"],
     ["upload_history", "Upload history"],
     ["filename", "Original filename"],
+    ["sliced_archive", "Sliced archive name"],
     ["size", "File size"],
     ["future_provider_code", "Other match method"],
   ])("names the %s match method in the inspector", (method, label) => {

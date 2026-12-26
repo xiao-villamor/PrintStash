@@ -6,8 +6,11 @@ from collections.abc import Iterator
 
 import httpx
 import pytest
+from fastapi import Request, Response
+from printstash_core.printers import DuetConfig
 from printstash_core.printers.duet import DuetClient
 from printstash_core.printers.models import ProviderError
+from printstash_core.printers.native_queue import NativeQueue
 from printstash_core_testkit import start_server
 from printstash_core_testkit.mock_duet import DuetDevice, create_app, printing_device
 
@@ -133,3 +136,48 @@ class TestDuet:
         assert closed.status_code == 204
         assert replay.status_code == missing.status_code == 403
         assert not device.sessions
+
+    @pytest.mark.parametrize("reply", ["", "Error: bad file"])
+    async def test_dispatches_in_owned_sessions(self, tmp_path, reply):
+        emulator, device = create_app()
+        device.password = "test-password"
+        device.set_state("idle")
+        writes = []
+
+        @emulator.put("/machine/file/0:/gcodes/cube.gcode")
+        async def upload(request: Request):
+            device.session(request)
+            writes.append(await request.body())
+            return Response(status_code=201)
+
+        @emulator.post("/machine/code")
+        async def code(request: Request):
+            device.session(request)
+            writes.append(await request.body())
+            if not reply:
+                device.set_state("processing")
+            return Response(reply)
+
+        server = start_server(emulator)
+        try:
+            path = tmp_path / "cube.gcode"
+            path.write_bytes(b"G28")
+            queue = NativeQueue(DuetConfig(server.base_url, device.password), "enabled")
+            await queue.upload(path, path.name)
+            assert writes == [b"G28"]
+            assert not device.sessions
+            if reply:
+                with pytest.raises(ProviderError) as error:
+                    await queue.start(path.name)
+                assert error.value.code == "dispatch_outcome_unknown"
+            else:
+                await queue.start(path.name)
+                assert (
+                    await DuetClient(
+                        server.base_url, password=device.password
+                    ).query_snapshot()
+                ).filename == path.name
+            assert writes == [b"G28", b'M32 "0:/gcodes/cube.gcode"']
+            assert not device.sessions
+        finally:
+            server.stop()
