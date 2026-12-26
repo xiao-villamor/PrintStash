@@ -307,14 +307,16 @@ export function usePrinters(options?: {
   });
 }
 
-export function useFleetQueue(options?: {
+export function useFleetQueue<T = PrintJobRead[]>(options?: {
+  select?: (jobs: PrintJobRead[]) => T;
   refetchInterval?: number;
   historyLimit?: number;
   enabled?: boolean;
 }) {
   const api = useQueryApi();
   const historyLimit = options?.historyLimit ?? 20;
-  return useQuery<PrintJobRead[]>({
+  return useQuery<PrintJobRead[], Error, T>({
+    select: options?.select,
     queryKey: [...queryKeys.fleetQueue, historyLimit],
     queryFn: ({ signal }) => api.listFleetQueue(historyLimit, 0, { signal }),
     enabled: options?.enabled ?? true,

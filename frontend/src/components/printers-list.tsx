@@ -167,6 +167,10 @@ export function PrintersPage() {
   // queryKeys.printers, so this list refetches itself after add/delete.
   const printersQuery = usePrinters({ refetchInterval: 15_000 });
   const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
+  const printablePrinters = useMemo(
+    () => printers.filter((printer) => printer.access.can_print),
+    [printers],
+  );
   const loading = printersQuery.isLoading;
   const [addOpen, setAddOpen] = useState(false);
   const [addJobOpen, setAddJobOpen] = useState(false);
@@ -202,9 +206,7 @@ export function PrintersPage() {
   }
   const [queueView, setQueueView] = useState<FleetQueueView>("queued");
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
-  const canSeeQueue = Boolean(
-    user?.is_superuser || printers.some((printer) => printer.access.can_print),
-  );
+  const canSeeQueue = Boolean(user?.is_superuser || printablePrinters.length);
   const manageablePrinters = printers.filter((printer) => printer.access.can_admin);
   const canManagePrinters = Boolean(user?.is_superuser || manageablePrinters.length);
   const viewAllowed = {
@@ -374,9 +376,7 @@ export function PrintersPage() {
                     setAddOpen(true);
                   }}
                   disabled={
-                    activeView === "queue"
-                      ? !printers.some((printer) => printer.access.can_print)
-                      : !user?.is_superuser
+                    activeView === "queue" ? !printablePrinters.length : !user?.is_superuser
                   }
                 >
                   <Plus className="h-4 w-4" aria-hidden />
@@ -571,7 +571,7 @@ export function PrintersPage() {
             <FleetQueuePanel
               initialView={queueView}
               onAdd={() => setAddJobOpen(true)}
-              printers={printers.filter((printer) => printer.access.can_print)}
+              printers={printablePrinters}
             />
           )}
           {activeView === "maintenance" && (
