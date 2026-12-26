@@ -14,9 +14,15 @@ import { toast } from "@/lib/toast";
 import type { InboxItem } from "@/types";
 import { inboxCanImport, inboxFiles, inboxProviderLabel, inboxResultPath } from "./inbox-summary";
 
+const deferredRowStyle = {
+  contentVisibility: "auto",
+  containIntrinsicBlockSize: "auto 3rem",
+} as const;
+
 /** One Pending Import. Typing or selecting elsewhere on the page must not redraw it. */
 export const ImportRow = memo(function ImportRow({
   item,
+  deferRendering,
   age,
   retry,
   deleting,
@@ -26,6 +32,7 @@ export const ImportRow = memo(function ImportRow({
   onImport,
 }: {
   item: InboxItem;
+  deferRendering: boolean;
   age: string;
   retry: typeof retryPendingImport;
   deleting: boolean;
@@ -39,7 +46,10 @@ export const ImportRow = memo(function ImportRow({
   const provider = inboxProviderLabel(item) || t("inbox.sourcePreparing");
   const fileCount = inboxFiles(item).length;
   return (
-    <li className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
+    <li
+      className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4"
+      style={deferRendering ? deferredRowStyle : undefined}
+    >
       <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
         {inboxCanImport(item) && (
           <div className="pt-1">
