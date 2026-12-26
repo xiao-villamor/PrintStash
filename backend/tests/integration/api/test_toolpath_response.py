@@ -78,3 +78,62 @@ class TestConcurrentPublication:
         with pytest.raises(HTTPException, match="toolpath_output_too_large") as raised:
             published_during_lookup(b"G1\n" * 400_000)
         assert raised.value.status_code == 413
+
+
+@pytest.fixture
+def large_ascii(make_model, make_file):
+    data = b"G1 X42 E1\n" * 250_000
+    file = make_file(make_model(), filename="plate.gcode", size_bytes=len(data))
+    get_backend().write_bytes(data, file.path)
+    return file, data
+
+
+async def _deliver(response, send):
+    async def receive():
+        pytest.fail("ASGI 2.4 observes cancellation through send")
+
+    await response(
+        {"type": "http", "asgi": {"spec_version": "2.4"}, "method": "GET"},
+        receive,
+        send,
+    )
+
+
+class TestToolpathResponse:
+    @pytest.mark.asyncio
+    async def test_streams_large_ascii_in_bounded_chunks(self, db_session, large_ascii):
+        file, data = large_ascii
+        chunks = []
+
+        async def send(message):
+            chunks.append(message.get("body", b""))
+
+        response = toolpath_response(db_session, file)
+        await _deliver(response, send)
+
+        assert response.status_code == 200
+        assert response.headers["content-length"] == str(len(data))
+        assert response.headers["content-type"] == "text/plain; charset=utf-8"
+        assert response.headers["cache-control"] == "private, no-store"
+        assert b"".join(chunks) == data
+        assert max(map(len, chunks)) <= 1024 * 1024
+
+    @pytest.mark.asyncio
+    async def test_releases_staging_on_disconnect(
+        self, db_session, large_ascii, monkeypatch
+    ):
+        import asyncio
+        import tempfile
+
+        file, _ = large_ascii
+        temporary = tempfile.TemporaryFile()
+        monkeypatch.setattr(tempfile, "TemporaryFile", lambda **kwargs: temporary)
+
+        async def disconnect(message):
+            if message.get("body"):
+                raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await _deliver(toolpath_response(db_session, file), disconnect)
+
+        assert temporary.closed

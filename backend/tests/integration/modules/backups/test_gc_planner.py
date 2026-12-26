@@ -14,6 +14,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, select
 
@@ -182,6 +183,38 @@ class TestCreateGcPlan:
         assert (run.resource_count, run.key_count, run.size_bytes) == (1, 4, 123)
         assert large.count == small.count
         assert large.max_bound_parameters == small.max_bound_parameters
+
+    def test_defers_models_outside_the_preview_without_loading_them(
+        self, db_session, make_model, make_file, make_document
+    ):
+        expired = utcnow() - timedelta(days=31)
+        first = make_model(trashed=expired)
+        first_id = first.id
+        tail = [make_model(trashed=expired) for _ in range(25)]
+        make_file(tail[-1], trashed=expired - timedelta(days=1))
+        make_document(model_id=tail[-1].id, deleted_at=expired - timedelta(days=1))
+        db_session.expunge_all()
+        loaded = []
+
+        def track_model(session, instance):
+            if isinstance(instance, Model):
+                loaded.append(instance.id)
+
+        event.listen(db_session, "loaded_as_persistent", track_model)
+        try:
+            run = gc_planner.create_plan(
+                db_session, retention_days=30, requested_by=None
+            )
+        finally:
+            event.remove(db_session, "loaded_as_persistent", track_model)
+
+        assert run.id is not None
+        assert run.candidate_pool_count == 26
+        assert [
+            (item.resource_kind, item.resource_id)
+            for item in gc_planner._items(db_session, run.id)
+        ] == [("model", first_id)]
+        assert len(loaded) <= 25
 
     @pytest.mark.parametrize(
         ("file_count", "file_size", "expected_totals"),

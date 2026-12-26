@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from sqlalchemy import func
+from sqlalchemy import select as sa_select
+from sqlalchemy.orm import Session as SASession
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -269,48 +271,57 @@ def _library_source(session: Session, model_id: int) -> ModelLibrarySourceRead |
 
 
 def artifact_outcomes(
-    session: Session, model_id: int, file_ids: list[int]
+    session: SASession, model_id: int, file_ids: list[int]
 ) -> list[dict[str, object]]:
     """Aggregate measured print outcomes for selected live Artifacts."""
     ids = list(dict.fromkeys(file_ids))
-    files = session.exec(
-        select(File.id).where(
-            File.model_id == model_id, col(File.id).in_(ids), live(File)
+    files = session.scalars(
+        sa_select(col(File.id)).where(
+            col(File.model_id) == model_id, col(File.id).in_(ids), live(File)
         )
     ).all()
     if len(files) != len(ids):
         return []
-    jobs = session.exec(
-        select(PrintJob).where(
-            PrintJob.model_id == model_id,
+    jobs = session.execute(
+        sa_select(
+            col(PrintJob.file_id),
+            col(PrintJob.state),
+            col(PrintJob.actual_duration_s),
+            col(PrintJob.filament_g_effective),
+            col(PrintJob.cost),
+        ).where(
+            col(PrintJob.model_id) == model_id,
             col(PrintJob.file_id).in_(ids),
             live(PrintJob),
         )
     ).all()
     result: list[dict[str, object]] = []
     for file_id in ids:
-        rows = [job for job in jobs if job.file_id == file_id]
-        completed = [job for job in rows if job.state == PrintJobState.COMPLETED]
-        failed = [job for job in rows if job.state == PrintJobState.FAILED]
-        cancelled = [job for job in rows if job.state == PrintJobState.CANCELLED]
-        decided = len(completed) + len(failed)
-        durations = [
-            job.actual_duration_s for job in rows if job.actual_duration_s is not None
-        ]
-        filament = [
-            job.filament_g_effective
-            for job in rows
-            if job.filament_g_effective is not None
-        ]
-        costs = [job.cost for job in rows if job.cost is not None]
+        counts: Counter[PrintJobState] = Counter()
+        durations: list[int] = []
+        filament: list[float] = []
+        costs: list[float] = []
+        for artifact_id, state, seconds, grams, cost in jobs:
+            if artifact_id != file_id:
+                continue
+            counts[state] += 1
+            if seconds is not None:
+                durations.append(seconds)
+            if grams is not None:
+                filament.append(grams)
+            if cost is not None:
+                costs.append(cost)
+        completed = counts[PrintJobState.COMPLETED]
+        failed = counts[PrintJobState.FAILED]
+        decided = completed + failed
         result.append(
             {
                 "file_id": file_id,
-                "print_count": len(rows),
-                "completed_count": len(completed),
-                "failed_count": len(failed),
-                "cancelled_count": len(cancelled),
-                "success_rate": len(completed) / decided if decided else None,
+                "print_count": counts.total(),
+                "completed_count": completed,
+                "failed_count": failed,
+                "cancelled_count": counts[PrintJobState.CANCELLED],
+                "success_rate": completed / decided if decided else None,
                 "average_duration_s": sum(durations) / len(durations)
                 if durations
                 else None,

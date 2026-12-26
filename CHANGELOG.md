@@ -283,10 +283,14 @@
 
 ### Performance
 
+- **Print queue.** A queue with hundreds of waiting jobs stays responsive while active prints report progress. On SQLite, members with access to several printers load the queue faster when the print history is long.
+- **Long Pending Imports lists.** Typing a source URL or selecting a file no longer redraws every item in the list.
+- **Comparing Revisions.** Print results for the compared files use less memory when a Model has thousands of prints.
+- **Large G-code previews.** PrintStash sends plain-text G-code to the viewer in small chunks, so a slow connection no longer keeps the whole file in memory.
 - **Design Versions.** Comparing meshes is faster on flat faces and uses fewer temporary objects when splitting long edges. The bundled proxy compresses long design histories for faster downloads. Activating a version with many Revisions uses less memory to choose its thumbnail. Importing a portable archive checks long histories faster.
 - **Library filters.** Administrators can find Models with a rare Revision status faster when filtering the whole Library by that status alone.
 - **G-code preview.** When you select an earlier layer, the viewer skips drawing extrusions above it. This saves the most work near the start of a large print.
-- **Trash.** Creating a preview is faster when many Models have expired. PrintStash counts every eligible item but checks file sizes and storage keys only for Models it reaches while filling the batch.
+- **Trash.** Creating a preview is faster when many Models have expired. PrintStash counts every eligible item but checks file sizes and storage keys only for Models it reaches while filling the batch. It also uses less memory, because it no longer loads every expired Model.
 - **Filters with thousands of tags.** Opening Tags in the Library filter picker, searching it and clearing the search no longer freeze the page. The picker draws only the values around the visible part of a long list. Every tag is still there when you scroll or use the keyboard. The browser's own page search finds only the drawn values, so use the picker's search box. The list loads when you point to **Filters**, focus it or open it, so the Library itself has less to download. On a phone, a category now starts at its first value after you scroll down to reach it.
 - **Library cards.** Cards that show G-code read their revision and print results together, in one request for the cards that come into view instead of two for every card. The print results on a card now count every print of its revision; before, they missed prints older than the Model's 50 most recent ones and could say **Not printed yet**. An open Library also shows a print that just ended without a reload.
 - **Tagging, moving and deleting many Models.** A bulk edit is now written as one set instead of Model by Model, so a selection of 500 saves in well under a second and other saves wait much less behind it. Deleting or restoring a folder with thousands of Models is several times faster. A Model that someone else changed in the meantime is still reported on its own and left as it was.

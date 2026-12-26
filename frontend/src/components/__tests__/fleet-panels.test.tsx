@@ -217,13 +217,14 @@ function renderQueuePanel(
     getFleetSummary: () => Promise.resolve(summary),
   };
 
-  return render(
+  render(
     <QueryApiProvider value={api}>
       <QueryClientProvider client={client}>
         <FleetQueuePanel printers={seed.printers ?? [makePrinter()]} deps={queueDeps} />
       </QueryClientProvider>
     </QueryApiProvider>,
   );
+  return client;
 }
 
 beforeEach(() => {
@@ -473,6 +474,71 @@ describe("FleetQueuePanel", () => {
     await userEvent.click(list.getByRole("button", { name: "Clear filters" }));
     expect(list.getByText("bracket.gcode")).toBeVisible();
     expect(list.getByText("Waiting for the printer to accept work")).toBeVisible();
+  });
+
+  it("skips queued labels when a print starts", async () => {
+    const job = makeJob();
+    const label = vi.fn<() => string>(() => "bracket.gcode");
+    Object.defineProperty(job, "remote_filename", { get: label, enumerable: true });
+    const client = renderQueuePanel({ jobs: [job] });
+    expect(label).toHaveBeenCalled();
+    label.mockClear();
+    client.setQueryData(
+      [...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT],
+      [job, makeJob({ id: 2, state: "printing" })],
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Active" })).toHaveTextContent("1"),
+    );
+    expect(label).not.toHaveBeenCalled();
+  });
+
+  it("bounds priority reads for a full queue", () => {
+    const priority = vi.fn<() => PrintJobRead["priority"]>(() => "normal");
+    const jobs = Array.from({ length: 32 }, (_, id) =>
+      Object.defineProperty(makeJob({ id: id + 1 }), "priority", {
+        get: priority,
+        enumerable: true,
+      }),
+    );
+    renderQueuePanel({ jobs });
+    expect(screen.getAllByRole("button", { name: "Move bracket.gcode down" })).toHaveLength(
+      jobs.length,
+    );
+    expect(priority.mock.calls.length).toBeLessThanOrEqual(jobs.length * 6);
+  });
+
+  it("moves within the full priority lane under a printer filter", async () => {
+    updateJob.mockResolvedValue(makeJob());
+    renderQueuePanel({
+      jobs: [
+        makeJob({ id: 1, priority: "rush", printer_id: null }),
+        makeJob({ id: 2, priority: "normal", printer_id: null }),
+        makeJob({ id: 3, remote_filename: "visible.gcode" }),
+      ],
+    });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Printer" }), "1");
+    expect(screen.getByRole("button", { name: "Move visible.gcode down" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Move visible.gcode up" }));
+    expect(updateJob).toHaveBeenCalledWith(3, {
+      queue_position: 1,
+      expected_updated_at: "2026-07-15T00:00:00Z",
+    });
+  });
+
+  it("updates a queued action after a fresh read", async () => {
+    updateJob.mockResolvedValue(makeJob());
+    const client = renderQueuePanel({ jobs: [makeJob()] });
+    const updated_at = "2026-07-15T00:00:01Z";
+    client.setQueryData(
+      [...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT],
+      [makeJob({ updated_at, remote_filename: "new.gcode" }), makeJob({ id: 2 })],
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Move new.gcode down" }));
+    expect(updateJob).toHaveBeenCalledWith(1, {
+      queue_position: 2,
+      expected_updated_at: updated_at,
+    });
   });
 
   it("moving a queued job down calls updateFleetJob with the new queue position", async () => {
