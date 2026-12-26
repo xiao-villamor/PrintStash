@@ -3,7 +3,7 @@ import { useFormValidation } from "@/lib/form-validation";
 import { inboxFiles, inboxProviderLabel, inboxCanImport, inboxResultPath } from "./inbox-summary";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   CheckCircle2,
   CircleAlert,
@@ -13,7 +13,6 @@ import {
   Link2,
   RefreshCw,
   Trash2,
-  type LucideIcon,
 } from "lucide-react";
 
 import { ErrorState } from "@/components/ui/error-state";
@@ -65,175 +64,157 @@ const EMPTY_INBOX: InboxItem[] = [];
 
 type InboxTab = "queue" | "completed";
 
-function ImportList({
-  label,
-  items,
-  locale,
-  t,
+const ImportRow = memo(function ImportRow({
+  item,
+  age,
   retry,
-  deletingId,
+  deleting,
   onDelete,
   selected,
   onSelect,
   onImport,
 }: {
-  label: string;
-  items: InboxItem[];
-  locale: string;
-  t: ReturnType<typeof useI18n>["t"];
+  item: InboxItem;
+  age: string;
   retry: typeof retryPendingImport;
-  deletingId: number | null;
+  deleting: boolean;
   onDelete: (item: InboxItem) => void;
-  selected: number[];
+  selected: boolean;
   onSelect: (id: number) => void;
   onImport: (ids: number[]) => void;
 }) {
+  const { locale, t } = useI18n();
+  const title = capturedTitle(item) || item.source_hostname || t("inbox.pendingImport");
+  const provider = inboxProviderLabel(item) || t("inbox.sourcePreparing");
+  const fileCount = inboxFiles(item).length;
+  const resultPath = inboxResultPath(item);
   return (
-    <ul aria-label={label} className="divide-y divide-border">
-      {items.map((item) => {
-        const title = capturedTitle(item) || item.source_hostname || t("inbox.pendingImport");
-        const provider = inboxProviderLabel(item) || t("inbox.sourcePreparing");
-        const fileCount = inboxFiles(item).length;
-        const StateIcon = stateIcon(item);
-        const resultPath = inboxResultPath(item);
-        return (
-          <li
-            key={item.id}
-            className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4"
-          >
-            <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
-              {inboxCanImport(item) && (
-                <div className="pt-1">
-                  <Checkbox
-                    checked={selected.includes(item.id)}
-                    onChange={() => onSelect(item.id)}
-                    ariaLabel={t("inbox.selectFile", { name: title })}
-                  />
-                </div>
+    <li className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4">
+      <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+        {inboxCanImport(item) && (
+          <div className="pt-1">
+            <Checkbox
+              checked={selected}
+              onChange={() => onSelect(item.id)}
+              ariaLabel={t("inbox.selectFile", { name: title })}
+            />
+          </div>
+        )}
+        {item.thumbnail_url && (
+          <ProtectedThumbnail
+            path={item.thumbnail_url}
+            alt=""
+            placeholder={null}
+            className="size-12 shrink-0 overflow-hidden rounded-md bg-muted"
+            imageClassName="size-full object-cover"
+          />
+        )}
+        <span className="sr-only">
+          <StateIcon item={item} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">
+            {title}
+          </h3>
+          {item.data_unreadable && item.error_code !== "pending_import_data_unreadable" && (
+            <p className="mt-1 text-sm text-destructive">
+              {getErrorMessage("pending_import_data_unreadable")}
+            </p>
+          )}
+          {item.state === "failed" && (
+            <>
+              {item.error_code && (
+                <p className="mt-1 text-sm text-destructive">{getErrorMessage(item.error_code)}</p>
               )}
-              {item.thumbnail_url && (
-                <ProtectedThumbnail
-                  path={item.thumbnail_url}
-                  alt=""
-                  placeholder={null}
-                  className="size-12 shrink-0 overflow-hidden rounded-md bg-muted"
-                  imageClassName="size-full object-cover"
-                />
+              {item.source_url && (
+                <p className="mt-1 break-all text-sm text-muted-foreground">{item.source_url}</p>
               )}
-              <span className="sr-only">
-                <StateIcon className={stateIconClass(item)} aria-hidden="true" />
+            </>
+          )}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span className="text-muted-foreground">{provider}</span>
+            <span className="inline-flex items-center gap-1">
+              ·{" "}
+              <time
+                dateTime={item.completed_at || item.created_at}
+                title={new Date(item.completed_at || item.created_at).toLocaleString(locale)}
+              >
+                {age}
+              </time>
+            </span>
+            {fileCount > 0 && (
+              <span className="inline-flex items-center gap-1">
+                · {t("inbox.fileSummary", { count: String(fileCount) })}
               </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">
-                  {title}
-                </h3>
-                {item.data_unreadable && item.error_code !== "pending_import_data_unreadable" && (
-                  <p className="mt-1 text-sm text-destructive">
-                    {getErrorMessage("pending_import_data_unreadable")}
-                  </p>
-                )}
-                {item.state === "failed" && (
-                  <>
-                    {item.error_code && (
-                      <p className="mt-1 text-sm text-destructive">
-                        {getErrorMessage(item.error_code)}
-                      </p>
-                    )}
-                    {item.source_url && (
-                      <p className="mt-1 break-all text-sm text-muted-foreground">
-                        {item.source_url}
-                      </p>
-                    )}
-                  </>
-                )}
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  <span className="text-muted-foreground">{provider}</span>
-                  <span className="inline-flex items-center gap-1">
-                    ·{" "}
-                    <time
-                      dateTime={item.completed_at || item.created_at}
-                      title={new Date(item.completed_at || item.created_at).toLocaleString(locale)}
-                    >
-                      {timeAgo(item.completed_at || item.created_at)}
-                    </time>
-                  </span>
-                  {fileCount > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      · {t("inbox.fileSummary", { count: String(fileCount) })}
-                    </span>
-                  )}
-                  {item.results.length > 0 && (
-                    <span>{t("inbox.resultSummary", { count: String(item.results.length) })}</span>
-                  )}
-                  <Badge variant={statusVariant(item)}>{statusLabel(item, t)}</Badge>
-                </div>
-              </div>
-            </div>
-            <div className="flex min-w-0 shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:justify-end sm:border-0 sm:pt-0">
-              <div className="flex flex-wrap justify-end gap-2">
-                {inboxCanImport(item) && (
-                  <Button size="xs" variant="outline" onClick={() => onImport([item.id])}>
-                    {t("inbox.import")}
-                  </Button>
-                )}
-                {item.state === "failed" && item.retryable && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => {
-                      const session = getSessionVersion();
-                      void retry(item.id)
-                        .then(() => {
-                          if (getSessionVersion() === session)
-                            toast.success(t("inbox.retryQueued"));
-                        })
-                        .catch((error) => {
-                          if (getSessionVersion() === session) toast.error(error);
-                        });
-                    }}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-                    {t("inbox.retry")}
-                  </Button>
-                )}
-                {resultPath &&
-                item.completion !== "partial" &&
-                (item.results.length <= 1 || item.resulting_multipart_model_id !== null) ? (
-                  <Button size="xs" variant="outline" asChild>
-                    <Link href={resultPath}>
-                      {item.resulting_multipart_model_id === null
-                        ? t("inbox.openModel")
-                        : t("inbox.openMultipart")}
-                    </Link>
-                  </Button>
-                ) : (
-                  <Button size="xs" variant="outline" asChild>
-                    <Link href={`/inbox/${item.id}`}>
-                      {item.state === "review" ? t("inbox.review") : t("inbox.view")}
-                    </Link>
-                  </Button>
-                )}
-                {item.state !== "importing" && item.state !== "resolving" && (
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t("inbox.delete")}
-                    title={t("inbox.delete")}
-                    loading={deletingId === item.id}
-                    onClick={() => onDelete(item)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                  </Button>
-                )}
-              </div>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+            )}
+            {item.results.length > 0 && (
+              <span>{t("inbox.resultSummary", { count: String(item.results.length) })}</span>
+            )}
+            <Badge variant={statusVariant(item)}>{statusLabel(item, t)}</Badge>
+          </div>
+        </div>
+      </div>
+      <div className="flex min-w-0 shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:justify-end sm:border-0 sm:pt-0">
+        <div className="flex flex-wrap justify-end gap-2">
+          {inboxCanImport(item) && (
+            <Button size="xs" variant="outline" onClick={() => onImport([item.id])}>
+              {t("inbox.import")}
+            </Button>
+          )}
+          {item.state === "failed" && item.retryable && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                const session = getSessionVersion();
+                void retry(item.id)
+                  .then(() => {
+                    if (getSessionVersion() === session) toast.success(t("inbox.retryQueued"));
+                  })
+                  .catch((error) => {
+                    if (getSessionVersion() === session) toast.error(error);
+                  });
+              }}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              {t("inbox.retry")}
+            </Button>
+          )}
+          {resultPath &&
+          item.completion !== "partial" &&
+          (item.results.length <= 1 || item.resulting_multipart_model_id !== null) ? (
+            <Button size="xs" variant="outline" asChild>
+              <Link href={resultPath}>
+                {item.resulting_multipart_model_id === null
+                  ? t("inbox.openModel")
+                  : t("inbox.openMultipart")}
+              </Link>
+            </Button>
+          ) : (
+            <Button size="xs" variant="outline" asChild>
+              <Link href={`/inbox/${item.id}`}>
+                {item.state === "review" ? t("inbox.review") : t("inbox.view")}
+              </Link>
+            </Button>
+          )}
+          {item.state !== "importing" && item.state !== "resolving" && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("inbox.delete")}
+              title={t("inbox.delete")}
+              loading={deleting}
+              onClick={() => onDelete(item)}
+            >
+              <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+            </Button>
+          )}
+        </div>
+      </div>
+    </li>
   );
-}
+});
 
 function capturedTitle(item: InboxItem): string | null {
   if (item.manifest.schema_version === 2) {
@@ -243,11 +224,14 @@ function capturedTitle(item: InboxItem): string | null {
   return item.display_title?.trim() || null;
 }
 
-function stateIcon(item: InboxItem): LucideIcon {
-  if (item.state === "completed") return CheckCircle2;
-  if (item.state === "failed") return CircleAlert;
-  if (item.state === "review") return FileCheck2;
-  return Clock3;
+function StateIcon({ item }: { item: InboxItem }) {
+  if (item.state === "completed")
+    return <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />;
+  if (item.state === "failed")
+    return <CircleAlert className="h-4 w-4 text-destructive" aria-hidden="true" />;
+  if (item.state === "review")
+    return <FileCheck2 className="h-4 w-4 text-primary" aria-hidden="true" />;
+  return <Clock3 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />;
 }
 
 function statusVariant(item: InboxItem): "destructive" | "success" | "warning" | "secondary" {
@@ -255,13 +239,6 @@ function statusVariant(item: InboxItem): "destructive" | "success" | "warning" |
   if (item.state === "completed") return "success";
   if (item.state === "review") return "warning";
   return "secondary";
-}
-
-function stateIconClass(item: InboxItem): string {
-  if (item.state === "completed") return "h-4 w-4 text-success";
-  if (item.state === "failed") return "h-4 w-4 text-destructive";
-  if (item.state === "review") return "h-4 w-4 text-primary";
-  return "h-4 w-4 text-muted-foreground";
 }
 
 function statusLabel(item: InboxItem, t: ReturnType<typeof useI18n>["t"]): string {
@@ -283,7 +260,7 @@ function statusLabel(item: InboxItem, t: ReturnType<typeof useI18n>["t"]): strin
 }
 
 export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDeps }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const snapshot = useInboxSnapshot(deps);
   const commands = useInboxCommands({ ...inboxApi, ...deps });
   const router = useRouter();
@@ -309,33 +286,48 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
     [items],
   );
 
-  const selectedReady = groups.queue.filter(
-    (item) => selected.includes(item.id) && inboxCanImport(item),
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
+  const selectItem = useCallback((id: number) => {
+    setSelected((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }, []);
+  const { mutateAsync: retry } = commands.retry;
+  const retryItem = useCallback(
+    (id: number) => retry({ id, session: getSessionVersion() }),
+    [retry],
   );
-  async function importItems(ids: number[]) {
-    const session = getSessionVersion();
-    try {
-      const results = await commands.batch.mutateAsync({
-        session,
-        payload: {
-          item_ids: ids,
-          action: "import",
-          use_default_destination: true,
-        },
-      });
-      if (getSessionVersion() === session) {
-        const started = new Set(
-          results
-            .filter((item) => item.state === "importing" || item.state === "completed")
-            .map((item) => item.id),
-        );
-        setSelected((current) => current.filter((id) => !started.has(id)));
-        if (results.some((item) => item.state === "review")) toast.error(t("inbox.needsReview"));
+  const { mutateAsync: batch } = commands.batch;
+  const selectedReady = groups.queue.filter(
+    (item) => selectedIds.has(item.id) && inboxCanImport(item),
+  );
+  const importItems = useCallback(
+    async (ids: number[]) => {
+      const session = getSessionVersion();
+      try {
+        const results = await batch({
+          session,
+          payload: {
+            item_ids: ids,
+            action: "import",
+            use_default_destination: true,
+          },
+        });
+        if (getSessionVersion() === session) {
+          const started = new Set(
+            results
+              .filter((item) => item.state === "importing" || item.state === "completed")
+              .map((item) => item.id),
+          );
+          setSelected((current) => current.filter((id) => !started.has(id)));
+          if (results.some((item) => item.state === "review")) toast.error(t("inbox.needsReview"));
+        }
+      } catch (error) {
+        if (getSessionVersion() === session) toast.error(error);
       }
-    } catch (error) {
-      if (getSessionVersion() === session) toast.error(error);
-    }
-  }
+    },
+    [batch, t],
+  );
 
   function closeAddUrl() {
     if (captureInFlight.current) return;
@@ -498,22 +490,24 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
               <Skeleton className="h-14 w-full" />
             </div>
           ) : visibleItems.length ? (
-            <ImportList
-              label={activeTab === "queue" ? t("inbox.queueTitle") : t("inbox.completed")}
-              items={visibleItems}
-              locale={locale}
-              t={t}
-              retry={(id) => commands.retry.mutateAsync({ id, session: getSessionVersion() })}
-              deletingId={deletingId}
-              onDelete={setDeleteTarget}
-              selected={selected}
-              onSelect={(id) =>
-                setSelected((current) =>
-                  current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-                )
-              }
-              onImport={(ids) => void importItems(ids)}
-            />
+            <ul
+              aria-label={activeTab === "queue" ? t("inbox.queueTitle") : t("inbox.completed")}
+              className="divide-y divide-border"
+            >
+              {visibleItems.map((item) => (
+                <ImportRow
+                  key={item.id}
+                  item={item}
+                  age={timeAgo(item.completed_at || item.created_at)}
+                  retry={retryItem}
+                  deleting={deletingId === item.id}
+                  onDelete={setDeleteTarget}
+                  selected={selectedIds.has(item.id)}
+                  onSelect={selectItem}
+                  onImport={importItems}
+                />
+              ))}
+            </ul>
           ) : (
             <EmptyState
               className="min-h-56 rounded-none border-0 shadow-none"
