@@ -6,7 +6,7 @@ import type { ActsOf } from "../domains.ts";
 import { contentOf } from "../files.ts";
 import { escaped } from "../names.ts";
 import { edit, idOf } from "./desk.ts";
-import { details, openTab, pickCollection, title } from "./page.ts";
+import { details, editDetails, openTab, pickCollection, title } from "./page.ts";
 import {
   inside,
   NOUNS,
@@ -129,7 +129,7 @@ export const modelActs: ActsOf<Changes> = {
     changes: ({ model }) => [onModel(model)],
     writes: ({ model, text }) => ({ model, field: "description", values: [text] }),
     prepare: async (page, { text }, { twice }) => {
-      await button(page, "Edit details").click();
+      await editDetails(page);
       await details(page).getByRole("textbox", { name: "Description" }).fill(text);
       return clicking(button(details(page), "Save changes"), twice);
     },
@@ -182,7 +182,7 @@ export const modelActs: ActsOf<Changes> = {
     asks: ({ tag }) => ({ do: "delete-tag", tag }),
     changes: (_step, { models }) => models.map(({ name }) => onModel(name)),
     prepare: async (page, { tag }, { twice }) => {
-      await button(page, "Edit details").click();
+      await editDetails(page);
       await button(details(page), `Remove ${tag}`).click();
       await details(page).getByRole("combobox", { name: "Model tags" }).fill(tag);
       await button(page, `Delete tag ${tag}`).click();
@@ -197,7 +197,7 @@ export const modelActs: ActsOf<Changes> = {
     asks: ({ model, url }) => ({ do: "link-source", model, source: url }),
     changes: ({ model }) => [onModel(model)],
     prepare: async (page, { url }, { twice }) => {
-      await button(page, "Edit details").click();
+      await editDetails(page);
       await details(page).getByRole("textbox", { name: "Source URL" }).fill(url);
       return clicking(button(details(page), "Save changes"), twice);
     },
@@ -220,7 +220,7 @@ export const modelActs: ActsOf<Changes> = {
     renames: ({ model, to }) => ({ what: "model", from: model, to }),
     writes: ({ model, text }) => ({ model, field: "description", values: [text] }),
     prepare: async (page, { to, text }, { twice }) => {
-      await button(page, "Edit details").click();
+      await editDetails(page);
       await details(page).getByRole("textbox", { name: "Name", exact: true }).fill(to);
       await details(page).getByRole("textbox", { name: "Description" }).fill(text);
       return clicking(button(details(page), "Save changes"), twice);
@@ -257,7 +257,7 @@ export const modelActs: ActsOf<Changes> = {
       values: [from ?? "", to ?? ""],
     }),
     prepare: async (page, { from, to }, { twice, again }) => {
-      await button(page, "Edit details").click();
+      await editDetails(page);
       await pickCollection(page, again ? [from, to] : [from], to);
       return clicking(button(details(page), "Save changes"), twice);
     },

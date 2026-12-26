@@ -71,7 +71,7 @@ test.describe("Pixel 9", () => {
     await expect(filaments).toHaveAttribute("aria-selected", "true");
     const top = () => filaments.evaluate((tab) => tab.getBoundingClientRect().top);
     const start = await top();
-    for (const name of [/^Impresoras/, /^Plantillas de precios/, /^Filamentos/]) {
+    for (const name of [/^Impresoras/, /^Precios/, /^Filamentos/]) {
       const tab = page.getByRole("tab", { name });
       await tab.tap();
       await expect(tab).toHaveAttribute("aria-selected", "true");
@@ -315,11 +315,11 @@ test.describe("Materials and profiles", () => {
   test("fits all three Spanish profile tabs on a phone", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
     await page.goto("/profiles");
-    const strip = page.getByRole("tablist").filter({ hasText: "Plantillas de precios" });
+    const strip = page.getByRole("tablist").filter({ hasText: "Precios" });
     await expect(strip.getByRole("tab")).toHaveCount(3);
     await page.evaluate(() => document.fonts.ready);
     expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    const pricing = strip.getByRole("tab", { name: "Plantillas de precios" });
+    const pricing = strip.getByRole("tab", { name: "Precios" });
     await pricing.click();
     await expect(pricing).toHaveAttribute("aria-selected", "true");
     await expect(strip.getByRole("tab").first()).toBeInViewport({ ratio: 1 });

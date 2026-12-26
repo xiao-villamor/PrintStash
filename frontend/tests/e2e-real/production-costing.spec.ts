@@ -330,10 +330,15 @@ test.describe("production costing", () => {
       modelPath = new URL(page.url()).pathname;
       await page.getByRole("tab", { name: /^Print\b/ }).click();
       await expect(page.getByRole("button", { name: "Prepare print", exact: true })).toBeEnabled();
-      const detail = await page.request.get(`/api/v1${modelPath}`);
-      const { files } = await detail.json();
+      const revision = async () => {
+        const response = await page.request.get(`/api/v1${modelPath}`);
+        expect(response.ok()).toBe(true);
+        return (await response.json()).files[0];
+      };
+      await expect.poll(async () => (await revision()).metadata?.estimated_time_s).toBe(1812);
+      const file = await revision();
       const started = await page.request.post(`${api}/send`, {
-        data: { file_id: files[0].id, start_print: true },
+        data: { file_id: file.id, start_print: true },
       });
       expect(started.ok(), await started.text()).toBe(true);
       const job = await started.json();

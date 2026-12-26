@@ -92,3 +92,8 @@ export async function pickCollection(page: Page, held: (string | null)[], to: st
     .getByRole("option", { name: option })
     .click();
 }
+
+export async function editDetails(page: Page) {
+  await button(page, "More model actions").click();
+  await page.getByRole("menuitem", { name: "Edit details", exact: true }).click();
+}

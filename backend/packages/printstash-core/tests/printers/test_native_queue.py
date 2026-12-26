@@ -183,3 +183,86 @@ class TestNativeQueue:
         assert str(request.url) == "http://printer.local/upload/cube.gcode"
         assert b'name="file"; filename="cube.gcode"' in request.content
         assert b"G28" in request.content
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("config", "body"),
+        [
+            (FLASH, '{"code":0,"code":0}'),
+            (FLASH, "[]"),
+            (FLASH, '{"code":45}'),
+            (DUET, "error"),
+            (RAISE, '{"status":false}'),
+            (UM, ""),
+        ],
+    )
+    async def test_invalid_control_reply(self, config, body):
+        def answer(request):
+            if request.url.path == "/machine/connect":
+                return httpx.Response(200, json={"sessionKey": "test-key"})
+            if request.url.path == "/machine/disconnect":
+                return httpx.Response(204)
+            if request.url.path == "/v1/login":
+                return httpx.Response(
+                    200, json={"status": 1, "data": {"token": "abcd"}}
+                )
+            return httpx.Response(200, text=body)
+
+        queue = NativeQueue(
+            config, "id:password", transport=httpx.MockTransport(answer)
+        )
+        with pytest.raises(ProviderError) as error:
+            await queue.pause()
+        assert error.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    async def test_requires_pairing_for_ultimaker(self):
+        with pytest.raises(ProviderError, match="pairing_required"):
+            await NativeQueue(UM, "").cancel()
+
+    @pytest.mark.asyncio
+    async def test_submission_needs_a_job_identifier(self, tmp_path):
+        path = tmp_path / "cube.gcode"
+        path.write_bytes(b"G28")
+        queue = NativeQueue(
+            UM,
+            "id:password",
+            transport=httpx.MockTransport(lambda _: httpx.Response(201, json={})),
+        )
+        with pytest.raises(ProviderError) as error:
+            await queue.submit(path, path.name)
+        assert error.value.code == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("operation", ["upload", "start"])
+    async def test_combined_printer_refuses_split_commands(self, operation, tmp_path):
+        queue = NativeQueue(UM, "id:password")
+        with pytest.raises(ProviderError) as error:
+            if operation == "upload":
+                await queue.upload(tmp_path / "cube.gcode", "cube.gcode")
+            else:
+                await queue.start("cube.gcode")
+        assert error.value.code == "operation_not_supported_for_provider"
+
+    @pytest.mark.asyncio
+    async def test_split_printer_refuses_combined_start(self, tmp_path):
+        with pytest.raises(ProviderError, match="unexpected_combined_start"):
+            await NativeQueue(DUET, "enabled").submit(
+                tmp_path / "cube.gcode", "cube.gcode"
+            )
+
+    @pytest.mark.asyncio
+    async def test_waits_for_confirmed_flashforge_state(self):
+        states = iter(["printing", "pause"])
+
+        def answer(request):
+            if request.url.path == "/detail":
+                return httpx.Response(
+                    200, json={"code": 0, "detail": {"status": next(states)}}
+                )
+            return httpx.Response(200, json={"code": 0})
+
+        await NativeQueue(
+            FLASH, "enabled", transport=httpx.MockTransport(answer)
+        ).pause()
+        assert not list(states)

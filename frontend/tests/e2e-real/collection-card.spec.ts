@@ -290,6 +290,7 @@ test.describe("collection card", () => {
       await cover.getByRole("button", { name: "Save cover", exact: true }).click();
       await expect(cover).toBeHidden();
       await page.reload();
+      await revealCollectionCard(page, original);
       expect(await (await page.request.get(coverUrl)).json()).toEqual({
         kind: "models",
         model_ids: [modelId],
@@ -346,6 +347,7 @@ test.describe("collection card", () => {
       await save.click();
       await expect(cover).toBeHidden();
       await page.reload();
+      await revealCollectionCard(page, original);
       expect(await (await page.request.get(coverUrl)).json()).toMatchObject({ kind: "image" });
       const previewImage = card.locator("[data-library-preview] img");
       await expect

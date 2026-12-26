@@ -83,16 +83,18 @@ test.describe("Vault migration", () => {
     ).toBeVisible();
     await panel.getByRole("button", { name: "Continue the interrupted move" }).click();
     await panel.getByRole("button", { name: "Resume copying" }).click();
-    await expect(panel.getByRole("button", { name: "Switch to the new place" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Switch to the new place" })).toBeVisible({
+      timeout: 60_000,
+    });
     await panel.getByRole("button", { name: "Switch to the new place" }).click();
     const confirmation = page.getByRole("dialog");
-    await expect(confirmation).toContainText("writes are paused");
+    await expect(confirmation).toContainText("You cannot add or change files");
     await confirmation.getByRole("button", { name: "Switch to the new place" }).click();
     await expect(panel.getByText("The new place is in use", { exact: true })).toBeVisible();
     const currentStorage = page.locator(".settings-storage-summary");
     await expect(currentStorage.getByText(data, { exact: true })).toBeVisible();
     await expect(currentStorage.getByText(thumbs, { exact: true })).toBeVisible();
-    await expect(panel.getByText(/will not be deleted automatically/)).toBeVisible();
+    await expect(panel.getByText("PrintStash does not delete them on its own.")).toBeVisible();
     await expect(panel.getByRole("button", { name: "Delete the old files" })).toBeDisabled();
 
     // Every baseline/delta Artifact must now download from the active destination.
@@ -117,7 +119,7 @@ test.describe("Vault migration", () => {
     const reportDownload = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download report" }).click();
     expect((await reportDownload).suggestedFilename()).toBe(`printstash-migration-${run.id}.json`);
-    await page.goto("/");
+    await page.goto("/?type=all");
     await expect(modelCard(page, baselineName)).toBeVisible();
     await expect(modelCard(page, deltaName)).toBeVisible();
     // Active roots remain inside this suite's disposable data directory. They

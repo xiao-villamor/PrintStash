@@ -5,7 +5,7 @@ import { button, clicking } from "../controls.ts";
 import type { ActsOf } from "../domains.ts";
 import { artifact, contentOf } from "../files.ts";
 import { escaped, parentOf } from "../names.ts";
-import { details } from "./page.ts";
+import { details, editDetails } from "./page.ts";
 import { childOf, inside, onModel, type LibraryStep, type LibrarySteps } from "./steps.ts";
 
 type Changes = Pick<
@@ -16,7 +16,7 @@ type Changes = Pick<
 const picture = (name: string) => ({ name, mimeType: "image/png", buffer: contentOf(name) });
 
 async function openModelCover(page: Page) {
-  await button(page, "Edit details").click();
+  await editDetails(page);
   await button(details(page), "Edit cover").click();
   return page.getByRole("dialog", { name: "Model cover" });
 }

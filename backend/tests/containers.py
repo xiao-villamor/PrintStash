@@ -35,7 +35,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
-from typing import Any, Callable, NoReturn
+from typing import Any, Callable, NoReturn, cast
 
 import pytest
 
@@ -71,7 +71,7 @@ NEXTCLOUD_IMAGE = (
 )
 # Pin the multi-architecture index: the former index contained amd64 only.
 OPENSSH_IMAGE = (
-    "lscr.io/linuxserver/openssh-server"
+    "ghcr.io/linuxserver/openssh-server"
     "@sha256:2a48f9ce01f61c1d7b376b7be99bd12801a3ecd9f339a4c7e7698d529e8d0b47"
 )
 
@@ -103,7 +103,7 @@ _TRANSIENT_START_MARKERS = (
 )
 
 _started: list[Any] = []
-_resolved: dict[str, str | None] = {}
+_resolved: dict[str, object] = {}
 
 
 def _start_container(factory: Callable[[], Any]) -> Any:
@@ -145,7 +145,7 @@ def docker_available() -> bool:
     return True
 
 
-def _resolve(key: str, resource: str, start: Callable[[], str]) -> str:
+def _resolve[T](key: str, resource: str, start: Callable[[], T]) -> T:
     """Start the container for *key* once per session and return its URL.
 
     Raises rather than returning `None`: a caller that reached here needs the
@@ -159,7 +159,7 @@ def _resolve(key: str, resource: str, start: Callable[[], str]) -> str:
     if key not in _resolved:
         require_docker(resource)
         _resolved[key] = start()
-    return _resolved[key]
+    return cast(T, _resolved[key])
 
 
 def require_docker(resource: str) -> None | NoReturn:
@@ -291,7 +291,7 @@ def s3_private_endpoint() -> str:
     """Direct Linux Docker bridge endpoint for declared-domain GC scenarios."""
     s3_endpoint()
     endpoint = _resolved["s3_private"]
-    assert endpoint is not None
+    assert isinstance(endpoint, str)
     return endpoint
 
 
@@ -338,6 +338,8 @@ def _start_openssh() -> tuple[str, int, str]:
     )
     _started.append(container)
     host = container.get_container_host_ip()
+    if host == "localhost":
+        host = "127.0.0.1"
     port = int(container.get_exposed_port(2222))
     last_diagnostic = "no response"
     for attempt in range(20):

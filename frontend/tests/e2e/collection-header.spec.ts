@@ -282,7 +282,11 @@ test.describe("Collection header preview", () => {
     const firstRead = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/v1/models/browse",
     );
+    const initialRevision = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/v1/models/browse/revision",
+    );
     await page.goto("/");
+    await initialRevision;
     const originalPage = await (await firstRead).json();
     const card = page.locator('main [data-collection-path="maraio"]');
     const image = card.locator("img").first();
@@ -319,6 +323,8 @@ test.describe("Collection header preview", () => {
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
       document.dispatchEvent(new Event("visibilitychange"));
     });

@@ -21,7 +21,7 @@ test.describe("library transfer", () => {
     await uploadGcodeModel(page, name);
 
     await page.goto("/settings"); // Overview is the default section — where the archive card lives.
-    await expect(page.getByRole("heading", { name: "Library migration" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Move or export your library" })).toBeVisible();
 
     const [download] = await Promise.all([
       page.waitForEvent("download"),

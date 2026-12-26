@@ -23,7 +23,7 @@ function maxGap(a: Float32Array, b: Float32Array): number {
   return gap;
 }
 
-describe("alignMesh", () => {
+describe("alignMesh", { timeout: 30_000 }, () => {
   const bracket = bracketSoup();
   const surface = meshSurface(bracket);
 

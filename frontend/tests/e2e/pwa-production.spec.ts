@@ -9,7 +9,7 @@ let api: Server;
 
 // First installation claims the page without discarding the user's current view.
 async function openControlledApplication(page: Page): Promise<void> {
-  await page.goto("/");
+  await page.goto("/?type=all");
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
   await page.waitForLoadState("load");
 }
@@ -104,7 +104,7 @@ test.describe("production PWA cache contracts", () => {
     page.on("request", (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++;
     });
-    await page.goto("/");
+    await page.goto("/?type=all");
     await page.waitForFunction(
       () =>
         navigator.serviceWorker.controller?.scriptURL.endsWith("/sw.js") &&
@@ -303,7 +303,7 @@ test.describe("production locale delivery", () => {
       });
       await page.addInitScript((value) => localStorage.setItem("printstash.locale", value), locale);
 
-      await page.goto("/");
+      await page.goto("/?type=all");
       await expect(
         page.getByRole("heading", { name: heading, level: 1, exact: true }),
       ).toBeVisible();

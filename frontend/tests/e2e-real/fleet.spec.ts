@@ -289,10 +289,14 @@ test.describe("Klipper printer dashboard", () => {
     });
     expect(registered.status()).toBe(201);
     const printer: PrinterRead = await registered.json();
-    const queued = async (): Promise<PrintJobRead[]> => {
-      const jobs: PrintJobRead[] = await (await page.request.get("/api/v1/fleet/queue")).json();
+    const printerJobs = async (): Promise<PrintJobRead[]> => {
+      const response = await page.request.get("/api/v1/fleet/queue");
+      expect(response.ok()).toBe(true);
+      const jobs: PrintJobRead[] = await response.json();
       return jobs.filter((job) => job.printer_id === printer.id);
     };
+    const existing = new Set((await printerJobs()).map((job) => job.id));
+    const queued = async () => (await printerJobs()).filter((job) => !existing.has(job.id));
     try {
       const routing = await page.request.patch(`/api/v1/fleet/printers/${printer.id}/routing`, {
         data: { drain_mode: true },
@@ -328,8 +332,10 @@ test.describe("Klipper printer dashboard", () => {
       await expect(addJob).toHaveCount(0);
       expect(await queued()).toHaveLength(1);
     } finally {
-      for (const job of await queued())
-        expect((await page.request.delete(`/api/v1/fleet/queue/${job.id}`)).ok()).toBe(true);
+      for (const job of await queued()) {
+        const deleted = await page.request.delete(`/api/v1/fleet/queue/${job.id}`);
+        expect(deleted.ok(), await deleted.text()).toBe(true);
+      }
       expect((await page.request.delete(`/api/v1/printers/${printer.id}`)).ok()).toBe(true);
     }
   });

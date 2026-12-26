@@ -378,7 +378,9 @@ test.describe("settings", () => {
     await expect(move.getByRole("heading", { name: "New place" })).toBeVisible();
     await page.getByRole("tab", { name: "Usage", exact: true }).click();
     await expect(page.getByText("Files stored here")).toBeVisible({ timeout: 45_000 });
-    await expect(page.getByText("Temporary files").locator("xpath=..")).toContainText("0 MB");
+    await expect(
+      page.locator("dt").filter({ hasText: "Temporary files" }).locator("xpath=.."),
+    ).toContainText("0 MB");
     await expect(page.getByRole("region", { name: "What uses space" })).toContainText("635 MB");
     await expect(page.getByRole("img", { name: "Space used over time" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Free up space" })).toContainText("69.3 MB");
@@ -783,7 +785,7 @@ test.describe("settings", () => {
       await form.screenshot({ path: testInfo.outputPath(`maintenance-advanced-${width}.png`) });
       await full.getByRole("switch", { name: "Full check Run automatically" }).click();
       await expect(full.getByLabel("Frequency")).toBeVisible();
-      await expect(full.getByText(/Full audits read all owned data/)).toBeVisible();
+      await expect(full.getByText(/a full check reads every file and backup/)).toBeVisible();
       await full.screenshot({ path: testInfo.outputPath(`maintenance-full-${width}.png`) });
       if (width === 390) {
         const quickAction = await page
@@ -1731,7 +1733,7 @@ test.describe("Printer readings", () => {
 
       await page.goto("/settings?section=maintenance");
       await collapseNavigationSidebar(page);
-      const card = page.getByRole("group", { name: "Printer readings" });
+      const card = page.getByRole("group", { name: "Printer readings", exact: true });
       await expect(card.getByRole("radio", { name: /^60 seconds/ })).toBeChecked();
       await expect(card.getByText("Set in: Settings")).toBeVisible();
 

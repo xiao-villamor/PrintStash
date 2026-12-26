@@ -2,7 +2,7 @@ import { leaf } from "../../observer/judge.ts";
 import { button, link } from "../controls.ts";
 import type { ActsOf, Situation } from "../domains.ts";
 import { escaped } from "../names.ts";
-import { card, details, rowOf, tree } from "./page.ts";
+import { card, details, editDetails, rowOf, tree } from "./page.ts";
 import {
   childOf,
   inside,
@@ -115,7 +115,7 @@ export const looks: ActsOf<Looks> = {
     weight: 1,
     where: ({ model }) => onModel(model),
     look: async (page) => {
-      await button(page, "Edit details").click();
+      await editDetails(page);
       await details(page).getByRole("textbox", { name: "Description" }).fill("Never saved");
       return button(details(page), "Cancel").click();
     },
