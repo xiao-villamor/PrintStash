@@ -217,6 +217,7 @@
     "app/modules/printing/remote_start.py",
     "app/modules/printing/reservation_review.py",
     "app/modules/printing/restored_jobs.py",
+    "app/modules/printing/revision_names.py",
     "app/modules/printing/run_reconciliation.py",
     "app/modules/printing/slicer_profiles.py",
     "app/modules/printing/spool_consumption.py",

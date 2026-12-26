@@ -312,6 +312,7 @@
     "app/modules/printing/printer_provider.py",
     "app/modules/printing/queue_page.py",
     "app/modules/printing/remote_start.py",
+    "app/modules/printing/revision_names.py",
     "app/modules/printing/run_matching.py",
     "app/modules/printing/start_evidence.py",
     "app/modules/search/__init__.py",
