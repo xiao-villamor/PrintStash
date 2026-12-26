@@ -41,6 +41,7 @@ def upgraded(request, sqlite_at_revision) -> Iterator[tuple[Engine, str]]:
                     id=i,
                     name=f"Bench {i}",
                     provider=provider,
+                    api_key="legacy-secret" if provider == "MOONRAKER" else None,
                     provider_variant={
                         "MOONRAKER": "elegoo_neptune4",
                         "PRUSALINK": "generic",
@@ -84,6 +85,10 @@ class TestFlashForgeMigration:
     def test_preserves_existing_printer_connections(self, upgraded):
         engine, _ = upgraded
         with engine.connect() as conn:
+            assert (
+                conn.scalar(text("SELECT api_key FROM printers WHERE id=1"))
+                == "legacy-secret"
+            )
             rows = conn.execute(
                 text(
                     "SELECT id, name, provider, edit_version, flashforge_url, flashforge_serial, flashforge_check_code, creality_url, duet_url, duet_password, ultimaker_url, raise3d_url, raise3d_password FROM printers ORDER BY id"
