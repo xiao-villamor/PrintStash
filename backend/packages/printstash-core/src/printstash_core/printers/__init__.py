@@ -17,11 +17,21 @@ from .contracts import (
     ProviderFactory,
     SnapshotCallback,
 )
-from .history import HistoryPage, LastRun, ProviderRun, RunOutcome, RunSpools
+from .history import (
+    HistoryCursor,
+    HistoryPage,
+    LastRun,
+    ProviderRun,
+    RunOutcome,
+    RunSpools,
+)
 from .models import (
     BambuConfig,
     Capability,
+    CrealityLanConfig,
+    DuetConfig,
     ElegooCentauriConfig,
+    FlashForgeConfig,
     GcodeMoveSnapshot,
     MachineControlError,
     MaterialSlotSnapshot,
@@ -36,10 +46,12 @@ from .models import (
     ProviderError,
     ProviderId,
     PrusaLinkConfig,
+    Raise3DConfig,
     StartRefusal,
     TemperatureSnapshot,
     ToolSnapshot,
     TuningControl,
+    UltiMakerConfig,
 )
 from .registry import ProviderRegistry
 
@@ -50,7 +62,13 @@ __all__ = [
     "ConfigField",
     "ConfigValueKind",
     "ElegooCentauriConfig",
+    "CrealityLanConfig",
+    "DuetConfig",
+    "FlashForgeConfig",
+    "Raise3DConfig",
+    "UltiMakerConfig",
     "GcodeMoveSnapshot",
+    "HistoryCursor",
     "HistoryPage",
     "LastRun",
     "MachineControlClient",

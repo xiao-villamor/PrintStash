@@ -14,7 +14,12 @@ write usage back to Spoolman.
 
 Run standalone::
 
-    python -m tests.e2e.fakes.mock_printer --port 7125 --print-seconds 5
+    python -m printstash_core_testkit.mock_printer --port 7125 --print-seconds 5
+
+``--profile`` gives each tool and fan fixed readings. With ``--controls``, POST
+``/emulator/tool?index=3`` to select T3 on the U1. POST ``/emulator/chamber``
+with the Klipper object name as ``source`` and a ``temperature`` in Celsius
+to add a reading. Omit the temperature to remove that source.
 
 Register the printer with ``moonraker_url=http://HOST:PORT`` and (if testing
 Spoolman) the Spoolman base URL ``http://HOST:PORT/spoolman``.
@@ -43,12 +48,21 @@ import math
 import time
 from collections.abc import Collection, Mapping, Sequence
 from hashlib import sha256
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
+from .mock_moonraker_profiles import MoonrakerProfile, tool_reading
 from .print_sim import PrintSim
 from .printer_faults import ReportFault, ReportFeed, StartReply
 
@@ -56,6 +70,14 @@ from .printer_faults import ReportFault, ReportFeed, StartReply
 # is snappy enough for tests while keeping log noise down.
 PUSH_INTERVAL_S = 0.5
 FLOWING = 0.9
+
+type ChamberSource = Literal[
+    "temperature_sensor chamber",
+    "heater_generic chamber",
+    "temperature_sensor cavity",
+    "heater_generic chamber_temp",
+    "heater_generic chamber_heater",
+]
 
 
 class MockState:
@@ -78,6 +100,7 @@ class MockState:
         report_faults: Collection[ReportFault] = (),
         spool_grams: Sequence[float] = (1000.0,),
         controls: bool = False,
+        profile: MoonrakerProfile | None = None,
     ) -> None:
         self._skipped = 0.0
         self.sim = PrintSim(
@@ -129,8 +152,13 @@ class MockState:
         self.extrude_factor = 1.0
         self.fan_speed: float | None = None
         self.has_fan = True
+        self.chamber_temperatures: dict[ChamberSource, float] = {}
         self.heater_targets: dict[str, float] = {}
         self.active_extruder = "extruder"
+        self.profile = profile
+        if profile is MoonrakerProfile.SNAPMAKER_U1:
+            self.active_extruder = "extruder2"
+            self.chamber_temperatures["temperature_sensor cavity"] = 34.0
         self.idle_state = "Idle"
         self.ready = True
         self.max_extrude_only_distance = 50.0
@@ -344,6 +372,20 @@ class MockState:
             "status": "in_progress",
         }
 
+    def _tool_readings(self, active: bool) -> dict[str, dict[str, float | bool]]:
+        if self.profile is not None:
+            return self.profile.readings(self.active_extruder)
+        target = self.heater_targets.get("extruder", 210.0 if active else 0.0)
+        readings = {"extruder": tool_reading(max(target, 25.0), target)}
+        if self.has_fan:
+            speed = (
+                self.fan_speed
+                if self.fan_speed is not None
+                else (0.6 if active else 0.0)
+            )
+            readings["fan"] = {"speed": speed}
+        return readings
+
     def status(
         self, objects: Mapping[str, list[str] | None] | None = None
     ) -> dict[str, Any]:
@@ -361,12 +403,7 @@ class MockState:
 
         filament_used = self.sim.filament_used()
         active = self.sim.is_active()
-        hotend_target = self.heater_targets.get("extruder", 210.0 if active else 0.0)
         bed_target = self.heater_targets.get("heater_bed", 60.0 if active else 0.0)
-        hotend = max(hotend_target, 25.0)
-        fan_speed = (
-            self.fan_speed if self.fan_speed is not None else (0.6 if active else 0.0)
-        )
         gcode_position = [
             position - origin
             for position, origin in zip(self.position, self.origin, strict=True)
@@ -390,12 +427,11 @@ class MockState:
                 "temperature": max(bed_target, 25.0),
                 "target": bed_target,
             },
-            "extruder": {
-                "temperature": hotend,
-                "target": hotend_target,
-                "can_extrude": hotend >= 170,
+            **self._tool_readings(active),
+            **{
+                name: {"temperature": value}
+                for name, value in self.chamber_temperatures.items()
             },
-            **({"fan": {"speed": fan_speed}} if self.has_fan else {}),
             "toolhead": {
                 "position": self.position.copy(),
                 "homed_axes": "xyz" if active else "".join(sorted(self.homed_axes)),
@@ -444,6 +480,25 @@ def _add_controls(app: FastAPI, state: MockState) -> None:
 
     @app.get("/emulator/seen")
     async def look() -> dict[str, Any]:
+        return seen()
+
+    @app.post("/emulator/tool")
+    async def tool(index: int) -> dict[str, Any]:
+        name = "extruder" if index == 0 else f"extruder{index}"
+        if name not in state.status():
+            raise HTTPException(422, "Tool not installed")
+        state.active_extruder = name
+        return seen()
+
+    @app.post("/emulator/chamber")
+    async def chamber(
+        source: ChamberSource,
+        temperature: float | None = Query(None, allow_inf_nan=False),
+    ) -> dict[str, Any]:
+        if temperature is None:
+            state.chamber_temperatures.pop(source, None)
+        else:
+            state.chamber_temperatures[source] = temperature
         return seen()
 
     @app.post("/emulator/advance")
@@ -495,6 +550,7 @@ def create_app(
     api_key: Optional[str] = None,
     native_spoolman: bool = True,
     keeps_history: bool = True,
+    history_total_jobs: int | float | None = None,
     moonraker_instance_id: str | None = None,
     announce_history_start: bool = False,
     uncertain_spoolman_use: bool = False,
@@ -503,6 +559,7 @@ def create_app(
     report_faults: Collection[ReportFault] = (),
     spool_grams: Sequence[float] = (1000.0,),
     controls: bool = False,
+    profile: str | None = None,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -520,6 +577,7 @@ def create_app(
         report_faults=report_faults,
         spool_grams=spool_grams,
         controls=controls,
+        profile=MoonrakerProfile(profile) if profile is not None else None,
     )
     app = FastAPI()
 
@@ -839,7 +897,8 @@ def create_app(
     async def history_totals() -> JSONResponse:
         if not state.keeps_history:
             return not_found()
-        return ok({"job_totals": {"total_jobs": len(state.history)}})
+        total = len(state.history) if history_total_jobs is None else history_total_jobs
+        return ok({"job_totals": {"total_jobs": total}})
 
     # -- Moonraker WebSocket ------------------------------------------------
 
@@ -848,13 +907,23 @@ def create_app(
         await ws.accept()
         authenticated = state.api_key is None
 
-        async def pusher(objects: dict[str, list[str] | None]) -> None:
+        async def pusher(
+            objects: dict[str, list[str] | None], previous: set[str]
+        ) -> None:
             announced: str | None = None
             feed = ReportFeed(state.report_faults)
             while True:
                 await asyncio.sleep(PUSH_INTERVAL_S)
                 try:
-                    reports = feed.deliver((state.status(objects), time.time()))
+                    status = state.status(objects)
+                    present = set(status)
+                    for missing in previous - present:
+                        if missing.startswith(
+                            ("heater_generic ", "temperature_sensor ")
+                        ):
+                            status[missing] = {"temperature": None}
+                    previous = present
+                    reports = feed.deliver((status, time.time()))
                     job = state.active_history_job()
                     for report in reports:
                         await ws.send_json(
@@ -921,20 +990,21 @@ def create_app(
                         )
                         continue
                     objects = msg["params"]["objects"]
+                    initial = state.status(objects)
                     await ws.send_text(
                         json.dumps(
                             {
                                 "jsonrpc": "2.0",
                                 "id": msg.get("id"),
                                 "result": {
-                                    "status": state.status(objects),
+                                    "status": initial,
                                     "eventtime": time.time(),
                                 },
                             }
                         )
                     )
                     if push_task is None:
-                        push_task = asyncio.create_task(pusher(objects))
+                        push_task = asyncio.create_task(pusher(objects, set(initial)))
         except WebSocketDisconnect:
             pass
         finally:
@@ -1001,6 +1071,7 @@ def main() -> None:
     parser.add_argument("--total-seconds", type=float, default=600.0)
     parser.add_argument("--print-seconds", type=float, default=5.0)
     parser.add_argument("--api-key", default=None)
+    parser.add_argument("--profile", choices=list(MoonrakerProfile))
     parser.add_argument("--no-native-spoolman", action="store_true")
     parser.add_argument(
         "--no-history",
@@ -1078,6 +1149,7 @@ def main() -> None:
             report_faults=args.report_fault,
             spool_grams=args.spool_grams or (1000.0,),
             controls=args.controls,
+            profile=args.profile,
         )
         return printer
 

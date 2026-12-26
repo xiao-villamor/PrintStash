@@ -2,6 +2,7 @@ import { PrinterBedSurface } from "@/components/printer-bed-surface";
 import { PrinterConsole } from "@/components/printer-console";
 import { MachineIdentity, MachineMaterials } from "@/components/printer-machine";
 import { PartCoolingFan } from "@/components/printer-telemetry";
+import { finiteReading } from "@/features/printers/telemetry";
 import type { PrinterRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
 import type { PrinterMachine } from "./use-printer-machine";
@@ -32,7 +33,10 @@ export function PrinterStatusRail({
         status={connectionLabel(printer, state)}
         nozzle={setup.nozzle}
         summary={{
-          chamber: snapshot["temperature_sensor chamber"]?.temperature,
+          chamber:
+            finiteReading(snapshot["temperature_sensor chamber"]?.temperature) ??
+            finiteReading(snapshot["heater_generic chamber"]?.temperature) ??
+            undefined,
           cardPresent: snapshot.bambu_storage?.card_present,
           live,
           openSettings: access.can_admin ? () => tabs.open("settings") : undefined,

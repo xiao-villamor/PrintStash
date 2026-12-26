@@ -53,6 +53,18 @@ FULL_CREDENTIALS: dict[PrinterProvider, dict[str, str]] = {
         "octoprint_url": "http://octopi.local",
         "octoprint_api_key": "key",
     },
+    PrinterProvider.CREALITY_LAN: {"creality_url": "ws://k1.invalid:9999"},
+    PrinterProvider.RAISE3D: {
+        "raise3d_url": "http://pro2.invalid:10800",
+        "raise3d_password": "developer-example",
+    },
+    PrinterProvider.ULTIMAKER: {"ultimaker_url": "http://um.invalid"},
+    PrinterProvider.DUET: {"duet_url": "http://duet.invalid"},
+    PrinterProvider.FLASHFORGE: {
+        "flashforge_url": "http://printer.local:8898",
+        "flashforge_serial": "TEST-5M",
+        "flashforge_check_code": "not-a-real-check-code",
+    },
     PrinterProvider.ELEGOO_CENTAURI: {
         "elegoo_centauri_host": "192.168.1.60",
         "provider_variant": "elegoo_centauri_carbon",

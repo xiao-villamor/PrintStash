@@ -11,6 +11,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from math import isfinite
 
+from printstash_core.filament import total_slicer_grams
 from sqlmodel import Session, col, select
 
 import app.modules.printing.costing as models_costing
@@ -23,8 +24,10 @@ from app.db.models import (
     PrintJob,
 )
 from app.db.transactions import begin_write
+from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import filament as filament_svc
 from app.modules.work import events
+from app.schemas.plates import GcodePlateMetadata
 
 logger = get_logger(__name__)
 
@@ -36,7 +39,7 @@ def material_type_for_file(session: Session, file_id: int) -> str | None:
 
 
 def resolve_completion_cost(
-    session: Session, job: PrintJob
+    session: Session, job: PrintJob, *, reported_slicer_g: float | None = None
 ) -> tuple[float | None, float | None]:
     """Effective filament grams and frozen cost for a job reaching COMPLETED.
 
@@ -47,20 +50,39 @@ def resolve_completion_cost(
     change to a filament profile's price does not revise it.
     """
 
-    md = session.exec(select(Metadata).where(Metadata.file_id == job.file_id)).first()
-    return completion_cost(job, md, models_costing.cost_profiles(session))
+    md = models_costing.job_metadata(session, job)
+    if (
+        job.filament_used_g is None
+        and job.plate_index is not None
+        and isinstance(md, GcodePlateMetadata)
+        and md.filament_weight_g is None
+    ):
+        _, tools = plate_requirements(session, job.file_id, job.plate_index)
+        plate_grams = total_slicer_grams(tool.used_g for tool in tools)
+        if plate_grams is not None:
+            reported_slicer_g = plate_grams
+    return completion_cost(
+        job,
+        md,
+        models_costing.cost_profiles(session),
+        reported_slicer_g=reported_slicer_g,
+    )
 
 
 def completion_cost(
-    job: PrintJob, md: Metadata | None, profiles: list[FilamentProfile]
+    job: PrintJob,
+    md: Metadata | GcodePlateMetadata | None,
+    profiles: list[FilamentProfile],
+    *,
+    reported_slicer_g: float | None = None,
 ) -> tuple[float | None, float | None]:
     """Freeze cost using the Metadata and catalog read for this transaction."""
     if job.filament_used_g is not None:
         grams = job.filament_used_g
-    elif md is not None:
+    elif md is not None and md.filament_weight_g is not None:
         grams = md.filament_weight_g
     else:
-        grams = None
+        grams = reported_slicer_g
 
     cost = models_costing.filament_cost_for_job(
         profiles, md, grams, job.spool_filament_id

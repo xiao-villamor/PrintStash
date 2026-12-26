@@ -33,10 +33,12 @@ import { defaultQueryApi, QueryApiProvider, type QueryApi } from "@/lib/queries"
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import { clearLogin, retirePrivateSessionScope } from "@/lib/auth-store";
 import {
+  aFlashforgePrinter,
   aMaintenanceLog,
   aMaintenanceWindow,
   aPrinter,
   aSpoolmanStatus,
+  printerAccess,
 } from "@/test-support/factories";
 import { adminSession, memberSession, json, renderApp } from "@/test-support/render";
 import { queryKeys } from "@/lib/query-client";
@@ -103,6 +105,9 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
     has_prusalink_api_key: false,
     has_elegoo_centauri_access_code: false,
     has_octoprint_api_key: false,
+    has_duet_password: false,
+    has_raise3d_password: false,
+    has_flashforge_check_code: false,
     has_api_key: false,
     access: { role: "admin", can_view: true, can_print: true, can_control: true, can_admin: true },
     capabilities: {
@@ -362,10 +367,18 @@ describe("FleetQueuePanel", () => {
       pending_operator_release: false,
     };
     renderQueuePanel({
-      printers: [first, second],
+      printers: [first, second, aFlashforgePrinter({ id: 3 })],
       summary: makeSummary({
         printers: [
           running,
+          {
+            ...running,
+            printer_id: 3,
+            name: "AD5X",
+            status: "ready",
+            progress: null,
+            remaining_minutes: null,
+          },
           {
             ...running,
             printer_id: 2,
@@ -387,6 +400,7 @@ describe("FleetQueuePanel", () => {
     expect(map.getByText("42%")).toBeInTheDocument();
     expect(map.getByText("3 min remaining")).toBeInTheDocument();
     expect(map.getByText("Available capacity")).toBeVisible();
+    expect(map.queryByText("AD5X")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Table" }));
     const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
     expect(board.getByText("1 of 2 printing")).toBeVisible();
@@ -626,6 +640,49 @@ describe("FleetQueuePanel", () => {
         }),
       ),
     );
+  });
+
+  it("limits manual destinations to printers the operator can schedule", async () => {
+    renderQueuePanel({
+      printers: [
+        aPrinter(),
+        aFlashforgePrinter({ id: 2 }),
+        aPrinter({
+          id: 3,
+          name: "Restricted",
+          access: printerAccess({
+            role: "view",
+            can_print: false,
+            can_control: false,
+            can_admin: false,
+          }),
+        }),
+      ],
+      jobs: [makeJob({ routing_strategy: "manual" })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+
+    const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+    const picker = within(dialog.getByRole("combobox", { name: "Printer" }));
+    expect(picker.getAllByRole("option").map((item) => item.textContent)).toEqual([
+      "Choose printer",
+      "Voron",
+    ]);
+  });
+
+  it("requires a replacement for a manual target that is now a monitor", async () => {
+    renderQueuePanel({
+      printers: [aFlashforgePrinter(), aPrinter({ id: 2 })],
+      jobs: [makeJob({ routing_strategy: "manual" })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+
+    const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+    expect(dialog.getByRole("button", { name: "Save job" })).toBeDisabled();
+    await userEvent.selectOptions(dialog.getByLabelText("Printer"), "2");
+    expect(dialog.getByRole("button", { name: "Save job" })).toBeEnabled();
   });
 
   it("keeps an unchanged override out of the queue PATCH", async () => {
@@ -892,6 +949,53 @@ describe("FleetMaintenancePanel", () => {
     expect(screen.getByText("No printers to maintain")).toBeInTheDocument();
   });
 
+  it.each([
+    { label: "fleet", compact: false },
+    { label: "printer", compact: true },
+  ])("omits monitor routing controls in $label maintenance", ({ compact }) => {
+    renderApp(
+      <FleetMaintenancePanel
+        compact={compact}
+        printers={[aFlashforgePrinter()]}
+        onPrintersChanged={() => {}}
+        deps={maintenanceDeps}
+      />,
+    );
+
+    expect(screen.getByText("Read-only")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Set default" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /More actions for/ })).toBeNull();
+    expect(screen.queryByText("Accepting scheduled work")).toBeNull();
+  });
+
+  it("keeps service records available on a monitor", async () => {
+    renderApp(
+      <FleetMaintenancePanel
+        printers={[aFlashforgePrinter()]}
+        onPrintersChanged={() => {}}
+        deps={maintenanceDeps}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
+
+    expect(screen.getByRole("dialog", { name: "Log printer service" })).toBeVisible();
+  });
+
+  it("lets a printer admin unset a legacy monitor default", () => {
+    renderApp(
+      <FleetMaintenancePanel
+        compact
+        printers={[aFlashforgePrinter({ is_default: true })]}
+        onPrintersChanged={() => {}}
+        deps={maintenanceDeps}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Unset default" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
+  });
+
   it("toggling soft drain calls updatePrinterRouting with drain_mode true", async () => {
     updateRouting.mockResolvedValue({});
     const onPrintersChanged = vi.fn<() => void>();
@@ -904,6 +1008,7 @@ describe("FleetMaintenancePanel", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
+    expect(screen.getByRole("menuitem", { name: "Set default" })).toBeEnabled();
     await userEvent.click(screen.getByRole("menuitem", { name: "Soft drain" }));
 
     await waitFor(() =>

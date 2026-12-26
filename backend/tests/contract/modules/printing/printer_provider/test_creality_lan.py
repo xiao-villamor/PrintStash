@@ -1,0 +1,251 @@
+"""Replay stock K1C state changes over an actual LAN WebSocket.
+
+A monitor must never send a printer command, including during stop transitions.
+The emulator holds each update until this test advances it.
+"""
+
+import asyncio
+
+import pytest
+from fastapi import FastAPI, WebSocket
+from printstash_core.printers import PrinterSnapshot, ProviderError
+from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core_testkit.mock_creality import CrealityDevice, create_app
+from starlette.responses import RedirectResponse
+
+from tests.fakes.server import start_server
+
+
+async def replay(emulator: FastAPI, device: CrealityDevice) -> list[PrinterSnapshot]:
+    server = start_server(emulator)
+    seen: list[PrinterSnapshot] = []
+    stop = asyncio.Event()
+
+    async def receive(snapshot: PrinterSnapshot) -> None:
+        seen.append(snapshot)
+        if not device.advance():
+            stop.set()
+
+    try:
+        client = CrealityLanClient(f"ws://127.0.0.1:{server.port}")
+        async with asyncio.timeout(5):
+            await client.subscribe_snapshots(receive, stop_event=stop)
+    finally:
+        server.stop()
+    assert device.commands == 0
+    return seen
+
+
+class TestCrealityLan:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("state", "progress", "elapsed", "layer", "total"),
+        [
+            pytest.param(0, 0, 0, 0, 0, id="standby"),
+            pytest.param(2, 100, 120, 2, 2, id="completed"),
+            pytest.param(4, 10, 12, 1, 2, id="cancelled"),
+        ],
+    )
+    async def test_recovers_unchanged_start_readings(
+        self, state, progress, elapsed, layer, total
+    ):
+        emulator, device = create_app()
+        previous = {
+            "state": state,
+            "printFileName": "demo.gcode" if state else "",
+            "printId": "123" if state else "",
+            "printStartTime": 1700000000 if state else 0,
+            "printProgress": progress,
+            "printJobTime": elapsed,
+            "usedMaterialLength": elapsed,
+            "layer": layer,
+            "TotalLayer": total,
+        }
+        start = {
+            "state": 1,
+            "printFileName": "demo.gcode",
+            "printId": "124",
+            "printStartTime": 1700000200,
+            "printProgress": 0,
+            "printJobTime": 0,
+            "usedMaterialLength": 0,
+            "printLeftTime": 120,
+            "layer": 1,
+            "TotalLayer": 2,
+        }
+        device.frames = [
+            previous,
+            {key: value for key, value in start.items() if previous.get(key) != value},
+            {"printJobTime": 7, "usedMaterialLength": 7, "printProgress": 5},
+        ]
+
+        _, started, moving = await replay(emulator, device)
+
+        assert (
+            started.progress
+            == started.print.print_duration
+            == started.print.filament_used
+            == 0
+        )
+        assert (
+            started.print.external_current_layer
+            == moving.print.external_current_layer
+            == 1
+        )
+        assert (
+            started.print.external_total_layers
+            == moving.print.external_total_layers
+            == 2
+        )
+        assert moving.progress == 0.05
+        assert moving.print.print_duration == moving.print.filament_used == 7
+        assert device.connections == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("trace", "states", "usage"),
+        [
+            ("start", ["cancelled", "busy", "printing"], None),
+            ("finish", ["printing", "complete", "standby"], 3984),
+            ("runout", ["printing", "paused", "cancelled"], 102),
+            ("cancel", ["standby", "busy", "printing", "cancelled"], None),
+            ("k2", ["cancelled", "busy", "printing", "cancelled"], None),
+            ("k3", ["printing", "complete", "standby"], 6468),
+        ],
+    )
+    async def test_replays_recorded_transitions(self, trace, states, usage):
+        emulator, device = create_app(trace)
+
+        seen = await replay(emulator, device)
+
+        assert device.connections == 1
+        assert [
+            s.state
+            for i, s in enumerate(seen)
+            if i == 0 or seen[i - 1].state != s.state
+        ] == states
+        terminal = next(
+            (s for s in reversed(seen) if s.state in ("cancelled", "complete")), None
+        )
+        if trace == "start":
+            assert seen[-1].filename == "demo0.gcode"
+            assert seen[-1].print.run_id == "124"
+            assert seen[-1].print.run_started_at == 1700000100
+        else:
+            assert terminal is not None
+            assert terminal.print.filament_used == usage
+
+    @pytest.mark.asyncio
+    async def test_keeps_preparation_progress_through_a_late_id(self):
+        emulator, device = create_app("k2-pro")
+
+        seen = await replay(emulator, device)
+
+        started, identified = [s for s in seen if s.state == "printing"][:2]
+        assert started.filename == identified.filename == "demo1.gcode"
+        assert started.print.run_id is None
+        assert identified.print.run_id == "124"
+        assert (
+            started.print.run_started_at
+            == identified.print.run_started_at
+            == 1700000100
+        )
+        assert started.progress == identified.progress == 0
+        assert started.print.filament_used is started.print.print_duration is None
+        assert device.connections == 1
+
+    @pytest.mark.asyncio
+    async def test_polls_an_in_progress_job(self):
+        emulator, device = create_app("finish")
+        server = start_server(emulator)
+        try:
+            client = CrealityLanClient(f"ws://127.0.0.1:{server.port}")
+            assert device.advance()
+            assert device.advance()
+            assert device.advance()
+
+            snapshot = await client.query_snapshot()
+
+            assert snapshot.state == "printing"
+            assert snapshot.progress == 1
+            assert snapshot.print.filament_used == 3984
+            assert snapshot.print.print_duration == 1956
+            assert snapshot.print.remaining_minutes == 2
+            assert device.commands == 0
+        finally:
+            server.stop()
+
+    @pytest.mark.asyncio
+    async def test_refuses_redirects(self):
+        emulator, device = create_app("finish")
+        target = start_server(emulator)
+        redirect = FastAPI()
+
+        @redirect.websocket("/")
+        async def request(socket: WebSocket):
+            await socket.send_denial_response(
+                RedirectResponse(f"ws://127.0.0.1:{target.port}/")
+            )
+
+        server = start_server(redirect)
+        try:
+            client = CrealityLanClient(f"ws://127.0.0.1:{server.port}")
+            with pytest.raises(ProviderError) as error:
+                await client.info()
+
+            assert error.value.code == "provider_transport_error"
+            assert device.connections == 0
+        finally:
+            server.stop()
+            target.stop()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("trace", "state", "usage", "minutes", "temperature"),
+        [
+            ("k1", "complete", 14016, None, 44.78),
+            ("k1-max", "complete", 9809, None, 26.02),
+            ("hi", "printing", 6403, 1184, 250.13),
+            ("ender-ke", "cancelled", 30, None, 140),
+            ("k2", "cancelled", 0, None, 104.97),
+            ("k2-plus", "standby", None, None, 29.89),
+            ("k2-pro", "standby", None, None, 28.59),
+            ("k3", "printing", 6364, 2, 201.04),
+        ],
+    )
+    async def test_supports_family_readings(
+        self, trace, state, usage, minutes, temperature
+    ):
+        emulator, device = create_app(trace)
+        server = start_server(emulator)
+        try:
+            snapshot = await CrealityLanClient(
+                f"ws://127.0.0.1:{server.port}"
+            ).query_snapshot()
+        finally:
+            server.stop()
+        assert snapshot.state == state
+        assert snapshot.print.filament_used == usage
+        assert snapshot.print.remaining_minutes == minutes
+        assert snapshot.extruder is not None
+        assert snapshot.extruder.temperature == temperature
+        assert device.commands == 0
+
+    @pytest.mark.asyncio
+    async def test_loads_an_independent_poll_after_a_restart(self):
+        emulator, device = create_app("k2-pro")
+        while device.frames[device.position].get("state") != 1:
+            assert device.advance()
+        server = start_server(emulator)
+        try:
+            client = CrealityLanClient(f"ws://127.0.0.1:{server.port}")
+            snapshot = await client.query_snapshot()
+            assert snapshot.filename == "demo1.gcode"
+            assert snapshot.print.run_id is None
+            assert snapshot.progress == 0
+            assert device.advance()
+            updated = await client.query_snapshot()
+            assert updated.print.run_id == "124"
+            assert updated.print.run_started_at == snapshot.print.run_started_at
+        finally:
+            server.stop()

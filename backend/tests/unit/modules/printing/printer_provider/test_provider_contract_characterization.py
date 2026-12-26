@@ -172,12 +172,20 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "",
                         "print_duration": 120,
+                        "remaining_minutes": 6,
                         "run_id": "42",
+                        "external_display_name": None,
+                        "external_nozzle_diameter": None,
                     },
-                    "virtual_sdcard": {"progress": 0.25},
+                    "gcode_move": {"speed_factor": None, "extrude_factor": None},
+                    "virtual_sdcard": {"progress": 0.25, "file_size": None},
                     "heater_bed": {"temperature": 59.5, "target": 60},
                     "extruder": {"temperature": 214, "target": 215},
-                    "prusalink": {"job_id": 42, "time_remaining": 360},
+                    "prusalink": {
+                        "job_id": 42,
+                        "time_remaining": 360,
+                        "attention": False,
+                    },
                 }
             }
         }
@@ -222,6 +230,7 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "Printing",
                         "print_duration": 120,
+                        "remaining_minutes": None,
                     },
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60},
@@ -270,12 +279,17 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "Printing",
                         "print_duration": 120,
+                        "remaining_minutes": None,
+                        "external_current_layer": None,
+                        "external_total_layers": None,
                         # No TaskId reported: a full snapshot clears the run.
                         "run_id": None,
                     },
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60.0},
                     "extruder": {"temperature": 214.5, "target": 215.0},
+                    "fan": {"speed": None},
+                    "gcode_move": {"speed_factor": None},
                     "temperature_sensor chamber": {"temperature": 31.0},
                 }
             }

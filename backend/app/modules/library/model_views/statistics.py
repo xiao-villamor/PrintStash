@@ -36,6 +36,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.analytics.print_facts import (
     DashboardPrint,
+    confirmed_terminal_print,
     live_terminal_prints,
     projected_failure_category,
 )
@@ -340,9 +341,7 @@ def _printer_history_rows(printer_id: int, window: StatsWindow):
         .outerjoin(Collection, col(Collection.id) == col(Model.collection_id))
         .where(
             col(PrintJob.printer_id) == printer_id,
-            col(PrintJob.state).in_(
-                (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED)
-            ),
+            confirmed_terminal_print(),
             live(PrintJob),
             live(Printer),
             live(File),

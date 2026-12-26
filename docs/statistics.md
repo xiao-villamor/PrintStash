@@ -7,6 +7,12 @@ totals. The dashboard and monthly export are administrator reports. This guide
 also describes the internal metrics catalog. Some catalog entries do not yet
 have a chart or a public endpoint.
 
+All [printer integrations](provider-support.md#which-printers-contribute-to-statistics)
+can contribute observed print outcomes. After a gap, Moonraker, OctoPrint,
+Elegoo Centauri and UltiMaker can recover runs from printer history.
+Coverage varies by firmware. An unknown result on a read-only monitor
+stays out of the outcome counts until the printer supplies a result.
+
 On a narrow screen, swipe the tabs or choose **More tabs** to jump to a
 section. In **Days with failures**, select a mark to see its date and
 outcome. Use **Previous** and **Next** to inspect individual days even
@@ -167,6 +173,11 @@ count and includes their completed count for context.
   recorded usage or a slicer estimate. The dashboard distinguishes recorded
   and slicer-derived coverage. Total printed time uses recorded duration
   where available and the slicer estimate otherwise.
+- For newly completed prints, [Bambu LAN](provider-support.md#bambu-lan)
+  can supply a plate-specific estimate from the sliced 3MF. [PrusaLink](provider-support.md#prusalink)
+  can supply an estimate from the print file when the Library has no weight.
+  Both count towards slicer coverage. Neither estimate deducts stock or
+  counts as a measurement in filament accuracy. Earlier totals stay unchanged.
 - Cancellation is its own outcome and is excluded from success rate and
   failed waste. Failed waste reports observed and estimated quantities
   separately. A job without an applicable observation or estimate contributes
@@ -410,8 +421,13 @@ but these figures alone cannot identify the cause of a failed print.
 
 ## Printer telemetry history
 
-Open a printer's **Telemetry** tab to see recorded state, temperature and
-fan history and recorded heater targets. Select a range or drag across a chart to zoom. The range and
+Open a printer's **Telemetry** tab to see its recorded state, temperatures,
+heater targets, part cooling and print speed override. The override is a
+percentage of the programmed speed. For example, 125% requests a quarter
+more speed. Actual nozzle motion depends on acceleration and machine limits.
+The speed trace appears only when the printer reports an override.
+
+Select a range or drag across a chart to zoom. The range and
 step are saved in the URL. Open **View data table** for time bounds,
 values and sample coverage. From a printer's **Jobs** tab, select a run
 and choose **View telemetry** to open its range. Print markers link to
@@ -430,9 +446,12 @@ state timelines for the last 24 hours or seven days.
 
 Use `GET /api/v1/analytics/series` with `printer_id`, a comma-separated
 `series` list, and offset-aware `from` and `to` instants. The caller needs
-view access to the printer. The series are `nozzle`, `bed`, `chamber`,
-`fan`, and `progress`. Temperatures include an average, minimum, maximum
-and count. Fan and progress include the last reported value and count.
+view access to the printer. The temperature series `nozzle`, `bed` and
+`chamber` include an average, minimum, maximum and count. The `fan`, `speed`
+and `progress` series include the last reported value and count. Fan and
+print speed override are percentages, so half cooling is `50` and an override
+of 1.25 is `125`. Existing clients that multiplied `fan` values by 100 should
+now use them directly. Progress remains a fraction from 0 to 1.
 `nozzle_target` and `bed_target` return the last recorded setpoint in each
 bucket. Older samples have null setpoints.
 

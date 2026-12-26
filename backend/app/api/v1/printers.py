@@ -97,6 +97,7 @@ from app.modules.printing.printer_jobs import (
 )
 from app.modules.printing.printer_provider import (
     PrinterProviderRegistry,
+    can_schedule_printer,
     detect_printer_model,
     get_provider_client,
     provider_diagnostic_summary,
@@ -114,6 +115,7 @@ from app.schemas.printers import (
     MoonrakerConfigRead,
     PrinterAccess,
     PrinterCapabilities,
+    PrinterConnectionFields,
     PrinterCreate,
     PrinterFileRead,
     PrinterPermissionRead,
@@ -125,6 +127,7 @@ from app.schemas.printers import (
     SetTemperature,
     StartPrinterFile,
     TunePrinter,
+    printer_connection_error,
 )
 
 logger = get_logger(__name__)
@@ -134,25 +137,7 @@ router = APIRouter(prefix="/printers", tags=["printers"])
 _DIAGNOSTIC_CHECK_TIMEOUT_SECONDS = 5.0
 
 _PRINTER_CONNECTION_FIELDS = frozenset(
-    {
-        "provider",
-        "moonraker_url",
-        "api_key",
-        "provider_variant",
-        "bambu_host",
-        "bambu_serial",
-        "bambu_access_code",
-        "prusalink_url",
-        "prusalink_auth_mode",
-        "prusalink_username",
-        "prusalink_password",
-        "prusalink_api_key",
-        "elegoo_centauri_host",
-        "elegoo_centauri_access_code",
-        "elegoo_centauri_mainboard_id",
-        "octoprint_url",
-        "octoprint_api_key",
-    }
+    {"provider", *PrinterConnectionFields.model_fields}
 )
 
 
@@ -179,54 +164,63 @@ def _provider_action_code(exc: ProviderError) -> str:
 
 
 def _validate_provider_config(p: Printer) -> None:
-    if p.provider == PrinterProvider.MOONRAKER and not p.moonraker_url:
-        raise HTTPException(status_code=400, detail="moonraker_url_required")
-    if p.provider == PrinterProvider.BAMBU_LAN:
-        if not p.bambu_host:
-            raise HTTPException(status_code=400, detail="bambu_host_required")
-        if not p.bambu_serial:
-            raise HTTPException(status_code=400, detail="bambu_serial_required")
-        if not p.bambu_access_code:
-            raise HTTPException(status_code=400, detail="bambu_access_code_required")
-    if p.provider == PrinterProvider.PRUSALINK:
-        if not p.prusalink_url:
-            raise HTTPException(status_code=400, detail="prusalink_url_required")
-        if p.prusalink_auth_mode == "digest":
-            if not p.prusalink_username or not p.prusalink_password:
-                raise HTTPException(
-                    status_code=400,
-                    detail="prusalink_digest_credentials_required",
-                )
-        elif p.prusalink_auth_mode == "api_key":
-            if not p.prusalink_api_key:
-                raise HTTPException(
-                    status_code=400, detail="prusalink_api_key_required"
-                )
-        else:
-            raise HTTPException(status_code=400, detail="prusalink_auth_mode_required")
-    if p.provider == PrinterProvider.ELEGOO_CENTAURI:
-        if p.provider_variant not in {
-            "elegoo_centauri_carbon",
-            "elegoo_centauri_carbon_2",
-        }:
-            raise HTTPException(
-                status_code=400, detail="elegoo_centauri_model_required"
-            )
-        if not p.elegoo_centauri_host:
-            raise HTTPException(status_code=400, detail="elegoo_centauri_host_required")
-        if (
-            p.provider_variant == "elegoo_centauri_carbon_2"
-            and not p.elegoo_centauri_access_code
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="elegoo_centauri_access_code_required",
-            )
-    if p.provider == PrinterProvider.OCTOPRINT:
-        if not p.octoprint_url:
-            raise HTTPException(status_code=400, detail="octoprint_url_required")
-        if not p.octoprint_api_key:
-            raise HTTPException(status_code=400, detail="octoprint_api_key_required")
+    if error := printer_connection_error(p):
+        raise HTTPException(status_code=400, detail=error)
+
+
+def _apply_connection_update(p: Printer, payload: PrinterUpdate) -> None:
+    if payload.moonraker_url is not None:
+        p.moonraker_url = payload.moonraker_url.strip().rstrip("/")
+    if payload.api_key is not None:
+        p.api_key = payload.api_key or None
+    if "provider_variant" in payload.model_fields_set:
+        p.provider_variant = payload.provider_variant
+    if payload.bambu_host is not None:
+        p.bambu_host = payload.bambu_host or None
+    if payload.bambu_serial is not None:
+        p.bambu_serial = payload.bambu_serial or None
+    if payload.bambu_access_code is not None:
+        p.bambu_access_code = payload.bambu_access_code or None
+    if payload.prusalink_url is not None:
+        p.prusalink_url = payload.prusalink_url.strip().rstrip("/") or None
+    if payload.prusalink_auth_mode is not None:
+        p.prusalink_auth_mode = payload.prusalink_auth_mode
+    if payload.prusalink_username is not None:
+        p.prusalink_username = payload.prusalink_username or None
+    if payload.prusalink_password is not None:
+        p.prusalink_password = payload.prusalink_password or None
+    if payload.prusalink_api_key is not None:
+        p.prusalink_api_key = payload.prusalink_api_key or None
+    if payload.elegoo_centauri_host is not None:
+        p.elegoo_centauri_host = payload.elegoo_centauri_host.strip() or None
+    if payload.elegoo_centauri_access_code is not None:
+        p.elegoo_centauri_access_code = payload.elegoo_centauri_access_code or None
+    if payload.elegoo_centauri_mainboard_id is not None:
+        p.elegoo_centauri_mainboard_id = (
+            payload.elegoo_centauri_mainboard_id.strip() or None
+        )
+    if payload.creality_url is not None:
+        p.creality_url = payload.creality_url
+    if payload.ultimaker_url is not None:
+        p.ultimaker_url = payload.ultimaker_url
+    if payload.raise3d_url is not None:
+        p.raise3d_url = payload.raise3d_url
+    if payload.raise3d_password is not None:
+        p.raise3d_password = payload.raise3d_password
+    if payload.duet_url is not None:
+        p.duet_url = payload.duet_url
+    if "duet_password" in payload.model_fields_set:
+        p.duet_password = payload.duet_password
+    if payload.flashforge_url is not None:
+        p.flashforge_url = payload.flashforge_url
+    if payload.flashforge_serial is not None:
+        p.flashforge_serial = payload.flashforge_serial
+    if payload.flashforge_check_code is not None:
+        p.flashforge_check_code = payload.flashforge_check_code
+    if payload.octoprint_url is not None:
+        p.octoprint_url = payload.octoprint_url.strip().rstrip("/") or None
+    if payload.octoprint_api_key is not None:
+        p.octoprint_api_key = payload.octoprint_api_key or None
 
 
 def _to_read(
@@ -257,6 +251,15 @@ def _to_read(
         has_elegoo_centauri_access_code=(
             bool(p.elegoo_centauri_access_code) if can_admin else False
         ),
+        creality_url=p.creality_url if can_admin else None,
+        ultimaker_url=p.ultimaker_url if can_admin else None,
+        raise3d_url=p.raise3d_url if can_admin else None,
+        has_raise3d_password=can_admin and bool(p.raise3d_password),
+        duet_url=p.duet_url if can_admin else None,
+        has_duet_password=can_admin and bool(p.duet_password),
+        flashforge_url=p.flashforge_url if can_admin else None,
+        flashforge_serial=p.flashforge_serial if can_admin else None,
+        has_flashforge_check_code=can_admin and bool(p.flashforge_check_code),
         octoprint_url=p.octoprint_url if can_admin else None,
         has_octoprint_api_key=bool(p.octoprint_api_key) if can_admin else False,
         model_name=p.model_name,
@@ -669,6 +672,15 @@ async def create_printer(
         elegoo_centauri_mainboard_id=payload.elegoo_centauri_mainboard_id or None,
         octoprint_url=(payload.octoprint_url or "").strip().rstrip("/") or None,
         octoprint_api_key=payload.octoprint_api_key or None,
+        creality_url=payload.creality_url,
+        ultimaker_url=payload.ultimaker_url,
+        raise3d_url=payload.raise3d_url,
+        raise3d_password=payload.raise3d_password,
+        duet_url=payload.duet_url,
+        duet_password=payload.duet_password,
+        flashforge_url=payload.flashforge_url,
+        flashforge_serial=payload.flashforge_serial,
+        flashforge_check_code=payload.flashforge_check_code,
         model_name=payload.model_name.strip() if payload.model_name else None,
         notes=payload.notes,
         group=payload.group.strip() if payload.group else None,
@@ -713,44 +725,16 @@ async def update_printer(
         name: getattr(p, name)
         for name in payload.model_fields_set & _PRINTER_CONNECTION_FIELDS
     }
-    if payload.provider is not None:
+    if payload.provider is not None and payload.provider != p.provider:
+        p.provider_variant = None
         p.provider = payload.provider
+        if p.is_default and not can_schedule_printer(
+            request.app.state.printer_provider_registry.capabilities(p.provider)
+        ):
+            p.is_default = False
     if payload.name is not None:
         p.name = payload.name.strip() or p.name
-    if payload.moonraker_url is not None:
-        p.moonraker_url = payload.moonraker_url.strip().rstrip("/")
-    if payload.api_key is not None:
-        p.api_key = payload.api_key or None
-    if payload.provider_variant is not None:
-        p.provider_variant = payload.provider_variant
-    if payload.bambu_host is not None:
-        p.bambu_host = payload.bambu_host or None
-    if payload.bambu_serial is not None:
-        p.bambu_serial = payload.bambu_serial or None
-    if payload.bambu_access_code is not None:
-        p.bambu_access_code = payload.bambu_access_code or None
-    if payload.prusalink_url is not None:
-        p.prusalink_url = payload.prusalink_url.strip().rstrip("/") or None
-    if payload.prusalink_auth_mode is not None:
-        p.prusalink_auth_mode = payload.prusalink_auth_mode
-    if payload.prusalink_username is not None:
-        p.prusalink_username = payload.prusalink_username or None
-    if payload.prusalink_password is not None:
-        p.prusalink_password = payload.prusalink_password or None
-    if payload.prusalink_api_key is not None:
-        p.prusalink_api_key = payload.prusalink_api_key or None
-    if payload.elegoo_centauri_host is not None:
-        p.elegoo_centauri_host = payload.elegoo_centauri_host.strip() or None
-    if payload.elegoo_centauri_access_code is not None:
-        p.elegoo_centauri_access_code = payload.elegoo_centauri_access_code or None
-    if payload.elegoo_centauri_mainboard_id is not None:
-        p.elegoo_centauri_mainboard_id = (
-            payload.elegoo_centauri_mainboard_id.strip() or None
-        )
-    if payload.octoprint_url is not None:
-        p.octoprint_url = payload.octoprint_url.strip().rstrip("/") or None
-    if payload.octoprint_api_key is not None:
-        p.octoprint_api_key = payload.octoprint_api_key or None
+    _apply_connection_update(p, payload)
     if payload.model_name is not None:
         p.model_name = payload.model_name.strip() or None
     if payload.notes is not None:
@@ -770,7 +754,8 @@ async def update_printer(
                 "printer_profile_not_found",
             )
         p.cost_profile_id = payload.cost_profile_id
-    _validate_provider_config(p)
+    if connection:
+        _validate_provider_config(p)
     if any(getattr(p, name) != old for name, old in connection.items()):
         retire_inventory(session, printer_id)
     p.detected_model = detect_printer_model(p)

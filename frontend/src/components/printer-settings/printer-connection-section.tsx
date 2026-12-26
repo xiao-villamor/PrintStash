@@ -2,29 +2,28 @@ import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/lib/auth-context";
 import { uiText } from "@/lib/locale";
-import { providerLabel } from "@/lib/printer-providers";
+import {
+  MONITOR_PASSWORD_PATTERN,
+  isMonitoringOnly,
+  monitoringUrlField,
+  providerAddress,
+  providerCredential,
+  providerLabel,
+} from "@/lib/printer-providers";
 import type { PrinterRead } from "@/types";
-import { PrinterSettingField, PrinterSettingsSection } from "./printer-settings-layout";
+import {
+  PrinterSettingField,
+  PrinterSettingsSection,
+  PrinterSettingToggle,
+} from "./printer-settings-layout";
 import {
   PrinterMaterialSyncToggle,
   type PrinterSettingsSectionProps,
 } from "./printer-settings-sections";
 
-function secretLabel(printer: PrinterRead) {
-  switch (printer.provider) {
-    case "bambu_lan":
-      return "LAN access code";
-    case "prusalink":
-      return printer.prusalink_auth_mode === "api_key" ? "API key" : "Password";
-    case "elegoo_centauri":
-      return "Printer access code";
-    case "octoprint":
-      return "API key";
-    default:
-      return "Moonraker API key";
-  }
-}
+const NON_BLANK = String.raw`.*\S.*`;
 
 function hasUrl({ provider }: PrinterRead) {
   return provider === "moonraker" || provider === "prusalink" || provider === "octoprint";
@@ -38,7 +37,12 @@ export function PrinterConnectionSection({
   onDiagnostics,
   ...fields
 }: PrinterSettingsSectionProps & { onDiagnostics: (() => void) | undefined }) {
-  const { printer, draft, edit, compact, disabled } = fields;
+  const { printer, draft, edit, compact } = fields;
+  const { user } = useAuth();
+  const flashforge = printer.provider === "flashforge";
+  const monitoring = monitoringUrlField(printer.provider, draft.address);
+  const restricted = monitoring !== undefined && !user?.is_superuser;
+  const disabled = fields.disabled || restricted;
   const hintId = useId();
   return (
     <PrinterSettingsSection
@@ -46,7 +50,11 @@ export function PrinterConnectionSection({
       columns
       id="connection"
       title={uiText("Connection")}
-      description={providerLabel(printer)}
+      description={
+        isMonitoringOnly(printer)
+          ? `${providerLabel(printer)} · ${uiText("Read-only")}`
+          : providerLabel(printer)
+      }
       action={
         !compact &&
         onDiagnostics && (
@@ -56,20 +64,27 @@ export function PrinterConnectionSection({
         )
       }
     >
+      {restricted && (
+        <p className="col-span-full text-xs text-muted-foreground">
+          {uiText("Only a PrintStash administrator can change this connection.")}
+        </p>
+      )}
       <PrinterSettingField
         compact={compact}
-        label={hasUrl(printer) ? "URL" : uiText("Host or IP")}
+        label={monitoring || hasUrl(printer) ? "URL" : uiText("Host or IP")}
         htmlFor="printer-edit-address"
       >
         <Input
           id="printer-edit-address"
+          ref={(input) => input?.setCustomValidity(monitoring?.problem ?? "")}
+          placeholder={monitoring?.placeholder}
           value={draft.address}
           onChange={(e) => edit({ address: e.target.value })}
           required
           disabled={disabled}
         />
       </PrinterSettingField>
-      {printer.provider === "bambu_lan" && (
+      {(printer.provider === "bambu_lan" || flashforge) && (
         <PrinterSettingField
           compact={compact}
           label={uiText("Printer serial")}
@@ -77,6 +92,7 @@ export function PrinterConnectionSection({
         >
           <Input
             id="printer-edit-serial"
+            pattern={flashforge ? NON_BLANK : undefined}
             value={draft.serial}
             onChange={(e) => edit({ serial: e.target.value })}
             required
@@ -115,22 +131,7 @@ export function PrinterConnectionSection({
             />
           </PrinterSettingField>
         )}
-      <PrinterSettingField
-        compact={compact}
-        label={secretLabel(printer)}
-        hint={uiText("Leave blank to keep current value")}
-        hintId={`${hintId}-secret`}
-      >
-        <Input
-          type="password"
-          autoComplete="new-password"
-          value={draft.secret}
-          aria-describedby={compact ? `${hintId}-secret` : undefined}
-          onChange={(e) => edit({ secret: e.target.value })}
-          placeholder={uiText("Unchanged")}
-          disabled={disabled}
-        />
-      </PrinterSettingField>
+      <PrinterCredentialFields {...fields} disabled={disabled} restricted={restricted} />
       {!compact &&
         (printer.provider === "moonraker" ||
           printer.provider === "bambu_lan" ||
@@ -138,5 +139,85 @@ export function PrinterConnectionSection({
           <PrinterMaterialSyncToggle {...fields} />
         )}
     </PrinterSettingsSection>
+  );
+}
+
+function PrinterCredentialFields({
+  printer,
+  draft,
+  edit,
+  compact,
+  disabled,
+  restricted,
+}: PrinterSettingsSectionProps & { restricted: boolean }) {
+  const hintId = useId();
+  const flashforge = printer.provider === "flashforge";
+  const credential = providerCredential(printer);
+  if (!credential) return null;
+  const missingCode = isMonitoringOnly(printer) && !credential.configured;
+  const needsCredential = missingCode && (flashforge || printer.provider === "raise3d");
+  const connectionChanged =
+    draft.address.trim() !== providerAddress(printer) ||
+    (flashforge && draft.serial.trim() !== (printer.flashforge_serial ?? ""));
+  return (
+    <>
+      <PrinterSettingField
+        compact={compact}
+        label={credential.label}
+        htmlFor="printer-edit-secret"
+        hint={
+          missingCode || draft.secret === null
+            ? undefined
+            : uiText("Leave blank to keep current value")
+        }
+        hintId={`${hintId}-secret`}
+      >
+        <Input
+          id="printer-edit-secret"
+          pattern={
+            printer.provider === "duet" || printer.provider === "raise3d"
+              ? MONITOR_PASSWORD_PATTERN
+              : flashforge
+                ? NON_BLANK
+                : undefined
+          }
+          type="password"
+          autoComplete="new-password"
+          value={draft.secret ?? ""}
+          aria-describedby={
+            needsCredential && !restricted
+              ? `${hintId}-recovery`
+              : compact && !missingCode && draft.secret !== null
+                ? `${hintId}-secret`
+                : undefined
+          }
+          onChange={(e) => edit({ secret: e.target.value })}
+          placeholder={uiText(
+            missingCode || draft.secret === null ? "Not configured" : "Unchanged",
+          )}
+          required={Boolean(needsCredential && connectionChanged)}
+          disabled={disabled || draft.secret === null}
+        />
+      </PrinterSettingField>
+      {needsCredential && !restricted && (
+        <p id={`${hintId}-recovery`} className="col-span-full text-xs text-muted-foreground">
+          {flashforge
+            ? uiText("Enter the check code to reconnect.")
+            : uiText("Enter the API password to reconnect.")}
+        </p>
+      )}
+      {printer.provider === "duet" && credential.configured && !restricted && (
+        <div className="col-span-full">
+          <PrinterSettingToggle
+            compact={compact}
+            title={uiText("Remove saved password")}
+            description={uiText("Save changes to connect without a password.")}
+            checked={draft.secret === null}
+            onChange={(remove) => edit({ secret: remove ? null : "" })}
+            disabled={disabled || Boolean(draft.secret)}
+          />
+        </div>
+      )}
+    </>
   );
 }

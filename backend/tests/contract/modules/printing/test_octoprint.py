@@ -11,6 +11,7 @@ import asyncio
 import time
 
 import pytest
+from printstash_core.printers.models import CHAMBER_SENSOR
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
@@ -26,6 +27,7 @@ from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
+    status_from_reply,
 )
 from tests.factories import (
     build_file,
@@ -117,6 +119,34 @@ async def _wait_job_state(
                 raise
         await asyncio.sleep(0.1)
     raise AssertionError(f"job {job_id} never reached {states}")
+
+
+class TestQueryStatus:
+    def test_reads_live_telemetry_over_http(self) -> None:
+        app, sim = create_app(
+            total_seconds=90, print_seconds=90, api_key=API_KEY, chamber=(32.5, 40)
+        )
+        sim.start(REMOTE)
+        sim.pause()
+        running = start_server(app)
+        try:
+            printer = printer_config(
+                "OctoPrint",
+                provider=PrinterProvider.OCTOPRINT,
+                octoprint_url=running.base_url,
+                octoprint_api_key=API_KEY,
+            )
+            client = get_provider_client(printer, registry=REGISTRY)
+
+            status = status_from_reply(asyncio.run(client.query_status()))
+
+            assert status is not None
+            assert status[CHAMBER_SENSOR] == {"temperature": 32.5, "target": 40}
+            stats = status["print_stats"]
+            assert isinstance(stats, dict)
+            assert stats["remaining_minutes"] == 2
+        finally:
+            running.stop()
 
 
 class TestStart:

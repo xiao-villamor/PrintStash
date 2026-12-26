@@ -111,6 +111,27 @@ def _cleared(*columns: str, **also: object) -> _Clear:
     return _Clear(columns, dict.fromkeys(columns) | also)
 
 
+def _printer_rule() -> _Rule:
+    return _Rule(
+        Printer,
+        tuple(
+            _cleared(column)
+            for column in (
+                "api_key",
+                "bambu_access_code",
+                "prusalink_password",
+                "prusalink_api_key",
+                "elegoo_centauri_access_code",
+                "octoprint_api_key",
+                "flashforge_check_code",
+                "duet_password",
+                "raise3d_password",
+            )
+        ),
+        _Named(LostCredentialKind.PRINTER, col(Printer.name), live(Printer)),
+    )
+
+
 def _rules() -> tuple[_Rule, ...]:
     lost = LostCredentialKind
     camera_printer = (
@@ -140,21 +161,7 @@ def _rules() -> tuple[_Rule, ...]:
             ),
         ),
         _Rule(SystemConfig, (_cleared("spoolman_api_key"),), _Named(lost.SPOOLMAN)),
-        _Rule(
-            Printer,
-            tuple(
-                _cleared(column)
-                for column in (
-                    "api_key",
-                    "bambu_access_code",
-                    "prusalink_password",
-                    "prusalink_api_key",
-                    "elegoo_centauri_access_code",
-                    "octoprint_api_key",
-                )
-            ),
-            _Named(lost.PRINTER, col(Printer.name), live(Printer)),
-        ),
+        _printer_rule(),
         _Rule(
             PrinterCamera,
             (_Drop(("url", "stream_url", "credential")),),

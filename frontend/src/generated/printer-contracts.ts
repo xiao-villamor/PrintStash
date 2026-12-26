@@ -255,6 +255,116 @@ export const SHARED_PRINTER_CONTRACT = {
           "choices": []
         }
       ]
+    },
+    "flashforge": {
+      "capabilities": [
+        "live_status"
+      ],
+      "supportNotes": [],
+      "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
+      "acceptedPrintFormats": [],
+      "configFields": [
+        {
+          "name": "base_url",
+          "kind": "url",
+          "required": true,
+          "choices": []
+        },
+        {
+          "name": "serial",
+          "kind": "text",
+          "required": true,
+          "choices": []
+        },
+        {
+          "name": "check_code",
+          "kind": "secret",
+          "required": true,
+          "choices": []
+        }
+      ]
+    },
+    "creality_lan": {
+      "capabilities": [
+        "live_status"
+      ],
+      "supportNotes": [],
+      "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
+      "acceptedPrintFormats": [],
+      "configFields": [
+        {
+          "name": "base_url",
+          "kind": "url",
+          "required": true,
+          "choices": []
+        }
+      ]
+    },
+    "duet": {
+      "capabilities": [
+        "live_status"
+      ],
+      "supportNotes": [],
+      "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
+      "acceptedPrintFormats": [],
+      "configFields": [
+        {
+          "name": "base_url",
+          "kind": "url",
+          "required": true,
+          "choices": []
+        },
+        {
+          "name": "password",
+          "kind": "secret",
+          "required": false,
+          "choices": []
+        }
+      ]
+    },
+    "ultimaker": {
+      "capabilities": [
+        "live_status",
+        "print_history"
+      ],
+      "supportNotes": [],
+      "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
+      "acceptedPrintFormats": [],
+      "configFields": [
+        {
+          "name": "base_url",
+          "kind": "url",
+          "required": true,
+          "choices": []
+        }
+      ]
+    },
+    "raise3d": {
+      "capabilities": [
+        "live_status"
+      ],
+      "supportNotes": [],
+      "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
+      "acceptedPrintFormats": [],
+      "configFields": [
+        {
+          "name": "base_url",
+          "kind": "url",
+          "required": true,
+          "choices": []
+        },
+        {
+          "name": "password",
+          "kind": "secret",
+          "required": true,
+          "choices": []
+        }
+      ]
     }
   },
   "setupOptions": [
@@ -271,6 +381,48 @@ export const SHARED_PRINTER_CONTRACT = {
       "variant": "elegoo_neptune4",
       "label": "Elegoo Neptune 4 family",
       "description": "Neptune 4, Pro, Plus, or Max using its Moonraker service."
+    },
+    {
+      "value": "sovol_sv08",
+      "provider": "moonraker",
+      "variant": "sovol_sv08",
+      "label": "Sovol SV08 family",
+      "description": "SV08 and SV08 MAX using Moonraker."
+    },
+    {
+      "value": "sovol_sv06_ace",
+      "provider": "moonraker",
+      "variant": "sovol_sv06_ace",
+      "label": "Sovol SV06 ACE family",
+      "description": "SV06 ACE and SV06 Plus ACE using Moonraker."
+    },
+    {
+      "value": "sovol_zero",
+      "provider": "moonraker",
+      "variant": "sovol_zero",
+      "label": "Sovol Zero",
+      "description": "Connect to the Sovol Zero Moonraker service."
+    },
+    {
+      "value": "snapmaker_u1",
+      "provider": "moonraker",
+      "variant": "snapmaker_u1",
+      "label": "Snapmaker U1",
+      "description": "Moonraker connection with total filament use across tools."
+    },
+    {
+      "value": "ratrig_ratos",
+      "provider": "moonraker",
+      "variant": "ratrig_ratos",
+      "label": "RatRig with RatOS",
+      "description": "Connect to Moonraker on a RatOS printer."
+    },
+    {
+      "value": "voron_moonraker",
+      "provider": "moonraker",
+      "variant": "voron_moonraker",
+      "label": "Voron with Moonraker",
+      "description": "Requires a running Moonraker service."
     },
     {
       "value": "prusalink",
@@ -306,6 +458,41 @@ export const SHARED_PRINTER_CONTRACT = {
       "variant": null,
       "label": "Bambu LAN",
       "description": "Local-network connection using serial and access code."
+    },
+    {
+      "value": "creality_lan",
+      "provider": "creality_lan",
+      "variant": null,
+      "label": "Creality LAN",
+      "description": "Local monitoring with stock firmware for K1, K1 Max, K1C, K2, K2 Pro, K2 Plus, K3, Hi and Ender-3 V3 KE."
+    },
+    {
+      "value": "duet",
+      "provider": "duet",
+      "variant": null,
+      "label": "Duet 3 SBC",
+      "description": "Local monitoring through Duet Software Framework in SBC mode."
+    },
+    {
+      "value": "flashforge",
+      "provider": "flashforge",
+      "variant": null,
+      "label": "Flashforge",
+      "description": "Local monitoring for Adventurer 5M, 5M Pro, AD5X, Creator 5 and Creator 5 Pro."
+    },
+    {
+      "value": "ultimaker",
+      "provider": "ultimaker",
+      "variant": null,
+      "label": "UltiMaker",
+      "description": "Local monitoring for UltiMaker 3, 3 Extended and S5."
+    },
+    {
+      "value": "raise3d",
+      "provider": "raise3d",
+      "variant": null,
+      "label": "Raise3D",
+      "description": "Local monitoring for Pro2 with the RaiseTouch developer API enabled."
     }
   ]
 } as const;

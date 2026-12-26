@@ -32,6 +32,7 @@ from app.modules.printing.printer_provider import (
     ProviderError,
     build_provider_registry,
     get_provider_client,
+    status_from_reply,
 )
 from tests.factories import (
     build_file,
@@ -235,6 +236,23 @@ class TestClientSetup:
             asyncio.run(_query())
         finally:
             running.stop()
+
+
+class TestQueryStatus:
+    def test_reads_printer_telemetry_over_prusalink(
+        self, buddy_prusalink: tuple[PrinterProviderClient, PrintSim]
+    ) -> None:
+        provider, sim = buddy_prusalink
+        sim.start(REMOTE)
+        sim.pause()
+
+        status = status_from_reply(asyncio.run(provider.query_status()))
+
+        assert status is not None
+        stats = status["print_stats"]
+        assert isinstance(stats, dict)
+        assert stats["remaining_minutes"] == 10
+        assert status["gcode_move"] == {"speed_factor": 1.0, "extrude_factor": 0.95}
 
 
 class TestBuddyStorage:

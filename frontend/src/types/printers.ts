@@ -1,3 +1,8 @@
+import type {
+  SharedPrintArtifactFormat,
+  SharedPrinterProviderId,
+  SharedPrinterSetupOption,
+} from "@/generated/printer-contracts";
 import type { PrintJobFields } from "@/generated/print-job-fields";
 import type { EditingBase } from "./editing";
 import type { JobProductionCost } from "./production-costing";
@@ -24,17 +29,8 @@ export type ProviderJsonObject = Record<string, ProviderJsonValue>;
 
 export type PrinterStatus = "unknown" | "offline" | "ready" | "printing" | "paused" | "error";
 
-export type PrinterProvider =
-  | "moonraker"
-  | "bambu_lan"
-  | "prusalink"
-  | "elegoo_centauri"
-  | "octoprint";
-export type PrinterVariant =
-  | "generic"
-  | "elegoo_neptune4"
-  | "elegoo_centauri_carbon"
-  | "elegoo_centauri_carbon_2";
+export type PrinterProvider = SharedPrinterProviderId;
+export type PrinterVariant = "generic" | NonNullable<SharedPrinterSetupOption["variant"]>;
 export type PrusaLinkAuthMode = "digest" | "api_key";
 
 export type PrintJobState = PrintJobFields["state"];
@@ -84,6 +80,15 @@ export interface PrinterRead extends EditingBase {
   has_elegoo_centauri_access_code: boolean;
   octoprint_url?: string | null;
   has_octoprint_api_key: boolean;
+  creality_url?: string | null;
+  duet_url?: string | null;
+  has_duet_password: boolean;
+  ultimaker_url?: string | null;
+  raise3d_url?: string | null;
+  has_raise3d_password: boolean;
+  flashforge_url?: string | null;
+  flashforge_serial?: string | null;
+  has_flashforge_check_code: boolean;
   model_name?: string | null;
   detected_model?: string | null;
   capabilities: PrinterCapabilities;
@@ -199,6 +204,15 @@ export interface PrinterCreate {
   elegoo_centauri_mainboard_id?: string;
   octoprint_url?: string;
   octoprint_api_key?: string;
+  creality_url?: string;
+  duet_url?: string;
+  duet_password?: string;
+  ultimaker_url?: string;
+  raise3d_url?: string;
+  raise3d_password?: string;
+  flashforge_url?: string;
+  flashforge_serial?: string;
+  flashforge_check_code?: string;
   model_name?: string;
   notes?: string;
   group?: string;
@@ -226,6 +240,15 @@ export interface PrinterUpdate {
   elegoo_centauri_mainboard_id?: string;
   octoprint_url?: string;
   octoprint_api_key?: string;
+  creality_url?: string;
+  duet_url?: string;
+  duet_password?: string | null;
+  ultimaker_url?: string;
+  raise3d_url?: string;
+  raise3d_password?: string;
+  flashforge_url?: string;
+  flashforge_serial?: string;
+  flashforge_check_code?: string;
   model_name?: string;
   notes?: string;
   group?: string;
@@ -346,6 +369,8 @@ export interface PrinterSnapshot {
     print_duration?: number;
     total_duration?: number;
     remaining_minutes?: number | null;
+    external_display_name?: string | null;
+    external_nozzle_diameter?: number | null;
     external_plate_index?: number | null;
     external_current_layer?: number | null;
     external_total_layers?: number | null;
@@ -354,17 +379,18 @@ export interface PrinterSnapshot {
   virtual_sdcard?: {
     progress?: number | null;
     file_position?: number;
-    file_size?: number;
+    file_size?: number | null;
   };
   extruder?: { temperature?: number | null; target?: number; can_extrude?: boolean };
   gcode_move?: {
-    speed_factor?: number;
-    extrude_factor?: number;
+    speed_factor?: number | null;
+    extrude_factor?: number | null;
     absolute_coordinates?: boolean;
     absolute_extrude?: boolean;
   };
   bambu_storage?: { card_present?: boolean };
-  "temperature_sensor chamber"?: { temperature?: number };
+  "temperature_sensor chamber"?: { temperature?: number | null };
+  "heater_generic chamber"?: { temperature?: number | null };
   heater_bed?: { temperature?: number | null; target?: number };
   fan?: { speed?: number | null };
   toolhead?: {
@@ -625,4 +651,3 @@ export interface MaintenanceLog {
   created_at: string;
   updated_at: string;
 }
-import type { SharedPrintArtifactFormat } from "@/generated/printer-contracts";

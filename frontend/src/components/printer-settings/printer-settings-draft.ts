@@ -1,4 +1,4 @@
-import { providerAddress } from "@/lib/printer-providers";
+import { providerAddress, providerSerial } from "@/lib/printer-providers";
 import type { PrinterRead, PrinterUpdate } from "@/types";
 
 /** What the operator has typed. The secret starts empty: the stored one is never read back. */
@@ -12,7 +12,7 @@ export interface PrinterSettingsDraft {
   serial: string;
   username: string;
   mainboardId: string;
-  secret: string;
+  secret: string | null;
   providerMaterialSync: boolean;
   operatorReleaseRequired: boolean;
 }
@@ -25,7 +25,7 @@ export function printerSettingsDraft(printer: PrinterRead): PrinterSettingsDraft
     notes: printer.notes ?? "",
     costProfile: printer.cost_profile_id ?? null,
     address: providerAddress(printer),
-    serial: printer.bambu_serial ?? "",
+    serial: providerSerial(printer) ?? "",
     username: printer.prusalink_username ?? "",
     mainboardId: printer.elegoo_centauri_mainboard_id ?? "",
     secret: "",
@@ -74,6 +74,25 @@ function connectionUpdate(
       if (moved) update.bambu_host = address;
       if (serial !== stored.serial) update.bambu_serial = serial;
       if (secret) update.bambu_access_code = secret;
+      break;
+    case "creality_lan":
+      if (address.trim() !== stored.address) update.creality_url = address.trim();
+      break;
+    case "ultimaker":
+      if (address.trim() !== stored.address) update.ultimaker_url = address.trim();
+      break;
+    case "raise3d":
+      if (address.trim() !== stored.address) update.raise3d_url = address.trim();
+      if (secret) update.raise3d_password = secret;
+      break;
+    case "duet":
+      if (address.trim() !== stored.address) update.duet_url = address.trim();
+      if (secret !== "") update.duet_password = secret;
+      break;
+    case "flashforge":
+      if (address.trim() !== stored.address) update.flashforge_url = address.trim();
+      if (serial.trim() !== stored.serial) update.flashforge_serial = serial.trim();
+      if (secret) update.flashforge_check_code = secret.trim();
       break;
     case "prusalink":
       if (moved) update.prusalink_url = address;
