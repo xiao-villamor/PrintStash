@@ -22,6 +22,7 @@ from sqlmodel import Session, col, select
 
 from app.db.models import FileType, Printer, PrintJob, PrintJobState, User
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
 from app.modules.administration import runtime_config
 from app.modules.printing import (
     dispatch_leases,
@@ -269,6 +270,16 @@ async def _wait_job_state(
     raise AssertionError(f"job {job_id} never reached {states}")
 
 
+def _open_print(printer_id: int) -> str | None:
+    with get_session_factory().session() as session:
+        return session.exec(
+            select(PrintJob.remote_filename).where(
+                PrintJob.printer_id == printer_id,
+                PrintJob.state == PrintJobState.PRINTING,
+            )
+        ).one_or_none()
+
+
 class TestStart:
     def test_a_completed_print_draws_down_the_linked_spool(
         self, db_session: Session
@@ -372,6 +383,64 @@ class TestExternalInterruption:
                 assert job.finished_at is not None
         finally:
             running.stop()
+
+
+class TestKlipperRestart:
+    def test_the_next_print_is_followed_on_the_same_connection(
+        self, db_session: Session
+    ) -> None:
+        app, state = create_app(
+            total_mm=1000.0, total_seconds=600.0, print_seconds=600.0
+        )
+        running = start_server(app)
+        printer = build_printer(db_session, moonraker_url=running.base_url)
+        printer_id = stored_id(printer)
+        messages: list[dict[str, Any]] = []
+        hub = PrinterHub(
+            provider_builder=lambda row: get_provider_client(
+                row, registry=build_provider_registry()
+            )
+        )
+
+        async def observe(message: dict[str, Any]) -> None:
+            messages.append(message)
+
+        async def reported(state_name: str, filename: str) -> None:
+            async with asyncio.timeout(10):
+                while True:
+                    stats = hub.snapshots.get(printer_id, {}).get("print_stats", {})
+                    if (stats.get("state"), stats.get("filename")) == (
+                        state_name,
+                        filename,
+                    ):
+                        return
+                    await asyncio.sleep(0.02)
+
+        async def drive() -> None:
+            await hub.bus.subscribe(hub._channel(printer_id), observe)
+            await hub.add_printer(printer_id)
+            try:
+                state.start("first.gcode")
+                await reported("printing", "first.gcode")
+                state.advance(600)
+                await reported("complete", "first.gcode")
+                state.stop_klipper()
+                state.start_klipper()
+                await reported("standby", "")
+                state.start("second.gcode")
+                await reported("printing", "second.gcode")
+                async with asyncio.timeout(10):
+                    while _open_print(printer_id) != "second.gcode":
+                        await asyncio.sleep(0.05)
+            finally:
+                await hub.remove_printer(printer_id)
+
+        try:
+            asyncio.run(drive())
+        finally:
+            running.stop()
+
+        assert "offline" not in {message["type"] for message in messages}
 
 
 class TestCancel:
