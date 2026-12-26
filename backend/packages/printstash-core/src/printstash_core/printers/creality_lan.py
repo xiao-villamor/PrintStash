@@ -407,6 +407,8 @@ def _listed_path(frame: dict[str, Any], name: str) -> str | None:
             match row.split(":"):
                 case [root, filename, *_] if root in roots and filename == name:
                     return f"{root}/{name}"
+                case _:
+                    continue
     return None
 
 

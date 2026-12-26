@@ -278,7 +278,11 @@ class TestCrealityLan:
                 await ws.send_json({"state": 5})
             elif scenario == "legacy":
                 await ws.send_json(
-                    {"retGcodeFileInfo": {"fileInfo": f"{root}:{filename}:12:1;"}}
+                    {
+                        "retGcodeFileInfo": {
+                            "fileInfo": f"bad;{root}:other.gcode:7:1;{root}:{filename}:12:1;"
+                        }
+                    }
                 )
             else:
                 path = {
