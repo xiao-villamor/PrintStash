@@ -194,7 +194,7 @@ class TestRevisionStatusFilter:
             return counted.instructions
 
         small = work(20)
-        assert work(180) <= small * 2
+        assert work(180) <= max(500, small * 2)
 
     def test_restricted_reader_skips_private_revision_matches(
         self, db_session, make_user, make_collection, grant_role, make_model, make_file

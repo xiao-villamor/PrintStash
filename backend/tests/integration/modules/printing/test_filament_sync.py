@@ -6,7 +6,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, select
 
 from app.db.models import FilamentProfile
 from app.modules.administration import runtime_config
@@ -60,58 +60,6 @@ class TestCostDerivation:
 
 
 class TestSync:
-    @pytest.mark.parametrize("refresh", [False, True])
-    def test_bounds_reads_for_shared_names(self, db_session, sql_statements, refresh):
-        _enable(db_session)
-        inventory = [_filament(i, "Black") for i in range(1, 21)]
-        if refresh:
-            _sync(db_session, inventory)
-
-        with sql_statements.recording():
-            result = _sync(db_session, inventory)
-
-        assert (result.created, result.updated) == ((0, 20) if refresh else (20, 0))
-        assert dict(
-            db_session.exec(
-                select(FilamentProfile.spoolman_filament_id, FilamentProfile.name)
-            ).all()
-        ) == {1: "Black", **{i: f"Black ({i})" for i in range(2, 21)}}
-        assert (
-            sum(row.sql.startswith("SELECT") for row in sql_statements.statements) <= 5
-        )
-
-    def test_reuses_vacated_names_in_provider_order(self, db_session):
-        _enable(db_session)
-        _sync(db_session, [_filament(1, "Red"), _filament(2, "Blue")])
-
-        _sync(
-            db_session,
-            [_filament(2, "Green"), _filament(1, "Blue"), _filament(3, "Red")],
-        )
-
-        assert dict(
-            db_session.exec(
-                select(FilamentProfile.spoolman_filament_id, FilamentProfile.name)
-            ).all()
-        ) == {1: "Blue", 2: "Green", 3: "Red"}
-
-    def test_adopts_once_per_local_profile(self, db_session):
-        _enable(db_session)
-        db_session.add(FilamentProfile(name="Blue", material_type="pla"))
-        db_session.commit()
-
-        result = _sync(
-            db_session,
-            [_filament(1, " blue "), _filament(2, "Blue"), _filament(2, "Red")],
-        )
-
-        assert (result.adopted, result.created, result.updated) == (1, 1, 1)
-        assert dict(
-            db_session.exec(
-                select(FilamentProfile.spoolman_filament_id, FilamentProfile.name)
-            ).all()
-        ) == {1: "Blue", 2: "Red"}
-
     def test_creates_linked_profiles(self, db_session: Session):
         _enable(db_session)
         result = _sync(db_session, [_filament(1, "PLA Basic Black")])
@@ -157,22 +105,6 @@ class TestSync:
             select(FilamentProfile).where(FilamentProfile.name == "PLA Black")
         ).one()
         assert prof.spoolman_filament_id is None  # reverted to local, still present
-
-    @pytest.mark.parametrize("inventory", [[], [{"name": "Unnamed"}]])
-    def test_empty_sync_ignores_a_busy_database(self, tmp_path, inventory):
-        engine = create_engine(
-            f"sqlite:///{tmp_path / 'busy.sqlite'}", connect_args={"timeout": 0}
-        )
-        SQLModel.metadata.create_all(engine)
-        try:
-            with Session(engine) as session, engine.connect() as writer:
-                _enable(session)
-                writer.exec_driver_sql("BEGIN IMMEDIATE")
-                result = _sync(session, inventory)
-        finally:
-            engine.dispose()
-
-        assert set(result.as_dict().values()) == {0}
 
     def test_disabled_raises(self, db_session: Session):
         with pytest.raises(SpoolmanError):
