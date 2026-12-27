@@ -28,6 +28,7 @@ test.describe("Mobile G-code preview", () => {
       await preview.getByRole("button", { name: "G-code", exact: true }).tap();
       const layer = preview.getByRole("spinbutton", { name: "Layer number" });
       await expect(layer).toHaveValue("2");
+      await expect(preview.getByRole("tab", { name: "View", exact: true })).toBeVisible();
       await preview.getByRole("button", { name: "Previous layer" }).tap();
       await expect(layer).toHaveValue("1");
       await page.setViewportSize(PIXEL_9_LANDSCAPE);
