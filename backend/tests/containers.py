@@ -94,6 +94,7 @@ _TRANSIENT_START_MARKERS = (
     "toomanyrequests",
     "too many requests",
     "rate limit",
+    "error from registry: retry-after:",
     "429 client error",
     "connection reset by peer",
     "i/o timeout",
