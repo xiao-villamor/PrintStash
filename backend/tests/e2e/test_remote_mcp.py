@@ -505,6 +505,8 @@ class TestRemoteMcp:
         upload = {"readOnlyHint": False, "destructiveHint": False}
         destructive = {"readOnlyHint": False, "destructiveHint": True}
         expected = {
+            "list_printer_jobs": read,
+            "get_print_job": read,
             "get_print_job_spools": read,
             "list_printers": read,
             "get_printer_status": read,
@@ -536,6 +538,9 @@ class TestRemoteMcp:
             pytest.param(
                 (
                     "search_models",
+                    "prepare_startup_page",
+                    "list_projects",
+                    "get_project",
                     "get_home_overview",
                     "get_collection",
                     "get_design_version",
@@ -650,6 +655,101 @@ class TestRemoteMcp:
         assert response.status_code == 200, response.text
         assert not response.json()["result"].get("isError"), response.text
         assert response.json()["result"]["structuredContent"]["items"] == []
+
+    @pytest.mark.parametrize("page", ["home", "gallery"])
+    async def test_prepares_browser_startup_link_for_current_account(
+        self, library_tool, e2e_db, page
+    ):
+        actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert actor is not None
+        result = await library_tool(
+            "prepare_startup_page", bearer="printer-reader", page=page
+        )
+        assert result["structuredContent"] == {
+            "url": f"{ISSUER}/settings?section=design&startup={page}&account={actor.id}",
+            "requires_confirmation": True,
+        }
+
+    async def test_printer_history_and_job_detail_are_scoped(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        first = build_print_job(
+            e2e_db, artifact, printer=printer, state=PrintJobState.COMPLETED
+        )
+        second = build_print_job(e2e_db, artifact, printer=printer)
+        other = build_printer(e2e_db, "Private printer")
+        hidden = build_print_job(e2e_db, artifact, printer=other)
+        reply = await printer_tool(
+            remote,
+            "list_printer_jobs",
+            bearer="printer-reader",
+            printer_id=printer.id,
+            limit=1,
+            offset=1,
+        )
+        assert [row["id"] for row in reply["structuredContent"]["jobs"]] == [first.id]
+        detail = await printer_tool(
+            remote,
+            "get_print_job",
+            bearer="printer-reader",
+            printer_id=printer.id,
+            job_id=second.id,
+        )
+        assert detail["structuredContent"]["id"] == second.id
+        wrong = await printer_tool(
+            remote,
+            "get_print_job",
+            bearer="printer-reader",
+            printer_id=printer.id,
+            job_id=hidden.id,
+        )
+        assert wrong["isError"] and "not found" in wrong["content"][0]["text"]
+        for bearer, printer_id in [
+            ("read-only", printer.id),
+            ("printer-reader", other.id),
+        ]:
+            denied = await printer_tool(
+                remote, "list_printer_jobs", bearer=bearer, printer_id=printer_id
+            )
+            assert denied["isError"] and "403" in denied["content"][0]["text"]
+
+    async def test_filters_library_by_tag_favorite_and_print_status(
+        self, library_tool, e2e_db
+    ):
+        from app.db.models import ModelStar
+        from tests.factories import build_tag, tag_model
+
+        actor = get_user_by_username(e2e_db, "remote-mcp")
+        assert actor is not None and actor.id is not None
+        work = build_collection(e2e_db, "Workshop")
+        model = build_model(e2e_db, "Jig", collection=work)
+        assert model.id is not None
+        tag = build_tag(e2e_db, "Tools")
+        tag_model(e2e_db, model, tag)
+        tag_model(e2e_db, build_model(e2e_db, "Clamp", collection=work), tag)
+        e2e_db.add(ModelStar(user_id=actor.id, model_id=model.id))
+        e2e_db.commit()
+        filters = {"favorites": True, "tags": [tag.slug], "printed": False}
+        matched = await library_tool("search_models", **filters)
+        assert [row["id"] for row in matched["structuredContent"]["items"]] == [
+            model.id
+        ]
+        for change in ({"tags": ["absent"]}, {"printed": True}):
+            empty = await library_tool("search_models", **(filters | change))
+            assert empty["structuredContent"]["items"] == []
+
+    async def test_projects_respect_collection_visibility(self, library_tool, e2e_db):
+        from tests.factories import build_multipart_model
+
+        private = build_collection(e2e_db, "Private")
+        project = build_multipart_model(e2e_db, "Secret build", collection=private)
+        result = await library_tool("list_projects", bearer="printer-reader")
+        assert result["structuredContent"]["projects"] == []
+        denied = await library_tool(
+            "get_project", bearer="printer-reader", project_id=project.id
+        )
+        assert denied["isError"] and "Secret build" not in str(denied)
 
     async def test_home_overview_counts_only_visible_models(
         self, library_tool, printer_workflow, e2e_db
@@ -1318,6 +1418,20 @@ class TestRemoteMcp:
             ],
             guide={"name": "Assembly", "body": "Seat the mount on the base."},
         )
+        projects = await tool("list_projects", collection=source.path, query="assembly")
+        assert [item["id"] for item in projects["projects"]] == [multipart["id"]]
+        project = await tool("get_project", project_id=multipart["id"])
+        assert project["parts"] == multipart["parts"]
+        assert project["guides"] == multipart["guides"]
+        assert project["url"] == multipart["url"]
+        models_page = await tool(
+            "search_models", collection=source.path, direct=True, file_types=["stl"]
+        )
+        assert {item["id"] for item in models_page["items"]} == set(models)
+        empty = await tool(
+            "search_models", collection=source.path, file_types=["gcode"]
+        )
+        assert empty["items"] == []
         guide = await api.get(
             f"/api/v1/documents/{multipart['guides'][0]['id']}",
             headers=superuser_headers,

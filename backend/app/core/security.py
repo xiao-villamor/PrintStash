@@ -106,6 +106,7 @@ _API_KEY_OPERATION = EndpointDeclaration[ApiKeyOperation]("_api_key_operation")
 _MCP_PRINTER_OPERATION = EndpointDeclaration[McpPrinterOperation](
     "_mcp_printer_operation"
 )
+_MCP_LIBRARY_READ = EndpointDeclaration[Literal[True]]("_mcp_library_read")
 _MCP_ADMINISTRATION = EndpointDeclaration[Literal[True]]("_mcp_administration")
 
 
@@ -117,6 +118,12 @@ def allow_scoped_api_key(operation: ApiKeyOperation) -> Callable[[Endpoint], End
         return endpoint
 
     return decorate
+
+
+def allow_mcp_library_read(endpoint: Endpoint) -> Endpoint:
+    """Expose a Library read to delegated assistants without changing API key grants."""
+    _MCP_LIBRARY_READ.declare(endpoint, True)
+    return endpoint
 
 
 def allow_mcp_administration(endpoint: Endpoint) -> Endpoint:
@@ -187,6 +194,8 @@ def get_token_payload(
     if delegated is not None:
         endpoint = request.scope.get("endpoint")
         operation = _API_KEY_OPERATION.declared_by(endpoint)
+        if _MCP_LIBRARY_READ.declared_by(endpoint):
+            operation = ApiKeyOperation.READ
         printer_operation = _MCP_PRINTER_OPERATION.declared_by(endpoint)
         admin = delegated.administration and _MCP_ADMINISTRATION.declared_by(endpoint)
         if (

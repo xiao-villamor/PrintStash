@@ -67,6 +67,8 @@ from app.modules.identity.mcp_oauth import (
 SERVER_INSTRUCTIONS = """PrintStash is a library for 3D-printable models and design files.
 See https://www.printstash.org/en/docs/guides/mcp-clients/ for setup and workflow examples.
 
+- To change the startup page, share the prepare_startup_page link. The user must confirm it in their browser. Gallery is labelled Library in Settings.
+- Use list_projects and get_project for multipart assemblies, parts and guides. Use list_printer_jobs for printer history and get_print_job for one attempt.
 - Use get_home_overview for visible library totals and recent Models. Use get_collection for a collection's ancestors, and get_design_version with IDs from list_design_versions for one version's history.
 - Use search_models for catalog text and find_models for purpose or outer dimensions. Inspect files with get_model, then request the original with get_download_link. Verify holes and clearance from the source before claiming a fit.
 - Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project. Record where a design came from with update_model source_url.
@@ -175,7 +177,9 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         return response
 
     register_printer_tools(server, request)
-    register_catalog_tools(server, request, config.issuer)
+    register_catalog_tools(
+        server, request, config.issuer, lambda: _identity(current_token()).user_id
+    )
     register_discovery_tools(server, request)
 
     async def lookup_collection(path: str) -> CollectionDestination:

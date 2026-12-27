@@ -8383,6 +8383,8 @@
   "costs.hourUnit": "時間",
   "workshop.home": "ホーム",
   "workshop.startup": "起動時",
+  "workshop.confirmStartup": "このブラウザーでこのアカウントの起動時に「{page}」を開きますか？",
+  "workshop.startupAccount": "この起動設定リンクは別のアカウント用です。",
   "workshop.startupDescription": "このブラウザーでこのアカウントを開くページを選びます。",
   "workshop.startupUnavailable": "このブラウザーに起動設定を保存できませんでした。",
   "workshop.attention": "要対応",

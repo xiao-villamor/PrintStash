@@ -112,6 +112,31 @@ def register_printer_tools(
         return {"jobs": reply.json()}
 
     @server.tool(annotations=ReadOnly)
+    async def list_printer_jobs(
+        printer_id: RecordId,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0,
+    ) -> dict[str, Any]:
+        """Page through one printer's queued, active and ended Jobs by creation time, newest first."""
+        reply = await request(
+            "GET",
+            f"printers/{printer_id}/jobs",
+            params={"limit": limit, "offset": offset},
+        )
+        return {"jobs": reply.json()}
+
+    @server.tool(annotations=ReadOnly)
+    async def get_print_job(printer_id: RecordId, job_id: RecordId) -> dict[str, Any]:
+        """Read one queued, active or historical Job on its printer, including progress and outcome."""
+        reply = await request(
+            "GET", f"printers/{printer_id}/jobs", params={"job_id": job_id, "limit": 1}
+        )
+        rows = reply.json()
+        if not rows:
+            raise ToolError("Print Job not found on this printer.")
+        return rows[0]
+
+    @server.tool(annotations=ReadOnly)
     async def get_print_job_spools(job_id: RecordId) -> dict[str, Any]:
         """Compare planned spools with those reported by the printer for one Job from list_print_queue."""
         reply = await request("GET", f"fleet/queue/{job_id}/spools")

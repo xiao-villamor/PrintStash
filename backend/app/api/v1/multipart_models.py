@@ -28,6 +28,7 @@ from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
+    allow_mcp_library_read,
     allow_scoped_api_key,
     require_auth,
     require_user,
@@ -212,6 +213,7 @@ def purge_multipart_model(
 @router.get(
     "", response_model=list[MultipartModelListItem], summary="List multipart models"
 )
+@allow_mcp_library_read
 def list_multipart_models(
     collection: Optional[str] = Query(None),
     direct: bool = Query(False),
@@ -351,6 +353,7 @@ def replace_multipart_model_tags(
     response_model=MultipartModelRead,
     summary="Get a multipart model",
 )
+@allow_mcp_library_read
 def get_multipart_model(
     multipart_model_id: int,
     response: Response,

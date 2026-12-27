@@ -8482,6 +8482,8 @@
   "costs.hourUnit": "h",
   "workshop.home": "Home",
   "workshop.startup": "On startup",
+  "workshop.confirmStartup": "Open {page} by default for this account in this browser?",
+  "workshop.startupAccount": "This startup link is for a different account.",
   "workshop.startupDescription": "Choose where this account opens in this browser.",
   "workshop.startupUnavailable": "The startup preference could not be saved in this browser.",
   "workshop.attention": "Requires attention",

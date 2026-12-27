@@ -139,6 +139,64 @@ def register_multipart_tools(
     lookup_collection: Callable[[str], Awaitable[CollectionDestination]],
     issuer: str,
 ) -> None:
+    @server.tool(annotations=READ_ONLY)
+    async def list_projects(
+        query: Annotated[str, Field(max_length=128)] = "",
+        collection: Annotated[str, Field(min_length=1, max_length=512)] | None = None,
+        direct: bool = False,
+        favorites: bool = False,
+        limit: Annotated[int, Field(ge=1, le=50)] = 20,
+        offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0,
+    ) -> dict[str, object]:
+        """Find visible multipart projects and variant sets. Use a collection path and direct for one folder."""
+        params: dict[str, object] = {
+            "q": query,
+            "direct": direct,
+            "favorites": favorites,
+            "limit": limit,
+            "offset": offset,
+        }
+        if collection is not None:
+            params["collection"] = collection
+        response = await request("GET", "multipart-models", params=params)
+        return {
+            "projects": [
+                {
+                    key: item[key]
+                    for key in (
+                        "id",
+                        "name",
+                        "collection",
+                        "part_count",
+                        "model_count",
+                        "guide_count",
+                        "starred",
+                    )
+                }
+                for item in response.json()
+            ]
+        }
+
+    @server.tool(annotations=READ_ONLY)
+    async def get_project(project_id: ModelId) -> dict[str, object]:
+        """Read a multipart project's parts, quantities, visible alternatives and guide references."""
+        response = await request("GET", f"multipart-models/{project_id}")
+        project = response.json()
+        return {
+            **{
+                field: project[field]
+                for field in (
+                    "id",
+                    "name",
+                    "description",
+                    "collection",
+                    "parts",
+                    "guides",
+                )
+            },
+            "url": issuer + f"/multipart-models/{project_id}",
+        }
+
     async def create_multipart(
         name: str,
         collection: str,

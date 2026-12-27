@@ -13,7 +13,7 @@
 
 ### Added
 
-- **[Assistant tools](docs/mcp.md).** Ask for Home’s library totals and newest Models, look up a collection’s parents, inspect a Design Version, or compare the spools planned for a print with the ones the printer reported.
+- **[Assistant tools](docs/mcp.md).** Ask for Home’s totals, browse filtered Models and multipart projects, look up collections and Design Versions, or inspect a printer’s Jobs and compare planned and reported spools. An assistant can also prepare a link to change the startup page after you confirm in your browser.
 - **LAN monitoring.** Add Flashforge, stock Creality, Duet 3 SBC, UltiMaker and Raise3D printers to Fleet to see live prints and record outcomes in Statistics. UltiMaker can also recover missed runs. Connections start in read-only mode. Operators can [enable text G-code queues](docs/provider-support.md#native-lan-queues-beta) for individual supported machines and confirm bed clearance between jobs. [See models and setup](docs/provider-support.md#read-only-lan-integrations).
 - **More printer readings.** See the print speed override beside the part cooling fan on the **Telemetry** tab. Bambu and PrusaLink now report this override. PrusaLink, OctoPrint and Elegoo Centauri report remaining time. Centauri also reports layers and part cooling. New Moonraker presets cover Sovol, Snapmaker U1, RatRig and Voron. The U1 follows the active nozzle through tool changes.
 - **Filament in Statistics.** Completed Bambu prints use the selected 3MF plate's weight and cost when available. PrusaLink prints can use the slicer's weight from the printer when the Library has none. Statistics counts both as estimates. [How filament totals work](docs/statistics.md#reading-counts-costs-and-missing-values)

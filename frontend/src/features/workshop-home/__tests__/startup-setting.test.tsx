@@ -46,6 +46,20 @@ describe("StartupSetting", () => {
     expect(screen.getByRole("combobox")).toHaveValue("/");
   });
 
+  it("keeps the confirmation open when the browser refuses an assistant change", async () => {
+    renderApp(<StartupSetting />, {
+      auth: adminSession({ verified: true }),
+      at: "/settings?section=design&startup=gallery&account=1",
+    });
+    const dialog = await screen.findByRole("dialog");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("denied", "QuotaExceededError");
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(dialog).toContainElement(screen.getByRole("alert"));
+    expect(readStartupPage(1)).toBe("/home");
+  });
+
   it("waits for a verified session", () => {
     renderApp(<StartupSetting />, { auth: adminSession({ verified: false }) });
 
