@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import zlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -196,7 +196,7 @@ _V0121_POSTGRES_DDL_B85 = (
 
 
 @contextmanager
-def orm_writable(engine: Engine) -> Iterator[None]:
+def orm_writable(engine: Engine, *, seed_printers: bool = False) -> Generator[None]:
     """Let the current ORM factories seed a database at an older revision.
 
     The factories build rows through the current models, which map every
@@ -214,6 +214,20 @@ def orm_writable(engine: Engine) -> Iterator[None]:
     with engine.begin() as connection:
         schema = inspect(connection)
         existing = set(schema.get_table_names())
+        legacy_provider = (
+            seed_printers
+            and "printers" in existing
+            and connection.dialect.name == "postgresql"
+            and any(
+                column["name"] == "provider"
+                and getattr(column["type"], "name", None) == "printerprovider"
+                for column in schema.get_columns("printers")
+            )
+        )
+        if legacy_provider:
+            connection.exec_driver_sql(
+                "ALTER TABLE printers ALTER COLUMN provider TYPE TEXT USING lower(provider::text)"
+            )
         for table in SQLModel.metadata.sorted_tables:
             if table.name not in existing:
                 lent.append(_plain_copy(table))
@@ -233,6 +247,10 @@ def orm_writable(engine: Engine) -> Iterator[None]:
         yield
     finally:
         with engine.begin() as connection:
+            if legacy_provider:
+                connection.exec_driver_sql(
+                    "ALTER TABLE printers ALTER COLUMN provider TYPE printerprovider USING upper(provider)::printerprovider"
+                )
             for table in reversed(lent):
                 table.drop(connection)
             for table_name, column_name in reversed(added):

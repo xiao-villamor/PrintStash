@@ -105,6 +105,7 @@ test.describe("model detail", () => {
     ).toBeVisible();
     // The acknowledgement is what used to trigger a second read; wait for it, then for quiet.
     await expect.poll(() => acknowledged).toContain(`model:${id}`);
+    await expect.poll(() => reads).toContain(detailApi);
     await page.waitForLoadState("networkidle");
 
     expect(reads.filter((path) => path === detailApi)).toHaveLength(1);

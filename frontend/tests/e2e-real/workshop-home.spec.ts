@@ -186,6 +186,41 @@ function scopedLibrary(collection: LibraryFixture["collection"]) {
 }
 
 test.describe("Workshop Home", () => {
+  test("confirms an assistant startup link only for the intended account", async ({
+    interactivePage: page,
+  }, testInfo) => {
+    await page.goto("/login");
+    await signIn(page);
+    await expectHome(page);
+    const me = await page.request.get("/api/v1/auth/me");
+    expect(me.ok()).toBe(true);
+    const { id }: { id: number } = await me.json();
+    const link = `${designSettings}&startup=gallery&account=${id}`;
+    await page.goto(`${designSettings}&startup=gallery&account=${id + 1}`);
+    await expect(page.getByText("This startup link is for a different account.")).toBeVisible();
+    await expect(startupPicker(page)).toHaveValue("/home");
+    await page.goto(link);
+    const dialog = page.getByRole("dialog", { name: "On startup" });
+    await expect(
+      dialog.getByText("Open Library by default for this account in this browser?"),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("startup-confirmation.png") });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(designSettings);
+    await expect(startupPicker(page)).toHaveValue("/home");
+    await page.goto(link);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(designSettings);
+    await expect(startupPicker(page)).toHaveValue("/");
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
+    await page.goto(`${designSettings}&startup=home&account=${id}`);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(designSettings);
+    await page.goto("/");
+    await expectHome(page);
+  });
+
   test("opens Home by default across sign-ins", async ({ interactivePage: page }) => {
     await page.goto("/login");
     await signIn(page);

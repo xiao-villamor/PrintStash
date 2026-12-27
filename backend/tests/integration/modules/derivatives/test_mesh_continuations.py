@@ -634,3 +634,50 @@ class TestMeshContinuationRecovery:
         db_session.refresh(ready)
         assert ready.state is DerivativeState.READY
         assert db_session.exec(select(GeometryFingerprint)).all() == []
+
+
+class TestMeshOutputFailure:
+    @pytest.mark.parametrize(
+        ("cause", "expected"),
+        [
+            ("timeout", "timeout"),
+            ("admission", "resource_limit"),
+            ("missing", "source_unavailable"),
+            ("worker", "worker_failed"),
+        ],
+    )
+    def test_final_failure_records_the_cause_without_losing_metadata(
+        self, db_session, pending_mesh, monkeypatch, cause, expected
+    ):
+        from app.core.config import _overlay
+        from app.db.models import ArtifactDerivative
+        from app.modules.derivatives.producers.mesh_outputs import (
+            MeshClaim,
+            MeshOutputs,
+        )
+        from app.modules.derivatives.producers.mesh_phases import ProducePhases
+        from app.modules.media.mesh_contracts import ThumbnailFailureReason
+        from app.modules.media.mesh_isolation import MeshWorkerError
+        from app.modules.storage.artifact_content import ArtifactContentMissingError
+        from app.runtime.native_admission import AdmissionTooLarge
+
+        failures = {
+            "timeout": TimeoutError(),
+            "admission": AdmissionTooLarge(),
+            "missing": ArtifactContentMissingError(),
+            "worker": MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED),
+        }
+        _, file, plan, pending = pending_mesh
+        monkeypatch.setitem(_overlay, "derivative_max_attempts", 1)
+        outputs = MeshOutputs(
+            MeshClaim(file, {}, plan, pending, None, False), ProducePhases()
+        )
+        outputs.settle_failure(failures[cause])
+        db_session.expire_all()
+        assert (
+            db_session.exec(select(GeometryFingerprint)).one().failure_code == expected
+        )
+        assert (
+            db_session.exec(select(ArtifactDerivative)).one().state
+            is DerivativeState.READY
+        )

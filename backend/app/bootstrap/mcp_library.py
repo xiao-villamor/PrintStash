@@ -11,6 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.bootstrap.mcp_uploads import ModelId, ModelName
+from app.db.models import FileType
 from app.schemas.models import ModelSort
 
 READ_ONLY = ToolAnnotations(read_only_hint=True)
@@ -22,21 +23,86 @@ class DimensionRange(BaseModel):
     max_mm: float | None = Field(default=None, ge=0)
 
 
+def register_home_tools(
+    server: MCPServer[object],
+    request: Callable[..., Awaitable[Response]],
+    issuer: str,
+    account_id: Callable[[], int],
+) -> None:
+    @server.tool(annotations=READ_ONLY)
+    async def prepare_startup_page(
+        page: Literal["home", "gallery"],
+    ) -> dict[str, object]:
+        """Prepare a Settings link for Home or Gallery (Library). The user must confirm in the target browser. This tool cannot read or change browser storage."""
+        return {
+            "url": f"{issuer}/settings?section=design&startup={page}&account={account_id()}",
+            "requires_confirmation": True,
+        }
+
+    @server.tool(annotations=READ_ONLY)
+    async def get_home_overview(
+        limit: Annotated[int, Field(ge=1, le=12)] = 12,
+    ) -> dict[str, object]:
+        """Get Home's visible Model and file totals and the newest Models, most recent first."""
+        counts = await request("GET", "models/stats/library")
+        page = await request(
+            "GET",
+            "models/page",
+            params={"sort": ModelSort.DATE_DESC.value, "limit": limit},
+        )
+        return {
+            **counts.json(),
+            "recent_models": [
+                {
+                    field: item[field]
+                    for field in ("id", "name", "collection", "file_count")
+                }
+                for item in page.json()["items"]
+            ],
+        }
+
+
 def register_catalog_tools(
     server: MCPServer[object],
     request: Callable[..., Awaitable[Response]],
     issuer: str,
 ) -> None:
     @server.tool(annotations=READ_ONLY)
+    async def get_collection(collection_id: ModelId) -> dict[str, object]:
+        """Read a collection by ID, including its visible ancestors and subtree counts."""
+        response = await request(
+            "GET", "collections/lookup", params={"id": collection_id}
+        )
+        return response.json()
+
+    @server.tool(annotations=READ_ONLY)
     async def search_models(
         query: Annotated[str, Field(max_length=512)] = "",
         collection: Annotated[str, Field(max_length=512)] | None = None,
         sort: ModelSort = ModelSort.RELEVANCE,
+        direct: bool = False,
+        favorites: bool = False,
+        file_types: Annotated[list[FileType], Field(max_length=len(FileType))]
+        | None = None,
+        tags: Annotated[list[ModelName], Field(max_length=30)] | None = None,
+        printed: bool | None = None,
         limit: Annotated[int, Field(ge=1, le=50)] = 20,
         cursor: Annotated[str, Field(max_length=1024)] | None = None,
     ) -> dict[str, object]:
-        """Search the authorized library by text, collection and sort order."""
-        params = {"q": query, "sort": sort.value, "limit": limit}
+        """Browse visible Models by text, collection, tags, file types, favorites or print history. Use direct to exclude subcollections."""
+        params: dict[str, object] = {
+            "q": query,
+            "sort": sort.value,
+            "limit": limit,
+            "direct": direct,
+            "favorites": favorites,
+        }
+        if file_types:
+            params["file_type"] = [kind.value for kind in file_types]
+        if tags:
+            params["tag"] = tags
+        if printed is not None:
+            params["printed"] = printed
         if collection is not None:
             params["collection"] = collection
         if cursor is not None:
@@ -85,6 +151,16 @@ def register_catalog_tools(
             params["before"] = before
         response = await request(
             "GET", f"models/{model_id}/design-versions", params=params
+        )
+        return response.json()
+
+    @server.tool(annotations=READ_ONLY)
+    async def get_design_version(
+        model_id: ModelId, version_id: ModelId
+    ) -> dict[str, object]:
+        """Read one Design Version by its ID from list_design_versions, including parents and print outcomes."""
+        response = await request(
+            "GET", f"models/{model_id}/design-versions/{version_id}"
         )
         return response.json()
 

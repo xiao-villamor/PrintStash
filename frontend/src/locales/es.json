@@ -8482,6 +8482,8 @@
   "costs.hourUnit": "h",
   "workshop.home": "Inicio",
   "workshop.startup": "Al iniciar",
+  "workshop.confirmStartup": "¿Abrir {page} de forma predeterminada para esta cuenta en este navegador?",
+  "workshop.startupAccount": "Este enlace de inicio es para otra cuenta.",
   "workshop.startupDescription": "Elige dónde se abre esta cuenta en este navegador.",
   "workshop.startupUnavailable": "No se pudo guardar la preferencia de inicio en este navegador.",
   "workshop.attention": "Requiere atención",

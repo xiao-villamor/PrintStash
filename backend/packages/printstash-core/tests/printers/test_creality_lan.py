@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from printstash_core.printers import creality_lan
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core.printers.models import (
@@ -24,6 +25,7 @@ from printstash_core.printers.models import (
     ProviderError,
     TemperatureSnapshot,
 )
+from printstash_core.printers.native_queue import NativeQueue
 
 URL = "ws://printer.test:9999"
 RESTART = {
@@ -60,6 +62,7 @@ PRINTING = {
 class Socket:
     def __init__(self, *messages: object, refresh: Socket | None = None):
         self.messages = list(messages)
+        self.commands: list[dict[str, object]] = []
         self.opens = 0
         self.refresh = refresh
 
@@ -72,6 +75,9 @@ class Socket:
         else:
             assert self.opens == 2 and self.refresh is not None
             yield self.refresh
+
+    async def send(self, message: str) -> None:
+        self.commands.append(json.loads(message))
 
     async def recv(self) -> str:
         value = self.messages.pop(0)
@@ -703,3 +709,101 @@ class TestCrealityLan:
         assert last.state == "complete"
         assert last.print.print_duration == 1939
         assert last.print.filament_used == 3978
+
+
+@pytest.mark.asyncio
+class TestCrealityCommands:
+    @pytest.mark.parametrize(
+        ("action", "initial", "params", "target"),
+        [
+            ("pause", 1, {"pause": 1}, 5),
+            ("resume", 5, {"pause": 0}, 1),
+            ("cancel", 5, {"stop": 1}, 4),
+        ],
+    )
+    async def test_confirms_control_on_same_print(
+        self, monkeypatch, action, initial, params, target
+    ):
+        device = Socket(
+            {**PRINTING, "state": initial}, {"state": initial}, {"state": target}
+        )
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+        queue = NativeQueue(CrealityLanConfig(URL), "enabled")
+        await getattr(queue, action)()
+        assert device.commands == [{"method": "set", "params": params}]
+        assert not device.messages
+
+    async def test_idle_printer_refuses_pause(self, monkeypatch):
+        device = Socket({"state": 0})
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+        with pytest.raises(ProviderError) as error:
+            await creality_lan.control_print(URL, "pause")
+        assert error.value.code == "provider_command_rejected"
+        assert not device.commands
+
+    @pytest.mark.parametrize(
+        "reply", [{"state": 5, "printId": "different"}, {"state": 0}]
+    )
+    async def test_does_not_confirm_a_lost_print(self, monkeypatch, reply):
+        device = Socket(PRINTING, reply)
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+        with pytest.raises(ProviderError) as error:
+            await creality_lan.control_print(URL, "pause")
+        assert error.value.code == "provider_invalid_response"
+
+    @pytest.mark.parametrize(
+        ("listing", "root"),
+        [
+            (
+                {"retGcodeFileInfo2": [{}, {"path": PRINTING["printFileName"]}]},
+                "/usr/data/printer_data/gcodes",
+            ),
+            (
+                {
+                    "retGcodeFileInfo": {
+                        "fileInfo": "bad;/mnt/UDISK/printer_data/gcodes:demo.gcode:45"
+                    }
+                },
+                "/mnt/UDISK/printer_data/gcodes",
+            ),
+        ],
+    )
+    async def test_starts_only_the_listed_path(self, monkeypatch, listing, root):
+        device = Socket({"state": 0}, {"state": 0}, listing)
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+        snapshots = iter([{"state": 0}, PRINTING])
+        original = CrealityLanClient.query_snapshot
+
+        async def read_snapshot(self):
+            return await original(client(next(snapshots)))
+
+        monkeypatch.setattr(CrealityLanClient, "query_snapshot", read_snapshot)
+        await NativeQueue(CrealityLanConfig(URL), "enabled").start("demo.gcode")
+        assert device.commands == [
+            {"method": "get", "params": {"reqGcodeFile": 1}},
+            {"method": "set", "params": {"opGcodeFile": f"printprt:{root}/demo.gcode"}},
+        ]
+
+    @pytest.mark.parametrize(
+        "frames",
+        [
+            [PRINTING],
+            [{"state": 0}, {"state": 1}],
+            [{"state": 0}, {"state": False}],
+            [{"state": 0}, {"retGcodeFileInfo2": [{"path": "/tmp/demo.gcode"}]}],
+            [
+                {"state": 0},
+                {
+                    "retGcodeFileInfo": {
+                        "fileInfo": "/usr/data/printer_data/gcodes:other.gcode"
+                    }
+                },
+            ],
+        ],
+    )
+    async def test_rejects_an_unconfirmed_start(self, monkeypatch, frames):
+        device = Socket(*frames)
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+        with pytest.raises(ProviderError):
+            await creality_lan.start_listed_file(URL, "demo.gcode")
+        assert all(command["method"] == "get" for command in device.commands)

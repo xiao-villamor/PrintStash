@@ -289,9 +289,12 @@ test.describe("Klipper printer dashboard", () => {
     });
     expect(registered.status()).toBe(201);
     const printer: PrinterRead = await registered.json();
+    let submittedFileId: number | undefined;
     const queued = async (): Promise<PrintJobRead[]> => {
-      const jobs: PrintJobRead[] = await (await page.request.get("/api/v1/fleet/queue")).json();
-      return jobs.filter((job) => job.printer_id === printer.id);
+      const response = await page.request.get("/api/v1/fleet/queue");
+      expect(response.ok()).toBe(true);
+      const jobs: PrintJobRead[] = await response.json();
+      return jobs.filter((job) => job.printer_id === printer.id && job.file_id === submittedFileId);
     };
     try {
       const routing = await page.request.patch(`/api/v1/fleet/printers/${printer.id}/routing`, {
@@ -315,6 +318,8 @@ test.describe("Klipper printer dashboard", () => {
         async (route) => {
           const response = await route.fetch();
           expect(response.status()).toBe(201);
+          const submitted: PrintJobRead = await response.json();
+          submittedFileId = submitted.file_id;
           await route.abort("failed");
         },
         { times: 1 },
@@ -328,8 +333,10 @@ test.describe("Klipper printer dashboard", () => {
       await expect(addJob).toHaveCount(0);
       expect(await queued()).toHaveLength(1);
     } finally {
-      for (const job of await queued())
-        expect((await page.request.delete(`/api/v1/fleet/queue/${job.id}`)).ok()).toBe(true);
+      for (const job of await queued()) {
+        const deleted = await page.request.delete(`/api/v1/fleet/queue/${job.id}`);
+        expect(deleted.ok(), await deleted.text()).toBe(true);
+      }
       expect((await page.request.delete(`/api/v1/printers/${printer.id}`)).ok()).toBe(true);
     }
   });

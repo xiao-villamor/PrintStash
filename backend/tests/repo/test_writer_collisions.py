@@ -18,10 +18,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
 
-import app
+from tests import _writer_collisions
 from tests._writer_collisions import COLLISIONS, KNOWN_DEFECTS, WriterCollision
 
-_MODULE = Path(app.__file__).parent / "collision_probe.py"
 _SOURCE = """
 def write(connection):
     connection.execute(INSERT)
@@ -63,12 +62,16 @@ def raw(first, second, statement):
 
 
 @pytest.fixture
-def probe() -> dict[str, Any]:
+def probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Keep simulated application frames outside the measured source tree."""
+    app_root = tmp_path / "app"
+    monkeypatch.setattr(_writer_collisions, "_APP", f"{app_root}/")
+    module = app_root / "collision_probe.py"
     names: dict[str, Any] = {
         "INSERT": text("INSERT INTO notes VALUES (1)"),
         "SELECT": text("SELECT * FROM notes"),
     }
-    exec(compile(_SOURCE, str(_MODULE), "exec"), names)  # noqa: S102
+    exec(compile(_SOURCE, str(module), "exec"), names)  # noqa: S102
     return names
 
 

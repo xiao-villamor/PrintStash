@@ -1416,11 +1416,15 @@ async def delete_file_on_printer(
     response_model=List[PrintJobRead],
     summary="List recent print jobs for a printer",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def list_jobs(
     printer_id: int,
     limit: int = 50,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    *,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    job_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
 ) -> List[PrintJobRead]:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW
@@ -1429,8 +1433,12 @@ def list_jobs(
         PrintJob.printer_id == printer_id,
         live(PrintJob),
     )
+    if job_id is not None:
+        stmt = stmt.where(PrintJob.id == job_id)
     rows = session.exec(
-        stmt.order_by(col(PrintJob.created_at).desc(), col(PrintJob.id)).limit(limit)
+        stmt.order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
+        .offset(offset)
+        .limit(limit)
     ).all()
     file_types = {
         file.id: file.file_type

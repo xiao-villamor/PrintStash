@@ -282,7 +282,11 @@ test.describe("Collection header preview", () => {
     const firstRead = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/v1/models/browse",
     );
+    const initialRevision = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/v1/models/browse/revision",
+    );
     await page.goto("/");
+    await initialRevision;
     const originalPage = await (await firstRead).json();
     const card = page.locator('main [data-collection-path="maraio"]');
     const image = card.locator("img").first();
@@ -318,9 +322,11 @@ test.describe("Collection header preview", () => {
     // events that Query's focus manager receives from a real browser tab switch.
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
-      document.dispatchEvent(new Event("visibilitychange"));
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    });
+    await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-      document.dispatchEvent(new Event("visibilitychange"));
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
     });
     try {
       await expect.poll(() => reading).toBe(true);

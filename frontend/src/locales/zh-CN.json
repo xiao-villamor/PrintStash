@@ -8383,6 +8383,8 @@
   "costs.hourUnit": "小时",
   "workshop.home": "首页",
   "workshop.startup": "启动时",
+  "workshop.confirmStartup": "在此浏览器中为此帐户默认打开“{page}”吗？",
+  "workshop.startupAccount": "此启动设置链接属于其他帐户。",
   "workshop.startupDescription": "选择此帐户在当前浏览器中打开的页面。",
   "workshop.startupUnavailable": "无法在当前浏览器中保存启动偏好。",
   "workshop.attention": "需要处理",

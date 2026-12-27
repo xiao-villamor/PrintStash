@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     File,
@@ -103,6 +103,7 @@ class TestImportCompositions:
             recommended=True,
         )
         aggregate = build_multipart_model(db_session, "Portable handle assembly")
+        assert member.id is not None
         assembly_tag = build_tag(db_session, "Display")
         tag_multipart_model(db_session, aggregate, assembly_tag)
         multipart_models.replace_parts(
@@ -154,7 +155,8 @@ class TestImportCompositions:
                 is not None
             )
             assert db_session.get(File, mesh.id) is not None
-            assert db_session.get(File, gcode.id).is_recommended is True
+            restored_gcode = db_session.get(File, gcode.id)
+            assert restored_gcode is not None and restored_gcode.is_recommended
         finally:
             archive_path.unlink(missing_ok=True)
 
@@ -178,6 +180,7 @@ class TestImportCompositions:
             sha256=hashlib.sha256(second_bytes).hexdigest(),
         )
         aggregate = build_multipart_model(db_session, "Pinned alternatives")
+        assert aggregate.id is not None and model.id is not None
         part = MultipartPart(
             multipart_model_id=aggregate.id,
             name="Size",
@@ -186,6 +189,7 @@ class TestImportCompositions:
         )
         db_session.add(part)
         db_session.flush()
+        assert part.id is not None
         db_session.add_all(
             [
                 MultipartModelChoice(
@@ -233,7 +237,7 @@ class TestImportCompositions:
             choices = db_session.exec(
                 select(MultipartModelChoice)
                 .where(MultipartModelChoice.multipart_model_id == restored.id)
-                .order_by(MultipartModelChoice.sort_order.asc())  # type: ignore[attr-defined]
+                .order_by(col(MultipartModelChoice.sort_order).asc())
             ).all()
             assert [
                 (choice.model_id, choice.source_file_id, choice.label)
@@ -252,6 +256,7 @@ class TestImportCompositions:
         auth_headers: dict[str, str],
     ) -> None:
         user, model, _mesh = seed_library(db_session, tmp_path)
+        assert model.id is not None
         source = build_multipart_model(
             db_session, "Source assembly", slug="source-assembly"
         )
@@ -360,3 +365,21 @@ class TestImportCompositions:
         library_import.import_archive(db_session, archive_path, user)
 
         assert db_session.exec(select(MultipartModel.slug)).all() == ["lamp"]
+
+    def test_reimport_restores_missing_star_without_duplicating_composition(
+        self, db_session, tmp_path, auth_headers
+    ):
+        user, _model, _file = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        rewrite_manifest(archive_path, _with_model_id_choices)
+        library_import.import_archive(db_session, archive_path, user)
+        original = db_session.exec(select(MultipartModel)).one()
+
+        def add_star(manifest):
+            manifest["multipart_models"][0]["starred"] = True
+
+        rewrite_manifest(archive_path, add_star)
+        library_import.import_archive(db_session, archive_path, user)
+        star = db_session.exec(select(MultipartModelStar)).one()
+        assert (star.multipart_model_id, star.user_id) == (original.id, user.id)
+        assert db_session.exec(select(MultipartModel)).one().id == original.id

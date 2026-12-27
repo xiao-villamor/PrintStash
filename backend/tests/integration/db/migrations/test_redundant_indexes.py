@@ -2,7 +2,7 @@
 
 import pytest
 from sqlalchemy import inspect
-from sqlmodel import Session, create_engine, select
+from sqlmodel import Session, col, create_engine, select
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
@@ -58,7 +58,7 @@ class TestRedundantIndexes:
                         )
                         assert session.exec(
                             select(ProvenanceCapture.snapshot_json).order_by(
-                                ProvenanceCapture.id
+                                col(ProvenanceCapture.id)
                             )
                         ).all() == [
                             '{"version": 0}',
@@ -121,7 +121,10 @@ class TestPrintHistoryIndexes:
             for stage in ("fresh", "previous", "upgraded"):
                 if stage == "previous":
                     command.downgrade(config, "f495a54a8a1a")
-                    with orm_writable(engine), Session(engine) as session:
+                    with (
+                        orm_writable(engine, seed_printers=True),
+                        Session(engine) as session,
+                    ):
                         model = build_model(session)
                         file = build_file(session, model)
                         printer = build_printer(session)
@@ -135,7 +138,7 @@ class TestPrintHistoryIndexes:
                     command.upgrade(config, "head")
                     with Session(engine) as session:
                         assert session.exec(
-                            select(PrintJob.state).order_by(PrintJob.id)
+                            select(PrintJob.state).order_by(col(PrintJob.id))
                         ).all() == [
                             PrintJobState.QUEUED,
                             PrintJobState.COMPLETED,

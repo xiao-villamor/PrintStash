@@ -7,7 +7,7 @@ readiness failures must still surface immediately.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import pytest
 
@@ -29,7 +29,7 @@ class _Container:
 
 
 def _factory(
-    errors: list[Exception | None],
+    errors: Sequence[Exception | None],
 ) -> tuple[Callable[[], _Container], list[_Container]]:
     created: list[_Container] = []
 
@@ -50,12 +50,17 @@ class TestStartContainer:
         assert result is created[0]
         assert result.started is True
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "toomanyrequests: retry-after: 1s",
+            "error from registry: retry-after: 949.203µs, allowed: 44000/minute",
+        ],
+    )
     def test_retries_a_transient_registry_failure(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, message: str
     ) -> None:
-        factory, created = _factory(
-            [RuntimeError("toomanyrequests: retry-after: 1s"), None]
-        )
+        factory, created = _factory([RuntimeError(message), None])
         monkeypatch.setattr(containers.time, "sleep", lambda _delay: None)
 
         result = containers._start_container(factory)

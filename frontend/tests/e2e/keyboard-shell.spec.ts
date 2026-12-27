@@ -318,10 +318,12 @@ test.describe("Shared keyboard commands", () => {
         json: { succeeded_count: 1, failed_count: 0, succeeded_ids: [1], failed: [] },
       });
     });
-    await page.route("**/api/v1/models/1/restore", async (route) => {
+    await page.route("**/api/v1/models/batch/restore", async (route) => {
       restores += 1;
-      const model = await page.request.get("/api/v1/models/1");
-      await route.fulfill({ json: await model.json() });
+      expect(route.request().postDataJSON()).toEqual({ model_ids: [1] });
+      await route.fulfill({
+        json: { succeeded_count: 1, failed_count: 0, succeeded_ids: [1], failed: [] },
+      });
     });
     await page.goto("/?c=maraio");
     await expect(page.getByRole("heading", { name: "maraio", exact: true })).toBeVisible();

@@ -6,9 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from printstash_core.printers.models import ProviderError
-from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session, create_engine, delete, select
+from sqlmodel import Session, col, create_engine, delete, select
 
 from alembic import command
 from app.core.time import utcnow
@@ -16,7 +15,6 @@ from app.db.migrate import _alembic_config, run_migrations
 from app.db.models import (
     DispatchResolution,
     File,
-    FileType,
     PrintDispatchResolution,
     PrinterDispatchLease,
     PrintJob,
@@ -47,51 +45,8 @@ from tests.factories import (
     build_printer,
     build_system_config,
     build_user,
-    detached_file,
 )
-from tests.factories.migration_rows import seed_schema_row
 from tests.factories.stock_reservations import build_plain_demand
-
-
-def _legacy_artifact(engine: Engine) -> File:
-    """A G-code artifact written at a revision before Design Versions.
-
-    The current factories also write the version tables, which this revision
-    lacks, so the rows go through the schema the database actually has. The
-    returned row is detached and carries only what a job needs; the upgrade
-    gives the artifact its Model's first version.
-    """
-    with engine.begin() as connection:
-        seed_schema_row(
-            connection,
-            "models",
-            id=1,
-            name="Legacy direct send",
-            slug="legacy-direct-send",
-            hash="1" * 64,
-            edit_version=1,
-            next_file_version=2,
-        )
-        seed_schema_row(
-            connection,
-            "files",
-            id=1,
-            model_id=1,
-            original_filename="legacy-direct-send.gcode",
-            path="legacy-direct-send/v1/legacy-direct-send.gcode",
-            file_type="GCODE",
-            version=1,
-            size_bytes=1,
-            sha256="2" * 64,
-            is_recommended=False,
-            is_external=False,
-        )
-    return detached_file(
-        id=1,
-        model_id=1,
-        original_filename="legacy-direct-send.gcode",
-        file_type=FileType.GCODE,
-    )
 
 
 class TestAuthorizeUpload:
@@ -118,12 +73,13 @@ class TestLockRevision:
             with Session(engine) as sender, Session(engine) as purge:
                 artifact = a_gcode_artifact(sender, "Contended plate")
                 file_id, model_id = artifact.id, artifact.model_id
+                assert file_id is not None
                 sender.commit()
 
                 assert dispatch_leases.lock_revision(sender, file_id, model_id)
 
                 with pytest.raises(OperationalError, match="lock timeout"):
-                    purge.exec(delete(File).where(File.id == file_id))
+                    purge.exec(delete(File).where(col(File.id) == file_id))
                 purge.rollback()
                 build_print_job(sender, sender.get_one(File, file_id))
                 sender.commit()
@@ -224,8 +180,8 @@ class TestSettleUnknown:
             ),
         )
         try:
-            artifact = _legacy_artifact(engine)
             with Session(engine) as session:
+                artifact = a_gcode_artifact(session, "Legacy direct send")
                 user = build_user(session, superuser=True)
                 system = build_system_config(
                     session,

@@ -779,10 +779,8 @@ test.describe("Collection header", () => {
       id: 1,
       name: "Planter with legs",
       path: "maraio",
-      has_readme: true,
+      has_readme: false,
     });
-    let description =
-      "Base in PETG for UV resistance. Legs are fine in PLA. Use a brim on the large pieces.";
     let renames = 0;
     await page.route("**/api/v1/collections/lookup?**", (route) =>
       route.fulfill({ json: { collection, ancestors: [] } }),
@@ -791,11 +789,8 @@ test.describe("Collection header", () => {
       if (route.request().method() !== "PATCH") return route.fallback();
       renames++;
       collection.name = route.request().postDataJSON().name;
+      collection.edit_version++;
       await route.fulfill({ json: collection });
-    });
-    await page.route("**/api/v1/collections/1/readme", async (route) => {
-      if (route.request().method() === "PUT") description = route.request().postDataJSON().readme;
-      await route.fulfill({ json: { readme: description } });
     });
     await page.goto("/?c=maraio");
     const heading = page.getByRole("heading", { name: "Planter with legs", exact: true });
@@ -837,8 +832,17 @@ test.describe("Collection header", () => {
       route.fulfill({ json: { collection, ancestors: [] } }),
     );
     await page.route("**/api/v1/collections/1/readme", async (route) => {
-      if (route.request().method() === "PUT") description = route.request().postDataJSON().readme;
-      await route.fulfill({ json: { readme: description } });
+      if (route.request().method() === "PUT") {
+        description = route.request().postDataJSON().readme;
+        collection.edit_version++;
+      }
+      await route.fulfill({
+        json: {
+          readme: description,
+          edit_epoch: collection.edit_epoch,
+          edit_version: collection.edit_version,
+        },
+      });
     });
     await page.goto("/?c=maraio");
     await page.getByText(description, { exact: true }).hover();

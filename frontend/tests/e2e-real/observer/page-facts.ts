@@ -254,7 +254,9 @@ function readModel(main: Node): Reading {
   const [print] = find(main, "tab", /^Print(?: \d+)?$/);
   if (!editing && titles.length && (favorite || print)) facts.unshift(fact("name", titles));
   if (print) facts.push(fact("revisions", [print.name.split(" ")[1] ?? "0"]));
-  const canEdit = find(main, "button", /^Edit details$/).length > 0;
+  const canEdit = find(main, "button", /^Rename /).some(({ name }) =>
+    titles.includes(name.slice(7)),
+  );
   if (!editing && titles.length && (favorite || print))
     facts.push(fact("rights", [canEdit ? "edit" : "view"]));
   const told = (values: string[]) => (!canEdit && values.join(" ") === "None" ? [] : values);

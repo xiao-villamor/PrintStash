@@ -8482,6 +8482,8 @@
   "costs.hourUnit": "h",
   "workshop.home": "Accueil",
   "workshop.startup": "Au démarrage",
+  "workshop.confirmStartup": "Ouvrir {page} par défaut pour ce compte dans ce navigateur ?",
+  "workshop.startupAccount": "Ce lien de démarrage concerne un autre compte.",
   "workshop.startupDescription": "Choisissez la page d’ouverture de ce compte dans ce navigateur.",
   "workshop.startupUnavailable": "Impossible d’enregistrer la préférence de démarrage dans ce navigateur.",
   "workshop.attention": "À traiter",

@@ -8482,6 +8482,8 @@
   "costs.hourUnit": "h",
   "workshop.home": "Startseite",
   "workshop.startup": "Beim Start",
+  "workshop.confirmStartup": "Soll {page} für dieses Konto in diesem Browser standardmäßig geöffnet werden?",
+  "workshop.startupAccount": "Dieser Startseitenlink gehört zu einem anderen Konto.",
   "workshop.startupDescription": "Wähle die Startseite für dieses Konto in diesem Browser.",
   "workshop.startupUnavailable": "Die Starteinstellung konnte in diesem Browser nicht gespeichert werden.",
   "workshop.attention": "Erfordert Aufmerksamkeit",
