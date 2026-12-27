@@ -14,9 +14,7 @@ from tests.fixtures.three_mf_projects import build_sliced_project
 
 class TestSlicedOutputs:
     @pytest.mark.parametrize("with_cover", [False, True])
-    def test_meshless_archive_skips_rendering_and_keeps_metadata(
-        self, db_session, stored, with_cover
-    ):
+    def test_settles_meshless_archive_outputs(self, db_session, stored, with_cover):
         policy.update(
             db_session,
             {

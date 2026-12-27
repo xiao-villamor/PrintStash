@@ -1420,10 +1420,11 @@ async def delete_file_on_printer(
 def list_jobs(
     printer_id: int,
     limit: int = 50,
-    offset: int = Query(0, ge=0, le=2**31 - 1),
-    job_id: int | None = Query(None, gt=0, le=2**63 - 1),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    *,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    job_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
 ) -> List[PrintJobRead]:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW

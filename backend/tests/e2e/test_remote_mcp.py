@@ -670,16 +670,12 @@ class TestRemoteMcp:
             "requires_confirmation": True,
         }
 
-    async def test_printer_history_and_job_detail_are_scoped(
-        self, remote, printer_workflow, e2e_db
-    ):
+    async def test_pages_printer_history(self, remote, printer_workflow, e2e_db):
         _, printer, artifact = printer_workflow
         first = build_print_job(
             e2e_db, artifact, printer=printer, state=PrintJobState.COMPLETED
         )
-        second = build_print_job(e2e_db, artifact, printer=printer)
-        other = build_printer(e2e_db, "Private printer")
-        hidden = build_print_job(e2e_db, artifact, printer=other)
+        build_print_job(e2e_db, artifact, printer=printer)
         reply = await printer_tool(
             remote,
             "list_printer_jobs",
@@ -689,14 +685,28 @@ class TestRemoteMcp:
             offset=1,
         )
         assert [row["id"] for row in reply["structuredContent"]["jobs"]] == [first.id]
+
+    async def test_reads_job_by_id(self, remote, printer_workflow, e2e_db):
+        _, printer, artifact = printer_workflow
+        job = build_print_job(
+            e2e_db, artifact, printer=printer, state=PrintJobState.COMPLETED
+        )
+        build_print_job(e2e_db, artifact, printer=printer)
         detail = await printer_tool(
             remote,
             "get_print_job",
             bearer="printer-reader",
             printer_id=printer.id,
-            job_id=second.id,
+            job_id=job.id,
         )
-        assert detail["structuredContent"]["id"] == second.id
+        assert detail["structuredContent"]["id"] == job.id
+
+    async def test_job_lookup_rejects_another_printers_job(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        other = build_printer(e2e_db, "Private printer")
+        hidden = build_print_job(e2e_db, artifact, printer=other)
         wrong = await printer_tool(
             remote,
             "get_print_job",
@@ -705,18 +715,20 @@ class TestRemoteMcp:
             job_id=hidden.id,
         )
         assert wrong["isError"] and "not found" in wrong["content"][0]["text"]
-        for bearer, printer_id in [
-            ("read-only", printer.id),
-            ("printer-reader", other.id),
-        ]:
-            denied = await printer_tool(
-                remote, "list_printer_jobs", bearer=bearer, printer_id=printer_id
-            )
-            assert denied["isError"] and "403" in denied["content"][0]["text"]
 
-    async def test_filters_library_by_tag_favorite_and_print_status(
-        self, library_tool, e2e_db
+    @pytest.mark.parametrize("bearer", ["read-only", "printer-reader"])
+    async def test_printer_history_requires_access(
+        self, remote, printer_workflow, e2e_db, bearer
     ):
+        _, printer, _ = printer_workflow
+        if bearer == "printer-reader":
+            printer = build_printer(e2e_db, "Private printer")
+        denied = await printer_tool(
+            remote, "list_printer_jobs", bearer=bearer, printer_id=printer.id
+        )
+        assert denied["isError"] and "403" in denied["content"][0]["text"]
+
+    async def test_intersects_library_filters(self, library_tool, e2e_db):
         from app.db.models import ModelStar
         from tests.factories import build_tag, tag_model
 
@@ -826,7 +838,7 @@ class TestRemoteMcp:
         assert "selection_target" not in data
 
     @pytest.mark.parametrize("bearer", ["read-only", "printer-reader"])
-    async def test_job_spools_require_scope_and_printer_access(
+    async def test_job_spools_require_authorized_printer_reads(
         self, remote, printer_workflow, e2e_db, bearer
     ):
         _, _, artifact = printer_workflow
