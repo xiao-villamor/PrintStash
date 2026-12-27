@@ -23,7 +23,7 @@ class DimensionRange(BaseModel):
     max_mm: float | None = Field(default=None, ge=0)
 
 
-def register_catalog_tools(
+def register_home_tools(
     server: MCPServer[object],
     request: Callable[..., Awaitable[Response]],
     issuer: str,
@@ -61,6 +61,12 @@ def register_catalog_tools(
             ],
         }
 
+
+def register_catalog_tools(
+    server: MCPServer[object],
+    request: Callable[..., Awaitable[Response]],
+    issuer: str,
+) -> None:
     @server.tool(annotations=READ_ONLY)
     async def get_collection(collection_id: ModelId) -> dict[str, object]:
         """Read a collection by ID, including its visible ancestors and subtree counts."""

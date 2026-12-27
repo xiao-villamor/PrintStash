@@ -32,7 +32,11 @@ from starlette.routing import Route
 
 from app.api.mcp_oauth import McpOAuthBrowser
 from app.bootstrap.mcp_admin import register_admin_tools
-from app.bootstrap.mcp_library import register_catalog_tools, register_discovery_tools
+from app.bootstrap.mcp_library import (
+    register_catalog_tools,
+    register_discovery_tools,
+    register_home_tools,
+)
 from app.bootstrap.mcp_organization import (
     register_batch_tools,
     register_multipart_tools,
@@ -177,9 +181,10 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         return response
 
     register_printer_tools(server, request)
-    register_catalog_tools(
+    register_home_tools(
         server, request, config.issuer, lambda: _identity(current_token()).user_id
     )
+    register_catalog_tools(server, request, config.issuer)
     register_discovery_tools(server, request)
 
     async def lookup_collection(path: str) -> CollectionDestination:
