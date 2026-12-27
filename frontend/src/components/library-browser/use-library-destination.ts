@@ -4,7 +4,7 @@ import { libraryReplacement, resolveLibraryNavigation } from "@/features/library
 import { rememberCollectionId } from "@/features/workshop-home/entry";
 import { parseApiError } from "@/lib/errors";
 import { discardRejectedVaultCollection, rememberVaultCollection } from "@/lib/last-collection";
-import { useRouter } from "@/lib/navigation";
+import { usePathname, useRouter } from "@/lib/navigation";
 import type { LibraryAddress } from "./use-library-address";
 
 export type LibraryDestination = ReturnType<typeof useLibraryDestination>;
@@ -67,7 +67,9 @@ export function useCanonicalAddress(
   uploadRejected: boolean,
 ) {
   const router = useRouter();
+  const pathname = usePathname();
   useEffect(() => {
+    if (pathname !== "/") return;
     const replacement = libraryReplacement({
       location: searchParams,
       href: canonicalHref,
@@ -75,5 +77,5 @@ export function useCanonicalAddress(
       uploadRejected,
     });
     if (replacement !== null) router.replace(replacement);
-  }, [searchParams, canonicalHref, destinationHref, router, uploadRejected]);
+  }, [pathname, searchParams, canonicalHref, destinationHref, router, uploadRejected]);
 }

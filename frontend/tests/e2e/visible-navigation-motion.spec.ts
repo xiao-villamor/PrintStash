@@ -96,6 +96,7 @@ test.describe("Visible navigation reveals", () => {
     });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Root model", exact: true })).toBeVisible();
+    await expect(page.locator(".library-card-fill-frame")).toHaveCSS("opacity", "1");
     await visibleHandoff(page, "library-card-fill-frame", () =>
       page
         .getByRole("main")

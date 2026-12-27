@@ -187,7 +187,7 @@ class TestRevisionStatusFilter:
             db_session.commit()
             first, cursor = read(None)
             assert cursor
-            with sqlite_work(db_session) as counted:
+            with sqlite_work(db_session, exact=True) as counted:
                 second, end = read(cursor)
             assert end is None
             assert first + second == (groups if selection else groups[::-1])
