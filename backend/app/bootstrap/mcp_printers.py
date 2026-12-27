@@ -187,13 +187,13 @@ def register_printer_tools(
 
 
 def _register_print_job_reads(
-    server: MCPServer[Any], request: Callable[..., Awaitable[Response]]
+    server: MCPServer[object], request: Callable[..., Awaitable[Response]]
 ) -> None:
     @server.tool(annotations=ReadOnly)
     async def list_print_queue(
         history_limit: Annotated[int, Field(ge=0, le=100)] = 0,
         history_offset: Annotated[int, Field(ge=0)] = 0,
-    ) -> dict[str, Any]:
+    ) -> dict[str, list[dict[str, object]]]:
         """List accessible queued and active print Jobs, with optional history.
 
         The first page also lists every ended Job whose bed awaits release.
@@ -210,7 +210,7 @@ def _register_print_job_reads(
         printer_id: RecordId,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0,
-    ) -> dict[str, Any]:
+    ) -> dict[str, list[dict[str, object]]]:
         """Page through one printer's queued, active and ended Jobs by creation time, newest first."""
         reply = await request(
             "GET",
@@ -220,7 +220,9 @@ def _register_print_job_reads(
         return {"jobs": reply.json()}
 
     @server.tool(annotations=ReadOnly)
-    async def get_print_job(printer_id: RecordId, job_id: RecordId) -> dict[str, Any]:
+    async def get_print_job(
+        printer_id: RecordId, job_id: RecordId
+    ) -> dict[str, object]:
         """Read one queued, active or historical Job on its printer, including progress and outcome."""
         reply = await request(
             "GET", f"printers/{printer_id}/jobs", params={"job_id": job_id, "limit": 1}
@@ -231,7 +233,7 @@ def _register_print_job_reads(
         return rows[0]
 
     @server.tool(annotations=ReadOnly)
-    async def get_print_job_spools(job_id: RecordId) -> dict[str, Any]:
+    async def get_print_job_spools(job_id: RecordId) -> dict[str, object]:
         """Compare planned spools with those reported by the printer for one Job from list_print_queue."""
         reply = await request("GET", f"fleet/queue/{job_id}/spools")
         return reply.json()
