@@ -98,6 +98,9 @@ assistant can see them, try a workflow below.
 
 | Task | Example |
 | --- | --- |
+| Check Home | “How many models and files can I see? Show me the five newest models.” |
+| Locate a collection | “Find my Jigs collection and show its parent collections and model count.” |
+| Inspect a design version | “Which version did the braced camera mount come from, and how did it print?” |
 | Upload from a coding client | “Upload my exported bracket to Workshop and add the router tag.” |
 | Record where a design came from | “Set the source link on my cable comb to this page.” |
 | Add a slice | “Add this G-code to my cable comb. Note that it uses 3 walls and 25% infill.” |
@@ -130,6 +133,7 @@ clearance in the CAD file or design notes.
 
 | Ask your assistant | What PrintStash can do |
 | --- | --- |
+| “Which spools did we plan for the last print, and which did the printer report?” | Compare planned and reported spools for a specific print Job. An empty report means the printer supplied no spool records. |
 | “Which printers are available, and what’s next in the queue?” | Read printer status, queued Jobs, and recent print history. |
 | “Find the cheapest tested G-code for my router bracket on the Voron. Include machine time.” | Compare known-good revisions against the selected printer’s supported formats, recorded nozzle size, and loaded material. |
 | “What does one bracket cost to produce?” | Read a saved per-piece estimate for its G-code or STL Artifact. |

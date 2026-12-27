@@ -28,6 +28,36 @@ def register_catalog_tools(
     issuer: str,
 ) -> None:
     @server.tool(annotations=READ_ONLY)
+    async def get_home_overview(
+        limit: Annotated[int, Field(ge=1, le=12)] = 12,
+    ) -> dict[str, object]:
+        """Get Home's visible Model and file totals and the newest Models, most recent first."""
+        counts = await request("GET", "models/stats/library")
+        page = await request(
+            "GET",
+            "models/page",
+            params={"sort": ModelSort.DATE_DESC.value, "limit": limit},
+        )
+        return {
+            **counts.json(),
+            "recent_models": [
+                {
+                    field: item[field]
+                    for field in ("id", "name", "collection", "file_count")
+                }
+                for item in page.json()["items"]
+            ],
+        }
+
+    @server.tool(annotations=READ_ONLY)
+    async def get_collection(collection_id: ModelId) -> dict[str, object]:
+        """Read a collection by ID, including its visible ancestors and subtree counts."""
+        response = await request(
+            "GET", "collections/lookup", params={"id": collection_id}
+        )
+        return response.json()
+
+    @server.tool(annotations=READ_ONLY)
     async def search_models(
         query: Annotated[str, Field(max_length=512)] = "",
         collection: Annotated[str, Field(max_length=512)] | None = None,
@@ -85,6 +115,16 @@ def register_catalog_tools(
             params["before"] = before
         response = await request(
             "GET", f"models/{model_id}/design-versions", params=params
+        )
+        return response.json()
+
+    @server.tool(annotations=READ_ONLY)
+    async def get_design_version(
+        model_id: ModelId, version_id: ModelId
+    ) -> dict[str, object]:
+        """Read one Design Version by its ID from list_design_versions, including parents and print outcomes."""
+        response = await request(
+            "GET", f"models/{model_id}/design-versions/{version_id}"
         )
         return response.json()
 

@@ -111,6 +111,12 @@ def register_printer_tools(
         )
         return {"jobs": reply.json()}
 
+    @server.tool(annotations=ReadOnly)
+    async def get_print_job_spools(job_id: RecordId) -> dict[str, Any]:
+        """Compare planned spools with those reported by the printer for one Job from list_print_queue."""
+        reply = await request("GET", f"fleet/queue/{job_id}/spools")
+        return reply.json()
+
     @server.tool(
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=True

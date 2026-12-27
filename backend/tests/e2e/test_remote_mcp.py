@@ -69,6 +69,10 @@ HEADERS = {
 }
 
 
+class RemoteClient(httpx.AsyncClient):
+    fixture_tokens: dict[str, str]
+
+
 @pytest.fixture
 def remote(api, e2e_db, monkeypatch):
     user = build_user(e2e_db, "remote-mcp", superuser=True, password="Password123")
@@ -118,7 +122,7 @@ def remote(api, e2e_db, monkeypatch):
     async def connect():
         mcp = build_remote_mcp(app, config)
         async with mcp.router.lifespan_context(mcp):
-            async with httpx.AsyncClient(
+            async with RemoteClient(
                 transport=httpx.ASGITransport(app=mcp),
                 base_url=ISSUER,
             ) as client:
@@ -131,6 +135,7 @@ def remote(api, e2e_db, monkeypatch):
 async def call(remote, method, params=None, bearer=None):
     headers = {**HEADERS, "MCP-Method": method}
     if method in {"tools/call", "prompts/get"}:
+        assert params is not None
         headers["MCP-Name"] = params["name"]
     async with remote() as client:
         if bearer is not None:
@@ -500,6 +505,7 @@ class TestRemoteMcp:
         upload = {"readOnlyHint": False, "destructiveHint": False}
         destructive = {"readOnlyHint": False, "destructiveHint": True}
         expected = {
+            "get_print_job_spools": read,
             "list_printers": read,
             "get_printer_status": read,
             "get_print_statistics": read,
@@ -530,6 +536,9 @@ class TestRemoteMcp:
             pytest.param(
                 (
                     "search_models",
+                    "get_home_overview",
+                    "get_collection",
+                    "get_design_version",
                     "search_collections",
                     "get_model",
                     "get_download_link",
@@ -642,6 +651,93 @@ class TestRemoteMcp:
         assert not response.json()["result"].get("isError"), response.text
         assert response.json()["result"]["structuredContent"]["items"] == []
 
+    async def test_home_overview_counts_only_visible_models(
+        self, library_tool, printer_workflow, e2e_db
+    ):
+        _, _, artifact = printer_workflow
+        hidden = build_collection(e2e_db, "Private")
+        build_file(e2e_db, build_model(e2e_db, "Private model", collection=hidden))
+        reply = await library_tool(
+            "get_home_overview", bearer="printer-reader", limit=1
+        )
+        overview = reply["structuredContent"]
+        assert overview["model_count"] == overview["file_count"] == 1
+        assert [row["id"] for row in overview["recent_models"]] == [artifact.model_id]
+        assert "Private model" not in str(reply)
+
+    async def test_home_limit_only_applies_to_recent_models(self, library_tool, e2e_db):
+        from datetime import datetime
+
+        build_model(e2e_db, "Original", created_at=datetime(2025, 1, 1))
+        newest = build_model(e2e_db, "New version", created_at=datetime(2026, 1, 1))
+        reply = await library_tool("get_home_overview", bearer="read-only", limit=1)
+        overview = reply["structuredContent"]
+        assert overview["model_count"] == 2
+        assert [row["id"] for row in overview["recent_models"]] == [newest.id]
+
+    async def test_collection_lookup_returns_visible_ancestry(
+        self, library_tool, e2e_db
+    ):
+        parent = build_collection(e2e_db, "Workshop")
+        child = build_collection(e2e_db, "Jigs", parent=parent)
+        response = await library_tool(
+            "get_collection", collection_id=child.id, bearer="read-only"
+        )
+        data = response["structuredContent"]
+        assert data["collection"]["id"] == child.id
+        assert [row["id"] for row in data["ancestors"]] == [parent.id]
+        denied = await library_tool(
+            "get_collection", collection_id=child.id, bearer="printer-reader"
+        )
+        assert denied["isError"] and "Jigs" not in str(denied)
+
+    async def test_job_spools_separate_plan_from_printer_report(
+        self, remote, printer_workflow, e2e_db
+    ):
+        from app.modules.printing import print_spools as spools
+
+        _, printer, artifact = printer_workflow
+        job = build_print_job(
+            e2e_db, artifact, printer=printer, state=PrintJobState.COMPLETED
+        )
+        assert job.id is not None
+        spools.stage_plan(
+            e2e_db,
+            job,
+            [spools.PlannedSpool(None, spools.SpoolSnapshot(7, "Blue", None))],
+        )
+        spools.stage_reports(
+            e2e_db,
+            {
+                job.id: [
+                    spools.ReportedSpool(
+                        "spoolman", spools.SpoolSnapshot(9, None, None)
+                    )
+                ]
+            },
+        )
+        e2e_db.commit()
+        reply = await printer_tool(
+            remote, "get_print_job_spools", bearer="printer-reader", job_id=job.id
+        )
+        data = reply["structuredContent"]
+        assert [row["spool_id"] for row in data["planned"]] == [7]
+        assert [row["spool_id"] for row in data["reported"]] == [9]
+        assert "selection_target" not in data
+
+    @pytest.mark.parametrize("bearer", ["read-only", "printer-reader"])
+    async def test_job_spools_require_scope_and_printer_access(
+        self, remote, printer_workflow, e2e_db, bearer
+    ):
+        _, _, artifact = printer_workflow
+        job = build_print_job(
+            e2e_db, artifact, printer=build_printer(e2e_db, "Private printer")
+        )
+        reply = await printer_tool(
+            remote, "get_print_job_spools", bearer=bearer, job_id=job.id
+        )
+        assert reply["isError"] and "403" in reply["content"][0]["text"]
+
     async def test_reads_a_models_design_history(self, remote, e2e_db):
         model = build_model(e2e_db, "Camera mount")
         v1 = build_design_version(e2e_db, model, label="Original")
@@ -661,6 +757,19 @@ class TestRemoteMcp:
             for item in history["items"]
         ] == [(2, "Braced", [1]), (1, "Original", [])]
         assert history["active_design_version_id"] == v1.id
+        version = await call(
+            remote,
+            "tools/call",
+            {
+                "name": "get_design_version",
+                "arguments": {
+                    "model_id": model.id,
+                    "version_id": history["items"][0]["id"],
+                },
+            },
+            bearer="read-only",
+        )
+        assert version.json()["result"]["structuredContent"] == history["items"][0]
 
     async def test_read_scope_cannot_write(self, remote):
         response = await call(
@@ -995,6 +1104,7 @@ class TestRemoteMcp:
         self, remote, api, e2e_db
     ):
         user = build_user(e2e_db, "remote-settings-member")
+        assert user.id is not None
         token = create_access_token(user.id, user.username, scope="read")
         result = await api.get(
             "/api/v1/config/mcp", headers={"Authorization": f"Bearer {token}"}
@@ -1454,6 +1564,7 @@ class TestRemoteLibraryTools:
     ):
         workshop = build_collection(e2e_db, "Workshop")
         reader = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert reader is not None
         grant_collection_role(e2e_db, reader, workshop, CollectionRole.VIEW)
 
         result = await library_tool(
@@ -1476,6 +1587,7 @@ class TestRemoteLibraryTools:
         workshop = build_collection(e2e_db, "Workshop")
         model = build_model(e2e_db, "Cable comb", collection=workshop)
         reader = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert reader is not None
         grant_collection_role(e2e_db, reader, workshop, CollectionRole.VIEW)
 
         result = await library_tool(
@@ -1492,6 +1604,7 @@ class TestRemoteLibraryTools:
         workshop = build_collection(e2e_db, "Workshop")
         model = build_model(e2e_db, "Cable comb", collection=workshop)
         reader = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert reader is not None
         grant_collection_role(e2e_db, reader, workshop, CollectionRole.VIEW)
 
         result = await library_tool(
@@ -1563,6 +1676,7 @@ class TestRemoteLibraryTools:
         workspace = build_collection(e2e_db, "Workshop")
         model = build_model(e2e_db, "Bracket", collection=workspace)
         reader = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert reader is not None
         grant_collection_role(e2e_db, reader, workspace, CollectionRole.VIEW)
         change = {"action": action, "model_ids": [model.id]}
         if action == "move":
@@ -2043,6 +2157,7 @@ class TestRemotePrintOptions:
         _, _, original = printer_workflow
         model = e2e_db.get(Model, original.model_id)
         actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert actor is not None
         printer = build_printer(
             e2e_db, "Bambu printer", provider=PrinterProvider.BAMBU_LAN
         )
