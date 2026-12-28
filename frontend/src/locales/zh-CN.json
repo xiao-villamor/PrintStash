@@ -2807,6 +2807,8 @@
   "libraryView.title": "模型库视图",
   "libraryView.organized": "已整理",
   "libraryView.all": "全部内容",
+  "libraryView.collapseSets": "折叠套装",
+  "libraryView.expandSets": "展开套装",
   "libraryView.multipart": "仅多部件套装",
   "libraryView.components": "仅部件",
   "multipart.description": "整理同一成品的所有可打印部件，包括可选变体和组装指南。",

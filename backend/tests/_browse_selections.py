@@ -59,6 +59,7 @@ VIEWS: dict[str, dict[str, Any]] = {
     "auto-scope-expands": {"collection": "shelf", "direct": True, "auto_scope": True},
     "auto-scope-keeps": {"collection": "parts", "direct": True, "auto_scope": True},
     "multipart-view": {"view": "multipart"},
+    "grouped-view": {"view": "grouped"},
     "tag": {"tag": ["steel"]},
     "two-tags": {"tag": ["steel", "spare"]},
     "text": {"q": "bracket"},

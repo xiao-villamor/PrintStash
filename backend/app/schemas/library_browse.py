@@ -19,6 +19,8 @@ from app.schemas.previews import ModelPreviewRead
 
 class LibraryView(str, Enum):
     ALL = "all"
+    GROUPED = "grouped"
+    """Every set, and the Models that no listed set already stands for."""
     MULTIPART = "multipart"
 
 

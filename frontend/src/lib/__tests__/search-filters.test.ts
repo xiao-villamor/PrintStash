@@ -13,6 +13,11 @@ describe("Search filter URLs", () => {
     expect(readSearchFilters(params).file_type).toEqual(["resin"]);
   });
 
+  it.each(["grouped", "multipart"] as const)("preserves the saved %s view", (library_view) => {
+    const params = writeSearchFilters({ library_view, direct: true, tag: [], favorites: false });
+    expect(readSearchFilters(params).library_view).toBe(library_view);
+  });
+
   it("roundtrips actual history including a zero lower bound", () => {
     const filters = {
       library_view: "all" as const,

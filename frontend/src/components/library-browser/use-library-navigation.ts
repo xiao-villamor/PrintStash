@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { libraryBrowseOptions } from "@/features/library/browse";
+import { rememberLibraryView } from "@/features/library/collection-navigation";
 import { useLibraryNavigationReads } from "@/features/library/navigation-reads";
 import type { LibraryViewMode } from "@/features/library/url";
 import { useRouter } from "@/lib/navigation";
 import { historyKeys } from "@/lib/search-filters";
 import { useIntentPrefetch } from "@/lib/use-intent-prefetch";
-import { rememberLibraryView, type LibraryAddress } from "./use-library-address";
+import type { LibraryAddress } from "./use-library-address";
 import type { LibraryDestination } from "./use-library-destination";
 import type { LibraryPages } from "./use-library-pages";
 import type { LibrarySelection } from "./use-library-selection";

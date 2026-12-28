@@ -2823,6 +2823,8 @@
   "libraryView.title": "Library view",
   "libraryView.organized": "Organized",
   "libraryView.all": "Everything",
+  "libraryView.collapseSets": "Collapse sets",
+  "libraryView.expandSets": "Expand sets",
   "libraryView.multipart": "Multipart sets only",
   "libraryView.components": "Parts only",
   "multipart.description": "Organise every printable piece of an object, including optional variants and assembly guides.",

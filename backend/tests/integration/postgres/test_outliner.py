@@ -6,6 +6,7 @@ from sqlmodel import Session
 from app.db.models import CollectionRole
 from app.modules.library import outliner
 from app.schemas.outliner import OutlinerQuery, OutlinerRestoreQuery
+from tests._grouped_library import build_grouped_library, counted_in, shown_in
 from tests.factories import (
     build_collection,
     build_model,
@@ -57,3 +58,22 @@ class TestRestore:
             second.id,
         ]
         assert next_page.next_cursor is None
+
+
+class TestGroupedCounts:
+    @pytest.mark.parametrize(
+        "viewer", [False, True], ids=["administrator", "granted-viewer"]
+    )
+    def test_matches_the_cards_of_each_folder(self, pg_session: Session, viewer: bool):
+        library = build_grouped_library(pg_session)
+        user = library.reader if viewer else build_user(pg_session, superuser=True)
+        cards = {
+            name: len(shown_in(pg_session, user, folder))
+            for name, folder in library.folders.items()
+        }
+
+        paged, restored = counted_in(pg_session, user, library)
+
+        assert {name: paged[name] for name in cards} == cards
+        assert {name: restored[name] for name in cards} == cards
+        assert cards == {"tools": 4, "leaves": 2, "kits": 2}

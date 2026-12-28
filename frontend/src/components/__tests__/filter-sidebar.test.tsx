@@ -1167,6 +1167,21 @@ describe("FilterSidebar", () => {
   });
 
   describe("library views", () => {
+    it.each([
+      { from: "all", pressed: "false", to: "grouped" },
+      { from: "grouped", pressed: "true", to: "all" },
+      { from: "multipart", pressed: "false", to: "grouped" },
+    ] as const)("offers $to from $from in the tree bar", async ({ from, pressed, to }) => {
+      const user = userEvent.setup();
+      const { onLibraryViewChange } = renderSidebar({ collectionsOnly: true, libraryView: from });
+      const toggle = screen.getByRole("button", { name: "Collapse sets" });
+      expect(toggle).toHaveAttribute("aria-pressed", pressed);
+
+      await user.click(toggle);
+
+      expect(onLibraryViewChange).toHaveBeenCalledWith(to);
+    });
+
     it("switches presentation without replacing the library sidebar", async () => {
       const user = userEvent.setup();
       const { onLibraryViewChange } = renderSidebar();

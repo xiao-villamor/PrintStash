@@ -28,10 +28,18 @@ LIBRARY_READS = [
     ),
     pytest.param("/api/v1/models/browse", {"limit": 10}, id="mixed-browse"),
     pytest.param(
+        "/api/v1/models/browse", {"limit": 10, "view": "grouped"}, id="grouped-browse"
+    ),
+    pytest.param(
         "/api/v1/models/browse/selection", {"limit": 10}, id="browse-selection"
     ),
     pytest.param(
         "/api/v1/outliner/collections", {"limit": 10}, id="outliner-collections"
+    ),
+    pytest.param(
+        "/api/v1/outliner/collections",
+        {"limit": 10, "view": "grouped"},
+        id="grouped-outliner-collections",
     ),
     pytest.param("/api/v1/outliner/entries", {"limit": 10}, id="outliner-entries"),
     pytest.param(

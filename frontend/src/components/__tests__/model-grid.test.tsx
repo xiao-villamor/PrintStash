@@ -1777,6 +1777,14 @@ describe("ModelBrowser", () => {
       expect(sortButton()).toHaveValue("date-desc");
     });
 
+    it("asks for collapsed sets when they were left collapsed", async () => {
+      window.localStorage.setItem("ps-vault-library-view", "grouped");
+      const { requests } = renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+
+      expect(lastModelsQuery(requests).get("view")).toBe("grouped");
+    });
+
     it("remembers a sort choice", async () => {
       const user = userEvent.setup();
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });

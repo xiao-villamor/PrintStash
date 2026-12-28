@@ -17,6 +17,13 @@ up to 100 per set. Choose the destination collection separately, then create the
 set. Each selected Model starts as one Part with quantity one, and remains
 independently reusable. The set and its initial Parts are saved together.
 
+Choose **Collapse sets** in the bar above the collection tree to list a set once
+instead of repeating the Models inside it. On a phone the button is in the
+collections drawer. The library, the tree and its counts follow the same choice.
+A text search still finds each part by name, and a Model appears again when its
+set is deleted or is not in the open collection. Choose it again to list every
+Model.
+
 A Multipart Model describes a composition. Give each Part its quantity per
 object, then choose **Create build** to record a particular manufacturing run.
 Existing parts start at one. A build copies the composition, quantities and Model

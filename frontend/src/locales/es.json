@@ -2823,6 +2823,8 @@
   "libraryView.title": "Vista de biblioteca",
   "libraryView.organized": "Organizado",
   "libraryView.all": "Todo",
+  "libraryView.collapseSets": "Contraer conjuntos",
+  "libraryView.expandSets": "Expandir conjuntos",
   "libraryView.multipart": "Solo conjuntos multipieza",
   "libraryView.components": "Solo piezas",
   "multipart.description": "Organiza todas las piezas imprimibles de un objeto, incluidas sus variantes y guías de montaje.",

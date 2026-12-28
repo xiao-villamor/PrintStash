@@ -289,6 +289,39 @@ describe("CollectionsPaneHost", () => {
     ).toHaveLength(1);
   });
 
+  describe("collapsing sets from a secondary screen", () => {
+    async function collapseSets() {
+      const user = userEvent.setup();
+      const collection = aCollection({ id: 5, name: "Hardware", path: "hardware" });
+      const app = renderPane({
+        at: "/inbox",
+        routes: { ...collectionTreeRoutes([collection]), ...outlinerRoutes([collection]) },
+      });
+      await screen.findByRole("treeitem", { name: "Hardware" });
+      await user.click(screen.getByRole("button", { name: "Collapse sets" }));
+      return app;
+    }
+
+    it("rereads the tree without leaving the screen", async () => {
+      const app = await collapseSets();
+
+      await waitFor(() =>
+        expect(
+          app
+            .requests()
+            .some(({ url }) => url.includes("/outliner/") && url.includes("view=grouped")),
+        ).toBe(true),
+      );
+      expect(screen.getByLabelText("Location")).toHaveTextContent("/inbox");
+    });
+
+    it("stays collapsed on the next visit", async () => {
+      await collapseSets();
+
+      expect(localStorage.getItem("ps-vault-library-view")).toBe("grouped");
+    });
+  });
+
   it("routes collection creation back to the existing Library command owner", async () => {
     const user = userEvent.setup();
     renderPane({ at: "/inbox" });

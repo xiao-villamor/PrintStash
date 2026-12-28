@@ -18617,6 +18617,7 @@
       "LibraryView": {
         "enum": [
           "all",
+          "grouped",
           "multipart"
         ],
         "title": "LibraryView",
@@ -28217,6 +28218,7 @@
       "OutlinerView": {
         "enum": [
           "all",
+          "grouped",
           "organized",
           "multipart",
           "components"

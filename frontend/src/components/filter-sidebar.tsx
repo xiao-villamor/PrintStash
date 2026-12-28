@@ -82,6 +82,7 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 
+import { CollapseSetsToggle } from "@/components/collapse-sets-toggle";
 import type { LibraryViewMode } from "@/features/library/url";
 import "./collection-outliner.css";
 export type { LibraryViewMode } from "@/features/library/url";
@@ -1876,6 +1877,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
                   <ListTree className="h-4 w-4" strokeWidth={1.6} />
                 )}
               </Button>
+              <CollapseSetsToggle view={props.libraryView} onChange={props.onLibraryViewChange} />
               <Button
                 variant="ghost"
                 size="icon"

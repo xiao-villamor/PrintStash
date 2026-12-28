@@ -3,11 +3,12 @@ import { useEffect, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { collectionLookupOptions, collectionLookupByIdOptions, useQueryApi } from "@/lib/queries";
 import { ApiError } from "@/lib/errors";
-import type { CollectionLookupRead, ModelSort, OutlinerModelRead } from "@/types";
+import type { CollectionLookupRead, LibraryViewMode, ModelSort, OutlinerModelRead } from "@/types";
 
 const IDENTIFIED_KEY = "ps-recent-folders-identified";
 const LABELLED_KEY = "ps-recent-folders-labelled";
 const LEGACY_KEY = "ps-recent-folders";
+const LIBRARY_VIEW_KEY = "ps-vault-library-view";
 const LIMIT = 6;
 interface RecentFolder {
   id: number | null;
@@ -28,6 +29,17 @@ function readStorage(key: string) {
   } catch {
     return null;
   }
+}
+
+/** The reader's last choice of view, as stored and possibly retired. */
+export function rememberedLibraryView() {
+  return readStorage(LIBRARY_VIEW_KEY);
+}
+
+export function rememberLibraryView(view: LibraryViewMode) {
+  try {
+    localStorage.setItem(LIBRARY_VIEW_KEY, view);
+  } catch {}
 }
 
 function storedArray(key: string): readonly Stored[] {
@@ -95,9 +107,17 @@ declare module "@tanstack/react-router" {
   }
 }
 
-/** A tree Model always has a card in the unfiltered listing of its collection. */
-export function treeModelFolderHref(model: OutlinerModelRead, sort: ModelSort) {
-  const params = new URLSearchParams({ type: "all", sort, scope: "here" });
+/**
+ * A tree Model always has a card in the unfiltered listing of its collection. A
+ * filtered tree opens Everything, because its Model may be listed only while the
+ * filter leaves its multipart set out.
+ */
+export function treeModelFolderHref(
+  model: OutlinerModelRead,
+  { view, sort, narrowed }: { view: LibraryViewMode; sort: ModelSort; narrowed: boolean },
+) {
+  const type = view === "grouped" && !narrowed ? "grouped" : "all";
+  const params = new URLSearchParams({ type, sort, scope: "here" });
   if (model.collection !== null) params.set("c", model.collection);
   if (model.collection_id !== null) params.set("cid", String(model.collection_id));
   return `/?${params}`;
