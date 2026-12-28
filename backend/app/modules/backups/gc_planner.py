@@ -20,6 +20,7 @@ from typing import assert_never
 
 from sqlalchemy import NotNullable, func, inspect
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
@@ -43,6 +44,8 @@ from app.db.models import (
     MultipartModel,
     OwnedStorageObject,
     Printer,
+    PrintJob,
+    PrintPhoto,
     RestoreMarker,
     StorageObjectState,
 )
@@ -166,6 +169,22 @@ def _file_metrics(file_row: File) -> tuple[int, int]:
     return 4, max(0, int(file_row.size_bytes))
 
 
+def _photo_bytes(session: Session, jobs: ColumnElement[bool]) -> int:
+    """Photos of the purged prints, bounded by their bytes instead of their number.
+
+    A Model printed a hundred times has a hundred small photos. Counted as keys,
+    it could never fit a plan and would hold back everything that expired later.
+    """
+    return int(
+        session.exec(
+            select(func.coalesce(func.sum(col(PrintPhoto.size_bytes)), 0))
+            .select_from(PrintPhoto)
+            .join(PrintJob, col(PrintJob.id) == col(PrintPhoto.job_id))
+            .where(jobs)
+        ).one()
+    )
+
+
 def _trash_snapshot(row: _Resource | _ExpiredModel) -> tuple[int, datetime]:
     """The id and deletion date a plan records for a row read from the Trash."""
     if row.id is None or row.deleted_at is None:
@@ -194,6 +213,10 @@ def _model_candidate(session: Session, row: Model | _ExpiredModel) -> _Candidate
     for document in session.exec(select(Document).where(Document.model_id == row.id)):
         key_count += _document_key_count(document)
         size_bytes += document.size_bytes or 0
+    size_bytes += _photo_bytes(
+        session,
+        col(PrintJob.file_id).in_(select(col(File.id)).where(File.model_id == row.id)),
+    )
     resource_id, deleted_at = _trash_snapshot(row)
     return _Candidate(
         kind="model",
@@ -235,9 +258,10 @@ def _multipart_candidate(row: MultipartModel) -> _Candidate:
     )
 
 
-def _file_candidate(row: File) -> _Candidate:
+def _file_candidate(session: Session, row: File) -> _Candidate:
     resource_id, deleted_at = _trash_snapshot(row)
     key_count, size_bytes = _file_metrics(row)
+    size_bytes += _photo_bytes(session, col(PrintJob.file_id) == row.id)
     return _Candidate(
         kind="file",
         resource_id=resource_id,
@@ -377,7 +401,7 @@ def _candidate_pool(session: Session, cutoff: datetime) -> tuple[list[_PoolEntry
         ).all()
     )
     candidates.extend(
-        _file_candidate(row) for row in files if row.model_id not in model_ids
+        _file_candidate(session, row) for row in files if row.model_id not in model_ids
     )
     candidates.extend(
         _collection_candidate(row)

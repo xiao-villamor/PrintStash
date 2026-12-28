@@ -24,6 +24,7 @@ from app.db.models import (
     ModelCover,
     ModelSourceCover,
     MultipartModel,
+    PrintPhoto,
 )
 from app.modules.storage.collection_images import cover_filename
 from app.modules.storage.storage_backend.contracts import StorageBackend
@@ -230,6 +231,18 @@ def ownership_snapshot(
                 resource_id=row.id,
                 expected_size=row.cover_size_bytes,
                 display_name="multipart-cover.webp",
+            )
+        )
+    for photo in session.exec(select(PrintPhoto)).all():
+        assert photo.id is not None
+        result.primary.append(
+            OwnedBlob(
+                key=backend.print_photo_key(photo.job_id, photo.filename),
+                resource_type="print_photo",
+                resource_id=photo.id,
+                expected_size=photo.size_bytes,
+                expected_sha256=photo.sha256,
+                display_name=photo.filename,
             )
         )
     if discover:

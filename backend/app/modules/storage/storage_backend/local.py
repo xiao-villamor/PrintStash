@@ -700,6 +700,9 @@ class LocalStorageBackend(StorageBackend):
     def multipart_model_cover_key(self, multipart_model_id: int, name: str) -> str:
         return str(self.thumb_dir / "multipart-covers" / str(multipart_model_id) / name)
 
+    def print_photo_key(self, job_id: int, name: str) -> str:
+        return str(self.thumb_dir / "print-photos" / str(job_id) / name)
+
     def exists(self, key: str) -> bool:
         return Path(key).exists()
 

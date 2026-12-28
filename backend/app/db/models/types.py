@@ -132,6 +132,18 @@ class FailureCategory(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PrintPhotoKind(StrEnum):
+    """Why the printer's camera photographed a print."""
+
+    FINISH = "finish"
+    ALERT = "alert"
+
+
+class PrintPhotoType(StrEnum):
+    JPEG = "image/jpeg"
+    PNG = "image/png"
+
+
 class PrintSpoolRole(StrEnum):
     """Which record of a print attempt a spool row belongs to.
 

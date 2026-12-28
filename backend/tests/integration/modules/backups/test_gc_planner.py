@@ -31,6 +31,7 @@ from app.db.models import (
     Document,
     DocumentKind,
     FileType,
+    GcItem,
     GcRun,
     GcRunState,
     InboxItemState,
@@ -289,6 +290,34 @@ class TestCreateGcPlan:
 
         assert candidate.key_count == 1
         assert candidate.size_bytes == 512
+
+    def test_print_photos_count_by_their_bytes(
+        self, db_session, make_model, make_file, make_print_job, make_print_photo
+    ):
+        model = make_model(trashed=True)
+        artifact = make_file(model, external=True)
+        for size in (300, 212):
+            make_print_photo(make_print_job(artifact), size_bytes=size)
+
+        candidate = gc_planner._model_candidate(db_session, model)
+
+        assert candidate.key_count == 0
+        assert candidate.size_bytes == 512
+
+    def test_an_expired_revision_counts_its_print_photos(
+        self, db_session, make_model, make_file, make_print_job, make_print_photo
+    ):
+        model = make_model()
+        expired = utcnow() - timedelta(days=31)
+        artifact = make_file(model, external=True, deleted_at=expired)
+        make_print_photo(make_print_job(artifact), size_bytes=300)
+        make_print_photo(make_print_job(make_file(model)), size_bytes=999)
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        [item] = db_session.exec(select(GcItem).where(GcItem.run_id == run.id))
+        assert (item.resource_kind, item.resource_id) == ("file", artifact.id)
+        assert item.size_bytes == 300
 
     def test_candidate_metrics_count_owned_storage_evidence(
         self, db_session: Session
