@@ -25,7 +25,6 @@ import {
   PrinterRead,
   type FleetPrinterTelemetry,
   type FleetSpoolLevel,
-  type FleetSummary,
   type PrinterCreate,
   type PrinterStatus,
 } from "@/types";
@@ -71,7 +70,8 @@ import {
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { formatNumber } from "@/lib/format";
-import { FleetFeeds, FleetPower, type FleetLoadedSlot } from "@/components/fleet-card-supplies";
+import { FleetSupplies } from "@/components/fleet-card-supplies";
+import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/features/printers/fleet-supplies";
 import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
@@ -662,8 +662,6 @@ function FleetCameraDialog({ printer, onClose }: { printer: PrinterRead; onClose
   );
 }
 
-type FleetPrinterRow = FleetSummary["printers"][number];
-
 function isPrinterStatus(value: string | undefined): value is PrinterStatus {
   return value !== undefined && Object.hasOwn(STATUS_PRIORITY, value);
 }
@@ -694,31 +692,6 @@ function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) 
     status === "offline" ||
     status === "unknown" ||
     routingHold(printer, row) !== null
-  );
-}
-
-function loadedFeeds(row: FleetPrinterRow | undefined): FleetLoadedSlot[] {
-  if (!row) return [];
-  // Older servers publish only the display label for each loaded slot.
-  return (
-    row.loaded_material_slots ??
-    row.loaded_slots.map((label, index) => ({
-      slot_key: String(index),
-      label,
-      material_type: null,
-      material_brand: null,
-      spool_filament_id: null,
-      color_hex: null,
-      spool_id: null,
-      spool_name: null,
-      remain_percent: null,
-    }))
-  );
-}
-
-function hasSupplies(row: FleetPrinterRow | undefined): boolean {
-  return Boolean(
-    row && (row.nozzle_diameter_mm != null || loadedFeeds(row).length > 0 || row.power),
   );
 }
 
@@ -798,12 +771,7 @@ function FleetPrinterCard({
   const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
   const hold = routingHold(printer, row);
   const progress = row?.progress == null ? null : row.progress * 100;
-  const loadedSlots = loadedFeeds(row);
-  const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedSlots.length === 0;
-  const nozzle =
-    row?.nozzle_diameter_mm != null
-      ? uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })
-      : null;
+  const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedFeeds(row).length === 0;
   const model = printer.model_name || printer.detected_model;
   const Heading = grouped ? "h3" : "h2";
   const artworkUrl = printerArtwork(artworkPreference === "model" ? model : null).imageUrl;
@@ -948,22 +916,8 @@ function FleetPrinterCard({
               )}
             </div>
           </div>
-          {(emptyFeeds || hasSupplies(row)) && (
-            <div
-              className={`flex flex-col gap-2.5 border-t border-border px-4 py-3 ${emptyFeeds ? "flex-1" : ""}`}
-            >
-              {emptyFeeds || loadedSlots.length > 0 ? (
-                <FleetFeeds
-                  printerId={printer.id}
-                  slots={loadedSlots}
-                  levels={levels}
-                  detail={nozzle}
-                />
-              ) : (
-                nozzle && <p className="font-mono text-2xs text-muted-foreground">{nozzle}</p>
-              )}
-              {row?.power && <FleetPower power={row.power} />}
-            </div>
+          {row && (emptyFeeds || hasSupplies(row)) && (
+            <FleetSupplies row={row} levels={levels} showEmptyFeeds={emptyFeeds} />
           )}
         </article>
       }
