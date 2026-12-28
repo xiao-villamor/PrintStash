@@ -11,17 +11,22 @@ from datetime import timedelta
 import pytest
 from sqlmodel import Session, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     Job,
     JobKind,
     JobState,
+    NotificationDelivery,
+    NotificationEventType,
+    NotificationTarget,
     PrintJob,
     PrintJobState,
     PrintPhoto,
     PrintPhotoKind,
     PrintPhotoRequest,
 )
+from app.modules.administration.runtime_config import set_notifications_enabled
+from app.modules.notifications import notifications
 from app.modules.printing import run_reconciliation
 from app.modules.printing.camera_media import sources
 from app.modules.printing.camera_media.frames import Frame, image_frame
@@ -274,6 +279,40 @@ class TestPhotograph:
         assert camera.asked == 0
         assert [photo.id for photo in _photos(db_session)] == [kept.id]
         assert _owed(db_session) == []
+
+
+class TestNotification:
+    @pytest.fixture
+    def waiting(self, db_session, printer, camera, finished):
+        """A finished print whose notification waits for the photo."""
+        set_notifications_enabled(db_session, True)
+        notifications.create_channel(
+            db_session,
+            name="Phone",
+            target=NotificationTarget.NTFY,
+            config={"topic": "prints"},
+            events=[NotificationEventType.PRINT_COMPLETED.value],
+        )
+        finished(printer)
+
+        def _due() -> timedelta:
+            db_session.expire_all()
+            delivery = db_session.exec(select(NotificationDelivery)).one()
+            return ensure_utc(delivery.next_retry_at) - utcnow()
+
+        return _due
+
+    @pytest.mark.parametrize("failures", [0, 100], ids=["photo", "no-photo"])
+    def test_waits_only_until_the_camera_is_settled(
+        self, camera, waiting, work_engine, monkeypatch, failures
+    ) -> None:
+        monkeypatch.setattr(notifications, "deliver", lambda _delivery: True)
+        camera.failures = failures
+        assert waiting() > timedelta(seconds=10)
+
+        work_engine.drain()
+
+        assert waiting() <= timedelta()
 
 
 class TestFinishPhotoSource:

@@ -46,3 +46,6 @@ class OutboundRequest:
     headers: dict[str, str] = field(default_factory=dict)
     json: Any | None = None
     data: str | None = None
+    content: bytes | None = None
+    form: dict[str, str] | None = None
+    files: dict[str, tuple[str, bytes, str]] | None = None

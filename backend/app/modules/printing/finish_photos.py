@@ -24,6 +24,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
+from app.modules.notifications import photo_delivery
 from app.modules.printing import cameras, print_photos
 from app.modules.printing.camera_frames import capture_primary_frame
 from app.modules.printing.camera_media.network import CameraUnavailable
@@ -88,10 +89,14 @@ class FinishPhotoSource:
 
 
 def _settle(session: Session, job_id: int) -> None:
-    """Withdraw the request: the photo is kept, or there will be none."""
+    """Withdraw the request: the photo is kept, or there will be none.
+
+    Notifications waiting for the photo have nothing left to wait for.
+    """
     session.execute(
         delete(PrintPhotoRequest).where(col(PrintPhotoRequest.job_id) == job_id)
     )
+    photo_delivery.release(session, job_id)
 
 
 def _owed_printer(session: Session, job_id: int) -> int | None:

@@ -739,8 +739,6 @@ def _apply_report(
     if changed and not just_finished and job.state != PrintJobState.UPLOADING:
         dispatch_leases.release(session, job.id)
     if changed:
-        if just_finished and watched_live:
-            finish_photos.request(session, job, printer)
         _record_change(
             session,
             job,
@@ -749,6 +747,7 @@ def _apply_report(
             print_stats,
             just_finished=just_finished,
             receipt_id=consumption.receipt_id if consumption else None,
+            watched_live=watched_live,
         )
         session.commit()
         if just_finished:
@@ -979,6 +978,7 @@ def _record_change(
     *,
     just_finished: bool,
     receipt_id: int | None,
+    watched_live: bool,
 ) -> None:
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()
@@ -1000,7 +1000,11 @@ def _record_change(
     event_type = _TERMINAL_EVENT.get(new_state)
     if event_type is not None:
         notifications.enqueue_for_event(
-            session, event_type, printer_id=job.printer_id, job=job
+            session,
+            event_type,
+            printer_id=job.printer_id,
+            job=job,
+            photo_owed=watched_live and finish_photos.request(session, job, printer),
         )
     if (
         new_state != PrintJobState.COMPLETED

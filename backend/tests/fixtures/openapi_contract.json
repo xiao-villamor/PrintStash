@@ -7329,6 +7329,11 @@
             "title": "Events",
             "type": "array"
           },
+          "include_photo": {
+            "default": true,
+            "title": "Include Photo",
+            "type": "boolean"
+          },
           "name": {
             "maxLength": 128,
             "minLength": 1,
@@ -7403,6 +7408,10 @@
             "title": "Id",
             "type": "integer"
           },
+          "include_photo": {
+            "title": "Include Photo",
+            "type": "boolean"
+          },
           "last_delivered_at": {
             "anyOf": [
               {
@@ -7475,6 +7484,7 @@
           "name",
           "target",
           "enabled",
+          "include_photo",
           "config",
           "config_flags",
           "events",
@@ -7527,6 +7537,17 @@
               }
             ],
             "title": "Events"
+          },
+          "include_photo": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Photo"
           },
           "name": {
             "anyOf": [

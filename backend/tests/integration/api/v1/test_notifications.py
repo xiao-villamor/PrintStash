@@ -329,6 +329,11 @@ class TestCreateChannel:
 
         assert body["enabled"] is True
 
+    def test_sends_photos_on_a_new_channel_by_default(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        assert _create(client, auth_headers).json()["include_photo"] is True
+
     def test_rejects_a_non_superuser(
         self, client: TestClient, user_headers: UserHeaders
     ) -> None:
@@ -338,6 +343,30 @@ class TestCreateChannel:
 
 
 class TestUpdateChannel:
+    def test_stops_sending_photos(
+        self, client: TestClient, auth_headers: dict[str, str], channel_id: int
+    ) -> None:
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel_id}",
+            headers=auth_headers,
+            json={"include_photo": False},
+        )
+
+        assert response.json()["include_photo"] is False
+
+    def test_another_edit_keeps_the_photo_choice(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        channel = _create(client, auth_headers, include_photo=False).json()
+
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel['id']}",
+            headers=auth_headers,
+            json={"name": "Renamed"},
+        )
+
+        assert response.json()["include_photo"] is False
+
     def test_renames_the_channel(
         self, client: TestClient, auth_headers: dict[str, str], channel_id: int
     ) -> None:
