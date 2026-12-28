@@ -77,6 +77,21 @@ class PrintSim:
             self._started = self._monotonic()
             self.state = PRINTING
 
+    def seek(self, fraction: float) -> None:
+        """Move an active print to this part of its whole time."""
+        if not self.is_active():
+            raise ValueError("Nothing is printing")
+        self._accumulated = self.total_seconds * min(max(fraction, 0.0), 1.0)
+        if self.state == PRINTING:
+            self._started = self._monotonic()
+
+    def pace(self, print_seconds: float) -> None:
+        """Change how long a whole print takes, keeping what is already done."""
+        self._accumulated = self.elapsed()
+        if self.state == PRINTING:
+            self._started = self._monotonic()
+        self.speed = self.total_seconds / max(print_seconds, 1e-3)
+
     def cancel(self) -> None:
         if self.state in (PRINTING, PAUSED):
             self._accumulated = self.elapsed()

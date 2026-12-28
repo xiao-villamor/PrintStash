@@ -26,6 +26,10 @@ testkit = [
     "uvicorn[standard]>=0.30,<1",
     "wsproto>=1.2,<2",
 ]
+testkit-camera = [
+    "numpy>=2.5.5,<3",
+    "pillow>=13.0.0,<14",
+]
 mesh = [
     "scipy>=1.18.1,<2",
     "numpy>=2.5.5,<3",

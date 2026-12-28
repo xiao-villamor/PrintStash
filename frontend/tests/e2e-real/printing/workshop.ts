@@ -89,10 +89,16 @@ export async function trackSpools({ installation, page, printer }: Workshop): Pr
 /**
  * Import a sliced plate of `grams` as the recommended Revision of a new Model, and wait
  * until its G-code was read. A print that reserves a spool before that goes on hold,
- * because nobody knows yet how much it needs.
+ * because nobody knows yet how much it needs. `moves` is what a camera sees printed.
  */
-export async function importPlate(page: Page, name: string, grams = 6.8): Promise<Plate> {
-  const bytes = Buffer.from(gcodeFor(name).replace("[g] = 6.8", `[g] = ${grams}`));
+export async function importPlate(
+  page: Page,
+  name: string,
+  grams = 6.8,
+  moves = "",
+): Promise<Plate> {
+  const header = gcodeFor(name).replace("[g] = 6.8", `[g] = ${grams}`);
+  const bytes = Buffer.from(`${header}\n${moves}`);
   const accepted = await page.request.post("/api/v1/ingest/orca", {
     multipart: {
       file: { name: `${name}.gcode`, mimeType: "text/plain", buffer: bytes },
