@@ -166,9 +166,8 @@ def _columns(entity, kind: OutlinerKind, *, counts_only: bool):
     )
 
 
-def _wanted_sets(user: User, query: OutlinerQuery):
-    """Live sets with the wanted tags and star, in any folder."""
-    sets = select(MultipartModel).where(live(MultipartModel))
+def _with_wanted_labels(sets: Select, user: User, query: OutlinerQuery):
+    """Keep the sets with the wanted tags and star."""
     for tag in query.tag:
         sets = sets.where(
             col(MultipartModel.id).in_(
@@ -186,6 +185,13 @@ def _wanted_sets(user: User, query: OutlinerQuery):
             )
         )
     return sets
+
+
+def _wanted_sets(user: User, query: OutlinerQuery):
+    """Live sets with the wanted tags and star, in any folder."""
+    return _with_wanted_labels(
+        select(MultipartModel).where(live(MultipartModel)), user, query
+    )
 
 
 def _filed_with_its_set(user: User, query: OutlinerQuery):
@@ -256,15 +262,12 @@ def _entries(
         and (direct or not counts_only)
     ):
         models = models.where(~_filed_with_its_set(user, query))
-    multipart = (
-        _wanted_sets(user, query)
-        .where(col(MultipartModel.id).in_(allowed_multipart))
-        .with_only_columns(
-            *_columns(MultipartModel, OutlinerKind.MULTIPART, counts_only=counts_only)
-        )
-    )
+    multipart = select(
+        *_columns(MultipartModel, OutlinerKind.MULTIPART, counts_only=counts_only)
+    ).where(col(MultipartModel.id).in_(allowed_multipart))
     if query.view == OutlinerView.COMPONENTS:
         multipart = multipart.where(literal(False))
+    multipart = _with_wanted_labels(multipart, user, query)
     if direct:
         models = models.where(col(Model.collection_id) == query.collection_id)
         multipart = multipart.where(

@@ -27,7 +27,7 @@ The total is needed once per view. Cards are counted per folder in an index firs
 
 Collapsing sets hides a Model when a set in the same listing offers it. Everything keeps its own queries, so this choice costs nothing to a person who does not use it.
 
-- **A page** asks each Model it meets whether a listed set holds it. A Model that no set uses costs one index lookup. With 5 sets among 100,000 Models the first page takes 59 ms against 35 ms for Everything, and later pages take the same as before. With 1,000 sets holding 30,000 choices it takes about 110 ms.
+- **A page** asks each Model it meets whether a listed set holds it. A Model that no set uses costs one index lookup. With 5 sets among 100,000 Models the first page takes 59 ms against 35 ms for Everything, and later pages take the same as before. With 1,000 sets holding 30,000 choices it takes about 110 ms. The cost follows the number of choices: with 25,000 folders and 11,500 sets holding 65,000, it takes 0.4 s against 0.15 s, and the tree 0.7 s against 0.4 s.
 - **The tree** needs a number for every folder on screen. Asking every Model made it four times slower. It counts Everything, then subtracts the Models it finds by starting from the sets. It tests those Models for the Trash in a second step: in the first, the test made the planner walk every live Model instead of looking up the few that a set holds.
 
 A text search hides nothing, because a part must be found by its name.
