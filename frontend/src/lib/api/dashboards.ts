@@ -148,7 +148,7 @@ export interface SubjectPreview {
 }
 export interface DashboardImportPreview {
   name: string;
-  panel_count: number;
+  panels: DashboardPanel[];
   printers: SubjectPreview[];
   collections: SubjectPreview[];
 }

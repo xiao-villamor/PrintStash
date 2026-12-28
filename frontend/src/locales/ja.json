@@ -198,6 +198,7 @@
   "dashboards.in": "対象",
   "dashboards.tab": "ダッシュボード",
   "dashboards.dashboardActions": "ダッシュボードの操作",
+  "dashboards.new": "新規",
   "dashboards.newDashboard": "新しいダッシュボード",
   "dashboards.create": "ダッシュボードを作成",
   "dashboards.name": "名前",
@@ -210,13 +211,31 @@
   "dashboards.saveFailed": "直前の変更を保存できませんでした。保存済みの内容を表示しています。",
   "dashboards.importTitle": "ダッシュボードをインポート",
   "dashboards.importFile": "ダッシュボードのファイル",
-  "dashboards.importChoose": "ファイル内の各プリンターとコレクションを、このライブラリのどれに対応させるか選択してください。",
+  "dashboards.importSubtitle": "PrintStash からエクスポートした JSON ファイルを読み込みます。",
+  "dashboards.importUpload": "ダッシュボードのファイルをアップロード",
+  "dashboards.importDrop": "ここにドロップするか、クリックして選択",
+  "dashboards.importPaste": "またはダッシュボードの JSON を貼り付け",
+  "dashboards.importPasted": "貼り付けた JSON",
+  "dashboards.importLoad": "読み込む",
+  "dashboards.importUsedIn": "使用先: {panels}",
+  "dashboards.importMatched": {
+    "other": "{count} 件が名前で一致"
+  },
+  "dashboards.importChange": "対応を変更",
+  "dashboards.importRest": "残りはすべてのプリンターとコレクションを使用",
+  "dashboards.importLeft": {
+    "other": "残り {count} 件を選択"
+  },
+  "dashboards.importPickPrinter": "プリンターを選択",
+  "dashboards.importPickCollection": "コレクションを選択",
+  "dashboards.importPanels": {
+    "other": "パネル {count} 件"
+  },
   "dashboards.importPrinter": "プリンター「{name}」",
   "dashboards.importCollection": "コレクション「{name}」",
   "dashboards.importUnnamedPrinter": "プリンター {id}（ファイルに名前なし）",
   "dashboards.importUnnamedCollection": "コレクション {id}（ファイルに名前なし）",
   "dashboards.importUnreadable": "このファイルは、このバージョンの PrintStash で読み込めるダッシュボードではありません。",
-  "dashboards.importAnother": "別のファイルを選択",
   "dashboards.importUnavailable": "選択したプリンターまたはコレクションを利用できなくなりました。別のものを選択してください。",
   "dashboards.changedElsewhere": "このダッシュボードは別の場所で変更されたため、直前の変更は保存されませんでした。保存済みの内容を表示しています。",
   "dashboards.noneTitle": "ダッシュボードはまだありません",

@@ -9963,9 +9963,54 @@
             "title": "Name",
             "type": "string"
           },
-          "panel_count": {
-            "title": "Panel Count",
-            "type": "integer"
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "cost_report": "#/components/schemas/CostReportPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CostReportPanel"
+                }
+              ]
+            },
+            "title": "Panels",
+            "type": "array"
           },
           "printers": {
             "items": {
@@ -9977,7 +10022,7 @@
         },
         "required": [
           "name",
-          "panel_count",
+          "panels",
           "printers",
           "collections"
         ],

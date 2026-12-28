@@ -198,6 +198,7 @@
   "dashboards.in": "合集：",
   "dashboards.tab": "仪表板",
   "dashboards.dashboardActions": "仪表板操作",
+  "dashboards.new": "新建",
   "dashboards.newDashboard": "新建仪表板",
   "dashboards.create": "创建仪表板",
   "dashboards.name": "名称",
@@ -210,13 +211,31 @@
   "dashboards.saveFailed": "无法保存最近的更改。仪表板显示的是已存储的内容。",
   "dashboards.importTitle": "导入仪表板",
   "dashboards.importFile": "仪表板文件",
-  "dashboards.importChoose": "选择文件中的每台打印机和每个合集在此模型库中对应哪一项。",
+  "dashboards.importSubtitle": "加载从 PrintStash 导出的 JSON 文件。",
+  "dashboards.importUpload": "上传仪表板文件",
+  "dashboards.importDrop": "拖放到此处或点击浏览",
+  "dashboards.importPaste": "或粘贴仪表板 JSON",
+  "dashboards.importPasted": "粘贴的 JSON",
+  "dashboards.importLoad": "加载",
+  "dashboards.importUsedIn": "用于 {panels}",
+  "dashboards.importMatched": {
+    "other": "{count} 项按名称匹配"
+  },
+  "dashboards.importChange": "更改匹配",
+  "dashboards.importRest": "其余使用所有打印机和合集",
+  "dashboards.importLeft": {
+    "other": "还有 {count} 项待选择"
+  },
+  "dashboards.importPickPrinter": "选择打印机",
+  "dashboards.importPickCollection": "选择合集",
+  "dashboards.importPanels": {
+    "other": "{count} 个面板"
+  },
   "dashboards.importPrinter": "打印机“{name}”",
   "dashboards.importCollection": "合集“{name}”",
   "dashboards.importUnnamedPrinter": "打印机 {id}，文件中没有名称",
   "dashboards.importUnnamedCollection": "合集 {id}，文件中没有名称",
   "dashboards.importUnreadable": "此文件不是当前版本的 PrintStash 可以读取的仪表板。",
-  "dashboards.importAnother": "选择其他文件",
   "dashboards.importUnavailable": "你已无法访问所选的某台打印机或某个合集。请选择其他项。",
   "dashboards.changedElsewhere": "此仪表板已在其他地方更改，因此你最近的更改未保存。现在显示的是已存储的版本。",
   "dashboards.noneTitle": "还没有仪表板",

@@ -1,18 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { LayoutDashboard, MoreHorizontal, Plus } from "lucide-react";
 
+import { ActionMenu } from "@/components/statistics/action-menu";
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
 import { ImportDashboard } from "@/components/statistics/import-dashboard";
+import { NewDashboardMenu } from "@/components/statistics/new-dashboard-menu";
 import { RevealMore } from "@/components/statistics/reveal-more";
 import { DASHBOARDS, useDashboardSaves } from "@/components/statistics/use-dashboard-saves";
 import { useExportDashboard } from "@/components/statistics/use-export-dashboard";
+import { useImportView } from "@/components/statistics/use-import-view";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
@@ -33,9 +35,6 @@ import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { overviewWindows } from "@/lib/statistics-overview";
-import { cn } from "@/lib/utils";
-
-import "../library-items.css";
 
 // Matches the server's MAX_DASHBOARD_PANELS: a dashboard can hold the whole
 // catalog. It draws a batch at a time as the reader scrolls, so only the
@@ -102,64 +101,6 @@ function NameDialog({
   );
 }
 
-function DashboardMenu({
-  onRename,
-  onExport,
-  onDelete,
-}: {
-  onRename: () => void;
-  onExport: () => void;
-  onDelete: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
-  const label = uiText("dashboards.dashboardActions");
-  const item = (key: string, text: string, run: () => void, destructive = false) => (
-    <button
-      key={key}
-      type="button"
-      role="menuitem"
-      className={cn("library-card-menu-item", destructive && "text-destructive")}
-      onClick={() => {
-        setOpen(false);
-        run();
-      }}
-    >
-      {text}
-    </button>
-  );
-  return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={setOpen}
-      portal
-      returnFocusRef={opener}
-      aria-label={label}
-      contentClassName="flex w-48 flex-col border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-      trigger={
-        <Button
-          ref={opener}
-          data-menu-trigger
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          className="size-8 pointer-coarse:size-11"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={label}
-          onClick={() => setOpen((shown) => !shown)}
-        >
-          <MoreHorizontal aria-hidden className="size-4" />
-        </Button>
-      }
-    >
-      {item("rename", uiText("Rename"), onRename)}
-      {item("export", uiText("Export"), onExport)}
-      {item("delete", uiText("dashboards.deleteDashboard"), onDelete, true)}
-    </DropdownMenu>
-  );
-}
-
 /**
  * The Dashboards section of Statistics: each user's own pages of panels,
  * read for the period chosen above and changed in place.
@@ -196,6 +137,7 @@ export function StatisticsDashboards({
 
   function select(id: number | null) {
     const target = new URLSearchParams(params);
+    target.delete("view");
     if (id === null) target.delete("dashboard");
     else target.set("dashboard", String(id));
     router.replace(`${pathname}?${target}`, { resetScroll: false });
@@ -212,6 +154,7 @@ export function StatisticsDashboards({
   });
 
   const exporting = useExportDashboard();
+  const importing = useImportView();
 
   function open(created: Dashboard) {
     client.setQueryData<Dashboard[]>(DASHBOARDS, (current) => [...(current ?? []), created]);
@@ -251,6 +194,17 @@ export function StatisticsDashboards({
       </Card>
     );
 
+  if (importing.shown)
+    return (
+      <ImportDashboard
+        choices={choices}
+        windows={windows}
+        currency={currency}
+        onClose={importing.close}
+        onImported={open}
+      />
+    );
+
   const nameDialog = naming !== null && (
     <NameDialog
       key={naming}
@@ -270,8 +224,15 @@ export function StatisticsDashboards({
           title={uiText("dashboards.noneTitle")}
           description={uiText("dashboards.noneDescription")}
           action={
-            <div className="flex flex-wrap justify-center gap-2">
-              <ImportDashboard variant="outline" choices={choices} onImported={open} />
+            <div className="flex flex-wrap-reverse justify-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                autoFocus={importing.visited}
+                onClick={importing.open}
+              >
+                {uiText("dashboards.importTitle")}
+              </Button>
               <Button type="button" onClick={() => setNaming("create")}>
                 <Plus aria-hidden className="size-4" />
                 {uiText("dashboards.create")}
@@ -292,41 +253,43 @@ export function StatisticsDashboards({
     <div className="flex flex-col gap-4">
       {/* Dashboards switch the region below the Statistics tabs: a section
           switcher on its own rule, with the dashboard actions on that rule. */}
-      <div className="flex flex-wrap items-center gap-x-2 border-b">
-        <TabBar
-          variant="section"
-          label={uiText("dashboards.tab")}
-          className="-mb-px min-w-0"
-          active={String(dashboard.id)}
-          tabs={list.map((entry) => ({
-            key: String(entry.id),
-            label: (
-              <>
-                {entry.name}{" "}
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                  {entry.panels.length}
-                </span>
-              </>
-            ),
-          }))}
-          onChange={(key) => select(Number(key))}
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground pointer-coarse:h-11"
-          onClick={() => setNaming("create")}
-        >
-          <Plus aria-hidden className="size-4" />
-          {uiText("dashboards.newDashboard")}
-        </Button>
-        <ImportDashboard choices={choices} onImported={open} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <DashboardMenu
-            onRename={() => setNaming("rename")}
-            onExport={() => exporting.mutate(dashboard.id)}
-            onDelete={() => setDeleting(true)}
+      <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch sm:border-b">
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:border-b">
+          <TabBar
+            variant="section"
+            label={uiText("dashboards.tab")}
+            className="-mb-px min-w-0"
+            active={String(dashboard.id)}
+            tabs={list.map((entry) => ({
+              key: String(entry.id),
+              label: entry.name,
+            }))}
+            onChange={(key) => select(Number(key))}
+          />
+          <NewDashboardMenu
+            autoFocus={importing.visited}
+            onCreate={() => setNaming("create")}
+            onImport={importing.open}
+          />
+        </div>
+        <div className="flex shrink-0 items-center justify-end gap-2">
+          <ActionMenu
+            label={uiText("dashboards.dashboardActions")}
+            trigger={{
+              variant: "outline",
+              size: "icon-sm",
+              className: "size-8 pointer-coarse:size-11",
+              content: <MoreHorizontal aria-hidden className="size-4" />,
+            }}
+            actions={[
+              { label: uiText("Rename"), run: () => setNaming("rename") },
+              { label: uiText("Export"), run: () => exporting.mutate(dashboard.id) },
+              {
+                label: uiText("dashboards.deleteDashboard"),
+                run: () => setDeleting(true),
+                destructive: true,
+              },
+            ]}
           />
           <Button
             type="button"

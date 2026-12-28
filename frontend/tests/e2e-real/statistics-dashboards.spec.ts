@@ -15,7 +15,14 @@ test.describe("Personal cost dashboards", () => {
     try {
       await page.goto("/statistics?tab=dashboards");
       await collapseNavigationSidebar(page);
-      await page.getByRole("button", { name: /^(Create|New) dashboard$/ }).click();
+      const first = page.getByRole("button", { name: "Create dashboard" });
+      const menu = page.getByRole("button", { name: "New", exact: true });
+      await expect(first.or(menu)).toBeVisible();
+      if (await first.isVisible()) await first.click();
+      else {
+        await menu.click();
+        await page.getByRole("menuitem", { name: "New dashboard" }).click();
+      }
       const naming = page.getByRole("dialog", { name: "New dashboard" });
       await naming.getByRole("textbox", { name: "Name" }).fill(name);
       const created = page.waitForResponse(
@@ -106,21 +113,25 @@ test.describe("Personal cost dashboards", () => {
       expect((await page.request.delete(`/api/v1/printers/${bench}`)).status()).toBe(204);
       printers.shift();
 
-      await page.getByLabel("Dashboard file").setInputFiles(file);
-      const dialog = page.getByRole("dialog", { name: "Import dashboard" });
-      await dialog.getByRole("textbox", { name: "Name" }).fill(`Copy ${stamp}`);
-      await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
-      await dialog.getByRole("button", { name: `Printer “Bench ${stamp}”` }).click();
+      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Import dashboard" }).click();
+      const form = page.getByRole("region", { name: "Import dashboard" });
+      await expect(form).toBeVisible();
+      await page.reload();
+      await form.getByLabel("Dashboard file").setInputFiles(file);
+      await form.getByRole("textbox", { name: "Name" }).fill(`Copy ${stamp}`);
+      await expect(form.getByRole("button", { name: "Import" })).toBeDisabled();
+      await form.getByRole("button", { name: `Printer “Bench ${stamp}”` }).click();
       await page.getByRole("option", { name: `Spare ${stamp}` }).click();
       const imported = page.waitForResponse(
         (response) => new URL(response.url()).pathname === `${dashboards}/import`,
       );
-      await dialog.getByRole("button", { name: "Import" }).click();
+      await form.getByRole("button", { name: "Import" }).click();
       const result = await imported;
       expect(result.status()).toBe(201);
       made.push((await result.json()).id);
 
-      await expect(page.getByRole("tab", { name: `Copy ${stamp} 1` })).toHaveAttribute(
+      await expect(page.getByRole("tab", { name: `Copy ${stamp}` })).toHaveAttribute(
         "aria-selected",
         "true",
       );

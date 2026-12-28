@@ -84,7 +84,7 @@ class SubjectPreview(BaseModel):
 
 class DashboardImportPreview(BaseModel):
     name: str
-    panel_count: int
+    panels: list[DashboardPanel]
     printers: list[SubjectPreview]
     collections: list[SubjectPreview]
 
@@ -229,7 +229,7 @@ def preview_import(
     paths = [subject.name for subject in file.collections if subject.name is not None]
     return DashboardImportPreview(
         name=file.name,
-        panel_count=len(file.panels),
+        panels=file.panels,
         printers=_previews(
             printers,
             file.printers,

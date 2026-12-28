@@ -148,7 +148,8 @@ describe("StatisticsDashboards", () => {
       [`POST ${BASE}`]: json({ detail: "dashboard_name_exists" }, 409),
     });
 
-    await user.click(await screen.findByRole("button", { name: "New dashboard" }));
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "New dashboard" }));
     const dialog = within(await screen.findByRole("dialog", { name: "New dashboard" }));
     await user.type(dialog.getByRole("textbox", { name: "Name" }), "Costs");
     await user.click(dialog.getByRole("button", { name: "Create dashboard" }));
@@ -165,7 +166,7 @@ describe("StatisticsDashboards", () => {
       "/statistics?tab=dashboards&dashboard=2",
     );
 
-    expect(await screen.findByRole("tab", { name: "Quality 1" })).toHaveAttribute(
+    expect(await screen.findByRole("tab", { name: "Quality" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -368,25 +369,48 @@ describe("StatisticsDashboards", () => {
     const { requests } = renderDashboards([dashboard(1, "Costs", [HOURS])], {
       [`POST ${BASE}/import/preview`]: json({
         name: "Quality",
-        panel_count: 1,
+        panels: [CAUSES],
         printers: [],
         collections: [],
       }),
       [`POST ${BASE}/import`]: json(dashboard(2, "Quality", [CAUSES]), 201),
     });
 
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Import dashboard" }));
     await user.upload(
       await screen.findByLabelText("Dashboard file"),
       new File(["{}"], "quality.json", { type: "application/json" }),
     );
-    const dialog = within(await screen.findByRole("dialog", { name: "Import dashboard" }));
-    await user.click(dialog.getByRole("button", { name: "Import" }));
+    await user.click(await screen.findByRole("button", { name: "Import" }));
 
-    expect(await screen.findByRole("tab", { name: "Quality 1" })).toHaveAttribute(
+    expect(await screen.findByRole("tab", { name: "Quality" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(requests().some(({ url }) => url === `${BASE}/import`)).toBe(true);
+  });
+
+  it("returns to the menu that opened the import", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Costs", [HOURS])]);
+
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Import dashboard" }));
+    expect(screen.queryByRole("tab", { name: "Costs" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Dashboards" }));
+
+    expect(await screen.findByRole("tab", { name: "Costs" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New" })).toHaveFocus();
+  });
+
+  it("offers the import before the first dashboard exists", async () => {
+    const user = userEvent.setup();
+    renderDashboards([]);
+
+    await user.click(await screen.findByRole("button", { name: "Import dashboard" }));
+
+    expect(await screen.findByRole("heading", { name: "Import dashboard" })).toHaveFocus();
   });
 
   it("moves a panel later from its menu", async () => {
@@ -489,7 +513,7 @@ describe("StatisticsDashboards", () => {
     await user.click(dialog.getByRole("button", { name: "Rename" }));
 
     expect(
-      await screen.findByRole("tab", { name: "Monthly costs 1", selected: true }),
+      await screen.findByRole("tab", { name: "Monthly costs", selected: true }),
     ).toBeInTheDocument();
   });
 

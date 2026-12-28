@@ -59,7 +59,7 @@ test.describe("Statistics dashboards", () => {
 
     await page.reload();
 
-    await expect(page.getByRole("tab", { name: "Morning check 1", selected: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Morning check", selected: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Failure causes" })).toBeVisible();
     expect(problems).toEqual([]);
   });

@@ -284,6 +284,20 @@ class TestPreviewImport:
 
         assert body["printers"] == [{"id": 7, "name": None, "match": None}]
 
+    def test_shows_the_panels_the_file_holds(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        body = client.post(
+            PREVIEW,
+            headers=auth_headers,
+            json=dashboard_file(causes("first", printer_id=7), causes("second")),
+        ).json()
+
+        assert [(panel["id"], panel["printer_id"]) for panel in body["panels"]] == [
+            ("first", 7),
+            ("second", None),
+        ]
+
     def test_stores_nothing(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

@@ -248,10 +248,11 @@ selected period before adding it.
 downloads it as a JSON file. The file holds the panels, their filters and the
 names of the printers and collections they cover. It holds no figures.
 
-**Import** in **Dashboards** reads such a file and shows what it needs before
-storing anything. Printers match by name and collections by their full path.
-Choose a printer or collection for each one that has no match, or let the panel
-cover all of them. An import always adds a new dashboard and never replaces one.
+To load such a file, open **Dashboards** and choose **New**, then **Import
+dashboard**. Drop the file, browse for it or paste its JSON. Nothing is stored
+until you select **Import**. Printers match by name and collections by their full
+path. Choose a printer or collection for each one that has no match, or let its
+panels cover all of them. An import always adds a new dashboard and never replaces one.
 
 You can also ask an [assistant](mcp.md#build-dashboards) to make a dashboard.
 
@@ -292,8 +293,8 @@ when the dashboard changed in between. Another user's dashboard answers `404`.
 
 `GET /api/v1/analytics/dashboards/{id}/export` and
 `GET /api/v1/analytics/dashboards/overview/export` return the file.
-`POST /api/v1/analytics/dashboards/import/preview` lists the printers and
-collections it names with their matches, and `POST
+`POST /api/v1/analytics/dashboards/import/preview` lists its panels and
+the printers and collections it names with their matches, and `POST
 /api/v1/analytics/dashboards/import` stores it with the ones you chose. A file
 from a later format version answers `422`.
 
