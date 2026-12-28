@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Emulated printer</title>
+<style>
+  body { margin: 0; background: #16181b; color: #e6e6e6; font: 14px system-ui; display: grid; grid-template-columns: 1fr 300px; height: 100vh }
+  #view { display: grid; place-items: center; overflow: hidden; cursor: grab; user-select: none; touch-action: none }
+  #view.drop { outline: 3px dashed #e8792b; outline-offset: -12px }
+  img { width: 100%; height: 100vh; object-fit: contain }
+  aside { padding: 20px; background: #1f2226; display: grid; gap: 20px; align-content: start; overflow-y: auto }
+  h1 { font-size: 15px; margin: 0; overflow-wrap: anywhere }
+  label, section { display: grid; gap: 6px; min-width: 0 }
+  button, select, input[type=number] { background: #2d3136; color: inherit; border: 1px solid #444a51; border-radius: 6px; padding: 7px 10px; font: inherit; min-width: 0 }
+  button { cursor: pointer }
+  button:disabled { opacity: .45; cursor: default }
+  button[aria-pressed=true] { background: #e8792b; color: #111; border-color: #e8792b }
+  .row { display: flex; flex-wrap: wrap; gap: 6px }
+  .row select { flex: 1 }
+  small { color: #9aa0a6; overflow-wrap: anywhere }
+  #error { color: #ff9b8a }
+</style>
+<div id="view"><img src="stream.mjpeg" draggable="false" alt="Emulated camera"></div>
+<aside>
+  <div><h1 id="file"></h1><small id="printer"></small></div>
+  <section>
+    <button id="open">Load G-code</button>
+    <input id="upload" type="file" accept=".gcode,.gco,.g" hidden>
+    <div class="row"><select id="files" aria-label="File on the printer"></select><button id="print">Print</button></div>
+    <small id="error" role="alert"></small>
+  </section>
+  <label>Progress <span id="percent"></span><input id="progress" type="range" min="0" max="1" step=".001"></label>
+  <label>Whole print, seconds<input id="duration" type="number" min="1"></label>
+  <div class="row"><button id="playing"></button></div>
+  <section>Fault<div class="row" id="faults"></div></section>
+  <section>View<div class="row">
+    <button data-view="-58,24">Corner</button><button data-view="-90,14">Front</button><button data-view="-90,78">Top</button>
+  </div></section>
+  <small>Drag the picture to turn the camera and scroll to zoom. Drop a G-code on it to print it.<br><br>
+    In PrintStash, add this address as a Klipper (Moonraker) printer. Then add a camera of the type Moonraker webcam.</small>
+</aside>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const clamp = (low, value, high) => Math.min(high, Math.max(low, value));
+  const FAULTS = ["none", "spaghetti", "detached", "dark", "offline", "slow", "garbage"];
+  let state = {};
+
+  for (const fault of FAULTS) {
+    const button = document.createElement("button");
+    button.dataset.fault = button.textContent = fault;
+    $("faults").append(button);
+  }
+
+  async function ask(path, options) {
+    const response = await fetch(path, options);
+    const answer = await response.json();
+    $("error").textContent = response.ok ? "" : String(answer.detail?.[0]?.msg ?? answer.detail);
+    if (response.ok) show(answer);
+  }
+  const send = (change) => ask("control", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
+  });
+  const load = (file) => file && ask(`gcode?start=true&name=${encodeURIComponent(file.name)}`, { method: "PUT", body: file });
+
+  function show(next) {
+    const wasOffline = state.fault === "offline";
+    state = next;
+    const active = ["printing", "paused"].includes(state.printer);
+    $("file").textContent = state.file || "Empty bed";
+    $("printer").textContent = `${state.printer}, layer at ${state.layer_z.toFixed(2)} mm`;
+    $("percent").textContent = `${Math.round(state.progress * 100)}%`;
+    if (document.activeElement !== $("progress")) $("progress").value = state.progress;
+    if (document.activeElement !== $("duration")) $("duration").value = Math.round(state.duration);
+    $("progress").disabled = $("playing").disabled = !active;
+    $("playing").textContent = state.playing ? "Pause" : "Resume";
+    if ($("files").options.length !== state.files.length)
+      $("files").replaceChildren(...state.files.map((name) => new Option(name, name, false, name === state.file)));
+    for (const button of $("faults").children)
+      button.setAttribute("aria-pressed", String(button.dataset.fault === state.fault));
+    if (wasOffline && state.fault !== "offline") document.querySelector("img").src = `stream.mjpeg?${Date.now()}`;
+  }
+
+  $("open").onclick = () => $("upload").click();
+  $("upload").onchange = (event) => { load(event.target.files[0]); event.target.value = ""; };
+  $("print").onclick = () => send({ start: $("files").value });
+  $("progress").onchange = (event) => { send({ progress: +event.target.value }); event.target.blur(); };
+  $("duration").onchange = (event) => { send({ duration: +event.target.value }); event.target.blur(); };
+  $("playing").onclick = () => send({ playing: !state.playing });
+  document.onclick = ({ target }) => {
+    if (target.dataset?.fault) send({ fault: target.dataset.fault });
+    if (target.dataset?.view) {
+      const [azimuth, elevation] = target.dataset.view.split(",").map(Number);
+      send({ azimuth, elevation });
+    }
+  };
+
+  let drag = null;
+  $("view").onpointerdown = (event) => { drag = [event.clientX, event.clientY, state.azimuth, state.elevation]; };
+  onpointerup = (event) => {
+    if (drag && Math.hypot(event.clientX - drag[0], event.clientY - drag[1]) > 4)
+      send({ azimuth: drag[2] - (event.clientX - drag[0]) * .4, elevation: clamp(4, drag[3] + (event.clientY - drag[1]) * .3, 80) });
+    drag = null;
+  };
+  $("view").onwheel = (event) => send({ zoom: clamp(.4, state.zoom * (event.deltaY < 0 ? 1.15 : .87), 4) });
+  $("view").ondragover = (event) => { event.preventDefault(); $("view").classList.add("drop"); };
+  $("view").ondragleave = () => $("view").classList.remove("drop");
+  $("view").ondrop = (event) => { event.preventDefault(); $("view").classList.remove("drop"); load(event.dataTransfer.files[0]); };
+
+  const refresh = () => ask("state").catch(() => { $("error").textContent = "The emulator does not answer"; });
+  refresh();
+  setInterval(refresh, 1000);
+</script>
+</html>

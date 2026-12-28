@@ -1,17 +1,13 @@
 /** A browser operator can verify the physical printer shown by each configured camera. */
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "../playwright-desktop";
-import { cameraAddressPending } from "./camera-network";
 import { authBundleFor, authedContext, expect, test as base } from "./helpers";
+import { startLanContainer } from "./lan-container";
 import { collapseNavigationSidebar } from "./util";
 
-const docker = promisify(execFile);
 const fixturePath = fileURLToPath(new URL("./camera-source.py", import.meta.url));
 
 async function frameColor(frame: Locator) {
@@ -73,51 +69,18 @@ async function addCamera(page: Page, name: string, source: string, color: string
 const test = base.extend<Record<never, never>, { source: string }>({
   source: [
     async ({ browserName }, provide) => {
-      const fixture = `printstash-camera-test-${browserName}-${Date.now()}`;
-      const fixtureNetwork = process.env.PRINTSTASH_CAMERA_TEST_NETWORK ?? "bridge";
-      const { stdout: id } = await docker("docker", [
-        "run",
-        "--rm",
-        "-d",
-        "--name",
-        fixture,
-        "--network",
-        fixtureNetwork,
-        "--mount",
-        `type=bind,source=${fixturePath},target=/camera.py,readonly`,
-        "python:3.14.10-slim-trixie",
-        "python",
-        "/camera.py",
-      ]);
+      const camera = await startLanContainer(
+        `printstash-camera-test-${browserName}-${Date.now()}`,
+        {
+          options: ["--mount", `type=bind,source=${fixturePath},target=/camera.py,readonly`],
+          command: ["python:3.14.10-slim-trixie", "python", "/camera.py"],
+        },
+        { port: 8090, health: "/health", status: 204 },
+      );
       try {
-        const { stdout } = await docker("docker", [
-          "inspect",
-          "-f",
-          "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-          id.trim(),
-        ]);
-        const source = `http://${stdout.trim()}:8090`;
-        await expect
-          .poll(async () => (await fetch(`${source}/health`).catch(() => null))?.status)
-          .toBe(204);
-
-        const addresses = "/proc/net/if_inet6";
-        if (existsSync(addresses)) {
-          const { stdout: link } = await docker("docker", [
-            "exec",
-            id.trim(),
-            "cat",
-            "/sys/class/net/eth0/iflink",
-          ]);
-          const peer = Number(link.trim());
-          expect(peer, "Docker camera peer interface index").toBeGreaterThan(0);
-          await expect
-            .poll(async () => cameraAddressPending(peer, await readFile(addresses, "utf8")))
-            .toBe(false);
-        }
-        await provide(source);
+        await provide(camera.url);
       } finally {
-        await docker("docker", ["rm", "-f", id.trim()]);
+        await camera.stop();
       }
     },
     { scope: "worker", auto: true },

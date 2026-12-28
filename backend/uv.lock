@@ -2534,6 +2534,10 @@ testkit = [
     { name = "uvicorn", extra = ["standard"] },
     { name = "wsproto" },
 ]
+testkit-camera = [
+    { name = "numpy" },
+    { name = "pillow" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2543,9 +2547,11 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'network'", specifier = ">=0.27,<0.30" },
     { name = "httpx", marker = "extra == 'printers-all'", specifier = ">=0.27,<0.30" },
     { name = "numpy", marker = "extra == 'mesh'", specifier = ">=2.5.5,<3" },
+    { name = "numpy", marker = "extra == 'testkit-camera'", specifier = ">=2.5.5,<3" },
     { name = "paho-mqtt", marker = "extra == 'bambu'", specifier = ">=2.1,<3" },
     { name = "paho-mqtt", marker = "extra == 'printers-all'", specifier = ">=2.1,<3" },
     { name = "pillow", marker = "extra == 'mesh'", specifier = ">=13.0.0,<14" },
+    { name = "pillow", marker = "extra == 'testkit-camera'", specifier = ">=13.0.0,<14" },
     { name = "pycentauri", marker = "extra == 'elegoo'", specifier = ">=0.6.5,<1" },
     { name = "pycentauri", marker = "extra == 'printers-all'", specifier = ">=0.6.5,<1" },
     { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.414" },
@@ -2560,7 +2566,7 @@ requires-dist = [
     { name = "websockets", marker = "extra == 'printers-all'", specifier = ">=13,<18" },
     { name = "wsproto", marker = "extra == 'testkit'", specifier = ">=1.2,<2" },
 ]
-provides-extras = ["http", "network", "testkit", "mesh", "bambu", "elegoo", "printers-all", "dev"]
+provides-extras = ["http", "network", "testkit", "testkit-camera", "mesh", "bambu", "elegoo", "printers-all", "dev"]
 
 [[package]]
 name = "prometheus-client"
