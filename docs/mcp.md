@@ -153,6 +153,7 @@ clearance in the CAD file or design notes.
 | “What does one bracket cost to produce?” | Read a saved per-piece estimate for its G-code or STL Artifact. |
 | “Show print time, filament use, costs, and failed prints for the last 30 days.” | Read the vault-wide print statistics available to administrators. |
 | “Queue that revision on the Voron, then move it to the front of the queue.” | Queue, reorder, reassign, remove, or retry a print Job. The queue may start it automatically. |
+| “Queue it on the Voron for 2 am, or when electricity is cheapest before noon tomorrow.” | Set or remove [when a queued print starts](scheduled-start.md). |
 | “Pause the print currently running on the Voron.” | Pause, resume, or cancel the specific active Job when the printer supports the action. |
 
 Printer tools use separate OAuth grants. Approve `printstash:printers:read` for
