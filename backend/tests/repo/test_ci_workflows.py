@@ -402,6 +402,24 @@ class TestRequiredTypeCheck:
                 ".venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml"
             ], workflow
 
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_core_tests_the_newest_numpy_and_type_checks_an_older_one(
+        self, workflow: str
+    ) -> None:
+        [steps] = [
+            [step.get("run", "") for step in job["steps"]]
+            for job in _workflow(workflow)["jobs"].values()
+            if any(
+                "check_pyright.py --config pyproject.toml" in step.get("run", "")
+                for step in job["steps"]
+            )
+        ]
+        pin = steps.index('uv pip install --python .venv/bin/python "numpy<2.6"')
+        tests = [index for index, run in enumerate(steps) if ".venv/bin/pytest" in run]
+
+        assert max(tests) < pin
+        assert "check_pyright.py" in steps[pin + 1]
+
     @pytest.mark.parametrize(
         "script",
         [

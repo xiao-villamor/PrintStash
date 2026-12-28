@@ -214,6 +214,8 @@ jobs:
           uv pip install --python .venv/bin/python --resolution highest --editable ".[dev,mesh,printers-all,testkit]"
       - run: .venv/bin/pytest tests -q -m "not coverage_gate"
       - run: .venv/bin/ruff check src tests
+      - name: Type check with NumPy 2.5, whose stubs Pyright can finish
+        run: uv pip install --python .venv/bin/python "numpy<2.6"
       - run: .venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml
       - name: Verify generated frontend contract
         run: >-

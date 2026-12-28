@@ -1,9 +1,11 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { getJson } from "@/lib/api/request";
-import type { DerivativeRead, DerivativeState } from "@/types";
-import { derivativeEvidenceKey, useDerivativeEvidenceUpdates } from "./derivative-evidence";
-
-const UNREAD: ReadonlySet<DerivativeState> = new Set(["pending", "queued", "running"]);
+import type { DerivativeRead } from "@/types";
+import {
+  derivativeEvidenceKey,
+  UNSETTLED,
+  useDerivativeEvidenceUpdates,
+} from "./derivative-evidence";
 
 export function useFileReading(modelId: number, fileId: number | null): boolean {
   const { data } = useQuery({
@@ -16,5 +18,5 @@ export function useFileReading(modelId: number, fileId: number | null): boolean 
     retry: false,
   });
   useDerivativeEvidenceUpdates(modelId, fileId, "metadata");
-  return data?.some((row) => row.kind === "metadata" && UNREAD.has(row.state)) ?? false;
+  return data?.some((row) => row.kind === "metadata" && UNSETTLED.has(row.state)) ?? false;
 }

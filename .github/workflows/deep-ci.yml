@@ -193,6 +193,9 @@ jobs:
       - name: Lint autonomous package
         run: .venv/bin/ruff check src tests
 
+      - name: Type check with NumPy 2.5, whose stubs Pyright can finish
+        run: uv pip install --python .venv/bin/python "numpy<2.6"
+
       - name: Typecheck autonomous package
         run: .venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml
 

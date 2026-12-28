@@ -349,6 +349,9 @@ test.describe("Pixel 9", () => {
     await expect(canvas).toBeInViewport({ ratio: 1 });
     const current = preview.getByRole("slider", { name: "Current layer" });
     await expect(current).toHaveValue("30");
+    await expect
+      .poll(() => preview.evaluate((node) => node.getAnimations({ subtree: true }).length))
+      .toBe(0);
     await preview.getByRole("button", { name: "Previous layer" }).tap();
     await expect(current).toHaveValue("29");
     await page.setViewportSize({ width: 1024, height: 768 });

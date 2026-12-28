@@ -65,4 +65,29 @@ describe("useFileReading", () => {
 
     expect(await screen.findByText("settled")).toBeVisible();
   });
+  it("settles when the reading finished before its subscription took effect", async () => {
+    const view = renderApp(<Probe fileId={7} />, { routes: { [ROUTE]: reading("pending") } });
+    await screen.findByText("reading");
+    await waitFor(() => expect(socket.onmessage).not.toBeNull());
+    view.route({ [ROUTE]: reading("ready") });
+
+    act(() =>
+      socket.onmessage?.({ data: JSON.stringify({ type: "subscribed", channel: "model:3" }) }),
+    );
+
+    expect(await screen.findByText("settled")).toBeVisible();
+  });
+  it("keeps a finished reading when its subscription is acknowledged", async () => {
+    const view = renderApp(<Probe fileId={7} />, { routes: { [ROUTE]: reading("ready") } });
+    await waitFor(() => expect(view.requests()).toHaveLength(1));
+    await waitFor(() => expect(view.client.isFetching()).toBe(0));
+    await waitFor(() => expect(socket.onmessage).not.toBeNull());
+
+    act(() =>
+      socket.onmessage?.({ data: JSON.stringify({ type: "subscribed", channel: "model:3" }) }),
+    );
+
+    expect(view.client.isFetching()).toBe(0);
+    expect(view.requests()).toHaveLength(1);
+  });
 });
