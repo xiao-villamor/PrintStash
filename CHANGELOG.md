@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
+- The counts above the printer cards sit on one line again, without a doubled border over the last two.
+
 ## 0.18.0
 
 **Verify a backup before upgrading.** This release migrates the application

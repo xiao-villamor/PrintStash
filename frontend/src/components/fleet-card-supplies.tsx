@@ -6,6 +6,7 @@ import { Plug } from "lucide-react";
 import { useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { FilamentSpool } from "@/components/ui/filament-spool";
 import {
   isLowSpool,
   spoolDisplayColor,
@@ -161,19 +162,30 @@ export function FleetFeeds({
   detail?: string | null;
 }) {
   return (
-    <section aria-label={uiText("Filaments")} className="space-y-1.5">
+    <section
+      aria-label={uiText("Filaments")}
+      className={`flex flex-col gap-1.5 ${slots.length === 0 ? "flex-1" : ""}`}
+    >
       <SupplyHeading detail={detail}>{uiText("Filaments")}</SupplyHeading>
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
-        {slots.map((slot, index) => (
-          <FeedTile
-            key={slot.slot_key}
-            printerId={printerId}
-            index={index}
-            slot={slot}
-            level={levels.get(slot.slot_key)}
-          />
-        ))}
-      </ul>
+      {slots.length === 0 && (
+        <p className="flex flex-1 items-center justify-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <FilamentSpool aria-hidden className="size-4 shrink-0" />
+          {uiText("No material slots reported.")}
+        </p>
+      )}
+      {slots.length > 0 && (
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
+          {slots.map((slot, index) => (
+            <FeedTile
+              key={slot.slot_key}
+              printerId={printerId}
+              index={index}
+              slot={slot}
+              level={levels.get(slot.slot_key)}
+            />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

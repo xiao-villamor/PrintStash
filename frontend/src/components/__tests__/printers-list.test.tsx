@@ -961,6 +961,47 @@ describe("PrinterCard", () => {
     expect(within(unknown).queryByRole("meter")).not.toBeInTheDocument();
   });
 
+  it.each([
+    {
+      neighbour: "filament",
+      supplies: { loaded_material_slots: [tracked] },
+    },
+    {
+      neighbour: "only a nozzle",
+      supplies: { nozzle_diameter_mm: 0.4 },
+    },
+  ])("says a printer reports no filament beside one that reports $neighbour", ({ supplies }) => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow(supplies), cardRow({ printer_id: 2 })],
+      },
+    });
+
+    const card = screen
+      .getAllByRole("article")
+      .find((article) => within(article).queryByRole("link", { name: "Monitor" }));
+    expect(within(card!).getByText("No material slots reported.")).toBeVisible();
+    expect(screen.getAllByText("No material slots reported.")).toHaveLength(1);
+  });
+
+  it.each([
+    { fleet: "reports only nozzles", first: { nozzle_diameter_mm: 0.4 } },
+    { fleet: "reports nothing", first: {} },
+  ])("omits the filament notice when every printer $fleet", ({ first }) => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow(first), cardRow({ ...first, printer_id: 2 })],
+      },
+    });
+
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.queryByText("No material slots reported.")).not.toBeInTheDocument();
+  });
+
   it("opens a feed's details with a link to change its spool", async () => {
     renderPrintersPage({
       printers: [makePrinter({ id: 1, status: "ready" })],
