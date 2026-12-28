@@ -162,6 +162,7 @@ test.describe("Pixel 9", () => {
     const field = dialog.getByRole("textbox", { name: "Description" });
     await expect(field).toBeFocused();
     await expect(field).toBeInViewport({ ratio: 1 });
+    await expect(dialog).toHaveCSS("scale", "none");
     for (const name of ["Close", "Cancel", "Save changes"]) {
       const control = dialog.getByRole("button", { name, exact: true });
       await expect(control).toBeInViewport({ ratio: 1 });

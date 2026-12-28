@@ -326,6 +326,7 @@ test.describe("Model preview browsing", () => {
     await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
+    await expect(dialog).toHaveCSS("scale", "none");
     const frame = await dialog.locator("[data-model-preview]").boundingBox();
     expect(frame!.width).toBeGreaterThanOrEqual(1000);
     expect(frame!.height).toBeGreaterThanOrEqual(700);
@@ -339,6 +340,7 @@ test.describe("Model preview browsing", () => {
     await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
+    await expect(dialog).toHaveCSS("scale", "none");
     const bounds = await dialog.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
@@ -585,6 +587,7 @@ test.describe("Model preview browsing", () => {
     await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
+    await expect(dialog).toHaveCSS("scale", "none");
     const stage = await dialog.locator("[data-model-preview]").boundingBox();
     const strip = await dialog.getByRole("group", { name: "Model views" }).boundingBox();
     expect(Math.abs(stage!.width - strip!.width)).toBeLessThan(1);
@@ -608,6 +611,7 @@ test.describe("Model preview browsing", () => {
     const { card } = await library(page);
     await card.getByRole("button", { name: "Model views", exact: true }).press("Enter");
     const dialog = page.getByRole("dialog", { name: "Model views" });
+    await expect(dialog).toHaveCSS("scale", "none");
 
     const stage = await dialog.locator("[data-model-preview]").boundingBox();
     const indicator = await dialog.locator('[aria-live="polite"]').boundingBox();
