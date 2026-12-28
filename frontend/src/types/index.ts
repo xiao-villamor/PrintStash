@@ -166,6 +166,8 @@ export type {
   FleetSpoolLevels,
   FleetSummary,
   QueueJobCreate,
+  StartRequest,
+  CheapestStart,
   QueueJobUpdate,
   PrinterRoutingUpdate,
   MaintenanceWindow,

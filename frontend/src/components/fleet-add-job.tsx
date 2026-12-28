@@ -49,6 +49,8 @@ import { Modal } from "@/components/ui/modal";
 import { printHistoryChanged } from "@/features/library/model-detail";
 import { fleetCompatibilityOptions } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
+import { QueueStartField } from "@/features/printers/start-field";
+import { newStartDraft, plannedStart, useStartSchedule } from "@/features/printers/start-schedule";
 import {
   chooseSpool,
   currentSpool,
@@ -297,7 +299,21 @@ function AddJobForm({
     plateIndex: repeatedPlate,
     sourceJobId: repeatRevision?.sourceJobId ?? null,
   });
-  const draft: QueueJobCreate | null =
+  const [startDraft, setStartDraft] = useState(newStartDraft);
+  const start = useStartSchedule({
+    draft: startDraft,
+    target:
+      file && plateReady
+        ? {
+            fileId: file.id,
+            plateIndex: repeatedPlate,
+            strategy: effectiveStrategy,
+            printerId: manualTarget?.id ?? null,
+            targetGroup: group || null,
+          }
+        : null,
+  });
+  const placement: Omit<QueueJobCreate, "start"> | null =
     file &&
     plateReady &&
     !feeds.invalid &&
@@ -318,9 +334,13 @@ function AddJobForm({
           ...spoolPlan.payload,
         }
       : null;
+  const draft: QueueJobCreate | null =
+    placement && start.request
+      ? { ...placement, ...(start.request.mode !== "asap" && { start: start.request }) }
+      : null;
   const reservationInput =
-    draft?.spool_selection_target && !feeds.loading && !pickerOpen
-      ? { ...draft, mode: "queue" as const }
+    placement?.spool_selection_target && !feeds.loading && !pickerOpen
+      ? { ...placement, mode: "queue" as const }
       : null;
   const reservation = useReservationPreview(reservationInput);
   const draftKey = draft && !pickerOpen && !feeds.loading ? JSON.stringify(draft) : null;
@@ -699,6 +719,14 @@ function AddJobForm({
             </div>
           )}
           <QueuePriorityField value={priority} onChange={setPriority} />
+          <QueueStartField
+            draft={startDraft}
+            schedule={start}
+            onChange={(next) => {
+              setStartDraft(next);
+              setError(null);
+            }}
+          />
           <QueueCompatibilityField
             checked={policy === "allow_mismatch"}
             onChange={(checked) => {
@@ -719,6 +747,7 @@ function AddJobForm({
               : undefined
           }
           priority={priority}
+          start={plannedStart(start)}
           policy={policy}
           plate={repeatedPlate}
         >

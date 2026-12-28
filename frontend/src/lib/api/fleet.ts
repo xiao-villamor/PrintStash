@@ -8,6 +8,7 @@ import {
   type GetJsonOptions,
 } from "@/lib/api/request";
 import type {
+  CheapestStart,
   FleetSummary,
   MaintenanceLog,
   MaintenanceWindow,
@@ -19,6 +20,7 @@ import type {
   CompatibilityRead,
   PrintBatchRead,
   PrintJobSpoolsRead,
+  RoutingStrategy,
   FleetSpoolLevels,
 } from "@/types";
 
@@ -200,4 +202,26 @@ export function getQueueAdvice(
   if (choice.spoolFilamentId !== undefined)
     query.set("spool_filament_id", String(choice.spoolFilamentId));
   return getJson<QueueAdvice>(`/api/v1/fleet/queue-advice?${query}`, { signal });
+}
+
+export function getCheapestStart(
+  choice: {
+    fileId: number;
+    plateIndex: number | null;
+    strategy: RoutingStrategy;
+    printerId: number | null;
+    targetGroup: string | null;
+    latestStartAt: string;
+  },
+  signal: AbortSignal,
+) {
+  const query = new URLSearchParams({
+    file_id: String(choice.fileId),
+    strategy: choice.strategy,
+    latest_start_at: choice.latestStartAt,
+  });
+  if (choice.plateIndex !== null) query.set("plate_index", String(choice.plateIndex));
+  if (choice.printerId !== null) query.set("printer_id", String(choice.printerId));
+  if (choice.targetGroup !== null) query.set("target_group", choice.targetGroup);
+  return getJson<CheapestStart>(`/api/v1/fleet/cheapest-start?${query}`, { signal });
 }

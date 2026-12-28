@@ -23,6 +23,7 @@ import { TestRouter } from "@/test-support/router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SendToButtons, type SendToCommands } from "@/components/model-detail/send-to-buttons";
+import { localMinute, startTime } from "@/features/printers/start-schedule";
 import { clearLogin } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
@@ -1616,6 +1617,51 @@ describe("SendToQueue", () => {
       ),
     );
   });
+  it("gives one start to the whole batch", async () => {
+    renderPanel({ initialDeliveryMode: "queue" });
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await userEvent.clear(screen.getByLabelText("Copies"));
+    await userEvent.type(screen.getByLabelText("Copies"), "3");
+    await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
+    const at = localMinute(new Date(Date.now() + 8 * 3_600_000));
+    fireEvent.change(screen.getByLabelText("Start at"), { target: { value: at } });
+    expect(screen.getByText(new RegExp(`Starts ${startTime(new Date(at))}$`))).toBeVisible();
+    await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
+
+    await waitFor(() =>
+      expect(createFleetBatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quantity: 3,
+          start: { mode: "at_time", at: new Date(at).toISOString() },
+        }),
+        requestId,
+      ),
+    );
+  });
+
+  it("explains a past start beside the disabled command", async () => {
+    renderPanel({ initialDeliveryMode: "queue" });
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
+    fireEvent.change(screen.getByLabelText("Start at"), { target: { value: "2020-01-01T00:00" } });
+
+    expect(screen.getAllByText("Choose a time in the future.")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)).toBeDisabled();
+  });
+
+  it("forgets a chosen start when the dialog opens again", async () => {
+    const panel = renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onOpenChange: vi.fn<(open: boolean) => void>(),
+    });
+    await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
+    panel.setOpen(false);
+    panel.setOpen(true);
+
+    expect(await screen.findByRole("radio", { name: "As soon as possible" })).toBeChecked();
+  });
+
   it("uploads to every printer the user picked", async () => {
     // "Send now" is per-printer, unlike the queue: the fleet does not choose,
     // so each selected machine gets its own upload.

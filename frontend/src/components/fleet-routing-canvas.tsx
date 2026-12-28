@@ -32,6 +32,7 @@ import {
 import { Printer3D } from "@/components/ui/printer-3d";
 import { Button } from "@/components/ui/button";
 import { knownUiText, uiText } from "@/lib/locale";
+import { upcomingStart } from "@/features/printers/start-schedule";
 import { Link } from "@/lib/link";
 import { providerLabel } from "@/lib/printer-providers";
 import { printerArtwork } from "@/lib/orca-printer-images";
@@ -318,7 +319,9 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       kind: "job",
       label: uiText("Queued job") + " · #" + job.id,
       title: job.display_name,
-      detail: uiText("Priority") + " · " + knownUiText(job.priority ?? "normal"),
+      detail:
+        upcomingStart(job.scheduled_start_at) ??
+        uiText("Priority") + " · " + knownUiText(job.priority ?? "normal"),
     });
     node(rule, lane, {
       kind: "rule",
@@ -572,7 +575,9 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                 <dt>{uiText("Next job")}</dt>
                 <dd>
                   {selectedPrinter.next_job_name
-                    ? selectedPrinter.next_job_name
+                    ? [selectedPrinter.next_job_name, upcomingStart(selectedPrinter.next_start_at)]
+                        .filter(Boolean)
+                        .join(" · ")
                     : uiText("No queued job")}
                 </dd>
               </dl>
