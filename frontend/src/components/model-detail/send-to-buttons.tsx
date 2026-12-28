@@ -1,6 +1,7 @@
 "use client";
 
 import { useProjectFeeds } from "@/components/project-feed-picker";
+import { FilamentNeeds } from "@/components/filament-needs";
 import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
 import { SpoolPicker } from "@/components/spool-picker";
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
@@ -63,6 +64,7 @@ import {
 import { formatPlateEstimate } from "./format-plate-estimate";
 import { revisionStatusLabel } from "./presentation";
 import { ChoiceField } from "./choice-field";
+import { useFilamentNeeds } from "./use-filament-needs";
 import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
 import {
@@ -405,6 +407,12 @@ export function SendToButtons({
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
 
+  // `null` for a file without plates.
+  const plateFilaments = sliced
+    ? plateIndex === null
+      ? []
+      : (platesQuery.data?.filaments_by_plate?.[plateIndex] ?? [])
+    : null;
   const feedTargets =
     !showSend || !sliced || plateIndex == null
       ? []
@@ -415,11 +423,7 @@ export function SendToButtons({
         : startPrint
           ? selectedPrinters.filter((printer) => printer.provider === "bambu_lan")
           : [];
-  const feeds = useProjectFeeds(
-    `${selectedFile}/${plateIndex}`,
-    feedTargets,
-    plateIndex == null ? [] : (platesQuery.data?.filaments_by_plate?.[plateIndex] ?? []),
-  );
+  const feeds = useProjectFeeds(`${selectedFile}/${plateIndex}`, feedTargets, plateFilaments ?? []);
   const explicitPrinter =
     deliveryMode === "queue"
       ? routingStrategy === "manual"
@@ -506,14 +510,16 @@ export function SendToButtons({
     directRetryProofs.current.clear();
   }, [showSend, selectedFile, plateIndex]);
   const recordedSlotPrinter =
-    preparingModel &&
-    showSend &&
-    explicitPrinter?.access.can_view &&
-    (explicitPrinter.provider === "moonraker" ||
-      (canChooseSpools && usesSpoolChoice) ||
-      feedTargets.some(({ id }) => id === explicitPrinter.id))
-      ? explicitPrinter
-      : undefined;
+    preparingModel && showSend && explicitPrinter?.access.can_view ? explicitPrinter : undefined;
+  const filamentNeeds = useFilamentNeeds({
+    fileId: selectedFile,
+    printerId: recordedSlotPrinter?.id ?? null,
+    plate: plateFilaments,
+    fileWeightG: estimate?.filament_weight_g ?? null,
+    read: commands.checkFleetCompatibility,
+  });
+  // The feed picker already lists each filament beside its feeds.
+  const needsShown = plateReady && feeds.fields === null;
 
   function reportDelivery(fileId: number, message: string) {
     if (onDelivered) onDelivered(fileId, message);
@@ -1399,6 +1405,9 @@ export function SendToButtons({
                         )}
                       </div>
                     )}
+                    {recordedSlotPrinter && needsShown && (
+                      <FilamentNeeds read={filamentNeeds} printerId={recordedSlotPrinter.id} />
+                    )}
                     {spoolmanEnabled && spoolsQuery.isError && (
                       <ErrorState
                         title={uiText("Couldn't load Spoolman spools.")}
@@ -1703,7 +1712,7 @@ export function SendToButtons({
                       )}
                       <p className="text-xs leading-relaxed text-muted-foreground">
                         {uiText(
-                          "Loaded material and nozzle come from recorded printer state. This is not a G-code safety check, and unknown state does not block sending.",
+                          "Based on the last recorded printer state. Unknown values don't block sending.",
                         )}
                       </p>
                     </div>
