@@ -403,7 +403,7 @@ class TestRequiredTypeCheck:
             ], workflow
 
     @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
-    def test_core_tests_the_newest_numpy_and_type_checks_an_older_one(
+    def test_core_type_check_uses_an_older_numpy_than_its_tests(
         self, workflow: str
     ) -> None:
         [steps] = [
