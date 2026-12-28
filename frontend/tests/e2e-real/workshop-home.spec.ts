@@ -401,6 +401,36 @@ test.describe("Workshop Home", () => {
     }
   });
 
+  test("keeps a layout from an assistant link once it is confirmed", async ({
+    interactivePage: page,
+    adminApi,
+  }, testInfo) => {
+    try {
+      await page.goto("/login");
+      await signIn(page);
+      await expectHome(page);
+      const { id }: { id: number } = await (await page.request.get("/api/v1/auth/me")).json();
+      await page.goto(`/home?layout=clock-0-0-3-2&account=${id}`);
+      await collapseNavigationSidebar(page);
+      await page.getByRole("dialog").getByRole("button", { name: "Preview" }).click();
+      await expect(page.getByRole("button", { name: "Move Clock", exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/home$/);
+      await page.screenshot({ path: testInfo.outputPath("layout-preview.png") });
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Customize", exact: true })).toBeVisible();
+
+      await page.reload();
+      const widgets = page.getByRole("main").getByRole("region");
+      await expect(widgets.and(page.getByRole("region", { name: "Clock" }))).toBeVisible();
+      expect(await (await page.request.get("/api/v1/home/layout")).json()).toMatchObject({
+        widgets: [{ widget: "clock", x: 0, y: 0, w: 3, h: 2 }],
+        customized: true,
+      });
+    } finally {
+      expect((await adminApi.delete("/api/v1/home/layout")).ok()).toBe(true);
+    }
+  });
+
   test("isolates Home between accounts sharing a browser", async ({
     interactivePage: page,
     adminApi,

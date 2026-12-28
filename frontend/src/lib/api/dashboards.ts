@@ -1,3 +1,4 @@
+import type { JsonValue } from "@/types/json";
 import { getJson, requestApi, sendAction, sendJson, type GetJsonOptions } from "@/lib/api/request";
 
 /** What a trend or a figure counts. */
@@ -135,9 +136,45 @@ export const createDashboard = (name: string, panels: DashboardPanel[] = []) =>
   sendJson<Dashboard>(URL, "POST", { name, panels });
 export const updateDashboard = (
   id: number,
-  change: { name: string } | { panels: DashboardPanel[] },
+  change: { name: string } | { panels: DashboardPanel[]; expected_updated_at: string },
 ) => sendJson<Dashboard>(`${URL}/${id}`, "PATCH", change);
 export const deleteDashboard = (id: number) => sendAction(`${URL}/${id}`, "DELETE");
+
+/** A printer or collection a file's panels read, and the one here it most likely means. */
+export interface SubjectPreview {
+  id: number;
+  name: string | null;
+  match: { id: number; name: string } | null;
+}
+export interface DashboardImportPreview {
+  name: string;
+  panel_count: number;
+  printers: SubjectPreview[];
+  collections: SubjectPreview[];
+}
+/** What a subject of the file becomes; null reads every one of its kind. */
+export interface SubjectChoice {
+  source: number;
+  target: number | null;
+}
+
+/** A dashboard as the server writes it to a file; only its name is read here. */
+export interface DashboardFile {
+  [field: string]: JsonValue;
+  name: string;
+}
+
+export const exportDashboard = (id: number | "overview") =>
+  getJson<DashboardFile>(`${URL}/${id}/export`);
+/** `file` is whatever a person picked; the server decides whether it is a dashboard. */
+export const previewDashboardImport = (file: JsonValue) =>
+  sendJson<DashboardImportPreview>(`${URL}/import/preview`, "POST", file);
+export const importDashboard = (request: {
+  file: JsonValue;
+  name: string;
+  printers: SubjectChoice[];
+  collections: SubjectChoice[];
+}) => sendJson<Dashboard>(`${URL}/import`, "POST", request);
 
 /** The user's overview: their own panels, or the default ones until they change it. */
 export interface Overview {

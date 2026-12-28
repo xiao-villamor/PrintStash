@@ -177,6 +177,29 @@ plate selection. Use the vault currency in your slicer’s filament prices.
 Confirm the printer profile and bed clearance, then compare the number of
 pieces per run before choosing a revision.
 
+## Build dashboards
+
+| Ask your assistant | What PrintStash can do |
+| --- | --- |
+| “Make a dashboard with failures by cause and filament cost per month for the Voron.” | List the available metrics, then create a dashboard in **Statistics → Dashboards**. |
+| “Add print hours by printer to my Quality dashboard.” | Read the dashboard and save its new panels. If you changed it in the meantime, the assistant has to read it again. |
+| “Arrange my Home around the printers.” | Prepare a link that previews the layout on Home. |
+
+Dashboards belong to the account that approved the assistant. Approve
+`printstash:dashboards` for these tools. If you connected before this grant was
+available, authorize again with it. An assistant cannot delete a dashboard or
+change the Overview.
+
+An assistant never changes Home by itself. Open its link in a wide browser window,
+signed in with the same account, and select **Preview**. Select **Done** to keep
+the layout or **Cancel** to leave Home as it was.
+
+In Codex, request the grant when signing in.
+
+```sh
+codex mcp login printstash --scopes printstash:read,printstash:dashboards
+```
+
 ## Use a prompt
 
 In a client that displays MCP prompts, select a PrintStash prompt to start a

@@ -49,6 +49,7 @@ ADMIN_SCOPE = "printstash:admin"
 PRINTER_READ_SCOPE = "printstash:printers:read"
 PRINTER_QUEUE_SCOPE = "printstash:printers:queue"
 PRINTER_CONTROL_SCOPE = "printstash:printers:control"
+DASHBOARDS_SCOPE = "printstash:dashboards"
 SCOPES = (
     READ_SCOPE,
     UPLOAD_SCOPE,
@@ -57,6 +58,7 @@ SCOPES = (
     PRINTER_READ_SCOPE,
     PRINTER_QUEUE_SCOPE,
     PRINTER_CONTROL_SCOPE,
+    DASHBOARDS_SCOPE,
 )
 CONSENT_PATH = "/mcp/consent"
 CONSENT_ID = re.compile(r"[A-Za-z0-9_-]{43}")

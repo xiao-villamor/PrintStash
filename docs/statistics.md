@@ -242,6 +242,19 @@ panel or removes it; the handle in the header drags it to a new place. Changes
 are saved as you make them. **Add panels** previews each panel with the
 selected period before adding it.
 
+### Move a dashboard to another vault
+
+**Export** in a dashboard's menu, or beside **Add panels** on the Overview,
+downloads it as a JSON file. The file holds the panels, their filters and the
+names of the printers and collections they cover. It holds no figures.
+
+**Import** in **Dashboards** reads such a file and shows what it needs before
+storing anything. Printers match by name and collections by their full path.
+Choose a printer or collection for each one that has no match, or let the panel
+cover all of them. An import always adds a new dashboard and never replaces one.
+
+You can also ask an [assistant](mcp.md#build-dashboards) to make a dashboard.
+
 **Rankings** reads the same catalog for the selected period: most printed
 Models, printer workload with success rate and filament, filament usage by
 material and brand, and collections with their print hours and cost. Without
@@ -273,8 +286,16 @@ The API is `GET`/`POST /api/v1/analytics/dashboards` and
 `GET`/`PUT /api/v1/analytics/dashboards/overview`, which answers with its
 panels and whether the user changed them, and `DELETE` on the same path,
 which returns it to the default. A change replaces the
-dashboard's name or its whole list of panels. Another user's dashboard
-answers `404`.
+dashboard's name or its whole list of panels. Send the `updated_at` you read as
+`expected_updated_at` to have the change refused with `409 dashboard_changed`
+when the dashboard changed in between. Another user's dashboard answers `404`.
+
+`GET /api/v1/analytics/dashboards/{id}/export` and
+`GET /api/v1/analytics/dashboards/overview/export` return the file.
+`POST /api/v1/analytics/dashboards/import/preview` lists the printers and
+collections it names with their matches, and `POST
+/api/v1/analytics/dashboards/import` stores it with the ones you chose. A file
+from a later format version answers `422`.
 
 ## Metric reference
 

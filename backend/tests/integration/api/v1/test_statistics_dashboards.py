@@ -318,6 +318,45 @@ class TestUpdateDashboard:
 
         assert response.status_code == 404, response.text
 
+    def test_applies_a_change_made_against_the_stored_version(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        created = _create(client, headers).json()
+
+        response = client.patch(
+            f"{URL}/{created['id']}",
+            headers=headers,
+            json={
+                "panels": [CAUSES],
+                "expected_updated_at": created["updated_at"],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["updated_at"] > created["updated_at"]
+
+    def test_refuses_a_change_made_against_an_older_version(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        created = _create(client, headers).json()
+        url = f"{URL}/{created['id']}"
+        client.patch(url, headers=headers, json={"panels": [CAUSES]})
+
+        response = client.patch(
+            url,
+            headers=headers,
+            json={"panels": [TREND], "expected_updated_at": created["updated_at"]},
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "dashboard_changed",
+        )
+        [stored] = client.get(URL, headers=headers).json()
+        assert [panel["id"] for panel in stored["panels"]] == ["causes"]
+
 
 class TestDeleteDashboard:
     def test_removes_the_dashboard(

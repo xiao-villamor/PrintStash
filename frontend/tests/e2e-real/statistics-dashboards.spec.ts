@@ -76,6 +76,68 @@ test.describe("Personal cost dashboards", () => {
     }
   });
 
+  test("imports an exported dashboard with its printer reassigned", async ({ page }) => {
+    const stamp = Date.now();
+    const made: number[] = [];
+    const printers: number[] = [];
+    try {
+      for (const name of [`Bench ${stamp}`, `Spare ${stamp}`]) {
+        const added = await page.request.post("/api/v1/printers", {
+          data: { name, provider: "moonraker", moonraker_url: "http://127.0.0.1:9" },
+        });
+        expect(added.status()).toBe(201);
+        printers.push((await added.json()).id);
+      }
+      const [bench, spare] = printers;
+      const configured = await page.request.post(dashboards, {
+        data: {
+          name: `Quality ${stamp}`,
+          panels: [{ id: "causes", kind: "failure_causes", printer_id: bench }],
+        },
+      });
+      expect(configured.status()).toBe(201);
+      made.push((await configured.json()).id);
+      await page.goto(`/statistics?tab=dashboards&dashboard=${made[0]}`);
+      await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: "Dashboard actions" }).click();
+      const downloading = page.waitForEvent("download");
+      await page.getByRole("menuitem", { name: "Export" }).click();
+      const file = await (await downloading).path();
+      expect((await page.request.delete(`/api/v1/printers/${bench}`)).status()).toBe(204);
+      printers.shift();
+
+      await page.getByLabel("Dashboard file").setInputFiles(file);
+      const dialog = page.getByRole("dialog", { name: "Import dashboard" });
+      await dialog.getByRole("textbox", { name: "Name" }).fill(`Copy ${stamp}`);
+      await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
+      await dialog.getByRole("button", { name: `Printer “Bench ${stamp}”` }).click();
+      await page.getByRole("option", { name: `Spare ${stamp}` }).click();
+      const imported = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === `${dashboards}/import`,
+      );
+      await dialog.getByRole("button", { name: "Import" }).click();
+      const result = await imported;
+      expect(result.status()).toBe(201);
+      made.push((await result.json()).id);
+
+      await expect(page.getByRole("tab", { name: `Copy ${stamp} 1` })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const listed: { id: number; panels: object[] }[] = await (
+        await page.request.get(dashboards)
+      ).json();
+      expect(listed.find(({ id }) => id === made[1])?.panels).toMatchObject([
+        { kind: "failure_causes", printer_id: spare },
+      ]);
+    } finally {
+      for (const id of made)
+        expect((await page.request.delete(`${dashboards}/${id}`)).status()).toBe(204);
+      for (const id of printers)
+        expect((await page.request.delete(`/api/v1/printers/${id}`)).status()).toBe(204);
+    }
+  });
+
   test("retires an open cost panel on the next read after admin revocation", async ({
     page,
     browser,

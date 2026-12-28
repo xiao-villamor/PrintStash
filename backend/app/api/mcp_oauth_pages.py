@@ -20,6 +20,7 @@ from app.modules.identity.mcp_oauth import (
     ADMIN_SCOPE,
     CONSENT_PATH,
     CONSENT_TTL,
+    DASHBOARDS_SCOPE,
     EDIT_SCOPE,
     PRINTER_CONTROL_SCOPE,
     PRINTER_QUEUE_SCOPE,
@@ -43,6 +44,9 @@ COPY = {
     "oauth.printersRead": "View status, jobs and costs",
     "oauth.printersQueue": "Manage the queue and start prints",
     "oauth.printersControl": "Pause, resume or cancel prints",
+    "oauth.dashboards": "Home and Statistics",
+    "oauth.dashboardsEdit": "View and edit your dashboards",
+    "oauth.dashboardsHome": "View your Home layout and suggest another",
     "oauth.administration": "Administration",
     "oauth.admin": "Manage settings and remote libraries",
     "oauth.adminStatistics": "View all print statistics",
@@ -76,6 +80,13 @@ _GROUPS = (
             # A queued job can start on its own, so the queue also starts prints.
             (PRINTER_QUEUE_SCOPE, "oauth.printersQueue"),
             (PRINTER_CONTROL_SCOPE, "oauth.printersControl"),
+        ),
+    ),
+    (
+        "oauth.dashboards",
+        (
+            (DASHBOARDS_SCOPE, "oauth.dashboardsEdit"),
+            (DASHBOARDS_SCOPE, "oauth.dashboardsHome"),
         ),
     ),
     (

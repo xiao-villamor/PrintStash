@@ -267,6 +267,73 @@ class TestSaveLayout:
         assert client.get(URL, headers=auth_headers).json()["customized"] is False
 
 
+def layout_file(*cells: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    return {
+        "format": "printstash.home-layout",
+        "version": 1,
+        "widgets": list(cells),
+        **fields,
+    }
+
+
+class TestExportLayout:
+    def test_returns_a_file_the_same_account_can_open(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ):
+        layout = [cell("storage", 0, 0, 4, 3), cell("inbox", 4, 0, 4, 3)]
+        client.put(URL, headers=auth_headers, json={"widgets": layout})
+
+        file = client.get(f"{URL}/export", headers=auth_headers).json()
+        preview = client.post(f"{URL}/preview", headers=auth_headers, json=file)
+
+        assert preview.json() == {"widgets": layout, "unavailable": []}
+
+
+class TestPreviewLayout:
+    def test_leaves_out_administrator_widgets_for_a_member(
+        self, client: TestClient, user_headers: UserHeaders
+    ):
+        inbox = cell("inbox", 4, 0, 4, 3)
+
+        body = client.post(
+            f"{URL}/preview",
+            headers=user_headers(),
+            json=layout_file(cell("storage", 0, 0, 4, 3), inbox),
+        ).json()
+
+        assert body == {"widgets": [inbox], "unavailable": ["storage"]}
+
+    def test_saves_nothing(self, client: TestClient, auth_headers: dict[str, str]):
+        client.post(
+            f"{URL}/preview",
+            headers=auth_headers,
+            json=layout_file(cell("inbox", 0, 0, 4, 3)),
+        )
+
+        assert client.get(URL, headers=auth_headers).json()["customized"] is False
+
+    @pytest.mark.parametrize(
+        "file",
+        [
+            pytest.param(layout_file(format="printstash.other"), id="another format"),
+            pytest.param(layout_file(version=2), id="a later version"),
+            pytest.param(
+                layout_file(cell("inbox", 0, 0, 4, 3), cell("clock", 0, 0, 3, 2)),
+                id="overlapping widgets",
+            ),
+        ],
+    )
+    def test_refuses_a_file_it_cannot_draw(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        file: dict[str, Any],
+    ):
+        response = client.post(f"{URL}/preview", headers=auth_headers, json=file)
+
+        assert response.status_code == 422, response.text
+
+
 class TestResetLayout:
     def test_returns_to_the_default(self, client: TestClient, auth_headers):
         client.put(URL, headers=auth_headers, json={"widgets": []})

@@ -41,6 +41,7 @@ from app.modules.identity import mcp_oauth
 from app.modules.identity.auth import create_access_token, get_user_by_username
 from app.modules.identity.mcp_oauth import PrintStashOAuth
 from tests.factories import (
+    bearer,
     build_collection,
     build_derivative,
     build_design_version,
@@ -98,6 +99,7 @@ def remote(api, e2e_db, monkeypatch):
         "admin": issue(user, [*capabilities, "printstash:admin"]),
         "read-only": issue(user, ["printstash:read"]),
         "library-editor": issue(printer_user, capabilities),
+        "dashboards": issue(printer_user, ["printstash:dashboards"]),
         "wrong-audience": issue(
             user, capabilities, PrintStashOAuth("https://other.example.test/mcp")
         ),
@@ -218,6 +220,7 @@ class TestRemoteMcp:
             "printstash:printers:read",
             "printstash:printers:queue",
             "printstash:printers:control",
+            "printstash:dashboards",
         }
 
     async def test_printer_list_obeys_oauth_scopes(self, remote):
@@ -511,6 +514,13 @@ class TestRemoteMcp:
             "list_printers": read,
             "get_printer_status": read,
             "get_print_statistics": read,
+            "list_dashboard_metrics": read,
+            "list_dashboards": read,
+            "get_dashboard": read,
+            "create_dashboard": upload,
+            "update_dashboard": destructive,
+            "get_home_layout": read,
+            "prepare_home_layout": read,
             "get_artifact_cost": read,
             "get_print_options": read,
             "list_print_queue": read,
@@ -1829,6 +1839,160 @@ class TestRemoteLibraryTools:
 
 
 @pytest.mark.asyncio
+class TestRemoteDashboardTools:
+    """An assistant arranges the account's dashboards, but never its Home."""
+
+    PRINTS = {
+        "id": "prints",
+        "kind": "trend",
+        "measure": "completed_prints",
+        "step": "week",
+        "chart": "bars",
+        "width": 2,
+    }
+
+    @pytest.fixture
+    def tool(self, library_tool):
+        async def execute(tool_name, **arguments):
+            return await library_tool(tool_name, bearer="dashboards", **arguments)
+
+        return execute
+
+    async def test_creates_a_dashboard_its_owner_sees_in_statistics(
+        self, tool, api, e2e_db
+    ):
+        actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert actor is not None
+
+        made = await tool("create_dashboard", name="Fleet", panels=[self.PRINTS])
+
+        created = made["structuredContent"]
+        assert created["url"] == (
+            f"{ISSUER}/statistics?tab=dashboards&dashboard={created['id']}"
+        )
+        listed = await api.get("/api/v1/analytics/dashboards", headers=bearer(actor))
+        [stored] = listed.json()
+        assert (stored["name"], stored["panels"][0]["measure"]) == (
+            "Fleet",
+            "completed_prints",
+        )
+
+    async def test_replaces_the_panels_of_the_version_it_read(self, tool):
+        made = await tool("create_dashboard", name="Fleet", panels=[self.PRINTS])
+        dashboard_id = made["structuredContent"]["id"]
+        read = await tool("get_dashboard", dashboard_id=dashboard_id)
+
+        await tool(
+            "update_dashboard",
+            dashboard_id=dashboard_id,
+            expected_updated_at=read["structuredContent"]["updated_at"],
+            panels=[self.PRINTS, {"id": "summary", "kind": "summary", "width": 3}],
+        )
+
+        listed = await tool("list_dashboards")
+        assert listed["structuredContent"]["dashboards"][0]["panel_count"] == 2
+
+    async def test_reports_a_dashboard_changed_since_it_was_read(self, tool):
+        made = await tool("create_dashboard", name="Fleet", panels=[self.PRINTS])
+        first = {
+            "dashboard_id": made["structuredContent"]["id"],
+            "expected_updated_at": made["structuredContent"]["updated_at"],
+        }
+        await tool("update_dashboard", **first, name="Renamed")
+
+        late = await tool("update_dashboard", **first, panels=[])
+
+        assert late["isError"]
+        assert "dashboard_changed" in late["content"][0]["text"]
+
+    async def test_refuses_an_update_that_changes_nothing(self, tool):
+        made = await tool("create_dashboard", name="Fleet", panels=[self.PRINTS])
+
+        reply = await tool(
+            "update_dashboard",
+            dashboard_id=made["structuredContent"]["id"],
+            expected_updated_at=made["structuredContent"]["updated_at"],
+        )
+
+        assert reply["isError"]
+        assert "new name" in reply["content"][0]["text"]
+
+    async def test_cannot_read_another_accounts_dashboard(self, tool, api, e2e_db):
+        owner = get_user_by_username(e2e_db, "remote-mcp")
+        assert owner is not None
+        created = await api.post(
+            "/api/v1/analytics/dashboards",
+            headers=bearer(owner),
+            json={"name": "Private", "panels": []},
+        )
+
+        reply = await tool("get_dashboard", dashboard_id=created.json()["id"])
+
+        assert reply["isError"]
+        assert "no dashboard" in reply["content"][0]["text"]
+
+    async def test_lists_the_filters_a_metric_accepts(self, tool):
+        reply = await tool("list_dashboard_metrics")
+
+        metrics = {row["metric"]: row for row in reply["structuredContent"]["metrics"]}
+        assert metrics["printer_utilization"]["filters"] == ["printer_id"]
+        assert metrics["queue_wait"]["administrators_only"] is True
+
+    async def test_library_grants_do_not_reach_dashboards(self, library_tool):
+        reply = await library_tool("list_dashboards", bearer="valid")
+
+        assert reply["isError"]
+        assert "403" in reply["content"][0]["text"]
+
+    async def test_dashboard_grant_does_not_reach_the_library(self, tool):
+        reply = await tool("search_models")
+
+        assert reply["isError"]
+        assert "403" in reply["content"][0]["text"]
+
+    async def test_prepares_a_home_link_without_saving_it(self, tool, e2e_db):
+        actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert actor is not None
+
+        reply = await tool(
+            "prepare_home_layout",
+            widgets=[
+                {"widget": "clock", "x": 0, "y": 0, "w": 3, "h": 2},
+                {"widget": "storage", "x": 3, "y": 0, "w": 4, "h": 3},
+                {"widget": "inbox", "x": 7, "y": 0, "w": 4, "h": 3},
+            ],
+        )
+
+        assert reply["structuredContent"] == {
+            "url": f"{ISSUER}/home?layout=clock-0-0-3-2,inbox-7-0-4-3&account={actor.id}",
+            "requires_confirmation": True,
+            "unavailable_widgets": ["storage"],
+        }
+        layout = await tool("get_home_layout")
+        assert layout["structuredContent"]["customized"] is False
+
+    async def test_refuses_a_home_without_a_widget_the_account_can_place(self, tool):
+        reply = await tool(
+            "prepare_home_layout",
+            widgets=[{"widget": "storage", "x": 0, "y": 0, "w": 4, "h": 3}],
+        )
+
+        assert reply["isError"]
+        assert "cannot place" in reply["content"][0]["text"]
+
+    async def test_refuses_overlapping_home_widgets(self, tool):
+        reply = await tool(
+            "prepare_home_layout",
+            widgets=[
+                {"widget": "clock", "x": 0, "y": 0, "w": 3, "h": 2},
+                {"widget": "inbox", "x": 0, "y": 0, "w": 4, "h": 3},
+            ],
+        )
+
+        assert reply["isError"]
+
+
+@pytest.mark.asyncio
 class TestRemoteAdministrationTools:
     async def test_updates_vault_settings_using_the_read_etag(self, library_tool):
         current = (await library_tool("get_vault_settings", bearer="admin"))[
@@ -2139,6 +2303,21 @@ class TestRemoteConsent:
             "oauth.read",
             "oauth.printers",
             "oauth.printersQueue",
+        ]
+
+    async def test_names_what_dashboard_access_reaches(self, remote, api):
+        _, url = await self.request_access(
+            remote, scope="printstash:read printstash:dashboards"
+        )
+
+        shown = await self.review(remote, api, url)
+
+        assert re.findall(r'<(?:h2|li) data-message="([^"]+)"', shown.text) == [
+            "oauth.library",
+            "oauth.read",
+            "oauth.dashboards",
+            "oauth.dashboardsEdit",
+            "oauth.dashboardsHome",
         ]
 
     async def test_says_when_administrator_access_is_withheld(

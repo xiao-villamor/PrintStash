@@ -8,6 +8,7 @@ import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import type { DashboardPanel } from "@/lib/api/dashboards";
 import { overviewWindows } from "@/lib/statistics-overview";
 import { reading } from "@/test-support/readings";
+import { watchDownloads } from "@/test-support/downloads";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 const NOW = new Date(2026, 11, 6, 12);
@@ -146,6 +147,21 @@ function changeOf(summary: HTMLElement, shown: string) {
 }
 
 describe("OverviewDashboard", () => {
+  it("downloads its panels as a file", async () => {
+    const saved = watchDownloads();
+    const file = { format: "printstash.statistics-dashboard", version: 1, name: "Overview" };
+    renderOverview({
+      ...ROUTES,
+      "GET /api/v1/analytics/dashboards/overview/export": json(file),
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Export" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.name).toBe("Overview.json");
+    expect(JSON.parse(await saved[0]!.blob.text())).toEqual(file);
+  });
+
   it("compares the period with the one before it", async () => {
     renderOverview();
 

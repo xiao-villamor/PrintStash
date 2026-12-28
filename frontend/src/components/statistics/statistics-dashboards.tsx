@@ -4,6 +4,7 @@ import { LayoutDashboard, MoreHorizontal, Plus } from "lucide-react";
 
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
+import { ImportDashboard } from "@/components/statistics/import-dashboard";
 import { RevealMore } from "@/components/statistics/reveal-more";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
@@ -20,16 +21,19 @@ import type { StatsRange } from "@/lib/stats-range";
 import {
   createDashboard,
   deleteDashboard,
+  exportDashboard,
   listDashboards,
   updateDashboard,
   type Dashboard,
   type DashboardPanel,
 } from "@/lib/api/dashboards";
 import { placePanels } from "@/lib/dashboard-panels";
-import { ApiError, userMessage } from "@/lib/errors";
+import { ApiError, parseApiError, userMessage } from "@/lib/errors";
+import { saveJsonFile } from "@/lib/json-file";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { overviewWindows } from "@/lib/statistics-overview";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 import "../library-items.css";
@@ -40,6 +44,7 @@ import "../library-items.css";
 const MAX_PANELS = 60;
 const BATCH = 12;
 const DASHBOARDS = ["statistics-dashboards"] as const;
+const SAVE_PANELS = ["save-dashboard-panels"] as const;
 
 function nameError(error: Error) {
   return error instanceof ApiError && error.status === 409
@@ -100,7 +105,15 @@ function NameDialog({
   );
 }
 
-function DashboardMenu({ onRename, onDelete }: { onRename: () => void; onDelete: () => void }) {
+function DashboardMenu({
+  onRename,
+  onExport,
+  onDelete,
+}: {
+  onRename: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const label = uiText("dashboards.dashboardActions");
@@ -144,6 +157,7 @@ function DashboardMenu({ onRename, onDelete }: { onRename: () => void; onDelete:
       }
     >
       {item("rename", uiText("Rename"), onRename)}
+      {item("export", uiText("Export"), onExport)}
       {item("delete", uiText("dashboards.deleteDashboard"), onDelete, true)}
     </DropdownMenu>
   );
@@ -195,14 +209,25 @@ export function StatisticsDashboards({
       current?.map((entry) => (entry.id === next.id ? next : entry)),
     );
 
+  const stored = (id: number) =>
+    client.getQueryData<Dashboard[]>(DASHBOARDS)?.find((entry) => entry.id === id);
+
   const savePanels = useMutation({
-    mutationFn: ({ id, panels }: { id: number; panels: DashboardPanel[] }) =>
-      updateDashboard(id, { panels }),
+    mutationKey: SAVE_PANELS,
+    scope: { id: SAVE_PANELS[0] },
+    mutationFn: ({ id, panels }: { id: number; panels: DashboardPanel[] }) => {
+      const base = stored(id);
+      if (!base) throw new Error("The dashboard is no longer listed");
+      return updateDashboard(id, { panels, expected_updated_at: base.updated_at });
+    },
     onMutate: ({ id, panels }) => {
-      const current = client.getQueryData<Dashboard[]>(DASHBOARDS)?.find((d) => d.id === id);
+      const current = stored(id);
       if (current) store({ ...current, panels });
     },
-    onSuccess: store,
+    onSuccess: (next) => {
+      const waiting = client.isMutating({ mutationKey: SAVE_PANELS }) > 1;
+      store(waiting ? { ...next, panels: stored(next.id)?.panels ?? next.panels } : next);
+    },
     onError: () => void client.invalidateQueries({ queryKey: DASHBOARDS }),
   });
   const remove = useMutation({
@@ -214,10 +239,19 @@ export function StatisticsDashboards({
     },
   });
 
-  async function create(name: string) {
-    const created = await createDashboard(name);
+  const exporting = useMutation({
+    mutationFn: (id: number) => exportDashboard(id),
+    onSuccess: (file) => saveJsonFile(file, file.name),
+    onError: (error) => toast.error(error),
+  });
+
+  function open(created: Dashboard) {
     client.setQueryData<Dashboard[]>(DASHBOARDS, (current) => [...(current ?? []), created]);
     select(created.id);
+  }
+
+  async function create(name: string) {
+    open(await createDashboard(name));
     setAdding(true);
   }
 
@@ -268,10 +302,13 @@ export function StatisticsDashboards({
           title={uiText("dashboards.noneTitle")}
           description={uiText("dashboards.noneDescription")}
           action={
-            <Button type="button" onClick={() => setNaming("create")}>
-              <Plus aria-hidden className="size-4" />
-              {uiText("dashboards.create")}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <ImportDashboard variant="outline" choices={choices} onImported={open} />
+              <Button type="button" onClick={() => setNaming("create")}>
+                <Plus aria-hidden className="size-4" />
+                {uiText("dashboards.create")}
+              </Button>
+            </div>
           }
         />
         {nameDialog}
@@ -316,8 +353,13 @@ export function StatisticsDashboards({
           <Plus aria-hidden className="size-4" />
           {uiText("dashboards.newDashboard")}
         </Button>
+        <ImportDashboard choices={choices} onImported={open} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <DashboardMenu onRename={() => setNaming("rename")} onDelete={() => setDeleting(true)} />
+          <DashboardMenu
+            onRename={() => setNaming("rename")}
+            onExport={() => exporting.mutate(dashboard.id)}
+            onDelete={() => setDeleting(true)}
+          />
           <Button
             type="button"
             size="sm"
@@ -332,7 +374,11 @@ export function StatisticsDashboards({
       </div>
       {savePanels.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {uiText("dashboards.saveFailed")}
+          {uiText(
+            parseApiError(savePanels.error).code === "dashboard_changed"
+              ? "dashboards.changedElsewhere"
+              : "dashboards.saveFailed",
+          )}
         </p>
       )}
 

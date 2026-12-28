@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -27,7 +28,7 @@ from app.modules.analytics.metric_catalog import (
 )
 from app.schemas.cost_reports import MAX_DAYS
 from app.schemas.expenses import CurrencyCode
-from app.schemas.instants import UtcInstant
+from app.schemas.instants import UtcInstant, VersionInstant
 
 # The Overview renders every panel at once, so it stays small. A dashboard
 # pages its panels on screen, so only one page reads at a time and it can
@@ -252,6 +253,7 @@ class DashboardUpdate(BaseModel):
     panels: list[DashboardPanel] | None = Field(
         default=None, max_length=MAX_DASHBOARD_PANELS
     )
+    expected_updated_at: VersionInstant | None = None
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardUpdate:
@@ -306,6 +308,10 @@ DEFAULT_OVERVIEW: list[DashboardPanel] = _PANELS.validate_python(
 
 class DashboardNameTaken(Exception):
     """The owner already has a dashboard with this name."""
+
+
+class DashboardChanged(Exception):
+    """The dashboard was saved again after the version this change started from."""
 
 
 def _name(value: str) -> str:
@@ -376,15 +382,32 @@ def create_dashboard(
 def update_dashboard(
     session: Session, user_id: int, dashboard_id: int, payload: DashboardUpdate
 ) -> DashboardRead | None:
+    values: dict[str, object] = {"updated_at": utcnow()}
+    if payload.name is not None:
+        values["name"] = _name(payload.name)
+    if payload.panels is not None:
+        values["panels_json"] = _dump(payload.panels)
+    change = update(StatisticsDashboard).where(
+        col(StatisticsDashboard.id) == dashboard_id,
+        col(StatisticsDashboard.user_id) == user_id,
+    )
+    if payload.expected_updated_at is not None:
+        change = change.where(
+            col(StatisticsDashboard.updated_at)
+            == payload.expected_updated_at.replace(tzinfo=None)
+        )
+    try:
+        changed = session.exec(change.values(values)).rowcount
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise DashboardNameTaken from error
     row = _owned(session, user_id, dashboard_id)
     if row is None:
         return None
-    if payload.name is not None:
-        row.name = _name(payload.name)
-    if payload.panels is not None:
-        row.panels_json = _dump(payload.panels)
-    row.updated_at = utcnow()
-    return _save(session, row)
+    if not changed:
+        raise DashboardChanged
+    return _read(row)
 
 
 def delete_dashboard(session: Session, user_id: int, dashboard_id: int) -> bool:

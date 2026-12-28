@@ -5,6 +5,7 @@ import {
   resetHomeLayout,
   saveHomeLayout,
   type HomeLayout,
+  type HomeLayoutPreview,
   type HomeWidget,
   type Placement,
 } from "@/lib/api/home";
@@ -24,11 +25,16 @@ export function useHomeEditor() {
   const layout = useHomeLayout();
   const wide = useMediaQuery(WIDE);
   const [draft, setDraft] = useState<Placement[] | null>(null);
+  const [leftOut, setLeftOut] = useState<HomeWidget[] | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const key = homeLayoutKey(user?.id);
+  const close = () => {
+    setDraft(null);
+    setLeftOut(null);
+  };
   const stored = (next: HomeLayout) => {
     client.setQueryData(key, next);
-    setDraft(null);
+    close();
   };
   const save = useMutation({ mutationFn: saveHomeLayout, onSuccess: stored });
   const reset = useMutation({ mutationFn: resetHomeLayout, onSuccess: stored });
@@ -52,13 +58,19 @@ export function useHomeEditor() {
       save.reset();
       if (layout.data) setDraft(layout.data.widgets);
     },
+    propose: ({ widgets, unavailable }: HomeLayoutPreview) => {
+      save.reset();
+      setDraft(widgets);
+      setLeftOut(unavailable);
+    },
+    leftOut,
     cancel: () => {
       save.reset();
-      setDraft(null);
+      close();
     },
     finish: () => {
       if (draft === null) return;
-      if (layout.data && same(draft, layout.data.widgets)) setDraft(null);
+      if (layout.data && same(draft, layout.data.widgets)) close();
       else save.mutate(draft);
     },
     change: (next: Placement[]) => setDraft(next),

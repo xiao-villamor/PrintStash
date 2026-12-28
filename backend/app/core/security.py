@@ -65,6 +65,7 @@ class DelegatedMCPIdentity:
     operations: frozenset[ApiKeyOperation]
     administration: bool = False
     printer_operations: frozenset[McpPrinterOperation] = frozenset()
+    dashboards: bool = False
 
 
 delegated_mcp_identity: ContextVar[DelegatedMCPIdentity | None] = ContextVar(
@@ -107,6 +108,7 @@ _MCP_PRINTER_OPERATION = EndpointDeclaration[McpPrinterOperation](
     "_mcp_printer_operation"
 )
 _MCP_LIBRARY_READ = EndpointDeclaration[Literal[True]]("_mcp_library_read")
+_MCP_DASHBOARDS = EndpointDeclaration[Literal[True]]("_mcp_dashboards")
 _MCP_ADMINISTRATION = EndpointDeclaration[Literal[True]]("_mcp_administration")
 
 
@@ -129,6 +131,12 @@ def allow_mcp_library_read(endpoint: Endpoint) -> Endpoint:
 def allow_mcp_administration(endpoint: Endpoint) -> Endpoint:
     """Let an explicitly approved administrator connection use this route."""
     _MCP_ADMINISTRATION.declare(endpoint, True)
+    return endpoint
+
+
+def allow_mcp_dashboards(endpoint: Endpoint) -> Endpoint:
+    """Let an assistant approved for dashboards use this route."""
+    _MCP_DASHBOARDS.declare(endpoint, True)
     return endpoint
 
 
@@ -198,8 +206,10 @@ def get_token_payload(
             operation = ApiKeyOperation.READ
         printer_operation = _MCP_PRINTER_OPERATION.declared_by(endpoint)
         admin = delegated.administration and _MCP_ADMINISTRATION.declared_by(endpoint)
+        dashboards = delegated.dashboards and _MCP_DASHBOARDS.declared_by(endpoint)
         if (
             not admin
+            and not dashboards
             and operation not in delegated.operations
             and printer_operation not in delegated.printer_operations
         ):

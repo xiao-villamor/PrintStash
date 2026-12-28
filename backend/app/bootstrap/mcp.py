@@ -32,6 +32,7 @@ from starlette.routing import Route
 
 from app.api.mcp_oauth import McpOAuthBrowser
 from app.bootstrap.mcp_admin import register_admin_tools
+from app.bootstrap.mcp_dashboards import register_dashboard_tools
 from app.bootstrap.mcp_library import (
     register_catalog_tools,
     register_discovery_tools,
@@ -58,6 +59,7 @@ from app.modules.administration.mcp_access import is_mcp_resource
 from app.modules.identity.mcp_oauth import (
     ADMIN_SCOPE,
     CONSENT_PATH,
+    DASHBOARDS_SCOPE,
     EDIT_SCOPE,
     PRINTER_CONTROL_SCOPE,
     PRINTER_QUEUE_SCOPE,
@@ -74,6 +76,7 @@ See https://www.printstash.org/en/docs/guides/mcp-clients/ for setup and workflo
 - To change the startup page, share the prepare_startup_page link. The user must confirm it in their browser. Gallery is labelled Library in Settings.
 - Use list_projects and get_project for multipart assemblies, parts and guides. Use list_printer_jobs for printer history and get_print_job for one attempt.
 - Use get_home_overview for visible library totals and recent Models. Use get_collection for a collection's ancestors, and get_design_version with IDs from list_design_versions for one version's history.
+- To build a Statistics dashboard, check list_dashboard_metrics, then use create_dashboard. Read a dashboard with get_dashboard before update_dashboard, which replaces its whole list of panels. For Home, read get_home_layout and share the prepare_home_layout link. The user reviews and saves the layout in PrintStash.
 - Use search_models for catalog text and find_models for purpose or outer dimensions. Inspect files with get_model, then request the original with get_download_link. Verify holes and clearance from the source before claiming a fit.
 - Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project. Record where a design came from with update_model source_url.
 - After slicing a Model, add the G-code with upload_revision, or prepare_revision_upload above 2 MiB. The revision needs a test print. Only a person can mark it known good in PrintStash.
@@ -133,7 +136,18 @@ def _identity(token: AccessToken) -> DelegatedMCPIdentity:
         printer_operations=frozenset(
             PRINTER_OPERATIONS[s] for s in token.scopes if s in PRINTER_OPERATIONS
         ),
+        dashboards=DASHBOARDS_SCOPE in token.scopes,
     )
+
+
+def refusal(response: httpx.Response) -> str:
+    """What a tool reports for a refused call: the status and the API's own code."""
+    status = f"PrintStash returned HTTP {response.status_code}"
+    try:
+        detail = response.json()["detail"]
+    except ValueError, KeyError, TypeError:
+        return f"{status}."
+    return f"{status}: {detail}" if isinstance(detail, str) else f"{status}."
 
 
 def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
@@ -177,11 +191,14 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         finally:
             delegated_mcp_identity.reset(context)
         if response.is_error:
-            raise ToolError(f"PrintStash returned HTTP {response.status_code}.")
+            raise ToolError(refusal(response))
         return response
 
     register_printer_tools(server, request)
     register_home_tools(
+        server, request, config.issuer, lambda: _identity(current_token()).user_id
+    )
+    register_dashboard_tools(
         server, request, config.issuer, lambda: _identity(current_token()).user_id
     )
     register_catalog_tools(server, request, config.issuer)
