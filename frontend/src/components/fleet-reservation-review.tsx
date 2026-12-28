@@ -23,7 +23,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { getUser } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
-import { dispatchName, parseApiInstant } from "@/lib/format";
+import { parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { uiText, type MessageKey } from "@/lib/locale";
@@ -125,9 +125,7 @@ function jobLabel(row: ReservationQueueIdentity, jobs: readonly PrintJobRead[]) 
   const local = jobs.find((job) => job.id === row.job_id && job.file_id === row.file_id);
   return [
     uiText("fleet.reservations.job", { id: row.job_id }),
-    local
-      ? dispatchName(local.remote_filename)
-      : uiText("fleet.reservations.file", { id: row.file_id }),
+    local ? local.display_name : uiText("fleet.reservations.file", { id: row.file_id }),
   ].join(" · ");
 }
 

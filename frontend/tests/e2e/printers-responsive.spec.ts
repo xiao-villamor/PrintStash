@@ -468,6 +468,7 @@ test.describe("Printer details", () => {
           json: Array.from({ length: 20 }, (_, i) => ({
             ...record,
             id: i + 1,
+            display_name: `part-${i}.gcode`,
             remote_filename: `part-${i}.gcode`,
             original_filename: `part-${i}.gcode`,
           })),

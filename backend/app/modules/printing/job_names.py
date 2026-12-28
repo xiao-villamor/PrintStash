@@ -1,0 +1,97 @@
+"""What people call a print job.
+
+A printer gets an ASCII delivery name that its firmware can store, so a Chinese
+or Cyrillic filename loses its own words there. A job is named after the Library
+file behind it, and by the printer's name only when no file is known.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from itertools import batched
+from pathlib import PurePosixPath
+
+from sqlalchemy import NotNullable
+from sqlmodel import Session, col, select
+
+from app.db.models import CollectionRole, File, FileType, Model, PrintJob, User
+from app.modules.identity import rbac
+from app.modules.printing.revision_names import VaultMarker, delivered_stem
+
+
+@dataclass(frozen=True, slots=True)
+class JobFile:
+    """The file behind a job; ``name`` is None when the reader may not see it."""
+
+    file_type: FileType
+    name: str | None
+
+
+def job_files(
+    session: Session, reader: User | None, jobs: Iterable[PrintJob]
+) -> dict[int, JobFile]:
+    """The file of every job, read in bounded batches. No *reader* sees them all."""
+    found: dict[int, JobFile] = {}
+    for ids in batched({job.file_id for job in jobs}, 500, strict=False):
+        rows = session.exec(
+            select(
+                NotNullable(col(File.id)),
+                col(File.file_type),
+                col(File.original_filename),
+                col(Model.collection_id),
+            )
+            .join(Model, col(Model.id) == col(File.model_id))
+            .where(col(File.id).in_(ids))
+        ).all()
+        roles = (
+            rbac.effective_roles_for_collections(
+                session, reader, (collection_id for *_, collection_id in rows)
+            )
+            if reader is not None
+            else {}
+        )
+        for file_id, file_type, name, collection_id in rows:
+            readable = reader is None or rbac.role_allows(
+                roles[collection_id], CollectionRole.VIEW
+            )
+            found[file_id] = JobFile(file_type, name if readable else None)
+    return found
+
+
+def reported_name(remote_name: str) -> str:
+    """A printer's own name for a file, without the marker a delivery adds."""
+    if VaultMarker.read(remote_name) is None:
+        return remote_name
+    return f"{delivered_stem(remote_name)}{PurePosixPath(remote_name).suffix}"
+
+
+def display_name(job: PrintJob, file: JobFile | None) -> str:
+    """The Library name of the file and plate *job* was sent as.
+
+    A job without a delivery name of ours, such as one started at the printer,
+    keeps the name the printer gave.
+    """
+    marker = VaultMarker.read(job.remote_filename)
+    if (
+        marker is None
+        or marker.file_id != job.file_id
+        or file is None
+        or file.name is None
+    ):
+        return reported_name(job.remote_filename)
+    plate = f"-plate-{job.plate_index}" if job.plate_index is not None else ""
+    suffix = PurePosixPath(job.remote_filename).suffix
+    return f"{PurePosixPath(file.name).stem}{plate}{suffix}"
+
+
+def delivers(job: PrintJob, reported: str) -> bool:
+    """Whether *reported* is the file *job* sent, however the printer spells it."""
+    if job.remote_filename == reported:
+        return True
+    marker = VaultMarker.read(reported)
+    return (
+        marker is not None
+        and marker == VaultMarker.read(job.remote_filename)
+        and delivered_stem(reported) == delivered_stem(job.remote_filename)
+    )

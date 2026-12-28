@@ -489,6 +489,23 @@ class TestBatchTags:
         db_session.expire_all()
         assert _tag_slugs(db_session, model.id) == {"beta"}
 
+    def test_removes_the_named_tag_among_shared_slugs(
+        self, client: TestClient, db_session: Session, auth_headers, model_in
+    ) -> None:
+        model = model_in("Planter", None)
+        for tag in taxonomy.resolve_or_create_tags(db_session, ["实用", "送人"]):
+            db_session.add(ModelTagLink(model_id=model.id, tag_id=tag.id))
+        db_session.commit()
+
+        client.post(
+            "/api/v1/models/batch/tags",
+            headers=auth_headers,
+            json={"model_ids": [model.id], "remove": ["送人", "花盆"]},
+        )
+
+        response = client.get(f"/api/v1/models/{model.id}", headers=auth_headers)
+        assert response.json()["tags"] == ["实用"]
+
     def test_ignores_a_blank_remove_entry(
         self, client: TestClient, db_session: Session, auth_headers, model_in
     ) -> None:

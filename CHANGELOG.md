@@ -57,6 +57,7 @@
 
 ### Changed
 
+- **A calmer Queue map.** An unassigned job no longer draws a line to every printer. Its rule says how many printers it can use, and selecting the job or a printer shows the possible routes. Lines turn at right angles in the space between columns, and the map fits again when a printer card grows.
 - **[Language settings](docs/first-run.md#change-the-language).** Search Settings for a language by its own name to find the language picker. Printer controls, multipart builds and file imports use clearer wording across the five translations. Simplified Chinese now distinguishes a G-code Revision from a Design Version. The spool calculator accepts decimal commas and points. Shorter time labels keep the layer height visible on German library cards.
 
 - **The Model header is quieter.** Favorite sits beside the Model's name, and Edit details moves into **More**, so the header keeps only text commands such as Compare and New version.
@@ -88,6 +89,8 @@
 
 ### Fixed
 
+- **Tags in any alphabet.** Tags such as 送人 and 实用 no longer merge into the first one created, and neither do `PLA` and `PLA+`. Before, tagging a Model with one of them added the other, and removing a tag from several Models could take off the wrong one. Names that differ only in case, spaces, hyphens or underscores are still one tag. Tags that already merged keep the name they have.
+- **Job names in the queue.** The queue, the Fleet table and map, printer cards and Home now call a print job by its file name in the Library. A name in Chinese, Cyrillic or another alphabet lost those characters, so many jobs read `0.2mm_PLA.gcode`. Printers still receive a plain name that their firmware can store. API clients can read the new `display_name` of a job. `current_job_name` and `next_job_name` in `/api/v1/fleet/summary` now carry this name instead of the delivery name.
 - **Smoother dialogs and menus.** Dialogs, menus and the selection bar grow and fade together instead of jumping to full size on the first frame. A photo or PDF attachment starts loading when you point at it and fades in, without a blank panel first.
 - Pending Imports keep working when a reboot or remount changes the device number of the staging volume, as ZFS can. Before, PrintStash refused the unchanged files, so they could be neither imported nor dismissed. Startup now proves each file by its SHA-256 and accepts it again. A replaced file is still refused. Deleting stored files and checking local backups no longer depend on that number either. [#1063](https://github.com/xiao-villamor/PrintStash/issues/1063)
 - With SQLite, searches find names in Cyrillic, Greek or accented letters in any case. The collection pickers in the app and the browser extension missed them even when the name was typed exactly. This covers collections, Models, multipart models, documents, the Library outliner and cost records. Document and multipart searches now treat `%` and `_` as ordinary characters. [#1064](https://github.com/xiao-villamor/PrintStash/issues/1064)

@@ -18,6 +18,7 @@ import { useCollectionLookup, useCollectionSearch, useTags } from "@/lib/queries
 import { CollectionPicker } from "@/components/collection-picker";
 import { toast } from "@/lib/toast";
 import { createTask } from "@/lib/task-center";
+import { tagKey } from "@/lib/tag-names";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { formatBytes } from "@/lib/format";
@@ -292,13 +293,11 @@ export function UploadModal({
 
   const trimmedTagInput = tagInput.trim();
   const tagQuery = trimmedTagInput.toLowerCase();
-  const matchingTag = tags.find(
-    (tag) => tag.name.toLowerCase() === tagQuery || tag.slug === trimmedTagInput,
-  );
+  const matchingTag = tags.find((tag) => tagKey(tag.name) === tagKey(trimmedTagInput));
   const filteredTags = tags.filter(
     (tag) =>
-      !selectedTags.includes(tag.slug) &&
-      (tag.name.toLowerCase().includes(tagQuery) || tag.slug === trimmedTagInput),
+      !selectedTags.includes(tag.name) &&
+      (tag.name.toLowerCase().includes(tagQuery) || tag === matchingTag),
   );
 
   const canCreateNewTag = trimmedTagInput.length > 0 && !matchingTag;
@@ -309,7 +308,7 @@ export function UploadModal({
     onClose: () => setTagSuggestionsOpen(false),
     onSelect: (i) => {
       if (i < shownTags.length) {
-        toggleTag(shownTags[i].slug);
+        toggleTag(shownTags[i].name);
       } else {
         doCreateTag();
       }
@@ -524,7 +523,7 @@ export function UploadModal({
   async function doCreateTag() {
     if (!trimmedTagInput) return;
     if (matchingTag) {
-      if (!selectedTags.includes(matchingTag.slug)) toggleTag(matchingTag.slug);
+      if (!selectedTags.includes(matchingTag.name)) toggleTag(matchingTag.name);
       return;
     }
     const scope = tagScope.current;
@@ -534,7 +533,7 @@ export function UploadModal({
       if (scope !== tagScope.current) return;
       // createTag invalidates the query cache → useTags() refetches the new
       // tag; we just select it here.
-      setSelectedTags((p) => [...p, t.slug]);
+      setSelectedTags((p) => [...p, t.name]);
     } catch (err) {
       if (scope !== tagScope.current) return;
       // 401 is surfaced by AuthBanner; duplicate slug is harmless.
@@ -545,8 +544,8 @@ export function UploadModal({
     }
   }
 
-  function toggleTag(slug: string) {
-    setSelectedTags((p) => (p.includes(slug) ? p.filter((s) => s !== slug) : [...p, slug]));
+  function toggleTag(name: string) {
+    setSelectedTags((p) => (p.includes(name) ? p.filter((n) => n !== name) : [...p, name]));
   }
 
   return (
@@ -937,11 +936,10 @@ export function UploadModal({
                             if (event.target === event.currentTarget) tagField.current?.focus();
                           }}
                         >
-                          {selectedTags.map((slug) => {
-                            const name = tags.find((tag) => tag.slug === slug)?.name ?? slug;
+                          {selectedTags.map((name) => {
                             return (
                               <span
-                                key={slug}
+                                key={name}
                                 className="inline-flex min-w-0 max-w-full items-center gap-1 bg-accent py-0.5 pl-1.5 pr-1 text-xs text-accent-foreground"
                               >
                                 <span className="truncate" title={name}>
@@ -949,7 +947,7 @@ export function UploadModal({
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => toggleTag(slug)}
+                                  onClick={() => toggleTag(name)}
                                   aria-label={uiText("Remove {value1}", { value1: name })}
                                   className="flex h-4 w-4 shrink-0 items-center justify-center hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 >
@@ -994,7 +992,7 @@ export function UploadModal({
                             type="button"
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={() => {
-                              toggleTag(tag.slug);
+                              toggleTag(tag.name);
                               setTagInput("");
                               tagField.current?.focus();
                             }}

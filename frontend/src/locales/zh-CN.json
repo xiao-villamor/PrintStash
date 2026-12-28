@@ -401,6 +401,10 @@
   "fleet.periodTotal": "合计",
   "fleet.allPrinters": "所有打印机",
   "fleet.utilization": "打印机利用率",
+  "fleet.routing.possibleRoute": "可选去向",
+  "fleet.routing.printerCount": {
+    "other": "{count} 台打印机"
+  },
   "telemetry.samples": "采样数",
   "telemetry.missedSamples": "缺失样本数",
   "telemetry.nozzlePeak": "热端最高温度（°C）",
@@ -550,7 +554,6 @@
   "Edit routing": "编辑分配规则",
   "Filter jobs": "筛选任务",
   "Assigned route": "任务去向",
-  "Registered connection": "已登记的连接",
   "Drag a queued job’s port to a printer, or select the job and edit its routing.": "将排队任务的连接点拖到打印机上，或选择任务后编辑分配规则。",
   "Farm routing": "打印机群调度",
   "Map": "调度图",

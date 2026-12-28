@@ -411,6 +411,11 @@
   "fleet.periodTotal": "Total",
   "fleet.allPrinters": "All printers",
   "fleet.utilization": "Printer utilization",
+  "fleet.routing.possibleRoute": "Possible route",
+  "fleet.routing.printerCount": {
+    "one": "{count} printer",
+    "other": "{count} printers"
+  },
   "telemetry.samples": "Samples",
   "telemetry.missedSamples": "Missing samples",
   "telemetry.nozzlePeak": "Hotend peak (°C)",
@@ -560,7 +565,6 @@
   "Edit routing": "Edit routing",
   "Filter jobs": "Filter jobs",
   "Assigned route": "Assigned route",
-  "Registered connection": "Registered connection",
   "Drag a queued job’s port to a printer, or select the job and edit its routing.": "Drag a queued job’s port to a printer, or select the job and edit its routing.",
   "Farm routing": "Farm routing",
   "Map": "Map",

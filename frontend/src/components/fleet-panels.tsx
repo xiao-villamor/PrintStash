@@ -3,7 +3,7 @@ import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries
 import { knownUiText } from "@/lib/locale";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
-import { dispatchName, parseApiInstant } from "@/lib/format";
+import { parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import {
   useCallback,
@@ -237,7 +237,7 @@ function FarmDispatchBoard({
                     className={row.current_job_name ? "farm-job-name" : "text-muted-foreground"}
                   >
                     {row.current_job_name ? (
-                      <span title={row.current_job_name}>{dispatchName(row.current_job_name)}</span>
+                      <span title={row.current_job_name}>{row.current_job_name}</span>
                     ) : (
                       uiText("No active print")
                     )}
@@ -266,7 +266,7 @@ function FarmDispatchBoard({
                 <td data-label={uiText("Next job")}>
                   <span className={row.next_job_name ? "farm-job-name" : "text-muted-foreground"}>
                     {row.next_job_name ? (
-                      <span title={row.next_job_name}>{dispatchName(row.next_job_name)}</span>
+                      <span title={row.next_job_name}>{row.next_job_name}</span>
                     ) : (
                       uiText("No queued job")
                     )}
@@ -392,7 +392,7 @@ export function FleetQueuePanel({
     (job: PrintJobRead) => {
       if (!canReviewStock || !job.stock_held) return null;
       const label = uiText("fleet.reservations.reviewFor", {
-        name: dispatchName(job.remote_filename),
+        name: job.display_name,
       });
       return (
         <Button
@@ -741,7 +741,7 @@ export function FleetQueuePanel({
         <Button
           variant="outline"
           size="sm"
-          aria-label={uiText("Release {value1}", { value1: dispatchName(job.remote_filename) })}
+          aria-label={uiText("Release {value1}", { value1: job.display_name })}
           disabled={busy === job.id}
           onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "release"))}
         >
@@ -861,7 +861,7 @@ export function FleetQueuePanel({
             resolveTarget &&
             uiText(
               "Use this only when the printer is no longer running {value1}. This updates PrintStash history; it does not send a command to the printer.",
-              { value1: String(resolveTarget.remote_filename) },
+              { value1: resolveTarget.display_name },
             )
           }
           footer={
@@ -968,7 +968,7 @@ export function FleetQueuePanel({
             <div className="space-y-5">
               <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-4 bg-plate p-4 text-field">
                 <dt className="text-muted-foreground">{uiText("Revision")}</dt>
-                <dd className="break-all font-medium">{editTarget.remote_filename}</dd>
+                <dd className="break-all font-medium">{editTarget.display_name}</dd>
               </dl>
               <fieldset className="space-y-4 border-t border-border pt-4">
                 <legend className="pr-3 text-sm font-semibold">{uiText("Routing")}</legend>
@@ -1089,7 +1089,7 @@ export function FleetQueuePanel({
           {editReview && editTarget && (
             <ul className="space-y-1 text-sm wrap-anywhere">
               {mismatchReviewFacts(
-                editTarget.remote_filename,
+                editTarget.display_name,
                 draftPlate ?? null,
                 [editReview.mismatch],
                 (id) => printerNames.get(id),

@@ -77,6 +77,7 @@ test.describe("project feed assignment", () => {
       model_id: 1,
       printer_id: 77,
       plate_index: 2,
+      display_name: "project.gcode.3mf",
       remote_filename: "project.gcode.3mf",
       state: "queued",
       source: "vault",

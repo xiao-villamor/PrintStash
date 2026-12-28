@@ -9,6 +9,7 @@ import { ReadFailed } from "../e2e-real/observer/session";
 import type { StoredModel } from "../e2e-real/observer/judge";
 import {
   givenName,
+  sentName,
   readWorkshop,
   withDigests,
   withFilament,
@@ -204,5 +205,12 @@ describe("the name of a file on a printer", () => {
     { remote: "existing.gcode", given: "existing.gcode" },
   ])("is told as its user knows it: $remote", ({ remote, given }) => {
     expect(givenName(remote)).toBe(given);
+  });
+
+  it.each([
+    { given: "wedge.gcode", sent: "wedge.gcode" },
+    { given: "slice 7 .gcode", sent: "slice-7.gcode" },
+  ])("is compared as its printer knows it: $given", ({ given, sent }) => {
+    expect(sentName(given)).toBe(sent);
   });
 });

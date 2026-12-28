@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import { Printer3D } from "@/components/ui/printer-3d";
 import type { updateFleetJob } from "@/lib/api";
-import { dispatchName } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { knownUiText, uiText } from "@/lib/locale";
 import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
@@ -54,7 +53,7 @@ export const WaitingJobs = memo(function WaitingJobs({
       actions={(job, index) => {
         const laneIndex = queue.indices[index];
         const laneSize = queue.sizes[job.priority ?? "normal"];
-        const name = { value1: String(job.remote_filename) };
+        const name = { value1: job.display_name };
         return (
           <>
             <div className="flex basis-full justify-end empty:hidden">{releaseAction(job)}</div>
@@ -143,8 +142,8 @@ export function QueueSection({
           <FileBox size={17} />
         </span>
         <div>
-          <strong title={job.remote_filename}>
-            {dispatchName(job.remote_filename)}
+          <strong title={job.display_name}>
+            {job.display_name}
             {job.copy_index != null
               ? uiText(" · copy {value1}", { value1: String(job.copy_index) })
               : ""}

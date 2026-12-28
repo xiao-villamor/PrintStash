@@ -411,6 +411,11 @@
   "fleet.periodTotal": "Total",
   "fleet.allPrinters": "Todas las impresoras",
   "fleet.utilization": "Utilización de impresoras",
+  "fleet.routing.possibleRoute": "Ruta posible",
+  "fleet.routing.printerCount": {
+    "one": "{count} impresora",
+    "other": "{count} impresoras"
+  },
   "telemetry.samples": "Muestras",
   "telemetry.missedSamples": "Muestras perdidas",
   "telemetry.nozzlePeak": "Máximo del fusor (°C)",
@@ -560,7 +565,6 @@
   "Edit routing": "Editar enrutamiento",
   "Filter jobs": "Filtrar trabajos",
   "Assigned route": "Ruta asignada",
-  "Registered connection": "Conexión registrada",
   "Drag a queued job’s port to a printer, or select the job and edit its routing.": "Arrastra el puerto de un trabajo en cola hasta una impresora, o selecciona el trabajo y edita su ruta.",
   "Farm routing": "Enrutamiento de la granja",
   "Map": "Mapa",

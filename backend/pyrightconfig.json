@@ -195,6 +195,7 @@
     "app/modules/printing/fleet_summary.py",
     "app/modules/printing/history_sync.py",
     "app/modules/printing/job_import.py",
+    "app/modules/printing/job_names.py",
     "app/modules/printing/jobs.py",
     "app/modules/printing/material_reports.py",
     "app/modules/printing/materials.py",

@@ -19,6 +19,7 @@ import {
   waitForImportJob,
   type TaskItem,
 } from "@/lib/task-center";
+import { tagFormValue } from "@/lib/tag-names";
 import { toast } from "@/lib/toast";
 import { releaseTaskUpload, stopTaskUpload, taskUploadController } from "@/lib/upload-activity";
 import { createUploadRetry } from "@/lib/upload-retry";
@@ -220,7 +221,7 @@ export async function runModelUpload(
         target_role: "new_model",
         model_name: name || file.name,
         collection: collection || undefined,
-        tags: tagsForUpload.length ? tagsForUpload.join(",") : undefined,
+        tags: tagFormValue(tagsForUpload),
         source_hash: sourceHash,
         target_library_id: libraryId === "" ? undefined : libraryId,
       },

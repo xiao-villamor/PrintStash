@@ -1047,6 +1047,26 @@ describe("pending upload tags", () => {
     }
   });
 
+  it("sends the names of chosen tags, not the slugs their names share", async () => {
+    const user = userEvent.setup();
+    const tags = [
+      aTag({ id: 1, name: "实用", slug: "model" }),
+      aTag({ id: 2, name: "送人", slug: "model-2" }),
+    ];
+    const view = renderUpload({
+      seed: [[queryKeys.tags, tags]],
+      routes: { "GET /api/v1/tags": json(tags) },
+    });
+    await user.upload(fileInputs(view.container)[0], new File(["x"], "cube.stl"));
+
+    await user.type(screen.getByPlaceholderText("Add tags"), "送");
+    await user.click(screen.getByRole("option", { name: /送人/ }));
+    await user.click(screen.getByRole("button", { name: "Upload to Library" }));
+
+    await waitFor(() => expect(view.uploadRequests()).toHaveLength(1));
+    expect(view.uploadRequests()[0].tags).toBe("送人");
+  });
+
   it("rejects a direct form submission while tag creation is pending", async () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<Response>();

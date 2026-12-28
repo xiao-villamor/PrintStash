@@ -2,42 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Callable, Iterable, List, Mapping, Optional, TypeVar
+import re
+import unicodedata
+from typing import Callable, Iterable, List, Mapping, Optional
 
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, SQLModel, col, select
-from sqlmodel.sql.expression import SelectOfScalar
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import Collection, Tag
 from app.db.projections import NEW_COLLECTION, content_changed
 from app.db.scopes import live, trashed
+from app.db.stored_ids import stored_id
 from app.db.text_bounds import column_length
 from app.modules.storage.storage import bounded_slug, ensure_unique_slug, slugify
 
-_Row = TypeVar("_Row", bound=SQLModel)
-
-
-def _insert_or_adopt(
-    session: Session, row: _Row, winner: SelectOfScalar[_Row]
-) -> tuple[_Row, bool]:
-    """Insert *row*, or adopt the row a concurrent writer committed first.
-
-    Two imports into the same new folder both miss the lookup and both insert;
-    the unique index refuses the second. The savepoint keeps the caller's
-    transaction usable, and the winner's row is what the loser meant to create.
-    Returns the row and whether this call created it.
-    """
-    try:
-        with session.begin_nested():
-            session.add(row)
-            session.flush()
-    except IntegrityError:
-        adopted = session.exec(winner).first()
-        if adopted is None:
-            raise
-        return adopted, False
-    return row, True
+_TAG_SEPARATORS = re.compile(r"[\s,_-]+")
 
 
 def collection_slug(name: str) -> str:
@@ -439,70 +419,105 @@ def subtree_totals(direct: Mapping[str, int]) -> dict[str, int]:
     return totals
 
 
-def resolve_or_create_tags(session: Session, names: Iterable[str]) -> List[Tag]:
-    """Map a list of tag names to Tag rows, creating any that don't exist."""
-    out: List[Tag] = []
-    seen: set[str] = set()
+def _tag_key(name: str) -> str:
+    """What two spellings of one tag share: case and separators do not count.
+
+    A comma counts as a separator because form fields join tag names with it.
+    """
+    folded = unicodedata.normalize("NFC", name).casefold()
+    return _TAG_SEPARATORS.sub("-", folded).strip("-")
+
+
+def find_tag(session: Session, name: str) -> Optional[Tag]:
+    """The tag called *name*, trashed ones included, in any spelling of it.
+
+    Names that share a slug are different tags: every CJK or Cyrillic name slugs
+    to ``model``, and ``PLA+`` slugs like ``PLA``. The slug only narrows the
+    rows whose names are compared.
+    """
+    exact = session.exec(select(Tag).where(Tag.name == name)).first()
+    if exact is not None:
+        return exact
+    slug, key = tag_slug(name), _tag_key(name)
+    sharing_slug = session.exec(
+        select(col(Tag.id), col(Tag.name))
+        .where(
+            (col(Tag.slug) == slug)
+            | col(Tag.slug).startswith(f"{slug}-", autoescape=True)
+        )
+        .order_by(col(Tag.id))
+    )
+    found = next(
+        (tag_id for tag_id, other in sharing_slug if _tag_key(other) == key), None
+    )
+    return session.get(Tag, found) if found is not None else None
+
+
+def _free_tag_slug(session: Session, name: str) -> str:
+    def taken(slug: str) -> bool:
+        return session.exec(select(Tag.id).where(Tag.slug == slug)).first() is not None
+
+    return ensure_unique_slug(tag_slug(name), taken, max_length=column_length(Tag.slug))
+
+
+def add_tag(session: Session, name: str) -> tuple[Tag, bool]:
+    """Insert the tag called *name*, the caller having found none.
+
+    Two imports can add tags at once. The loser of the unique index adopts the
+    winner's tag when it is the same one, or takes the next free slug. Returns
+    the tag and whether this call created it. Flushes and leaves the commit to
+    the caller.
+    """
+    for _attempt in range(_PLACEMENT_ATTEMPTS):
+        created = Tag(name=tag_name(name), slug=_free_tag_slug(session, name))
+        try:
+            with session.begin_nested():
+                session.add(created)
+                session.flush()
+        except IntegrityError:
+            winner = find_tag(session, name)
+            if winner is not None:
+                return winner, False
+            continue
+        return created, True
+    raise OperationError("tag_busy", kind=ErrorKind.BUSY)
+
+
+def _resolve_tags(session: Session, names: Iterable[str]) -> tuple[List[Tag], bool]:
+    """The live tag of each name, once, and whether any row changed."""
+    tags: dict[int, Tag] = {}
+    changed = False
     for raw in names:
         name = raw.strip()
         if not name:
             continue
-        slug = tag_slug(name)
-        if slug in seen:
-            continue
-        seen.add(slug)
-        with_slug = select(Tag).where(Tag.slug == slug)
-        existing = session.exec(with_slug).first()
-        if existing is None:
-            existing, created = _insert_or_adopt(
-                session, Tag(name=tag_name(name), slug=slug), with_slug
-            )
-            if created:
-                session.commit()
-                session.refresh(existing)
-        if existing.deleted_at is not None:
-            # Revive a trashed tag rather than linking a model to a dead row
-            # (mirrors resolve_or_create_collection). Otherwise the link points
-            # at a tag that list_tags hides via live(Tag) — a ghost tag.
-            existing.deleted_at = None
-            existing.deleted_by = None
-            session.add(existing)
-            session.commit()
-            session.refresh(existing)
-        out.append(existing)
-    return out
+        tag = find_tag(session, name)
+        if tag is None:
+            tag, created = add_tag(session, name)
+            changed = changed or created
+        if tag.deleted_at is not None:
+            tag.deleted_at = None
+            tag.deleted_by = None
+            session.add(tag)
+            session.flush()
+            changed = True
+        tags[stored_id(tag)] = tag
+    return list(tags.values()), changed
+
+
+def resolve_or_create_tags(session: Session, names: Iterable[str]) -> List[Tag]:
+    """Map tag names to live tags, committing any it creates or revives."""
+    tags, changed = _resolve_tags(session, names)
+    if changed:
+        session.commit()
+    return tags
 
 
 def resolve_or_create_tags_in_transaction(
     session: Session, names: Iterable[str]
 ) -> List[Tag]:
     """Resolve live tags without committing the caller's transaction."""
-    out: List[Tag] = []
-    seen: set[str] = set()
-    for raw in names:
-        name = raw.strip()
-        slug = tag_slug(name)
-        if not name or not slug or slug in seen:
-            continue
-        seen.add(slug)
-        existing = session.exec(select(Tag).where(Tag.slug == slug, live(Tag))).first()
-        if existing is None:
-            existing = session.exec(
-                select(Tag).where(Tag.slug == slug, trashed(Tag))
-            ).first()
-        if existing is None:
-            existing, _ = _insert_or_adopt(
-                session,
-                Tag(name=tag_name(name), slug=slug),
-                select(Tag).where(Tag.slug == slug),
-            )
-        if existing.deleted_at is not None:
-            existing.deleted_at = None
-            existing.deleted_by = None
-            session.add(existing)
-            session.flush()
-        out.append(existing)
-    return out
+    return _resolve_tags(session, names)[0]
 
 
 def parse_tag_input(value: Optional[str]) -> List[str]:
