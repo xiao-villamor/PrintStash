@@ -38,8 +38,8 @@ export function AttachmentRail({
                 title={document.name}
                 onClick={() => onSelect(document.id)}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-md p-1.5 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
-                  current && "bg-accent text-accent-foreground hover:bg-accent",
+                  "flex w-full items-center gap-3 rounded-md p-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                  current ? "bg-accent text-accent-foreground" : "hover:bg-muted",
                 )}
               >
                 <AttachmentThumbnail document={document} className="size-11 shrink-0" />

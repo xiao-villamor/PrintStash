@@ -92,7 +92,7 @@ export function PhotoGrid({ documents, onOpen, onDelete }: ListProps) {
           >
             <AttachmentThumbnail
               document={document}
-              className="aspect-4/3 w-full border border-border hover:border-border-strong"
+              className="aspect-4/3 w-full rounded-md border border-border hover:border-border-strong"
             />
           </Link>
           <div className="mt-1 flex min-h-8 items-center gap-1">
