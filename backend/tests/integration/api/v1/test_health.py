@@ -46,11 +46,17 @@ from app.db.models import (
     PrintJobState,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_inventory import (
+    ProviderCapacityEvidence,
+    StorageInventory,
+    VolumeEvidence,
+)
 from tests.factories import (
     build_file,
     build_job,
     build_model,
     build_print_job,
+    build_storage_inventory_sample,
     printer_config,
 )
 from tests.integration.conftest import UserHeaders
@@ -254,6 +260,76 @@ class TestHealthDetails:
             "active_reservations": 0,
             "recent_admission_failures": 0,
         }
+
+    @pytest.mark.parametrize(
+        ("days", "provider", "expected"),
+        [
+            pytest.param(
+                1,
+                {},
+                {"capacity_known": True, "capacity_stale": False, "forecast": False},
+                id="new-installation",
+            ),
+            pytest.param(
+                9,
+                {"status": "stale", "available_bytes": 10**9},
+                {"capacity_known": True, "capacity_stale": True, "forecast": True},
+                id="growing-on-a-stale-provider",
+            ),
+        ],
+    )
+    def test_reports_capacity_from_the_inventory(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        days: int,
+        provider: dict[str, Any],
+        expected: dict[str, bool],
+    ) -> None:
+        now = utcnow()
+        for day in range(days):
+            sampled_at = now - timedelta(days=day)
+            owned = (days - day) * 1000
+            evidence = StorageInventory(
+                generated_at=sampled_at,
+                target_ref="vault",
+                buckets=[],
+                logical_bytes=owned,
+                external_referenced_bytes=0,
+                unique_owned_bytes=owned,
+                unknown_object_count=0,
+                temporary_bytes=0,
+                backup_bytes=0,
+                provider_capacity=ProviderCapacityEvidence(**provider),
+                volumes=[
+                    VolumeEvidence(
+                        domain_id="disk",
+                        roles=["vault"],
+                        free_bytes=5000,
+                        headroom_bytes=500,
+                    )
+                ],
+            )
+            build_storage_inventory_sample(
+                db_session,
+                target_ref="vault",
+                sampled_at=sampled_at,
+                owned_bytes=owned,
+                evidence_json=evidence.model_dump_json(),
+            )
+
+        body = client.get("/api/v1/health/details", headers=auth_headers).json()
+
+        capacity = body["components"]["capacity"]
+        assert capacity["ok"] is True, capacity
+        assert {
+            "capacity_known": capacity["capacity_known"],
+            "capacity_stale": capacity["capacity_stale"],
+            "forecast": capacity["forecast_available"],
+        } == expected
+        assert capacity["headroom_threshold_bytes"] == 500
+        assert 0 <= capacity["inventory_age_seconds"] < 300
 
     def test_reports_hardlinkless_staging_warning(
         self, client, auth_headers, local_storage, monkeypatch

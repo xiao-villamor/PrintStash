@@ -316,6 +316,26 @@ class TestExecuteRun:
         assert run.state == VaultAuditRunState.FAILED
         assert run.error_code == "audit_failed"
 
+    def test_execute_run_without_capacity_frees_the_audit_slot(
+        self, db_session: Session
+    ) -> None:
+        user = _make_user(db_session, "exec-no-room")
+        run, _created = vault_audit.create_run(
+            db_session, user.id, VaultAuditMode.QUICK
+        )
+        _make_file(db_session, _make_model(db_session, "huge"), size_bytes=2**62)
+
+        vault_audit.execute_run(run.id)
+
+        db_session.refresh(run)
+        assert run.state == VaultAuditRunState.FAILED
+        assert run.error_code == "storage_capacity_exceeded"
+        assert run.finished_at is not None
+        _next, created = vault_audit.create_run(
+            db_session, user.id, VaultAuditMode.QUICK
+        )
+        assert created is True
+
     def test_auto_repair_retains_an_active_completed_result(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
