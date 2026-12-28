@@ -582,6 +582,10 @@ The default Klipper dashboard scenario in `fleet.spec.ts` homes and jogs an axis
 applies an override, then preheats, feeds filament, and cools down. It verifies
 the reported position, speed, and extrusion availability from real emulator telemetry.
 
+- `scheduled-start.spec.ts`: queue a print for a chosen time, read its start on the
+  queue after reload, then send it with Start now. A second print takes the
+  cheapest hour of a tariff and moves when a new revision changes that hour.
+
 `printer-sections.spec.ts` exercises the combined per-printer materials and maintenance
 workspace on the Moonraker emulator, persists routing and notes, and verifies
 Diagnostics and browser history at the desktop viewport.
