@@ -4,8 +4,8 @@ import { useEffect } from "react";
 import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getFilePlates, getGcodePlates } from "@/lib/api/plates";
 import { followModel } from "@/lib/events";
-import { getSessionVersion } from "@/lib/session-transport";
 import type { DerivativeState, FilePlates } from "@/types";
+import { noticeRefresh } from "./notice-refresh";
 
 const SETTLED: ReadonlySet<DerivativeState> = new Set(["ready", "skipped", "failed"]);
 
@@ -33,9 +33,8 @@ export function useFilePlates(modelId: number, fileId: number | null): FilePlate
   const query = useQuery(filePlatesOptions(fileId));
   useEffect(() => {
     if (fileId === null) return;
-    const session = getSessionVersion();
-    return followModel(modelId, (notice) => {
-      if (session !== getSessionVersion()) return;
+    const refresh = noticeRefresh(client, filePlatesKeys.file(fileId));
+    const unfollow = followModel(modelId, (notice) => {
       const cached = client.getQueryData(filePlatesOptions(fileId).queryKey);
       if (
         notice.type === "resync" ||
@@ -45,8 +44,12 @@ export function useFilePlates(modelId: number, fileId: number | null): FilePlate
           notice.file_id === fileId &&
           SETTLED.has(notice.state))
       )
-        void client.invalidateQueries({ queryKey: filePlatesKeys.file(fileId), exact: true });
+        refresh.request();
     });
+    return () => {
+      refresh.stop();
+      unfollow();
+    };
   }, [client, modelId, fileId]);
   return fileId === null ? null : (query.data ?? null);
 }
@@ -65,9 +68,8 @@ export function useGcodePlates(modelId: number, fileId: number | null) {
   const query = useQuery(gcodePlatesOptions(fileId));
   useEffect(() => {
     if (fileId === null) return;
-    const session = getSessionVersion();
-    return followModel(modelId, (notice) => {
-      if (session !== getSessionVersion()) return;
+    const refresh = noticeRefresh(client, gcodePlatesOptions(fileId).queryKey);
+    const unfollow = followModel(modelId, (notice) => {
       // These reads carry no derivative state, so an acknowledgement always rereads.
       if (
         notice.type === "resync" ||
@@ -77,8 +79,12 @@ export function useGcodePlates(modelId: number, fileId: number | null) {
           notice.file_id === fileId &&
           SETTLED.has(notice.state))
       )
-        void client.invalidateQueries({ queryKey: ["gcode-plates", fileId], exact: true });
+        refresh.request();
     });
+    return () => {
+      refresh.stop();
+      unfollow();
+    };
   }, [client, modelId, fileId]);
   return fileId === null ? null : (query.data ?? null);
 }

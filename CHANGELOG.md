@@ -99,6 +99,7 @@ camera gateway. See the [0.18.0 upgrade notes](UPGRADE.md#0180-notes).
 
 ### Fixed
 
+- **Plates of a new 3MF.** The plates and file details of a 3MF you just uploaded no longer stay as pending until you reload when they become ready while the page is opening.
 - **Tags in any alphabet.** Tags such as 送人 and 实用 no longer merge into the first one created, and neither do `PLA` and `PLA+`. Before, tagging a Model with one of them added the other, and removing a tag from several Models could take off the wrong one. Names that differ only in case, spaces, hyphens or underscores are still one tag. Tags that already merged keep the name they have.
 - **Job names in the queue.** The queue, the Fleet table and map, printer cards and Home now call a print job by its file name in the Library. A name in Chinese, Cyrillic or another alphabet lost those characters, so many jobs read `0.2mm_PLA.gcode`. Printers still receive a plain name that their firmware can store. API clients can read the new `display_name` of a job. `current_job_name` and `next_job_name` in `/api/v1/fleet/summary` now carry this name instead of the delivery name.
 - **Smoother dialogs and menus.** Dialogs, menus and the selection bar grow and fade together instead of jumping to full size on the first frame. A photo or PDF attachment starts loading when you point at it and fades in, without a blank panel first.
