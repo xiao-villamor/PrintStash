@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -91,3 +92,15 @@ class OrcaNativeContext(BaseModel):
             if self.source.object_count is None or self.source.object_count < 2:
                 raise ValueError("multi_object_requires_multiple_sources")
         return self
+
+
+class SourceMatch(StrEnum):
+    """Why sliced G-code was not filed under its source Model."""
+
+    AMBIGUOUS = "ambiguous"
+
+
+class StoredNativeContext(OrcaNativeContext):
+    """The context a Revision keeps, with what the server concluded from it."""
+
+    source_match: SourceMatch | None = None

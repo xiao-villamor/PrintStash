@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { JobRetry } from "@/components/job-retry";
 import { StagedInputRecovery } from "@/components/staged-input-recovery";
 
 import { getErrorMessage } from "@/lib/errors";
@@ -20,7 +21,14 @@ import { Link } from "@/lib/link";
 import { useAuth } from "@/lib/auth-context";
 
 import type { TaskItem } from "@/lib/task-center";
-import { needsArchiveReview, taskTitle, taskDetail, updateTask } from "@/lib/task-center";
+import {
+  needsArchiveReview,
+  resumeRetriedJob,
+  retriesInPlace,
+  taskTitle,
+  taskDetail,
+  updateTask,
+} from "@/lib/task-center";
 import { knownUiText } from "@/lib/locale";
 import { requestArchiveReview } from "@/lib/archive-review-events";
 
@@ -246,7 +254,10 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               onDiscard={() => updateTask(task.id, { staging: null, retryable: false })}
             />
           )}
-          {task.retryable && !active && !task.uploadSessionId && (
+          {task.jobId && retriesInPlace(task) && (
+            <JobRetry jobId={task.jobId} onRetried={(job) => resumeRetriedJob(task.id, job)} />
+          )}
+          {task.retryable && !active && !task.uploadSessionId && !retriesInPlace(task) && (
             <Link
               href="/inbox"
               onClick={onNavigate}

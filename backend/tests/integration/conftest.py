@@ -34,6 +34,7 @@ from tests.factories.protocols import (
     APrinterWithAQueue,
     GrantRole,
     HeadersFor,
+    MakeApiKey,
     MakeArtifactLink,
     MakeCapture,
     MakeCaptureSlot,
@@ -134,6 +135,12 @@ def make_user(db_session: Session) -> MakeUser:
     any endpoint's contract, so every access-control row needs one of these.
     """
     return _bound(factories.build_user, db_session)
+
+
+@pytest.fixture
+def make_api_key(db_session: Session) -> MakeApiKey:
+    """A key and the secret a client sends with it."""
+    return _bound(factories.build_api_key, db_session)
 
 
 @pytest.fixture

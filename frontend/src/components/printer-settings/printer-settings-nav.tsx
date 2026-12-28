@@ -16,6 +16,7 @@ export function PrinterSettingsNav({
     { id: "connection", label: uiText("Connection") },
     ...(canEdit ? [{ id: "costing" as const, label: uiText("Print costing") }] : []),
     ...(canSchedule ? [{ id: "scheduling" as const, label: uiText("Scheduling & release") }] : []),
+    ...(canSchedule ? [{ id: "slicer" as const, label: uiText("slicer.title") }] : []),
     { id: "notes", label: uiText("Operator notes") },
   ];
   return (
@@ -29,7 +30,7 @@ export function PrinterSettingsNav({
           }
         >
           {label}
-          {unsaved[id] && (
+          {id !== "slicer" && unsaved[id] && (
             <span
               role="img"
               aria-label={uiText("Unsaved changes")}

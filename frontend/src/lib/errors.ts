@@ -179,6 +179,11 @@ const ERROR_MESSAGES = {
   // Background work
   mesh_workers_exceed_memory:
     "This machine's memory does not fit that many models at once. Choose a smaller number.",
+  slicer_upload_missing: "slicer.refused.uploadMissing",
+  slicer_key_not_allowed: "slicer.refused.keyNotAllowed",
+  slicer_print_cancelled: "slicer.refused.cancelled",
+  slicer_print_interrupted: "slicer.refused.interrupted",
+  slicer_print_restored: "slicer.refused.restored",
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",

@@ -72,6 +72,7 @@ from tests.factories.capture import (
 from tests.factories.identity import (
     PASSWORD,
     bearer,
+    build_api_key,
     build_user,
     grant_camera_role,
     grant_collection_role,
@@ -308,6 +309,7 @@ __all__ = [
     "build_storage_publication_locator",
     "build_tag",
     "build_unowned_file",
+    "build_api_key",
     "build_user",
     "detached_collection",
     "detached_file",

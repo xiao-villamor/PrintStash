@@ -22,6 +22,7 @@ from app.api.errors import (
     operation_error_response,
     storage_access_response,
 )
+from app.api.slicer import router as slicer_router
 from app.api.v1 import api_router
 from app.api.validation import PrintStashAPI, redacts_validation
 from app.api.vault_generation import VaultGenerationMiddleware
@@ -269,6 +270,7 @@ async def log_requests(request: Request, call_next):
 
 
 app.include_router(api_router)
+app.include_router(slicer_router)
 
 
 def _refresh_printer_gauge() -> None:

@@ -6,6 +6,9 @@ as a new G-code Revision. The source STL, 3MF, OBJ, STEP/STP, or DXF must alread
 exist in PrintStash. The hook never creates source lineage from the output G-code
 name, a fuzzy match, or a user-maintained mapping file.
 
+To use the slicer's own upload button, without a script, see
+[Send G-code from your slicer](slicers.md).
+
 ## Configure OrcaSlicer
 
 Use Python 3 to run [`scripts/printstash_orca_push.py`](../scripts/printstash_orca_push.py)

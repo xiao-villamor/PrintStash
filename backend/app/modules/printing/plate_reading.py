@@ -26,14 +26,7 @@ class PlateReading:
         return self.plate_index
 
 
-async def read_plate(
-    session: Session, *, file_id: int, plate_index: int | None
-) -> PlateReading | None:
-    """Open a sliced container off the event loop, without an open transaction.
-
-    ``None`` means there is no container to open, so queueing decides from the
-    row alone.
-    """
+def _detached_container(session: Session, file_id: int) -> File | None:
     artifact = session.get(File, file_id)
     if (
         artifact is None
@@ -42,11 +35,34 @@ async def read_plate(
         or not is_container(artifact)
     ):
         return None
-    artifact_hash = artifact.sha256
     session.expunge(artifact)
     session.rollback()
+    return artifact
+
+
+async def read_plate(
+    session: Session, *, file_id: int, plate_index: int | None
+) -> PlateReading | None:
+    """Open a sliced container off the event loop, without an open transaction.
+
+    ``None`` means there is no container to open, so queueing decides from the
+    row alone.
+    """
+    artifact = _detached_container(session, file_id)
+    if artifact is None:
+        return None
     return PlateReading(
         file_id,
-        artifact_hash,
+        artifact.sha256,
         await asyncio.to_thread(selected_plate, artifact, plate_index),
     )
+
+
+def read_plate_in_job(
+    session: Session, *, file_id: int, plate_index: int | None
+) -> PlateReading | None:
+    """``read_plate`` for a Job step, which already runs on its own thread."""
+    artifact = _detached_container(session, file_id)
+    if artifact is None:
+        return None
+    return PlateReading(file_id, artifact.sha256, selected_plate(artifact, plate_index))

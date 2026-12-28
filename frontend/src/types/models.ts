@@ -53,6 +53,7 @@ export type VolumeMeasurement =
     };
 
 export interface MetadataRead {
+  native_context?: { source_match: "ambiguous" | null } | null;
   slicer_name: string | null;
   slicer_version: string | null;
   printer_model: string | null;
@@ -646,6 +647,7 @@ export type JobKind =
   | "printing.energy"
   | "printing.settle"
   | "printing.backfill"
+  | "printing.slicer_queue"
   | "printing.energy_retention"
   | "search.caption"
   | "search.caption_queue"

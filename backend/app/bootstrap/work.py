@@ -51,7 +51,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.ingestion.inbox import jobs as inbox_jobs
     from app.modules.ingestion.library_transfer import jobs as library_transfer_jobs
     from app.modules.notifications import notifications
-    from app.modules.printing import attempt_backfill
+    from app.modules.printing import attempt_backfill, slicer_queue
     from app.modules.printing import jobs as printing_jobs
     from app.modules.printing.energy import jobs as energy_jobs
     from app.modules.printing.expenses import jobs as settlement_jobs
@@ -92,6 +92,7 @@ def definitions() -> list[JobDefinition]:
         *storage_jobs.definitions(),
         *notifications.definitions(),
         *printing_jobs.definitions(),
+        slicer_queue.definition(),
         settlement_jobs.definition(),
         *energy_jobs.definitions(),
         attempt_backfill.definition(),

@@ -17,7 +17,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
-from app.modules.printing import dispatch_leases
+from app.modules.printing import dispatch_leases, slicer_prints
 
 _ON_THE_PRINTER = (
     PrintJobState.STARTED,
@@ -30,8 +30,10 @@ def hold_all(session: Session) -> None:
     """Leave nothing a dispatcher could start or send over a print. Repeatable.
 
     Queued jobs wait for an operator, interrupted uploads become unknown, and an
-    unfinished print reserves its printer until it is observed or resolved.
+    unfinished print reserves its printer until it is observed or resolved. A
+    print a slicer asked for, and that never reached the queue, is refused.
     """
+    slicer_prints.refuse_restored(session)
     session.exec(
         update(PrintJob)
         .where(

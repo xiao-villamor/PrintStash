@@ -21,7 +21,7 @@ from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
 from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 from app.schemas.previews import ModelPreviewRead
 from app.schemas.print_spools import (
     PlannedSpoolRead,
@@ -61,7 +61,7 @@ class MetadataRead(BaseModel):
     filament_cost: Optional[float] = None
     material_type: Optional[str] = None
     material_brand: Optional[str] = None
-    native_context: Optional[OrcaNativeContext] = None
+    native_context: Optional[StoredNativeContext] = None
 
     bbox_x_mm: Optional[float] = Field(
         default=None, strict=True, allow_inf_nan=False, ge=0

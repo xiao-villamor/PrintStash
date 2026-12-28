@@ -16,11 +16,15 @@ credential.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
+    ApiKey,
+    ApiKeyAccess,
     Collection,
     CollectionPermission,
     CollectionRole,
@@ -31,7 +35,7 @@ from app.db.models import (
     User,
 )
 from app.db.models.cameras import CameraRole
-from app.modules.identity.auth import create_access_token, hash_password
+from app.modules.identity.auth import create_access_token, create_api_key, hash_password
 from tests.factories._support import nth, reject_aliases, save
 
 PASSWORD = "Password123"
@@ -125,6 +129,29 @@ def bearer(user: User, *, scope: str | None = None) -> dict[str, str]:
         scope = "admin" if user.is_superuser else "write"
     token = create_access_token(user.id, user.username, scope=scope)
     return {"Authorization": f"Bearer {token}"}
+
+
+def build_api_key(
+    session: Session,
+    user: User,
+    *,
+    access: ApiKeyAccess = ApiKeyAccess.ACCOUNT,
+    revoked: bool = False,
+    expired: bool = False,
+) -> tuple[ApiKey, str]:
+    """A key a client can present, with the secret that is shown only once."""
+    past = utcnow() - timedelta(minutes=1)
+    record, secret = create_api_key(
+        session,
+        user.id,
+        f"key-{nth('api_key')}",
+        access=access,
+        expires_at=past if expired else None,
+    )
+    if revoked:
+        record.revoked_at = past
+        save(session, record)
+    return record, secret
 
 
 def grant_collection_role(

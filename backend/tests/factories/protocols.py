@@ -23,6 +23,8 @@ from printstash_core.mesh.measurements import VolumeMeasurement
 from printstash_core.search.passages import SearchSubject, SubjectType
 
 from app.db.models import (
+    ApiKey,
+    ApiKeyAccess,
     ArtifactDerivative,
     ArtifactProvenanceLink,
     CaptureUploadSlot,
@@ -131,6 +133,17 @@ class MakeUser(Protocol):
         password: str = ...,
         **overrides: Any,
     ) -> User: ...
+
+
+class MakeApiKey(Protocol):
+    def __call__(
+        self,
+        user: User,
+        *,
+        access: ApiKeyAccess = ...,
+        revoked: bool = False,
+        expired: bool = False,
+    ) -> tuple[ApiKey, str]: ...
 
 
 class MakeSystemConfig(Protocol):
@@ -553,6 +566,7 @@ __all__ = [
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",
+    "MakeApiKey",
     "MakeUser",
     "MakeJob",
     "MakeIngestRequest",

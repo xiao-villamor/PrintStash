@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { ApiKeysCard } from "@/components/settings/api-keys-card";
-import { NEW_KEY } from "@/components/settings/api-key-access";
+import { NEW_KEY, type KeyDraft } from "@/components/settings/api-key-access";
 import { CreateKeyDialog } from "@/components/settings/create-key-dialog";
 import { KeyReadyDialog } from "@/components/settings/key-ready-dialog";
+import { SlicerCard } from "@/components/settings/slicer-card";
 import type { ApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useUiLocale } from "@/lib/i18n";
@@ -25,6 +26,7 @@ export function ApiSettings({
   useUiLocale();
   const [draft, setDraft] = useState(NEW_KEY);
   const [creating, setCreating] = useState(false);
+  const [slicerKey, setSlicerKey] = useState<KeyDraft | null>(null);
   const [revoking, setRevoking] = useState<number | null>(null);
   const revokingKey = apiKeys.keys.find((key) => key.id === revoking);
   return (
@@ -53,12 +55,21 @@ export function ApiSettings({
               onClose={() => setCreating(false)}
             />
           )}
+          {slicerKey && (
+            <CreateKeyDialog
+              apiKeys={apiKeys}
+              draft={slicerKey}
+              onEdit={setSlicerKey}
+              onClose={() => setSlicerKey(null)}
+            />
+          )}
           <KeyReadyDialog apiKeys={apiKeys} />
           <ApiKeysCard
             apiKeys={apiKeys}
             onCreate={() => setCreating(true)}
             onRevoke={setRevoking}
           />
+          <SlicerCard apiKeys={apiKeys} onCreateKey={setSlicerKey} />
           <McpConnectionCard userId={userId} admin={admin} />
         </div>
       )}

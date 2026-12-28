@@ -58,7 +58,7 @@ from app.schemas.models import (
     ModelPrinterPresenceRead,
     PrintSummaryRead,
 )
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 
 from .extensions import similarity_summaries
 from .viewer_meshes import viewer_mesh_urls
@@ -90,7 +90,7 @@ def metadata_read(
         except TypeError, ValueError:
             parsed_context = None
         try:
-            data["native_context"] = OrcaNativeContext.model_validate(parsed_context)
+            data["native_context"] = StoredNativeContext.model_validate(parsed_context)
         except ValidationError:
             data["native_context"] = None
     if profiles is None:
