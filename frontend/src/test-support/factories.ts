@@ -50,6 +50,7 @@ import type {
   CollectionPage,
   CollectionRead,
   DerivativeRead,
+  MaterialSlotRead,
   ExternalLibrary,
   FilePlate,
   JobStatus,
@@ -1388,6 +1389,28 @@ export function aPreviewActivity(override?: Partial<PreviewActivity>): PreviewAc
     skipped: 0,
     failed: 0,
     latest_failure: null,
+    ...override,
+  };
+}
+
+/** A loaded slot reported by its printer. The material stays unknown until a test names one. */
+export function aMaterialSlot(override?: Partial<MaterialSlotRead>): MaterialSlotRead {
+  return {
+    slot_key: "creality_cfs:1:A",
+    label: "CFS 1 slot A",
+    tool_key: null,
+    state: "loaded",
+    source: "creality_cfs",
+    confidence: "provider_reported",
+    material_type: null,
+    material_brand: null,
+    color_hex: null,
+    external_spool_id: null,
+    spool_id: null,
+    spool_name: null,
+    spool_filament_id: null,
+    observed_at: "2026-01-01T04:30:00Z",
+    stale: false,
     ...override,
   };
 }

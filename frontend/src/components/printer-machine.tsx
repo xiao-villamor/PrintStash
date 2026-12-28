@@ -4,6 +4,7 @@ import { MoonrakerSpoolReference } from "@/components/printer-material-observati
 import { filamanSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
+import { groupSlots, reportedSlots } from "@/features/printers/slot-banks";
 import { formatNumber } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
 import { printerArtwork } from "@/lib/orca-printer-images";
@@ -125,50 +126,6 @@ function MachineFact({ label, value }: { label: string; value: string }) {
   );
 }
 
-interface BankPosition {
-  bank: string;
-  name: string;
-  position: string;
-  label: string;
-}
-
-interface FeedBank extends Pick<BankPosition, "bank" | "name"> {
-  slots: Array<Pick<BankPosition, "position" | "label"> & { slot: MaterialSlotRead }>;
-}
-
-function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | null {
-  const [, unit, position] = /^(?:ams|qidi_box|creality_cfs):([^:]+):([^:]+)$/.exec(slot_key) ?? [];
-  if (!unit || !position) return null;
-  const bank = `${source}:${unit}`;
-  switch (source) {
-    case "bambu_ams":
-      return {
-        bank,
-        name: uiText("AMS {value1}", { value1: unit }),
-        position,
-        label: uiText("Tray {value1}", { value1: position }),
-      };
-    case "qidi_box":
-      // The key's Box index counts from zero; operators number Boxes from one.
-      return {
-        bank,
-        name: uiText("QIDI Box {value1}", { value1: String(Number(unit) + 1) }),
-        position,
-        label: uiText("Slot {value1}", { value1: position }),
-      };
-    case "creality_cfs":
-      return {
-        bank,
-        name: uiText("CFS {value1}", { value1: unit }),
-        position,
-        label: uiText("Slot {value1}", { value1: position }),
-      };
-    case "manual":
-    case "moonraker_spoolman":
-      return null;
-  }
-}
-
 export function MachineMaterials({
   setup,
   openMaterials,
@@ -180,27 +137,8 @@ export function MachineMaterials({
   reportsMaterials: boolean;
   heading?: string;
 }) {
-  const banks = new Map<string, FeedBank>();
-  const other: MaterialSlotRead[] = [];
-  const external: MaterialSlotRead[] = [];
-  const slots = setup.slots.filter(
-    (slot) => slot.source !== "moonraker_spoolman" || slot.external_spool_id != null,
-  );
-  for (const slot of slots) {
-    const place = bankPosition(slot);
-    if (place) {
-      const bank = banks.get(place.bank) ?? { ...place, slots: [] };
-      bank.slots.push({ position: place.position, label: place.label, slot });
-      banks.set(place.bank, bank);
-    } else if (
-      slot.source === "bambu_ams" &&
-      (slot.slot_key === "external" || slot.slot_key === "external:254")
-    ) {
-      external.push(slot);
-    } else {
-      other.push(slot);
-    }
-  }
+  const slots = reportedSlots(setup.slots);
+  const { banks, external, other } = groupSlots(slots);
 
   return (
     <section className="printer-desk-section" aria-label={uiText("Material setup")}>
@@ -214,22 +152,18 @@ export function MachineMaterials({
       </div>
       {slots.length > 0 ? (
         <div className="space-y-3">
-          {[...banks.values()].map(({ bank, name, slots: positions }) => (
+          {banks.map(({ bank, name, slots: positions }) => (
             <section key={bank} aria-label={name} className="space-y-2">
               <h3 className="font-mono text-xs font-medium text-muted-foreground">{name}</h3>
               <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {positions
-                  .sort((left, right) =>
-                    left.position.localeCompare(right.position, undefined, { numeric: true }),
-                  )
-                  .map(({ label, slot }) => (
-                    <li
-                      key={slot.slot_key}
-                      className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
-                    >
-                      <MaterialSlot slot={slot} label={label} />
-                    </li>
-                  ))}
+                {positions.map(({ label, slot }) => (
+                  <li
+                    key={slot.slot_key}
+                    className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
+                  >
+                    <MaterialSlot slot={slot} label={label} />
+                  </li>
+                ))}
               </ul>
             </section>
           ))}

@@ -47,6 +47,7 @@ import { knownUiText } from "@/lib/locale";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { printHistoryChanged } from "@/features/library/model-detail";
+import { fleetCompatibilityOptions } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
 import {
   chooseSpool,
@@ -836,17 +837,8 @@ function useSpoolPlan({
       : undefined;
 
   // The compatibility report carries the revision's declared tools.
-  const toolsKey = ["fleet", "compatibility", fileId, printerId, plateIndex];
-  const tools = useQuery({
-    queryKey: toolsKey,
-    queryFn: active
-      ? () =>
-          plateIndex === null
-            ? checkFleetCompatibility(fileId, [printerId])
-            : checkFleetCompatibility(fileId, [printerId], plateIndex)
-      : skipToken,
-    retry: false,
-  });
+  const toolsOptions = fleetCompatibilityOptions(fileId, printerId, plateIndex);
+  const tools = useQuery({ ...toolsOptions, enabled: active });
   const rows = useMemo(
     () => (tools.data ? planRows(tools.data.requirements, previousPlan) : null),
     [tools.data, previousPlan],
@@ -1002,7 +994,7 @@ function useSpoolPlan({
       (currentRead(queryKeys.spoolmanStatus, status.data) &&
         stock !== undefined &&
         currentRead(queryKeys.spools, inventory.data) &&
-        currentRead(toolsKey, tools.data))
+        currentRead(toolsOptions.queryKey, tools.data))
     );
   }
   const base = {

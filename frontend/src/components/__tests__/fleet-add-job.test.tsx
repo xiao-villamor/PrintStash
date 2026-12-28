@@ -99,7 +99,7 @@ describe("Fleet Add to queue", () => {
     await selectRevision();
 
     expect(
-      screen.queryByRole("button", { name: "Recorded printer slots" }),
+      screen.queryByRole("region", { name: "Recorded printer slots" }),
     ).not.toBeInTheDocument();
     expect(
       app

@@ -70,6 +70,14 @@ const compatibility: CompatibilityRead = {
   ],
 };
 
+const noSlots: PrinterMaterialStateRead = {
+  printer_id: printer.id,
+  updated_at: FROZEN_NOW,
+  provider_sync_enabled: false,
+  tools: [],
+  slots: [],
+};
+
 function setup(
   job: PrintJobRead = completed,
   routes: RouteTable = {},
@@ -80,6 +88,7 @@ function setup(
     auth,
     routes: {
       "GET /api/v1/models/13": json(model),
+      "GET /api/v1/printers/8/material-state": json(noSlots),
       "POST /api/v1/fleet/compatibility": json(compatibility),
       "POST /api/v1/fleet/queue": json(aPrintJob({ ...completed, id: 11, state: "queued" })),
       ...routes,
@@ -278,14 +287,6 @@ describe("Queue again with spools", () => {
     ],
     reported: [{ provider: "spoolman", spool_id: 12, spool_name: null, spool_filament_id: null }],
   };
-  const noSlots: PrinterMaterialStateRead = {
-    printer_id: printer.id,
-    updated_at: FROZEN_NOW,
-    provider_sync_enabled: false,
-    tools: [],
-    slots: [],
-  };
-
   function spoolRoutes(routes: RouteTable = {}): RouteTable {
     return {
       "GET /api/v1/spoolman": json(aSpoolmanStatus()),
@@ -789,9 +790,7 @@ describe("Queue again with spools", () => {
     );
 
     await userEvent.click(await screen.findByRole("button", { name: "Queue again" }));
-    const disclosure = await screen.findByRole("button", { name: "Recorded printer slots" });
-    disclosure.focus();
-    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("region", { name: "Recorded printer slots" });
     const report = screen.getByText("Moonraker reported Spoolman #12 (unverified)");
     expect(report).toBeVisible();
     expect(report.parentElement).toHaveTextContent("Stale");

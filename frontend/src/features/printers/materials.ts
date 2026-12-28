@@ -1,6 +1,7 @@
 /** Manual material editing uses its existing observation timestamp contract. */
 import { useEffect, useRef, useState } from "react";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { checkFleetCompatibility } from "@/lib/api/fleet";
 import { getPrinterMaterialState, updatePrinterManualMaterialState } from "@/lib/api/printers";
 import { inspectSpoolmanOwnership } from "@/lib/api/spoolman";
 import { isEarlierApiInstant } from "@/lib/format";
@@ -19,6 +20,25 @@ export function printerMaterialsOptions(id: number) {
     retry: false,
   });
 }
+
+/** The report carries the filaments a revision, or one of its plates, declares. */
+export function fleetCompatibilityOptions(
+  fileId: number | null,
+  printerId: number | null,
+  plateIndex: number | null,
+  read = checkFleetCompatibility,
+) {
+  return queryOptions({
+    queryKey: ["fleet", "compatibility", fileId, printerId, plateIndex] as const,
+    queryFn:
+      fileId === null || printerId === null
+        ? skipToken
+        : () =>
+            plateIndex === null ? read(fileId, [printerId]) : read(fileId, [printerId], plateIndex),
+    retry: false,
+  });
+}
+
 export function usePrinterMaterials(id: number) {
   const client = useQueryClient();
   const options = printerMaterialsOptions(id);

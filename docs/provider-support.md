@@ -154,8 +154,8 @@ as an advisory only.
 - Moonraker on a QIDI printer with one QIDI Box reports whether each of the
   four Box slots holds a spool. The Box must be online, otherwise its slots
   read as unknown. When FilaMan records a spool number for a loaded slot in
-  `save_variables` (`spool_slot0` to `spool_slot3`), the slot shows that number as
-  an unverified reference: FilaMan may use a different inventory. The API
+  `save_variables` (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that
+  number as an unverified reference: FilaMan may use a different inventory. The API
   reports it as `external_spool_id`. A Box slot reports no material or color.
   It plays no part in compatibility checks, routing or spool selection, and
   it is not mapped to a slicer tool. Other Box layouts report no slots.
@@ -172,6 +172,24 @@ as an advisory only.
   external spool holder. This reader follows a K2 capture and has not yet been
   tried against a live printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
+
+**Prepare print** lists the filaments the print needs beside the slots of the
+chosen printer. A sliced 3MF gives the material, color and estimated weight for
+the selected plate. Any other G-code gives the materials and colors listed in
+the file, and the weight when it lists a single filament. A file that doesn't
+mark which filaments it uses lists every filament set up in the slicer.
+
+| Message | What the printer reports |
+| --- | --- |
+| No message | A slot holds the material, or the printer reports no slots. |
+| Different color | A slot holds the material, but every report of it names another color. |
+| Not found | At least one slot names its material and none matches, or every slot is empty. |
+| Not confirmed | No slot names its material, as with a QIDI Box, or the report is out of date. |
+
+The list follows the printer while the dialog is open. It is a reading aid: it
+doesn't choose a slot, change the print or stop it. The compatibility check
+described above still asks for confirmation on its own terms. A Bambu plate
+with a feed choice shows its filaments there instead.
 
 Provider synchronization can be disabled per printer. A current Bambu feed
 or tool takes precedence over a manual entry with the same key. Saving

@@ -1,98 +1,121 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
-import { useId, useState } from "react";
-import {
-  MoonrakerSpoolReference,
-  SlotObservationTime,
-} from "@/components/printer-material-observation";
-import { Button } from "@/components/ui/button";
+import { useId } from "react";
+import { FilamentSpool } from "@/components/filament-spool";
+import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
+import { ErrorState } from "@/components/ui/error-state";
 import { printerMaterialsOptions } from "@/features/printers/materials";
-import {
-  filamanSpoolReference,
-  spoolDisplayColor,
-  spoolIdentityLabel,
-} from "@/features/printers/spool-display";
+import { FLEET_LIVE_REFRESH_MS } from "@/features/printers/queries";
+import { groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import { filamanSpoolReference } from "@/features/printers/spool-display";
+import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
-import { uiText } from "@/lib/locale";
+import { knownUiText, uiText } from "@/lib/locale";
 import type { MaterialSlotRead } from "@/types";
 
-function sourceLabel(slot: MaterialSlotRead): string {
-  switch (slot.confidence) {
-    case "operator_set":
-      return uiText("Operator set");
-    case "provider_reported":
-      return uiText("Provider state");
-    case "externally_tracked":
-      return uiText("Tracked spool");
-  }
+const GRID = "grid grid-cols-4 gap-2";
+
+function slotContents(slot: MaterialSlotRead): string {
+  if (slot.stale) return knownUiText("unknown");
+  if (slot.state !== "loaded") return knownUiText(slot.state);
+  return slot.material_type ?? slot.spool_name ?? uiText("Loaded");
 }
 
-function observationLabel(slot: MaterialSlotRead): string | null {
-  if (slot.stale) return uiText("stale · treated as unknown");
-  if (slot.state === "unknown") return uiText("Unknown");
-  if (slot.state === "empty") return uiText("Empty");
-  // An active-spool reference is tracking evidence, which cannot prove a physical load.
-  return slot.confidence === "externally_tracked" ? null : uiText("Loaded");
+function Slot({
+  slot,
+  position,
+  label,
+}: {
+  slot: MaterialSlotRead;
+  position?: string;
+  label: string;
+}) {
+  const unknown = slot.stale || slot.state === "unknown";
+  return (
+    <li
+      className="min-w-0 text-xs"
+      title={
+        slot.stale
+          ? uiText("stale · treated as unknown")
+          : (filamanSpoolReference(slot) ?? undefined)
+      }
+    >
+      <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        {!unknown && slot.state === "loaded" && (
+          <FilamentSpool colorHex={slot.color_hex} className="size-4" />
+        )}
+        {position ? (
+          <>
+            <span aria-hidden>{position}</span>
+            <span className="sr-only">{label}</span>
+          </>
+        ) : (
+          <span className="min-w-0 wrap-anywhere">{label}</span>
+        )}
+      </span>
+      <span
+        className={`block wrap-anywhere ${unknown || slot.state === "empty" ? "text-muted-foreground" : "font-medium"}`}
+      >
+        {slotContents(slot)}
+      </span>
+    </li>
+  );
 }
 
-function recordedSpool(slot: MaterialSlotRead): string | null {
-  if (slot.stale || slot.state !== "loaded") return null;
-  if (slot.source === "qidi_box") return filamanSpoolReference(slot);
-  if (slot.spool_id !== null) return spoolIdentityLabel(slot.spool_id, slot.spool_name);
-  const color = spoolDisplayColor(slot.color_hex)?.label;
-  return [slot.material_type, color].filter(Boolean).join(" · ") || null;
-}
-
-/** Observations about this printer carry no proof of the current inventory identity. */
+/**
+ * What the chosen printer holds, at a glance. Observation times and spool
+ * references stay in the printer's Materials tab.
+ */
 export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
   useUiLocale();
-  const sectionId = useId();
-  const [expanded, setExpanded] = useState(false);
-  const state = useQuery(printerMaterialsOptions(printerId));
-  const slots = state.isSuccess
-    ? state.data.slots.filter(
-        (slot) => slot.source !== "moonraker_spoolman" || slot.external_spool_id != null,
-      )
-    : [];
-  if (!slots.length) return null;
+  const headingId = useId();
+  const state = useQuery({
+    ...printerMaterialsOptions(printerId),
+    refetchInterval: ({ state: { status } }) =>
+      status === "error" ? false : FLEET_LIVE_REFRESH_MS,
+  });
+  const slots = reportedSlots(state.data?.slots ?? []);
+  const { banks, external, other } = groupSlots(slots);
+  const references = other.filter((slot) => slot.source === "moonraker_spoolman");
+  const loose = [...external, ...other.filter((slot) => slot.source !== "moonraker_spoolman")];
 
   return (
-    <div className="min-w-0 text-xs text-muted-foreground">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-expanded={expanded}
-        aria-controls={sectionId}
-        className="px-1"
-        onClick={() => setExpanded(!expanded)}
-      >
-        <ChevronRight className={expanded ? "rotate-90" : undefined} size={14} aria-hidden />
-        {uiText("materials.recordedSlots")}
-      </Button>
-      <ul id={sectionId} hidden={!expanded} className="space-y-2 py-1 ps-4">
-        {slots.map((slot) => {
-          const key = `${slot.source}:${slot.slot_key}`;
-          if (slot.source === "moonraker_spoolman")
-            return (
-              <li key={key}>
-                <MoonrakerSpoolReference slot={slot} />
-              </li>
-            );
-          return (
-            <li key={key} className="wrap-anywhere">
-              <p className="font-medium text-foreground">{slot.label}</p>
-              <p>
-                {[sourceLabel(slot), observationLabel(slot), recordedSpool(slot)]
-                  .filter(Boolean)
-                  .join(" · ")}
-                {" · "}
-                <SlotObservationTime value={slot.observed_at} />
-              </p>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <>
+      {state.isError && (
+        <ErrorState
+          title={uiText("materials.loadFailed")}
+          message={userMessage(state.error)}
+          retryLabel={uiText("Retry")}
+          onRetry={() => void state.refetch()}
+          retrying={state.isFetching}
+        />
+      )}
+      {slots.length > 0 && (
+        <section aria-labelledby={headingId} className="min-w-0 space-y-2">
+          <h4 id={headingId} className="text-sm font-medium">
+            {uiText("materials.recordedSlots")}
+          </h4>
+          {banks.map(({ bank, name, slots: positions }) => (
+            <section key={bank} aria-label={name} className="space-y-1">
+              <p className="text-xs text-muted-foreground">{name}</p>
+              <ul className={GRID}>
+                {positions.map(({ position, label, slot }) => (
+                  <Slot key={slot.slot_key} slot={slot} position={position} label={label} />
+                ))}
+              </ul>
+            </section>
+          ))}
+          {loose.length > 0 && (
+            <ul className={GRID}>
+              {loose.map((slot) => (
+                <Slot key={`${slot.source}:${slot.slot_key}`} slot={slot} label={slot.label} />
+              ))}
+            </ul>
+          )}
+          {references.map((slot) => (
+            <MoonrakerSpoolReference key={slot.slot_key} slot={slot} />
+          ))}
+        </section>
+      )}
+    </>
   );
 }

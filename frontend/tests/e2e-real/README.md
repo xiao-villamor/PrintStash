@@ -61,6 +61,10 @@ checks the unverified number in printer details and Model Activity, and
 confirms that Queue again keeps the picker empty until the operator
 selects a spool. The test reads the saved plan back from the new attempt.
 
+`print-filaments.spec.ts` ingests a two-filament G-code file and compares it
+in Prepare print with the slots saved for a printer. It saves the missing
+material while the dialog is open and checks that the comparison follows.
+
 `spool-reservations.spec.ts` imports a sliced project with two 60 g plates
 and uses a loopback inventory with 100 g on the selected spool. It verifies
 the shortage, replacement, persisted hold and explicit release with the

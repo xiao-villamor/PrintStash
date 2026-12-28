@@ -17,7 +17,7 @@
 import "@testing-library/jest-dom/vitest";
 import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TestRouter } from "@/test-support/router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,7 +26,7 @@ import { SendToButtons, type SendToCommands } from "@/components/model-detail/se
 import { clearLogin } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
-import { aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories";
+import { aMaterialSlot, aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import type {
@@ -1867,7 +1867,10 @@ describe("Print revision draft", () => {
     async function startPreflight() {
       const pending =
         Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
-      checkFleetCompatibility.mockReturnValueOnce(pending.promise);
+      const answer = checkFleetCompatibility.getMockImplementation();
+      checkFleetCompatibility.mockImplementation((fileId, ids, plate) =>
+        fileId === 43 || !answer ? pending.promise : answer(fileId, ids, plate),
+      );
       const panel = renderPanel({
         open: true,
         files,
@@ -1881,7 +1884,8 @@ describe("Print revision draft", () => {
           name: mode === "send" ? "Send to printer" : "Add to queue",
         }),
       );
-      expect(checkFleetCompatibility).toHaveBeenCalledExactlyOnceWith(43, [7], 10);
+      const preflights = checkFleetCompatibility.mock.calls.filter(([fileId]) => fileId === 43);
+      expect(preflights).toEqual([[43, [7], 10]]);
       return {
         ...panel,
         finish: () =>
@@ -1963,6 +1967,166 @@ describe("Print revision draft", () => {
       expect(sendToPrinter.mock.calls).toEqual(mode === "send" ? [direct] : []);
       expect(enqueueFleetJob.mock.calls).toEqual(mode === "queue" ? [queued] : []);
     });
+  });
+});
+
+describe("Prepare print filaments", () => {
+  const moonraker = aPrinter({ id: 7, name: "Creality K2", provider: "moonraker" });
+  const cfs = (position: string, over: Partial<MaterialSlotRead> = {}) =>
+    aMaterialSlot({
+      slot_key: `creality_cfs:1:${position}`,
+      label: `CFS 1 slot ${position}`,
+      source: "creality_cfs",
+      ...over,
+    });
+  const holding = (id: number, slots: MaterialSlotRead[]): PrinterMaterialStateRead => ({
+    printer_id: id,
+    updated_at: "2026-01-01T04:30:00Z",
+    provider_sync_enabled: true,
+    tools: [],
+    slots,
+  });
+  const prepare = (options: PanelOptions = {}) =>
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      printers: [moonraker],
+      ...options,
+    });
+  function declare(requirements: CompatibilityRead["requirements"]) {
+    checkFleetCompatibility.mockImplementation(async (file_id) => ({
+      file_id,
+      requirements,
+      nozzle_diameter_mm: null,
+      printers: [],
+    }));
+  }
+  const listed = async (name: string) =>
+    within(await screen.findByRole("region", { name }))
+      .getAllByRole("listitem")
+      .map((row) => row.textContent);
+
+  it("compares the selected plate's filaments with the printer's slots", async () => {
+    const { client } = prepare({
+      filename: "project.gcode.3mf",
+      plates: [1, 2],
+      materialStates: [
+        holding(7, [
+          cfs("A", { material_type: "PLA", color_hex: "#000000" }),
+          cfs("B", { state: "unknown" }),
+        ]),
+      ],
+    });
+    act(() => {
+      client.setQueryData(["gcode-plates", 42], {
+        plates: [1, 2],
+        filaments_by_plate: {
+          1: [{ tool_index: 0, material_type: "PLA", color_hex: "#000000", used_g: 12.5 }],
+          2: [{ tool_index: 2, material_type: "PETG", color_hex: "#FFFFFF", used_g: 40 }],
+        },
+      });
+    });
+
+    await userEvent.click(await screen.findByRole("radio", { name: /^Plate 01/ }));
+    expect(await listed("Filaments on this plate")).toEqual(["Filament 11BlackPLA12.5 g"]);
+    await userEvent.click(screen.getByRole("radio", { name: /^Plate 02/ }));
+    expect(await listed("Filaments on this plate")).toEqual(["Filament 33WhitePETGNot found40 g"]);
+  });
+
+  it("lists the filaments a G-code file declares", async () => {
+    declare([
+      { tool_index: 0, material_type: "PLA", color_hex: "#000000" },
+      { tool_index: 1, material_type: "PETG", color_hex: null },
+    ]);
+    prepare({
+      metadata: weighing(90),
+      materialStates: [holding(7, [cfs("A", { material_type: "PLA", color_hex: "#FF0000" })])],
+    });
+
+    expect(await listed("Filaments in this file")).toEqual([
+      "Filament 11BlackPLADifferent color",
+      "Filament 22PETGNot found",
+    ]);
+  });
+
+  it("gives the file's weight to its only filament", async () => {
+    declare([{ tool_index: 0, material_type: "PLA", color_hex: null }]);
+    prepare({ metadata: weighing(90), materialStates: [holding(7, [])] });
+
+    expect(await listed("Filaments in this file")).toEqual(["Filament 11PLA90 g"]);
+  });
+
+  it("compares again when the printer changes", async () => {
+    declare([{ tool_index: 0, material_type: "PETG", color_hex: null }]);
+    prepare({
+      printers: [moonraker, aPrinter({ id: 9, name: "Second printer", provider: "moonraker" })],
+      preselectPrinterId: 7,
+      materialStates: [
+        holding(7, [cfs("A", { material_type: "PLA" })]),
+        holding(9, [cfs("A", { material_type: "PETG" })]),
+      ],
+    });
+    expect(await screen.findByText("Not found")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Second printer/ }));
+
+    await waitFor(() => expect(screen.queryByText("Not found")).not.toBeInTheDocument());
+    expect(await listed("Filaments in this file")).toEqual(["Filament 11PETG"]);
+    expect(await listed("CFS 1")).toEqual(["ASlot APETG"]);
+  });
+
+  it("queues a print whose material no slot reports", async () => {
+    declare([{ tool_index: 0, material_type: "PETG", color_hex: null }]);
+    prepare({ materialStates: [holding(7, [cfs("A", { material_type: "PLA" })])] });
+    expect(await screen.findByText("Not found")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    await waitFor(() => expect(enqueueFleetJob).toHaveBeenCalledTimes(1));
+    expect(enqueueFleetJob.mock.calls[0]?.[0]).toMatchObject({
+      printer_id: 7,
+      compatibility_policy: "safe",
+    });
+  });
+
+  it("offers a retry when the file's filaments cannot be read", async () => {
+    checkFleetCompatibility.mockRejectedValueOnce(new ApiError(503, "fleet_unavailable", ""));
+    prepare({ materialStates: [holding(7, [cfs("A", { material_type: "PLA" })])] });
+    expect(await screen.findByText("Couldn't read which filaments this file needs.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled();
+
+    declare([{ tool_index: 0, material_type: "PLA", color_hex: null }]);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await listed("Filaments in this file")).toEqual(["Filament 11PLA"]);
+  });
+
+  it("leaves a plate's filaments to the feed picker when it lists them", async () => {
+    const { client } = prepare({
+      filename: "project.gcode.3mf",
+      plates: [2],
+      printers: [aPrinter({ id: 7, name: "Farm printer", provider: "bambu_lan" })],
+      materialStates: [
+        holding(7, [
+          aMaterialSlot({ slot_key: "ams:0:1", source: "bambu_ams", material_type: "PLA" }),
+        ]),
+      ],
+    });
+    act(() => {
+      client.setQueryData(["gcode-plates", 42], {
+        plates: [2],
+        filaments_by_plate: {
+          2: [{ tool_index: 0, material_type: "PLA", color_hex: "#FF0000", used_g: 40 }],
+        },
+      });
+    });
+
+    expect(await screen.findByText("Filament feeds")).toBeVisible();
+    expect(
+      screen.queryByRole("region", { name: "Filaments on this plate" }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -2166,14 +2330,12 @@ describe("SendToButtons sliced archives", () => {
       ],
     });
 
-    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
-
-    expect(screen.getByText("Box 1 slot 1").parentElement).toHaveTextContent(
-      "Provider state · Loaded · FilaMan #7 (unverified)",
-    );
-    expect(screen.getByText("Box 1 slot 2").parentElement).toHaveTextContent(
-      "Provider state · Empty",
-    );
+    const unit = await screen.findByRole("region", { name: "QIDI Box 1" });
+    expect(
+      within(unit)
+        .getAllByRole("listitem")
+        .map((slot) => slot.textContent),
+    ).toEqual(["1Slot 1Loaded", "2Slot 2empty"]);
   });
 
   it("shows what the CFS reports in each slot", async () => {
@@ -2213,14 +2375,13 @@ describe("SendToButtons sliced archives", () => {
       ],
     });
 
-    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
-
-    expect(screen.getByText("CFS 1 slot A").parentElement).toHaveTextContent(
-      "Provider state · Loaded · PLA · Black",
-    );
-    expect(screen.getByText("CFS 1 slot B").parentElement).toHaveTextContent(
-      "Provider state · Unknown",
-    );
+    const unit = await screen.findByRole("region", { name: "CFS 1" });
+    expect(
+      within(unit)
+        .getAllByRole("listitem")
+        .map((slot) => slot.textContent),
+    ).toEqual(["BlackASlot APLA", "BSlot Bunknown"]);
+    expect(within(unit).getByTitle("Black")).toBeVisible();
   });
 
   it("shows recorded Moonraker slots when inventory is off", async () => {
@@ -2257,12 +2418,12 @@ describe("SendToButtons sliced archives", () => {
         } satisfies PrinterMaterialStateRead,
       ],
     });
-    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
-    expect(screen.getByText("Moonraker reported Spoolman #7 (unverified)")).toBeVisible();
+    const recorded = await screen.findByRole("region", { name: "Recorded printer slots" });
+    expect(within(recorded).getByText("Moonraker reported Spoolman #7 (unverified)")).toBeVisible();
 
     await userEvent.click(screen.getByRole("radio", { name: "Target group" }));
     expect(
-      screen.queryByRole("button", { name: "Recorded printer slots" }),
+      screen.queryByRole("region", { name: "Recorded printer slots" }),
     ).not.toBeInTheDocument();
   });
 
@@ -2311,12 +2472,8 @@ describe("SendToButtons sliced archives", () => {
       });
     });
     expect(await screen.findByText("Filament feeds")).toBeVisible();
-    const recorded = await screen.findByRole("button", { name: "Recorded printer slots" });
-    recorded.focus();
-    await userEvent.keyboard("{Enter}");
-    expect(recorded).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Mismatched AMS slot")).toBeVisible();
-    expect(screen.getByText(/Provider state · Loaded · ABS/)).toBeVisible();
+    const ams = await screen.findByRole("region", { name: "AMS 0" });
+    expect(within(ams).getByRole("listitem")).toHaveTextContent("Tray 1ABS");
   });
 
   it("compares a spool with the selected plate estimate", async () => {
