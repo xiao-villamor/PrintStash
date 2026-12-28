@@ -9,6 +9,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = path.resolve(__dirname, "../../src");
+const uiPackage = path.resolve(__dirname, "../../packages/ui/src");
 
 function sourceFiles(dir: string, extension = ".tsx"): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -78,6 +79,19 @@ describe("design consistency", () => {
 
   it("does not force a menu radius that the floating primitive owns", () => {
     expect(offenders(/contentClassName="[^"]*\brounded(?:-md)?(?=[\s"])/)).toEqual([]);
+  });
+
+  it("transitions the property that an entrance or exit moves", () => {
+    const moves = /data-\[state=closed\]:-?(?:scale|translate)-/;
+    const transitionsTransform = /\btransition-\[[^\]]*\btransform\b/;
+    const snapping = [...sourceFiles(root), ...sourceFiles(uiPackage)].filter((file) => {
+      const source = fs.readFileSync(file, "utf8");
+      return moves.test(source) && transitionsTransform.test(source);
+    });
+    expect(
+      snapping.map((file) => path.relative(root, file)),
+      "Tailwind moves `scale` and `translate`, never `transform`",
+    ).toEqual([]);
   });
 
   it("never draws a bordered box with square corners", () => {

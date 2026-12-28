@@ -1,6 +1,7 @@
 import { Trash2 } from "lucide-react";
 import type { MouseEvent } from "react";
 
+import { warmAttachment } from "@/components/model-attachments/attachment-reader";
 import { AttachmentThumbnail } from "@/components/model-attachments/attachment-thumbnail";
 import { Button } from "@/components/ui/button";
 import { attachmentFormat } from "@/lib/attachment-type";
@@ -15,11 +16,16 @@ interface ListProps {
   onDelete: (document: DocumentListItem) => void;
 }
 
-function opens(onOpen: (id: number) => void, id: number) {
-  return (event: MouseEvent) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    event.preventDefault();
-    onOpen(id);
+function opening(document: DocumentListItem, onOpen: (id: number) => void) {
+  const warm = () => warmAttachment(document);
+  return {
+    onPointerEnter: warm,
+    onFocus: warm,
+    onClick(event: MouseEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      onOpen(document.id);
+    },
   };
 }
 
@@ -55,7 +61,7 @@ export function DocumentRows({ documents, onOpen, onDelete }: ListProps) {
         >
           <Link
             href={`/documents/${document.id}`}
-            onClick={opens(onOpen, document.id)}
+            {...opening(document, onOpen)}
             className="flex min-w-0 flex-1 basis-48 items-center gap-3 hover:text-primary"
           >
             <AttachmentThumbnail document={document} className="size-9 shrink-0" />
@@ -86,7 +92,7 @@ export function PhotoGrid({ documents, onOpen, onDelete }: ListProps) {
         <li key={document.id} className="min-w-0">
           <Link
             href={`/documents/${document.id}`}
-            onClick={opens(onOpen, document.id)}
+            {...opening(document, onOpen)}
             aria-label={document.name}
             className="block rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
           >

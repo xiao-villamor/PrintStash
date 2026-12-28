@@ -1,14 +1,15 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 
+import { CodeUnavailable } from "@/components/code-unavailable";
 import { AttachmentRail } from "@/components/model-attachments/attachment-rail";
+import { attachmentReader } from "@/components/model-attachments/attachment-reader";
 import { Button } from "@/components/ui/button";
 import { ModalShell } from "@/components/ui/modal";
 import { attachmentFormat } from "@/lib/attachment-type";
+import { useOnDemand } from "@/lib/lazy-component";
 import { uiText } from "@/lib/locale";
 import type { DocumentListItem } from "@/types";
-
-const DocumentReader = lazy(() => import("@/pages/document-detail"));
 
 function ownsArrows(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
@@ -38,6 +39,7 @@ export function AttachmentViewer({
   onClose: () => void;
 }) {
   const titleId = useId();
+  const reader = useOnDemand(attachmentReader);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const index = documents.findIndex((document) => document.id === activeId);
   const document = documents[index];
@@ -125,9 +127,16 @@ export function AttachmentViewer({
           <AttachmentRail documents={documents} activeId={activeId} onSelect={onSelect} />
         )}
         <div className="min-h-0 min-w-0 flex-1">
-          <Suspense fallback={<div aria-busy="true" />}>
-            <DocumentReader key={activeId} embedded={{ documentId: activeId, actionsSlot }} />
-          </Suspense>
+          {reader.status === "ready" ? (
+            <reader.module.default
+              key={activeId}
+              embedded={{ documentId: activeId, actionsSlot }}
+            />
+          ) : reader.status === "pending" ? (
+            <div aria-busy="true" />
+          ) : (
+            <CodeUnavailable />
+          )}
         </div>
       </div>
     </ModalShell>

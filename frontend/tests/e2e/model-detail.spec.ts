@@ -118,6 +118,36 @@ test.describe("model detail route", () => {
     );
   });
 
+  test("fetches the PDF reader when an attachment is pointed at", async ({ page }) => {
+    await page.route("**/api/v1/documents?**", (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 4,
+            edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            edit_version: 1,
+            name: "Datasheet",
+            kind: "pdf",
+            collection: "maraio",
+            collection_id: 1,
+            multipart_model_id: null,
+            model_id: 1,
+            filename: "datasheet.pdf",
+            effective_role: "admin",
+            updated_at: "2026-11-01T00:00:00Z",
+          },
+        ],
+      }),
+    );
+    await page.goto("/models/1?tab=documentation");
+    const link = page.getByRole("link", { name: /Datasheet/ });
+    await expect(link).toBeVisible();
+    const chunk = page.waitForRequest(/pdf-viewer/);
+    await link.hover();
+    await chunk;
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
   test("keeps tag suggestions reachable in a short details editor", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 650 });
     await page.route("**/api/v1/tags", (route) =>

@@ -314,6 +314,7 @@ test.describe("Model attachments", () => {
     const pdf = reader.getByRole("region", { name: "PDF preview" });
     const pdfCanvas = pdf.locator("canvas");
     await expect(pdfCanvas).toBeInViewport({ ratio: 0.99 });
+    await expect(pdfCanvas.locator("..")).toHaveCSS("opacity", "1");
     await expect(pdf.getByText("Assembly checklist")).toBeInViewport();
     const fitWidth = (await pdfCanvas.boundingBox())!.width;
     await reader.getByRole("combobox", { name: "PDF page fit" }).selectOption("width");
