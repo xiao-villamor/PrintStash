@@ -122,7 +122,7 @@ export function PdfViewer({
           >
             <ZoomOut className="w-4 h-4" />
           </Button>
-          <span className="text-xs font-mono text-muted-foreground tabular-nums w-10 text-center">
+          <span className="w-10 text-center font-mono text-xs text-muted-foreground tabular-nums max-sm:hidden">
             {Math.round(scale * 100)}%
           </span>
           <Button
