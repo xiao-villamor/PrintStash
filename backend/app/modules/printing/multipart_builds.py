@@ -36,7 +36,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.identity import printer_rbac, rbac
-from app.modules.printing import fleet, plate_reading, print_spools
+from app.modules.printing import fleet, plate_reading, print_reviews, print_spools
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     capabilities_for_provider,
@@ -545,12 +545,15 @@ def confirm(
             valid_units=payload.valid_units,
         )
     )
+    if job is not None:
+        print_reviews.record_build_result(session, user, job, payload.valid_units)
     session.execute(
         update(MultipartBuild)
         .where(col(MultipartBuild.id) == build.id)
         .values(version=MultipartBuild.version + 1, updated_at=utcnow())
     )
     session.commit()
+    print_reviews.published(attempt.model_id)
     session.refresh(build)
     return build
 

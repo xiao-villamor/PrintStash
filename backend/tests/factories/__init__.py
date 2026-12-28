@@ -148,6 +148,7 @@ from tests.factories.print_photos import (
     build_stored_print_photo,
     jpeg_bytes,
 )
+from tests.factories.print_reviews import build_print_review
 from tests.factories.printers import (
     build_material_requirement,
     build_material_slot,
@@ -295,6 +296,7 @@ __all__ = [
     "build_restore_marker",
     "build_print_job",
     "build_print_photo",
+    "build_print_review",
     "build_stored_print_photo",
     "jpeg_bytes",
     "build_printer",

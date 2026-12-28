@@ -23,6 +23,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.analytics.print_facts import print_outcome
 from app.schemas.models import (
     ModelFilters,
     ModelPageRead,
@@ -34,15 +35,11 @@ from .projections import hydrate_list_rows, lazy_model_tags
 
 
 def _job_sort_stats():
-    completed = func.sum(
-        case((col(PrintJob.state) == PrintJobState.COMPLETED, 1), else_=0)
-    )
+    completed = func.sum(case((print_outcome() == PrintJobState.COMPLETED, 1), else_=0))
     decided = func.sum(
         case(
             (
-                col(PrintJob.state).in_(
-                    [PrintJobState.COMPLETED, PrintJobState.FAILED]
-                ),
+                print_outcome().in_([PrintJobState.COMPLETED, PrintJobState.FAILED]),
                 1,
             ),
             else_=0,

@@ -772,3 +772,32 @@ class TestCardTagProjection:
         tags_by_id = {row.id: row.tags for row in rows}
         assert tags_by_id[ids[0]] == ["Alpha", "Zebra"]
         assert tags_by_id[ids[1]] == []
+
+    def test_orders_by_success_after_the_verdicts(
+        self,
+        db_session,
+        make_user,
+        make_model,
+        make_file,
+        make_print_job,
+        make_print_review,
+    ) -> None:
+        reader = make_user("reader", superuser=True)
+        spoiled, sound = make_model(), make_model()
+        make_print_review(
+            make_print_job(make_file(spoiled), state=PrintJobState.COMPLETED)
+        )
+        make_print_job(make_file(sound), state=PrintJobState.COMPLETED)
+
+        rows = models_pagination.page_items(
+            db_session,
+            reader,
+            filters=ModelFilters(),
+            sort=ModelSort.SUCCESS_DESC,
+            limit=10,
+        ).items
+
+        assert [(row.id, row.print_summary.success_rate) for row in rows] == [
+            (sound.id, 1.0),
+            (spoiled.id, 0.0),
+        ]

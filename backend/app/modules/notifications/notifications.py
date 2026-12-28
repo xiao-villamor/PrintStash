@@ -26,7 +26,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
@@ -453,7 +453,14 @@ class SendAttempt:
     retry_after: Optional[int] = None
 
 
-def _payload(req: renderers.OutboundRequest) -> Dict[str, Any]:
+class _Payload(TypedDict, total=False):
+    json: object
+    content: bytes | None
+    data: dict[str, str] | None
+    files: dict[str, tuple[str, bytes, str]]
+
+
+def _payload(req: renderers.OutboundRequest) -> _Payload:
     if req.files is not None:
         return {"data": req.form, "files": req.files}
     if req.content is not None:

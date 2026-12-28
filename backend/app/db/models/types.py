@@ -132,6 +132,13 @@ class FailureCategory(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PrintVerdict(StrEnum):
+    """What a person said about the pieces of a completed print."""
+
+    GOOD = "good"
+    BAD = "bad"
+
+
 class PrintPhotoKind(StrEnum):
     """Why the printer's camera photographed a print."""
 

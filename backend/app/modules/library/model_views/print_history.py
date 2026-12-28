@@ -21,7 +21,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.modules.analytics.print_facts import projected_failure_category
-from app.modules.printing import costing, print_photos, print_spools
+from app.modules.printing import costing, print_photos, print_reviews, print_spools
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.schemas.models import ModelPrinterFileRead, ModelPrintJobRead
 from app.schemas.print_spools import (
@@ -118,6 +118,9 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
     job_ids = [stored_id(job) for job, *_ in rows]
     spools = print_spools.spools_for_jobs(session, job_ids)
     photos = print_photos.finish_photo_ids(session, job_ids)
+    reviews = print_reviews.for_jobs(
+        session, {stored_id(job): job.state for job, *_ in rows}
+    )
     return [
         ModelPrintJobRead(
             id=stored_id(job),
@@ -154,6 +157,7 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
             plate_index=job.plate_index,
             batch_id=job.batch_id,
             finish_photo_id=photos.get(stored_id(job)),
+            **reviews[stored_id(job)],
             started_at=job.started_at,
             finished_at=job.finished_at,
             created_at=job.created_at,

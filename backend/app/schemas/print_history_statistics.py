@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.db.models import FailureCategory
+from app.schemas.print_reviews import PrintReviewRead
 
 StatsPeriod = Literal["7d", "30d", "90d", "1y", "all"]
 FinishedPrintState = Literal["completed", "failed", "cancelled"]
@@ -47,6 +48,8 @@ class PrintHistoryJobRead(BaseModel):
     cost: float | None
     failure_category: FailureCategory | None
     finish_photo_id: int | None
+    review: PrintReviewRead | None
+    can_review: bool
 
 
 class PrintHistoryJobsRead(BaseModel):

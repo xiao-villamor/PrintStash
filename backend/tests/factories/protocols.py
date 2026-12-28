@@ -83,6 +83,8 @@ from app.db.models import (
     PrintJobState,
     PrintPhoto,
     PrintPhotoKind,
+    PrintReview,
+    PrintVerdict,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -301,6 +303,16 @@ class MakePrintJob(Protocol):
         state: PrintJobState = ...,
         **overrides: Any,
     ) -> PrintJob: ...
+
+
+class MakePrintReview(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        verdict: PrintVerdict = ...,
+        **overrides: Any,
+    ) -> PrintReview: ...
 
 
 class MakePrintPhoto(Protocol):
@@ -580,6 +592,7 @@ __all__ = [
     "GrantCameraRole",
     "MakePrintJob",
     "MakePrintPhoto",
+    "MakePrintReview",
     "MakePrinterCamera",
     "MakePrinter",
     "MakePrinterFile",

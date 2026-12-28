@@ -30,6 +30,7 @@ from app.db.models import (
 )
 from app.db.scopes import live, trashed
 from app.db.stored_ids import stored_id
+from app.modules.analytics.print_facts import print_outcome
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import rbac
 from app.modules.library import collection_tree, provenance
@@ -285,7 +286,7 @@ def artifact_outcomes(
     jobs = session.execute(
         sa_select(
             col(PrintJob.file_id),
-            col(PrintJob.state),
+            print_outcome(),
             col(PrintJob.actual_duration_s),
             col(PrintJob.filament_g_effective),
             col(PrintJob.cost),

@@ -79,6 +79,7 @@ from tests.factories.protocols import (
     MakePrinterProfile,
     MakePrintJob,
     MakePrintPhoto,
+    MakePrintReview,
     MakeProvenanceSource,
     MakeSearchDependency,
     MakeSearchExpansion,
@@ -281,6 +282,12 @@ def make_print_job(db_session: Session) -> MakePrintJob:
 def make_print_photo(db_session: Session) -> MakePrintPhoto:
     """The record of one camera photo of an attempt, without its bytes."""
     return _bound(factories.build_print_photo, db_session)
+
+
+@pytest.fixture
+def make_print_review(db_session: Session) -> MakePrintReview:
+    """What a person said about a completed print."""
+    return _bound(factories.build_print_review, db_session)
 
 
 @pytest.fixture
@@ -581,6 +588,7 @@ __all__ = [
     "GrantCameraRole",
     "MakePrintJob",
     "MakePrintPhoto",
+    "MakePrintReview",
     "MakePrinterCamera",
     "MakePrinter",
     "MakePrinterFile",

@@ -30,6 +30,7 @@ from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
 from app.schemas.instants import UtcInstant
 from app.schemas.materials import CompatibilityConfirmation
+from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
 
@@ -555,6 +556,8 @@ class PrintJobRead(BaseModel):
     spool_id: Optional[int]
     spool_name: Optional[str]
     finish_photo_id: int | None = None
+    review: PrintReviewRead | None = None
+    can_review: bool = False
     started_at: Optional[UtcInstant]
     finished_at: Optional[UtcInstant]
     created_at: UtcInstant

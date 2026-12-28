@@ -73,14 +73,13 @@ from app.modules.identity.auth import (
     verify_access_token,
 )
 from app.modules.printing import (
-    cameras,
     dispatch,
     dispatch_leases,
     feed_assignments,
     job_names,
+    job_outcomes,
     materials,
     observations,
-    print_photos,
     printer_address,
     printer_edits,
     printer_inspection,
@@ -1429,7 +1428,7 @@ def list_jobs(
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     job_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
 ) -> List[PrintJobRead]:
-    printer_rbac.require_printer_role(
+    role = printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW
     )
     stmt = select(PrintJob).where(
@@ -1447,14 +1446,10 @@ def list_jobs(
     assignments = feed_assignments.selections_for_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
-    photos = (
-        print_photos.finish_photo_ids(session, {stored_id(job) for job in rows})
-        if cameras.can_view(session, current_user, printer_id)
-        else {}
-    )
+    outcomes = job_outcomes.for_printer(session, current_user, role, printer_id, rows)
     return [
         PrintJobRead(
-            finish_photo_id=photos.get(stored_id(j)),
+            **outcomes[stored_id(j)],
             display_name=job_names.display_name(j, file),
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())

@@ -2597,6 +2597,31 @@
         "title": "AutomaticCover",
         "type": "object"
       },
+      "BadPrint": {
+        "additionalProperties": false,
+        "properties": {
+          "failure_category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "const": "bad",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "BadPrint",
+        "type": "object"
+      },
       "BatchConflict": {
         "additionalProperties": false,
         "properties": {
@@ -15825,6 +15850,21 @@
         "title": "GenerationRead",
         "type": "object"
       },
+      "GoodPrint": {
+        "additionalProperties": false,
+        "properties": {
+          "verdict": {
+            "const": "good",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "GoodPrint",
+        "type": "object"
+      },
       "Grams": {
         "type": "string"
       },
@@ -24487,6 +24527,11 @@
             ],
             "title": "Batch Id"
           },
+          "can_review": {
+            "default": false,
+            "title": "Can Review",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -24682,6 +24727,16 @@
             ],
             "title": "Reproducibility Level",
             "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintReviewRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision_label": {
             "anyOf": [
@@ -29698,6 +29753,10 @@
       },
       "PrintHistoryJobRead": {
         "properties": {
+          "can_review": {
+            "title": "Can Review",
+            "type": "boolean"
+          },
           "cost": {
             "anyOf": [
               {
@@ -29743,6 +29802,16 @@
             "title": "Occurred At",
             "type": "string"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintReviewRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "anyOf": [
               {
@@ -29771,7 +29840,9 @@
           "occurred_at",
           "cost",
           "failure_category",
-          "finish_photo_id"
+          "finish_photo_id",
+          "review",
+          "can_review"
         ],
         "title": "PrintHistoryJobRead",
         "type": "object"
@@ -29992,6 +30063,11 @@
               }
             ],
             "title": "Blocked Reason"
+          },
+          "can_review": {
+            "default": false,
+            "title": "Can Review",
+            "type": "boolean"
           },
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
@@ -30361,6 +30437,16 @@
           "retryable": {
             "title": "Retryable",
             "type": "boolean"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintReviewRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "routing_strategy": {
             "$ref": "#/components/schemas/RoutingStrategy"
@@ -30902,6 +30988,35 @@
         "title": "PrintPhotoType",
         "type": "string"
       },
+      "PrintReviewRead": {
+        "properties": {
+          "failure_category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "title": "Reviewed At",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/PrintVerdict"
+          }
+        },
+        "required": [
+          "verdict",
+          "failure_category",
+          "reviewed_at"
+        ],
+        "title": "PrintReviewRead",
+        "type": "object"
+      },
       "PrintSeriesContext": {
         "properties": {
           "finished_at": {
@@ -31189,6 +31304,15 @@
         },
         "title": "PrintSummaryRead",
         "type": "object"
+      },
+      "PrintVerdict": {
+        "description": "What a person said about the pieces of a completed print.",
+        "enum": [
+          "good",
+          "bad"
+        ],
+        "title": "PrintVerdict",
+        "type": "string"
       },
       "PrintedRevision": {
         "properties": {
@@ -75918,6 +76042,116 @@
         "summary": "List Attempts",
         "tags": [
           "Production attempts"
+        ]
+      }
+    },
+    "/api/v1/print-jobs/{job_id}/review": {
+      "delete": {
+        "operationId": "clear_print_review_api_v1_print_jobs__job_id__review_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove the verdict of a print",
+        "tags": [
+          "print reviews"
+        ]
+      },
+      "put": {
+        "operationId": "set_print_review_api_v1_print_jobs__job_id__review_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "bad": "#/components/schemas/BadPrint",
+                    "good": "#/components/schemas/GoodPrint"
+                  },
+                  "propertyName": "verdict"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/GoodPrint"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BadPrint"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Say whether a completed print came out well",
+        "tags": [
+          "print reviews"
         ]
       }
     },

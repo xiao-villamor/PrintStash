@@ -266,6 +266,8 @@ from .notifications import (
 )
 from .print_photos import PrintPhoto as PrintPhoto
 from .print_photos import PrintPhotoRequest as PrintPhotoRequest
+from .print_reviews import AutomaticPromotion as AutomaticPromotion
+from .print_reviews import PrintReview as PrintReview
 from .printing import (
     FilamentProfile as FilamentProfile,
 )
@@ -559,6 +561,9 @@ from .types import (
 )
 from .types import (
     PrintSpoolRole as PrintSpoolRole,
+)
+from .types import (
+    PrintVerdict as PrintVerdict,
 )
 from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (
