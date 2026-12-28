@@ -258,6 +258,12 @@ export function monitoringUrlField(provider: PrinterProvider, value: string) {
         "http://192.168.1.50:8898",
         httpOrigin,
       );
+    case "moonraker":
+    case "bambu_lan":
+    case "prusalink":
+    case "elegoo_centauri":
+    case "octoprint":
+      return undefined;
   }
 }
 

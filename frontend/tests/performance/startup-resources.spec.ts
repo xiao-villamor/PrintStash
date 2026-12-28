@@ -117,12 +117,11 @@ test.describe("instrumented startup resources", () => {
     });
     await page.locator("main article img").evaluateAll(async (images) => {
       await Promise.all(
-        images
-          .filter(
-            (image) =>
-              image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
-          )
-          .map((image) => (image instanceof HTMLImageElement ? image.decode() : undefined)),
+        images.flatMap((image) =>
+          image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0
+            ? [image.decode()]
+            : [],
+        ),
       );
     });
     const first = await snapshot();

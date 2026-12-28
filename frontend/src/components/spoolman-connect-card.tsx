@@ -368,7 +368,7 @@ export function SpoolmanConnectCard({
                 id={formId + "-connection"}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  saveConnection();
+                  void saveConnection();
                 }}
               >
                 <div className="settings-preference-row">

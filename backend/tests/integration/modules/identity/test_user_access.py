@@ -342,6 +342,29 @@ class TestGrantCollections:
         assert response.status_code == 204
         assert _grants(db_session, maker) == {parts.id: (CollectionRole.ADMIN, True)}
 
+    def test_leaves_every_other_grant_alone(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        maker = build_user(db_session, "maker")
+        colleague = build_user(db_session, "colleague")
+        parts = build_collection(db_session, "Parts")
+        minis = build_collection(db_session, "Minis")
+        grant_collection_role(db_session, maker, minis)
+        grant_collection_role(db_session, colleague, parts)
+
+        response = client.post(
+            f"/api/v1/admin/users/{maker.id}/collections",
+            headers=auth_headers,
+            json={"collection_ids": [parts.id], "role": "admin"},
+        )
+
+        assert response.status_code == 204
+        assert _grants(db_session, maker) == {
+            parts.id: (CollectionRole.ADMIN, True),
+            minis.id: (CollectionRole.VIEW, True),
+        }
+        assert _grants(db_session, colleague) == {parts.id: (CollectionRole.VIEW, True)}
+
     def test_shares_nothing_when_one_collection_is_gone(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:

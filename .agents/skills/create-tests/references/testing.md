@@ -302,6 +302,14 @@ In the matrix, a parametrized test is **one row**. Every case gets a readable id
 - **A tier violation in disguise** — a `unit/` test that takes `db_session`, or
   a `unit/`/`integration/` test that opens a socket. The guards fail it: move it
   to its tier.
+- **A test that repeats the code** — an expected value computed the way
+  production computes it agrees with any bug. Write the value out.
+- **A limit tested only from far away** — 400 against a limit of 365 passes
+  with the limit at 366. Test the last accepted value and the first refused one.
+- **A tree or list of two** — inheritance over one level and a loop over one
+  item hide the step that repeats. Use three levels, or a bad item in the middle.
+- **A filter with nothing to filter out** — a query scoped to a user, an owner
+  or live rows needs a row it must leave out, or removing the scope passes.
 - **Implicit "does not raise"** — when not raising *is* the contract, assert the
   return value, the unchanged row, or `caplog` empty of errors.
 - **Real secrets or access codes in fixtures** — use obviously fake values

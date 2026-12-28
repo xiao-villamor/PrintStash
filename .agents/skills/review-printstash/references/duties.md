@@ -9,7 +9,7 @@ claiming a failure.
 | Backend | Capability ownership, public dependencies, scope and authorization, real atomicity, migration upgrades, local and optional deployment behavior, scale, durable work recovery. Follow [backend engineering](../../backend-engineering/SKILL.md). |
 | Frontend | Route and state ownership, keyboard and focus, tokens and motion, localization, preview parity, and states the affected user can reach. Follow [frontend engineering](../../frontend-engineering/SKILL.md). |
 | Integration | Inspect the producer and every affected caller. Check query scope, version and authority, write receipts, cache invalidation, and handling of ambiguous or interrupted work. Follow [frontend-backend integration](../../frontend-backend-integration/SKILL.md). |
-| Tests | Match each acceptance criterion to a test that asserts it. Inspect test tier, failure injection, isolation, and fixture parity. Follow [create-tests](../../create-tests/SKILL.md). |
+| Tests | Match each acceptance criterion to a test that asserts it. Inspect test tier, failure injection, isolation, and fixture parity. For access, file safety, money and limits, [break the module](../../run-tests/references/running-tests.md#check-that-the-tests-would-notice) and read the survivors. Follow [create-tests](../../create-tests/SKILL.md). |
 | Agent guidance | Follow `writing-for-agents`. Verify scope, routes, file and command references, and managed-skill provenance. |
 
 For the **Spec** pass, compare the full accepted contract to behavior and

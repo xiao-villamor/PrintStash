@@ -1288,7 +1288,7 @@ export function FilamentProfilesCard() {
                   id={filamentFormId}
                   {...filamentValidation.formProps}
                   onSubmit={(e) => {
-                    filamentValidation.handle(e, () => {
+                    void filamentValidation.handle(e, () => {
                       e.preventDefault();
                       void handleCreateFilament();
                     });
@@ -1678,7 +1678,7 @@ export function FilamentProfilesCard() {
                   id={printerFormId}
                   {...printerValidation.formProps}
                   onSubmit={(e) => {
-                    printerValidation.handle(e, () => {
+                    void printerValidation.handle(e, () => {
                       e.preventDefault();
                       void handleCreatePrinter();
                     });

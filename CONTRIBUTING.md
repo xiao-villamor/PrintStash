@@ -207,14 +207,35 @@ settings (`exclude`, `extends`, `ignore`, `executionEnvironments`,
 Without `--required`, the pinned version can exit 1 for warnings alone. Check
 the output for tool failures before interpreting the result.
 
+### Tests that let a bug through
+
+Coverage says a line ran, not that a test would notice it breaking. For code
+that guards access, files, money or a limit, break the module on purpose:
+
+```bash
+cd backend
+uv run --with mutmut==3.10.0 python scripts/mutate.py \
+  app/modules/identity/share.py -- tests/integration/modules/identity/test_share.py
+```
+
+It works in a private copy and prints each edit the named tests still accept.
+Add an assertion for an edit that changes what a caller sees, and ignore one
+that only rewords an internal message. CI does not run it.
+
 ### Frontend checks
 
 ```bash
 cd frontend
-pnpm lint          # oxlint
+pnpm lint          # oxlint, then the type-aware rules
 pnpm format:check  # oxfmt
 pnpm typecheck     # TypeScript 7 native compiler
 ```
+
+`pnpm lint` ends with `lint:types`, which needs type information and fails on a
+promise nobody waits for, an `await` on something that is not a promise, and a
+`switch` that misses a case. Write `void` before a promise whose function
+handles its own errors. The rules are in
+[`oxlint-types.json`](frontend/scripts/oxlint-types.json).
 
 For a focused advisory check, run `pnpm lint:review src/features/library/url.ts`
 from `frontend/`, replacing the path with the files under review. This uses

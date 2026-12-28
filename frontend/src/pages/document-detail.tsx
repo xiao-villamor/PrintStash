@@ -646,13 +646,13 @@ export default function DocumentDetailPage({
                       onPaste={(e) => {
                         if (e.clipboardData.files.length) {
                           e.preventDefault();
-                          handleImages(e.clipboardData.files);
+                          void handleImages(e.clipboardData.files);
                         }
                       }}
                       onDrop={(e) => {
                         if (e.dataTransfer.files.length) {
                           e.preventDefault();
-                          handleImages(e.dataTransfer.files);
+                          void handleImages(e.dataTransfer.files);
                         }
                       }}
                       placeholder={uiText(

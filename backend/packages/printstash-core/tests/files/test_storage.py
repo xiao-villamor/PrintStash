@@ -601,6 +601,18 @@ class TestPublishStagedFile:
             publish_staged_file(source, destination, strategy=PublicationStrategy.COPY)
         assert not destination.exists()
 
+    def test_link_never_publishes_what_a_symlink_source_points_at(self, tmp_path):
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.write_bytes(b"private")
+        source = tmp_path / "source"
+        source.symlink_to(elsewhere)
+        destination = tmp_path / "destination"
+
+        publish_staged_file(source, destination, strategy=PublicationStrategy.LINK)
+
+        assert destination.is_symlink()
+        assert elsewhere.stat().st_nlink == 1
+
     def test_copy_rejects_a_directory_source(self, tmp_path):
         with pytest.raises(OSError):
             publish_staged_file(
