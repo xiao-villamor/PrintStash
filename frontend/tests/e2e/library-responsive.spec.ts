@@ -183,6 +183,7 @@ test.describe("Touch controls in collection headers", () => {
     await description.tap();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("textbox")).toHaveCSS("font-size", "16px");
+    await expect(dialog).toHaveCSS("scale", "none");
     for (const button of await dialog.getByRole("button").all()) {
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
