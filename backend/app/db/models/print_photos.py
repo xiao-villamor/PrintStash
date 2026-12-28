@@ -1,9 +1,10 @@
-"""Camera photos kept with a print attempt."""
+"""Camera photos kept with a print attempt, and the ones still owed."""
 
 from pydantic import NaiveDatetime
 from sqlalchemy import CheckConstraint, Column, Index, text
 from sqlmodel import Field
 
+from app.core.time import utcnow
 from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
@@ -44,3 +45,14 @@ class PrintPhoto(SQLModel, table=True):
     sha256: str = Field(max_length=64)
     width: int
     height: int
+
+
+class PrintPhotoRequest(SQLModel, table=True):
+    """A finished print whose photo nobody has taken, or given up on, yet."""
+
+    __tablename__ = "print_photo_requests"
+
+    job_id: int = Field(
+        foreign_key="print_jobs.id", ondelete="CASCADE", primary_key=True
+    )
+    finished_at: NaiveDatetime = Field(default_factory=utcnow, index=True)

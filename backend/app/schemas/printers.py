@@ -554,6 +554,7 @@ class PrintJobRead(BaseModel):
     operator_decided_at: Optional[UtcInstant] = None
     spool_id: Optional[int]
     spool_name: Optional[str]
+    finish_photo_id: int | None = None
     started_at: Optional[UtcInstant]
     finished_at: Optional[UtcInstant]
     created_at: UtcInstant

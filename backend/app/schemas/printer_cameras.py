@@ -73,7 +73,13 @@ class CameraCatalog(BaseModel):
     can_configure_source: bool
     gateway_configured: bool
     sources_enabled: bool
+    photo_on_finish: bool
     cameras: list[CameraRead]
+
+
+class FinishPhotoSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
 
 
 class CameraPermissionRead(BaseModel):

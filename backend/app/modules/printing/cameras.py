@@ -126,6 +126,7 @@ def catalog(session: Session, user: User, printer_id: int) -> CameraCatalog:
         can_configure_source=user.is_superuser,
         gateway_configured=bool(settings.camera_gateway_url),
         sources_enabled=bool(settings.camera_allowed_networks.strip()),
+        photo_on_finish=printer.photo_on_finish,
         cameras=[_read(row) for row in rows],
     )
 
@@ -521,6 +522,41 @@ def primary_capture_target(session: Session, printer_id: int) -> CaptureTarget |
         return _capture_target(*chosen)
     except OperationError as error:
         raise CameraUnavailable(error.code) from None
+
+
+def set_photo_on_finish(
+    session: Session, user: User, printer_id: int, enabled: bool
+) -> None:
+    """Choose whether this printer's prints end with a photo."""
+    printer = _printer(session, printer_id, write=True)
+    _role(session, user, printer_id, manage=True)
+    printer.photo_on_finish = enabled
+    session.add(printer)
+    session.commit()
+
+
+def photographs_finish(session: Session, printer: Printer) -> bool:
+    """Whether a print that ends now on this printer should be photographed."""
+    if not printer.photo_on_finish or not settings.camera_allowed_networks.strip():
+        return False
+    return (
+        session.exec(
+            select(PrinterCamera.id)
+            .where(
+                PrinterCamera.printer_id == printer.id,
+                col(PrinterCamera.enabled).is_(True),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def can_view(session: Session, user: User, printer_id: int) -> bool:
+    return (
+        user.is_superuser
+        or session.get(PrinterCameraPermission, (printer_id, user.id)) is not None
+    )
 
 
 def require_view(session: Session, user: User, printer_id: int) -> None:

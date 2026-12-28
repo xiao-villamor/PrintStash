@@ -1,0 +1,152 @@
+"""Photograph a print when it ends, outside the printer's status path.
+
+The status path only records that a photo is owed. The ``printing.finish_photo``
+Job asks the camera, keeps the photo and settles the request, whatever happened.
+The bed may be cleared at any moment, so a request older than ``FRESH_FOR`` is
+dropped: a photo of an empty bed would say nothing about the print.
+"""
+
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete
+from sqlmodel import Session, col, select
+
+from app.core.time import ensure_utc, utcnow
+from app.db.models import (
+    JobKind,
+    LaneName,
+    Printer,
+    PrintJob,
+    PrintJobState,
+    PrintPhoto,
+    PrintPhotoKind,
+    PrintPhotoRequest,
+    WorkPriority,
+)
+from app.db.session import get_session_factory
+from app.modules.printing import cameras, print_photos
+from app.modules.printing.camera_frames import capture_primary_frame
+from app.modules.printing.camera_media.network import CameraUnavailable
+from app.modules.work import events
+from app.modules.work.async_steps import run_async
+from app.modules.work.contracts import (
+    JobContext,
+    JobDefinition,
+    RetryPolicy,
+    Step,
+    WorkItem,
+)
+from app.modules.work.submission import nudge_after_commit
+
+FRESH_FOR = timedelta(minutes=5)
+_PHOTOGRAPHED = frozenset({PrintJobState.COMPLETED, PrintJobState.FAILED})
+
+
+def request(session: Session, job: PrintJob, printer: Printer | None) -> bool:
+    """Record that a print seen ending just now is owed a photo.
+
+    Part of the transaction that finishes the print. ``False`` when its printer
+    has no camera to ask or its photos are off.
+    """
+    if (
+        job.id is None
+        or printer is None
+        or job.state not in _PHOTOGRAPHED
+        or not cameras.photographs_finish(session, printer)
+    ):
+        return False
+    session.add(PrintPhotoRequest(job_id=job.id))
+    nudge_after_commit(session, JobKind.PRINTING_FINISH_PHOTO)
+    return True
+
+
+def _subject(job_id: int) -> str:
+    return f"print/{job_id}"
+
+
+def _job_id(subject: str) -> int:
+    prefix, _, value = subject.partition("/")
+    if prefix != "print":
+        raise ValueError("invalid_finish_photo_subject")
+    return int(value)
+
+
+class FinishPhotoSource:
+    def pending(self, session: Session, *, now: datetime, limit: int) -> list[WorkItem]:
+        owed = session.exec(
+            select(PrintPhotoRequest.job_id)
+            .order_by(col(PrintPhotoRequest.finished_at))
+            .limit(limit)
+        )
+        return [
+            WorkItem(_subject(job_id), priority=WorkPriority.INTERACTIVE)
+            for job_id in owed
+        ]
+
+    def next_due(self, session: Session, *, now: datetime) -> datetime | None:
+        return None
+
+
+def _settle(session: Session, job_id: int) -> None:
+    """Withdraw the request: the photo is kept, or there will be none."""
+    session.execute(
+        delete(PrintPhotoRequest).where(col(PrintPhotoRequest.job_id) == job_id)
+    )
+
+
+def _owed_printer(session: Session, job_id: int) -> int | None:
+    """The printer to photograph, unless the photo exists or came too late."""
+    owed = session.get(PrintPhotoRequest, job_id)
+    job = session.get(PrintJob, job_id)
+    if owed is None or job is None or job.deleted_at is not None:
+        return None
+    if utcnow() - ensure_utc(owed.finished_at) > FRESH_FOR:
+        return None
+    kept = session.exec(
+        select(PrintPhoto.id).where(
+            PrintPhoto.job_id == job_id, PrintPhoto.kind == PrintPhotoKind.FINISH
+        )
+    ).first()
+    return job.printer_id if kept is None else None
+
+
+def _photograph(ctx: JobContext) -> None:
+    job_id = _job_id(ctx.subject_key)
+    with get_session_factory().scoped_session() as session:
+        printer_id = _owed_printer(session, job_id)
+    frame = (
+        run_async(capture_primary_frame(printer_id)) if printer_id is not None else None
+    )
+    if frame is not None:
+        print_photos.store_print_photo(job_id, PrintPhotoKind.FINISH, frame)
+    with get_session_factory().scoped_session() as session:
+        _settle(session, job_id)
+        job = session.get(PrintJob, job_id)
+        model_id = None if job is None else job.model_id
+        session.commit()
+    ctx.update(result={"photo": frame is not None})
+    if frame is not None and model_id is not None:
+        events.model_changed(model_id)
+
+
+def definition() -> JobDefinition:
+    return JobDefinition(
+        name=JobKind.PRINTING_FINISH_PHOTO,
+        lane=LaneName.NETWORK,
+        label="Photo of a finished print",
+        source=FinishPhotoSource(),
+        steps=(
+            Step(
+                "printing.finish_photo.capture",
+                _photograph,
+                RetryPolicy(
+                    max_attempts=4,
+                    interval_seconds=2,
+                    retry_on=(CameraUnavailable,),
+                ),
+            ),
+        ),
+        cancel=lambda session, subject: _settle(session, _job_id(subject)),
+        on_failure=lambda session, subject, _error: _settle(session, _job_id(subject)),
+        retry=lambda _session, _subject: False,
+    )

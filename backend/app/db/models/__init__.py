@@ -265,6 +265,7 @@ from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
 from .print_photos import PrintPhoto as PrintPhoto
+from .print_photos import PrintPhotoRequest as PrintPhotoRequest
 from .printing import (
     FilamentProfile as FilamentProfile,
 )

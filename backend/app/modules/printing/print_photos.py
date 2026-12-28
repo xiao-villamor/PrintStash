@@ -3,9 +3,11 @@
 import hashlib
 import io
 import warnings
+from collections.abc import Collection
 from dataclasses import dataclass
 from uuid import uuid4
 
+from sqlalchemy import NotNullable
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
@@ -158,6 +160,24 @@ def get_photo(
     if photo is None or photo.job_id != job_id:
         raise OperationError("print_photo_not_found", kind=ErrorKind.NOT_FOUND)
     return photo
+
+
+def finish_photo_ids(session: Session, job_ids: Collection[int]) -> dict[int, int]:
+    """The finish photo of each attempt that has one.
+
+    Carries no authority: a caller shows it only to people who may see the
+    printer's camera.
+    """
+    if not job_ids:
+        return {}
+    return dict(
+        session.exec(
+            select(PrintPhoto.job_id, NotNullable(col(PrintPhoto.id))).where(
+                col(PrintPhoto.job_id).in_(job_ids),
+                PrintPhoto.kind == PrintPhotoKind.FINISH,
+            )
+        ).all()
+    )
 
 
 def owned_keys(

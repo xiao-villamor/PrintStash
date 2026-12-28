@@ -193,6 +193,7 @@
     "app/modules/printing/feed_fit.py",
     "app/modules/printing/filament.py",
     "app/modules/printing/filament_sync.py",
+    "app/modules/printing/finish_photos.py",
     "app/modules/printing/fleet.py",
     "app/modules/printing/fleet_overview.py",
     "app/modules/printing/fleet_summary.py",

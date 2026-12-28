@@ -277,6 +277,7 @@ class ModelPrintJobRead(BaseModel):
     reported_spools: list[ReportedSpoolRead]
     plate_index: int | None
     batch_id: int | None
+    finish_photo_id: int | None = None
     started_at: Optional[UtcInstant] = None
     finished_at: Optional[UtcInstant] = None
     created_at: UtcInstant

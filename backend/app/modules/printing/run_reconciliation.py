@@ -45,6 +45,7 @@ from app.modules.printing import (
     dispatch_leases,
     failure_categories,
     feed_assignments,
+    finish_photos,
     history_sync,
     print_results,
     production_attempts,
@@ -296,6 +297,7 @@ def _reconcile_report(
         job = _record_external_run(session, report)
     assert job.id is not None
     job_id = job.id
+    watched_live = memory.watched_job_id(report.printer_id) == job_id
     reconciled = _apply_report(
         session,
         job,
@@ -305,6 +307,7 @@ def _reconcile_report(
         progress,
         usage,
         pending_start=pending_start,
+        watched_live=watched_live,
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -699,6 +702,7 @@ def _apply_report(
     usage: UsageEvidence,
     *,
     pending_start: PendingStart | None,
+    watched_live: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
@@ -735,6 +739,8 @@ def _apply_report(
     if changed and not just_finished and job.state != PrintJobState.UPLOADING:
         dispatch_leases.release(session, job.id)
     if changed:
+        if just_finished and watched_live:
+            finish_photos.request(session, job, printer)
         _record_change(
             session,
             job,

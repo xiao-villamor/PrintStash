@@ -24,6 +24,7 @@ from app.schemas.printer_cameras import (
     CameraRead,
     CameraSourceInput,
     CameraUpdate,
+    FinishPhotoSetting,
 )
 
 router = APIRouter(tags=["printer cameras"])
@@ -78,6 +79,19 @@ async def add_camera(
     except CameraUnavailable as exc:
         raise HTTPException(502, str(exc)) from None
     return cameras.create(session, user, printer_id, payload, source, printer_version)
+
+
+@router.put(
+    f"{base}/finish-photo",
+    status_code=204,
+    dependencies=Writes,
+    summary="Choose whether prints on this printer end with a photo",
+)
+def set_finish_photo(
+    printer_id: int, payload: FinishPhotoSetting, user: UserDep, session: SessionDep
+) -> Response:
+    cameras.set_photo_on_finish(session, user, printer_id, payload.enabled)
+    return Response(status_code=204)
 
 
 @router.patch(f"{base}/{{camera_id}}", dependencies=Writes)

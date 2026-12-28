@@ -1,11 +1,14 @@
 """Photos of a print answer only to people who may see that printer's camera."""
 
 import io
+from datetime import timedelta
 
 import pytest
 from PIL import Image
+from sqlmodel import select
 
-from app.db.models import PrinterRole, PrintPhotoKind
+from app.core.time import utcnow
+from app.db.models import PrinterRole, PrintJobState, PrintPhotoKind, User
 from app.db.models.cameras import CameraRole
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_stored_print_photo, jpeg_bytes
@@ -202,3 +205,76 @@ class TestPhotoAccess:
 
     def test_an_anonymous_reader_is_refused(self, client, printer, job, photo) -> None:
         assert client.get(f"{_photos_url(printer, job)}/{photo.id}").status_code == 401
+
+
+class TestHistoryPhotos:
+    def test_the_printer_jobs_name_their_finish_photo(
+        self, client, viewer, printer, job, photo, grant_printer_role, db_session
+    ) -> None:
+        reader = db_session.exec(
+            select(User).where(User.username == "photo-viewer")
+        ).one()
+        grant_printer_role(reader, printer, PrinterRole.VIEW)
+
+        listed = client.get(f"/api/v1/printers/{printer.id}/jobs", headers=viewer)
+
+        assert [row["finish_photo_id"] for row in listed.json()] == [photo.id]
+
+    def test_the_printer_jobs_hide_photos_without_a_camera_grant(
+        self, client, printer, job, photo, make_user, grant_printer_role, headers_for
+    ) -> None:
+        operator = make_user("printer-only")
+        grant_printer_role(operator, printer, PrinterRole.ADMIN)
+
+        listed = client.get(
+            f"/api/v1/printers/{printer.id}/jobs", headers=headers_for(operator)
+        )
+
+        assert [row["finish_photo_id"] for row in listed.json()] == [None]
+
+    def test_the_model_history_names_the_finish_photo(
+        self, client, auth_headers, job, photo, make_print_photo
+    ) -> None:
+        make_print_photo(job, kind=PrintPhotoKind.ALERT)
+
+        listed = client.get(
+            f"/api/v1/models/{job.model_id}/print-jobs", headers=auth_headers
+        )
+
+        assert [row["finish_photo_id"] for row in listed.json()] == [photo.id]
+
+    def test_the_printer_statistics_name_the_finish_photo(
+        self, client, auth_headers, db_session, printer, job, photo
+    ) -> None:
+        job.state = PrintJobState.COMPLETED
+        job.finished_at = utcnow()
+        db_session.add(job)
+        db_session.commit()
+
+        listed = client.get(
+            f"/api/v1/models/stats/prints/printers/{printer.id}/jobs",
+            params={"end_at": (utcnow() + timedelta(minutes=1)).isoformat()},
+            headers=auth_headers,
+        )
+
+        assert listed.status_code == 200, listed.text
+        assert [row["finish_photo_id"] for row in listed.json()["items"]] == [photo.id]
+
+
+class TestFinishPhotoSetting:
+    @pytest.mark.parametrize(
+        ("role", "status"), [(CameraRole.MANAGE, 204), (CameraRole.VIEW, 403)]
+    )
+    def test_needs_the_camera_manage_grant(
+        self, client, printer, make_user, grant_camera_role, headers_for, role, status
+    ) -> None:
+        user = make_user("setting-writer")
+        grant_camera_role(user, printer, role)
+
+        written = client.put(
+            f"/api/v1/printers/{printer.id}/cameras/finish-photo",
+            headers=headers_for(user),
+            json={"enabled": False},
+        )
+
+        assert written.status_code == status

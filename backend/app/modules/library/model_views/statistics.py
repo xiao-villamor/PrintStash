@@ -41,6 +41,7 @@ from app.modules.analytics.print_facts import (
     projected_failure_category,
 )
 from app.modules.analytics.reads import projected_dashboard_prints
+from app.modules.printing import print_photos
 from app.schemas.models import (
     LibraryCountsRead,
     PrintOutcomesRead,
@@ -448,11 +449,13 @@ def printer_print_history_jobs(
         .offset(offset)
         .limit(limit + 1),
     ).all()
+    photos = print_photos.finish_photo_ids(session, {row["id"] for row in page[:limit]})
     return PrintHistoryJobsRead(
         items=[
             PrintHistoryJobRead.model_validate(
                 dict(
                     row,
+                    finish_photo_id=photos.get(row["id"]),
                     revision=_printed_revision(row),
                     occurred_at=ensure_utc(row["occurred_at"]),
                 )

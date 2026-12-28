@@ -5070,6 +5070,10 @@
             "title": "Gateway Configured",
             "type": "boolean"
           },
+          "photo_on_finish": {
+            "title": "Photo On Finish",
+            "type": "boolean"
+          },
           "printer_name": {
             "title": "Printer Name",
             "type": "string"
@@ -5088,6 +5092,7 @@
           "can_configure_source",
           "gateway_configured",
           "sources_enabled",
+          "photo_on_finish",
           "cameras"
         ],
         "title": "CameraCatalog",
@@ -14019,6 +14024,20 @@
         "title": "FileType",
         "type": "string"
       },
+      "FinishPhotoSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FinishPhotoSetting",
+        "type": "object"
+      },
       "FixedExpense-Input": {
         "additionalProperties": false,
         "properties": {
@@ -17395,6 +17414,7 @@
           "printing.energy",
           "printing.settle",
           "printing.backfill",
+          "printing.finish_photo",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -24520,6 +24540,17 @@
             "title": "File Id",
             "type": "integer"
           },
+          "finish_photo_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Photo Id"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -29671,6 +29702,17 @@
             "title": "Filename",
             "type": "string"
           },
+          "finish_photo_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Photo Id"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -29707,7 +29749,8 @@
           "state",
           "occurred_at",
           "cost",
-          "failure_category"
+          "failure_category",
+          "finish_photo_id"
         ],
         "title": "PrintHistoryJobRead",
         "type": "object"
@@ -30112,6 +30155,17 @@
           "file_id": {
             "title": "File Id",
             "type": "integer"
+          },
+          "finish_photo_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Photo Id"
           },
           "finished_at": {
             "anyOf": [
@@ -76863,6 +76917,56 @@
           }
         ],
         "summary": "Advertised Sources",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/finish-photo": {
+      "put": {
+        "operationId": "set_finish_photo_api_v1_printers__printer_id__cameras_finish_photo_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishPhotoSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Choose whether prints on this printer end with a photo",
         "tags": [
           "printer cameras"
         ]
