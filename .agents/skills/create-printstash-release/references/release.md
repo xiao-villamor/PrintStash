@@ -26,7 +26,9 @@ Keep release evidence and manual validation records private under `reports/`.
       `changelog.test.ts`, checks this against `package.json` and fails CI on
       its own if skipped) — one commit: `chore(release): bump to X.Y.Z`.
 - [ ] Translate every new sentence of that entry in each catalogue of
-      `frontend/src/locales/`, keyed by the English text. From `frontend/`, run
+      `frontend/src/locales/`, keyed by the English text, and delete the previous
+      entry's translations: only the newest entry is shown, and every visit
+      downloads the catalogue. From `frontend/`, run
       `pnpm exec vitest run src/lib/__tests__/changelog.test.ts tests/repo/i18n-coverage.test.ts`.
 - [ ] Before publication, use the new version tag without a digest in the Umbrel
       and TrueNAS source packages. Their new image digest does not exist yet.

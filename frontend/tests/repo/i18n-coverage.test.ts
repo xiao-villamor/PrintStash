@@ -201,6 +201,13 @@ describe("translationCoverage", () => {
       [],
     );
   });
+  it("drops translations of release notes About no longer shows", () => {
+    const [release, ...earlier] = CHANGELOG;
+    const retired = earlier
+      .flatMap((entry) => entry.changes)
+      .filter((change) => !release.changes.includes(change));
+    expect(retired.filter((message) => isMessageKey(message))).toEqual([]);
+  });
   it("keeps every catalog out of the application's static imports", () => {
     // One static import of a catalog, or of the authoring registry's values,
     // puts every language back into the startup bundle.
