@@ -20,7 +20,12 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useLastVaultHref } from "@/lib/last-collection";
 import { readLibraryLocation } from "@/features/library/url";
 import { narrowsLibrary, readLibraryFilters } from "@/features/library/filters";
-import { collectionIdentity, treeModelFolderHref } from "@/features/library/collection-navigation";
+import {
+  collectionIdentity,
+  rememberedLibraryView,
+  rememberLibraryView,
+  treeModelFolderHref,
+} from "@/features/library/collection-navigation";
 import { FilterSidebar } from "@/components/filter-sidebar";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { LibrarySearch } from "@/components/library-search";
@@ -245,7 +250,8 @@ function NavigationTree({ fromRoot }: { fromRoot: boolean }) {
   const router = useRouter();
   const lastVaultHref = useLastVaultHref();
   const source = new URL(fromRoot ? "/" : lastVaultHref, window.location.origin);
-  const location = readLibraryLocation(source.searchParams);
+  const [preferredView, setPreferredView] = useState(rememberedLibraryView);
+  const location = readLibraryLocation(source.searchParams, { view: preferredView, sort: null });
   const parsed = readLibraryFilters(source.searchParams, location, user?.is_superuser === true);
   const { filters, baseFilters, params } = parsed;
   function navigate(change: (params: URLSearchParams) => void) {
@@ -305,7 +311,10 @@ function NavigationTree({ fromRoot }: { fromRoot: boolean }) {
       canViewPrinters={user?.is_superuser === true}
       canManageLibrary={user?.is_superuser === true}
       libraryView={location.view}
-      onLibraryViewChange={(view) => navigate((next) => next.set("type", view))}
+      onLibraryViewChange={(view) => {
+        rememberLibraryView(view);
+        setPreferredView(view);
+      }}
     />
   );
 }

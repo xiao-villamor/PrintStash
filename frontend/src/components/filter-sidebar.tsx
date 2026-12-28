@@ -82,9 +82,12 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 
-import { LIBRARY_VIEW_LABELS, LIBRARY_VIEWS, type LibraryViewMode } from "@/features/library/url";
+import { CollapseSetsToggle } from "@/components/collapse-sets-toggle";
+import type { LibraryViewMode } from "@/features/library/url";
 import "./collection-outliner.css";
 export type { LibraryViewMode } from "@/features/library/url";
+
+const LIBRARY_VIEWS: LibraryViewMode[] = ["all", "multipart"];
 
 type DragPayload =
   | { type: "model"; model: OutlinerModelRead }
@@ -1368,7 +1371,7 @@ export function FilterSidebarContent({
                         : "text-foreground hover:bg-muted"
                     }`}
                   >
-                    {t(LIBRARY_VIEW_LABELS[view])}
+                    {view === "all" ? t("libraryView.all") : t("libraryView.multipart")}
                   </button>
                 ))}
               </div>
@@ -1874,6 +1877,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
                   <ListTree className="h-4 w-4" strokeWidth={1.6} />
                 )}
               </Button>
+              <CollapseSetsToggle view={props.libraryView} onChange={props.onLibraryViewChange} />
               <Button
                 variant="ghost"
                 size="icon"

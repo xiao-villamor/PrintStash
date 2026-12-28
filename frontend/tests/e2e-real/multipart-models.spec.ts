@@ -231,9 +231,7 @@ test.describe("multipart models", () => {
 
     await page.goto(`/?c=${encodeURIComponent(tools)}&type=all`);
     await expect(modelCard(page, leaves[0])).toBeVisible();
-    await page
-      .getByRole("combobox", { name: "Library view", exact: true })
-      .selectOption({ label: "Sets and single models" });
+    await page.getByRole("button", { name: "Collapse sets", exact: true }).click();
 
     await expect(page).toHaveURL(/type=grouped/);
     await expect(modelCard(page, leaves[0])).toHaveCount(0);

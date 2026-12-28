@@ -52,7 +52,6 @@ import {
   LibraryToolbar,
 } from "./library-browser/library-toolbar";
 import { LibraryUploadDialog } from "./library-browser/library-upload";
-import { LibraryViewSelect } from "./library-browser/library-view-select";
 import {
   COLLECTION_NAME_LIMIT,
   useCollectionCreation,
@@ -193,7 +192,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       onReset={() => navigation.clearFilters({ keepLocation: true })}
     />
   );
-  const viewSelect = <LibraryViewSelect view={address.view} onChange={navigation.changeView} />;
   const moreActions = (
     <LibraryMoreActions
       address={address}
@@ -338,7 +336,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     menu={menu}
                     moreActions={moreActions}
                     filters={filterButton}
-                    view={address.view === "all" ? null : viewSelect}
                     selection={reader.isAuthenticated ? selection : null}
                   />
                 </div>
@@ -405,7 +402,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       menu={menu}
                       moreActions={moreActions}
                       filters={filterButton}
-                      view={viewSelect}
                     />
                   </div>
                 )}

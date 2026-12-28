@@ -145,16 +145,16 @@
     display: none;
   }
   .library-model-toolbar .library-display-controls {
-    flex: 1 0 16rem;
+    flex: 1 0 9rem;
     flex-wrap: nowrap;
     justify-content: flex-end;
   }
-  .library-model-toolbar :is(.library-toolbar-view, .library-toolbar-sort) {
+  .library-model-toolbar .library-toolbar-sort {
     min-width: 0;
     width: 100%;
+    max-width: 9rem;
   }
-  .library-model-toolbar
-    :is(button[data-menu-trigger], .library-toolbar-view, .library-toolbar-sort) {
+  .library-model-toolbar :is(button[data-menu-trigger], .library-toolbar-sort) {
     min-height: 40px;
   }
 }

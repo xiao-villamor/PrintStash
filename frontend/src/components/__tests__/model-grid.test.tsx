@@ -1777,64 +1777,12 @@ describe("ModelBrowser", () => {
       expect(sortButton()).toHaveValue("date-desc");
     });
 
-    it("asks for the view chosen beside the results", async () => {
-      const user = userEvent.setup();
-      const { requests } = renderVault({
-        models: [aModelListItem({ name: "Benchy" })],
-        historyProbe: true,
-      });
-      const main = screen.getByRole("main");
-      await within(main).findByText("Benchy");
-
-      await user.selectOptions(
-        within(main).getByRole("combobox", { name: "Library view" }),
-        "Sets and single models",
-      );
-
-      expect(screen.getByTestId("vault-location")).toHaveTextContent("type=grouped");
-      await waitFor(() => expect(lastModelsQuery(requests).get("view")).toBe("grouped"));
-    });
-
-    it("shows the remembered view as chosen", async () => {
+    it("asks for collapsed sets when they were left collapsed", async () => {
       window.localStorage.setItem("ps-vault-library-view", "grouped");
-      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
-      const main = screen.getByRole("main");
-      await within(main).findByText("Benchy");
+      const { requests } = renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
 
-      expect(within(main).getByRole("combobox", { name: "Library view" })).toHaveValue("grouped");
-    });
-
-    it("leads from an empty set list back to Everything", async () => {
-      const user = userEvent.setup();
-      window.localStorage.setItem("ps-vault-library-view", "multipart");
-      renderVault({ historyProbe: true });
-      const main = screen.getByRole("main");
-      expect(await within(main).findByText("No multipart models yet")).toBeVisible();
-
-      await user.click(within(main).getByRole("button", { name: "Everything" }));
-
-      expect(screen.getByTestId("vault-location")).toHaveTextContent("type=all");
-    });
-
-    it("keeps the chosen view in reach of a folder that lists only folders", async () => {
-      window.localStorage.setItem("ps-vault-library-view", "multipart");
-      renderVault({
-        at: "/?c=models",
-        collections: [
-          aCollection({ id: 2, name: "Models", path: "models", model_count: 0 }),
-          aCollection({
-            id: 3,
-            name: "Jigs",
-            path: "models/jigs",
-            parent_id: 2,
-            model_count: 0,
-          }),
-        ],
-      });
-      const main = screen.getByRole("main");
-      expect(await within(main).findByText("Collection overview")).toBeVisible();
-
-      expect(within(main).getByRole("combobox", { name: "Library view" })).toHaveValue("multipart");
+      expect(lastModelsQuery(requests).get("view")).toBe("grouped");
     });
 
     it("remembers a sort choice", async () => {

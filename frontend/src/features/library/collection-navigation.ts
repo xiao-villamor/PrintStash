@@ -8,6 +8,7 @@ import type { CollectionLookupRead, LibraryViewMode, ModelSort, OutlinerModelRea
 const IDENTIFIED_KEY = "ps-recent-folders-identified";
 const LABELLED_KEY = "ps-recent-folders-labelled";
 const LEGACY_KEY = "ps-recent-folders";
+const LIBRARY_VIEW_KEY = "ps-vault-library-view";
 const LIMIT = 6;
 interface RecentFolder {
   id: number | null;
@@ -28,6 +29,17 @@ function readStorage(key: string) {
   } catch {
     return null;
   }
+}
+
+/** The reader's last choice of view, as stored and possibly retired. */
+export function rememberedLibraryView() {
+  return readStorage(LIBRARY_VIEW_KEY);
+}
+
+export function rememberLibraryView(view: LibraryViewMode) {
+  try {
+    localStorage.setItem(LIBRARY_VIEW_KEY, view);
+  } catch {}
 }
 
 function storedArray(key: string): readonly Stored[] {

@@ -15,14 +15,7 @@ const SORTS: readonly ModelSort[] = [
   "cost-asc",
 ];
 
-export const LIBRARY_VIEWS: readonly LibraryViewMode[] = ["all", "grouped", "multipart"];
-
-/** Text keys that name each view wherever it is offered. */
-export const LIBRARY_VIEW_LABELS = {
-  all: "libraryView.all",
-  grouped: "libraryView.grouped",
-  multipart: "libraryView.multipart",
-} as const satisfies Record<LibraryViewMode, string>;
+const LIBRARY_VIEWS: readonly LibraryViewMode[] = ["all", "grouped", "multipart"];
 
 /** Retired and unrecognized views show Everything. */
 export function libraryViewMode(requested: string | null): LibraryViewMode {

@@ -60,7 +60,7 @@ _Avoid_: Model file, Artifact, attachment
 
 Multipart Models and ordinary Models share one library. Everything is the
 default presentation: it shows Multipart Models and ordinary Models together.
-Sets and Single Models shows every Multipart Model and only those ordinary
+Collapsed Sets shows every Multipart Model and only those ordinary
 Models that no listed set already offers as a Model Choice. A Model stays
 listed when its set is in Trash, out of the reader's reach or outside the
 open folder. Multipart Sets shows only groupings. Retired Organized and Parts only UI

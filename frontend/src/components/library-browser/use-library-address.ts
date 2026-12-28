@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { collectionIdentity } from "@/features/library/collection-navigation";
+import {
+  collectionIdentity,
+  rememberedLibraryView,
+  rememberLibraryView,
+} from "@/features/library/collection-navigation";
 import type { LibraryFilterField } from "@/components/library-filter-categories";
 import {
   narrowsLibrary,
@@ -13,7 +17,6 @@ import { historyKeys } from "@/lib/search-filters";
 import type { ModelSort, SavedViewRead } from "@/types";
 import type { LibraryReader } from "./use-library-reader";
 
-const LIBRARY_VIEW_KEY = "ps-vault-library-view";
 const LIBRARY_SORT_KEY = "ps-vault-sort";
 
 export function readVaultPreference(key: string): string | null {
@@ -36,7 +39,7 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
   const searchParams = useSearchParams();
   const filterQuery = searchParams.toString();
   const [initialPreferences] = useState(() => ({
-    view: readVaultPreference(LIBRARY_VIEW_KEY),
+    view: rememberedLibraryView(),
     sort: readVaultPreference(LIBRARY_SORT_KEY),
   }));
   const [initialSection] = useState(() => readVaultView(verifiedId));
@@ -51,7 +54,7 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
   );
   useEffect(() => {
     if (initialPreferences.view === "organized" || initialPreferences.view === "components")
-      localStorage.setItem(LIBRARY_VIEW_KEY, "all");
+      rememberLibraryView("all");
   }, [initialPreferences.view]);
   useEffect(() => {
     if (verifiedId !== null) rememberVaultView(verifiedId, location.section);
@@ -158,8 +161,4 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
       localStorage.setItem(LIBRARY_SORT_KEY, sort);
     },
   };
-}
-
-export function rememberLibraryView(view: LibraryViewMode) {
-  localStorage.setItem(LIBRARY_VIEW_KEY, view);
 }
