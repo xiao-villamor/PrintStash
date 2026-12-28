@@ -7255,7 +7255,7 @@
   "fleet.start.cheapest": "Quand l’électricité est la moins chère",
   "fleet.start.at": "Démarrer à",
   "fleet.start.latest": "Démarrer au plus tard",
-  "fleet.start.unattended": "Il n’y aura peut-être personne au démarrage : laissez le plateau libre.",
+  "fleet.start.unattended": "Il n’y aura peut-être personne. Dégagez le plateau.",
   "fleet.start.checking": "Consultation du prix de l’électricité…",
   "fleet.start.unavailable": "Impossible de consulter le prix de l’électricité.",
   "fleet.start.starts": "Démarre {when}",

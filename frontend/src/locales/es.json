@@ -7255,7 +7255,7 @@
   "fleet.start.cheapest": "Cuando la electricidad sea más barata",
   "fleet.start.at": "Empezar a las",
   "fleet.start.latest": "Empezar como muy tarde",
-  "fleet.start.unattended": "Puede que no haya nadie cuando empiece, así que deja la cama libre.",
+  "fleet.start.unattended": "Quizá no haya nadie cuando empiece. Despeja la cama.",
   "fleet.start.checking": "Consultando el precio de la electricidad…",
   "fleet.start.unavailable": "No se pudo consultar el precio de la electricidad.",
   "fleet.start.starts": "Empieza {when}",

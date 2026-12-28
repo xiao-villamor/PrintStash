@@ -7180,7 +7180,7 @@
   "fleet.start.cheapest": "电价最低时",
   "fleet.start.at": "开始于",
   "fleet.start.latest": "最晚开始时间",
-  "fleet.start.unattended": "开始时可能无人在场，请保持热床清空。",
+  "fleet.start.unattended": "开始时可能无人在场，请清空热床。",
   "fleet.start.checking": "正在查询电价…",
   "fleet.start.unavailable": "无法查询电价。",
   "fleet.start.starts": "{when} 开始",

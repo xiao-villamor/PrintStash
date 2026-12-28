@@ -60,9 +60,7 @@ describe("QueueStartField", () => {
     await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
 
     expect(screen.getByLabelText("Start at")).toBeVisible();
-    expect(
-      screen.getByText("Nobody may be there when it starts, so leave the bed clear."),
-    ).toBeVisible();
+    expect(screen.getByText("Nobody may be there when it starts. Clear the bed.")).toBeVisible();
   });
 
   it("names the problem beside a past time", async () => {

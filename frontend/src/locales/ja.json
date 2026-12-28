@@ -7180,7 +7180,7 @@
   "fleet.start.cheapest": "電気代が最も安いとき",
   "fleet.start.at": "開始時刻",
   "fleet.start.latest": "遅くとも開始する時刻",
-  "fleet.start.unattended": "開始時に誰もいない可能性があります。ベッドを空けておいてください。",
+  "fleet.start.unattended": "開始時に誰もいない場合があります。ベッドを空けてください。",
   "fleet.start.checking": "電気料金を確認しています…",
   "fleet.start.unavailable": "電気料金を確認できませんでした。",
   "fleet.start.starts": "{when}に開始",

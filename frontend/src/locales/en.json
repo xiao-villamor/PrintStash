@@ -7255,7 +7255,7 @@
   "fleet.start.cheapest": "When electricity is cheapest",
   "fleet.start.at": "Start at",
   "fleet.start.latest": "Start no later than",
-  "fleet.start.unattended": "Nobody may be there when it starts, so leave the bed clear.",
+  "fleet.start.unattended": "Nobody may be there when it starts. Clear the bed.",
   "fleet.start.checking": "Checking electricity prices…",
   "fleet.start.unavailable": "Could not check electricity prices.",
   "fleet.start.starts": "Starts {when}",

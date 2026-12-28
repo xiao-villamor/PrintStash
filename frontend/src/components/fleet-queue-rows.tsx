@@ -60,7 +60,7 @@ export const WaitingJobs = memo(function WaitingJobs({
         const name = { value1: job.display_name };
         return (
           <>
-            <div className="flex basis-full flex-wrap justify-end gap-2 empty:hidden">
+            <div className="queue-register-decisions">
               {releaseAction(job)}
               {job.batch_id == null && startAction(job)}
             </div>

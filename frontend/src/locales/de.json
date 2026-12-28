@@ -7255,7 +7255,7 @@
   "fleet.start.cheapest": "Wenn der Strom am günstigsten ist",
   "fleet.start.at": "Start um",
   "fleet.start.latest": "Spätester Start",
-  "fleet.start.unattended": "Beim Start ist vielleicht niemand da. Lass das Druckbett frei.",
+  "fleet.start.unattended": "Beim Start ist vielleicht niemand da. Räum das Druckbett frei.",
   "fleet.start.checking": "Strompreise werden geprüft…",
   "fleet.start.unavailable": "Die Strompreise konnten nicht geprüft werden.",
   "fleet.start.starts": "Startet {when}",
