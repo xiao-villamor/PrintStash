@@ -610,6 +610,11 @@ class TestTruenas:
         )
         assert defaults == {"user": 568, "group": 568}
 
+    def test_turns_off_the_camera_gateway_that_needs_root(self) -> None:
+        assert _truenas_env()["VAULT_CAMERA_GATEWAY_URL"] == "", (
+            "the image exits when its bundled gateway is on and it is not root"
+        )
+
     def test_leaves_compute_budgets_to_the_image(self) -> None:
         # The catalog reviewers asked for the image defaults; anyone can still set
         # the budgets through Additional Environment Variables.

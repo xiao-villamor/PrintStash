@@ -583,7 +583,7 @@ class Settings(BaseSettings):
     backup_s3_secret_key: str = ""
 
     app_name: str = "PrintStash"
-    app_version: str = "0.17.1"
+    app_version: str = "0.18.0"
 
     @field_validator("max_render_jobs", mode="before")
     @classmethod
