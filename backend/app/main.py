@@ -52,7 +52,7 @@ from app.modules.administration.audit import (
     clear_audit_context,
     set_audit_context,
 )
-from app.modules.printing.camera_media.capture import CameraCapture
+from app.modules.printing.camera_media.capture import PROCESS_SLOTS, CameraCapture
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.access_errors import StorageAccessError
 
@@ -82,7 +82,7 @@ app = PrintStashAPI(
 )
 
 
-app.state.camera_capture = CameraCapture()
+app.state.camera_capture = CameraCapture(PROCESS_SLOTS)
 app.add_exception_handler(OperationError, operation_error_response)
 app.add_exception_handler(ExternalRootBindingError, external_root_binding_response)
 app.add_exception_handler(StorageAccessError, storage_access_response)

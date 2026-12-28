@@ -81,6 +81,8 @@ from app.db.models import (
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    PrintPhoto,
+    PrintPhotoKind,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -110,6 +112,11 @@ from app.db.models import (
     VaultMigrationRun,
     WorkExecutor,
     WorkFence,
+)
+from app.db.models.cameras import (
+    CameraRole,
+    PrinterCamera,
+    PrinterCameraPermission,
 )
 from app.db.models.search import (
     SearchDependency,
@@ -294,6 +301,28 @@ class MakePrintJob(Protocol):
         state: PrintJobState = ...,
         **overrides: Any,
     ) -> PrintJob: ...
+
+
+class MakePrintPhoto(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        kind: PrintPhotoKind = ...,
+        **overrides: Any,
+    ) -> PrintPhoto: ...
+
+
+class MakePrinterCamera(Protocol):
+    def __call__(
+        self, printer_id: int, name: str = ..., **overrides: object
+    ) -> PrinterCamera: ...
+
+
+class GrantCameraRole(Protocol):
+    def __call__(
+        self, user: User, printer: Printer, role: CameraRole = ...
+    ) -> PrinterCameraPermission: ...
 
 
 class MakeProvenanceSource(Protocol):
@@ -548,7 +577,10 @@ __all__ = [
     "MakeMultipartModelStar",
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
+    "GrantCameraRole",
     "MakePrintJob",
+    "MakePrintPhoto",
+    "MakePrinterCamera",
     "MakePrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",

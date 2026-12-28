@@ -143,6 +143,11 @@ from tests.factories.ops import (
     build_work_executor,
     build_work_fence,
 )
+from tests.factories.print_photos import (
+    build_print_photo,
+    build_stored_print_photo,
+    jpeg_bytes,
+)
 from tests.factories.printers import (
     build_material_requirement,
     build_material_slot,
@@ -289,6 +294,9 @@ __all__ = [
     "build_notification_channel",
     "build_restore_marker",
     "build_print_job",
+    "build_print_photo",
+    "build_stored_print_photo",
+    "jpeg_bytes",
     "build_printer",
     "build_printer_file",
     "build_printer_tool",

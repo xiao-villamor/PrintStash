@@ -28672,6 +28672,14 @@
         "title": "PeriodReference",
         "type": "object"
       },
+      "PhotoSize": {
+        "enum": [
+          "original",
+          "thumbnail"
+        ],
+        "title": "PhotoSize",
+        "type": "string"
+      },
       "PhysicalReturn": {
         "additionalProperties": false,
         "properties": {
@@ -30759,6 +30767,65 @@
         ],
         "title": "PrintOutcomesRead",
         "type": "object"
+      },
+      "PrintPhotoKind": {
+        "description": "Why the printer's camera photographed a print.",
+        "enum": [
+          "finish",
+          "alert"
+        ],
+        "title": "PrintPhotoKind",
+        "type": "string"
+      },
+      "PrintPhotoRead": {
+        "properties": {
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/PrintPhotoType"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PrintPhotoKind"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "captured_at",
+          "content_type",
+          "size_bytes",
+          "width",
+          "height"
+        ],
+        "title": "PrintPhotoRead",
+        "type": "object"
+      },
+      "PrintPhotoType": {
+        "enum": [
+          "image/jpeg",
+          "image/png"
+        ],
+        "title": "PrintPhotoType",
+        "type": "string"
       },
       "PrintSeriesContext": {
         "properties": {
@@ -78549,6 +78616,145 @@
         "summary": "List recent print jobs for a printer",
         "tags": [
           "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/jobs/{job_id}/photos": {
+      "get": {
+        "operationId": "list_print_photos_api_v1_printers__printer_id__jobs__job_id__photos_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PrintPhotoRead"
+                  },
+                  "title": "Response List Print Photos Api V1 Printers  Printer Id  Jobs  Job Id  Photos Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the camera photos of a print",
+        "tags": [
+          "print photos"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/jobs/{job_id}/photos/{photo_id}": {
+      "get": {
+        "operationId": "read_print_photo_api_v1_printers__printer_id__jobs__job_id__photos__photo_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "title": "Photo Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PhotoSize",
+              "default": "original"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read one camera photo of a print",
+        "tags": [
+          "print photos"
         ]
       }
     },

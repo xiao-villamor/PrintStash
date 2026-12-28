@@ -11,6 +11,7 @@ from app.modules.storage.migration_census import census, remap_owned_key
 from app.modules.storage.migration_identity import namespace_ref
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
+from tests.factories import build_stored_print_photo
 
 
 class TestRemapOwnedKey:
@@ -63,6 +64,24 @@ class TestCensus:
         assert chosen.source_key == key
         assert chosen.destination_key == destination.model_cover_key(
             model.id, cover.filename
+        )
+
+    def test_remaps_a_print_photo_as_primary_data(
+        self, db_session, make_model, make_file, make_print_job, tmp_path
+    ):
+        source = get_backend()
+        job = make_print_job(make_file(make_model(), external=True))
+        photo = build_stored_print_photo(db_session, source, job)
+        destination = LocalStorageBackend(
+            data_dir=tmp_path / "new-files", thumb_dir=tmp_path / "new-thumbs"
+        )
+
+        result = census(db_session, source, destination)
+
+        [blob] = [blob for blob in result if blob.resource_type == "print_photo"]
+        assert blob.source_key == source.print_photo_key(job.id, photo.filename)
+        assert blob.destination_key == destination.print_photo_key(
+            job.id, photo.filename
         )
 
     def test_model_cover_without_file_thumbnail_is_owned(self, db_session, make_model):

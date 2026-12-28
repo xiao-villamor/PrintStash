@@ -44,6 +44,7 @@ from app.modules.library.trash import (
     hard_delete_document,
     hard_delete_file,
     hard_delete_model,
+    hard_delete_print_job,
     restore_collection,
 )
 from app.modules.library.trash import restore_resource as trash_restore_resource
@@ -327,6 +328,10 @@ def admin_delete_resource(
                 )
             elif isinstance(row, Collection):
                 hard_delete_collection(
+                    session, row, confirm_storage_risk=confirm_storage_risk
+                )
+            elif isinstance(row, PrintJob):
+                hard_delete_print_job(
                     session, row, confirm_storage_risk=confirm_storage_risk
                 )
             else:

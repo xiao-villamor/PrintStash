@@ -264,6 +264,7 @@ from .notifications import (
 from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
+from .print_photos import PrintPhoto as PrintPhoto
 from .printing import (
     FilamentProfile as FilamentProfile,
 )
@@ -548,6 +549,12 @@ from .types import (
 )
 from .types import (
     PrintJobState as PrintJobState,
+)
+from .types import (
+    PrintPhotoKind as PrintPhotoKind,
+)
+from .types import (
+    PrintPhotoType as PrintPhotoType,
 )
 from .types import (
     PrintSpoolRole as PrintSpoolRole,

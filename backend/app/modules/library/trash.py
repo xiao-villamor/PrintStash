@@ -56,6 +56,7 @@ from app.db.models import (
     PrintJob,
     PrintJobSpool,
     PrintJobState,
+    PrintPhoto,
     PrintSpoolRole,
     ShareLink,
     SpoolReservationAttempt,
@@ -517,10 +518,31 @@ def _prepare_primary_artifact(
     return _VerifiedPurgeDeletion(receipt, file_row.sha256, file_row.id)
 
 
+def _photo_keys(
+    session: Session, jobs: ColumnElement[bool]
+) -> list[tuple[str, bool, str, int]]:
+    backend = get_backend()
+    photos = session.exec(
+        select(PrintPhoto)
+        .join(PrintJob, col(PrintJob.id) == col(PrintPhoto.job_id))
+        .where(jobs)
+    )
+    return [
+        (
+            backend.print_photo_key(photo.job_id, photo.filename),
+            True,
+            "print_photo",
+            photo.id,
+        )
+        for photo in photos
+        if photo.id is not None
+    ]
+
+
 def prepare_purge_deletions(
     session: Session,
     resources: Iterable[
-        Model | File | Document | Collection | Printer | MultipartModel
+        Model | File | Document | Collection | Printer | MultipartModel | PrintJob
     ],
     *,
     confirm_storage_risk: bool = False,
@@ -618,8 +640,12 @@ def prepare_purge_deletions(
         elif isinstance(resource, Printer):
             # Printer inventory names remote files; it owns no Vault bytes.
             continue
+        elif isinstance(resource, PrintJob):
+            keys.extend(_photo_keys(session, col(PrintJob.id) == resource.id))
         else:
             raise ValueError("purge_resource_unsupported")
+    if files:
+        keys.extend(_photo_keys(session, col(PrintJob.file_id).in_(files)))
     prepared: list[PurgeDeletion] = []
     for identifier, file_row in files.items():
         if not file_row.is_external:
@@ -675,7 +701,7 @@ def prepare_purge_deletions(
             resource_id=resource_id,
             allow_unverified=confirm_storage_risk
             and (
-                kind not in {"multipart_model_cover", "model_cover"}
+                kind not in {"multipart_model_cover", "model_cover", "print_photo"}
                 or backend.capabilities.tier is not StorageTier.VERIFIED
             ),
         )
@@ -1098,6 +1124,28 @@ def hard_delete_document(
 
     if own_deletions:
         enqueue_purge_deletions(session, deletions)
+
+
+def hard_delete_print_job(
+    session: Session, job: PrintJob, *, confirm_storage_risk: bool = False
+) -> None:
+    """Permanently remove one print record and the camera photos it owns."""
+    if job.id is None:
+        return
+    has_photo = session.exec(
+        select(PrintPhoto.id).where(PrintPhoto.job_id == job.id).limit(1)
+    ).first()
+    _require_storage_risk(
+        operation="purge_print_job",
+        storage_backed=has_photo is not None,
+        confirmed=confirm_storage_risk,
+    )
+    deletions = prepare_purge_deletions(
+        session, [job], confirm_storage_risk=confirm_storage_risk
+    )
+    _require_destructive_maintenance_safe(session)
+    session.delete(job)
+    enqueue_purge_deletions(session, deletions)
 
 
 def restore_document(session: Session, document: Document) -> None:
