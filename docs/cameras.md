@@ -54,6 +54,8 @@ PrintStash.
 advanced stack set it. To run without the gateway, set it to an empty value.
 Built-in sources keep working, and the go2rtc source is unavailable. In the
 advanced stack, also add `--scale camera-gateway=0` to Compose commands.
+The TrueNAS app runs without it, because TrueNAS starts the container as a
+regular user and the bundled gateway needs root at start.
 
 Use direct HTTP sources for Digest authentication. The gateway accepts Basic
 authentication for HTTP sources and URL userinfo for RTSP and other protocols

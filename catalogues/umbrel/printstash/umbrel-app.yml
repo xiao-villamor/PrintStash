@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: PrintStash
-version: "0.17.1"
+version: "0.18.0"
 tagline: A self-hosted 3D printing workspace, from model library to printer
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
@@ -27,27 +27,35 @@ description: >-
   - Send prints and follow jobs on Klipper/Moonraker,
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
-  Version 0.17.1 adds German and Simplified Chinese to the interface, and in
-  every language shows validation errors, accepts a decimal comma and formats
-  dates in the language you chose.
+  Version 0.18.0 opens on a Home page with running prints, items that need
+  attention and widgets you arrange. Models keep a design history whose
+  versions you can compare and measure.
 
 
-  Browser imports are more reliable: cancel a running import, keep the whole
-  gallery, and import a publication again after a failed attempt. The browser
-  extension is updated separately.
+  New in this release:
 
 
-  Fixes a restart loop on x86-64 CPUs older than Haswell, and re-imports on
-  FUSE, NFS and SMB storage.
+  - Live prints from Flashforge, stock Creality, Duet 3 SBC, UltiMaker and
+  Raise3D printers, and several cameras per printer.
+
+  - Filament checks and Spoolman reservations before a print, and electricity
+  and workshop costs after it.
+
+  - French and Japanese, simpler Settings, faster 3D previews and large
+  libraries.
 
 
-  Verify a backup before upgrading. Stop every API and worker process and
-  restart them together on this version. This release has no database
-  migration.
+  Fixes uploads after a lost connection, printer starts whose reply was lost,
+  and backup restores that brought back queued prints or removed access. The
+  browser extension is updated separately.
 
 
-  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0171
-  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
+  Verify a backup before upgrading. This release migrates the database, so
+  going back to 0.17.1 requires restoring that backup.
+
+
+  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0180
+  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
   for the full notes and upgrade instructions.
 developer: PrintStash contributors
 website: https://www.printstash.org

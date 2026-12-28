@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.18.0
+
+**Verify a backup before upgrading.** This release migrates the application
+database and updates DBOS to 3.9.0. Stop all API and worker processes and
+restart them together on the same image. Going back to 0.17.1 requires the
+backup. The all-in-one image must now start as root unless you turn off its
+camera gateway. See the [0.18.0 upgrade notes](UPGRADE.md#0180-notes).
+
 ### Security
 
 - **Printer file deletion.** An old confirmation could delete a different file if the printer inventory reused an ID. PrintStash now checks the selected file and its PrusaLink storage before deletion. API clients must [send the file's `delete_etag` in `If-Match`](docs/provider-support.md#printer-file-sync).

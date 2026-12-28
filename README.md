@@ -107,11 +107,10 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.17.1 on `main`** adds German and Simplified Chinese to the
-interface, a more reliable browser extension, and fixes for older x86-64 CPUs
-and re-imports on network storage. It builds on 0.17.0, which redesigned
-Statistics and added read-only Library sources. See the
-[0.17.1 changelog](CHANGELOG.md#0171) and
+**PrintStash 0.18.0 on `main`** opens on Home and adds design history for
+Models, five more LAN printer integrations, printer cameras, filament
+reservations, and electricity and workshop costs. It also adds French and
+Japanese. See the [0.18.0 changelog](CHANGELOG.md#0180) and
 [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
 published images.
 
@@ -119,8 +118,8 @@ published images.
 and the one-container Docker deploy on SQLite. Available printer actions depend on the
 integration; see [Printer Compatibility](#printer-compatibility).
 
-**Planning an upgrade to 0.17.1?** Verify a backup and upgrade all API and
-worker processes together. See the [0.17.1 upgrade instructions](UPGRADE.md#0171-notes);
+**Planning an upgrade to 0.18.0?** Verify a backup and upgrade all API and
+worker processes together. See the [0.18.0 upgrade instructions](UPGRADE.md#0180-notes);
 from 0.16.0 or earlier, also read the [0.17.0 notes](UPGRADE.md#0170-notes).
 
 ## Contributing

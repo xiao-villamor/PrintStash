@@ -23,6 +23,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.18.0",
+    date: "Dec 2026",
+    changes: [
+      "Verify a backup before upgrading. This release migrates the application database. Stop all API and worker processes and restart them together on the same image. See UPGRADE.md.",
+      "Home opens by default. See what needs attention, follow running prints and arrange your own widgets. To start in the Library instead, change On startup in Settings.",
+      "Models keep a design history. Upload changed geometry as a new version, compare two versions and measure what changed. Each version keeps its own G-code and print history.",
+      "Follow live prints on Flashforge, stock Creality, Duet 3 SBC, UltiMaker and Raise3D printers over your local network. These connections start read-only.",
+      "Add several cameras to a printer, choose who can see them and watch live feeds from network cameras.",
+      "Prepare print shows the filaments a plate needs beside the printer's slots. Choose Bambu AMS feeds, find Spoolman spools and reserve filament for the queue.",
+      "Review the electricity each print used with Home Assistant sensors, track workshop expenses and split packaging and postage between the pieces of a shipment.",
+      "Assistants can read Home, build Statistics dashboards and add sliced designs to a Model. An administrator turns them on under AI assistants in Settings.",
+      "Settings uses plain names, and its search opens the match. Users, API keys, backups and storage have simpler pages, and Pricing moved to Profiles.",
+      "The browser extension reviews an import on one screen, can group several files into one multipart model and keeps a history of captures. Update the extension to get these changes.",
+      "PrintStash is available in French and Japanese. Tags, print names and Library searches work in every alphabet.",
+      "3D previews open sooner, most of all on phones. Large libraries open, filter and save bulk edits faster.",
+      "Uploads continue after a lost connection. If a printer's reply to a start is lost, PrintStash keeps the printer reserved until you check it.",
+      "Restoring a backup holds queued prints for review and no longer brings back access you removed. Signing out ends open live connections.",
+    ],
+  },
+  {
     version: "0.17.1",
     date: "Dec 2026",
     changes: [

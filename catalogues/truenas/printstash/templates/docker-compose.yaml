@@ -27,6 +27,9 @@
   {% endif %}
 {% endif %}
 {% do c1.environment.add_env("VAULT_RESTART_ENABLED", "true") %}
+{# The bundled camera gateway needs a container that starts as root, and this
+   one starts as the chosen user. The image refuses to start with both. #}
+{% do c1.environment.add_env("VAULT_CAMERA_GATEWAY_URL", "") %}
 {% do c1.environment.add_user_envs(values.printstash.additional_envs) %}
 
 {% do c1.add_storage("/data", values.storage.data) %}

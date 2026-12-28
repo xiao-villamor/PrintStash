@@ -1,9 +1,38 @@
 # PrintStash Upgrade Guide
 
-## Unreleased storage indexes and printer telemetry
+## 0.18.0 notes
 
-Verify a backup and stop all API and worker processes before upgrading them
-together. Migration `42223f5020db` replaces secondary indexes on storage
+Before installing 0.18.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0180) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies the application database migrations and updates the DBOS
+  engine schema to 3.9.0. Queued work resumes.
+- For rollback, stop every process and restore the pre-upgrade database and
+  managed files before starting the 0.17.1 image. An older image cannot open
+  the migrated database. Discard the engine state too: the `-dbos` SQLite file
+  with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema.
+- The all-in-one image must start as root, because it runs its camera gateway
+  as the reserved user `10002`. PrintStash still runs as `PUID`/`PGID`, which
+  cannot be `10002`. If you set a Docker `user:`, also set
+  `VAULT_CAMERA_GATEWAY_URL=` to run [without the gateway](docs/cameras.md). The
+  TrueNAS app already does.
+- If your reverse proxy sets its own Content-Security-Policy, add
+  `'wasm-unsafe-eval'` to `script-src` so 3D previews can load.
+- API clients must send `If-Match` when they delete a printer file, and read
+  `support_notes` instead of `support_level`. The changelog lists the other
+  API changes.
+- The browser extension is installed separately from the server. Update it to
+  get its changes.
+- Upgrading from 0.16.0 or earlier also applies the [0.17.0 notes](#0170-notes).
+
+### 0.18.0: storage indexes and printer telemetry
+
+Migration `42223f5020db` replaces secondary indexes on storage
 ownership records and deletion requests. It keeps existing receipts and
 uniqueness constraints. Allow time for the index build. SQLite writers
 can wait, and PostgreSQL can block reads and writes to the affected tables.
@@ -16,11 +45,10 @@ original interval is unknown, the gap remains in the history.
 See [ZIP import progress and temporary space](docs/deployment.md#zip-import-progress-and-temporary-space)
 for the current limits on unpacking selected files.
 
-## Unreleased Spoolman changes
+### 0.18.0: Spoolman changes
 
-Stop the old API and workers before upgrading them together. The upgrade adds
-consumption records for new print attempts. Existing prints are never charged
-retroactively. Write-back remains optional and the old **Write back anyway**
+The upgrade adds consumption records for new print attempts. Existing prints
+are never charged retroactively. Write-back remains optional and the old **Write back anyway**
 override no longer authorizes a deduction. Older clients may still send
 `write_force`. The server ignores it and reports it as false.
 
