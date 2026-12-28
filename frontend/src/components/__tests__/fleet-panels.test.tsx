@@ -456,7 +456,7 @@ describe("FleetQueuePanel", () => {
     expect(board.queryByRole("progressbar")).toBeNull();
   });
 
-  it("names a queued job by its file and not by its delivery name", () => {
+  it("names a queued job by its file instead of its delivery name", () => {
     renderQueuePanel({
       jobs: [
         makeJob({

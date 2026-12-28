@@ -1,3 +1,7 @@
+/**
+ * The queue map stays readable only while it draws few lines. An unassigned job
+ * can reach every printer, so a line too many here tangles the whole farm.
+ */
 import { describe, expect, it } from "vitest";
 import { candidates, routes, turn } from "../fleet-routing-edges";
 

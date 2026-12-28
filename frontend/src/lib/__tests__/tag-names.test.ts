@@ -1,3 +1,7 @@
+/**
+ * The upload dialog and the server must agree on when two names are one tag.
+ * If they differ, a file is filed under a tag that nobody chose.
+ */
 import { describe, expect, it } from "vitest";
 import { tagFormValue, tagKey } from "@/lib/tag-names";
 
