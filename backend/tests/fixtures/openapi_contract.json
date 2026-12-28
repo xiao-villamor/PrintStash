@@ -2734,6 +2734,32 @@
               }
             ]
           },
+          "start": {
+            "default": {
+              "mode": "asap"
+            },
+            "description": "Start as soon as possible, at a time, or when the printer's electricity tariff is cheapest before a latest start.",
+            "discriminator": {
+              "mapping": {
+                "asap": "#/components/schemas/StartAsap",
+                "at_time": "#/components/schemas/StartAtTime",
+                "cheapest": "#/components/schemas/StartWhenCheapest"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartAsap"
+              },
+              {
+                "$ref": "#/components/schemas/StartAtTime"
+              },
+              {
+                "$ref": "#/components/schemas/StartWhenCheapest"
+              }
+            ],
+            "title": "Start"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "least_busy"
@@ -7553,6 +7579,86 @@
         },
         "title": "ChannelUpdate",
         "type": "object"
+      },
+      "CheapestStart": {
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "saving_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In the tariff's currency; null without the printer's power rating.",
+            "title": "Saving Amount"
+          },
+          "saving_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cheaper than starting now; null when the price now is unknown.",
+            "title": "Saving Percent"
+          },
+          "start_at": {
+            "format": "date-time",
+            "title": "Start At",
+            "type": "string"
+          },
+          "status": {
+            "const": "available",
+            "default": "available",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_at",
+          "saving_percent",
+          "saving_amount",
+          "currency"
+        ],
+        "title": "CheapestStart",
+        "type": "object"
+      },
+      "CheapestStartUnavailable": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/CheapestUnavailable"
+          },
+          "status": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CheapestStartUnavailable",
+        "type": "object"
+      },
+      "CheapestUnavailable": {
+        "description": "Why a cheapest start cannot be worked out for a queue choice.",
+        "enum": [
+          "cheapest_start_needs_printer",
+          "cheapest_start_no_tariff",
+          "cheapest_start_fixed_tariff",
+          "cheapest_start_no_estimate"
+        ],
+        "title": "CheapestUnavailable",
+        "type": "string"
       },
       "CleanupRequest": {
         "properties": {
@@ -14291,6 +14397,18 @@
               }
             ]
           },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
           "state": {
             "$ref": "#/components/schemas/PrintJobState"
           }
@@ -14298,7 +14416,8 @@
         "required": [
           "id",
           "state",
-          "model"
+          "model",
+          "start_at"
         ],
         "title": "FleetOverviewJob",
         "type": "object"
@@ -14549,6 +14668,18 @@
                 "type": "null"
               }
             ]
+          },
+          "next_start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Start At"
           },
           "nozzle_diameter_mm": {
             "anyOf": [
@@ -30135,6 +30266,18 @@
           "identity": {
             "$ref": "#/components/schemas/PrintJobIdentityRead"
           },
+          "latest_start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Start At"
+          },
           "material_override_at": {
             "anyOf": [
               {
@@ -30282,6 +30425,18 @@
           "routing_strategy": {
             "$ref": "#/components/schemas/RoutingStrategy"
           },
+          "scheduled_start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Start At"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -30307,6 +30462,16 @@
               }
             ],
             "title": "Spool Name"
+          },
+          "start_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StartMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "started_at": {
             "anyOf": [
@@ -35046,6 +35211,32 @@
               }
             ]
           },
+          "start": {
+            "default": {
+              "mode": "asap"
+            },
+            "description": "Start as soon as possible, at a time, or when the printer's electricity tariff is cheapest before a latest start.",
+            "discriminator": {
+              "mapping": {
+                "asap": "#/components/schemas/StartAsap",
+                "at_time": "#/components/schemas/StartAtTime",
+                "cheapest": "#/components/schemas/StartWhenCheapest"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartAsap"
+              },
+              {
+                "$ref": "#/components/schemas/StartAtTime"
+              },
+              {
+                "$ref": "#/components/schemas/StartWhenCheapest"
+              }
+            ],
+            "title": "Start"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -35156,6 +35347,37 @@
               }
             ],
             "title": "Queue Position"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "description": "Start as soon as possible, at a time, or when the printer's electricity tariff is cheapest before a latest start.",
+                "discriminator": {
+                  "mapping": {
+                    "asap": "#/components/schemas/StartAsap",
+                    "at_time": "#/components/schemas/StartAtTime",
+                    "cheapest": "#/components/schemas/StartWhenCheapest"
+                  },
+                  "propertyName": "mode"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StartAsap"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StartAtTime"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StartWhenCheapest"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to keep the current start. It covers every waiting copy of a batch.",
+            "title": "Start"
           },
           "strategy": {
             "anyOf": [
@@ -36896,6 +37118,32 @@
                 "type": "null"
               }
             ]
+          },
+          "start": {
+            "default": {
+              "mode": "asap"
+            },
+            "description": "Start as soon as possible, at a time, or when the printer's electricity tariff is cheapest before a latest start.",
+            "discriminator": {
+              "mapping": {
+                "asap": "#/components/schemas/StartAsap",
+                "at_time": "#/components/schemas/StartAtTime",
+                "cheapest": "#/components/schemas/StartWhenCheapest"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartAsap"
+              },
+              {
+                "$ref": "#/components/schemas/StartAtTime"
+              },
+              {
+                "$ref": "#/components/schemas/StartWhenCheapest"
+              }
+            ],
+            "title": "Start"
           },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
@@ -43236,6 +43484,50 @@
         "title": "SpoolmanUpdate",
         "type": "object"
       },
+      "StartAsap": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "asap",
+            "default": "asap",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "title": "StartAsap",
+        "type": "object"
+      },
+      "StartAtTime": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "The earliest start, with a UTC offset.",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "mode": {
+            "const": "at_time",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "at"
+        ],
+        "title": "StartAtTime",
+        "type": "object"
+      },
+      "StartMode": {
+        "description": "When a queued print may start; no mode means as soon as possible.",
+        "enum": [
+          "at_time",
+          "cheapest"
+        ],
+        "title": "StartMode",
+        "type": "string"
+      },
       "StartPrinterFile": {
         "additionalProperties": false,
         "properties": {
@@ -43270,6 +43562,28 @@
           "remote_filename"
         ],
         "title": "StartPrinterFile",
+        "type": "object"
+      },
+      "StartWhenCheapest": {
+        "additionalProperties": false,
+        "properties": {
+          "latest_start_at": {
+            "description": "The last acceptable start, with a UTC offset.",
+            "format": "date-time",
+            "title": "Latest Start At",
+            "type": "string"
+          },
+          "mode": {
+            "const": "cheapest",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "latest_start_at"
+        ],
+        "title": "StartWhenCheapest",
         "type": "object"
       },
       "StockRead": {
@@ -60208,6 +60522,139 @@
           }
         ],
         "summary": "Create Batch",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/cheapest-start": {
+      "get": {
+        "operationId": "get_cheapest_start_api_v1_fleet_cheapest_start_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "latest_start_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Latest Start At",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RoutingStrategy",
+              "default": "manual"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Group"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plate_index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plate Index"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "discriminator": {
+                    "mapping": {
+                      "available": "#/components/schemas/CheapestStart",
+                      "unavailable": "#/components/schemas/CheapestStartUnavailable"
+                    },
+                    "propertyName": "status"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CheapestStart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CheapestStartUnavailable"
+                    }
+                  ],
+                  "title": "Response Get Cheapest Start Api V1 Fleet Cheapest Start Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview the cheapest electricity start for a queue choice",
         "tags": [
           "fleet"
         ]

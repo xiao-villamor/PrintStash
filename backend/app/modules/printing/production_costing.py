@@ -133,6 +133,12 @@ def _printer_expenses(session: Session, printer: Printer) -> PrinterExpenses | N
     return PrinterExpenses.model_validate(profile.expenses)
 
 
+def printer_power_watts(session: Session, printer: Printer) -> float | None:
+    """The average draw saved in the printer's cost profile, if it has one."""
+    expenses = _printer_expenses(session, printer)
+    return expenses.power_watts if expenses is not None else None
+
+
 def printer_hourly_cost(session: Session, printer: Printer) -> Decimal | None:
     expenses = _printer_expenses(session, printer)
     return (

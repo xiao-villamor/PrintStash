@@ -17,6 +17,7 @@ from app.db.models import JobPriority, RoutingStrategy
 from app.schemas.feed_assignments import FeedSelection
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
 from app.schemas.print_options import PrintCostBasis
+from app.schemas.print_start import StartAsap, StartRequest
 
 RecordId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 ReadOnly = ToolAnnotations(read_only_hint=True)
@@ -109,14 +110,16 @@ def register_printer_tools(
         priority: JobPriority = JobPriority.NORMAL,
         plate_index: Annotated[int, Field(ge=0)] | None = None,
         feed_assignment: list[FeedSelection] | None = None,
+        start: StartRequest | None = None,
     ) -> dict[str, Any]:
-        """Queue a sliced revision on a printer. It may start automatically. Bambu multicolor plates on AMS printers require feed_assignment. Reuse the same request UUID on retry."""
+        """Queue a sliced revision on a printer. It may start automatically, and nobody may be there at a time set in start. Omit start to print as soon as possible. Bambu multicolor plates on AMS printers require feed_assignment. Reuse the same request UUID on retry."""
         payload = QueueJobCreate(
             file_id=file_id,
             printer_id=printer_id,
             priority=priority,
             plate_index=plate_index,
             feed_assignment=feed_assignment or [],
+            start=start or StartAsap(),
         )
         reply = await request(
             "POST",
@@ -134,16 +137,18 @@ def register_printer_tools(
         queue_position: Annotated[int, Field(ge=1)] | None = None,
         priority: JobPriority | None = None,
         feed_assignment: list[FeedSelection] | None = None,
+        start: StartRequest | None = None,
     ) -> dict[str, Any]:
-        """Edit routing, priority, queue position or Bambu feed assignments using the Job's latest updated_at value."""
+        """Edit routing, priority, queue position, start time or Bambu feed assignments. A start covers every waiting copy of a batch, and mode asap removes a scheduled one. Use the Job's latest updated_at value."""
         if (
             printer_id is None
             and queue_position is None
             and priority is None
             and feed_assignment is None
+            and start is None
         ):
             raise ToolError(
-                "Provide a printer, priority, queue position or feed assignment."
+                "Provide a printer, priority, queue position, start or feed assignment."
             )
         payload = QueueJobUpdate(
             printer_id=printer_id,
@@ -152,6 +157,7 @@ def register_printer_tools(
             priority=priority,
             expected_updated_at=expected_updated_at,
             feed_assignment=feed_assignment,
+            start=start,
         )
         reply = await request(
             "PATCH",

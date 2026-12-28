@@ -110,6 +110,19 @@ class RestoreHoldReason(StrEnum):
     RESTORED = "restored_from_backup"
 
 
+class StartMode(StrEnum):
+    """When a queued print may start; no mode means as soon as possible."""
+
+    AT_TIME = "at_time"
+    CHEAPEST = "cheapest"
+
+
+class ScheduleHoldReason(StrEnum):
+    """The latest start a person accepted passed before the print could start."""
+
+    WINDOW_MISSED = "start_window_missed"
+
+
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
 

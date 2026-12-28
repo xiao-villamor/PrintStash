@@ -56,6 +56,7 @@ from app.modules.printing import (
     queue_page,
     spool_levels,
     spool_reservations,
+    start_schedule,
 )
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_jobs import reproducibility_payload
@@ -84,6 +85,7 @@ from app.schemas.fleet import (
 from app.schemas.materials import CompatibilityRead, CompatibilityRequest
 from app.schemas.print_options import PrintCostBasis, PrintOptionsRead
 from app.schemas.print_spools import PrintJobSpoolsRead
+from app.schemas.print_start import CheapestStartRead, StartInstant
 from app.schemas.printers import PrintJobRead
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
@@ -233,6 +235,22 @@ def get_print_options(
     )
 
 
+def _require_editable_file(session: Session, user: User, file_id: int) -> File:
+    artifact = session.get(File, file_id)
+    model = session.get(Model, artifact.model_id) if artifact is not None else None
+    if (
+        artifact is None
+        or artifact.deleted_at is not None
+        or model is None
+        or model.deleted_at is not None
+    ):
+        raise HTTPException(status_code=404, detail="file_not_found")
+    rbac.require_model_collection_role(
+        session, user, model.collection_id, CollectionRole.EDIT
+    )
+    return artifact
+
+
 @router.get(
     "/queue-advice",
     summary="Read history and confirmed duration advice for a queue choice",
@@ -248,20 +266,43 @@ def queue_advice(
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.PRINT
     )
-    artifact = session.get(File, file_id)
-    model = session.get(Model, artifact.model_id) if artifact is not None else None
-    if (
-        artifact is None
-        or artifact.deleted_at is not None
-        or model is None
-        or model.deleted_at is not None
-    ):
-        raise HTTPException(status_code=404, detail="file_not_found")
-    rbac.require_model_collection_role(
-        session, current_user, model.collection_id, CollectionRole.EDIT
-    )
+    artifact = _require_editable_file(session, current_user, file_id)
     return read_queue_advice(
         session, artifact, printer_id, plate_index, spool_filament_id
+    )
+
+
+@router.get(
+    "/cheapest-start",
+    summary="Preview the cheapest electricity start for a queue choice",
+)
+def get_cheapest_start(
+    request: Request,
+    file_id: Annotated[int, Query(gt=0)],
+    latest_start_at: Annotated[StartInstant, Query()],
+    strategy: Annotated[RoutingStrategy, Query()] = RoutingStrategy.MANUAL,
+    printer_id: Annotated[int | None, Query(gt=0)] = None,
+    target_group: Annotated[str | None, Query(max_length=128)] = None,
+    plate_index: Annotated[int | None, Query(ge=0)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> CheapestStartRead:
+    if printer_id is not None:
+        printer_rbac.require_printer_role(
+            session, current_user, printer_id, PrinterRole.PRINT
+        )
+    elif not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="printer_permission_denied")
+    if strategy != RoutingStrategy.MANUAL and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="printer_permission_denied")
+    _require_editable_file(session, current_user, file_id)
+    return start_schedule.preview(
+        session,
+        start_schedule.StartTarget(
+            file_id, plate_index, strategy, printer_id, target_group
+        ),
+        latest_start_at,
+        capabilities=request.app.state.printer_provider_registry.capabilities,
     )
 
 
@@ -617,7 +658,7 @@ def patch_queue_job(
         )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
-    if job.spool_selection_target is not None:
+    if payload.start is not None or job.spool_selection_target is not None:
         wake_dispatch()
     return _print_job_read(session, job, current_user)
 

@@ -556,6 +556,8 @@ from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (
     RoutingStrategy as RoutingStrategy,
 )
+from .types import ScheduleHoldReason as ScheduleHoldReason
+from .types import StartMode as StartMode
 from .types import (
     StorageConnectionPurpose as StorageConnectionPurpose,
 )

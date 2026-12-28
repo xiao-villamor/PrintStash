@@ -9,6 +9,9 @@ A pass that could route nothing (every printer busy) parks the source for a
 while, or its own completion nudge would resubmit it in a tight loop. Parked,
 it ignores the queue it already failed to route and wakes only for work queued
 since; ``wake_dispatch`` (a new job, a printer freed) unparks it at once.
+
+A print with an earliest start is not pending before it. The source names that
+moment as its next due time, which is what starts the print without polling.
 """
 
 from __future__ import annotations
@@ -30,7 +33,9 @@ from app.db.models import (
     PrinterStatus,
     PrintJobState,
     ReconcileCursor,
+    ScheduleHoldReason,
     SpoolReservationPlan,
+    StartMode,
     StockReason,
     WorkPriority,
 )
@@ -46,6 +51,17 @@ SOURCE = dispatch_jobs.DispatchSource()
 
 def _pending(session: Session, *, now=None, limit: int = 10):
     return SOURCE.pending(session, now=now or utcnow(), limit=limit)
+
+
+def _scheduled(session: Session, artifact, start, *, latest=None):
+    return build_print_job(
+        session,
+        artifact,
+        created_at=start - timedelta(days=1),
+        start_mode=StartMode.CHEAPEST if latest else StartMode.AT_TIME,
+        scheduled_start_at=start,
+        latest_start_at=latest,
+    )
 
 
 @pytest.fixture
@@ -173,6 +189,80 @@ class TestDispatchSource:
         mark_idle(JobKind.PRINTING_DISPATCH, seconds=30, now=now)
 
         assert SOURCE.next_due(db_session, now=now + timedelta(minutes=1)) is None
+
+
+class TestScheduledStart:
+    def test_a_job_before_its_time_needs_no_dispatcher(
+        self, db_session: Session, artifact
+    ) -> None:
+        now = utcnow()
+        _scheduled(db_session, artifact, now + timedelta(hours=1))
+
+        assert _pending(db_session, now=now) == []
+
+    def test_a_job_whose_time_has_come_needs_one(
+        self, db_session: Session, artifact
+    ) -> None:
+        now = utcnow()
+        _scheduled(db_session, artifact, now)
+
+        assert len(_pending(db_session, now=now)) == 1
+
+    def test_a_job_that_comes_due_while_parked_wakes_the_source(
+        self, db_session: Session, artifact
+    ) -> None:
+        now = utcnow()
+        _scheduled(db_session, artifact, now + timedelta(seconds=5))
+        mark_idle(JobKind.PRINTING_DISPATCH, seconds=30, now=now)
+
+        assert _pending(db_session, now=now + timedelta(seconds=4)) == []
+        assert len(_pending(db_session, now=now + timedelta(seconds=5))) == 1
+
+    @pytest.mark.parametrize(
+        ("start_in", "parked", "due_in"),
+        [
+            pytest.param(3600, False, 3600, id="start-alone"),
+            pytest.param(10, True, 10, id="start-before-the-park-ends"),
+            pytest.param(3600, True, 30, id="park-ends-first"),
+        ],
+    )
+    def test_is_next_due_at_the_earliest_start(
+        self,
+        db_session: Session,
+        artifact,
+        start_in: int,
+        parked: bool,
+        due_in: int,
+    ) -> None:
+        now = utcnow()
+        _scheduled(db_session, artifact, now + timedelta(seconds=start_in))
+        if parked:
+            mark_idle(JobKind.PRINTING_DISPATCH, seconds=30, now=now)
+
+        assert SOURCE.next_due(db_session, now=now) == now + timedelta(seconds=due_in)
+
+    def test_a_pass_after_the_latest_start_hands_the_job_to_a_person(
+        self, db_session: Session, artifact
+    ) -> None:
+        """The server was off all night, so the cheap hours are gone."""
+        now = utcnow()
+        job = _scheduled(
+            db_session,
+            artifact,
+            now - timedelta(hours=6),
+            latest=now - timedelta(hours=1),
+        )
+        dispatch_jobs.bind_provider_builder(lambda _printer: None)
+        try:
+            work.nudge(JobKind.PRINTING_DISPATCH)
+            drain_work()
+        finally:
+            dispatch_jobs.bind_provider_builder(None)
+
+        db_session.refresh(job)
+        assert job.state is PrintJobState.QUEUED
+        assert job.hold_reason is ScheduleHoldReason.WINDOW_MISSED
+        assert _pending(db_session) == []
 
 
 class TestWakeDispatch:

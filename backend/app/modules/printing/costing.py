@@ -15,6 +15,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.derivatives.sliced_reads import plate_metadata
+from app.modules.media.sliced_gcode import is_container
 from app.schemas.plates import GcodePlateMetadata
 
 
@@ -56,6 +57,22 @@ def job_metadata(
         ),
         None,
     )
+
+
+def sliced_metadata(
+    session: Session, file: File, plate_index: int | None
+) -> Metadata | GcodePlateMetadata | None:
+    """What the slicer recorded for the plate a queue choice would print."""
+    if is_container(file):
+        plates = plate_metadata(session, file)
+        if plate_index is None and len(plates) == 1:
+            return plates[0].metadata
+        return next(
+            (plate.metadata for plate in plates if plate.number == plate_index), None
+        )
+    if plate_index is not None:
+        return None
+    return session.exec(select(Metadata).where(Metadata.file_id == file.id)).first()
 
 
 def filament_cost_for_grams(

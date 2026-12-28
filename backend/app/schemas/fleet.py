@@ -32,6 +32,7 @@ from app.schemas.instants import (
 )
 from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
+from app.schemas.print_start import StartAsap, StartRequest
 from app.schemas.printers import PrintJobRead
 
 
@@ -47,6 +48,7 @@ class QueueJobCreate(SpoolPlanRequest):
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
     compatibility_confirmation: CompatibilityConfirmation | None = None
+    start: StartRequest = StartAsap()
 
     @model_validator(mode="after")
     def manual_requires_printer(self) -> "QueueJobCreate":
@@ -67,6 +69,12 @@ class QueueJobUpdate(BaseModel):
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: Optional[CompatibilityPolicy] = None
     compatibility_confirmation: CompatibilityConfirmation | None = None
+    start: StartRequest | None = Field(
+        default=None,
+        description=(
+            "Omit to keep the current start. It covers every waiting copy of a batch."
+        ),
+    )
 
 
 class ActiveJobResolution(BaseModel):
@@ -107,6 +115,7 @@ class BatchCreate(BatchRouting):
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     quantity: int = Field(gt=0)
+    start: StartRequest = StartAsap()
 
 
 class BatchConflict(BaseModel):
@@ -311,6 +320,8 @@ class FleetPrinterBoardRead(BaseModel):
     next_job_id: int | None = None
     next_job_name: str | None = None
     next_priority: JobPriority | None = None
+    # Null once the job may start, or when it was never given a time.
+    next_start_at: UtcInstant | None = None
     drain_mode: bool = False
     maintenance: bool = False
     pending_operator_release: bool = False
@@ -349,6 +360,8 @@ class FleetOverviewJob(BaseModel):
     id: int
     state: PrintJobState
     model: FleetOverviewModel | None
+    # Null once the job may start, or when it was never given a time.
+    start_at: UtcInstant | None
 
 
 class FleetAttentionRead(BaseModel):

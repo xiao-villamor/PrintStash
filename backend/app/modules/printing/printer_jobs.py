@@ -57,6 +57,7 @@ from app.modules.printing import (
     production_attempts,
     production_costing,
     spool_reservations,
+    start_schedule,
 )
 from app.modules.printing.dispatch_readiness import (
     ReadinessClient,
@@ -627,6 +628,7 @@ def _claim_next_sync(
                     col(PrintJob.id).not_in(spool_reservations.held_jobs()),
                     col(PrintJob.hold_reason).is_(None),
                     col(PrintJob.dispatch_claimed_at).is_(None),
+                    start_schedule.may_start(claimed_at),
                     live(PrintJob),
                 )
                 .order_by(

@@ -8,6 +8,7 @@ import re
 import struct
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -20,6 +21,7 @@ from sqlmodel import select
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
+from app.core.time import utcnow
 from app.core.url_safety import PinnedTarget
 from app.db.models import (
     CollectionRole,
@@ -402,6 +404,33 @@ class TestRemoteMcp:
         )
         assert stale["isError"]
         assert "409" in stale["content"][0]["text"]
+
+    async def test_moves_a_queued_print_to_a_time(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        start = (utcnow() + timedelta(hours=8)).replace(microsecond=0)
+        queued = await printer_tool(
+            remote,
+            "enqueue_print",
+            printer_id=printer.id,
+            file_id=artifact.id,
+            request_id=str(uuid4()),
+            start={"mode": "at_time", "at": start.isoformat()},
+        )
+        job = queued["structuredContent"]
+        assert job["start_mode"] == "at_time"
+        assert datetime.fromisoformat(job["scheduled_start_at"]) == start
+
+        released = await printer_tool(
+            remote,
+            "update_queued_print",
+            job_id=job["id"],
+            expected_updated_at=job["updated_at"],
+            start={"mode": "asap"},
+        )
+
+        assert released["structuredContent"]["scheduled_start_at"] is None
 
     async def test_removes_a_queued_print(self, remote, printer_workflow, e2e_db):
         _, printer, artifact = printer_workflow

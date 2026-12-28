@@ -3185,6 +3185,7 @@ class TestFleet:
                 "next_job_id": payload["printers"][0]["next_job_id"],
                 "next_job_name": payload["printers"][0]["next_job_name"],
                 "next_priority": "normal",
+                "next_start_at": None,
                 "drain_mode": True,
                 "maintenance": True,
                 "pending_operator_release": False,
@@ -3337,6 +3338,7 @@ class TestFleetOverview:
             "id": job.id,
             "state": "queued",
             "model": None,
+            "start_at": None,
         }
         assert "private-design" not in response.text
         assert "Private design" not in response.text
@@ -3480,6 +3482,7 @@ class TestFleetOverview:
             "id": job.id,
             "state": "queued",
             "model": expected,
+            "start_at": None,
         }
 
     def test_overview_selects_next_assigned_entry(
@@ -3921,12 +3924,12 @@ class TestFleetOverview:
         row = response.json()["running"][0]
         assert row["progress"] == 0.3
         assert row["current_job"] == (
-            {"id": current.id, "state": "printing", "model": None}
+            {"id": current.id, "state": "printing", "model": None, "start_at": None}
             if role is PrinterRole.PRINT
             else None
         )
         assert row["next_job"] == (
-            {"id": upcoming.id, "state": "queued", "model": None}
+            {"id": upcoming.id, "state": "queued", "model": None, "start_at": None}
             if role is PrinterRole.PRINT
             else None
         )
