@@ -19,7 +19,7 @@ export function useFilamentNeeds({
   read,
 }: {
   fileId: number | null;
-  printerId: number | null;
+  printerId: number;
   plate: readonly PlateFilament[] | null;
   fileWeightG: number | null;
   read: typeof checkFleetCompatibility;

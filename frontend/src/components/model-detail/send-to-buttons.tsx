@@ -30,16 +30,7 @@ import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/link";
 import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -71,7 +62,7 @@ import {
 import { formatPlateEstimate } from "./format-plate-estimate";
 import { revisionStatusLabel } from "./presentation";
 import { ChoiceField } from "./choice-field";
-import { useFilamentNeeds } from "./use-filament-needs";
+import { PrintFilaments, PrintSlots } from "./print-materials";
 import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
 import {
@@ -90,15 +81,6 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-
-const FilamentNeeds = lazy(() =>
-  import("@/components/filament-needs").then((module) => ({ default: module.FilamentNeeds })),
-);
-const PrinterRecordedSlots = lazy(() =>
-  import("@/components/printer-recorded-slots").then((module) => ({
-    default: module.PrinterRecordedSlots,
-  })),
-);
 
 function acceptsPrint(printer: PrinterRead, format: ReturnType<typeof printArtifactFormat> | null) {
   return (
@@ -526,13 +508,6 @@ export function SendToButtons({
   }, [showSend, selectedFile, plateIndex]);
   const recordedSlotPrinter =
     preparingModel && showSend && explicitPrinter?.access.can_view ? explicitPrinter : undefined;
-  const filamentNeeds = useFilamentNeeds({
-    fileId: selectedFile,
-    printerId: recordedSlotPrinter?.id ?? null,
-    plate: plateFilaments,
-    fileWeightG: estimate?.filament_weight_g ?? null,
-    read: commands.checkFleetCompatibility,
-  });
   const needsShown = plateReady && feeds.fields === null;
 
   function reportDelivery(fileId: number, message: string) {
@@ -1420,9 +1395,13 @@ export function SendToButtons({
                       </div>
                     )}
                     {recordedSlotPrinter && needsShown && (
-                      <Suspense fallback={null}>
-                        <FilamentNeeds read={filamentNeeds} printerId={recordedSlotPrinter.id} />
-                      </Suspense>
+                      <PrintFilaments
+                        printer={recordedSlotPrinter}
+                        fileId={selectedFile}
+                        plate={plateFilaments}
+                        fileWeightG={estimate?.filament_weight_g ?? null}
+                        read={commands.checkFleetCompatibility}
+                      />
                     )}
                     {spoolmanEnabled && spoolsQuery.isError && (
                       <ErrorState
@@ -1610,14 +1589,7 @@ export function SendToButtons({
                         />
                       )}
                       {feeds.fields}
-                      {recordedSlotPrinter && (
-                        <Suspense fallback={null}>
-                          <PrinterRecordedSlots
-                            key={recordedSlotPrinter.id}
-                            printerId={recordedSlotPrinter.id}
-                          />
-                        </Suspense>
-                      )}
+                      <PrintSlots printer={recordedSlotPrinter} />
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
@@ -1778,14 +1750,7 @@ export function SendToButtons({
                   )}
 
                   {deliveryMode === "send" && feeds.fields}
-                  {deliveryMode === "send" && recordedSlotPrinter && (
-                    <Suspense fallback={null}>
-                      <PrinterRecordedSlots
-                        key={recordedSlotPrinter.id}
-                        printerId={recordedSlotPrinter.id}
-                      />
-                    </Suspense>
-                  )}
+                  {deliveryMode === "send" && <PrintSlots printer={recordedSlotPrinter} />}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
                       {uiText("Already uploaded to {value1}.", {
