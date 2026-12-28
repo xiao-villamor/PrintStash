@@ -235,6 +235,7 @@ the real client at `base_url`, and assert on the `Recorder`:
 | What the fake received, with call counts | `Recorder` / `Received` |
 | A printer that progresses in wall-clock or injected time | `PrintSim(total_mm, total_seconds, print_seconds, monotonic=)`; states `STANDBY/PRINTING/PAUSED/COMPLETE/CANCELLED/ERROR` |
 | Moonraker + Spoolman, PrusaLink, OctoPrint apps | `mock_printer.create_app`, `mock_prusalink.create_app`, `mock_octoprint.create_app` |
+| A webcam that draws the G-code on the bed, with failures to detect | `mock_camera.add_camera`, or `mock_printer --camera`; in the browser follow `e2e-real/printing/camera.spec.ts` |
 | Notification targets (Discord/ntfy/webhook/Telegram, flaky) | `build_provider_app(recorder)` |
 | Bambu MQTT/FTPS, Centauri SDCP, OIDC provider | `tests/fakes/mock_bambu.py`, `mock_centauri.py`, `mock_oidc_provider.py` |
 

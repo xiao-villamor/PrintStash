@@ -263,7 +263,7 @@ services:
       dockerfile: deploy/manual-testing/emulators/Dockerfile
     restart: unless-stopped
     profiles: [emulators]
-    command: ["python", "-m", "printstash_core_testkit.mock_printer", "--host", "0.0.0.0", "--port", "7125", "--print-seconds", "${MOCK_PRINT_SECONDS:-5}"]
+    command: ["python", "-m", "printstash_core_testkit.mock_printer", "--host", "0.0.0.0", "--port", "7125", "--print-seconds", "${MOCK_PRINT_SECONDS:-5}", "--camera"]
     ports:
       - "127.0.0.1:${MOONRAKER_PORT:-7125}:7125"
     networks:
