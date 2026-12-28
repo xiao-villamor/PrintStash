@@ -39,6 +39,7 @@ export function PdfViewer({
   const [page, setPage] = useState(1);
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState<"page" | "width">("page");
+  const [drawn, setDrawn] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -138,51 +139,60 @@ export function PdfViewer({
         </div>
       </div>
 
-      <div
-        ref={wrapRef}
-        className="min-h-0 flex-1 overflow-auto bg-muted/40 [scrollbar-gutter:stable]"
-        role="region"
-        aria-label={uiText("PDF preview")}
-      >
-        <div className="flex w-max min-w-full justify-center p-4">
-          {loadError ? (
-            <div className="py-16 text-center text-sm text-muted-foreground">
-              <p>{uiText("Could not render this PDF.")}</p>
-              <p className="mt-2 max-w-md break-words font-mono text-xs">{loadError}</p>
-            </div>
-          ) : (
-            renderDocument({
-              file,
-              onLoadError: handleLoadError,
-              onSourceError: handleLoadError,
-              onLoadSuccess: ({ numPages }) => {
-                setLoadError(null);
-                setNumPages(numPages);
-              },
-              loading: (
-                <div className="flex items-center justify-center py-16 text-muted-foreground">
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                </div>
-              ),
-              error: (
-                <div className="flex items-center justify-center py-16 text-muted-foreground">
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                </div>
-              ),
-              children:
-                pageWidth > 0 ? (
-                  <Page
-                    pageNumber={page}
-                    width={pageWidth}
-                    onLoadSuccess={(loadedPage) => {
-                      const { width, height } = loadedPage.getViewport({ scale: 1 });
-                      setPageAspect(width / height);
-                    }}
-                    className="shadow-lg [&>canvas]:rounded-sm"
-                  />
-                ) : null,
-            })
-          )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {!drawn && !loadError && (
+          <div
+            aria-busy="true"
+            className="library-loading-placeholder pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground"
+          >
+            <Loader2 className="size-5 animate-spin" aria-hidden />
+          </div>
+        )}
+        <div
+          ref={wrapRef}
+          className="min-h-0 flex-1 overflow-auto bg-muted/40 [scrollbar-gutter:stable]"
+          role="region"
+          aria-label={uiText("PDF preview")}
+        >
+          <div className="flex w-max min-w-full justify-center p-4">
+            {loadError ? (
+              <div className="py-16 text-center text-sm text-muted-foreground">
+                <p>{uiText("Could not render this PDF.")}</p>
+                <p className="mt-2 max-w-md break-words font-mono text-xs">{loadError}</p>
+              </div>
+            ) : (
+              renderDocument({
+                file,
+                onLoadError: handleLoadError,
+                onSourceError: handleLoadError,
+                onLoadSuccess: ({ numPages }) => {
+                  setLoadError(null);
+                  setNumPages(numPages);
+                },
+                loading: null,
+                error: null,
+                children:
+                  pageWidth > 0 ? (
+                    <Page
+                      pageNumber={page}
+                      width={pageWidth}
+                      onLoadSuccess={(loadedPage) => {
+                        const { width, height } = loadedPage.getViewport({ scale: 1 });
+                        setPageAspect(width / height);
+                      }}
+                      onLoadError={() => setDrawn(true)}
+                      onRenderSuccess={() => setDrawn(true)}
+                      onRenderError={() => setDrawn(true)}
+                      loading={null}
+                      className={cn(
+                        "shadow-lg transition-opacity duration-press ease-out [&>canvas]:rounded-sm",
+                        !drawn && "opacity-0",
+                      )}
+                    />
+                  ) : null,
+              })
+            )}
+          </div>
         </div>
       </div>
     </div>

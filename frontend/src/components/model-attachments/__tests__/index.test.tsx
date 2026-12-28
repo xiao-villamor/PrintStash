@@ -2,9 +2,10 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ModelAttachments } from "@/components/model-attachments";
+import { attachmentReader } from "@/components/model-attachments/attachment-reader";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 import type { DocumentListItem } from "@/types";
 
@@ -46,6 +47,10 @@ function renderAttachments(documents: DocumentListItem[], routes: RouteTable = {
 }
 
 describe("ModelAttachments", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("loads subsequent pages for a read-only Model", async () => {
     const user = userEvent.setup();
     const doc = aDocument({ model_id: 42, effective_role: "view" });
@@ -240,5 +245,17 @@ describe("ModelAttachments", () => {
     );
 
     await waitFor(() => expect(requestsWithMethod("DELETE")).toHaveLength(1));
+  });
+
+  it("offers a reload when the reader's code cannot be downloaded", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(attachmentReader, "loaded").mockReturnValue(null);
+    vi.spyOn(attachmentReader, "load").mockRejectedValue(new Error("offline"));
+    renderAttachments([GUIDE]);
+
+    await user.click(await screen.findByRole("link", { name: /Assembly guide/ }));
+
+    const viewer = await screen.findByRole("dialog", { name: "Assembly guide" });
+    expect(await within(viewer).findByRole("button", { name: "Reload page" })).toBeVisible();
   });
 });

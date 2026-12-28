@@ -461,8 +461,8 @@ export function DropdownMenu({
         !sheet &&
           animate &&
           (field
-            ? "transition-[opacity,transform] duration-fast ease-out data-[state=closed]:opacity-0 data-[state=closed]:scale-content-enter motion-reduce:transition-none motion-reduce:data-[state=closed]:scale-100"
-            : "transition-[opacity,transform] duration-press ease-out data-[state=closed]:opacity-0 data-[state=closed]:scale-95 motion-reduce:data-[state=closed]:scale-100"),
+            ? "transition-[opacity,scale] duration-fast ease-settle data-[state=closed]:opacity-0 data-[state=closed]:scale-content-enter motion-reduce:transition-none motion-reduce:data-[state=closed]:scale-100"
+            : "transition-[opacity,scale] duration-press ease-settle data-[state=closed]:opacity-0 data-[state=closed]:scale-95 motion-reduce:transition-opacity motion-reduce:data-[state=closed]:scale-100"),
         contentClassName,
         !sheet && "rounded-lg",
       )}

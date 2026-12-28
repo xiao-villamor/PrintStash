@@ -7,8 +7,6 @@ import { useUiLocale } from "@/lib/i18n";
 
 import {
   type ComponentType,
-  Suspense,
-  lazy,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -33,16 +31,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TabBar } from "@/components/ui/tabs";
 import { PageFailure } from "@/components/page-failure";
+import { PdfPreview } from "@/components/pdf-preview";
 import { createRequestKeys } from "@/lib/request-key";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import type { DocumentRead } from "@/types";
 import NotFound from "./not-found";
-
-// pdf.js is heavy — only pull the chunk in when a PDF is actually opened.
-const DefaultPdfViewer = lazy(() =>
-  import("@/components/pdf-viewer").then((m) => ({ default: m.PdfViewer })),
-);
 
 type ViewMode = "preview" | "edit";
 
@@ -120,7 +114,7 @@ function DocumentActions({
 }
 
 export default function DocumentDetailPage({
-  pdfViewer: PdfViewer = DefaultPdfViewer,
+  pdfViewer: PdfViewer = PdfPreview,
   embedded,
 }: {
   pdfViewer?: ComponentType<{ file: Blob }>;
@@ -723,15 +717,7 @@ export default function DocumentDetailPage({
                 </Button>
               </div>
             ) : activeBinaryPreview?.state === "pdf" ? (
-              <Suspense
-                fallback={
-                  <div className="flex-1 flex items-center justify-center text-muted-foreground">
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  </div>
-                }
-              >
-                <PdfViewer file={activeBinaryPreview.blob} />
-              </Suspense>
+              <PdfViewer file={activeBinaryPreview.blob} />
             ) : activeBinaryPreview?.state === "media" ? (
               <div className="flex min-h-0 flex-1 items-center justify-center p-4 sm:p-6">
                 {videoType ? (
@@ -750,7 +736,7 @@ export default function DocumentDetailPage({
                   <img
                     src={activeBinaryPreview.url}
                     alt={doc.name}
-                    className="max-h-full max-w-full rounded-lg border border-border object-contain"
+                    className="fade-in max-h-full max-w-full rounded-lg border border-border object-contain"
                     onError={() =>
                       setBinaryPreview({ documentId: doc.id, kind: doc.kind, state: "failed" })
                     }
@@ -760,7 +746,7 @@ export default function DocumentDetailPage({
             ) : (
               <div
                 role="status"
-                className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+                className="library-loading-placeholder flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
               >
                 <Loader2 className="size-5 animate-spin" aria-hidden />
                 {uiText("Loading…")}

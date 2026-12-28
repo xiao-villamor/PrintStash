@@ -39,7 +39,7 @@ export function ModalShell({
         data-state={state}
         onClick={onClose}
         aria-hidden
-        className="absolute inset-0 bg-overlay-scrim transition-opacity duration-fast ease-out data-[state=closed]:opacity-0"
+        className="absolute inset-0 bg-overlay-scrim transition-opacity duration-fast ease-settle data-[state=closed]:opacity-0"
       />
       <div
         ref={panelRef}
@@ -51,7 +51,7 @@ export function ModalShell({
         aria-describedby={describedBy}
         data-state={state}
         className={cn(
-          "relative outline-none transition-[opacity,transform] duration-fast ease-out",
+          "relative outline-none transition-[opacity,scale] duration-fast ease-settle motion-reduce:transition-opacity",
           "data-[state=closed]:scale-content-enter data-[state=closed]:opacity-0 motion-reduce:data-[state=closed]:scale-100",
           className,
         )}
