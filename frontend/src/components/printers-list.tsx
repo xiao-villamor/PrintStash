@@ -71,7 +71,7 @@ import {
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { formatNumber } from "@/lib/format";
 import { FleetSupplies } from "@/components/fleet-card-supplies";
-import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/features/printers/fleet-supplies";
+import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
 import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,

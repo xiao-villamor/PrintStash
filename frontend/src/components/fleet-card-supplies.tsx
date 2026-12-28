@@ -11,7 +11,7 @@ import {
   loadedFeeds,
   type FleetLoadedSlot,
   type FleetPrinterRow,
-} from "@/features/printers/fleet-supplies";
+} from "@/components/fleet-supplies";
 import {
   isLowSpool,
   spoolDisplayColor,
