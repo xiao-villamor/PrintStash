@@ -14407,6 +14407,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null once the job may start, or when it was never given a time.",
             "title": "Start At"
           },
           "state": {
@@ -14679,6 +14680,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null once the job may start, or when it was never given a time.",
             "title": "Next Start At"
           },
           "nozzle_diameter_mm": {

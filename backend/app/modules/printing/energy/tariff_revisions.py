@@ -36,14 +36,18 @@ def revision_at(
 
 
 def calendar_for(row: EnergyTariff, config: TariffCalendar) -> CalendarTariff:
+    """Read a revision as the tariff of any attempt that starts under it.
+
+    Revisions are selected once at start. The next revision is a rule for another
+    attempt's start, so it does not end this attempt's tariff.
+    """
+
     def bands(day: DayBands) -> tuple[RateBand, ...]:
         return tuple(
             RateBand(item.start_minute, item.end_minute, item.rate_per_kwh)
             for item in day
         )
 
-    # Revisions are selected once at start. The next revision is a rule for
-    # another attempt's start, so it does not end this attempt's tariff.
     return CalendarTariff(
         TariffRevision(
             row.version,

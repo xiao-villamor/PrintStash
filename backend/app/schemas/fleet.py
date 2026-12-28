@@ -320,8 +320,10 @@ class FleetPrinterBoardRead(BaseModel):
     next_job_id: int | None = None
     next_job_name: str | None = None
     next_priority: JobPriority | None = None
-    # Null once the job may start, or when it was never given a time.
-    next_start_at: UtcInstant | None = None
+    next_start_at: UtcInstant | None = Field(
+        default=None,
+        description="Null once the job may start, or when it was never given a time.",
+    )
     drain_mode: bool = False
     maintenance: bool = False
     pending_operator_release: bool = False
@@ -360,8 +362,9 @@ class FleetOverviewJob(BaseModel):
     id: int
     state: PrintJobState
     model: FleetOverviewModel | None
-    # Null once the job may start, or when it was never given a time.
-    start_at: UtcInstant | None
+    start_at: UtcInstant | None = Field(
+        description="Null once the job may start, or when it was never given a time."
+    )
 
 
 class FleetAttentionRead(BaseModel):

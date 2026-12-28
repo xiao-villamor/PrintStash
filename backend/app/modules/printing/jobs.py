@@ -105,7 +105,6 @@ class DispatchSource:
         stranded = stranded_attempts(now).limit(1)
         parked = idle_window(session, JobKind.PRINTING_DISPATCH)
         if parked is not None and now < parked[1]:
-            # Parked: only work queued or due since the drain gave up can wake it.
             queued = queued.where(
                 or_(
                     col(PrintJob.created_at) > parked[0],

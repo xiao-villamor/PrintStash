@@ -64,10 +64,7 @@ from app.schemas.print_start import (
 MAX_AT_TIME = timedelta(days=366)
 MAX_CHEAPEST = timedelta(days=14)
 BED_NOT_RELEASED = "bed_release_required"
-# A start asked for at the last instant of a revision reaches the printer a few
-# seconds later, under the next one.
 _REVISION_MARGIN = timedelta(minutes=1)
-# What routing says while no printer is free. It means nothing before the start.
 WAITS_FOR_A_PRINTER = frozenset(
     {
         "printer_unavailable",
@@ -224,6 +221,11 @@ def _candidate_printers(
 def _periods(
     session: Session, printer_id: int, now: datetime, latest: datetime
 ) -> tuple[TariffPeriod, ...] | CheapestUnavailable:
+    """The tariff of every start up to the latest one.
+
+    A start asked for at the last instant of a revision reaches the printer a few
+    seconds later, under the next one, so each period ends a margin early.
+    """
     revisions = revisions_for_starts(session, printer_id, now, latest)
     if not revisions:
         return CheapestUnavailable.NO_TARIFF
