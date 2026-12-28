@@ -132,6 +132,7 @@
     "app/modules/library/model_views/previews.py",
     "app/modules/library/model_views/print_panels.py",
     "app/modules/library/model_views/profiles.py",
+    "app/modules/library/model_views/set_members.py",
     "app/modules/library/model_views/viewer_meshes.py",
     "app/modules/library/multipart_covers.py",
     "app/modules/library/outliner.py",
