@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { LayoutDashboard, MoreHorizontal, Plus } from "lucide-react";
+import { LayoutDashboard, Plus } from "lucide-react";
 
-import { ActionMenu } from "@/components/statistics/action-menu";
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
+import { DashboardActions } from "@/components/statistics/dashboard-actions";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
 import { ImportDashboard } from "@/components/statistics/import-dashboard";
 import { NewDashboardMenu } from "@/components/statistics/new-dashboard-menu";
@@ -101,6 +101,15 @@ function NameDialog({
   );
 }
 
+function DashboardsPending() {
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <Skeleton className="h-64 lg:col-span-2" />
+      <Skeleton className="h-64" />
+    </div>
+  );
+}
+
 /**
  * The Dashboards section of Statistics: each user's own pages of panels,
  * read for the period chosen above and changed in place.
@@ -175,13 +184,7 @@ export function StatisticsDashboards({
     if (dashboard) savePanels.mutate({ id: dashboard.id, panels });
   }
 
-  if (dashboards.isPending)
-    return (
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Skeleton className="h-64 lg:col-span-2" />
-        <Skeleton className="h-64" />
-      </div>
-    );
+  if (dashboards.isPending) return <DashboardsPending />;
   if (dashboards.isError)
     return (
       <Card>
@@ -273,23 +276,10 @@ export function StatisticsDashboards({
           />
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2">
-          <ActionMenu
-            label={uiText("dashboards.dashboardActions")}
-            trigger={{
-              variant: "outline",
-              size: "icon-sm",
-              className: "size-8 pointer-coarse:size-11",
-              content: <MoreHorizontal aria-hidden className="size-4" />,
-            }}
-            actions={[
-              { label: uiText("Rename"), run: () => setNaming("rename") },
-              { label: uiText("Export"), run: () => exporting.mutate(dashboard.id) },
-              {
-                label: uiText("dashboards.deleteDashboard"),
-                run: () => setDeleting(true),
-                destructive: true,
-              },
-            ]}
+          <DashboardActions
+            onRename={() => setNaming("rename")}
+            onExport={() => exporting.mutate(dashboard.id)}
+            onDelete={() => setDeleting(true)}
           />
           <Button
             type="button"
