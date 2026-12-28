@@ -2814,6 +2814,7 @@
   "libraryView.title": "Library view",
   "libraryView.organized": "Organized",
   "libraryView.all": "Everything",
+  "libraryView.grouped": "Sets and single models",
   "libraryView.multipart": "Multipart sets only",
   "libraryView.components": "Parts only",
   "multipart.description": "Organise every printable piece of an object, including optional variants and assembly guides.",

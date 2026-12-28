@@ -1167,13 +1167,16 @@ describe("FilterSidebar", () => {
   });
 
   describe("library views", () => {
-    it("switches presentation without replacing the library sidebar", async () => {
+    it.each([
+      ["Sets and single models", "grouped"],
+      ["Multipart sets only", "multipart"],
+    ])("switches to %s without replacing the library sidebar", async (name, view) => {
       const user = userEvent.setup();
       const { onLibraryViewChange } = renderSidebar();
 
-      await user.click(screen.getByRole("button", { name: "Multipart sets only" }));
+      await user.click(screen.getByRole("button", { name }));
 
-      expect(onLibraryViewChange).toHaveBeenCalledWith("multipart");
+      expect(onLibraryViewChange).toHaveBeenCalledWith(view);
     });
 
     it("exposes only the supported library view controls", () => {

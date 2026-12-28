@@ -2814,6 +2814,7 @@
   "libraryView.title": "Vista de biblioteca",
   "libraryView.organized": "Organizado",
   "libraryView.all": "Todo",
+  "libraryView.grouped": "Conjuntos y modelos sueltos",
   "libraryView.multipart": "Solo conjuntos multipieza",
   "libraryView.components": "Solo piezas",
   "multipart.description": "Organiza todas las piezas imprimibles de un objeto, incluidas sus variantes y guías de montaje.",

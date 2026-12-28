@@ -5,7 +5,7 @@ import type {
   OutlinerModelRead,
 } from "./models";
 
-export type OutlinerView = "organized" | "all" | "multipart" | "components";
+export type OutlinerView = "organized" | "all" | "grouped" | "multipart" | "components";
 export type OutlinerFilters = Omit<
   ListModelsParams,
   "collection" | "direct" | "q" | "limit" | "offset"

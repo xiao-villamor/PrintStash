@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import json
+from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from typing import Literal
@@ -13,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import (
     Select,
+    and_,
     bindparam,
     case,
     func,
@@ -46,6 +48,7 @@ from app.modules.library.model_views.outliner import (
     entry_response,
     match_response,
 )
+from app.modules.library.model_views.set_members import belongs_to, offered_choice
 from app.schemas.models import ModelFilters
 from app.schemas.outliner import (
     OutlinerCollection,
@@ -66,6 +69,10 @@ class Scope(str, Enum):
     COLLECTIONS = "collections"
     ENTRIES = "entries"
     SEARCH = "search"
+
+
+_FOLDER_LOCAL_VIEWS = frozenset({OutlinerView.ALL, OutlinerView.GROUPED})
+"""Views whose rows in one folder never depend on what another folder holds."""
 
 
 class Cursor(BaseModel):
@@ -159,6 +166,43 @@ def _columns(entity, kind: OutlinerKind, *, counts_only: bool):
     )
 
 
+def _wanted_sets(user: User, query: OutlinerQuery):
+    """Live sets with the wanted tags and star, in any folder."""
+    sets = select(MultipartModel).where(live(MultipartModel))
+    for tag in query.tag:
+        sets = sets.where(
+            col(MultipartModel.id).in_(
+                select(col(MultipartModelTagLink.multipart_model_id))
+                .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
+                .where(col(Tag.slug) == tag, live(Tag))
+            )
+        )
+    if query.favorites:
+        sets = sets.where(
+            col(MultipartModel.id).in_(
+                select(col(MultipartModelStar.multipart_model_id)).where(
+                    col(MultipartModelStar.user_id) == user.id
+                )
+            )
+        )
+    return sets
+
+
+def _filed_with_its_set(user: User, query: OutlinerQuery):
+    """Whether a Model shares a folder with a listed set that holds it.
+
+    A folder's own rows stand beside that set there. Whoever reaches the Model
+    reaches the set, so neither access nor the Trash needs another check.
+    """
+    return belongs_to(
+        _wanted_sets(user, query).where(
+            col(MultipartModel.collection_id).is_not_distinct_from(
+                col(Model.collection_id)
+            )
+        )
+    )
+
+
 def _entries(
     session: Session,
     user: User,
@@ -206,27 +250,22 @@ def _entries(
         models = models.where(membership)
     elif query.view == OutlinerView.ORGANIZED and not searching:
         models = models.where(~membership)
-    multipart = select(
-        *_columns(MultipartModel, OutlinerKind.MULTIPART, counts_only=counts_only)
-    ).where(col(MultipartModel.id).in_(allowed_multipart))
+    elif (
+        query.view == OutlinerView.GROUPED
+        and not searching
+        and (direct or not counts_only)
+    ):
+        # A count of many folders keeps them, for _set_member_counts to subtract.
+        models = models.where(~_filed_with_its_set(user, query))
+    multipart = (
+        _wanted_sets(user, query)
+        .where(col(MultipartModel.id).in_(allowed_multipart))
+        .with_only_columns(
+            *_columns(MultipartModel, OutlinerKind.MULTIPART, counts_only=counts_only)
+        )
+    )
     if query.view == OutlinerView.COMPONENTS:
         multipart = multipart.where(literal(False))
-    for tag in query.tag:
-        multipart = multipart.where(
-            col(MultipartModel.id).in_(
-                select(col(MultipartModelTagLink.multipart_model_id))
-                .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
-                .where(col(Tag.slug) == tag, live(Tag))
-            )
-        )
-    if query.favorites:
-        multipart = multipart.where(
-            col(MultipartModel.id).in_(
-                select(col(MultipartModelStar.multipart_model_id)).where(
-                    col(MultipartModelStar.user_id) == user.id
-                )
-            )
-        )
     if direct:
         models = models.where(col(Model.collection_id) == query.collection_id)
         multipart = multipart.where(
@@ -441,6 +480,126 @@ def _page_counts(
     }
 
 
+@dataclass(frozen=True)
+class _FolderCounts:
+    direct: int
+    total: int
+    children: int
+    models: int
+    folders: int
+    parent_direct: int
+
+
+@dataclass(frozen=True)
+class _SetMemberCounts:
+    direct: dict[int | None, int]
+    subtree: dict[int, int]
+
+
+def _set_member_counts(
+    session: Session,
+    user: User,
+    query: OutlinerQuery,
+    visible,
+    ids: list[int],
+    parent_id: int | None,
+) -> _SetMemberCounts:
+    """Count the Models the grouped view shows through a set, never the rest.
+
+    Read from the choices of the listed sets, so the count costs what the sets
+    hold and a library without sets pays nothing. A folder shows its own set
+    beside its own Models; a branch also covers a set filed elsewhere in it.
+    """
+
+    def reached(folder):
+        return (
+            or_(folder.is_(None), folder.in_(visible))
+            if user.is_superuser
+            else folder.in_(visible)
+        )
+
+    set_folder = col(MultipartModel.collection_id)
+    # The Trash is tested one step later. Tested here, it would make the planner
+    # walk every live Model instead of looking up the few a set holds.
+    held = (
+        _wanted_sets(user, query)
+        .select_from(MultipartModel)
+        .join(
+            MultipartModelChoice,
+            col(MultipartModelChoice.multipart_model_id) == col(MultipartModel.id),
+        )
+        .join(Model, col(Model.id) == col(MultipartModelChoice.model_id))
+        .where(reached(set_folder), offered_choice())
+        .with_only_columns(
+            col(Model.id).label("model_id"),
+            col(Model.collection_id).label("folder_id"),
+            col(Model.deleted_at).label("deleted_at"),
+            set_folder.label("set_folder_id"),
+        )
+        .cte("held_models")
+        .prefix_with("MATERIALIZED")
+    )
+    listed = select(held.c.model_id, held.c.folder_id, held.c.set_folder_id).where(
+        live(held.c), reached(held.c.folder_id)
+    )
+    if _filtered(query):
+        matching = _filtered_stmt(session, user, query.filters(), visible=visible)
+        listed = listed.where(
+            held.c.model_id.in_(matching.with_only_columns(col(Model.id)))
+        )
+    members = listed.cte("set_members").prefix_with("MATERIALIZED")
+    hidden = func.count(members.c.model_id.distinct())
+    beside_the_set = members.c.folder_id.is_not_distinct_from(members.c.set_folder_id)
+    direct = (
+        select(members.c.folder_id, literal(True), hidden)
+        .where(
+            beside_the_set,
+            or_(
+                members.c.folder_id.in_(ids),
+                members.c.folder_id.is_not_distinct_from(parent_id),
+            ),
+        )
+        .group_by(members.c.folder_id)
+    )
+    descendants = _page_descendants()
+    set_descendants = descendants.alias("set_descendants")
+    branches = (
+        select(descendants.c.root, literal(False), hidden)
+        .join(members, members.c.folder_id == descendants.c.id)
+        .join(
+            set_descendants,
+            and_(
+                set_descendants.c.root == descendants.c.root,
+                set_descendants.c.id == members.c.set_folder_id,
+            ),
+        )
+        .group_by(descendants.c.root)
+    )
+    found = _SetMemberCounts({}, {})
+    for folder_id, is_direct, count in session.execute(
+        union_all(direct, branches), {"page_count_root_ids": ids}
+    ):
+        (found.direct if is_direct else found.subtree)[folder_id] = count
+    return found
+
+
+def _grouped_counts(
+    counts, hidden: _SetMemberCounts, parent_id: int | None
+) -> dict[int, _FolderCounts]:
+    """Everything's counts, less the Models shown through their set."""
+    return {
+        folder_id: _FolderCounts(
+            direct=row.direct - hidden.direct.get(folder_id, 0),
+            total=row.total - hidden.subtree.get(folder_id, 0),
+            children=row.children,
+            models=row.models,
+            folders=row.folders,
+            parent_direct=row.parent_direct - hidden.direct.get(parent_id, 0),
+        )
+        for folder_id, row in counts.items()
+    }
+
+
 def collections(
     session: Session, user: User, query: OutlinerQuery
 ) -> OutlinerCollectionPage:
@@ -487,9 +646,12 @@ def collections(
         ids,
         query.parent_id,
         unfiltered_counts=_all_direct_counts(visible, include_unfiled=user.is_superuser)
-        if query.view == OutlinerView.ALL and not _filtered(query)
+        if query.view in _FOLDER_LOCAL_VIEWS and not _filtered(query)
         else None,
     )
+    if query.view == OutlinerView.GROUPED:
+        hidden = _set_member_counts(session, user, query, visible, ids, query.parent_id)
+        counts = _grouped_counts(counts, hidden, query.parent_id)
     nodes = collection_tree.nodes_for_ids(
         session,
         user,
@@ -687,7 +849,7 @@ def restore(
         | {row.id for row in revealed.values()}
         | set(parent_ids)
     )
-    if user.is_superuser and query.view == OutlinerView.ALL and not _filtered(query):
+    if user.is_superuser and query.view in _FOLDER_LOCAL_VIEWS and not _filtered(query):
         counts = (
             {
                 row.id: row
@@ -709,9 +871,12 @@ def restore(
             unfiltered_counts=_all_direct_counts(
                 visible, include_unfiled=user.is_superuser
             )
-            if query.view == OutlinerView.ALL and not _filtered(query)
+            if query.view in _FOLDER_LOCAL_VIEWS and not _filtered(query)
             else None,
         )
+    if query.view == OutlinerView.GROUPED:
+        hidden = _set_member_counts(session, user, query, visible, node_ids, None)
+        counts = _grouped_counts(counts, hidden, None)
     nodes = collection_tree.nodes_for_ids(
         session,
         user,
@@ -738,9 +903,16 @@ def restore(
         next(iter(counts.values())).parent_direct
         if counts
         else session.execute(
-            select(func.count())
-            .select_from(entries)
-            .where(entries.c.collection_id.is_(None))
+            select(func.count()).select_from(
+                _entries(
+                    session,
+                    user,
+                    query,
+                    counts_only=True,
+                    direct=True,
+                    visible=visible,
+                )
+            )
         ).scalar_one()
     )
     collection_levels = [
@@ -757,8 +929,7 @@ def restore(
         )
         for parent in parents
     ]
-    if query.view == OutlinerView.ALL:
-        # Everything has no membership filter that needs other collections.
+    if query.view in _FOLDER_LOCAL_VIEWS:
         candidates = select(col(Collection.id)).where(
             col(Collection.id).in_(parent_ids)
         )

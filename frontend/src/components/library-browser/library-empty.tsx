@@ -8,17 +8,19 @@ import type { LibraryAccess } from "./use-library-access";
 import type { LibraryAddress } from "./use-library-address";
 import type { LibraryNavigation } from "./use-library-navigation";
 
-type EmptyReason = "favorites" | "filtered" | "collection" | "library";
+type EmptyReason = "favorites" | "filtered" | "multipart" | "collection" | "library";
 
 function emptyReason(address: LibraryAddress, filterCount: number): EmptyReason {
   if (address.favorites && address.collection === null && filterCount === 1) return "favorites";
   if (address.hasActiveFilters) return "filtered";
+  if (address.view === "multipart") return "multipart";
   return address.collection ? "collection" : "library";
 }
 
 const TITLES = {
   favorites: "No favorites yet",
   filtered: "No models found",
+  multipart: "multipart.empty",
   collection: "library.collectionEmpty",
   library: "No models found",
 } as const satisfies Record<EmptyReason, string>;
@@ -45,6 +47,7 @@ export function LibraryEmpty({
   const descriptions = {
     favorites: "Star a model or multipart set to see it here.",
     filtered: "Try clearing some filters.",
+    multipart: "multipart.emptyDescription",
     collection: "library.collectionReadOnlyEmptyHelp",
     library: "Upload a model when you're ready, or skim the wiki first if this is a new install.",
   } as const satisfies Record<EmptyReason, string>;
@@ -57,6 +60,16 @@ export function LibraryEmpty({
     filtered: () => (
       <Button type="button" variant="outline" size="xs" onClick={() => navigation.clearFilters()}>
         {uiText("Clear all filters")}
+      </Button>
+    ),
+    multipart: () => (
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        onClick={() => navigation.changeView("all")}
+      >
+        {uiText("libraryView.all")}
       </Button>
     ),
     collection: () => (

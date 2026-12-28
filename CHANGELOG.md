@@ -13,6 +13,7 @@
 
 ### Added
 
+- **Sets shown once.** Choose **Sets and single models** beside the sort order in the Library to list each multipart set without repeating its Models beside it. The collection tree and its counts follow, search still finds every part by name, and **Multipart sets only** is back in the same menu. [Multipart sets](docs/multipart-builds.md)
 - **[Assistant tools](docs/mcp.md).** Ask for Home’s totals, browse filtered Models and multipart projects, look up collections and Design Versions, or inspect a printer’s Jobs and compare planned and reported spools. An assistant can also prepare a link to change the startup page after you confirm in your browser.
 - **Portable dashboards.** Export a Statistics dashboard or your Home layout as a JSON file and import it in another vault. The import page previews the panels and asks which printer or collection to use when it finds no match. [Move a dashboard](docs/statistics.md#move-a-dashboard-to-another-vault)
 - **Model documentation you can browse.** Photos show as pictures and documents as a list. Open one and move through the rest with the arrows, the keyboard or the thumbnails beside it. Drop more files anywhere on the tab.

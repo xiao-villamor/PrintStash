@@ -204,6 +204,53 @@ test.describe("multipart models", () => {
     await expect(modelCard(page, short)).toBeVisible();
     await expect(modelCard(page, long)).toBeVisible();
   });
+  test("shows a set once beside the single Models of its collection", async ({ page }) => {
+    const stamp = Date.now();
+    const tools = `tools-${stamp}`;
+    const gauge = `gauge-${stamp}`;
+    const leaves = [`leaf-r5-${stamp}`, `leaf-r10-${stamp}`];
+    const caliper = `caliper-${stamp}`;
+    await createCollectionViaVault(page, tools);
+    for (const name of [...leaves, caliper])
+      await uploadModel(page, name, { mesh: true, gcode: false, collection: tools });
+    const listed = await page.request.get("/api/v1/models/page", { params: { collection: tools } });
+    expect(listed.ok()).toBe(true);
+    const { items }: ModelPageRead = await listed.json();
+    const members = items.filter((model) => leaves.includes(model.name));
+    const created = await page.request.post("/api/v1/multipart-models", {
+      data: { name: gauge, collection_id: members[0].collection_id },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const set: MultipartModelRead = await created.json();
+    const assigned = await page.request.put(`/api/v1/multipart-models/${set.id}`, {
+      data: {
+        parts: members.map((model) => ({ name: model.name, choices: [{ model_id: model.id }] })),
+      },
+    });
+    expect(assigned.ok(), await assigned.text()).toBe(true);
+
+    await page.goto(`/?c=${encodeURIComponent(tools)}&type=all`);
+    await expect(modelCard(page, leaves[0])).toBeVisible();
+    await page
+      .getByRole("combobox", { name: "Library view", exact: true })
+      .selectOption({ label: "Sets and single models" });
+
+    await expect(page).toHaveURL(/type=grouped/);
+    await expect(modelCard(page, leaves[0])).toHaveCount(0);
+    await expect(modelCard(page, leaves[1])).toHaveCount(0);
+    await expect(modelCard(page, caliper)).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("link", { name: gauge, exact: true }),
+    ).toBeVisible();
+    const folder = page.locator("aside").getByRole("treeitem", { name: tools, exact: true });
+    await expect(folder).toHaveAttribute("aria-description", `${tools} · 2 items shown`);
+
+    const removed = await page.request.delete(`/api/v1/multipart-models/${set.id}`);
+    expect(removed.ok()).toBe(true);
+    await page.reload();
+    await expect(modelCard(page, leaves[0])).toBeVisible();
+    await expect(modelCard(page, leaves[1])).toBeVisible();
+  });
   test("keeps a shared Model independently accessible", async ({ page }) => {
     const stamp = Date.now();
     const base = `e2e-shared-model-${stamp}`;

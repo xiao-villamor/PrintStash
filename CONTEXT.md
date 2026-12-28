@@ -60,9 +60,13 @@ _Avoid_: Model file, Artifact, attachment
 
 Multipart Models and ordinary Models share one library. Everything is the
 default presentation: it shows Multipart Models and ordinary Models together.
-Multipart Sets shows only groupings. Retired Organized and Parts only UI
+Sets and Single Models shows every Multipart Model and only those ordinary
+Models that no listed set already offers as a Model Choice. A Model stays
+listed when its set is in Trash, out of the reader's reach or outside the
+open folder. Multipart Sets shows only groupings. Retired Organized and Parts only UI
 preferences resolve to Everything while retaining folder, filters and sort.
-Search reveals matching Models independently of their references. This is a
+Search reveals matching Models independently of their references, in every
+presentation. This is a
 presentation rule, not ownership: adding a piece or alternative never transfers
 or duplicates that Model's Files, and removing a piece or deleting the grouping
 only removes the reference. The Model and all of its Artifacts and Revisions

@@ -1150,7 +1150,7 @@ export interface ListModelPageParams extends Omit<ListModelsParams, "offset"> {
   cursor?: string;
 }
 
-export type LibraryViewMode = "all" | "multipart";
+export type LibraryViewMode = "all" | "grouped" | "multipart";
 
 export interface SavedViewFilters {
   library_view: LibraryViewMode;

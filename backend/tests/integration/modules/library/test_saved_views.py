@@ -181,7 +181,9 @@ class TestSearchHistoryView:
 
 class TestLibraryView:
     @pytest.mark.parametrize(
-        "view", ["all", "multipart"], ids=["everything", "multipart-sets"]
+        "view",
+        ["all", "grouped", "multipart"],
+        ids=["everything", "grouped", "multipart-sets"],
     )
     def test_roundtrips_library_view(self, db_session, make_user, view):
         user = make_user()

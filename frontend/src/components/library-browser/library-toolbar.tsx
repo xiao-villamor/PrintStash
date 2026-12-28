@@ -176,11 +176,13 @@ export function CollectionOverviewToolbar({
   menu: { open, setOpen, toggleFrom },
   moreActions,
   filters,
+  view,
   selection,
 }: {
   menu: ToolbarMenu;
   moreActions: ReactNode;
   filters: ReactNode;
+  view: ReactNode;
   selection: LibrarySelection | null;
 }) {
   const { t } = useI18n();
@@ -194,6 +196,7 @@ export function CollectionOverviewToolbar({
       </div>
       <div className="collection-overview-actions flex flex-wrap items-center gap-2">
         {filters}
+        {view}
         {selection && (
           <div
             role="group"
@@ -248,6 +251,7 @@ export function LibraryToolbar({
   menu: { open, setOpen, opener, openFrom, toggleFrom },
   moreActions,
   filters,
+  view,
 }: {
   address: LibraryAddress;
   status: ReturnType<ReturnType<typeof useLibraryStatusCounts>> & { onIntent: () => void };
@@ -258,6 +262,7 @@ export function LibraryToolbar({
   menu: ToolbarMenu;
   moreActions: ReactNode;
   filters: ReactNode;
+  view: ReactNode;
 }) {
   const { locale, t } = useI18n();
   const ScopeIcon = scope.includesSubfolders ? Check : FolderTree;
@@ -312,6 +317,7 @@ export function LibraryToolbar({
             {filters}
           </div>
           <div className="library-display-controls ml-auto flex min-w-0 flex-wrap items-center gap-2">
+            {view}
             <select
               aria-label={uiText("Sort models")}
               className="library-toolbar-sort h-8 w-32 max-w-full px-2 text-xs text-foreground"

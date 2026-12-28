@@ -3,7 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { collectionIdentity, useRecentFolders } from "../collection-navigation";
+import { aOutlinerModel } from "@/test-support/factories";
+import {
+  collectionIdentity,
+  treeModelFolderHref,
+  useRecentFolders,
+} from "../collection-navigation";
 
 function Harness({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
@@ -35,6 +40,21 @@ describe("collectionIdentity", () => {
     ["c=parts&cid=99999999999999999999", null],
   ])("reads %s as %s", (query, expected) => {
     expect(collectionIdentity(new URLSearchParams(query))).toBe(expected);
+  });
+});
+
+describe("treeModelFolderHref", () => {
+  const model = aOutlinerModel({ collection: "parts", collection_id: 7 });
+
+  it.each([
+    ["grouped", false, "grouped"],
+    ["grouped", true, "all"],
+    ["all", false, "all"],
+    ["multipart", false, "all"],
+  ] as const)("opens %s with narrowed=%s as %s", (view, narrowed, expected) => {
+    expect(treeModelFolderHref(model, { view, sort: "name-asc", narrowed })).toBe(
+      `/?type=${expected}&sort=name-asc&scope=here&c=parts&cid=7`,
+    );
   });
 });
 

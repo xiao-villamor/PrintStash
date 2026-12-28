@@ -2798,6 +2798,7 @@
   "libraryView.title": "ライブラリ表示",
   "libraryView.organized": "整理済み",
   "libraryView.all": "すべて",
+  "libraryView.grouped": "セットと単体モデル",
   "libraryView.multipart": "マルチパートセットのみ",
   "libraryView.components": "パーツのみ",
   "multipart.description": "任意のバリエーションや組み立てガイドも含め、オブジェクトのプリント可能な各パーツを整理します。",

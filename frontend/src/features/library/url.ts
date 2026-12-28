@@ -15,6 +15,20 @@ const SORTS: readonly ModelSort[] = [
   "cost-asc",
 ];
 
+export const LIBRARY_VIEWS: readonly LibraryViewMode[] = ["all", "grouped", "multipart"];
+
+/** Text keys that name each view wherever it is offered. */
+export const LIBRARY_VIEW_LABELS = {
+  all: "libraryView.all",
+  grouped: "libraryView.grouped",
+  multipart: "libraryView.multipart",
+} as const satisfies Record<LibraryViewMode, string>;
+
+/** Retired and unrecognized views show Everything. */
+export function libraryViewMode(requested: string | null): LibraryViewMode {
+  return LIBRARY_VIEWS.find((view) => view === requested) ?? "all";
+}
+
 interface LibraryPreferences {
   view: string | null;
   sort: string | null;
@@ -40,7 +54,7 @@ export function readLibraryLocation(
   const params = new URLSearchParams(source);
   const requestedView =
     source.get("type") ?? (source.get("v") === "multipart" ? "multipart" : preferences.view);
-  const view = requestedView === "multipart" ? "multipart" : "all";
+  const view = libraryViewMode(requestedView);
   const requestedSort = source.get("sort") ?? preferences.sort;
   const sort = SORTS.find((candidate) => candidate === requestedSort) ?? "date-desc";
   const requestedSection = source.get("v");

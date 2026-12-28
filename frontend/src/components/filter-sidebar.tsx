@@ -82,11 +82,9 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 
-import type { LibraryViewMode } from "@/features/library/url";
+import { LIBRARY_VIEW_LABELS, LIBRARY_VIEWS, type LibraryViewMode } from "@/features/library/url";
 import "./collection-outliner.css";
 export type { LibraryViewMode } from "@/features/library/url";
-
-const LIBRARY_VIEWS: LibraryViewMode[] = ["all", "multipart"];
 
 type DragPayload =
   | { type: "model"; model: OutlinerModelRead }
@@ -1370,7 +1368,7 @@ export function FilterSidebarContent({
                         : "text-foreground hover:bg-muted"
                     }`}
                   >
-                    {view === "all" ? t("libraryView.all") : t("libraryView.multipart")}
+                    {t(LIBRARY_VIEW_LABELS[view])}
                   </button>
                 ))}
               </div>

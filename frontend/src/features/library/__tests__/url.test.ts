@@ -33,6 +33,10 @@ describe("readLibraryLocation", () => {
     });
   });
 
+  it.each(["all", "grouped", "multipart"])("keeps the %s mode", (view) => {
+    expect(readLibraryLocation(new URLSearchParams(`type=${view}`)).view).toBe(view);
+  });
+
   it("gives an explicit mode priority over preferences", () => {
     expect(
       readLibraryLocation(new URLSearchParams("type=multipart"), { view: "all", sort: "date-desc" })

@@ -19,7 +19,7 @@ import { useAuth } from "@/lib/auth-context";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useLastVaultHref } from "@/lib/last-collection";
 import { readLibraryLocation } from "@/features/library/url";
-import { readLibraryFilters } from "@/features/library/filters";
+import { narrowsLibrary, readLibraryFilters } from "@/features/library/filters";
 import { collectionIdentity, treeModelFolderHref } from "@/features/library/collection-navigation";
 import { FilterSidebar } from "@/components/filter-sidebar";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -276,7 +276,10 @@ function NavigationTree({ fromRoot }: { fromRoot: boolean }) {
         })
       }
       onModelOpen={(model) =>
-        router.push(treeModelFolderHref(model, location.sort), { state: { treeModelId: model.id } })
+        router.push(
+          treeModelFolderHref(model, { ...location, narrowed: narrowsLibrary(baseFilters) }),
+          { state: { treeModelId: model.id } },
+        )
       }
       onTagsChange={(tags) =>
         navigate((next) => {

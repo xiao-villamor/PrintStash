@@ -105,6 +105,7 @@ class TestPageWork:
             pytest.param({"sort": ModelSort.DATE_DESC}, id="newest"),
             pytest.param({"sort": ModelSort.DATE_ASC}, id="oldest"),
             pytest.param({"view": LibraryView.MULTIPART}, id="sets"),
+            pytest.param({"view": LibraryView.GROUPED}, id="grouped"),
         ],
     )
     def test_a_continuation_stays_flat_as_the_library_grows(

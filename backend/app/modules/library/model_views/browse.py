@@ -48,7 +48,6 @@ from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     Collection,
-    File,
     LibraryRevision,
     Model,
     MultipartModel,
@@ -92,6 +91,7 @@ from .filters import filtered_with_rank, names_its_models, rare_status_model_ids
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
 from .projections import mesh_facts, model_tags
+from .set_members import belongs_to, offered_choice
 
 
 class _Continuation(BaseModel):
@@ -231,8 +231,11 @@ def _visible_collections(session: Session, user: User):
     return rbac.accessible_collection_ids_stmt(session, user)
 
 
-def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
-    """Matching sets. ``BrowseEntries`` checks an administrator's folders."""
+def _sets_in_scope(user: User, filters: ModelFilters, visible):
+    """Sets with the wanted folder, tags and star, whatever their parts are.
+
+    An administrator's folders are left to the caller to check for the Trash.
+    """
     folder = col(MultipartModel.collection_id)
     stmt = select(MultipartModel).where(live(MultipartModel))
     if not user.is_superuser:
@@ -272,6 +275,12 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
                 )
             )
         )
+    return stmt
+
+
+def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
+    """Matching sets. ``BrowseEntries`` checks an administrator's folders."""
+    stmt = _sets_in_scope(user, filters, visible)
     if filters.q and filters.q.strip():
         needle = filters.q.strip()
         stmt = stmt.where(
@@ -307,16 +316,7 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
         if user.is_superuser:
             members = members.where(rbac.in_live_folder(col(Model.collection_id)))
         chosen = select(col(MultipartModelChoice.multipart_model_id)).where(
-            or_(
-                col(MultipartModelChoice.source_file_id).is_(None),
-                select(col(File.id))
-                .where(
-                    col(File.id) == col(MultipartModelChoice.source_file_id),
-                    live(File),
-                )
-                .correlate(MultipartModelChoice)
-                .exists(),
-            )
+            offered_choice()
         )
         member = col(MultipartModelChoice.model_id)
         members = members.with_only_columns(col(Model.id))
@@ -335,6 +335,21 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
     return stmt
 
 
+def _without_set_members(models, user: User, filters: ModelFilters, visible):
+    """Drop each Model whose set has a card in this same listing.
+
+    A matching Model makes its set match every filter on parts, so only the
+    set's own folder, tags and star are left to test. A text search keeps every
+    Model: a part must be found by name even when its set matches too.
+    """
+    if filters.q and filters.q.strip():
+        return models
+    sets = _sets_in_scope(user, filters, visible)
+    if user.is_superuser:
+        sets = sets.where(rbac.in_live_folder(col(MultipartModel.collection_id)))
+    return models.where(~belongs_to(sets))
+
+
 def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
@@ -343,13 +358,15 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         user.is_superuser
         and bool(filters.revision_status)
         and filters == ModelFilters(revision_status=filters.revision_status)
-        and query.view is LibraryView.ALL
+        and query.view is not LibraryView.MULTIPART
         and not isinstance(query, BrowseSelectionQuery)
     ):
         status_model_ids = rare_status_model_ids(session, filters)
     models, rank = filtered_with_rank(
         session, user, filters, visible=visible, status_model_ids=status_model_ids
     )
+    if query.view is LibraryView.GROUPED:
+        models = _without_set_members(models, user, filters, visible)
     ordered, value = _sort_value_and_statement(models, query.sort, rank)
     if query.sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
         order = CardOrder.NAME

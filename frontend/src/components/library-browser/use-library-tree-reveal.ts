@@ -137,7 +137,7 @@ export function useLibraryTreeReveal(
     opener.focus({ preventScroll: true });
     if (
       address.section === "models" &&
-      address.view === "all" &&
+      address.view !== "multipart" &&
       !address.searchQuery &&
       !address.narrowed &&
       model.collection_id === address.collectionId &&
@@ -146,6 +146,6 @@ export function useLibraryTreeReveal(
       setRequest({ id: model.id, entryKey: entry.key, opener });
       return;
     }
-    router.push(treeModelFolderHref(model, address.sort), { state: { treeModelId: model.id } });
+    router.push(treeModelFolderHref(model, address), { state: { treeModelId: model.id } });
   };
 }

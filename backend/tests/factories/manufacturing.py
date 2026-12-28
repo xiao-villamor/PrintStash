@@ -19,6 +19,7 @@ from app.db.models import (
     PrintJob,
 )
 from tests.factories._support import save
+from tests.factories.library import build_multipart_model
 
 
 def build_multipart_part(
@@ -45,6 +46,19 @@ def build_multipart_model_choice(
             **overrides,
         ),
     )
+
+
+def build_multipart_set(
+    session: Session, name: str, *members: Model, **overrides: Any
+) -> MultipartModel:
+    """A composition with one part per Model, in the order given."""
+    composition = build_multipart_model(session, name, **overrides)
+    for order, member in enumerate(members):
+        part = build_multipart_part(
+            session, composition, f"Part {order}", sort_order=order
+        )
+        build_multipart_model_choice(session, part, member)
+    return composition
 
 
 def build_multipart_build(
