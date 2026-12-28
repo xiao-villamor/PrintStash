@@ -276,6 +276,17 @@ def layout_file(*cells: dict[str, Any], **fields: Any) -> dict[str, Any]:
     }
 
 
+class TestLayoutFileAccess:
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [("GET", f"{URL}/export"), ("POST", f"{URL}/preview")],
+    )
+    def test_requires_a_signed_in_user(
+        self, client: TestClient, method: str, path: str
+    ):
+        assert client.request(method, path).status_code == 401
+
+
 class TestExportLayout:
     def test_returns_a_file_the_same_account_can_open(
         self, client: TestClient, auth_headers: dict[str, str]

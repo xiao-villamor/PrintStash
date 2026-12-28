@@ -48,6 +48,22 @@ def create(client: TestClient, headers: dict[str, str], *panels: dict[str, Any])
     return response.json()["id"]
 
 
+class TestAccess:
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("GET", "/api/v1/analytics/dashboards/1/export"),
+            ("GET", "/api/v1/analytics/dashboards/overview/export"),
+            ("POST", "/api/v1/analytics/dashboards/import/preview"),
+            ("POST", "/api/v1/analytics/dashboards/import"),
+        ],
+    )
+    def test_requires_a_signed_in_user(
+        self, client: TestClient, method: str, path: str
+    ) -> None:
+        assert client.request(method, path).status_code == 401
+
+
 class TestExportDashboard:
     def test_names_the_printers_its_panels_read(
         self,
