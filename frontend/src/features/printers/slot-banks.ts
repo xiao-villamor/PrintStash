@@ -1,4 +1,3 @@
-/** Groups reported slots by the physical unit an operator can point at. */
 import { uiText } from "@/lib/locale";
 import type { MaterialSlotRead } from "@/types";
 
@@ -32,7 +31,6 @@ function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | nu
         label: uiText("Tray {value1}", { value1: position }),
       };
     case "qidi_box":
-      // The key's Box index counts from zero; operators number Boxes from one.
       return {
         bank,
         name: uiText("QIDI Box {value1}", { value1: String(Number(unit) + 1) }),

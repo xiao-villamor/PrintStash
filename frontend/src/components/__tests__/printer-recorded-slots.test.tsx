@@ -20,7 +20,6 @@ const holding = (slots: MaterialSlotRead[]) =>
     slots,
   });
 const pla = aMaterialSlot({ material_type: "PLA", color_hex: "#000000" });
-/** Both halves of the dialog, which share one report. */
 function Beside({ material }: { material: string }) {
   const read: FilamentNeedsRead = {
     status: "ready",
@@ -85,7 +84,6 @@ describe("PrinterRecordedSlots", () => {
       routes: { [STATE]: json({ detail: "unavailable" }, 503) },
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load printer materials");
-    // Without a report there is nothing to compare.
     expect(screen.getByText("PETG")).toBeVisible();
     expect(screen.queryByText(/Not found|not confirmed/i)).not.toBeInTheDocument();
 

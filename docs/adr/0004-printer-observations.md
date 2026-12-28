@@ -30,6 +30,16 @@ A completed or cancelled job can leave its printer ready. An authoritative idle 
 
 A CFS slot also names a material, unlike a Box slot. That material can outlive the spool, so `materials.py` lists the CFS among its display-only sources: it neither confirms nor contradicts a print. Occupancy comes from the RFID field alone, and an inconclusive value reads as unknown instead of empty. [Compatibility tests](../../backend/tests/integration/modules/printing/materials/test_compatibility_for_printer.py) hold a CFS slot to that rule.
 
+## Compare filaments without choosing a slot
+
+**Prepare print** sets the filaments a file needs against the printer's slots. [The comparison](../../frontend/src/features/printers/loaded-filament.ts) is a reading aid and never holds a print: the [backend verdict](../../backend/app/modules/printing/feed_fit.py) owns that. It repeats two of the backend's rules so both read alike. Material ignores case and outer spaces, and on a printer with several fed tools a filament can only come from its own tool.
+
+A match stays silent and only a difference gets a note, because a sentence beside every filament hid the ones that need attention. A color differs only when the file and the slot both name one. A stale slot confirms nothing. An active-spool reference proves neither a slot nor its contents, so it takes no part. A printer that confirms no material says so once.
+
+The dialog polls the slots while it is open, since an operator may load a spool to fix what it shows. A file with several filaments shows no weights, because its total belongs to none of them. A Bambu plate with a feed choice lists its filaments there instead. [Comparison tests](../../frontend/src/features/printers/__tests__/loaded-filament.test.ts) and [dialog tests](../../frontend/src/components/model-detail/__tests__/send-to-buttons.test.tsx) cover these rules.
+
+## Follow a listener through restarts
+
 [Hub tests](../../backend/tests/integration/modules/printing/test_printer_hub.py) exercise reconnects, simultaneous reports and capture. Raw executor threads need explicit session context to reproduce the worker's database access. Capture stages beside the library so publication can use a hard link across directories on the same filesystem. Cancellation must reach an in-flight download so shutdown can finish.
 
 Moonraker outlives Klipper. When Klipper restarts, Moonraker drops every status subscription and leaves the WebSocket open, so a listener that only watches the socket shows the last report forever. The [Moonraker client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker.py) subscribes again when Moonraker announces that Klipper is ready. Reconnecting instead would raise an offline alert after every print on machines that restart Klipper each time. The client gives up only when Klipper stays away for a minute, and the hub then reports the printer offline and retries. The run tracker survives the restart so that the first new report retracts the old run ID. The active spool needs no new read, because Moonraker announces it with or without Klipper.

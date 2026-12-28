@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
-import { FilamentDot } from "@/components/filament-dot";
+import { FilamentSpool } from "@/components/filament-spool";
 import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
 import { ErrorState } from "@/components/ui/error-state";
 import { printerMaterialsOptions } from "@/features/printers/materials";
@@ -20,8 +20,15 @@ function slotContents(slot: MaterialSlotRead): string {
   return slot.material_type ?? slot.spool_name ?? uiText("Loaded");
 }
 
-/** One position. `short` is what the machine prints beside it, `label` its full name. */
-function Slot({ slot, short, label }: { slot: MaterialSlotRead; short?: string; label: string }) {
+function Slot({
+  slot,
+  position,
+  label,
+}: {
+  slot: MaterialSlotRead;
+  position?: string;
+  label: string;
+}) {
   const unknown = slot.stale || slot.state === "unknown";
   return (
     <li
@@ -33,10 +40,12 @@ function Slot({ slot, short, label }: { slot: MaterialSlotRead; short?: string; 
       }
     >
       <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-        <FilamentDot colorHex={!unknown && slot.state === "loaded" ? slot.color_hex : null} />
-        {short ? (
+        {!unknown && slot.state === "loaded" && (
+          <FilamentSpool colorHex={slot.color_hex} className="size-4" />
+        )}
+        {position ? (
           <>
-            <span aria-hidden>{short}</span>
+            <span aria-hidden>{position}</span>
             <span className="sr-only">{label}</span>
           </>
         ) : (
@@ -59,7 +68,6 @@ function Slot({ slot, short, label }: { slot: MaterialSlotRead; short?: string; 
 export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
   useUiLocale();
   const headingId = useId();
-  // An operator may load a spool while the dialog is open.
   const state = useQuery({
     ...printerMaterialsOptions(printerId),
     refetchInterval: ({ state: { status } }) =>
@@ -91,7 +99,7 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
               <p className="text-xs text-muted-foreground">{name}</p>
               <ul className={GRID}>
                 {positions.map(({ position, label, slot }) => (
-                  <Slot key={slot.slot_key} slot={slot} short={position} label={label} />
+                  <Slot key={slot.slot_key} slot={slot} position={position} label={label} />
                 ))}
               </ul>
             </section>

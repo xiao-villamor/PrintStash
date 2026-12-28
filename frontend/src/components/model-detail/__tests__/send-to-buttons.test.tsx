@@ -1867,7 +1867,6 @@ describe("Print revision draft", () => {
     async function startPreflight() {
       const pending =
         Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
-      // The dialog also reads the first revision's filaments; hold only the preflight.
       const answer = checkFleetCompatibility.getMockImplementation();
       checkFleetCompatibility.mockImplementation((fileId, ids, plate) =>
         fileId === 43 || !answer ? pending.promise : answer(fileId, ids, plate),
@@ -2045,7 +2044,6 @@ describe("Prepare print filaments", () => {
       materialStates: [holding(7, [cfs("A", { material_type: "PLA", color_hex: "#FF0000" })])],
     });
 
-    // The file's total weight belongs to neither filament.
     expect(await listed("Filaments in this file")).toEqual([
       "Filament 11BlackPLADifferent color",
       "Filament 22PETGNot found",

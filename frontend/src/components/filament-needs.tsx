@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
-import { FilamentDot } from "@/components/filament-dot";
+import { FilamentSpool } from "@/components/filament-spool";
 import { ErrorState } from "@/components/ui/error-state";
 import {
   loadedFilament,
@@ -17,10 +17,8 @@ import { uiText } from "@/lib/locale";
 export type FilamentNeedsRead =
   | { status: "loading" }
   | { status: "failed"; error: Error; retry: () => void; retrying: boolean }
-  /** A G-code file lists what it was sliced with; a plate lists what it uses. */
   | { status: "ready"; scope: "plate" | "file"; needs: readonly FilamentNeed[] };
 
-/** A filament the printer reports as needed stays silent. */
 function notice(loaded: LoadedFilament | null): string | null {
   switch (loaded) {
     case null:
@@ -64,7 +62,6 @@ export function FilamentNeeds({ read, printerId }: { read: FilamentNeedsRead; pr
   }
 
   const rows = read.needs.map((need) => ({ need, loaded: loadedFilament(need, slots) }));
-  // A printer that confirms nothing says so once, not beside every filament.
   const unconfirmed = rows.every(({ loaded }) => loaded === "unconfirmed");
 
   return (
@@ -83,9 +80,7 @@ export function FilamentNeeds({ read, printerId }: { read: FilamentNeedsRead; pr
               <span aria-hidden className="w-4 shrink-0 text-xs tabular-nums text-muted-foreground">
                 {need.toolIndex + 1}
               </span>
-              <span className="w-3 shrink-0">
-                <FilamentDot colorHex={need.colorHex} />
-              </span>
+              <FilamentSpool colorHex={need.colorHex} className="size-5" />
               <span className="min-w-0 flex-1 wrap-anywhere">
                 {need.materialType ?? uiText("filamentNeeds.materialUnknown")}
               </span>

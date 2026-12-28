@@ -1,12 +1,3 @@
-/**
- * What the printer's slots say about one filament a print needs.
- *
- * This is a reading aid. It never picks a slot, and an uncertain report stays
- * uncertain. The backend's `feed_fit.py` owns the verdict that can hold a
- * print; its two rules are mirrored here so both read alike: material ignores
- * case and outer spaces, and on a printer with several fed tools a filament can
- * only come from its own tool.
- */
 import type { MaterialSlotRead } from "@/types";
 
 export interface FilamentNeed {
@@ -16,12 +7,7 @@ export interface FilamentNeed {
   weightG: number | null;
 }
 
-export type LoadedFilament =
-  | "reported"
-  | "other-color"
-  /** No slot reports the material. */
-  | "missing"
-  | "unconfirmed";
+export type LoadedFilament = "reported" | "other-color" | "missing" | "unconfirmed";
 
 function normalize(value: string | null): string {
   return value?.trim().toLowerCase() ?? "";
@@ -41,7 +27,6 @@ export function loadedFilament(
   slots: readonly MaterialSlotRead[],
 ): LoadedFilament | null {
   const material = normalize(need.materialType);
-  // An active-spool reference proves neither a slot nor its contents.
   const feeds = slots.filter((slot) => slot.source !== "moonraker_spoolman");
   if (!material || feeds.length === 0) return null;
 
@@ -56,7 +41,6 @@ export function loadedFilament(
   );
   if (matching.length > 0) {
     const color = normalize(need.colorHex);
-    // An unreported color on either side proves no difference.
     const differs =
       color !== "" &&
       matching.every((slot) => slot.color_hex !== null && normalize(slot.color_hex) !== color);

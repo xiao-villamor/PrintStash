@@ -407,7 +407,6 @@ export function SendToButtons({
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
 
-  // `null` for a file without plates.
   const plateFilaments = sliced
     ? plateIndex === null
       ? []
@@ -518,7 +517,6 @@ export function SendToButtons({
     fileWeightG: estimate?.filament_weight_g ?? null,
     read: commands.checkFleetCompatibility,
   });
-  // The feed picker already lists each filament beside its feeds.
   const needsShown = plateReady && feeds.fields === null;
 
   function reportDelivery(fileId: number, message: string) {

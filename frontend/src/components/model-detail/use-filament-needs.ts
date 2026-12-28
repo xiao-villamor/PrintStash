@@ -19,9 +19,7 @@ export function useFilamentNeeds({
   read,
 }: {
   fileId: number | null;
-  /** The printer to compare with. Without one there is nothing to read. */
   printerId: number | null;
-  /** The chosen plate's filaments, or `null` for a file without plates. */
   plate: readonly PlateFilament[] | null;
   fileWeightG: number | null;
   read: typeof checkFleetCompatibility;

@@ -72,7 +72,6 @@ test.describe("print filaments", () => {
         dialog.getByRole("region", { name: "Recorded printer slots" }).getByRole("listitem"),
       ).toHaveText([/Holder 1\s*PLA/]);
 
-      // ── The operator loads the missing spool with the dialog open ──
       await load([
         { material: "PLA", color: "#000000" },
         { material: "PETG", color: "#FFFFFF" },
