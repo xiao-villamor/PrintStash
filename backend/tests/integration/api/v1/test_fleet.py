@@ -651,7 +651,7 @@ class TestJobNames:
 
         assert row["display_name"] == "窄边花盆_最终版.gcode"
 
-    def test_summary_names_the_running_and_the_next_job(
+    def test_summary_names_jobs_after_their_files(
         self, client: TestClient, auth_headers, db_session: Session, named_job
     ) -> None:
         printer = build_printer(db_session, status=PrinterStatus.PRINTING)

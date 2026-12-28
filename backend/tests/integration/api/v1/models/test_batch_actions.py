@@ -489,7 +489,7 @@ class TestBatchTags:
         db_session.expire_all()
         assert _tag_slugs(db_session, model.id) == {"beta"}
 
-    def test_removes_a_tag_by_name_and_not_by_a_shared_slug(
+    def test_removes_the_named_tag_among_shared_slugs(
         self, client: TestClient, db_session: Session, auth_headers, model_in
     ) -> None:
         model = model_in("Planter", None)
