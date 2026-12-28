@@ -111,6 +111,29 @@ class TestFilePlates:
             ("Wall mount", None),
         ]
 
+    def test_places_plates_saved_with_the_printers_wider_grid(
+        self, client, auth_headers, project
+    ):
+        artifact = project(
+            build_multi_plate_project(
+                names=("A", "B", "C"),
+                placements=((130.0, 130.0), (448.0, 130.0), (102.9, -323.1)),
+                printable_area=("0x0", "260x0", "260x260", "0x260"),
+                project_settings={"printer_model": "SPARKX i7"},
+            )
+        )
+        producers.derive_plates(artifact.id)
+
+        response = client.get(
+            f"/api/v1/files/{artifact.id}/plates", headers=auth_headers
+        )
+
+        body = response.json()
+        assert body["placement_issue"] is None
+        assert body["plates"][2]["region"] == pytest.approx(
+            {"min_x": 0.0, "min_y": -358.8, "max_x": 260.0, "max_y": -98.8}
+        )
+
     def test_reports_a_pending_layout_before_derivation(
         self, client, auth_headers, project
     ):

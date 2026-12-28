@@ -3,10 +3,10 @@
 Bambu Studio and the slicers built on it (OrcaSlicer, Creality Print) save a
 project's plates in ``Metadata/model_settings.config`` and the printer's bed
 in ``Metadata/project_settings.config``. They lay plate *i* of *n* out on a
-grid of ``ceil(sqrt(n))`` columns whose cells are the bed plus a fifth of it,
-rows growing towards -Y, and place every object in the build in its plate's
-cell. A plate is therefore a fixed rectangle of the package's build space, and
-the build's own coordinates say which geometry belongs to which plate.
+grid of ``ceil(sqrt(n))`` columns, rows growing towards -Y, at the distance
+:mod:`three_mf_plate_strides` describes, and place every object in the build in
+its plate's cell. A plate is therefore a fixed rectangle of the package's build
+space, and the build's own coordinates say which geometry belongs to which plate.
 
 A package without that metadata is not a plate project and has no layout. One
 whose metadata cannot be read raises :class:`PlateLayoutError`. Plates that read
@@ -28,15 +28,20 @@ from typing import TYPE_CHECKING
 
 from app.modules.media import three_mf_footprints as footprints
 from app.modules.media import three_mf_package as package
+from app.modules.media.three_mf_plate_strides import (
+    PLATE_GAP,
+    PlateStride,
+    Span,
+    possible_strides,
+)
 
 if TYPE_CHECKING:
     from lxml.etree import _Element
 
 MODEL_SETTINGS = package.MODEL_SETTINGS
 PROJECT_SETTINGS = package.PROJECT_SETTINGS
-# The slicers' logical gap between plates, as a share of the bed.
-PLATE_GAP = 0.2
 MAX_PLATES = 64
+SAVED_COORDINATE_ERROR_MM = 0.001
 MAX_SETTINGS_BYTES = 16 * 1024 * 1024
 MAX_NAME_CHARS = 1024
 _IMAGE_MEMBER = re.compile(r"^Metadata/[A-Za-z0-9_.-]{1,128}\.png$")
@@ -87,6 +92,21 @@ class PlateRegion:
             and self.max_x > footprint.min_x
             and self.min_y < footprint.max_y
             and self.max_y > footprint.min_y
+        )
+
+    def holds(self, footprint: footprints.Footprint) -> bool:
+        """Whether an object of this extent stands wholly on the plate."""
+        return all(
+            self.contains(
+                x,
+                y,
+                margin_x=SAVED_COORDINATE_ERROR_MM,
+                margin_y=SAVED_COORDINATE_ERROR_MM,
+            )
+            for x, y in (
+                (footprint.min_x, footprint.min_y),
+                (footprint.max_x, footprint.max_y),
+            )
         )
 
 
@@ -162,11 +182,25 @@ def inspect_layout(
                 return None
             plates = tuple(declaration.plate for declaration in declared)
             project = names.get(PROJECT_SETTINGS)
-            bed = None if project is None else _bed(_read(archive, project))
+            saved = {} if project is None else _saved_settings(_read(archive, project))
+            bed = _bed(saved)
             if bed is None:
                 return UnplacedPlates(plates, PlatePlacementIssue.BED_UNKNOWN)
-            regions = _regions(bed, len(declared))
-            if not _placed_as_declared(archive, names, declared, regions, bed):
+            regions = _placed_regions(
+                archive,
+                names,
+                declared,
+                [
+                    _regions(bed, stride, len(declared))
+                    for stride in possible_strides(
+                        Span(bed.min_x, bed.max_x),
+                        Span(bed.min_y, bed.max_y),
+                        _printer_model(saved),
+                    )
+                ],
+                bed,
+            )
+            if regions is None:
                 return UnplacedPlates(plates, PlatePlacementIssue.MISMATCH)
     except zipfile.BadZipFile, package.Ambiguous, UnicodeDecodeError:
         raise PlateLayoutError(PlateLayoutFailure.MALFORMED) from None
@@ -280,13 +314,22 @@ def _non_negative_int(value: str | None) -> int:
     return int(value)
 
 
-def _bed(data: bytes) -> PlateRegion | None:
-    """The bed's printable rectangle, relative to its plate's origin, if saved."""
+def _saved_settings(data: bytes) -> dict[str, object]:
     try:
         settings = json.loads(data)
     except ValueError:
         raise PlateLayoutError(PlateLayoutFailure.MALFORMED) from None
-    area = settings.get("printable_area") if isinstance(settings, dict) else None
+    return settings if isinstance(settings, dict) else {}
+
+
+def _printer_model(settings: dict[str, object]) -> str | None:
+    model = settings.get("printer_model")
+    return model if isinstance(model, str) else None
+
+
+def _bed(settings: dict[str, object]) -> PlateRegion | None:
+    """The bed's printable rectangle, relative to its plate's origin, if saved."""
+    area = settings.get("printable_area")
     if not isinstance(area, list) or not 3 <= len(area) <= 256:
         return None
     points = []
@@ -305,18 +348,16 @@ def _bed(data: bytes) -> PlateRegion | None:
     return bed
 
 
-def _regions(bed: PlateRegion, count: int) -> list[PlateRegion]:
+def _regions(bed: PlateRegion, stride: PlateStride, count: int) -> list[PlateRegion]:
     """Each plate's rectangle, as the slicer arranges its plates."""
     columns = math.isqrt(count)
     if columns * columns < count:
         columns += 1
-    stride_x = (bed.max_x - bed.min_x) * (1 + PLATE_GAP)
-    stride_y = (bed.max_y - bed.min_y) * (1 + PLATE_GAP)
     regions = []
     for index in range(count):
         row, column = divmod(index, columns)
-        origin_x = column * stride_x
-        origin_y = -row * stride_y
+        origin_x = column * stride.x
+        origin_y = -row * stride.y
         regions.append(
             PlateRegion(
                 bed.min_x + origin_x,
@@ -328,10 +369,67 @@ def _regions(bed: PlateRegion, count: int) -> list[PlateRegion]:
     return regions
 
 
-def _placed_as_declared(
+def _placed_regions(
     archive: zipfile.ZipFile,
     names: dict[str, zipfile.ZipInfo],
     declared: list[_Declaration],
+    grids: list[list[PlateRegion]],
+    bed: PlateRegion,
+) -> list[PlateRegion] | None:
+    """The grid whose plates hold the objects listed on them, if one does.
+
+    Neighbouring grids overlap, so an object can touch its plate on more than
+    one. The grid it was saved with is the one that leaves most objects wholly on
+    their plates, and only measured footprints can tell. Without them the bed's
+    own grid is the only one worth trusting.
+    """
+    listed = [
+        (instance, index)
+        for index, declaration in enumerate(declared)
+        for instance in declaration.instances
+    ]
+    if not listed:
+        return grids[0]
+    placements = _build_placements(archive, names)
+    if any(
+        instance.index >= len(placements.get(instance.object_id, []))
+        for instance, _ in listed
+    ):
+        return None
+    if len(grids) > 1:
+        try:
+            measured = footprints.measure(
+                archive, frozenset(instance for instance, _ in listed)
+            )
+        except footprints.UnmeasurableFootprint:
+            pass
+        else:
+            return max(
+                (
+                    regions
+                    for regions in grids
+                    if all(
+                        regions[index].touches(measured[instance])
+                        for instance, index in listed
+                    )
+                ),
+                key=lambda regions: sum(
+                    regions[index].holds(measured[instance])
+                    for instance, index in listed
+                ),
+                default=None,
+            )
+    return (
+        grids[0]
+        if _placed_as_declared(archive, placements, listed, grids[0], bed)
+        else None
+    )
+
+
+def _placed_as_declared(
+    archive: zipfile.ZipFile,
+    placements: dict[int, list[tuple[float, float]]],
+    listed: list[tuple[footprints.BuildInstance, int]],
     regions: list[PlateRegion],
     bed: PlateRegion,
 ) -> bool:
@@ -341,20 +439,13 @@ def _placed_as_declared(
     reading geometry. The slicer itself goes by extent, so an origin elsewhere
     is a doubt that only the object's measured footprint can settle.
     """
-    if not any(declaration.instances for declaration in declared):
-        return True
-    placements = _build_placements(archive, names)
     margin_x = (bed.max_x - bed.min_x) * PLATE_GAP / 2
     margin_y = (bed.max_y - bed.min_y) * PLATE_GAP / 2
     doubts: list[tuple[footprints.BuildInstance, PlateRegion]] = []
-    for declaration, region in zip(declared, regions, strict=True):
-        for instance in declaration.instances:
-            items = placements.get(instance.object_id, [])
-            if instance.index >= len(items):
-                return False
-            x, y = items[instance.index]
-            if not region.contains(x, y, margin_x=margin_x, margin_y=margin_y):
-                doubts.append((instance, region))
+    for instance, index in listed:
+        x, y = placements[instance.object_id][instance.index]
+        if not regions[index].contains(x, y, margin_x=margin_x, margin_y=margin_y):
+            doubts.append((instance, regions[index]))
     if not doubts:
         return True
     try:

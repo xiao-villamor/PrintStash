@@ -162,6 +162,7 @@
     "app/modules/media/step_geometry.py",
     "app/modules/media/stl_isolation.py",
     "app/modules/media/three_mf_native.py",
+    "app/modules/media/three_mf_plate_strides.py",
     "app/modules/media/three_mf_plates.py",
     "app/modules/media/three_mf_preview.py",
     "app/modules/media/three_mf_profile.py",

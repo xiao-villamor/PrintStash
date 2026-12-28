@@ -55,6 +55,18 @@ def _replace_member(
     return output.getvalue()
 
 
+def _creality_project(
+    printer: object, placements: tuple[tuple[float, float], ...], *, bed: int = 260
+) -> bytes:
+    return build_multi_plate_project(
+        names=tuple(f"Plate {index + 1}" for index in range(len(placements))),
+        placements=placements,
+        printable_area=("0x0", f"{bed}x0", f"{bed}x{bed}", f"0x{bed}"),
+        application="Creality Print V6.3.1",
+        project_settings={} if printer is None else {"printer_model": printer},
+    )
+
+
 class TestReadLayout:
     def test_reads_each_plates_metadata(self, tmp_path):
         path = _write(tmp_path, build_multi_plate_project())
@@ -130,6 +142,147 @@ class TestReadLayout:
 
         assert isinstance(layout, PlateLayout)
         assert len(layout.plates) == 2
+
+    def test_places_the_plates_of_a_printer_whose_plate_model_outgrows_its_bed(
+        self, tmp_path
+    ):
+        """Issue #901: the last two origins are the reporter's."""
+        path = _write(
+            tmp_path,
+            _creality_project(
+                "SPARKX i7",
+                (
+                    (130.0, 130.0),
+                    (448.0, 130.0),
+                    (766.0, 130.0),
+                    (130.0, -228.8),
+                    (448.0, -228.8),
+                    (766.0, -228.8),
+                    (102.852776, -681.918252),
+                    (419.887726, -677.572841),
+                ),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert [vars(plate.region) for plate in layout.plates[6:]] == [
+            pytest.approx(vars(PlateRegion(0.0, -717.6, 260.0, -457.6))),
+            pytest.approx(vars(PlateRegion(318.0, -717.6, 578.0, -457.6))),
+        ]
+
+    @pytest.mark.parametrize(
+        ("printer", "bed", "stride"),
+        [
+            pytest.param("Creality K1", 220, (279.6, 297.6), id="k1"),
+            pytest.param("Creality K1 Max", 300, (369.6, 393.6), id="k1-max"),
+            pytest.param("Creality K2", 260, (331.2, 351.6), id="k2"),
+            pytest.param("Creality CR-10 SE", 220, (324.0, 342.0), id="cr-10-se"),
+        ],
+    )
+    def test_places_each_printers_plates_by_its_own_plate_model(
+        self, tmp_path, printer, bed, stride
+    ):
+        near, far = 6.0, bed - 6.0
+        path = _write(
+            tmp_path,
+            _creality_project(
+                printer,
+                (
+                    (near, near),
+                    (far + stride[0], near),
+                    (near, near - stride[1]),
+                    (near + stride[0], near - stride[1]),
+                ),
+                bed=bed,
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert vars(layout.plates[3].region) == pytest.approx(
+            vars(
+                PlateRegion(stride[0], -stride[1], stride[0] + bed, bed - stride[1]),
+            )
+        )
+
+    def test_keeps_the_beds_own_grid_when_the_build_was_saved_with_it(self, tmp_path):
+        path = _write(
+            tmp_path,
+            _creality_project(
+                "SPARKX i7",
+                ((130.0, 130.0), (442.0, 130.0), (130.0, -58.0)),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert vars(layout.plates[2].region) == pytest.approx(
+            vars(PlateRegion(0.0, -312.0, 260.0, -52.0))
+        )
+
+    def test_prefers_the_grid_that_holds_the_whole_object(self, tmp_path):
+        path = _write(
+            tmp_path,
+            _creality_project(
+                "SPARKX i7",
+                ((130.0, 130.0), (448.0, 130.0), (130.0, -323.8)),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert vars(layout.plates[2].region) == pytest.approx(
+            vars(PlateRegion(0.0, -358.8, 260.0, -98.8))
+        )
+
+    @pytest.mark.parametrize(
+        "printer", [None, "Someone's Printer", ["SPARKX i7"]], ids=repr
+    )
+    def test_assumes_no_larger_grid_for_an_unrecognized_printer(
+        self, tmp_path, printer
+    ):
+        path = _write(
+            tmp_path,
+            _creality_project(
+                printer, ((130.0, 130.0), (448.0, 130.0), (130.0, -341.0))
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+        assert layout.issue is PlatePlacementIssue.MISMATCH
+
+    def test_places_no_plate_when_no_known_grid_holds_the_build(self, tmp_path):
+        path = _write(
+            tmp_path,
+            _creality_project("SPARKX i7", ((130.0, 130.0), (130.0, 130.0))),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+
+    def test_uses_the_beds_own_grid_when_the_geometry_is_unreadable(self, tmp_path):
+        data = _creality_project("SPARKX i7", ((130.0, 130.0), (442.0, 130.0)))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            model = archive.read("3D/3dmodel.model")
+        path = _write(
+            tmp_path,
+            _replace_member(
+                data, "3D/3dmodel.model", model.replace(b'x="5"', b'x="wide"')
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert layout.plates[1].region == PlateRegion(312.0, 0.0, 572.0, 260.0)
 
     def test_leaves_an_unnamed_plate_without_a_name(self, tmp_path):
         path = _write(tmp_path, build_multi_plate_project(names=("", "Wall mount")))
