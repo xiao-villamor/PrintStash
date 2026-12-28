@@ -12,7 +12,6 @@ import { importPlate, job, OPERATOR, printerStatus, queuePlate, type Workshop } 
 const IMAGE = "printstash-testkit:e2e";
 const REPOSITORY = resolve(FRONTEND, "..");
 
-/** A square tower. Its orange filament is the only strong colour in the picture. */
 const TOWER = [
   "; printable_area = 0x0,220x0,220x220,0x220",
   "M83",
@@ -58,8 +57,7 @@ const test = base.extend<Record<never, never>, { machine: string }>({
   ],
 });
 
-/** How many pixels of the frame on screen have the colour of the filament. */
-function filament(frame: Locator): Promise<number> {
+function filamentPixels(frame: Locator): Promise<number> {
   return frame.evaluate(async (image: HTMLImageElement) => {
     await image.decode();
     const canvas = document.createElement("canvas");
@@ -98,7 +96,7 @@ test.describe("The camera of a printer that prints", () => {
     await dialog.getByLabel("Advertised webcam").selectOption({ label: "Emulated camera" });
     await dialog.getByRole("button", { name: "Test camera" }).click();
     const frame = page.getByRole("img", { name: "Bed camera frame" });
-    await expect.poll(() => filament(frame)).toBe(0);
+    await expect.poll(() => filamentPixels(frame)).toBe(0);
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -113,17 +111,17 @@ test.describe("The camera of a printer that prints", () => {
     };
     expect(await control({ playing: false, progress: 0.2 })).toMatchObject({ segments: 320 });
     await page.goto(`/printers/${id}?tab=cameras`);
-    await expect.poll(() => filament(frame)).toBeGreaterThan(200);
-    const early = await filament(frame);
+    await expect.poll(() => filamentPixels(frame)).toBeGreaterThan(200);
+    const early = await filamentPixels(frame);
     await page.screenshot({ path: info.outputPath("early.png") });
 
     await control({ progress: 0.9 });
-    await expect.poll(() => filament(frame)).toBeGreaterThan(early * 1.5);
+    await expect.poll(() => filamentPixels(frame)).toBeGreaterThan(early * 1.5);
     await page.screenshot({ path: info.outputPath("late.png") });
 
     await control({ playing: true, progress: 1 });
     await expect.poll(async () => (await job(workshop, print.id)).state).toBe("completed");
-    await expect.poll(() => filament(frame)).toBeGreaterThan(early * 1.5);
+    await expect.poll(() => filamentPixels(frame)).toBeGreaterThan(early * 1.5);
     await page.screenshot({ path: info.outputPath("done.png") });
   });
 });
