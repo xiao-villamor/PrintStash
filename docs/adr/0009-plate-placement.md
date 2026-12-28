@@ -6,10 +6,18 @@ That check compared the origin of each object with its rectangle. Bambu Studio, 
 
 An origin within half the gap around its plate still settles the object, because that needs no geometry and holds for almost every project. When an origin is elsewhere, [three_mf_footprints](../../backend/app/modules/media/three_mf_footprints.py) reads the vertices of that object and the slicer's rule decides.
 
+## Creality Print has two grids
+
+Plates stand a bed plus a fifth of it apart. Creality Print takes that bed from the box around everything it draws, and after a change of plate the box includes the 3D model of the printer's build plate. A SPARKX i7 has a 260 mm bed and a 267 × 301 mm plate model, so its plates end up 318 × 358.8 mm apart instead of 312 × 312. The same printer produces both grids, and the project does not record which one it used. Current OrcaSlicer and Bambu Studio measure the printable area alone.
+
+[three_mf_plate_strides](../../backend/app/modules/media/three_mf_plate_strides.py) keeps the size of each plate model that outgrows its bed, read from the profiles of Creality Print 6.3.1 and 7.3.4, and offers both grids for the printer the project names. The K2 changed models between those versions, so it has both. The grid must still put every object on its plate. When both do, the one that leaves more objects wholly on their plates wins, because the viewer drops whatever lies outside the rectangle. That comparison needs every footprint, so these projects are measured in full. A printer missing from the table gets only its bed's own grid, and its plates stay unverified when that grid does not hold.
+
+We did not solve for the distance from the objects themselves. Several distances usually fit, and choosing one would invent a rectangle the slicer never used.
+
 ## What we did not do
 
 - Widen the tolerance around a plate. It would accept objects that belong to the next plate and still refuse an origin that is far away.
-- Measure every object. Reading all vertices for each project would turn a job that reads slicer metadata into one that reads whole meshes. The cost is that an object whose origin is on its plate but whose geometry is on another one is still accepted. A slicer would not list it that way.
+- Measure every object of every project. Reading all vertices for each project would turn a job that reads slicer metadata into one that reads whole meshes. The cost is that an object whose origin is on its plate but whose geometry is on another one is still accepted. A slicer would not list it that way.
 
 ## Plates that cannot be placed
 
