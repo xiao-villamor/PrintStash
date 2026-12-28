@@ -1,8 +1,6 @@
 "use client";
 
 import { useProjectFeeds } from "@/components/project-feed-picker";
-import { FilamentNeeds } from "@/components/filament-needs";
-import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
 import { SpoolPicker } from "@/components/spool-picker";
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { reservationReasonLabel, reservationRefusalReason } from "@/components/reservation-stock";
@@ -32,7 +30,16 @@ import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link } from "@/lib/link";
 import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -83,6 +90,15 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+
+const FilamentNeeds = lazy(() =>
+  import("@/components/filament-needs").then((module) => ({ default: module.FilamentNeeds })),
+);
+const PrinterRecordedSlots = lazy(() =>
+  import("@/components/printer-recorded-slots").then((module) => ({
+    default: module.PrinterRecordedSlots,
+  })),
+);
 
 function acceptsPrint(printer: PrinterRead, format: ReturnType<typeof printArtifactFormat> | null) {
   return (
@@ -1404,7 +1420,9 @@ export function SendToButtons({
                       </div>
                     )}
                     {recordedSlotPrinter && needsShown && (
-                      <FilamentNeeds read={filamentNeeds} printerId={recordedSlotPrinter.id} />
+                      <Suspense fallback={null}>
+                        <FilamentNeeds read={filamentNeeds} printerId={recordedSlotPrinter.id} />
+                      </Suspense>
                     )}
                     {spoolmanEnabled && spoolsQuery.isError && (
                       <ErrorState
@@ -1593,10 +1611,12 @@ export function SendToButtons({
                       )}
                       {feeds.fields}
                       {recordedSlotPrinter && (
-                        <PrinterRecordedSlots
-                          key={recordedSlotPrinter.id}
-                          printerId={recordedSlotPrinter.id}
-                        />
+                        <Suspense fallback={null}>
+                          <PrinterRecordedSlots
+                            key={recordedSlotPrinter.id}
+                            printerId={recordedSlotPrinter.id}
+                          />
+                        </Suspense>
                       )}
                       <QueuePriorityField
                         value={priority}
@@ -1759,10 +1779,12 @@ export function SendToButtons({
 
                   {deliveryMode === "send" && feeds.fields}
                   {deliveryMode === "send" && recordedSlotPrinter && (
-                    <PrinterRecordedSlots
-                      key={recordedSlotPrinter.id}
-                      printerId={recordedSlotPrinter.id}
-                    />
+                    <Suspense fallback={null}>
+                      <PrinterRecordedSlots
+                        key={recordedSlotPrinter.id}
+                        printerId={recordedSlotPrinter.id}
+                      />
+                    </Suspense>
                   )}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
