@@ -10,7 +10,6 @@ const columnGap = 96;
 const wideStation = 225;
 const wideStep = 142;
 
-/** Spread the three columns over a wide stage, which the rows fill in height. */
 function wideGap(stage: Stage, rows: number) {
   if (!stage.height) return 100;
   const span = (0.8 * rows * wideStep * stage.width) / stage.height;

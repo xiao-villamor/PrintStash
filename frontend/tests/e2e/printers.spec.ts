@@ -691,7 +691,6 @@ test.describe("printer routes", () => {
         0.35,
       );
 
-      // An unassigned job shows where it can go only while it is selected.
       const possible = page.locator(
         '.routing-link-possible[data-id="rule-157:printer-3"] .react-flow__edge-path',
       );
@@ -699,7 +698,7 @@ test.describe("printer routes", () => {
       await lastLane.getByRole("button").click();
       await expect(possible).toHaveCount(1);
 
-      // The live route keeps its own line next to an assigned and a possible one.
+      // The route keeps its own line next to an assigned and a registered one.
       const lines = await Promise.all(
         [
           liveRoute,

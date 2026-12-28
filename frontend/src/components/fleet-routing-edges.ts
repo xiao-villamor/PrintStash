@@ -7,7 +7,6 @@ export interface Route {
   source: string;
   target: string;
   kind: RouteKind;
-  /** The queue lane the route leaves from. */
   lane: number;
 }
 

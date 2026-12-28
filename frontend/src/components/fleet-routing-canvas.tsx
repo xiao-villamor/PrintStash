@@ -232,8 +232,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       return;
     }
     if (manualCamera.current) return;
-    // React Flow measures stations after committing them to the DOM, and a card
-    // grows again when its print progress arrives.
+    // React Flow measures new stations after committing them to the DOM.
     let frame: number | undefined;
     let fitted: string | undefined;
     function fitMeasuredStations() {

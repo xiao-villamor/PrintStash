@@ -536,7 +536,7 @@ export function UploadModal({
       setSelectedTags((p) => [...p, t.name]);
     } catch (err) {
       if (scope !== tagScope.current) return;
-      // 401 is surfaced by AuthBanner; a duplicate name is harmless.
+      // 401 is surfaced by AuthBanner; duplicate slug is harmless.
       if (err instanceof ApiError && err.isAuthError) return;
       toast.error(err);
     } finally {
