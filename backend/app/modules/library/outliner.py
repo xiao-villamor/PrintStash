@@ -255,7 +255,6 @@ def _entries(
         and not searching
         and (direct or not counts_only)
     ):
-        # A count of many folders keeps them, for _set_member_counts to subtract.
         models = models.where(~_filed_with_its_set(user, query))
     multipart = (
         _wanted_sets(user, query)
@@ -509,6 +508,7 @@ def _set_member_counts(
     Read from the choices of the listed sets, so the count costs what the sets
     hold and a library without sets pays nothing. A folder shows its own set
     beside its own Models; a branch also covers a set filed elsewhere in it.
+    ADR 0019 records why the Trash is tested only after the Models are found.
     """
 
     def reached(folder):
@@ -519,8 +519,6 @@ def _set_member_counts(
         )
 
     set_folder = col(MultipartModel.collection_id)
-    # The Trash is tested one step later. Tested here, it would make the planner
-    # walk every live Model instead of looking up the few a set holds.
     held = (
         _wanted_sets(user, query)
         .select_from(MultipartModel)
