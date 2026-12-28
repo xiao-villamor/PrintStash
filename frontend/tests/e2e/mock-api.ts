@@ -7,7 +7,7 @@ import {
   aRevision,
 } from "../../src/test-support/factories";
 import { NO_PREVIEWS } from "../../src/types/previews";
-import type { VaultConfigUpdate, PrinterUpdate } from "../../src/types";
+import type { CompatibilityRead, VaultConfigUpdate, PrinterUpdate } from "../../src/types";
 import { aCaption } from "../../src/test-support/captions";
 import { searchPreferences, searchStatus } from "../../src/test-support/search";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -2185,6 +2185,29 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       maintenance_printers: 0,
       attention_jobs: 0,
       printers: [],
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/compatibility" && req.method === "POST") {
+    let body = "";
+    req.on("data", (chunk: string) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      const asked: { file_id: number; printer_ids: number[] } = JSON.parse(body);
+      const report: CompatibilityRead = {
+        file_id: asked.file_id,
+        requirements: [{ tool_index: 0, material_type: "PLA", color_hex: null }],
+        nozzle_diameter_mm: 0.4,
+        printers: asked.printer_ids.map((printer_id) => ({
+          printer_id,
+          verdict: "compatible",
+          reasons: [],
+          missing_materials: [],
+          color_advisories: [],
+        })),
+      };
+      sendJson(res, report);
     });
     return;
   }
