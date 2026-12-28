@@ -54,6 +54,8 @@ export const ELSEWHERE = {
     "deleteDashboard",
     "saveOverview",
     "resetOverview",
+    "previewDashboardImport",
+    "importDashboard",
   ),
   energy: of(
     "energy",
@@ -81,7 +83,7 @@ export const ELSEWHERE = {
     "deleteFilamentProfile",
   ),
   gc: of("storage", "createGcPlan", "approveGcPlan", "abortGcPlan", "finalizeGcPlan"),
-  home: of("home page", "saveHomeLayout", "resetHomeLayout"),
+  home: of("home page", "saveHomeLayout", "resetHomeLayout", "previewHomeLayout"),
   inbox: of(
     "pending imports",
     "capturePendingImport",

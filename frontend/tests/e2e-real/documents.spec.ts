@@ -304,7 +304,10 @@ test.describe("Model attachments", () => {
     const pdfAttachment = pane.getByRole("link", { name: /assembly/ });
     await pdfAttachment.click();
     await expect(page.getByText("1 / 1")).toBeVisible({ timeout: 30_000 });
-    const reader = page.getByRole("dialog", { name: "Attachments" });
+    const reader = page.getByRole("dialog");
+    const rail = reader.getByRole("navigation", { name: "Attachments" });
+    await expect(reader).toHaveAccessibleName("assembly");
+    await expect(reader.getByText("PDF · 2 of 3")).toBeVisible();
     await expect(page).toHaveURL(modelUrl);
     await expect.poll(async () => (await reader.boundingBox())?.width).toBeGreaterThan(1500);
     await expect.poll(async () => (await reader.boundingBox())?.height).toBeGreaterThan(1200);
@@ -331,15 +334,11 @@ test.describe("Model attachments", () => {
     await reader.getByRole("combobox", { name: "PDF page fit" }).selectOption("page");
     await expect(pdfCanvas).toBeInViewport({ ratio: 0.99 });
     await reader.screenshot({ path: info.outputPath("attachment-pdf.png") });
-    await reader
-      .getByRole("combobox", { name: "Select attachment" })
-      .selectOption({ label: "reference" });
+    await reader.getByRole("button", { name: "Next attachment", exact: true }).click();
     const image = reader.getByRole("img", { name: "reference", exact: true });
     await expect(image).toBeVisible();
     await expect(image).toHaveJSProperty("naturalWidth", 1);
-    await reader
-      .getByRole("combobox", { name: "Select attachment" })
-      .selectOption({ label: "build" });
+    await rail.getByRole("button", { name: "build", exact: true }).click();
     const video = reader.locator("video");
     await expect(video).toBeVisible();
     await expect(video).toHaveJSProperty("controls", true);
@@ -347,7 +346,7 @@ test.describe("Model attachments", () => {
       .poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth))
       .toBe(128);
     await expect(video).toHaveJSProperty("paused", true);
-    await reader.getByRole("button", { name: "Download", exact: true }).press("Tab");
+    await rail.getByRole("button", { name: "reference", exact: true }).press("Tab");
     await expect(video).toBeFocused();
     await video.press("Space");
     await expect

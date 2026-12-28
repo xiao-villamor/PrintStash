@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useI18n } from "@/lib/i18n";
 import { AddWidgetsModal } from "./add-widgets-modal";
+import { HomeLayoutMenu, HomeLayoutProposal } from "./layout-file";
 import { Note, ReadError } from "./panel";
 import { StorageNotice } from "./storage-notice";
 import { WIDGETS } from "./widgets/registry";
@@ -26,10 +27,13 @@ export function HomeEditActions({ editor }: { editor: HomeEditor }) {
   if (!editor.wide || !editor.layout.data) return null;
   if (!editor.editing) {
     return (
-      <Button type="button" variant="outline" size="sm" onClick={editor.start}>
-        <LayoutGrid className="size-4" aria-hidden />
-        {t("Customize")}
-      </Button>
+      <>
+        <Button type="button" variant="outline" size="sm" onClick={editor.start}>
+          <LayoutGrid className="size-4" aria-hidden />
+          {t("Customize")}
+        </Button>
+        <HomeLayoutMenu editor={editor} />
+      </>
     );
   }
   return (
@@ -105,6 +109,19 @@ export function HomeDashboard({ editor }: { editor: HomeEditor }) {
         <p role="alert" className="text-sm text-destructive">
           {t("workshop.grid.saveFailed")}
         </p>
+      )}
+      <HomeLayoutProposal editor={editor} />
+      {editor.leftOut && (
+        <div role="status" className="space-y-1 text-sm text-muted-foreground">
+          <p>{t("workshop.layout.previewing")}</p>
+          {editor.leftOut.length > 0 && (
+            <p>
+              {t("workshop.layout.leftOut", {
+                names: editor.leftOut.map((widget) => t(WIDGETS[widget].title)).join(", "),
+              })}
+            </p>
+          )}
+        </div>
       )}
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {editor.announcement}

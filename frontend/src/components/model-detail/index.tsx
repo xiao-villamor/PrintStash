@@ -87,7 +87,7 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TabBar } from "@/components/ui/tabs";
 import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
-import { DocumentBrowser } from "@/components/document-browser";
+import { ModelAttachments } from "@/components/model-attachments";
 import { FilesTab } from "./files-tab";
 import { versionName } from "./design-versions/version-format";
 import { useDesignVersionView } from "./design-versions/use-design-version-view";
@@ -1621,7 +1621,7 @@ function ModelDetailPresentation({
                 )}
 
                 {activeTab === "documentation" && (
-                  <DocumentBrowser key={model.id} modelId={model.id} canCreate={canEditModel} />
+                  <ModelAttachments key={model.id} modelId={model.id} canCreate={canEditModel} />
                 )}
 
                 {activeTab === "history" && <PrintInsights modelId={model.id} />}

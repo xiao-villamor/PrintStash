@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { LayoutDashboard, Plus } from "lucide-react";
+import { Download, LayoutDashboard, Plus } from "lucide-react";
 
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
 import { useSeries } from "@/components/statistics/catalog-queries";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
+import { useExportDashboard } from "@/components/statistics/use-export-dashboard";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -27,6 +28,23 @@ import { overviewWindows } from "@/lib/statistics-overview";
 
 const MAX_PANELS = 24;
 const OVERVIEW = ["statistics-overview-layout"] as const;
+
+function ExportOverview() {
+  const exporting = useExportDashboard();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="pointer-coarse:h-11"
+      loading={exporting.isPending}
+      onClick={() => exporting.mutate("overview")}
+    >
+      <Download aria-hidden className="size-4" />
+      {uiText("Export")}
+    </Button>
+  );
+}
 
 /**
  * The Statistics overview as the user's own dashboard: the default panels
@@ -126,6 +144,7 @@ export function OverviewDashboard({
             {uiText("dashboards.resetOverview")}
           </Button>
         )}
+        <ExportOverview />
         {addPanels}
       </div>
       {save.isError && (

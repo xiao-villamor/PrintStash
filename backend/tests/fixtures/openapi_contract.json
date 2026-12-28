@@ -9819,6 +9819,216 @@
         "title": "DashboardCreate",
         "type": "object"
       },
+      "DashboardFile": {
+        "additionalProperties": false,
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardSubject"
+            },
+            "maxItems": 60,
+            "title": "Collections",
+            "type": "array"
+          },
+          "format": {
+            "const": "printstash.statistics-dashboard",
+            "title": "Format",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "cost_report": "#/components/schemas/CostReportPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CostReportPanel"
+                }
+              ]
+            },
+            "maxItems": 60,
+            "title": "Panels",
+            "type": "array"
+          },
+          "printers": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardSubject"
+            },
+            "maxItems": 60,
+            "title": "Printers",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "name",
+          "panels"
+        ],
+        "title": "DashboardFile",
+        "type": "object"
+      },
+      "DashboardImport": {
+        "additionalProperties": false,
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectChoice"
+            },
+            "maxItems": 60,
+            "title": "Collections",
+            "type": "array"
+          },
+          "file": {
+            "$ref": "#/components/schemas/DashboardFile"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "printers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectChoice"
+            },
+            "maxItems": 60,
+            "title": "Printers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "name"
+        ],
+        "title": "DashboardImport",
+        "type": "object"
+      },
+      "DashboardImportPreview": {
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectPreview"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "cost_report": "#/components/schemas/CostReportPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CostReportPanel"
+                }
+              ]
+            },
+            "title": "Panels",
+            "type": "array"
+          },
+          "printers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectPreview"
+            },
+            "title": "Printers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "panels",
+          "printers",
+          "collections"
+        ],
+        "title": "DashboardImportPreview",
+        "type": "object"
+      },
       "DashboardMeasure": {
         "description": "What a trend or a figure counts.",
         "enum": [
@@ -9912,9 +10122,50 @@
         "title": "DashboardRead",
         "type": "object"
       },
+      "DashboardSubject": {
+        "additionalProperties": false,
+        "description": "A printer or collection the panels name, as the exporter knew it.",
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DashboardSubject",
+        "type": "object"
+      },
       "DashboardUpdate": {
         "additionalProperties": false,
         "properties": {
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
           "name": {
             "anyOf": [
               {
@@ -15692,6 +15943,62 @@
           }
         },
         "title": "HomeAxes",
+        "type": "object"
+      },
+      "HomeLayoutFile": {
+        "additionalProperties": false,
+        "description": "A Home arrangement another account or installation can open.",
+        "properties": {
+          "format": {
+            "const": "printstash.home-layout",
+            "title": "Format",
+            "type": "string"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/Placement"
+            },
+            "maxItems": 16,
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets",
+          "format",
+          "version"
+        ],
+        "title": "HomeLayoutFile",
+        "type": "object"
+      },
+      "HomeLayoutPreview": {
+        "description": "What a file would place for this account, before anything is saved.",
+        "properties": {
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/HomeWidget"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/Placement"
+            },
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets",
+          "unavailable"
+        ],
+        "title": "HomeLayoutPreview",
         "type": "object"
       },
       "HomeLayoutRead": {
@@ -43732,6 +44039,92 @@
         "title": "StorageWriteStateRead",
         "type": "object"
       },
+      "SubjectChoice": {
+        "additionalProperties": false,
+        "description": "What a subject of the file becomes; no target reads every one of its kind.",
+        "properties": {
+          "source": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Source",
+            "type": "integer"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "title": "SubjectChoice",
+        "type": "object"
+      },
+      "SubjectMatch": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SubjectMatch",
+        "type": "object"
+      },
+      "SubjectPreview": {
+        "description": "A subject the file names, and the one here it most likely means.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubjectMatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "match"
+        ],
+        "title": "SubjectPreview",
+        "type": "object"
+      },
       "SubjectType": {
         "enum": [
           "model",
@@ -48712,6 +49105,98 @@
         ]
       }
     },
+    "/api/v1/analytics/dashboards/import": {
+      "post": {
+        "operationId": "import_dashboard_api_v1_analytics_dashboards_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a dashboard from a dashboard file",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards/import/preview": {
+      "post": {
+        "operationId": "preview_import_api_v1_analytics_dashboards_import_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardImportPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Match a dashboard file's printers and collections to this library",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
     "/api/v1/analytics/dashboards/overview": {
       "delete": {
         "operationId": "reset_overview_api_v1_analytics_dashboards_overview_delete",
@@ -48801,6 +49286,32 @@
           }
         ],
         "summary": "Replace the panels of the current user's overview",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards/overview/export": {
+      "get": {
+        "operationId": "export_overview_api_v1_analytics_dashboards_overview_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Export the current user's overview as a dashboard file",
         "tags": [
           "analytics"
         ]
@@ -48896,6 +49407,53 @@
           }
         ],
         "summary": "Rename a dashboard or replace its panels",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards/{dashboard_id}/export": {
+      "get": {
+        "operationId": "export_dashboard_api_v1_analytics_dashboards__dashboard_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dashboard_id",
+            "required": true,
+            "schema": {
+              "title": "Dashboard Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Export a dashboard as a file",
         "tags": [
           "analytics"
         ]
@@ -61183,6 +61741,78 @@
           }
         ],
         "summary": "Replace the current account's Home layout",
+        "tags": [
+          "home"
+        ]
+      }
+    },
+    "/api/v1/home/layout/export": {
+      "get": {
+        "operationId": "export_layout_api_v1_home_layout_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayoutFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Export the current account's Home layout as a file",
+        "tags": [
+          "home"
+        ]
+      }
+    },
+    "/api/v1/home/layout/preview": {
+      "post": {
+        "operationId": "preview_layout_api_v1_home_layout_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeLayoutFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayoutPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check a Home layout file for the current account without saving it",
         "tags": [
           "home"
         ]

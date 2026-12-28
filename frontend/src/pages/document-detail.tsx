@@ -17,8 +17,10 @@ import {
   useState,
 } from "react";
 import { useParams } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
 import { ArrowLeft, Download, Eye, FileText, Loader2 } from "lucide-react";
 
+import { attachmentType, videoMediaType } from "@/lib/attachment-type";
 import { printMarkdown } from "@/lib/print-markdown";
 import { MarkdownView } from "@/components/markdown-view";
 import { getAuthenticatedBlob, uploadDocumentImage } from "@/lib/api";
@@ -61,38 +63,72 @@ type BinaryPreview = {
   kind: DocumentRead["kind"];
 } & ({ state: "pdf"; blob: Blob } | { state: "media"; url: string } | { state: "failed" });
 
-function videoMediaType(filename: string | null | undefined): string | null {
-  switch (filename?.match(/\.([^.]+)$/)?.[1]?.toLowerCase()) {
-    case "mp4":
-    case "m4v":
-      return "video/mp4";
-    case "webm":
-      return "video/webm";
-    case "mov":
-      return "video/quicktime";
-    case "ogv":
-      return "video/ogg";
-    default:
-      return null;
-  }
-}
-
 function canEditDoc(doc: DocumentRead | NewDocument | null, isSuper: boolean): boolean {
   if (isSuper) return true;
   return doc?.effective_role === "edit" || doc?.effective_role === "admin";
 }
 
+function DocumentActions({
+  editHref,
+  exporting,
+  exportable,
+  onExport,
+  onDownload,
+}: {
+  editHref: string | null;
+  exporting: boolean;
+  exportable: boolean;
+  onExport: (() => void) | null;
+  onDownload: (() => void) | null;
+}) {
+  return (
+    <>
+      {editHref && (
+        <Button variant="outline" size="sm" className="pointer-coarse:h-11" asChild>
+          <Link href={editHref}>{uiText(" Edit")}</Link>
+        </Button>
+      )}
+      {onExport && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="pointer-coarse:h-11"
+          onClick={onExport}
+          loading={exporting}
+          disabled={exporting || !exportable}
+          aria-label={uiText("Export as PDF")}
+        >
+          <Download className="h-4 w-4" aria-hidden />
+          <span className="max-sm:hidden">{uiText("Export as PDF")}</span>
+        </Button>
+      )}
+      {onDownload && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="pointer-coarse:h-11"
+          onClick={onDownload}
+          aria-label={uiText("Download")}
+        >
+          <Download className="size-4" aria-hidden />
+          <span className="max-sm:hidden">{uiText(" Download")}</span>
+        </Button>
+      )}
+    </>
+  );
+}
+
 export default function DocumentDetailPage({
   pdfViewer: PdfViewer = DefaultPdfViewer,
-  embeddedDocumentId,
+  embedded,
 }: {
   pdfViewer?: ComponentType<{ file: Blob }>;
-  embeddedDocumentId?: number;
+  embedded?: { documentId: number; actionsSlot: HTMLElement | null };
 } = {}) {
   const locale = useUiLocale();
   const routeParams = useParams({ strict: false, shouldThrow: false });
-  const embedded = embeddedDocumentId !== undefined;
-  const id = embedded ? String(embeddedDocumentId) : routeParams?.id;
+  const id = embedded ? String(embedded.documentId) : routeParams?.id;
   const isNew = id === "new";
   const docId = Number(id);
   const { user } = useAuth();
@@ -202,7 +238,7 @@ export default function DocumentDetailPage({
     editDraftBody(() => body);
   }
 
-  const isImage = !!doc?.filename && /\.(png|jpe?g|gif|webp)$/i.test(doc.filename);
+  const isImage = doc !== null && attachmentType(doc) === "image";
   const videoType = doc?.kind === "other" ? videoMediaType(doc.filename) : null;
 
   const previewDocumentId = doc?.id;
@@ -437,6 +473,16 @@ export default function DocumentDetailPage({
     (liveDraft !== null &&
       (draftName !== liveDraft.base.name || draftBody !== (liveDraft.base.body ?? "")));
 
+  const actions = !accessDenied && (
+    <DocumentActions
+      editHref={embedded && isMarkdown && canEdit ? `/documents/${doc.id}?edit=1` : null}
+      exporting={printing}
+      onExport={isMarkdown && mode === "preview" ? () => void exportPdf() : null}
+      exportable={!!draftBody}
+      onDownload={isMarkdown ? null : () => void downloadFile()}
+    />
+  );
+
   return (
     <div className="@container/document flex h-full flex-col overflow-y-auto bg-background">
       {documentQuery.isError && !accessDenied && !activeRecovery && (
@@ -498,8 +544,10 @@ export default function DocumentDetailPage({
             : `mx-4 my-4 flex min-h-0 flex-1 flex-col overflow-y-auto rounded-lg border border-border bg-card sm:mx-6 lg:mx-auto lg:w-[calc(100%-3rem)] ${hasMediaPreview ? "lg:max-w-448" : isMarkdown ? "lg:max-w-384" : "lg:max-w-5xl"}`
         }
       >
-        <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface-container-low px-4 py-3">
-          {!embedded && (
+        {embedded ? (
+          embedded.actionsSlot && createPortal(actions, embedded.actionsSlot)
+        ) : (
+          <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface-container-low px-4 py-3">
             <Link
               href={backHref}
               className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -507,89 +555,68 @@ export default function DocumentDetailPage({
               <ArrowLeft className="w-4 h-4" />
               {uiText(doc.model_id === null ? " Back" : "Back to model")}
             </Link>
-          )}
-          {embedded ? (
-            <h3 className="min-w-0 flex-1 basis-40 wrap-anywhere text-sm font-semibold">
-              {doc.name}
-            </h3>
-          ) : mode === "edit" ? (
-            <Input
-              type="text"
-              aria-label={uiText("documents.name")}
-              readOnly={accessDenied || !!activeRecovery}
-              disabled={saving}
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              className="min-w-40 flex-1 text-base font-semibold"
-            />
-          ) : (
-            <h1 className="min-w-0 flex-1 basis-40 wrap-anywhere text-2xl font-semibold leading-tight text-foreground">
-              {doc.name}
-            </h1>
-          )}
+            {mode === "edit" ? (
+              <Input
+                type="text"
+                aria-label={uiText("documents.name")}
+                readOnly={accessDenied || !!activeRecovery}
+                disabled={saving}
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                className="min-w-40 flex-1 text-base font-semibold"
+              />
+            ) : (
+              <h1 className="min-w-0 flex-1 basis-40 wrap-anywhere text-2xl font-semibold leading-tight text-foreground">
+                {doc.name}
+              </h1>
+            )}
 
-          {embedded && isMarkdown && canEdit && (
-            <Button variant="outline" size="sm" asChild>
-              <Link href={`/documents/${doc.id}?edit=1`}>{uiText(" Edit")}</Link>
-            </Button>
-          )}
-          {!embedded && isMarkdown && canEdit && (
-            <TabBar<ViewMode>
-              variant="framed"
-              tabs={[
-                { key: "edit", label: uiText("Edit") },
-                { key: "preview", label: uiText("Preview") },
-              ]}
-              active={mode}
-              onChange={(next) => {
-                if (next === "edit") {
-                  setDraft(
-                    liveDraft ?? { docId: doc.id, base: doc, name: doc.name, body: doc.body ?? "" },
-                  );
-                }
-                setModeChoice({ docId: docKey, mode: next });
-              }}
-            />
-          )}
-          {!embedded && editing && !canEdit && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setModeChoice({ docId: docKey, mode: "preview" })}
-            >
-              {uiText("Preview")}
-            </Button>
-          )}
-          {editing && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={save}
-              loading={saving}
-              disabled={saving || uploading || !canEdit || !!activeRecovery}
-            >
-              {uiText("Save")}
-            </Button>
-          )}
-          {isMarkdown && mode === "preview" && !accessDenied && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void exportPdf()}
-              loading={printing}
-              disabled={printing || !draftBody}
-            >
-              <Download className="h-4 w-4" aria-hidden />
-              {uiText("Export as PDF")}
-            </Button>
-          )}
-          {!isMarkdown && !accessDenied && (
-            <Button type="button" onClick={downloadFile} variant="outline" size="sm">
-              <Download className="size-4" aria-hidden />
-              {uiText(" Download")}
-            </Button>
-          )}
-        </header>
+            {isMarkdown && canEdit && (
+              <TabBar<ViewMode>
+                variant="framed"
+                tabs={[
+                  { key: "edit", label: uiText("Edit") },
+                  { key: "preview", label: uiText("Preview") },
+                ]}
+                active={mode}
+                onChange={(next) => {
+                  if (next === "edit") {
+                    setDraft(
+                      liveDraft ?? {
+                        docId: doc.id,
+                        base: doc,
+                        name: doc.name,
+                        body: doc.body ?? "",
+                      },
+                    );
+                  }
+                  setModeChoice({ docId: docKey, mode: next });
+                }}
+              />
+            )}
+            {editing && !canEdit && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setModeChoice({ docId: docKey, mode: "preview" })}
+              >
+                {uiText("Preview")}
+              </Button>
+            )}
+            {editing && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={save}
+                loading={saving}
+                disabled={saving || uploading || !canEdit || !!activeRecovery}
+              >
+                {uiText("Save")}
+              </Button>
+            )}
+            {actions}
+          </header>
+        )}
 
         <div
           role={!embedded && isMarkdown && canEdit ? "tabpanel" : undefined}

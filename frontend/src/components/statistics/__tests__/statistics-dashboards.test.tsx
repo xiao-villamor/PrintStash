@@ -8,6 +8,7 @@ import { StatisticsDashboards } from "@/components/statistics/statistics-dashboa
 import type { Dashboard, DashboardPanel } from "@/lib/api/dashboards";
 import { costDashboardText as t, costMetricLabel } from "@/lib/dashboard-panels";
 import { aPrinter } from "@/test-support/factories";
+import { watchDownloads } from "@/test-support/downloads";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 import { reading } from "@/test-support/readings";
 
@@ -60,6 +61,11 @@ function cause(category: string, failed: number) {
     n: failed,
     values: { failed: { value: failed, n: failed } },
   };
+}
+
+function changesOf(body: string) {
+  const { expected_updated_at: _version, ...change } = JSON.parse(body);
+  return change;
 }
 
 /** Echo a PATCH back as the stored dashboard, as the server does. */
@@ -116,7 +122,7 @@ function renderDashboards(
 function patches(requests: () => { method: string; url: string; body: string }[]) {
   return requests()
     .filter((call) => call.method === "PATCH")
-    .map((call) => JSON.parse(call.body));
+    .map((call) => changesOf(call.body));
 }
 
 describe("StatisticsDashboards", () => {
@@ -142,7 +148,8 @@ describe("StatisticsDashboards", () => {
       [`POST ${BASE}`]: json({ detail: "dashboard_name_exists" }, 409),
     });
 
-    await user.click(await screen.findByRole("button", { name: "New dashboard" }));
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "New dashboard" }));
     const dialog = within(await screen.findByRole("dialog", { name: "New dashboard" }));
     await user.type(dialog.getByRole("textbox", { name: "Name" }), "Costs");
     await user.click(dialog.getByRole("button", { name: "Create dashboard" }));
@@ -159,7 +166,7 @@ describe("StatisticsDashboards", () => {
       "/statistics?tab=dashboards&dashboard=2",
     );
 
-    expect(await screen.findByRole("tab", { name: "Quality 1" })).toHaveAttribute(
+    expect(await screen.findByRole("tab", { name: "Quality" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -297,6 +304,115 @@ describe("StatisticsDashboards", () => {
     expect(within(panel).getByText(/\(so far\)$/)).toBeVisible();
   });
 
+  it("saves each change against the version the one before it stored", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    let version = 0;
+    const { requests } = renderDashboards([base], {
+      [`PATCH ${BASE}/1`]: (_url: string, init?: RequestInit) => {
+        version += 1;
+        const { panels } = changesOf(String(init?.body));
+        return json({ ...base, panels, updated_at: `2026-03-01T00:00:0${version}Z` });
+      },
+    });
+
+    for (const order of ["Smallest first", "Largest first"]) {
+      await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+      await user.click(await screen.findByRole("menuitemradio", { name: order }));
+    }
+
+    await waitFor(() => expect(patches(requests)).toHaveLength(2));
+    expect(
+      requests()
+        .filter((call) => call.method === "PATCH")
+        .map((call) => JSON.parse(call.body).expected_updated_at),
+    ).toEqual(["2026-03-01T00:00:00Z", "2026-03-01T00:00:01Z"]);
+  });
+
+  it("shows the stored panels when an assistant changed the dashboard first", async () => {
+    const user = userEvent.setup();
+    const { route } = renderDashboards([dashboard(1, "Quality", [CAUSES])], {
+      [`PATCH ${BASE}/1`]: json({ detail: "dashboard_changed" }, 409),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    route({ [`GET ${BASE}`]: json([dashboard(1, "Quality", [HOURS])]) });
+    await user.click(await screen.findByRole("menuitemradio", { name: "Smallest first" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This dashboard was changed somewhere else",
+    );
+    expect(
+      await screen.findByRole("region", { name: "Print hours over the period" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Failure causes" })).toBeNull();
+  });
+
+  it("downloads a dashboard as a file named after it", async () => {
+    const user = userEvent.setup();
+    const file = { format: "printstash.statistics-dashboard", version: 1, name: "Quality" };
+    const saved = watchDownloads();
+    renderDashboards([dashboard(1, "Quality", [CAUSES])], {
+      [`GET ${BASE}/1/export`]: json(file),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Dashboard actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Export" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.name).toBe("Quality.json");
+    expect(JSON.parse(await saved[0]!.blob.text())).toEqual(file);
+  });
+
+  it("opens an imported dashboard", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderDashboards([dashboard(1, "Costs", [HOURS])], {
+      [`POST ${BASE}/import/preview`]: json({
+        name: "Quality",
+        panels: [CAUSES],
+        printers: [],
+        collections: [],
+      }),
+      [`POST ${BASE}/import`]: json(dashboard(2, "Quality", [CAUSES]), 201),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Import dashboard" }));
+    await user.upload(
+      await screen.findByLabelText("Dashboard file"),
+      new File(["{}"], "quality.json", { type: "application/json" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Import" }));
+
+    expect(await screen.findByRole("tab", { name: "Quality" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(requests().some(({ url }) => url === `${BASE}/import`)).toBe(true);
+  });
+
+  it("returns to the menu that opened the import", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Costs", [HOURS])]);
+
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Import dashboard" }));
+    expect(screen.queryByRole("tab", { name: "Costs" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Dashboards" }));
+
+    expect(await screen.findByRole("tab", { name: "Costs" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New" })).toHaveFocus();
+  });
+
+  it("offers the import before the first dashboard exists", async () => {
+    const user = userEvent.setup();
+    renderDashboards([]);
+
+    await user.click(await screen.findByRole("button", { name: "Import dashboard" }));
+
+    expect(await screen.findByRole("heading", { name: "Import dashboard" })).toHaveFocus();
+  });
+
   it("moves a panel later from its menu", async () => {
     const user = userEvent.setup();
     const base = dashboard(1, "Mixed", [CAUSES, HOURS]);
@@ -397,7 +513,7 @@ describe("StatisticsDashboards", () => {
     await user.click(dialog.getByRole("button", { name: "Rename" }));
 
     expect(
-      await screen.findByRole("tab", { name: "Monthly costs 1", selected: true }),
+      await screen.findByRole("tab", { name: "Monthly costs", selected: true }),
     ).toBeInTheDocument();
   });
 

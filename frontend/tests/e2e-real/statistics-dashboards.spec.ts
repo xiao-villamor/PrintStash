@@ -15,7 +15,14 @@ test.describe("Personal cost dashboards", () => {
     try {
       await page.goto("/statistics?tab=dashboards");
       await collapseNavigationSidebar(page);
-      await page.getByRole("button", { name: /^(Create|New) dashboard$/ }).click();
+      const first = page.getByRole("button", { name: "Create dashboard" });
+      const menu = page.getByRole("button", { name: "New", exact: true });
+      await expect(first.or(menu)).toBeVisible();
+      if (await first.isVisible()) await first.click();
+      else {
+        await menu.click();
+        await page.getByRole("menuitem", { name: "New dashboard" }).click();
+      }
       const naming = page.getByRole("dialog", { name: "New dashboard" });
       await naming.getByRole("textbox", { name: "Name" }).fill(name);
       const created = page.waitForResponse(
@@ -73,6 +80,72 @@ test.describe("Personal cost dashboards", () => {
     } finally {
       if (id !== undefined)
         expect((await page.request.delete(`${dashboards}/${id}`)).status()).toBe(204);
+    }
+  });
+
+  test("imports an exported dashboard with its printer reassigned", async ({ page }) => {
+    const stamp = Date.now();
+    const made: number[] = [];
+    const printers: number[] = [];
+    try {
+      for (const name of [`Bench ${stamp}`, `Spare ${stamp}`]) {
+        const added = await page.request.post("/api/v1/printers", {
+          data: { name, provider: "moonraker", moonraker_url: "http://127.0.0.1:9" },
+        });
+        expect(added.status()).toBe(201);
+        printers.push((await added.json()).id);
+      }
+      const [bench, spare] = printers;
+      const configured = await page.request.post(dashboards, {
+        data: {
+          name: `Quality ${stamp}`,
+          panels: [{ id: "causes", kind: "failure_causes", printer_id: bench }],
+        },
+      });
+      expect(configured.status()).toBe(201);
+      made.push((await configured.json()).id);
+      await page.goto(`/statistics?tab=dashboards&dashboard=${made[0]}`);
+      await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: "Dashboard actions" }).click();
+      const downloading = page.waitForEvent("download");
+      await page.getByRole("menuitem", { name: "Export" }).click();
+      const file = await (await downloading).path();
+      expect((await page.request.delete(`/api/v1/printers/${bench}`)).status()).toBe(204);
+      printers.shift();
+
+      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Import dashboard" }).click();
+      const form = page.getByRole("region", { name: "Import dashboard" });
+      await expect(form).toBeVisible();
+      await page.reload();
+      await form.getByLabel("Dashboard file").setInputFiles(file);
+      await form.getByRole("textbox", { name: "Name" }).fill(`Copy ${stamp}`);
+      await expect(form.getByRole("button", { name: "Import" })).toBeDisabled();
+      await form.getByRole("button", { name: `Printer “Bench ${stamp}”` }).click();
+      await page.getByRole("option", { name: `Spare ${stamp}` }).click();
+      const imported = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === `${dashboards}/import`,
+      );
+      await form.getByRole("button", { name: "Import" }).click();
+      const result = await imported;
+      expect(result.status()).toBe(201);
+      made.push((await result.json()).id);
+
+      await expect(page.getByRole("tab", { name: `Copy ${stamp}` })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const listed: { id: number; panels: object[] }[] = await (
+        await page.request.get(dashboards)
+      ).json();
+      expect(listed.find(({ id }) => id === made[1])?.panels).toMatchObject([
+        { kind: "failure_causes", printer_id: spare },
+      ]);
+    } finally {
+      for (const id of made)
+        expect((await page.request.delete(`${dashboards}/${id}`)).status()).toBe(204);
+      for (const id of printers)
+        expect((await page.request.delete(`/api/v1/printers/${id}`)).status()).toBe(204);
     }
   });
 

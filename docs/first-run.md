@@ -116,6 +116,11 @@ never starts or resumes a print.
 
 **In progress** shows the progress and finish time when the printer reports
 them. The next assigned job can still be waiting for material or an operator.
+
+Select **Customize** to add, move and resize widgets. The menu beside it exports
+the layout as a file and imports one. An imported layout is a preview until you
+select **Done**.
+
 **Continue** leads with your last accessible collection and recently updated
 Models when you have no visible printers. Use **Library** to
 browse the full collection.

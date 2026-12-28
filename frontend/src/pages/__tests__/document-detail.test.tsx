@@ -18,7 +18,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,29 +53,26 @@ function renderDocument(
   options: RenderAppOptions & {
     document?: DocumentRead;
     pdfViewer?: ComponentType<{ file: Blob }>;
-    embeddedDocumentId?: number;
+    embedded?: { documentId: number; actionsSlot: HTMLElement | null };
   } = {},
 ) {
   const {
     document: doc = aDocument(),
     pdfViewer,
-    embeddedDocumentId,
+    embedded,
     at = "/documents/3",
     routes = {},
     ...rest
   } = options;
-  return renderApp(
-    <DocumentDetailPage pdfViewer={pdfViewer} embeddedDocumentId={embeddedDocumentId} />,
-    {
-      at,
-      routePath: "/documents/:id",
-      routes: {
-        "GET /api/v1/documents/3": json(doc),
-        ...routes,
-      },
-      ...rest,
+  return renderApp(<DocumentDetailPage pdfViewer={pdfViewer} embedded={embedded} />, {
+    at,
+    routePath: "/documents/:id",
+    routes: {
+      "GET /api/v1/documents/3": json(doc),
+      ...routes,
     },
-  );
+    ...rest,
+  });
 }
 
 /** A pasted screenshot, which is how most images reach a document. */
@@ -156,14 +153,16 @@ describe("DocumentDetailPage", () => {
     });
 
     it("links the embedded document to its full-page editor", async () => {
-      renderDocument({ embeddedDocumentId: 3 });
+      const actionsSlot = document.body.appendChild(document.createElement("div"));
+      renderDocument({ embedded: { documentId: 3, actionsSlot } });
 
-      expect(await screen.findByRole("heading", { name: "Assembly notes" })).toBeVisible();
-      expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute(
+      expect(await within(actionsSlot).findByRole("link", { name: "Edit" })).toHaveAttribute(
         "href",
         "/documents/3?edit=1",
       );
       expect(screen.queryByRole("tab", { name: "Edit" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Back to model" })).toBeNull();
+      actionsSlot.remove();
     });
 
     it("exports the rendered document through the browser print dialog", async () => {

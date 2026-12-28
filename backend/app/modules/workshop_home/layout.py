@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import exists
@@ -129,6 +130,20 @@ class HomeLayoutUpdate(BaseModel):
                 if _overlaps(placement, other):
                     raise ValueError(f"{placement.widget} overlaps {other.widget}")
         return self
+
+
+class HomeLayoutFile(HomeLayoutUpdate):
+    """A Home arrangement another account or installation can open."""
+
+    format: Literal["printstash.home-layout"]
+    version: Literal[1]
+
+
+class HomeLayoutPreview(BaseModel):
+    """What a file would place for this account, before anything is saved."""
+
+    widgets: list[Placement]
+    unavailable: list[HomeWidget]
 
 
 class HomeLayoutRead(BaseModel):
@@ -256,6 +271,21 @@ def save_layout(
     session.add(row)
     session.commit()
     return read_layout(session, user)
+
+
+def export_layout(session: Session, user: User) -> HomeLayoutFile:
+    return HomeLayoutFile(
+        format="printstash.home-layout",
+        version=1,
+        widgets=read_layout(session, user).widgets,
+    )
+
+
+def preview_layout(user: User, file: HomeLayoutFile) -> HomeLayoutPreview:
+    return HomeLayoutPreview(
+        widgets=[p for p in file.widgets if available(user, p.widget)],
+        unavailable=[p.widget for p in file.widgets if not available(user, p.widget)],
+    )
 
 
 def reset_layout(session: Session, user: User) -> HomeLayoutRead:

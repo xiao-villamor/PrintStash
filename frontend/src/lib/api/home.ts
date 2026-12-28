@@ -1,3 +1,4 @@
+import type { JsonValue } from "@/types/json";
 import { getJson, requestApi, sendJson } from "./request";
 
 /** The widgets Home can draw; mirrors `HomeWidget` on the server. */
@@ -47,6 +48,21 @@ export function saveHomeLayout(widgets: Placement[]): Promise<HomeLayout> {
 
 export function resetHomeLayout(): Promise<HomeLayout> {
   return requestApi<HomeLayout>("/api/v1/home/layout", { method: "DELETE" });
+}
+
+/** What a layout file or link would place for this account. Nothing is stored. */
+export interface HomeLayoutPreview {
+  widgets: Placement[];
+  unavailable: HomeWidget[];
+}
+
+export function exportHomeLayout(): Promise<JsonValue> {
+  return getJson<JsonValue>("/api/v1/home/layout/export");
+}
+
+/** `file` is whatever a person picked or a link held: the server decides whether it is a layout Home can draw. */
+export function previewHomeLayout(file: JsonValue): Promise<HomeLayoutPreview> {
+  return sendJson<HomeLayoutPreview>("/api/v1/home/layout/preview", "POST", file);
 }
 
 export interface HeaviestModel {
