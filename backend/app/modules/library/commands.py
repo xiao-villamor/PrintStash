@@ -26,7 +26,6 @@ from app.db.models import (
     Model,
     ModelStar,
     ModelTagLink,
-    Tag,
     User,
 )
 from app.db.projections import content_changed
@@ -401,16 +400,11 @@ def batch_tag_models(
         # Removal only targets tags that already exist; never create on remove.
         remove_tag_ids: List[int] = []
         for raw in payload.remove:
-            # Guard the *input*, not the slug. `slugify` falls back to "model" for
-            # anything it cannot make a slug out of, so slugging first turned
-            # `remove: ["   "]` into "remove the tag named model" — and the guard
-            # underneath it could never fire.
             name = raw.strip()
             if not name:
                 continue
-            slug = taxonomy.tag_slug(name)
-            tag = session.exec(select(Tag).where(Tag.slug == slug, live(Tag))).first()
-            if tag is not None and tag.id is not None:
+            tag = taxonomy.find_tag(session, name)
+            if tag is not None and tag.id is not None and tag.deleted_at is None:
                 remove_tag_ids.append(tag.id)
 
         succeeded = [m.id for m in editable if m.id is not None]

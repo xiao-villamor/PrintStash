@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.time import utcnow
 from app.modules.library.taxonomy import parse_tag_input
 from tests.factories.library import build_collection, build_tag
 
@@ -75,6 +76,129 @@ class TestResolveTags:
         assert revived.deleted_at is None  # brought back to life
         db_session.refresh(tag)
         assert tag.deleted_at is None
+
+
+class TestTagIdentity:
+    """A tag is its name; names that share a slug stay separate tags."""
+
+    @pytest.fixture(params=["committing", "in_transaction"])
+    def resolve(self, request, db_session):
+        from app.modules.library import taxonomy
+
+        def run(names: list[str]):
+            if request.param == "committing":
+                return taxonomy.resolve_or_create_tags(db_session, names)
+            tags = taxonomy.resolve_or_create_tags_in_transaction(db_session, names)
+            db_session.commit()
+            return tags
+
+        return run
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            pytest.param(["实用", "送人"], id="chinese"),
+            pytest.param(["Игрушки", "Подарки"], id="cyrillic"),
+            pytest.param(["PLA", "PLA+"], id="symbol"),
+            pytest.param(["🔥", "❄️"], id="emoji"),
+            pytest.param(["实用", "model"], id="fallback-slug"),
+        ],
+    )
+    def test_keeps_names_with_one_slug_apart(self, resolve, names) -> None:
+        tags = resolve(names)
+
+        assert [tag.name for tag in tags] == names
+        assert len({tag.slug for tag in tags}) == len(names)
+
+    def test_finds_each_of_them_again(self, resolve) -> None:
+        names = ["实用", "送人", "花盆"]
+        first = resolve(names)
+
+        second = resolve(names)
+
+        assert [tag.id for tag in second] == [tag.id for tag in first]
+
+    @pytest.mark.parametrize(
+        ("stored", "typed"),
+        [
+            pytest.param("Игрушки", "игрушки", id="cyrillic-case"),
+            pytest.param("PLA+", "pla+", id="symbol-case"),
+            pytest.param("Heavy Duty", "heavy-duty", id="hyphen"),
+            pytest.param("Heavy Duty", "HEAVY_DUTY", id="underscore"),
+            pytest.param("red, blue", "red  blue", id="comma"),
+            pytest.param("Café", "Cafe\u0301", id="combining-accent"),
+        ],
+    )
+    def test_reuses_another_spelling_of_the_same_name(
+        self, resolve, stored, typed
+    ) -> None:
+        resolve(["实用", "PLA"])
+        (tag,) = resolve([stored])
+
+        (found,) = resolve([typed])
+
+        assert found.id == tag.id
+        assert found.name == stored
+
+    def test_returns_two_spellings_in_one_call_once(self, resolve) -> None:
+        assert len(resolve(["Игрушки", "игрушки"])) == 1
+
+    def test_does_not_revive_a_trashed_tag_with_another_name(
+        self, resolve, db_session
+    ) -> None:
+        (trashed,) = resolve(["实用"])
+        trashed.deleted_at = utcnow()
+        db_session.add(trashed)
+        db_session.commit()
+
+        (created,) = resolve(["送人"])
+
+        db_session.refresh(trashed)
+        assert created.id != trashed.id
+        assert trashed.deleted_at is not None
+
+    def test_keeps_a_long_name_with_a_taken_slug(self, resolve) -> None:
+        names = ["a" * 254 + "+", "a" * 254 + "!"]
+
+        tags = resolve(names)
+
+        assert [tag.name for tag in tags] == names
+
+    def test_adopts_the_tag_a_concurrent_import_added(
+        self, db_session, monkeypatch
+    ) -> None:
+        from app.modules.library import taxonomy
+
+        (winner,) = taxonomy.resolve_or_create_tags(db_session, ["送人"])
+        real = taxonomy.find_tag
+        answers = iter([None])
+        monkeypatch.setattr(
+            taxonomy,
+            "find_tag",
+            lambda session, name: next(answers, real(session, name)),
+        )
+
+        (tag,) = taxonomy.resolve_or_create_tags(db_session, ["送人"])
+
+        assert tag.id == winner.id
+
+    def test_takes_the_next_slug_when_another_name_wins_it(
+        self, db_session, monkeypatch
+    ) -> None:
+        from app.modules.library import taxonomy
+
+        (winner,) = taxonomy.resolve_or_create_tags(db_session, ["实用"])
+        real = taxonomy._free_tag_slug
+        slugs = iter([winner.slug])
+        monkeypatch.setattr(
+            taxonomy,
+            "_free_tag_slug",
+            lambda session, name: next(slugs, None) or real(session, name),
+        )
+
+        (tag,) = taxonomy.resolve_or_create_tags(db_session, ["送人"])
+
+        assert (tag.name, tag.id != winner.id) == ("送人", True)
 
 
 class TestResolveCollections:

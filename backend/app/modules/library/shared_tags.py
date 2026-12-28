@@ -35,11 +35,11 @@ def create(session: Session, actor: User, name: str) -> Tag:
     """Add a tag that no row uses yet."""
     if not _edits_somewhere(session, actor):
         raise OperationError("tag_create_forbidden", kind=ErrorKind.FORBIDDEN)
-    slug = taxonomy.tag_slug(name)
-    if session.exec(select(Tag).where(Tag.slug == slug)).first():
+    if taxonomy.find_tag(session, name) is not None:
         raise OperationError("tag_already_exists", kind=ErrorKind.CONFLICT)
-    tag = Tag(name=name, slug=slug)
-    session.add(tag)
+    tag, created = taxonomy.add_tag(session, name)
+    if not created:
+        raise OperationError("tag_already_exists", kind=ErrorKind.CONFLICT)
     session.commit()
     session.refresh(tag)
     return tag

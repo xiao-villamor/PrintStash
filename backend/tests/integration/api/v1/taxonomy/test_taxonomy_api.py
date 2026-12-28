@@ -1443,6 +1443,39 @@ class TestTags:
         assert resp.status_code == 409
         assert resp.json()["detail"] == "tag_already_exists"
 
+    @pytest.mark.parametrize(
+        ("existing", "added"),
+        [
+            pytest.param("实用", "送人", id="chinese"),
+            pytest.param("PLA", "PLA+", id="symbol"),
+        ],
+    )
+    def test_create_tag_beside_one_that_shares_its_slug(
+        self, client: TestClient, auth_headers: dict[str, str], existing, added
+    ) -> None:
+        first = client.post(
+            "/api/v1/tags", json={"name": existing}, headers=auth_headers
+        ).json()
+
+        response = client.post(
+            "/api/v1/tags", json={"name": added}, headers=auth_headers
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["name"] == added
+        assert response.json()["slug"] != first["slug"]
+
+    def test_create_tag_refuses_the_same_name_in_another_case(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        client.post("/api/v1/tags", json={"name": "Игрушки"}, headers=auth_headers)
+
+        response = client.post(
+            "/api/v1/tags", json={"name": "игрушки"}, headers=auth_headers
+        )
+
+        assert response.status_code == 409, response.text
+
     def test_delete_tag_not_found(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

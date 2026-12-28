@@ -16,6 +16,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiMessage, uiText } from "@/lib/locale";
 import { useCollectionLookup, useCollectionSearch } from "@/lib/queries";
 import { listTasks, trackImportJob, updateTask } from "@/lib/task-center";
+import { tagFormValue } from "@/lib/tag-names";
 import { toast } from "@/lib/toast";
 import type { ArchiveEntry, ArchiveManifest, CollectionNodeRead, JobStatus } from "@/types";
 
@@ -286,7 +287,7 @@ function ArchiveReview({
               }
             : { mode, documents: [...documents] },
         collection: collection ?? undefined,
-        tags: tags.length ? tags.join(",") : undefined,
+        tags: tagFormValue(tags),
       });
       requireSessionVersion(session);
       if (!live.current) return;
