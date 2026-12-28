@@ -140,7 +140,7 @@ class TestRestoreModel:
 
 class TestDestructiveMaintenanceGuard:
     def test_allows_a_purge_when_nothing_is_flagged(self, db_session: Session) -> None:
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
     def test_blocks_a_purge_while_a_namespace_escape_is_open(
         self, db_session: Session
@@ -161,7 +161,7 @@ class TestDestructiveMaintenanceGuard:
         # That finding means the vault may be pointed at somebody's mounted
         # library, so no ownership proof is trustworthy until it is resolved.
         with pytest.raises(UnsafeStorageDeleteError, match="storage_cleanup_blocked"):
-            trash._require_destructive_maintenance_safe(db_session)
+            trash.require_destructive_maintenance_safe(db_session)
 
     def test_allows_a_purge_once_the_finding_is_resolved(
         self, db_session: Session
@@ -179,7 +179,7 @@ class TestDestructiveMaintenanceGuard:
         )
         db_session.commit()
 
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
     def test_ignores_an_open_finding_of_another_kind(self, db_session: Session) -> None:
         run = build_audit_run(db_session, build_user(db_session, "purge-auditor"))
@@ -197,7 +197,7 @@ class TestDestructiveMaintenanceGuard:
 
         # Only the namespace-escape finding calls ownership into question; the
         # rest must not stop the trash being emptied.
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
 
 class TestPreflightPrimaryKeys:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -157,6 +158,28 @@ def get_photo(
     if photo is None or photo.job_id != job_id:
         raise OperationError("print_photo_not_found", kind=ErrorKind.NOT_FOUND)
     return photo
+
+
+def owned_keys(
+    session: Session, jobs: ColumnElement[bool]
+) -> list[tuple[str, bool, str, int]]:
+    """The stored objects that leave with these attempts, as a purge names them."""
+    backend = get_backend()
+    photos = session.exec(
+        select(PrintPhoto)
+        .join(PrintJob, col(PrintJob.id) == col(PrintPhoto.job_id))
+        .where(jobs)
+    )
+    return [
+        (
+            backend.print_photo_key(photo.job_id, photo.filename),
+            True,
+            "print_photo",
+            photo.id,
+        )
+        for photo in photos
+        if photo.id is not None
+    ]
 
 
 def read_photo(photo: PrintPhoto) -> PhotoContent:

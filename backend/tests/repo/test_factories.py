@@ -734,7 +734,7 @@ class TestBuildAuditFinding:
         # That code plus OPEN is a switch rather than a record: while it stands,
         # no ownership proof is trustworthy and nothing may be deleted.
         with pytest.raises(UnsafeStorageDeleteError):
-            trash._require_destructive_maintenance_safe(db_session)
+            trash.require_destructive_maintenance_safe(db_session)
 
     def test_another_open_finding_does_not(self, db_session: Session) -> None:
         from app.modules.library import trash
@@ -744,7 +744,7 @@ class TestBuildAuditFinding:
 
         factories.build_audit_finding(db_session, run, code="orphan_blob")
 
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
 
 class TestScenarios:

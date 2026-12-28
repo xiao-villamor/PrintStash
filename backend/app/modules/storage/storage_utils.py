@@ -61,6 +61,21 @@ class StorageOwnershipSnapshot:
         }
 
 
+def _photo_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.print_photo_key(photo.job_id, photo.filename),
+            resource_type="print_photo",
+            resource_id=photo.id,
+            expected_size=photo.size_bytes,
+            expected_sha256=photo.sha256,
+            display_name=photo.filename,
+        )
+        for photo in session.exec(select(PrintPhoto))
+        if photo.id is not None
+    ]
+
+
 def ownership_snapshot(
     session: Session, *, discover: bool = True, backend: StorageBackend | None = None
 ) -> StorageOwnershipSnapshot:
@@ -233,18 +248,7 @@ def ownership_snapshot(
                 display_name="multipart-cover.webp",
             )
         )
-    for photo in session.exec(select(PrintPhoto)).all():
-        assert photo.id is not None
-        result.primary.append(
-            OwnedBlob(
-                key=backend.print_photo_key(photo.job_id, photo.filename),
-                resource_type="print_photo",
-                resource_id=photo.id,
-                expected_size=photo.size_bytes,
-                expected_sha256=photo.sha256,
-                display_name=photo.filename,
-            )
-        )
+    result.primary.extend(_photo_blobs(session, backend))
     if discover:
         result.discovered_keys.update(backend.walk_keys())
         # Local storage keeps derived objects under a separate root. S3's

@@ -35,6 +35,7 @@ from app.modules.identity.auth import (
     invalidate_user_sessions,
 )
 from app.modules.library import collection_tree, revisions
+from app.modules.library.print_purge import hard_delete_print_job
 from app.modules.library.trash import (
     PurgeConflictError,
     StockPurgeConflictError,
@@ -44,7 +45,6 @@ from app.modules.library.trash import (
     hard_delete_document,
     hard_delete_file,
     hard_delete_model,
-    hard_delete_print_job,
     restore_collection,
 )
 from app.modules.library.trash import restore_resource as trash_restore_resource
