@@ -1816,6 +1816,27 @@ describe("ModelBrowser", () => {
       expect(screen.getByTestId("vault-location")).toHaveTextContent("type=all");
     });
 
+    it("keeps the chosen view in reach of a folder that lists only folders", async () => {
+      window.localStorage.setItem("ps-vault-library-view", "multipart");
+      renderVault({
+        at: "/?c=models",
+        collections: [
+          aCollection({ id: 2, name: "Models", path: "models", model_count: 0 }),
+          aCollection({
+            id: 3,
+            name: "Jigs",
+            path: "models/jigs",
+            parent_id: 2,
+            model_count: 0,
+          }),
+        ],
+      });
+      const main = screen.getByRole("main");
+      expect(await within(main).findByText("Collection overview")).toBeVisible();
+
+      expect(within(main).getByRole("combobox", { name: "Library view" })).toHaveValue("multipart");
+    });
+
     it("remembers a sort choice", async () => {
       const user = userEvent.setup();
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });
