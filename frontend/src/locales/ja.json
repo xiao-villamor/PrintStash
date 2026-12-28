@@ -401,6 +401,10 @@
   "fleet.periodTotal": "合計",
   "fleet.allPrinters": "すべてのプリンター",
   "fleet.utilization": "プリンター稼働率",
+  "fleet.routing.possibleRoute": "候補ルート",
+  "fleet.routing.printerCount": {
+    "other": "{count}台のプリンター"
+  },
   "telemetry.samples": "サンプル数",
   "telemetry.missedSamples": "欠損サンプル",
   "telemetry.nozzlePeak": "ホットエンド最高温度（°C）",
@@ -550,7 +554,6 @@
   "Edit routing": "振り分けを編集",
   "Filter jobs": "ジョブを絞り込む",
   "Assigned route": "割り当て済みルート",
-  "Registered connection": "登録済み接続",
   "Drag a queued job’s port to a printer, or select the job and edit its routing.": "キュー内のジョブのポートをプリンターまでドラッグするか、ジョブを選択して振り分けを編集します。",
   "Farm routing": "プリンター群の振り分け",
   "Map": "マップ",

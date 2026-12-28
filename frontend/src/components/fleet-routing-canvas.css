@@ -207,9 +207,9 @@
   background: var(--primary);
 }
 
-.routing-link-available .react-flow__edge-path {
+.routing-link-possible .react-flow__edge-path {
   stroke: var(--muted-foreground);
-  stroke-dasharray: 5 5;
+  stroke-dasharray: 2 5;
   stroke-width: 1.6;
 }
 .routing-link-assigned .react-flow__edge-path,
@@ -223,8 +223,8 @@
 /* A print lasts hours, so its route and station are marked without motion. The
    dash alone separates this route from an assigned one: keep it in every mode. */
 .routing-link-printing .react-flow__edge-path {
-  stroke: var(--primary);
-  stroke-width: 2.4;
+  stroke: var(--muted-foreground);
+  stroke-width: 1.8;
   stroke-dasharray: 9 7;
 }
 .routing-station[data-printing="true"]::after {
@@ -315,8 +315,11 @@
   width: 24px;
   border-top: 2px solid var(--primary);
 }
-.routing-key div + div i {
+.routing-key [data-route="printing"] i {
   border-top: 2px dashed var(--muted-foreground);
+}
+.routing-key [data-route="possible"] i {
+  border-top: 2px dotted var(--muted-foreground);
 }
 .routing-detail-link {
   color: var(--primary);

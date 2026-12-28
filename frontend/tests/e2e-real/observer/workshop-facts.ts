@@ -1,6 +1,6 @@
 import type { Fact } from "./judge.ts";
 import type { Node } from "./page-facts.ts";
-import { givenName } from "./workshop-api.ts";
+import { givenName, sentName } from "./workshop-api.ts";
 
 type Reading = { facts: Fact[]; absent: string[]; away?: boolean };
 type Find = (node: Node, role: string, name?: RegExp) => Node[];
@@ -39,7 +39,7 @@ function readQueue(main: Node, find: Find, say: Say): Reading {
   const words = find(region, "strong").map((word) => say(word).replace(/ · copy \d+$/, ""));
   const rows = Array.from({ length: Math.floor(words.length / 3) }, (_, at) =>
     words.slice(at * 3, at * 3 + 3),
-  );
+  ).map(([file, printer, state]) => [sentName(file), printer, state]);
   const values = rows.map(([file, printer, state]) => {
     const shown = ["uploading", "started"].includes(state) ? "printing" : state;
     return `${file} on ${printer}: ${shown}`;

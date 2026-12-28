@@ -29955,6 +29955,11 @@
             ],
             "title": "Dispatch Claimed At"
           },
+          "display_name": {
+            "description": "The Library name of the printed file, or the name the printer gave.",
+            "title": "Display Name",
+            "type": "string"
+          },
           "download_url": {
             "anyOf": [
               {
@@ -30354,6 +30359,7 @@
           "printer_id",
           "file_id",
           "model_id",
+          "display_name",
           "remote_filename",
           "state",
           "progress",

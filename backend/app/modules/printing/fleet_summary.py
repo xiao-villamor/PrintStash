@@ -21,6 +21,7 @@ from app.db.models import (
     PrinterTool,
     PrintJob,
     PrintJobState,
+    User,
 )
 from app.db.models.printing import (
     ACTIVE_PRINT_STATE_PREDICATE,
@@ -28,6 +29,7 @@ from app.db.models.printing import (
     PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
+from app.modules.printing import job_names
 from app.modules.printing.energy import bindings as energy_bindings
 from app.modules.printing.fleet import (
     active_maintenance_ids,
@@ -56,8 +58,12 @@ def fleet_summary(
     *,
     snapshots: Mapping[int, Snapshot] | None = None,
     include_unassigned_queue: bool = False,
+    reader: User | None = None,
 ) -> dict[str, object]:
-    """Summarize the printers in *printer_ids*, or the whole fleet when None."""
+    """Summarize the printers in *printer_ids*, or the whole fleet when None.
+
+    Jobs are named as *reader* may see their files, or in full without one.
+    """
     cached_snapshots = snapshots if snapshots is not None else {}
     reads_jobs = printer_ids != set() or include_unassigned_queue
     printers = _live_printers(session, printer_ids)
@@ -73,6 +79,20 @@ def fleet_summary(
     jobs_by_printer: defaultdict[int | None, list[PrintJob]] = defaultdict(list)
     for job in jobs:
         jobs_by_printer[job.printer_id].append(job)
+
+    current_jobs = {
+        int(printer.id or 0): _running_job(
+            _reported_filename(printer.status, cached_snapshots.get(printer.id or 0)),
+            jobs_by_printer[printer.id],
+        )
+        for printer in printers
+    }
+    next_jobs = {
+        printer_id: _next_job(jobs_by_printer[printer_id])
+        for printer_id in current_jobs
+    }
+    shown = [job for job in (*current_jobs.values(), *next_jobs.values()) if job]
+    files = job_names.job_files(session, reader, shown)
 
     board: list[dict[str, object]] = []
     for printer in printers:
@@ -94,8 +114,10 @@ def fleet_summary(
                     job.operator_gate_state == OperatorGateState.PENDING
                     for job in printer_jobs
                 ),
-                **_current_print(printer.status, snapshot, printer_jobs),
-                **_next_print(printer_jobs),
+                **_current_print(
+                    printer.status, snapshot, current_jobs[printer_id], files
+                ),
+                **_next_print(next_jobs[printer_id], files),
                 **_loaded_material(printer, slots[printer_id]),
             }
         )
@@ -223,39 +245,52 @@ def _remaining_minutes(snapshot: Snapshot) -> int | None:
     return int(minutes)
 
 
+def _running_job(filename: str | None, jobs: Iterable[PrintJob]) -> PrintJob | None:
+    """The job behind what the printer runs, the one it reports before others."""
+    return max(
+        (job for job in jobs if job.state in _RUNNING_STATES),
+        key=lambda job: (
+            filename is not None and job_names.delivers(job, filename),
+            job.updated_at,
+            job.id or 0,
+        ),
+        default=None,
+    )
+
+
 def _current_print(
-    status: PrinterStatus, snapshot: Snapshot | None, jobs: Iterable[PrintJob]
+    status: PrinterStatus,
+    snapshot: Snapshot | None,
+    current: PrintJob | None,
+    files: Mapping[int, job_names.JobFile],
 ) -> dict[str, object]:
     """What the printer runs now: its own report first, then the job it was sent."""
     filename = _reported_filename(status, snapshot)
-    current = max(
-        (job for job in jobs if job.state in _RUNNING_STATES),
-        key=lambda job: (job.remote_filename == filename, job.updated_at, job.id or 0),
-        default=None,
-    )
     reporting = snapshot if filename is not None else None
+    ours = current is not None and (
+        filename is None or job_names.delivers(current, filename)
+    )
     progress = _live_progress(reporting) if reporting is not None else None
-    if (
-        progress is None
-        and current is not None
-        and (filename is None or current.remote_filename == filename)
-    ):
+    if progress is None and current is not None and ours:
         progress = current.progress
-    job_name = current.remote_filename if current is not None else None
+    if current is not None and ours:
+        name = job_names.display_name(current, files.get(current.file_id))
+    else:
+        name = job_names.reported_name(filename) if filename is not None else None
     return {
         "progress": progress,
         "remaining_minutes": _remaining_minutes(reporting)
         if reporting is not None
         else None,
         "current_job_id": current.id if current is not None else None,
-        "current_job_name": filename if filename is not None else job_name,
+        "current_job_name": name,
         "current_priority": current.priority if current is not None else None,
     }
 
 
-def _next_print(jobs: Iterable[PrintJob]) -> dict[str, object]:
+def _next_job(jobs: Iterable[PrintJob]) -> PrintJob | None:
     """The queued job the printer takes next, in the queue's own order."""
-    upcoming = min(
+    return min(
         (job for job in jobs if job.state == PrintJobState.QUEUED),
         key=lambda job: (
             _PRIORITY_RANK[job.priority],
@@ -265,9 +300,16 @@ def _next_print(jobs: Iterable[PrintJob]) -> dict[str, object]:
         ),
         default=None,
     )
+
+
+def _next_print(
+    upcoming: PrintJob | None, files: Mapping[int, job_names.JobFile]
+) -> dict[str, object]:
     return {
         "next_job_id": upcoming.id if upcoming is not None else None,
-        "next_job_name": upcoming.remote_filename if upcoming is not None else None,
+        "next_job_name": job_names.display_name(upcoming, files.get(upcoming.file_id))
+        if upcoming is not None
+        else None,
         "next_priority": upcoming.priority if upcoming is not None else None,
     }
 

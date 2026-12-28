@@ -64,7 +64,3 @@ export function parseDecimalInput(value: string): number | null {
 
 export const formatCalendarDate = (value: string) =>
   display.formatCalendarDate(value, currentLocale());
-
-export function dispatchName(filename: string) {
-  return filename.replace(/__vault-f\d+-[a-f0-9]{8,64}(?=\.[^.]+$)/i, "");
-}

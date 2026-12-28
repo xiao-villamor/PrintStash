@@ -60,14 +60,14 @@ async function serveRoutedFarm(page: Page) {
     await route.fulfill({
       response,
       json: [
-        { ...job, state: "queued", remote_filename: "waiting.gcode" },
+        { ...job, state: "queued", display_name: "waiting.gcode" },
         {
           ...job,
           id: 157,
           state: "queued",
           printer_id: null,
           routing_strategy: "least_busy",
-          remote_filename: "unassigned.gcode",
+          display_name: "unassigned.gcode",
         },
       ],
     });
@@ -691,14 +691,20 @@ test.describe("printer routes", () => {
         0.35,
       );
 
-      // The route keeps its own line next to an assigned and a registered one.
+      // An unassigned job shows where it can go only while it is selected.
+      const possible = page.locator(
+        '.routing-link-possible[data-id="rule-157:printer-3"] .react-flow__edge-path',
+      );
+      await expect(possible).toHaveCount(0);
+      await lastLane.getByRole("button").click();
+      await expect(possible).toHaveCount(1);
+
+      // The live route keeps its own line next to an assigned and a possible one.
       const lines = await Promise.all(
         [
           liveRoute,
           page.locator('.routing-link-assigned[data-id="job-156:rule-156"] .react-flow__edge-path'),
-          page.locator(
-            '.routing-link-available[data-id="rule-157:printer-3"] .react-flow__edge-path',
-          ),
+          possible,
         ].map((path) => path.evaluate((element) => getComputedStyle(element).strokeDasharray)),
       );
       expect(new Set(lines).size).toBe(3);

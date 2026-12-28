@@ -243,5 +243,5 @@ async def start_printer_file(
     session.refresh(job)
 
     return dispatch.dispatch_receipt(
-        session, job, file_row, include_feeds=bool(payload.feed_assignment)
+        session, job, current_user, include_feeds=bool(payload.feed_assignment)
     )

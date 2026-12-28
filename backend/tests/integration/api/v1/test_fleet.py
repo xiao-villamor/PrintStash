@@ -43,6 +43,7 @@ from sqlmodel import Session, select
 
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    Collection,
     CollectionRole,
     FeedHoldReason,
     File,
@@ -67,6 +68,7 @@ from app.db.models.energy import Quantity
 from app.modules.identity.auth import create_access_token
 from app.modules.printing import dispatch_leases, fleet, printer_jobs
 from app.modules.printing.observations import LivePrintObservation
+from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import PrinterProviderClient
 from tests._statements import StatementLog
 from tests.factories import (
@@ -585,6 +587,161 @@ class TestListQueueJobs:
                 assert response.status_code == 200
                 assert len(response.json()) == (3 if i == 3 else 19)
                 counts.append(sql_statements.count)
+        assert counts[0] == counts[1]
+
+
+class TestJobNames:
+    """A job is called what its file is called, whatever the printer can store."""
+
+    @pytest.fixture
+    def named_job(self, db_session: Session):
+        def build(
+            printer: Printer | None, filename: str = "窄边花盆_最终版.gcode", **job
+        ) -> PrintJob:
+            collection = build_collection(db_session, f"Orders {filename}")
+            model = build_model(db_session, filename, collection_id=collection.id)
+            artifact = build_file(db_session, model, filename=filename)
+            remote = build_traceable_remote_filename(
+                artifact, plate_index=job.get("plate_index")
+            )
+            return build_print_job(
+                db_session, artifact, printer=printer, remote_filename=remote, **job
+            )
+
+        return build
+
+    def test_queue_names_a_job_after_its_chinese_file(
+        self, client: TestClient, auth_headers, db_session: Session, named_job
+    ) -> None:
+        job = named_job(build_printer(db_session))
+
+        (row,) = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+
+        assert row["display_name"] == "窄边花盆_最终版.gcode"
+        assert row["remote_filename"] == job.remote_filename
+
+    def test_a_new_job_answers_with_its_name(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        build_printer(db_session)
+        artifact = build_file(
+            db_session, build_model(db_session), filename="花盆.gcode"
+        )
+
+        response = client.post(
+            "/api/v1/fleet/batches",
+            headers=auth_headers,
+            json={"file_id": artifact.id, "strategy": "least_busy", "quantity": 2},
+        )
+
+        assert response.status_code == 201, response.text
+        assert {row["display_name"] for row in response.json()["jobs"]} == {
+            "花盆.gcode"
+        }
+
+    def test_printer_history_names_a_job_after_its_file(
+        self, client: TestClient, auth_headers, db_session: Session, named_job
+    ) -> None:
+        printer = build_printer(db_session)
+        named_job(printer, state=PrintJobState.COMPLETED)
+
+        (row,) = client.get(
+            f"/api/v1/printers/{printer.id}/jobs", headers=auth_headers
+        ).json()
+
+        assert row["display_name"] == "窄边花盆_最终版.gcode"
+
+    def test_summary_names_the_running_and_the_next_job(
+        self, client: TestClient, auth_headers, db_session: Session, named_job
+    ) -> None:
+        printer = build_printer(db_session, status=PrinterStatus.PRINTING)
+        running = named_job(printer, "花盆.gcode", state=PrintJobState.PRINTING)
+        named_job(printer, "书架.gcode")
+        record_observation(
+            db_session,
+            printer,
+            {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": running.remote_filename,
+                },
+                "virtual_sdcard": {"progress": 0.5},
+            },
+        )
+
+        (row,) = client.get("/api/v1/fleet/summary", headers=auth_headers).json()[
+            "printers"
+        ]
+
+        assert row["current_job_id"] == running.id
+        assert (row["current_job_name"], row["next_job_name"]) == (
+            "花盆.gcode",
+            "书架.gcode",
+        )
+
+    def test_a_reader_without_the_collection_gets_the_delivery_name(
+        self,
+        client: TestClient,
+        db_session: Session,
+        named_job,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+    ) -> None:
+        printer = build_printer(db_session)
+        named_job(printer, "花盆 PLA.gcode")
+        viewer = make_user()
+        grant_printer_role(db_session, viewer, printer, PrinterRole.VIEW)
+        headers = headers_for(viewer, scope="read")
+
+        (job,) = client.get("/api/v1/fleet/queue", headers=headers).json()
+        (row,) = client.get("/api/v1/fleet/summary", headers=headers).json()["printers"]
+
+        assert job["display_name"] == "PLA.gcode"
+        assert row["next_job_name"] == "PLA.gcode"
+
+    def test_a_reader_of_the_collection_gets_the_file_name(
+        self,
+        client: TestClient,
+        db_session: Session,
+        named_job,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+    ) -> None:
+        printer = build_printer(db_session)
+        queued = named_job(printer, "花盆 PLA.gcode")
+        viewer = make_user()
+        grant_printer_role(db_session, viewer, printer, PrinterRole.VIEW)
+        model = db_session.get(Model, queued.model_id)
+        assert model is not None and model.collection_id is not None
+        collection = db_session.get(Collection, model.collection_id)
+        assert collection is not None
+        grant_collection_role(db_session, viewer, collection, CollectionRole.VIEW)
+
+        (job,) = client.get(
+            "/api/v1/fleet/queue", headers=headers_for(viewer, scope="read")
+        ).json()
+
+        assert job["display_name"] == "花盆 PLA.gcode"
+
+    def test_summary_reads_names_by_batch(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        named_job,
+        sql_statements: StatementLog,
+    ) -> None:
+        counts = []
+        for index in range(12):
+            printer = build_printer(db_session, name=f"Printer {index}")
+            named_job(printer, f"花盆{index}.gcode")
+            if index in (1, 11):
+                client.get("/api/v1/fleet/summary", headers=auth_headers)
+                with sql_statements.recording():
+                    response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+                assert len(response.json()["printers"]) == index + 1
+                counts.append(sql_statements.count)
+
         assert counts[0] == counts[1]
 
 

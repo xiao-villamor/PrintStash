@@ -78,6 +78,13 @@ export function givenName(remote: string): string {
   return stem === undefined ? remote : stem + extension;
 }
 
+/** The name that a printer knows a file by, from the one that the queue shows. */
+export function sentName(given: string): string {
+  const dot = given.lastIndexOf(".");
+  const stem = given.slice(0, dot).replace(/[^A-Za-z0-9._-]+/g, "-");
+  return stem.replace(/^[.\-_]+|[.\-_]+$/g, "") + given.slice(dot);
+}
+
 const PRINTS = "fleet/queue?history_limit=100";
 
 /** The prints that ended well, of an installation whose printers are not on the bench. */

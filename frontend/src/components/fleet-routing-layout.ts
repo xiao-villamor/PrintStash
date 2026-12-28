@@ -5,17 +5,34 @@ export type StationKind = "job" | "rule" | "printer" | "inlet";
 const queueStep = 124;
 const printerStep = 164;
 const sidePadding = 24;
-const columnGap = 64;
+const columnGap = 96;
 
-export function routingLayout(width: number, lanes: number, printers: number, zoom: number) {
+const wideStation = 225;
+const wideStep = 142;
+
+/** Spread the three columns over a wide stage, which the rows fill in height. */
+function wideGap(stage: Stage, rows: number) {
+  if (!stage.height) return 100;
+  const span = (0.8 * rows * wideStep * stage.width) / stage.height;
+  return Math.min(300, Math.max(100, (span - 3 * wideStation) / 2));
+}
+
+export interface Stage {
+  width: number;
+  height: number;
+}
+
+export function routingLayout(stage: Stage, lanes: number, printers: number, zoom: number) {
+  const { width } = stage;
   if (!width || width >= 900) {
     const rows = Math.max(lanes, printers);
+    const column = wideStation + wideGap(stage, rows);
     return {
       mode: "wide" as const,
       position(kind: StationKind, index: number) {
         const count = kind === "printer" ? printers : lanes;
-        const x = kind === "printer" ? 650 : kind === "rule" ? 325 : 0;
-        return { x, y: ((rows - count) / 2 + index) * 142 };
+        const x = kind === "printer" ? 2 * column : kind === "rule" ? column : 0;
+        return { x, y: ((rows - count) / 2 + index) * wideStep };
       },
     };
   }

@@ -62,6 +62,13 @@ def basename(remote_name: str) -> str:
     return PurePosixPath(remote_name).name
 
 
+def delivered_stem(remote_name: str) -> str:
+    """The part of a delivery name before its marker, or the whole stem."""
+    name = basename(remote_name)
+    found = _VAULT_MARKER_RE.search(name)
+    return name[: found.start()] if found is not None else PurePosixPath(name).stem
+
+
 def sliced_archive_name(remote_name: str) -> str | None:
     """The sliced archive a plain G-code name may have been extracted from."""
     name = basename(remote_name)

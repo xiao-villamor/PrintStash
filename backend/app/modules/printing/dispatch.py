@@ -41,6 +41,7 @@ from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
     fleet,
+    job_names,
     materials,
     print_spools,
     production_attempts,
@@ -207,7 +208,7 @@ async def send_to_printer(
     return dispatch_receipt(
         session,
         leased.job,
-        admitted.artifact,
+        current_user,
         include_feeds=bool(payload.feed_assignment),
     )
 
@@ -597,11 +598,13 @@ def _transfer_error_kind(code: str) -> ErrorKind:
 
 
 def dispatch_receipt(
-    session: Session, job: PrintJob, artifact: File | None, *, include_feeds: bool
+    session: Session, job: PrintJob, reader: User, *, include_feeds: bool
 ) -> PrintJobRead:
     """Return the committed job with the feed and reproducibility evidence it owns."""
     job_id = stored_id(job)
+    file = job_names.job_files(session, reader, [job]).get(job.file_id)
     return PrintJobRead(
+        display_name=job_names.display_name(job, file),
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(
@@ -613,7 +616,7 @@ def dispatch_receipt(
         ),
         **reproducibility_payload(
             job,
-            file_type=artifact.file_type if artifact is not None else None,
+            file_type=file.file_type if file is not None else None,
             download_url=(
                 f"/api/v1/files/{job.file_id}/download"
                 if job.source == "vault" or job.artifact_evidence.endswith("_archived")

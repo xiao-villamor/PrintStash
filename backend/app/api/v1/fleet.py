@@ -28,7 +28,6 @@ from app.db.models import (
     CollectionRole,
     DispatchResolution,
     File,
-    FileType,
     Model,
     Printer,
     PrinterRole,
@@ -48,6 +47,7 @@ from app.modules.printing import (
     fleet,
     fleet_overview,
     fleet_summary,
+    job_names,
     materials,
     observations,
     plate_reading,
@@ -110,11 +110,10 @@ def _stock_held_jobs(session: Session, rows: list[PrintJob]) -> set[int]:
     }
 
 
-def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
-    artifact = session.get(File, job.file_id)
+def _print_job_read(session: Session, job: PrintJob, reader: User) -> PrintJobRead:
     return _job_item(
         job,
-        artifact.file_type if artifact is not None else None,
+        job_names.job_files(session, reader, [job]).get(job.file_id),
         feed_assignments.selections_for_jobs(session, {stored_id(job)}).get(
             stored_id(job), []
         )
@@ -126,12 +125,13 @@ def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
 
 def _job_item(
     job: PrintJob,
-    file_type: FileType | None,
+    file: job_names.JobFile | None,
     selections: list[PrintJobFeedAssignment] | None = None,
     *,
     stock_held: bool = False,
 ) -> PrintJobRead:
     return PrintJobRead(
+        display_name=job_names.display_name(job, file),
         stock_held=stock_held,
         feed_assignment=[
             FeedAssignmentRead(**row.model_dump()) for row in selections or []
@@ -141,7 +141,7 @@ def _job_item(
         ),
         **reproducibility_payload(
             job,
-            file_type=file_type,
+            file_type=file.file_type if file is not None else None,
             download_url=(
                 f"/api/v1/files/{job.file_id}/download"
                 if job.source != "external"
@@ -182,6 +182,7 @@ def get_fleet_summary(
             printer_ids,
             snapshots=observations.snapshots(session, printer_ids),
             include_unassigned_queue=current_user.is_superuser,
+            reader=current_user,
         )
     )
 
@@ -284,7 +285,7 @@ def get_queue(
                 col(PrintJob.id).in_(spool_reservations.held_jobs()),
             ),
         )
-        return [] if job is None else [_print_job_read(session, job)]
+        return [] if job is None else [_print_job_read(session, job, current_user)]
     visible_ids = printer_rbac.accessible_printer_ids(session, current_user)
     rows = queue_page.list_queue_page(
         session,
@@ -293,13 +294,7 @@ def get_queue(
         visible_printer_ids=visible_ids,
         include_unassigned_queue=current_user.is_superuser,
     )
-    types = {}
-    for ids in batched({job.file_id for job in rows}, 500, strict=False):
-        types.update(
-            session.exec(
-                select(col(File.id), col(File.file_type)).where(col(File.id).in_(ids))
-            ).all()
-        )
+    files = job_names.job_files(session, current_user, rows)
     assignments = feed_assignments.selections_for_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
@@ -307,7 +302,7 @@ def get_queue(
     return [
         _job_item(
             job,
-            types.get(job.file_id),
+            files.get(job.file_id),
             assignments.get(stored_id(job)),
             stock_held=job.id in held,
         )
@@ -383,7 +378,7 @@ async def create_queue_job(
         assert job.id is not None
         _require_queue_job_role(session, current_user, job.id, PrinterRole.PRINT)
     wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.post("/compatibility", response_model=CompatibilityRead)
@@ -497,12 +492,13 @@ async def create_batch(
         session, {stored_id(job) for job in jobs} if payload.feed_assignment else set()
     )
     held = _stock_held_jobs(session, jobs)
+    files = job_names.job_files(session, current_user, jobs)
     return PrintBatchRead(
         **batch.model_dump(),
         jobs=[
             _job_item(
                 job,
-                artifact.file_type if artifact is not None else None,
+                files.get(job.file_id),
                 assignments.get(stored_id(job)),
                 stock_held=job.id in held,
             )
@@ -623,7 +619,7 @@ def patch_queue_job(
         raise _queue_error(exc) from exc
     if job.spool_selection_target is not None:
         wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.delete("/queue/{job_id}", response_model=PrintJobRead)
@@ -640,7 +636,7 @@ def delete_queue_job(
         raise _queue_error(exc) from exc
     if job.spool_selection_target is not None:
         wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.post("/queue/{job_id}/resolve", response_model=PrintJobRead)
@@ -659,7 +655,7 @@ def resolve_active_job(
         raise _queue_error(exc) from exc
     if job.spool_selection_target is not None:
         wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.post("/queue/{job_id}/resolve-dispatch", response_model=PrintJobRead)
@@ -677,7 +673,7 @@ def resolve_dispatch_outcome(
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.post("/queue/{job_id}/retry", response_model=PrintJobRead)
@@ -699,7 +695,7 @@ async def retry_queue_job(
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.post("/queue/{job_id}/operator-decision", response_model=PrintJobRead)
@@ -716,7 +712,7 @@ async def decide_operator_release(
         raise _queue_error(exc) from exc
     if payload.action == "release":
         wake_dispatch()
-    return _print_job_read(session, job)
+    return _print_job_read(session, job, current_user)
 
 
 @router.patch(

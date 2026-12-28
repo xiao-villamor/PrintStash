@@ -76,6 +76,7 @@ from app.modules.printing import (
     dispatch,
     dispatch_leases,
     feed_assignments,
+    job_names,
     materials,
     observations,
     printer_address,
@@ -1440,17 +1441,13 @@ def list_jobs(
         .offset(offset)
         .limit(limit)
     ).all()
-    file_types = {
-        file.id: file.file_type
-        for file in session.exec(
-            select(File).where(col(File.id).in_({job.file_id for job in rows}))
-        ).all()
-    }
+    files = job_names.job_files(session, current_user, rows)
     assignments = feed_assignments.selections_for_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     return [
         PrintJobRead(
+            display_name=job_names.display_name(j, file),
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
                 for row in assignments.get(stored_id(j), [])
@@ -1464,7 +1461,7 @@ def list_jobs(
             ),
             **reproducibility_payload(
                 j,
-                file_type=file_types.get(j.file_id),
+                file_type=file.file_type if file is not None else None,
                 download_url=(
                     f"/api/v1/files/{j.file_id}/download"
                     if j.source == "vault" or j.artifact_evidence.endswith("_archived")
@@ -1472,7 +1469,7 @@ def list_jobs(
                 ),
             ),
         )
-        for j in rows
+        for j, file in ((row, files.get(row.file_id)) for row in rows)
     ]
 
 

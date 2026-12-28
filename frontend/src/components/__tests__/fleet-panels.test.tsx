@@ -146,6 +146,7 @@ function makeJob(overrides: Partial<PrintJobRead> = {}): PrintJobRead {
     printer_id: 1,
     file_id: 10,
     model_id: 1,
+    display_name: overrides.remote_filename ?? "bracket.gcode",
     remote_filename: "bracket.gcode",
     state: "queued",
     progress: 0,
@@ -357,7 +358,7 @@ describe("FleetQueuePanel", () => {
       loaded_slots: [],
       nozzle_diameter_mm: null,
       current_job_id: 5,
-      current_job_name: "part__vault-f5-abcdef012345.3mf",
+      current_job_name: "花盆.3mf",
       current_priority: null,
       next_job_id: 6,
       next_job_name: "next.gcode",
@@ -401,12 +402,13 @@ describe("FleetQueuePanel", () => {
     expect(map.getByText("3 min remaining")).toBeInTheDocument();
     expect(map.getByText("Available capacity")).toBeVisible();
     expect(map.queryByText("AD5X")).toBeNull();
+    expect(map.getByText(/^All groups · \d+ printers$/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Table" }));
     const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
     expect(board.getByText("1 of 2 printing")).toBeVisible();
     expect(board.getByRole("progressbar")).toHaveValue(42);
     expect(board.getByText("3 min remaining")).toBeVisible();
-    expect(board.getByTitle("part__vault-f5-abcdef012345.3mf")).toHaveTextContent("part.3mf");
+    expect(board.getByTitle("花盆.3mf")).toHaveTextContent("花盆.3mf");
     expect(board.getByText("Operator release required")).toBeVisible();
     await userEvent.click(board.getByRole("button", { name: first.name }));
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
@@ -454,6 +456,22 @@ describe("FleetQueuePanel", () => {
     expect(board.queryByRole("progressbar")).toBeNull();
   });
 
+  it("names a queued job by its file and not by its delivery name", () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({
+          display_name: "窄边花盆_0.2mm_PLA.gcode",
+          remote_filename: "0.2mm_PLA__vault-f5-abcdef012345.gcode",
+        }),
+      ],
+    });
+
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText("窄边花盆_0.2mm_PLA.gcode")).toBeVisible();
+    expect(list.getByRole("button", { name: "Edit 窄边花盆_0.2mm_PLA.gcode" })).toBeVisible();
+    expect(screen.queryByText(/vault-f5/)).toBeNull();
+  });
+
   it("switches the visible queue scope", async () => {
     renderQueuePanel({
       jobs: [
@@ -493,7 +511,7 @@ describe("FleetQueuePanel", () => {
   it("skips queued labels when a print starts", async () => {
     const job = makeJob();
     const label = vi.fn<() => string>(() => "bracket.gcode");
-    Object.defineProperty(job, "remote_filename", { get: label, enumerable: true });
+    Object.defineProperty(job, "display_name", { get: label, enumerable: true });
     const client = renderQueuePanel({ jobs: [job] });
     expect(label).toHaveBeenCalled();
     label.mockClear();
@@ -863,7 +881,7 @@ describe("FleetQueuePanel", () => {
         printers: [makePrinter({ access: { ...access, can_print: true } })],
         jobs: [
           restored,
-          makeJob({ ...restored, id: 17, queue_position: 2, remote_filename: "other.gcode" }),
+          makeJob({ ...restored, id: 17, queue_position: 2, display_name: "other.gcode" }),
         ],
       });
 

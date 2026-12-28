@@ -411,6 +411,11 @@
   "fleet.periodTotal": "Total",
   "fleet.allPrinters": "Toutes les imprimantes",
   "fleet.utilization": "Utilisation des imprimantes",
+  "fleet.routing.possibleRoute": "Itinéraire possible",
+  "fleet.routing.printerCount": {
+    "one": "{count} imprimante",
+    "other": "{count} imprimantes"
+  },
   "telemetry.samples": "Échantillons",
   "telemetry.missedSamples": "Échantillons manquants",
   "telemetry.nozzlePeak": "Température maximale de la tête chauffante (°C)",
@@ -560,7 +565,6 @@
   "Edit routing": "Modifier le routage",
   "Filter jobs": "Filtrer les tâches",
   "Assigned route": "Itinéraire attribué",
-  "Registered connection": "Connexion enregistrée",
   "Drag a queued job’s port to a printer, or select the job and edit its routing.": "Faites glisser le port d’une tâche en attente vers une imprimante, ou sélectionnez la tâche et modifiez son routage.",
   "Farm routing": "Routage du parc",
   "Map": "Carte",

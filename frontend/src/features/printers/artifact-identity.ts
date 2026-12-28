@@ -39,7 +39,7 @@ export function identifyPrintJob(job: PrintJobRead, inventory: PrinterArtifactIn
       visibleMatch?.model_name ??
       visibleMatch?.original_filename ??
       identity.display_name ??
-      artifact,
+      (job.source === "external" ? artifact : job.display_name),
     artifact,
     original: visibleMatch?.original_filename,
   };
