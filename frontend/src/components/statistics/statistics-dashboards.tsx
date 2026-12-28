@@ -6,6 +6,8 @@ import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
 import { ImportDashboard } from "@/components/statistics/import-dashboard";
 import { RevealMore } from "@/components/statistics/reveal-more";
+import { DASHBOARDS, useDashboardSaves } from "@/components/statistics/use-dashboard-saves";
+import { useExportDashboard } from "@/components/statistics/use-export-dashboard";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -21,7 +23,6 @@ import type { StatsRange } from "@/lib/stats-range";
 import {
   createDashboard,
   deleteDashboard,
-  exportDashboard,
   listDashboards,
   updateDashboard,
   type Dashboard,
@@ -29,11 +30,9 @@ import {
 } from "@/lib/api/dashboards";
 import { placePanels } from "@/lib/dashboard-panels";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
-import { saveJsonFile } from "@/lib/json-file";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { overviewWindows } from "@/lib/statistics-overview";
-import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 import "../library-items.css";
@@ -43,8 +42,6 @@ import "../library-items.css";
 // panels near the view read their figures.
 const MAX_PANELS = 60;
 const BATCH = 12;
-const DASHBOARDS = ["statistics-dashboards"] as const;
-const SAVE_PANELS = ["save-dashboard-panels"] as const;
 
 function nameError(error: Error) {
   return error instanceof ApiError && error.status === 409
@@ -204,32 +201,7 @@ export function StatisticsDashboards({
     router.replace(`${pathname}?${target}`, { resetScroll: false });
   }
 
-  const store = (next: Dashboard) =>
-    client.setQueryData<Dashboard[]>(DASHBOARDS, (current) =>
-      current?.map((entry) => (entry.id === next.id ? next : entry)),
-    );
-
-  const stored = (id: number) =>
-    client.getQueryData<Dashboard[]>(DASHBOARDS)?.find((entry) => entry.id === id);
-
-  const savePanels = useMutation({
-    mutationKey: SAVE_PANELS,
-    scope: { id: SAVE_PANELS[0] },
-    mutationFn: ({ id, panels }: { id: number; panels: DashboardPanel[] }) => {
-      const base = stored(id);
-      if (!base) throw new Error("The dashboard is no longer listed");
-      return updateDashboard(id, { panels, expected_updated_at: base.updated_at });
-    },
-    onMutate: ({ id, panels }) => {
-      const current = stored(id);
-      if (current) store({ ...current, panels });
-    },
-    onSuccess: (next) => {
-      const waiting = client.isMutating({ mutationKey: SAVE_PANELS }) > 1;
-      store(waiting ? { ...next, panels: stored(next.id)?.panels ?? next.panels } : next);
-    },
-    onError: () => void client.invalidateQueries({ queryKey: DASHBOARDS }),
-  });
+  const { store, savePanels } = useDashboardSaves();
   const remove = useMutation({
     mutationFn: (id: number) => deleteDashboard(id),
     onSuccess: async () => {
@@ -239,11 +211,7 @@ export function StatisticsDashboards({
     },
   });
 
-  const exporting = useMutation({
-    mutationFn: (id: number) => exportDashboard(id),
-    onSuccess: (file) => saveJsonFile(file, file.name),
-    onError: (error) => toast.error(error),
-  });
+  const exporting = useExportDashboard();
 
   function open(created: Dashboard) {
     client.setQueryData<Dashboard[]>(DASHBOARDS, (current) => [...(current ?? []), created]);

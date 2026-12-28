@@ -27,7 +27,7 @@ An assistant and an open browser can edit the same dashboard. A
 [change](../../backend/app/modules/analytics/dashboards.py) can carry the
 `updated_at` it started from, and the database compares it in the same statement
 that writes. The assistant must send it. The
-[browser](../../frontend/src/components/statistics/statistics-dashboards.tsx)
+[browser](../../frontend/src/components/statistics/use-dashboard-saves.ts)
 saves one change at a time, each against the version the previous one stored, so
 its own quick edits never conflict. While a later edit waits, the screen keeps
 showing that edit instead of the older answer.

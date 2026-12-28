@@ -5,6 +5,7 @@ import { Download, LayoutDashboard, Plus } from "lucide-react";
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
 import { useSeries } from "@/components/statistics/catalog-queries";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
+import { useExportDashboard } from "@/components/statistics/use-export-dashboard";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,7 +15,6 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsRange } from "@/lib/stats-range";
 import {
-  exportDashboard,
   getOverview,
   resetOverview,
   saveOverview,
@@ -23,13 +23,28 @@ import {
 } from "@/lib/api/dashboards";
 import { placePanels } from "@/lib/dashboard-panels";
 import { UNSCOPED } from "@/lib/dashboard-scope";
-import { saveJsonFile } from "@/lib/json-file";
 import { uiText } from "@/lib/locale";
 import { overviewWindows } from "@/lib/statistics-overview";
-import { toast } from "@/lib/toast";
 
 const MAX_PANELS = 24;
 const OVERVIEW = ["statistics-overview-layout"] as const;
+
+function ExportOverview() {
+  const exporting = useExportDashboard();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="pointer-coarse:h-11"
+      loading={exporting.isPending}
+      onClick={() => exporting.mutate("overview")}
+    >
+      <Download aria-hidden className="size-4" />
+      {uiText("Export")}
+    </Button>
+  );
+}
 
 /**
  * The Statistics overview as the user's own dashboard: the default panels
@@ -78,12 +93,6 @@ export function OverviewDashboard({
       client.setQueryData(OVERVIEW, stored);
       setResetting(false);
     },
-  });
-
-  const exporting = useMutation({
-    mutationFn: () => exportDashboard("overview"),
-    onSuccess: (file) => saveJsonFile(file, file.name),
-    onError: (error) => toast.error(error),
   });
 
   if (showingFallback) return fallback;
@@ -135,17 +144,7 @@ export function OverviewDashboard({
             {uiText("dashboards.resetOverview")}
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="pointer-coarse:h-11"
-          loading={exporting.isPending}
-          onClick={() => exporting.mutate()}
-        >
-          <Download aria-hidden className="size-4" />
-          {uiText("Export")}
-        </Button>
+        <ExportOverview />
         {addPanels}
       </div>
       {save.isError && (
