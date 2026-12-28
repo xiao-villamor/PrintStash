@@ -61,6 +61,7 @@ test.describe("Pixel 9", () => {
     await actions.tap();
     const later = page.getByRole("menuitem", { name: "Move later" });
     await expect(later).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("menu")).toHaveCSS("scale", "none");
     expect((await later.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const save = page.waitForResponse(
       (response) =>
@@ -86,6 +87,7 @@ test.describe("Pixel 9", () => {
       await trigger.tap();
       const dialog = page.getByRole("dialog", { name });
       const presets = dialog.getByRole("listitem").getByRole("button");
+      await expect(dialog).toHaveCSS("scale", "none");
       await expect(presets.first()).toBeInViewport({ ratio: 1 });
       await expect(presets.last()).toBeInViewport({ ratio: 1 });
       expect(
