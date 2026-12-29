@@ -33,6 +33,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.core.topology import shared_runtime, try_lease
+from app.core.worker_context import finish_in_thread
 from app.db.models import (
     JobKind,
     NotificationEventType,
@@ -612,7 +613,7 @@ class PrinterHub:
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
         if begin_mutating_operation():
             try:
-                await asyncio.to_thread(self._forget_snapshot, printer_id)
+                await finish_in_thread(self._forget_snapshot, printer_id)
             finally:
                 end_mutating_operation()
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
@@ -651,7 +652,7 @@ class PrinterHub:
     ) -> None:
         if begin_mutating_operation():
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     self._persist_snapshot,
                     printer_id,
                     deepcopy(snap),
@@ -908,7 +909,7 @@ class PrinterHub:
             isinstance(slots, list) or isinstance(tools, list)
         ) and begin_mutating_operation():
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     record_material_report,
                     self._session_factory,
                     printer_id,
@@ -991,7 +992,7 @@ class PrinterHub:
         if not begin_mutating_operation():
             return
         try:
-            await asyncio.to_thread(
+            await finish_in_thread(
                 record_station_report,
                 self._session_factory,
                 printer_id,
@@ -1035,7 +1036,7 @@ class PrinterHub:
                 else None
             )
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     self._mark_status_db, printer_id, status, error, interval
                 )
             except Exception:
@@ -1131,7 +1132,7 @@ class PrinterHub:
             writeback = self._sync_active_job_db
             if usage.observed is not None:
                 writeback = partial(writeback, usage=usage)
-            reconciled = await asyncio.to_thread(
+            reconciled = await finish_in_thread(
                 writeback, printer_id, ms_state, filename, progress, print_stats
             )
             self._job_sync_breakers.pop(printer_id, None)

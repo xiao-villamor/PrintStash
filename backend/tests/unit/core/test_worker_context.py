@@ -1,4 +1,4 @@
-"""A blocking context manager is held off the event loop and always let go.
+"""Blocking work runs off the event loop and is never lost track of.
 
 A send holds a temporary copy of the file this way. If entering it blocks the
 loop, every user's requests stop. If a cancelled wait forgets the thread that is
@@ -16,7 +16,7 @@ from contextvars import ContextVar
 
 import pytest
 
-from app.core.worker_context import WorkerThreadContext
+from app.core.worker_context import WorkerThreadContext, finish_in_thread
 
 WAIT_SECONDS = 10
 
@@ -64,6 +64,41 @@ async def _hold(held: Held, inside: asyncio.Event | None = None) -> None:
 
 async def _threads_finish() -> None:
     await asyncio.get_running_loop().shutdown_default_executor()
+
+
+@pytest.mark.asyncio
+class TestFinishInThread:
+    async def test_returns_what_the_work_returns(self) -> None:
+        assert await finish_in_thread("{}-{}".format, 1, 2) == "1-2"
+
+    async def test_raises_what_the_work_raises(self) -> None:
+        with pytest.raises(ValueError, match="invalid literal"):
+            await finish_in_thread(int, "x")
+
+    async def test_a_cancelled_caller_goes_on_only_after_the_work(self) -> None:
+        begun = threading.Event()
+        cancelled = threading.Event()
+        log: list[str] = []
+
+        def work() -> None:
+            begun.set()
+            cancelled.wait(0.2)
+            log.append("work ended")
+
+        async def call() -> None:
+            try:
+                await finish_in_thread(work)
+            finally:
+                log.append("caller went on")
+                cancelled.set()
+
+        task = asyncio.create_task(call())
+        await _until(begun)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert log == ["work ended", "caller went on"]
 
 
 @pytest.mark.asyncio
