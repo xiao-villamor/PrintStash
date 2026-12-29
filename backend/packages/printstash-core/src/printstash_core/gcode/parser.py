@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 _HEAD_BYTES = 64 * 1024
 _TAIL_BYTES = 64 * 1024
+_MAX_INTEGER = 2**31 - 1
 
 # One figure per filament: "70.97,16.48" is two filaments of one print.
 _NUMBER_LIST = r"([\d.]+(?:[ \t]*,[ \t]*[\d.]+)*)"
@@ -184,6 +185,15 @@ def _bed_temperature(text: str) -> float | None:
     return value if math.isfinite(value) and value >= 0 else None
 
 
+def _finite(value: float) -> float | None:
+    return value if math.isfinite(value) else None
+
+
+def _whole(value: float) -> int | None:
+    """Truncate a figure to an integer that every database column can hold."""
+    return int(value) if abs(value) <= _MAX_INTEGER else None
+
+
 def parse_duration(value: str) -> int | None:
     """Parse slicer duration text into whole seconds."""
     if not value:
@@ -191,14 +201,14 @@ def parse_duration(value: str) -> int | None:
     matches = _DURATION_RE.findall(value)
     if not matches:
         try:
-            seconds = int(float(value.strip()))
+            seconds = _whole(float(value.strip()))
         except ValueError:
             return None
-        return seconds if seconds >= 0 else None
+        return seconds if seconds is not None and seconds >= 0 else None
     total = sum(
         float(amount) * _DURATION_UNITS[unit.lower()] for amount, unit in matches
     )
-    return int(total)
+    return _whole(total)
 
 
 def _read_window(path: Path) -> str:
@@ -229,7 +239,7 @@ def _to_float(value: str | None) -> float | None:
     if value is None:
         return None
     match = re.search(r"[-+]?\d+(?:\.\d+)?", value)
-    return float(match.group(0)) if match else None
+    return _finite(float(match.group(0))) if match else None
 
 
 def _to_total(value: str | None) -> float | None:
@@ -239,14 +249,15 @@ def _to_total(value: str | None) -> float | None:
     parts = [_to_float(part) for part in value.split(",")]
     if any(part is None for part in parts):
         return None
-    return round(sum(part for part in parts if part is not None), 4)
+    total = _finite(sum(part for part in parts if part is not None))
+    return None if total is None else round(total, 4)
 
 
 def _to_int(value: str | None) -> int | None:
     if value is None:
         return None
     try:
-        return int(float(value.split(",", 1)[0].strip()))
+        return _whole(float(value.split(",", 1)[0].strip()))
     except ValueError:
         return None
 
@@ -333,6 +344,7 @@ def parse(path: Path) -> GcodeMetadata:
         except OSError as error:
             logger.warning("gcode parse: cannot read %s: %s", path, error)
             return GcodeMetadata()
+    text = text.replace("\0", "")
 
     slicer_version = _value(text, "slicer_version")
     material_values = _split_slicer_list(_value(text, "material_type"))

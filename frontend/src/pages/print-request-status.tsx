@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { Check, X } from "lucide-react";
 
@@ -9,6 +8,8 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { printRequestStatusLabel } from "@/lib/print-request-status";
 import { publicPrintRequestOptions } from "@/lib/queries/sharing";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { usePageQueryClient } from "@/lib/use-page-query-client";
 import { cn } from "@/lib/utils";
 import type { PrintRequestStatus, PublicPrintRequestRead } from "@/types/sharing";
 
@@ -20,8 +21,7 @@ export default function PrintRequestStatusPage() {
 }
 
 function StatusScope({ token }: { token: string }) {
-  const [client] = useState(() => new QueryClient());
-  useEffect(() => () => client.clear(), [client]);
+  const client = usePageQueryClient();
   return (
     <QueryClientProvider client={client}>
       <StatusContent token={token} />
@@ -30,11 +30,9 @@ function StatusScope({ token }: { token: string }) {
 }
 
 function StatusContent({ token }: { token: string }) {
-  const locale = useUiLocale();
+  useUiLocale();
   const request = useQuery(publicPrintRequestOptions(token));
-  useEffect(() => {
-    document.title = uiText("sharing.yourRequest");
-  }, [locale]);
+  useDocumentTitle(uiText("sharing.yourRequest"));
   if (request.isPending) return <SharedLinkLoading />;
   if (request.isError)
     return (

@@ -1,5 +1,5 @@
 /** One effective-policy/usage projection; commands retire stale reads and session receipts. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   artifactCacheApi,
@@ -7,11 +7,11 @@ import {
   type ArtifactCacheRead,
 } from "@/lib/api/artifact-cache";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import type { EditingBase } from "@/types/editing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export const artifactCacheKey = ["artifact-cache"] as const;
 export function artifactCacheOptions(api = artifactCacheApi) {
@@ -39,27 +39,17 @@ export function useArtifactCache(api = artifactCacheApi) {
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
   const [busy, setBusy] = useState(false);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, []);
-  const current = () => live.current && session === getSessionVersion();
+    },
+  });
+  const current = () => lifecycle.isCurrent(session);
   const query = useQuery({ ...artifactCacheOptions(api), enabled: !retired && !busy });
   async function execute(command: CacheCommand) {
     if (!current()) throw new DOMException("Cache editor was retired", "AbortError");
-    if (active.current) throw new Error("A cache command is already pending");
-    const controller = new AbortController();
-    active.current = controller;
+    if (lifecycle.isBusy()) throw new Error("A cache command is already pending");
+    const controller = lifecycle.begin();
     setBusy(true);
     try {
       return await withSessionRequest(async (request) => {
@@ -90,7 +80,7 @@ export function useArtifactCache(api = artifactCacheApi) {
         return receipt;
       }, controller.signal);
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
       if (current()) setBusy(false);
     }
   }

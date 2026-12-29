@@ -62,6 +62,18 @@ class TestExtract:
         )
         assert extract(f) is None
 
+    @pytest.mark.parametrize("size", ["9" * 5_000 + "x16", "16x" + "9" * 5_000])
+    def test_skips_a_block_whose_size_is_not_a_size(
+        self, tmp_path: Path, size: str
+    ) -> None:
+        real = b"the-real-thumbnail"
+        f = tmp_path / "absurd.gcode"
+        f.write_text(
+            f"; thumbnail begin {size} 4\n; AAAA\n; thumbnail end\n"
+            + _block(64, 64, real)
+        )
+        assert extract(f) == real
+
     def test_recovers_valid_block_after_runaway(self, tmp_path: Path) -> None:
         real = b"the-real-thumbnail"
         f = tmp_path / "recover.gcode"

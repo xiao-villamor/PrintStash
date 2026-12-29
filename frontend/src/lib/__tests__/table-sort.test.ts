@@ -1,7 +1,9 @@
 /** Tables sort by any column, either way, with gaps kept at the bottom. */
 // @vitest-environment node
 import { setLocale } from "@/lib/locale";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { holds } from "@/test-support/properties";
 
 import { nextSort, sortRows } from "@/lib/table-sort";
 
@@ -13,6 +15,23 @@ const rows = [
 ];
 
 describe("sortRows", () => {
+  it("leaves gaps last in either direction without losing a row", async () => {
+    const value = fc.oneof(fc.constant(null), fc.double({ noNaN: true, noDefaultInfinity: true }));
+    await holds(
+      fc.property(fc.array(value), fc.constantFrom("asc", "desc"), (values, direction) => {
+        const figures = values.filter((item) => item !== null).sort((a, b) => a - b);
+        const gaps = values.filter((item) => item === null);
+        if (direction === "desc") figures.reverse();
+
+        const sorted = sortRows(values, (item) => item, direction);
+
+        expect(sorted.map((item) => (item === null ? null : item + 0))).toEqual(
+          [...figures, ...gaps].map((item) => (item === null ? null : item + 0)),
+        );
+      }),
+    );
+  });
+
   it("sorts text rows using Chinese collation", () => {
     setLocale("zh-CN");
     try {

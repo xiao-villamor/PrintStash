@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 
 import { SharedCollectionModel } from "@/components/shared-collection/collection-model";
@@ -7,6 +7,7 @@ import { SharedCollectionView } from "@/components/shared-collection/collection-
 import { SharedLinkFailure, SharedLinkLoading } from "@/components/shared-collection/link-state";
 import { useUiLocale } from "@/lib/i18n";
 import { sharedCollectionOptions } from "@/lib/queries/sharing";
+import { usePageQueryClient } from "@/lib/use-page-query-client";
 
 export default function SharedCollectionPage() {
   const { token = "", model } = useParams({ strict: false });
@@ -14,8 +15,7 @@ export default function SharedCollectionPage() {
 }
 
 function SharedCollectionScope({ token, model }: { token: string; model: string | null }) {
-  const [client] = useState(() => new QueryClient());
-  useEffect(() => () => client.clear(), [client]);
+  const client = usePageQueryClient();
   return (
     <QueryClientProvider client={client}>
       <SharedCollectionContent token={token} model={model} />

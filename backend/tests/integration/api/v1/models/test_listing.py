@@ -15,6 +15,9 @@ editing base needed for a conditional drag.
 
 from __future__ import annotations
 
+import base64
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
@@ -338,6 +341,41 @@ class TestPageModels:
     ) -> None:
         response = client.get(
             "/api/v1/models/page?cursor=not-a-cursor", headers=auth_headers
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_model_cursor"
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param({"id": float("inf")}, id="infinite-id"),
+            pytest.param({"total": float("inf")}, id="infinite-total"),
+            pytest.param({"value": ["API Page Alpha"]}, id="list-as-the-name"),
+            pytest.param(None, id="not-an-object"),
+        ],
+    )
+    def test_refuses_an_edited_cursor(
+        self, client: TestClient, auth_headers, make_model, change
+    ) -> None:
+        make_model("API Page Zulu")
+        make_model("API Page Alpha")
+        params = {"q": "API Page", "sort": "name-asc", "limit": 1}
+        cursor = client.get(
+            "/api/v1/models/page", headers=auth_headers, params=params
+        ).json()["next_cursor"]
+        payload = json.loads(base64.urlsafe_b64decode(cursor + "=="))
+        edited = [payload] if change is None else payload | change
+
+        response = client.get(
+            "/api/v1/models/page",
+            headers=auth_headers,
+            params={
+                **params,
+                "cursor": base64.urlsafe_b64encode(
+                    json.dumps(edited).encode()
+                ).decode(),
+            },
         )
 
         assert response.status_code == 400, response.text

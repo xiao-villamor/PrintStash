@@ -6,7 +6,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ChevronRight, MoreVertical, Trash2, Wifi } from "lucide-react";
@@ -14,20 +14,19 @@ import { ChevronRight, MoreVertical, Trash2, Wifi } from "lucide-react";
 import {
   batchSetRevisionLabels,
   downloadAuthenticatedFile,
-  getArtifactOutcomes,
   getModel,
   replaceFileTags,
 } from "@/lib/api";
 import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useTags } from "@/lib/queries";
 import { formatBytes, formatNumber, timeAgo } from "@/lib/format";
+import { artifactOutcomesOptions } from "@/lib/queries/artifact-outcomes";
 import { useGcodePlates } from "@/lib/queries/file-plates";
 import { useFileReading } from "@/lib/queries/file-reading";
 import { toast } from "@/lib/toast";
 import {
   FileRead,
   FileRevisionUpdate,
-  ArtifactOutcomeRead,
   FileRevisionStatus,
   ModelPrinterFileRead,
   ModelRead,
@@ -53,8 +52,6 @@ import { MissingFact } from "./missing-fact";
 import { InspectorSection, PropertyList, PropertyRow, SoftCard } from "./inspector-section";
 import { summarizePrintEstimate } from "./print-estimate";
 import { isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
-
-const NO_OUTCOMES: ArtifactOutcomeRead[] = [];
 
 /** The revision statuses the edit form offers, in menu order; `""` is unmarked. */
 const REVISION_STATUS_CHOICES = ["", "known_good", "needs_test", "failed", "archived"] as const;
@@ -341,10 +338,6 @@ export function RevisionsTab({
   const [selectedRevisionIds, setSelectedRevisionIds] = useState<Set<number>>(new Set());
   const [batchLabel, setBatchLabel] = useState("");
   const [batchBusy, setBatchBusy] = useState(false);
-  const [fetchedOutcomes, setFetchedOutcomes] = useState<{
-    key: string;
-    rows: ArtifactOutcomeRead[];
-  } | null>(null);
 
   // This owner controls both visible mode and the exact pair used for outcome reads.
   const scopedCount =
@@ -378,27 +371,14 @@ export function RevisionsTab({
   const rightId = compareRight?.id ?? null;
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const outcomeKey =
-    auth.isAuthenticated && session === currentSession && leftId !== null && rightId !== null
-      ? `${session}:${modelId}:${leftId}:${rightId}`
-      : null;
-  const outcomes =
-    outcomeKey !== null && fetchedOutcomes?.key === outcomeKey ? fetchedOutcomes.rows : NO_OUTCOMES;
-
-  useEffect(() => {
-    if (outcomeKey === null || leftId === null || rightId === null) return;
-    let retired = false;
-    const publish = (rows: ArtifactOutcomeRead[]) => {
-      if (!retired && session === getSessionVersion())
-        setFetchedOutcomes({ key: outcomeKey, rows });
-    };
-    getArtifactOutcomes(modelId, [leftId, rightId])
-      .then(publish)
-      .catch(() => publish([]));
-    return () => {
-      retired = true;
-    };
-  }, [modelId, leftId, rightId, outcomeKey, session]);
+  const readable = auth.isAuthenticated && session === currentSession;
+  const outcomes = useQuery(
+    artifactOutcomesOptions(
+      session,
+      modelId,
+      readable && leftId !== null && rightId !== null ? [leftId, rightId] : null,
+    ),
+  );
 
   function startRevisionEdit(file: FileRead) {
     if (!auth.isAuthenticated) {
@@ -996,7 +976,8 @@ export function RevisionsTab({
           <RevisionCompare
             left={compareLeft ?? fallback}
             right={compareRight ?? compareLeft ?? fallback}
-            outcomes={outcomes}
+            outcomes={readable ? outcomes.data : undefined}
+            onRetryOutcomes={outcomes.isError ? () => void outcomes.refetch() : undefined}
             files={allFiles}
             onSelectLeft={setCompareLeftId}
             onSelectRight={setCompareRightId}

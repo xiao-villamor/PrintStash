@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useFormValidation } from "@/lib/form-validation";
 import { uiText } from "@/lib/locale";
@@ -10,6 +9,8 @@ import { adminUsersOptions, useAdminUserCommand } from "@/lib/queries/settings-a
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { UserUpdate } from "@/types";
+import { useSessionChange } from "@/lib/use-session-change";
+import { useLatest } from "@/lib/use-latest";
 
 export type UserAdministration = ReturnType<typeof useUserAdministration>;
 
@@ -77,15 +78,11 @@ function useCreateUserForm() {
     setOpen(false);
     setPasswordsShown(false);
   }
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setDraft(EMPTY_CREATE_USER);
-        setPasswordsShown(false);
-        setOpen(false);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    setDraft(EMPTY_CREATE_USER);
+    setPasswordsShown(false);
+    setOpen(false);
+  });
   return {
     draft,
     setDraft,
@@ -109,25 +106,18 @@ export function useUserAdministration(
   onOpenUser: (id: number | null) => void,
 ) {
   const { user, accountCurrent, usersQuery, userCommand, users, usersBusy, blocked } = list;
-  const shownNow = useRef(shown);
-  useEffect(() => {
-    shownNow.current = shown;
-  }, [shown]);
+  const shownNow = useLatest(shown);
   const creation = useCreateUserForm();
   const [deleteUserTarget, setDeleteUserTarget] = useState<number | null>(null);
   const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
   const [passwordTarget, setPasswordTarget] = useState<number | null>(null);
   const [passwordDrafts, setPasswordDrafts] = useState<Record<number, string>>({});
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setDeleteUserTarget(null);
-        setDeleteUserError(null);
-        setPasswordDrafts({});
-        setPasswordTarget(null);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    setDeleteUserTarget(null);
+    setDeleteUserError(null);
+    setPasswordDrafts({});
+    setPasswordTarget(null);
+  });
 
   const { setOpen } = creation;
   const directory = useMemo(

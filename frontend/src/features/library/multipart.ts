@@ -1,5 +1,5 @@
 import { acceptsEditingSnapshot } from "./editing";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
 import {
   deleteMultipartModel,
@@ -17,6 +17,7 @@ import {
 import { queryKeys } from "@/lib/query-client";
 import type { EditingBase } from "@/types/editing";
 import type { MultipartModelRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export function multipartDetailOptions(id: number | null, read = getMultipartModel) {
   return queryOptions({
@@ -38,17 +39,8 @@ export function useMultipartPublication(id: number) {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
   const current = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const isCurrent = useCallback(
-    () => mounted.current && session === getSessionVersion(),
-    [session],
-  );
+  const lifecycle = useCommandLifecycle();
+  const isCurrent = useCallback(() => lifecycle.isCurrent(session), [lifecycle, session]);
   const observedEpoch =
     client.getQueryData<MultipartModelRead>(queryKeys.multipartModel(id))?.edit_epoch ?? null;
   const publish = useCallback(

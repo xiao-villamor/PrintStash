@@ -1,5 +1,5 @@
 /** Trash rows and durable GC plans have independent reads and concrete safety commands. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   listMultipartTrash,
@@ -17,7 +17,6 @@ import {
   type GcPlan,
 } from "@/lib/api/gc";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { ApiError, parseApiError, isUnknownOutcome } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { libraryChanged, libraryWrite } from "@/lib/library-changes";
@@ -28,6 +27,8 @@ import type {
   TrashedMultipartModelRead,
   TrashPurgeRead,
 } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 export type TrashRow =
   | ({ kind: "model" } & TrashedModelRead)
@@ -126,29 +127,15 @@ function purgeTrashRow(
 export function useSettingsTrashCommand() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const authority = useRef(user);
-  useLayoutEffect(() => {
-    authority.current = user;
-  }, [user]);
+  const authority = useLatest(user);
   const [session] = useState(getSessionVersion);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => active.current?.abort());
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   async function run(command: TrashCommand): Promise<TrashReceipt> {
     requireSessionVersion(session);
     requireSessionVersion(command.session);
-    if (!live.current || active.current)
+    if (!lifecycle.isLive() || lifecycle.isBusy())
       throw new DOMException("Trash view unavailable", "AbortError");
-    const request = new AbortController();
-    active.current = request;
+    const request = lifecycle.begin();
     const gc = command.kind !== "restore" && command.kind !== "purge";
     const queryKey = gc ? settingsTrashKeys.plan : settingsTrashKeys.rows;
     const before = client.getQueryData(queryKey);
@@ -156,7 +143,7 @@ export function useSettingsTrashCommand() {
       requireSessionVersion(session);
       requireSessionVersion(command.session);
       request.signal.throwIfAborted();
-      if (!live.current) throw new DOMException("Trash view disposed", "AbortError");
+      if (!lifecycle.isLive()) throw new DOMException("Trash view disposed", "AbortError");
       if (!authority.current || (gc && !authority.current.is_superuser))
         throw new ApiError(403, "forbidden", "forbidden");
     }
@@ -261,7 +248,7 @@ export function useSettingsTrashCommand() {
         void client.invalidateQueries({ queryKey, exact: true });
       throw error;
     } finally {
-      if (active.current === request) active.current = null;
+      lifecycle.end(request);
     }
   }
   return { run };

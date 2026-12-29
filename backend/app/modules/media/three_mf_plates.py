@@ -317,7 +317,7 @@ def _non_negative_int(value: str | None) -> int:
 def _saved_settings(data: bytes) -> dict[str, object]:
     try:
         settings = json.loads(data)
-    except ValueError:
+    except ValueError, RecursionError:
         raise PlateLayoutError(PlateLayoutFailure.MALFORMED) from None
     return settings if isinstance(settings, dict) else {}
 

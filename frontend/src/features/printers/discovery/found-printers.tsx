@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,9 @@ import { uiText } from "@/lib/locale";
 
 import { candidateDetail, candidateName } from "./candidate";
 import { NetworkSearch } from "./network-search";
-import { useDismissDiscovered, useLivePrinterDiscovery, useStartDiscovery } from "./queries";
+import { useDismissDiscovered, useStartDiscovery } from "./queries";
 import { discoveryText as t } from "./text";
+import { useListenOnOpen, useLivePrinterDiscovery } from "./use-live-discovery";
 
 function FoundPrinter({
   printer,
@@ -68,16 +69,9 @@ export function FoundPrinters({ onChoose }: { onChoose: (printer: DiscoveredPrin
   const { mutate: search, ...start } = useStartDiscovery();
   const dismiss = useDismissDiscovered();
   const [hiddenShown, setHiddenShown] = useState(false);
-  const listened = useRef(false);
   const data = discovery.data;
-  const hears = data?.network_mode === "local";
   const searching = Boolean(data?.active_job_id);
-
-  useEffect(() => {
-    if (!hears || listened.current) return;
-    listened.current = true;
-    if (!searching) search({ listen_only: true });
-  }, [hears, search, searching]);
+  useListenOnOpen(data, search);
 
   if (data?.network_mode === "off") return null;
   const visible = data?.printers.filter((printer) => !printer.dismissed) ?? [];

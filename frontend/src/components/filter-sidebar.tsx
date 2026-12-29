@@ -84,6 +84,7 @@ import {
 
 import { CollapseSetsToggle } from "@/components/collapse-sets-toggle";
 import type { LibraryViewMode } from "@/features/library/url";
+import { usePersisted } from "@/lib/use-persisted";
 import "./collection-outliner.css";
 export type { LibraryViewMode } from "@/features/library/url";
 
@@ -1120,17 +1121,9 @@ export function FilterSidebarContent({
   const visibleTags = showAllTags ? filteredTags : filteredTags.slice(0, 10);
   const hiddenCount = filteredTags.length - 10;
 
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded]));
-    } catch {}
-  }, [expanded]);
+  usePersisted("session", EXPANDED_KEY, JSON.stringify([...expanded]));
 
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(ALL_EXPANDED_KEY, JSON.stringify(allModelsExpanded));
-    } catch {}
-  }, [allModelsExpanded]);
+  usePersisted("session", ALL_EXPANDED_KEY, JSON.stringify(allModelsExpanded));
 
   // Selecting a nested collection reveals it: open its ancestors as the
   // selection changes, rather than re-syncing from an effect.
@@ -1806,12 +1799,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
       pane.setWidth(measuredWidth);
     }
   }, [desktop, measuredWidth, pane]);
-  useEffect(() => {
-    if (pane) return;
-    try {
-      localStorage.setItem("ps-sidebar-width", String(sidebarWidth));
-    } catch {}
-  }, [sidebarWidth, pane]);
+  usePersisted("local", "ps-sidebar-width", pane ? undefined : String(sidebarWidth));
 
   function handleResizeStart(e: React.MouseEvent) {
     e.preventDefault();

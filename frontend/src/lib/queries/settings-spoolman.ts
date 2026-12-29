@@ -1,5 +1,5 @@
 /** Spoolman settings own conditional writes and masked receipts; secrets remain local. */
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
   queryOptions,
   useInfiniteQuery,
@@ -22,6 +22,7 @@ import type {
   SpoolmanConsumptionReceipt,
   SpoolmanConsumptionResolution,
 } from "@/types/spoolman";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export function useSpoolmanAdministrator(): number | null {
   const { user } = useAuth();
@@ -68,14 +69,7 @@ export function spoolmanConsumptionReceiptOptions(session: number, id: number) {
 
 export function useSpoolmanReceiptResolution(session: number) {
   const client = useQueryClient();
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const unsubscribe = onAuthChange(() => active.current?.abort());
-    return () => {
-      active.current?.abort();
-      unsubscribe();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
 
   async function publish(receipt: SpoolmanConsumptionReceipt) {
     const key = consumptionLists(session);
@@ -110,9 +104,8 @@ export function useSpoolmanReceiptResolution(session: number) {
     resolution: SpoolmanConsumptionResolution,
   ) {
     requireSessionVersion(session);
-    if (active.current) throw new Error("Spoolman receipt command already pending");
-    const controller = new AbortController();
-    active.current = controller;
+    if (lifecycle.isBusy()) throw new Error("Spoolman receipt command already pending");
+    const controller = lifecycle.begin();
     try {
       const base = captureEditingBase(receipt);
       const saved = await api.reconcileSpoolmanConsumption(receipt.id, resolution, {
@@ -124,7 +117,7 @@ export function useSpoolmanReceiptResolution(session: number) {
       controller.signal.throwIfAborted();
       return saved;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
 
@@ -133,27 +126,16 @@ export function useSpoolmanReceiptResolution(session: number) {
 
 export function useSpoolmanCommands(canEdit: boolean) {
   const client = useQueryClient();
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    if (!canEdit) active.current?.abort();
-    const unsubscribe = onAuthChange(() => active.current?.abort());
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      unsubscribe();
-    };
-  }, [canEdit]);
+  const lifecycle = useCommandLifecycle({ allowed: canEdit });
   async function run<T>(
     session: number,
     operation: (signal: AbortSignal, current: () => void) => Promise<T>,
   ): Promise<T> {
     requireSessionVersion(session);
-    if (!live.current || !canEdit) throw new DOMException("Spoolman editor retired", "AbortError");
-    if (active.current) throw new Error("Spoolman command already pending");
-    const controller = new AbortController();
-    active.current = controller;
+    if (!lifecycle.isLive() || !canEdit)
+      throw new DOMException("Spoolman editor retired", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("Spoolman command already pending");
+    const controller = lifecycle.begin();
     const current = () => {
       requireSessionVersion(session);
       controller.signal.throwIfAborted();
@@ -168,7 +150,7 @@ export function useSpoolmanCommands(canEdit: boolean) {
         await client.invalidateQueries({ queryKey: queryKeys.spoolmanStatus, exact: true });
       throw error;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   return {

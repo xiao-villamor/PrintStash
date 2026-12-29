@@ -1,7 +1,7 @@
 import type { EditingBase } from "@/types/editing";
 import { captureEditingBase } from "@/lib/api/editing";
 /** Library source reads and exact management gestures own their authoritative projection. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { getVaultConfig, updateVaultConfig } from "@/lib/api/config";
 import { listStorageConnections } from "@/lib/api/storage-connections";
@@ -15,7 +15,6 @@ import {
   listExternalLibraries,
 } from "@/lib/api/libraries";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { waitForImportJob } from "@/lib/task-center";
@@ -26,6 +25,8 @@ import type {
   ExternalLibraryCreate,
   ExternalLibraryUpdate,
 } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 type TaskText = NonNullable<Parameters<typeof waitForImportJob>[1]>;
 
 export interface LibrarySourcesApi {
@@ -103,10 +104,7 @@ export function useLibrarySourceCommand(
 ) {
   const client = useQueryClient();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser && allowed);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser && allowed;
-  }, [user?.is_superuser, allowed]);
+  const admin = useLatest(!!user?.is_superuser && allowed);
   const [review, setReview] = useState<SourceReview>({ phase: "idle" });
   const reviewRef = useRef(review);
   function changeReview(next: SourceReview) {
@@ -116,24 +114,13 @@ export function useLibrarySourceCommand(
   function discardReview() {
     changeReview({ phase: "idle" });
   }
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
   const [state, setState] = useState<CommandState>({ status: "idle" });
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
-      active.current = null;
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       changeReview({ phase: "retired" });
       setState({ status: "idle" });
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      active.current = null;
-      release();
-    };
-  }, []);
+    },
+  });
   function mutateAsync(
     command: Extract<LibrarySourceCommand, { kind: "create" | "update" | "enroll" }>,
   ): Promise<ExternalLibrary>;
@@ -147,24 +134,24 @@ export function useLibrarySourceCommand(
   async function mutateAsync(
     command: LibrarySourceCommand,
   ): Promise<ExternalLibrary | Awaited<ReturnType<typeof waitForImportJob>> | void> {
-    if (!live.current) throw new DOMException("Library sources view was disposed", "AbortError");
-    if (active.current) throw new Error("A library source command is already pending");
+    if (!lifecycle.isLive())
+      throw new DOMException("Library sources view was disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("A library source command is already pending");
     requireSessionVersion(command.session);
     if (reviewRef.current.phase !== "idle") throw new Error("Source review is required");
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     setState({ status: "pending", id: command.kind === "create" ? "create" : command.id });
     function assertCurrent() {
       requireSessionVersion(command.session);
       controller.signal.throwIfAborted();
-      if (!live.current || active.current !== controller)
+      if (!lifecycle.isLive() || !lifecycle.owns(controller))
         throw new DOMException("Library sources view was disposed", "AbortError");
       if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");
     }
     function isCurrent() {
       return (
-        live.current &&
-        active.current === controller &&
+        lifecycle.isLive() &&
+        lifecycle.owns(controller) &&
         !controller.signal.aborted &&
         admin.current &&
         command.session === getSessionVersion()
@@ -294,7 +281,7 @@ export function useLibrarySourceCommand(
       if (isCurrent()) setState({ status: "error", error });
       throw error;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   async function readCurrent(adopt: boolean) {
@@ -302,12 +289,11 @@ export function useLibrarySourceCommand(
     if (previous.phase !== "required" && previous.phase !== "ready")
       throw new Error("Source review is unavailable");
     const intent = previous.intent;
-    if (!live.current || !admin.current || active.current)
+    if (!lifecycle.isLive() || !admin.current || lifecycle.isBusy())
       throw new DOMException("Source editor unavailable", "AbortError");
     requireSessionVersion(intent.session);
     const session = intent.session;
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     changeReview({ phase: "loading", intent, problem: previous.problem });
     function current() {
       requireSessionVersion(session);
@@ -341,7 +327,7 @@ export function useLibrarySourceCommand(
         });
       return snapshot;
     } catch (error) {
-      if (live.current && intent.session === getSessionVersion() && !controller.signal.aborted) {
+      if (lifecycle.isCurrent(intent.session) && !controller.signal.aborted) {
         setState({ status: "error", error });
         if ([401, 403, 404].includes(parseApiError(error).status)) {
           changeReview({ phase: "retired" });
@@ -349,7 +335,7 @@ export function useLibrarySourceCommand(
       }
       throw error;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   function saveRevised() {

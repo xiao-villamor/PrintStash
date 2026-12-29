@@ -1,12 +1,11 @@
 import { ExternalLink, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { BrowserDeviceRow, BrowserSummary } from "@/components/settings/browser-device-row";
 import { SettingsCard } from "@/components/settings-card";
 import type { ApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import { CHROME_EXTENSION_URL } from "@/lib/browser-extension-setup";
 import { userMessage } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
@@ -17,6 +16,7 @@ import {
 } from "@/lib/queries/settings-browsers";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { ApiKeyRead, BrowserDeviceRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type Disconnecting =
   | { kind: "device"; device: BrowserDeviceRead }
@@ -39,19 +39,13 @@ export function ConnectedBrowsersCard({
   const [busy, setBusy] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<Disconnecting | null>(null);
   const [error, setError] = useState("");
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setBusy(null);
       setDisconnecting(null);
       setError("");
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
 
   async function during<T>(name: string, work: (session: number) => Promise<T>): Promise<T> {
     const session = getSessionVersion();
@@ -59,7 +53,7 @@ export function ConnectedBrowsersCard({
     try {
       return await work(session);
     } finally {
-      if (live.current && session === getSessionVersion()) setBusy(null);
+      if (lifecycle.isCurrent(session)) setBusy(null);
     }
   }
 
@@ -71,7 +65,7 @@ export function ConnectedBrowsersCard({
       return;
     }
     const session = getSessionVersion();
-    const current = () => live.current && session === getSessionVersion();
+    const current = () => lifecycle.isCurrent(session);
     try {
       await during("disconnect", () => commands.revoke(target.device.id, session));
       if (current()) setDisconnecting(null);

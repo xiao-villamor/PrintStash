@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 
 import {
   createMultipartExport,
@@ -10,14 +10,7 @@ import { type BedSize, getBedSize } from "@/lib/bed-size";
 import { parseDecimalInput } from "@/lib/format";
 import { usePrinters } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
-import {
-  followJob,
-  multipartExportTitle,
-  startImportJobSync,
-  subscribeTasks,
-  taskForJob,
-  type TaskItem,
-} from "@/lib/task-center";
+import { followJob, multipartExportTitle } from "@/lib/task-center";
 import type { ExportLayoutRequest, ExportPartRead } from "@/types/multipart-exports";
 
 export const MAX_QUANTITY = 1000;
@@ -195,9 +188,4 @@ export async function startExport(
   rememberBed(bed);
   followJob(accepted.job_id, multipartExportTitle(set.name));
   return accepted.job_id;
-}
-
-export function useExportTask(jobId: string): TaskItem | undefined {
-  useEffect(() => startImportJobSync(), []);
-  return useSyncExternalStore(subscribeTasks, () => taskForJob(jobId));
 }

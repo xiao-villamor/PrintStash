@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { cleanupStatusMessage } from "@/components/settings/trash-format";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import type { TrashOperation } from "@/components/settings/use-trash-operation";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { accessDenied } from "@/lib/queries/settings-access";
@@ -18,6 +17,7 @@ import {
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { TrashPurgeRead, VaultConfigRead } from "@/types";
+import { useSessionChange } from "@/lib/use-session-change";
 
 const RESTORED_MESSAGE = {
   model: "Model restored.",
@@ -49,16 +49,12 @@ export function useTrashItems(
   const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
   const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
   const [purgeSelectionOpen, setPurgeSelectionOpen] = useState(false);
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setTrashPurgeResult(null);
-        setPurgeTarget(null);
-        setTrashSelection(new Set());
-        setPurgeSelectionOpen(false);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    setTrashPurgeResult(null);
+    setPurgeTarget(null);
+    setTrashSelection(new Set());
+    setPurgeSelectionOpen(false);
+  });
   const confirmStorageRisk =
     config?.storage_operations?.catalog_purge.confirmation_required ??
     (config?.storage_tier ?? "unguarded") !== "verified";

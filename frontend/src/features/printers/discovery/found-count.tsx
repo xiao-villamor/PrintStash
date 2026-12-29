@@ -2,7 +2,8 @@ import { Button } from "@/components/ui/button";
 import type { PrinterDiscovery } from "@/lib/api/printer-discovery";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useLivePrinterDiscovery, usePrinterDiscovery } from "./queries";
+import { usePrinterDiscovery } from "./queries";
+import { useLivePrinterDiscovery } from "./use-live-discovery";
 import { discoveryText as t } from "./text";
 
 function foundCount(discovery: PrinterDiscovery | undefined): number {

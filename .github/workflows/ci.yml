@@ -100,6 +100,13 @@ jobs:
           runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
           "${runner[@]}" scripts/test_check_sizes.py
           "${runner[@]}" scripts/check_sizes.py --base HEAD^1
+      - name: Keep React effects out of screens
+        if: matrix.suite == 'repository'
+        working-directory: .
+        run: |
+          runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
+          "${runner[@]}" scripts/test_check_effects.py
+          "${runner[@]}" scripts/check_effects.py --base HEAD^1
       - name: Preserve merged Alembic revisions
         if: matrix.suite == 'repository'
         run: uv run --locked python scripts/check_migrations.py --base HEAD^1

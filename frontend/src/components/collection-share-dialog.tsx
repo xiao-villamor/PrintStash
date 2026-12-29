@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { AlertReachNote } from "@/components/alert-reach";
 import { NewShareLink, ShareLinkAccess, ShareLinkSwitch } from "@/components/share-link";
@@ -15,6 +15,7 @@ import { useCollectionShares } from "@/lib/queries/sharing";
 import { getSessionVersion } from "@/lib/session-transport";
 import { copyReached, shareUrl } from "@/lib/share-link";
 import { toast } from "@/lib/toast";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 import type { CollectionRead } from "@/types";
 import type { CollectionShareRead } from "@/types/sharing";
 
@@ -56,14 +57,8 @@ function CollectionShareForm({
   const [allowRequests, setAllowRequests] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newLink, setNewLink] = useState<{ id: number; url: string } | null>(null);
-  const active = useRef(true);
-  useEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
-  const current = () => active.current && session === getSessionVersion();
+  const lifecycle = useCommandLifecycle();
+  const current = () => lifecycle.isCurrent(session);
 
   async function doCreate() {
     if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
@@ -93,7 +88,7 @@ function CollectionShareForm({
     } catch (error) {
       if (current()) toast.error(error);
     } finally {
-      if (active.current) setCreating(false);
+      if (lifecycle.isLive()) setCreating(false);
     }
   }
 

@@ -1,8 +1,7 @@
 /** Scalar Settings configuration edits own one pending intent and explicit conflict review. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
@@ -14,6 +13,7 @@ import type { EditingBase } from "@/types/editing";
 import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 import type { VaultConfigRead, VaultConfigUpdate } from "@/types";
 import type { PricingRates } from "@/types/production-costing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export function previewMode(
   config:
@@ -99,20 +99,12 @@ export function useSettingsPreferenceCommand() {
   const command = useVaultConfigCommand();
   const [session] = useState(getSessionVersion);
   const [state, setState] = useState<PreferenceReview>({ phase: "idle" });
-  const live = useRef(true);
-  const current = () => live.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   function assertCurrent() {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("Preference view was disposed", "AbortError");
+    if (!lifecycle.isLive()) throw new DOMException("Preference view was disposed", "AbortError");
   }
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => setState({ phase: "idle" }));
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle({ onSessionChange: () => setState({ phase: "idle" }) });
   async function submit(intent: PreferenceIntent, base: EditingBase) {
     assertCurrent();
     if (command.isPending) throw new Error("A preference command is already pending");

@@ -1,10 +1,43 @@
 /** Geometry reflects machine coordinates, extrusion deltas and circular interpolation. */
 // @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { holds } from "@/test-support/properties";
 import { parseGcode } from "../gcode";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
+const coordinate = fc.integer({ min: -20, max: 20 }).map((tenths) => String(tenths / 10));
+const linearMove = fc
+  .record(
+    { X: coordinate, Y: coordinate, Z: coordinate, E: fc.constantFrom("1", "-1") },
+    { requiredKeys: [] },
+  )
+  .map((axes) => `G1 ${Object.entries(axes).flat().join("")}`);
+const command = fc.oneof(
+  { weight: 6, arbitrary: linearMove },
+  { weight: 1, arbitrary: fc.constantFrom("G20", "G21", "G90", "G91", "G92", "M82", "M83") },
+);
+
 describe("Toolpath geometry", () => {
+  it("puts every extruded vertex of any program on a layer", async () => {
+    await holds(
+      fc.property(fc.array(command, { maxLength: 12 }), (program) => {
+        const result = parseGcode(["M83", ...program].join("\n"), TEST_HEIGHT_RAMP);
+
+        expect(result.cumulativeVertices.at(-1)).toBe(result.extrudePositions.length / 3);
+      }),
+    );
+  });
+
+  it("keeps a layer printed below the bed's zero", () => {
+    const result = parseGcode(
+      "M83\nG1 Z-0.05\nG1 X10 E1\nG1 Y10 E1\nG1 Z0.15\nG1 X0 E1",
+      TEST_HEIGHT_RAMP,
+    );
+
+    expect(result.layerRanges.map((layer) => layer.vertexCount)).toEqual([4, 2]);
+  });
+
   it("previews arc-heavy builds at every printable layer", () => {
     const layers = Array.from(
       { length: 750 },

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import type { VaultConfigRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
+import { useSessionChange } from "@/lib/use-session-change";
 
 export type RetentionDraft = ReturnType<typeof useRetentionDraft>;
 
@@ -13,7 +13,7 @@ export function useRetentionDraft(
   parse: (text: string) => number | null,
 ) {
   const [draft, setDraft] = useState<{ text: string; base: EditingBase } | null>(null);
-  useEffect(() => onAuthChange(() => setDraft(null)), []);
+  useSessionChange(() => setDraft(null));
   const text = draft?.text ?? String(saved ?? 30);
   return {
     text,

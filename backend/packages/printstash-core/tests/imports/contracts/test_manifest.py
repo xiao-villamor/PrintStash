@@ -140,6 +140,11 @@ class TestCapturedField:
         with pytest.raises(CaptureContractError):
             CapturedField.from_dict({"value": "x", "origin": "scraped"}, "title")
 
+    @pytest.mark.parametrize("origin", [[], {}, None, 1])
+    def test_refuses_an_origin_that_is_not_text(self, origin: object) -> None:
+        with pytest.raises(CaptureContractError, match="origin is invalid"):
+            CapturedField.from_dict({"value": "x", "origin": origin}, "title")
+
     def test_refuses_an_unknown_key(self) -> None:
         with pytest.raises(CaptureContractError):
             CapturedField.from_dict(

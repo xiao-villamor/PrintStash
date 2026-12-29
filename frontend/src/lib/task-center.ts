@@ -366,9 +366,13 @@ function clampProgress(progress: number): number {
   return Math.max(0, Math.min(100, Math.round(progress)));
 }
 
-/** Summaries remain until explicit clearing; reading the store never expires work. */
+let newestFirst: { of: TaskItem[]; list: TaskItem[] } | null = null;
+
+/** The tasks, newest first. Every read returns the same list until one changes. */
 export function listTasks(): TaskItem[] {
-  return [...tasks].sort((a, b) => b.updatedAt - a.updatedAt);
+  if (newestFirst?.of !== tasks)
+    newestFirst = { of: tasks, list: tasks.toSorted((a, b) => b.updatedAt - a.updatedAt) };
+  return newestFirst.list;
 }
 
 type TaskText = string | MessageDescriptor;

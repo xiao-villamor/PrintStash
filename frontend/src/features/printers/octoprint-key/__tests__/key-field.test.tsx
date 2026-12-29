@@ -11,7 +11,7 @@ import type { OctoPrintKeyDecision } from "@/lib/api/octoprint-keys";
 import { aDiscoveredPrinter, aPrinter, aPrinterDiscovery } from "@/test-support/factories";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
-import { octoPrintAddress } from "../key-request";
+import { octoPrintAddress } from "../use-octoprint-key";
 
 const KEYS = "/api/v1/octoprint-key-requests";
 const ADDRESS = "http://192.168.1.41:5000";

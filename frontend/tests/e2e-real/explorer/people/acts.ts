@@ -108,6 +108,9 @@ function wantedBy(step: Overstep): Intent {
       const { collection } = step;
       return { do: "grant", person, grant: { collection, role: "admin", deep: true } };
     }
+    case "rename":
+    case "delete":
+      break;
   }
   const isRename = step.tries === "rename";
   if ("model" in step)
@@ -158,6 +161,9 @@ async function askedBy(desk: Desk, step: Overstep): Promise<Asked> {
       const path = await rightsPath(desk, to, step.collection);
       return { method: "PUT", path, body: { role: given.role, include_descendants: given.deep } };
     }
+    case "rename":
+    case "delete":
+      break;
   }
   const change = (method: string, path: string): Asked =>
     step.tries === "rename" ? { method, path, body: { name } } : { method: "DELETE", path };

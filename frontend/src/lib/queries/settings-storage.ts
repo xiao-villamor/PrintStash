@@ -2,7 +2,7 @@ import { useAuth } from "@/lib/auth-context";
 import type { EditingBase } from "@/types/editing";
 import { captureEditingBase } from "@/lib/api/editing";
 /** Public provider metadata and private reusable connections have separate remote owners. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { getStorageProviders } from "@/lib/api/config";
 import {
@@ -14,10 +14,11 @@ import {
   type StorageConnectionCreate,
   type StorageConnectionUpdate,
 } from "@/lib/api/storage-connections";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError, ApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { StorageConnection } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 export const storageConnectionKeys = { all: ["storage-connections"] as const };
 export const storageProviderKeys = { all: ["storage-providers"] as const };
@@ -75,11 +76,7 @@ export type StorageConnectionReview =
 export function useStorageConnectionCommand() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
-  const live = useRef(true);
+  const admin = useLatest(!!user?.is_superuser);
   const failed = useRef<ConnectionUpdateCommand | null>(null);
   const [review, setReview] = useState<StorageConnectionReview>({ phase: "idle" });
   const reviewRef = useRef(review);
@@ -91,37 +88,26 @@ export function useStorageConnectionCommand() {
     failed.current = null;
     changeReview({ phase: "idle" });
   }
-  const active = useRef<AbortController | null>(null);
   const [state, setState] = useState<StorageCommandState>({ status: "idle" });
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
-      active.current = null;
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       failed.current = null;
       changeReview({ phase: "retired" });
       setState({ status: "idle" });
-    });
-    return () => {
-      live.current = false;
-      failed.current = null;
-      active.current?.abort();
-      active.current = null;
-      release();
-    };
-  }, []);
+    },
+  });
   async function execute(
     command: StorageConnectionCommand,
     revised = false,
   ): Promise<StorageConnectionReceipt> {
-    if (!live.current) throw new DOMException("Storage connection view was disposed", "AbortError");
-    if (active.current) throw new Error("A storage connection command is already pending");
+    if (!lifecycle.isLive())
+      throw new DOMException("Storage connection view was disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("A storage connection command is already pending");
     requireSessionVersion(command.session);
     if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");
     if (!revised && reviewRef.current.phase !== "idle")
       throw new Error("Connection review is required");
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     setState({
       status: "pending",
       command:
@@ -189,14 +175,18 @@ export function useStorageConnectionCommand() {
           return previous;
         });
       }
-      if (live.current && active.current === controller && command.session === getSessionVersion())
+      if (
+        lifecycle.isLive() &&
+        lifecycle.owns(controller) &&
+        command.session === getSessionVersion()
+      )
         setState({ status: "success" });
       discardReview();
       return receipt;
     } catch (error) {
       if (
-        live.current &&
-        active.current === controller &&
+        lifecycle.isLive() &&
+        lifecycle.owns(controller) &&
         command.session === getSessionVersion() &&
         command.kind === "update"
       ) {
@@ -215,11 +205,15 @@ export function useStorageConnectionCommand() {
       }
       if (command.session === getSessionVersion() && storageReadDenied(parseApiError(error)))
         void client.invalidateQueries({ queryKey: storageConnectionKeys.all, exact: true });
-      if (live.current && active.current === controller && command.session === getSessionVersion())
+      if (
+        lifecycle.isLive() &&
+        lifecycle.owns(controller) &&
+        command.session === getSessionVersion()
+      )
         setState({ status: "error", error });
       throw error;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   async function readCurrent(adopt: boolean) {
@@ -227,10 +221,10 @@ export function useStorageConnectionCommand() {
     const previous = reviewRef.current;
     if (!intent || (previous.phase !== "required" && previous.phase !== "ready"))
       throw new Error("Connection review is unavailable");
-    if (!live.current || active.current) throw new Error("Connection editor is unavailable");
+    if (!lifecycle.isLive() || lifecycle.isBusy())
+      throw new Error("Connection editor is unavailable");
     requireSessionVersion(intent.session);
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     changeReview({ phase: "loading", id: intent.id, problem: previous.problem });
     const current = () => {
       requireSessionVersion(intent.session);
@@ -258,7 +252,7 @@ export function useStorageConnectionCommand() {
         });
       return snapshot;
     } catch (error) {
-      if (live.current && intent.session === getSessionVersion() && !controller.signal.aborted) {
+      if (lifecycle.isCurrent(intent.session) && !controller.signal.aborted) {
         if (storageReadDenied(parseApiError(error))) {
           failed.current = null;
           changeReview({ phase: "retired" });
@@ -267,7 +261,7 @@ export function useStorageConnectionCommand() {
       }
       throw error;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   async function saveRevised(payload?: StorageConnectionUpdate) {

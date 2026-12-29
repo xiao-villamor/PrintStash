@@ -27,6 +27,7 @@ import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { SearchSettings, SearchSettingsRead } from "@/types/search";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 function SettingsForm({
   initial,
@@ -43,13 +44,7 @@ function SettingsForm({
   const [review, setReview] = useState<
     null | { phase: "required" | "loading" } | { phase: "ready"; snapshot: SearchSettingsRead }
   >(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   const helpId = useId();
   const { models } = catalog;
   const { download: downloadSparse, settings: save, reviewSettings } = useSearchCommands();
@@ -84,14 +79,14 @@ function SettingsForm({
           { payload, base: captureEditingBase(target), session },
           {
             onSuccess: (result) => {
-              if (!live.current || session !== getSessionVersion()) return;
+              if (!lifecycle.isCurrent(session)) return;
               setOriginal(result);
               setDraft(result.settings);
               setReview(null);
               toast.success(t("aiSearch.settingsSaved"));
             },
             onError: (error) => {
-              if (!live.current || session !== getSessionVersion()) return;
+              if (!lifecycle.isCurrent(session)) return;
               const parsed = parseApiError(error);
               if ([0, 401, 403, 404, 412, 428].includes(parsed.status) || parsed.status >= 500)
                 setReview({ phase: "required" });
@@ -397,10 +392,9 @@ function SettingsForm({
                 setReview({ phase: "loading" });
                 try {
                   const snapshot = await reviewSettings(session);
-                  if (live.current && session === getSessionVersion())
-                    setReview({ phase: "ready", snapshot });
+                  if (lifecycle.isCurrent(session)) setReview({ phase: "ready", snapshot });
                 } catch (error) {
-                  if (!live.current || session !== getSessionVersion()) return;
+                  if (!lifecycle.isCurrent(session)) return;
                   setReview({ phase: "required" });
                   toast.error(error);
                 }

@@ -95,7 +95,7 @@ def _after_cursor(cursor: str | None):
         sort_name, row_id = json.loads(base64.urlsafe_b64decode(cursor.encode()))
     except (binascii.Error, ValueError, TypeError) as exc:
         raise OperationError("collection_cursor_invalid") from exc
-    if not isinstance(sort_name, str) or not isinstance(row_id, int):
+    if not isinstance(sort_name, str) or type(row_id) is not int:
         raise OperationError("collection_cursor_invalid")
     key = func.lower(Collection.name)
     return or_(key > sort_name, and_(key == sort_name, col(Collection.id) > row_id))

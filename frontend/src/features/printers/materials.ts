@@ -1,13 +1,13 @@
 /** Manual material editing uses its existing observation timestamp contract. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { checkFleetCompatibility } from "@/lib/api/fleet";
 import { getPrinterMaterialState, updatePrinterManualMaterialState } from "@/lib/api/printers";
 import { inspectSpoolmanOwnership } from "@/lib/api/spoolman";
 import { isEarlierApiInstant } from "@/lib/format";
-import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import type { ManualMaterialStateUpdate, PrinterMaterialStateRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export function printerMaterialsKey(id: number) {
   return ["printers", id, "material-state"] as const;
@@ -44,27 +44,17 @@ export function usePrinterMaterials(id: number) {
   const options = printerMaterialsOptions(id);
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
-  const live = useRef(true);
-  const command = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      command.current?.abort();
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
-    });
-    return () => {
-      live.current = false;
-      command.current?.abort();
-      release();
-    };
-  }, []);
-  const current = () => live.current && session === getSessionVersion();
+    },
+  });
+  const current = () => lifecycle.isCurrent(session);
   const query = useQuery({ ...options, enabled: !retired });
   async function save(payload: ManualMaterialStateUpdate) {
     if (!current()) throw new DOMException("Material editor was retired", "AbortError");
-    if (command.current) throw new Error("A material save is already pending");
-    const controller = new AbortController();
-    command.current = controller;
+    if (lifecycle.isBusy()) throw new Error("A material save is already pending");
+    const controller = lifecycle.begin();
     try {
       return await withSessionRequest(async (request) => {
         await client.cancelQueries({ queryKey: options.queryKey, exact: true });
@@ -85,7 +75,7 @@ export function usePrinterMaterials(id: number) {
         return receipt;
       }, controller.signal);
     } finally {
-      if (command.current === controller) command.current = null;
+      lifecycle.end(controller);
     }
   }
   return { query, save, current, retired };

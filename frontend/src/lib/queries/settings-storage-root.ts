@@ -1,8 +1,7 @@
 /** Explicit legacy-root enrollment keeps its reviewed role/path and private-session lifetime. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { enrollStorageRoot } from "@/lib/api/config";
-import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { settingsSystemKeys } from "@/lib/queries/settings-system";
@@ -10,6 +9,8 @@ import { storageWriteStateKey } from "@/lib/queries/storage-write-state";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { StorageRootRole, VaultConfigRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 export interface ReviewedStorageRoot {
   role: StorageRootRole;
@@ -18,37 +19,24 @@ export interface ReviewedStorageRoot {
 export function useStorageRootEnrollment() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
+  const admin = useLatest(!!user?.is_superuser);
   const [session] = useState(getSessionVersion);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setPending(false);
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, []);
+    },
+  });
   async function enroll(target: ReviewedStorageRoot) {
     requireSessionVersion(session);
-    if (!live.current || active.current)
+    if (!lifecycle.isLive() || lifecycle.isBusy())
       throw new DOMException("Storage enrollment unavailable", "AbortError");
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     setPending(true);
     function assertCurrent() {
       requireSessionVersion(session);
       controller.signal.throwIfAborted();
-      if (!live.current) throw new DOMException("Storage view disposed", "AbortError");
+      if (!lifecycle.isLive()) throw new DOMException("Storage view disposed", "AbortError");
       if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");
     }
     function assertReviewed() {
@@ -78,9 +66,8 @@ export function useStorageRootEnrollment() {
         void client.invalidateQueries({ queryKey: queryKeys.vaultConfig, exact: true });
       throw error;
     } finally {
-      if (active.current === controller) {
-        active.current = null;
-        if (live.current && session === getSessionVersion()) setPending(false);
+      if (lifecycle.end(controller)) {
+        if (lifecycle.isCurrent(session)) setPending(false);
       }
     }
   }

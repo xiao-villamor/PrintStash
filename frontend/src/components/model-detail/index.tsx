@@ -133,6 +133,7 @@ import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
 import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
 import { Localized } from "@/components/ui/localized";
+import { usePersisted } from "@/lib/use-persisted";
 
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
@@ -444,14 +445,11 @@ function ModelDetailPresentation({
     }
   }
 
-  useEffect(() => {
-    try {
-      if (preferredDetailSidebarWidth === null) localStorage.removeItem(DETAIL_SIDEBAR_STORAGE_KEY);
-      else localStorage.setItem(DETAIL_SIDEBAR_STORAGE_KEY, String(preferredDetailSidebarWidth));
-    } catch {
-      /* Storage can be unavailable in hardened browser contexts. */
-    }
-  }, [preferredDetailSidebarWidth]);
+  usePersisted(
+    "local",
+    DETAIL_SIDEBAR_STORAGE_KEY,
+    preferredDetailSidebarWidth === null ? null : String(preferredDetailSidebarWidth),
+  );
 
   useEffect(() => {
     const element = detailLayout.current;
@@ -1091,9 +1089,7 @@ function ModelDetailPresentation({
                       url={getAssetUrl(`/api/v1/files/${meshFile.id}/stl`)}
                       meshUrl={meshFile.viewer_mesh_url}
                       modelId={model.id}
-                      onControlsReady={(api) => {
-                        viewerControls.current = api;
-                      }}
+                      controls={viewerControls}
                       onReadyChange={setViewerReady}
                       onOrbit={clearCameraPreset}
                       onFailureChange={setPreviewFeedback}

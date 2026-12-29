@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useVaultConfigCommand } from "@/lib/queries/settings-config";
@@ -8,6 +7,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { VaultConfigRead, VaultConfigUpdate } from "@/types";
 import type { EditingBase } from "@/types/editing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type OidcDraft = Pick<
   VaultConfigRead,
@@ -65,25 +65,19 @@ export function useOidcEditor({
   const [secret, setSecretChange] = useState<SecretChange>(KEEP_SECRET);
   const [retired, setRetired] = useState(false);
   const command = useVaultConfigCommand();
-  const live = useRef(true);
   const generation = useRef(0);
   const saving = command.isPending;
   const saved = oidcDraft(config);
   const draft = edited ? chosenDraft : saved;
   const ready = Boolean(draft.oidc_issuer_url.trim() && draft.oidc_client_id.trim());
 
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       generation.current += 1;
       setSecretChange(KEEP_SECRET);
       setRetired(true);
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
 
   function change(patch: Partial<OidcDraft>) {
     generation.current += 1;
@@ -118,11 +112,11 @@ export function useOidcEditor({
         payload,
         base: reviewedBase ?? (edited ? base : captureEditingBase(config)),
       });
-      if (!live.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       if (captured === generation.current) reset(acknowledged);
       toast.success(uiText("Single sign-on settings saved."));
     } catch (error) {
-      if (!live.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       const { status } = parseApiError(error);
       const conflict = status === 412 || status === 428;
       if (conflict || status === 0 || status >= 500)
@@ -138,10 +132,9 @@ export function useOidcEditor({
     setReview({ phase: "loading", problem });
     try {
       const snapshot = await reload();
-      if (live.current && session === getSessionVersion())
-        setReview({ phase: "ready", problem, snapshot });
+      if (lifecycle.isCurrent(session)) setReview({ phase: "ready", problem, snapshot });
     } catch (error) {
-      if (!live.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       setReview({ phase: "required", problem });
       toast.error(error);
     }

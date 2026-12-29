@@ -39,6 +39,7 @@ from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import materials, production_attempts, spool_reservations
+from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
@@ -291,7 +292,7 @@ def _stage_start_refusal(
     if not spool_reservations.stage_execution_hold(session, job, reason, claimed=True):
         return False
     assert job.id is not None
-    job.state = PrintJobState.QUEUED
+    PRINT_JOB.enter(job, PrintJobState.QUEUED)
     if blocked_reason is not None:
         job.blocked_reason = blocked_reason
     job.provider_job_id = None

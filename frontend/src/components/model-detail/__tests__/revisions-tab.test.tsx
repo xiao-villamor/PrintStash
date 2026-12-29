@@ -248,6 +248,30 @@ describe("RevisionsTab", () => {
       ).toEqual([["20", "21"]]);
     });
 
+    it("offers to read print results again after they fail to load", async () => {
+      const user = userEvent.setup();
+      let broken = true;
+      renderRevisions({
+        startComparing: true,
+        routes: {
+          "GET /api/v1/models/1/artifact-outcomes": () =>
+            broken ? json({ detail: "boom" }, 500) : json([recorded]),
+        },
+      });
+
+      expect(await screen.findByText("Failed to load print jobs.")).toBeVisible();
+      expect(screen.queryByRole("row", { name: /^Print count/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("row", { name: /^File size/ })).toBeVisible();
+
+      broken = false;
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+
+      expect(
+        await within(await screen.findByRole("row", { name: /^Print count/ })).findByText("7"),
+      ).toBeVisible();
+      expect(screen.queryByText("Failed to load print jobs.")).not.toBeInTheDocument();
+    });
+
     it("ignores an outcome response for a removed selection", async () => {
       const first = aRevision();
       const second = aRevision({ id: 21, version: 2, gcode_revision_number: 2 });

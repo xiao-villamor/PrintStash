@@ -44,6 +44,7 @@ from app.db.models import (
     VaultAuditRunState,
     VaultAuditSeverity,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
@@ -1291,10 +1292,11 @@ def _apply_repair(session: Session, row: VaultAuditFinding, user_id: int) -> boo
             InboxItemState.RESOLVING,
             InboxItemState.IMPORTING,
         }:
-            item.state = (
+            PENDING_IMPORT.enter(
+                item,
                 InboxItemState.REVIEW
                 if item.manifest_json != "{}"
-                else InboxItemState.CAPTURED
+                else InboxItemState.CAPTURED,
             )
             item.error_code = None
             item.retryable = True

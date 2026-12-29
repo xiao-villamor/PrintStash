@@ -37,7 +37,7 @@ export function TrashRetentionForm({ preferences }: { preferences: VaultPreferen
       className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-4 py-3.5 text-sm sm:px-5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!saveDisabled) saveTrashRetention();
+        if (!saveDisabled) void saveTrashRetention();
       }}
     >
       <span className="grid size-8 shrink-0 place-items-center rounded-md bg-foreground/10 text-muted-foreground">

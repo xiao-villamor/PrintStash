@@ -4,10 +4,9 @@ import { StorageConnectionReview } from "@/components/storage-connection-review"
 import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import type { EditingBase } from "@/types/editing";
@@ -60,6 +59,7 @@ import type {
   StorageProvider,
   StorageProviderConfigValues,
 } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const PURPOSES: readonly StorageConnectionPurpose[] = ["library", "backup", "both"];
 const REMOTE_CATEGORIES = [
@@ -113,7 +113,6 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
   useUiLocale();
   const i18n = useI18n();
   const { user } = useAuth();
-  const live = useRef(true);
   const generation = useRef(0);
   const [retired, setRetired] = useState(false);
   const connectionQuery = useQuery({
@@ -156,9 +155,8 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
     Record<number, { base: EditingBase; error: ApiError }>
   >({});
 
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       generation.current += 1;
       setValues({});
       setName("");
@@ -168,12 +166,8 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
       setProbeFailures({});
       setPurpose("library");
       setRetired(true);
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
   const unavailable =
     disabled ||
     retired ||
@@ -183,7 +177,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
     !providerQuery.data;
   const editUnavailable = editing !== null && !connections.some((row) => row.id === editing.id);
   function current(session: number) {
-    return live.current && !retired && session === getSessionVersion();
+    return lifecycle.isLive() && !retired && session === getSessionVersion();
   }
 
   const selected = providers.find((provider) => provider.id === providerId);

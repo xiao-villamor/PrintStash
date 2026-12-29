@@ -179,7 +179,9 @@ def to_webp(
         raise ValueError("thumbnail_too_large") from exc
 
 
-_BEGIN_RE = re.compile(r";\s*thumbnail begin\s+(\d+)x(\d+)\s+(\d+)", re.IGNORECASE)
+_BEGIN_RE = re.compile(
+    r";\s*thumbnail begin\s+(\d{1,9})x(\d{1,9})\s+(\d{1,9})", re.IGNORECASE
+)
 _END_RE = re.compile(r";\s*thumbnail end", re.IGNORECASE)
 
 # Slicers embed thumbnails in the comment header before any print moves.

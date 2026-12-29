@@ -27,14 +27,13 @@ import { deliverySummary } from "./delivery-summary";
 import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import { onAuthChange } from "@/lib/auth-store";
 
 import { knownUiText } from "@/lib/locale";
 import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/link";
 import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -85,6 +84,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { useSessionChange } from "@/lib/use-session-change";
 
 function acceptsPrint(printer: PrinterRead, format: ReturnType<typeof printArtifactFormat> | null) {
   return (
@@ -317,20 +317,16 @@ export function SendToButtons({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef<number | null>(null);
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        submitting.current = null;
-        setSending(false);
-        setError(null);
-        setMismatchReview(null);
-        directRetryProofs.current.clear();
-        setRetiredDirectIds([]);
-        setSpoolChoice(null);
-        setRejectedSpoolTarget(undefined);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    submitting.current = null;
+    setSending(false);
+    setError(null);
+    setMismatchReview(null);
+    directRetryProofs.current.clear();
+    setRetiredDirectIds([]);
+    setSpoolChoice(null);
+    setRejectedSpoolTarget(undefined);
+  });
   // Send failures live in local `error`; surface a printers load failure too.
   const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 

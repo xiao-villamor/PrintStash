@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Box, Search } from "lucide-react";
 
@@ -12,13 +12,16 @@ import { sharedModelThumbnailUrl } from "@/lib/api/sharing";
 import { userMessage } from "@/lib/errors";
 import { StaticLink } from "@/lib/link";
 import { uiText } from "@/lib/locale";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { useSearchParams } from "@/lib/navigation";
 import { sharedModelsOptions } from "@/lib/queries/sharing";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { useOverflow } from "@/lib/use-overflow";
+import { usePageScroll } from "@/lib/use-page-scroll";
 import { cn } from "@/lib/utils";
 import type { SharedCollectionRead, SharedCover, SharedModelSummary } from "@/types/sharing";
 import { PublicImage } from "./public-image";
+import { useSharedSearch } from "./use-shared-search";
 
-const SEARCH_PAUSE_MS = 250;
 const README_HEIGHT = 192;
 
 export function SharedCollectionView({
@@ -32,10 +35,8 @@ export function SharedCollectionView({
   top: number;
   onLeave: (place: { search: string; top: number }) => void;
 }) {
-  useLayoutEffect(() => window.scrollTo(0, top), [top]);
-  useEffect(() => {
-    document.title = `${collection.name} · PrintStash`;
-  }, [collection.name]);
+  usePageScroll(top);
+  useDocumentTitle(`${collection.name} · PrintStash`);
   const search = useSearchParams().toString();
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -90,18 +91,8 @@ function CollectionCover({ token, cover }: { token: string; cover: SharedCover }
 
 function SharedReadme({ source }: { source: string }) {
   const content = useRef<HTMLDivElement>(null);
-  const [overflows, setOverflows] = useState(false);
+  const overflows = useOverflow(content, README_HEIGHT);
   const [expanded, setExpanded] = useState(false);
-  useLayoutEffect(() => {
-    const element = content.current;
-    if (!element) return;
-    const measure = () => setOverflows(element.scrollHeight > README_HEIGHT);
-    measure();
-    if (!("ResizeObserver" in window)) return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [source]);
   return (
     <div className="mt-3 max-w-[75ch]">
       <div className="overflow-hidden" style={expanded ? undefined : { maxHeight: README_HEIGHT }}>
@@ -123,40 +114,6 @@ function SharedReadme({ source }: { source: string }) {
       )}
     </div>
   );
-}
-
-function useSharedSearch() {
-  const path = usePathname();
-  const params = useSearchParams();
-  const router = useRouter();
-  const search = params.get("q") ?? "";
-  const [draft, setDraft] = useState(search);
-  const pause = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (pause.current) clearTimeout(pause.current);
-    },
-    [],
-  );
-  function commit(value: string) {
-    if (pause.current) clearTimeout(pause.current);
-    const text = value.trim();
-    router.replace(text ? `${path}?${new URLSearchParams({ q: text })}` : path);
-  }
-  return {
-    search,
-    draft,
-    commit,
-    type(value: string) {
-      setDraft(value);
-      if (pause.current) clearTimeout(pause.current);
-      pause.current = setTimeout(() => commit(value), SEARCH_PAUSE_MS);
-    },
-    clear() {
-      setDraft("");
-      commit("");
-    },
-  };
 }
 
 function SharedModels({ token, onOpen }: { token: string; onOpen: () => void }) {

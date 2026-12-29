@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { onAuthChange } from "@/lib/auth-store";
+import { useState } from "react";
 import { useSettingsTrashCommand, type TrashRowKey } from "@/lib/queries/settings-trash";
+import { useSessionChange } from "@/lib/use-session-change";
 
 /**
  * What the Trash is busy with: the typed identity of the single entry being purged, or a
@@ -21,6 +21,6 @@ export function isModelPurge(operation: TrashBusy | null): operation is TrashRow
 export function useTrashOperation() {
   const command = useSettingsTrashCommand();
   const [busy, setBusy] = useState<TrashBusy | null>(null);
-  useEffect(() => onAuthChange(() => setBusy(null)), []);
+  useSessionChange(() => setBusy(null));
   return { command, busy, setBusy };
 }

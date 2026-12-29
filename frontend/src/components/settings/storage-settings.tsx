@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArtifactCacheCard } from "@/components/artifact-cache-card";
 import { SettingsCard } from "@/components/settings-card";
 import type { SystemStatus } from "@/components/settings/use-system-status";
@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { TabBar } from "@/components/ui/tabs";
 import { VaultMigrationPanel } from "@/components/vault-migration-panel";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { useI18n } from "@/lib/i18n";
+import { useSessionChange } from "@/lib/use-session-change";
 
 /** Where the Vault keeps its files. The open tab and migration plan outlast a visit elsewhere. */
 export function StorageSettings({ active, system }: { active: boolean; system: SystemStatus }) {
@@ -21,14 +21,10 @@ export function StorageSettings({ active, system }: { active: boolean; system: S
   useLayoutEffect(() => {
     if (migrationOpen) migrationTrigger.current?.scrollIntoView({ block: "start" });
   }, [migrationOpen]);
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setStorageTab("location");
-        setMigrationOpen(false);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    setStorageTab("location");
+    setMigrationOpen(false);
+  });
   if (!active) return null;
   return (
     <div className="settings-storage space-y-5">
