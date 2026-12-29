@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 
 import httpx
 import pytest
@@ -61,10 +62,24 @@ class TestNativeQueue:
                 return httpx.Response(200, json={"sessionKey": "test-key"})
             if request.url.path == "/machine/disconnect":
                 return httpx.Response(204)
+            if request.url.path == "/machine/status":
+                status = {2: "processing", 3: "paused", 4: "processing", 5: "paused"}
+                state = status.get(len(calls), "idle")
+                return httpx.Response(200, json={"state": {"status": state}})
             if request.url.path == "/v1/login":
                 return httpx.Response(
                     200, json={"status": 1, "data": {"token": "abcd"}}
                 )
+            if request.url.path == "/v1/printer/runningstatus":
+                return httpx.Response(
+                    200, json={"status": 1, "data": {"running_status": "idle"}}
+                )
+            if (
+                request.url.path == "/api/v1/print_job/state"
+                and request.method == "GET"
+            ):
+                state = "paused" if len(calls) == 2 else "printing"
+                return httpx.Response(200, json=state)
             if request.url.path == "/detail":
                 return httpx.Response(
                     200,
@@ -84,7 +99,16 @@ class TestNativeQueue:
             calls.append(request)
             if config == DUET:
                 assert request.headers["X-Session-Key"] == "test-key"
-                return httpx.Response(201 if request.method == "PUT" else 200)
+                if request.method == "PUT":
+                    return httpx.Response(201)
+                reply = {
+                    b"M25": "Printing paused at X1.0 Y1.0 Z1.0",
+                    b"M24": "Printing resumed",
+                    b"M0": "",
+                }.get(
+                    request.content, "File 0:/gcodes/cube.gcode selected for printing"
+                )
+                return httpx.Response(200, text=reply)
             if config == RAISE:
                 assert request.url.params["token"] == "abcd"
                 return httpx.Response(200, json={"status": 1})
@@ -123,12 +147,13 @@ class TestNativeQueue:
             ] == ["pause", "continue", "cancel"]
         elif config == DUET:
             assert (
-                routes == ["/machine/file/0:/gcodes/cube.gcode"] + ["/machine/code"] * 4
+                routes == ["/machine/file/0:/gcodes/cube.gcode"] + ["/machine/code"] * 5
             )
             assert [r.content for r in calls[1:]] == [
                 b'M32 "0:/gcodes/cube.gcode"',
                 b"M25",
                 b"M24",
+                b"M25",
                 b"M0",
             ]
         elif config == RAISE:
@@ -149,9 +174,9 @@ class TestNativeQueue:
         else:
             assert routes == ["/api/v1/print_job"] + ["/api/v1/print_job/state"] * 3
             assert [json.loads(r.content) for r in calls[1:]] == [
-                "pause",
-                "print",
-                "abort",
+                {"target": "pause"},
+                {"target": "print"},
+                {"target": "abort"},
             ]
 
     @pytest.mark.asyncio
@@ -221,7 +246,6 @@ class TestNativeQueue:
             (FLASH, '{"code":0,"code":0}'),
             (FLASH, "[]"),
             (FLASH, '{"code":45}'),
-            (DUET, "error"),
             (RAISE, '{"status":false}'),
             (UM, ""),
         ],
@@ -236,6 +260,11 @@ class TestNativeQueue:
                 return httpx.Response(
                     200, json={"status": 1, "data": {"token": "abcd"}}
                 )
+            if (
+                request.url.path == "/api/v1/print_job/state"
+                and request.method == "GET"
+            ):
+                return httpx.Response(200, json="printing")
             return httpx.Response(200, text=body)
 
         queue = NativeQueue(
@@ -244,6 +273,105 @@ class TestNativeQueue:
         with pytest.raises(ProviderError) as error:
             await queue.pause()
         assert error.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply", "started"),
+        [
+            pytest.param("File 0:/gcodes/a.gcode selected for printing", True, id="ok"),
+            pytest.param(
+                "Error: File 0:/gcodes/a.gcode selected for printing\nBad command",
+                True,
+                id="macro-error",
+            ),
+            pytest.param(
+                "File 0:/gcodes/b.gcode selected for printing", False, id="other-file"
+            ),
+            pytest.param("Error: a file is already being printed", False, id="busy"),
+            pytest.param("", False, id="cancelled-code"),
+        ],
+    )
+    async def test_reads_the_reply_to_a_duet_start(self, reply, started):
+        codes = []
+
+        def answer(request):
+            match request.url.path:
+                case "/machine/connect":
+                    return httpx.Response(200, json={"sessionKey": "test-key"})
+                case "/machine/disconnect":
+                    return httpx.Response(204)
+            codes.append(request.content)
+            return httpx.Response(200, text=reply)
+
+        queue = NativeQueue(DUET, "enabled", transport=httpx.MockTransport(answer))
+        expectation = (
+            nullcontext()
+            if started
+            else pytest.raises(ProviderError, match="dispatch_outcome_unknown")
+        )
+        with expectation:
+            await queue.start("a.gcode")
+        assert codes == [b'M32 "0:/gcodes/a.gcode"']
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "readings",
+        [
+            pytest.param([("processing", "a.gcode")], id="never-paused"),
+            pytest.param(
+                [("processing", "a.gcode"), ("paused", "b.gcode")], id="another-print"
+            ),
+        ],
+    )
+    async def test_a_duet_print_that_did_not_pause_is_not_cancelled(
+        self, monkeypatch, readings
+    ):
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        monkeypatch.setattr(native_queue, "_DUET_CONTROL_S", 0.05)
+        shown, codes = list(readings), []
+
+        def answer(request):
+            match request.url.path:
+                case "/machine/connect":
+                    return httpx.Response(200, json={"sessionKey": "test-key"})
+                case "/machine/disconnect":
+                    return httpx.Response(204)
+                case "/machine/status":
+                    status, name = shown.pop(0) if len(shown) > 1 else shown[0]
+                    job = {"file": {"fileName": f"0:/gcodes/{name}"}}
+                    return httpx.Response(
+                        200, json={"state": {"status": status}, "job": job}
+                    )
+            codes.append(request.content)
+            return httpx.Response(200, text="Error: M25: refused")
+
+        with pytest.raises(ProviderError):
+            await NativeQueue(
+                DUET, "enabled", transport=httpx.MockTransport(answer)
+            ).cancel()
+        assert codes == [b"M25"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["/v1/login", "/v1/printer/runningstatus"])
+    async def test_an_unreachable_raise3d_receives_no_start(self, path):
+        starts = []
+
+        def answer(request):
+            if request.url.path == path:
+                raise httpx.ReadTimeout("no answer")
+            if request.url.path == "/v1/login":
+                return httpx.Response(
+                    200, json={"status": 1, "data": {"token": "abcd"}}
+                )
+            starts.append(request)
+            return httpx.Response(200, json={"status": 1})
+
+        with pytest.raises(ProviderError) as error:
+            await NativeQueue(
+                RAISE, "enabled", transport=httpx.MockTransport(answer)
+            ).start("a.gcode")
+        assert error.value.code == "printer_did_not_answer"
+        assert not starts
 
     @pytest.mark.asyncio
     async def test_requires_pairing_for_ultimaker(self):

@@ -71,6 +71,7 @@ _STATES = {
     "off": "attention",
     "halted": "attention",
 }
+_CLOSING = ("busy", "cancelling", "changingTool")
 
 
 def _mapping(value: object) -> dict[str, Any]:
@@ -103,7 +104,7 @@ def _last_result(
 ) -> tuple[str, str | None, int | None]:
     name = _filename(job.get("lastFileName"), password, key)
     duration = _counter(job.get("lastDuration"))
-    file = job.get("file", {})
+    file = job.get("file") if job.get("file") is not None else {}
     if (
         name
         and duration is not None
@@ -261,6 +262,7 @@ class DuetClient(PollingMonitor):
         self.config = DuetConfig(base_url, password)
         self._timeout = httpx.Timeout(timeout)
         self._transport = transport
+        self._last_job: dict[str, Any] | None = None
 
     @classmethod
     def from_config(
@@ -323,14 +325,51 @@ class DuetClient(PollingMonitor):
             ) from None
 
     async def _poll(self) -> dict[str, Any]:
-        config = self._require_config(DuetConfig)
-        origin = duet_address(config.base_url)
         async with (
             poll_transport(self._transport) as transport,
             self.session(transport) as key,
         ):
-            status = await self._get(transport, origin.join("/machine/status"), key=key)
-            return _normalize(_object(status), config.password, key)
+            model = await self._model(transport, key)
+            return self._following(model, self._normalized(model, key))
+
+    async def read(
+        self, transport: httpx.AsyncBaseTransport, key: str
+    ) -> dict[str, Any]:
+        """Read the status inside a session that the caller holds."""
+        return self._normalized(await self._model(transport, key), key)
+
+    async def _model(
+        self, transport: httpx.AsyncBaseTransport, key: str
+    ) -> dict[str, Any]:
+        origin = duet_address(self._require_config(DuetConfig).base_url)
+        reply = await self._get(transport, origin.join("/machine/status"), key=key)
+        return _object(reply)
+
+    def _normalized(self, model: dict[str, Any], key: str) -> dict[str, Any]:
+        return _normalize(model, self._require_config(DuetConfig).password, key)
+
+    def _following(
+        self, model: dict[str, Any], status: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Hold the last reading of a print until the board can say how it ended.
+
+        It cancels and runs its closing macro first, and it can turn idle a moment
+        before DSF publishes the result, so one idle reading without it is held too.
+        """
+        stats = status["print_stats"]
+        job = {key: status[key] for key in ("print_stats", "virtual_sdcard")}
+        if stats["state"] in ("printing", "paused"):
+            self._last_job = job
+            return status
+        held = self._last_job
+        native = _mapping(model.get("state")).get("status")
+        if native not in _CLOSING:
+            self._last_job = None
+        if held is None or native not in (*_CLOSING, "idle"):
+            return status
+        if native == "idle" and stats["filename"] == held["print_stats"]["filename"]:
+            return status
+        return {**status, **held}
 
     @asynccontextmanager
     async def session(self, transport: httpx.AsyncBaseTransport) -> AsyncGenerator[str]:

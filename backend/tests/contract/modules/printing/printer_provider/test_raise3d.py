@@ -6,7 +6,12 @@ from collections.abc import Iterator
 
 import httpx
 import pytest
-from printstash_core.printers.models import ProviderError, TemperatureSnapshot
+from printstash_core.printers.models import (
+    ProviderError,
+    Raise3DConfig,
+    TemperatureSnapshot,
+)
+from printstash_core.printers.native_queue import NativeQueue
 from printstash_core.printers.raise3d import Raise3DClient
 from printstash_core_testkit import start_server
 from printstash_core_testkit.mock_raise3d import (
@@ -28,6 +33,69 @@ def printer() -> Iterator[tuple[str, Raise3DDevice]]:
         yield server.base_url, device
     finally:
         server.stop()
+
+
+@pytest.fixture
+def writable() -> Iterator[tuple[NativeQueue, Raise3DDevice, Raise3DClient]]:
+    app, device = create_app(allow_writes=True)
+    device.uploaded, device.name = b"G28", "part.gcode"
+    server = start_server(app)
+    try:
+        config = Raise3DConfig(server.base_url, device.password)
+        yield NativeQueue(config, "enabled"), device, Raise3DClient.from_config(config)
+    finally:
+        server.stop()
+
+
+@pytest.mark.asyncio
+class TestRaise3DQueue:
+    @pytest.mark.parametrize("state", ["idle", "stopped"])
+    async def test_starts_on_a_free_printer(self, writable, state) -> None:
+        queue, device, client = writable
+        device.status = state
+
+        await queue.start("part.gcode")
+
+        assert device.starts == 1
+        assert (await client.query_snapshot()).filename == "part.gcode"
+
+    @pytest.mark.parametrize(
+        ("state", "reason"),
+        [
+            pytest.param("completed", "printer_not_ready", id="finished-view"),
+            pytest.param("error", "printer_not_ready", id="error"),
+            pytest.param("busy", "printer_busy", id="busy"),
+            pytest.param("running", "printer_busy", id="running"),
+            pytest.param("paused", "printer_busy", id="paused"),
+        ],
+    )
+    async def test_says_why_no_start_was_sent(self, writable, state, reason) -> None:
+        queue, device, _ = writable
+        device.status = state
+
+        with pytest.raises(ProviderError) as error:
+            await queue.start("part.gcode")
+
+        assert error.value.code == reason
+        assert device.starts == 0
+
+    async def test_a_refused_start_is_uncertain(self, writable) -> None:
+        queue, device, _ = writable
+        device.status = "idle"
+
+        with pytest.raises(ProviderError) as error:
+            await queue.start("other.gcode")
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert device.starts == 0
+
+    async def test_shows_a_control_being_carried_out(self, writable) -> None:
+        queue, _, client = writable
+
+        await queue.pause()
+
+        assert (await client.query_snapshot()).state == "busy"
+        assert (await client.query_snapshot()).state == "paused"
 
 
 @pytest.mark.asyncio

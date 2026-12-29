@@ -8,7 +8,12 @@ from uuid import UUID
 
 import httpx
 import pytest
-from printstash_core.printers.models import TemperatureSnapshot
+from printstash_core.printers.models import (
+    ProviderError,
+    TemperatureSnapshot,
+    UltiMakerConfig,
+)
+from printstash_core.printers.native_queue import NativeQueue
 from printstash_core.printers.ultimaker import UltiMakerClient
 from printstash_core_testkit import start_server
 from printstash_core_testkit.mock_ultimaker import (
@@ -33,6 +38,88 @@ def printer() -> Iterator[tuple[str, UltiMakerDevice]]:
         yield server.base_url, device
     finally:
         server.stop()
+
+
+@pytest.mark.asyncio
+class TestUltiMakerQueue:
+    async def test_submits_a_print(self, tmp_path, printer) -> None:
+        url, device = printer
+        device.status = "idle"
+        path = tmp_path / "part.gcode"
+        path.write_bytes(b"G28")
+
+        await NativeQueue(UltiMakerConfig(url), "user:secret").submit(path, path.name)
+
+        assert device.submissions == [b"G28"]
+        device.advance()
+        snapshot = await UltiMakerClient(url).query_snapshot()
+        assert (snapshot.state, snapshot.filename) == ("printing", path.name)
+        assert snapshot.print.run_id == device.job_id
+
+    @pytest.mark.parametrize(
+        ("pairing", "state"),
+        [
+            pytest.param("user:other", "idle", id="pairing"),
+            pytest.param("user:secret", "wait_cleanup", id="cleanup"),
+        ],
+    )
+    async def test_a_refused_print_is_uncertain(
+        self, tmp_path, printer, pairing, state
+    ) -> None:
+        url, device = printer
+        device.status = state
+        path = tmp_path / "part.gcode"
+        path.write_bytes(b"G28")
+
+        with pytest.raises(ProviderError) as error:
+            await NativeQueue(UltiMakerConfig(url), pairing).submit(path, path.name)
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert device.submissions == []
+
+    @pytest.mark.parametrize(
+        ("action", "state", "sent", "reached"),
+        [
+            pytest.param("pause", "printing", "pause", "paused", id="pause"),
+            pytest.param("resume", "paused", "print", "printing", id="resume"),
+            pytest.param("cancel", "printing", "abort", "aborted", id="cancel"),
+            pytest.param(
+                "cancel", "resuming", "abort", "aborted", id="cancel-resuming"
+            ),
+        ],
+    )
+    async def test_controls_a_print(
+        self, printer, action, state, sent, reached
+    ) -> None:
+        url, device = printer
+        device.status = state
+
+        await getattr(NativeQueue(UltiMakerConfig(url), "user:secret"), action)()
+
+        assert device.controls == [sent]
+        device.advance()
+        assert device.status == reached
+
+    @pytest.mark.parametrize(
+        ("action", "state"),
+        [
+            pytest.param("pause", "resuming", id="pause-resuming"),
+            pytest.param("pause", "paused", id="pause-paused"),
+            pytest.param("resume", "pausing", id="resume-pausing"),
+            pytest.param("cancel", "wait_cleanup", id="cancel-finished"),
+            pytest.param("cancel", "idle", id="cancel-idle"),
+        ],
+    )
+    async def test_sends_no_control_out_of_turn(self, printer, action, state) -> None:
+        url, device = printer
+        device.status = state
+
+        with pytest.raises(ProviderError) as error:
+            await getattr(NativeQueue(UltiMakerConfig(url), "user:secret"), action)()
+
+        assert error.value.code == "provider_command_rejected"
+        assert device.controls == []
+        assert device.status == state
 
 
 @pytest.mark.asyncio

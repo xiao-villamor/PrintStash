@@ -44,6 +44,9 @@ _JOB_STATES = {
 }
 
 
+_JOB_STATE_PATH = "/api/v1/print_job/state"
+
+
 def ultimaker_address(value: str) -> httpx.URL:
     return monitor_address(value, "ultimaker")
 
@@ -277,7 +280,7 @@ class UltiMakerClient(PollingMonitor):
                     code="provider_authentication_failed",
                 )
             if response.status_code == 404:
-                if url.path == "/api/v1/print_job":
+                if url.path in ("/api/v1/print_job", _JOB_STATE_PATH):
                     return None
                 raise ProviderError(
                     "ultimaker_endpoint_not_supported",
@@ -311,6 +314,11 @@ class UltiMakerClient(PollingMonitor):
             raise ProviderError(
                 "ultimaker_transport_error", code="provider_transport_error"
             ) from None
+
+    async def job_state(self) -> object:
+        """The state of the current job in the printer's own word, or None."""
+        async with self._connection() as (transport, origin):
+            return await self._get(transport, origin.join(_JOB_STATE_PATH))
 
     async def _status(self) -> dict[str, Any]:
         async with self._connection() as (transport, origin):
