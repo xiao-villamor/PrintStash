@@ -34,6 +34,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { useCollectionsPaneMotion } from "./use-collections-pane-motion";
 import { PendingSidebar, SavedViewsSidebar } from "@/components/context-panels";
+import { usePersisted } from "@/lib/use-persisted";
 
 declare module "react" {
   interface CSSProperties {
@@ -87,13 +88,7 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
     (value: number) => updateWidth(Math.max(0, Math.min(maximumWidth, value))),
     [maximumWidth],
   );
-  useEffect(() => {
-    try {
-      localStorage.setItem("ps-sidebar-width", String(preferredWidth));
-    } catch {
-      /* Session preference remains usable. */
-    }
-  }, [preferredWidth]);
+  usePersisted("local", "ps-sidebar-width", String(preferredWidth));
   const [preference, setPreference] = useState(() => storedPreference(storageKey));
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [breadcrumbHost, attachBreadcrumbs] = useState<HTMLDivElement | null>(null);
@@ -120,14 +115,11 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
         : "collections";
   const requestedHere = requestedMode?.scope === routeScope;
   const open = home ? requestedHere : (!settings || requestedHere) && (preference ?? true);
-  useEffect(() => {
-    if (preference === null) return;
-    try {
-      localStorage.setItem(storageKey, preference ? "open" : "closed");
-    } catch {
-      /* The pane remains usable without persistent preferences. */
-    }
-  }, [storageKey, preference]);
+  usePersisted(
+    "local",
+    storageKey,
+    preference === null ? undefined : preference ? "open" : "closed",
+  );
   const value = useMemo<CollectionsPaneState>(
     () => ({
       host,
@@ -395,13 +387,7 @@ function SearchSidebar() {
     if (!trimmed || trimmed.length > 512) return;
     setRecent((previous) => [trimmed, ...previous.filter((item) => item !== trimmed)].slice(0, 8));
   }
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify(recent));
-    } catch {
-      /* Recent queries remain usable in this tab when storage is unavailable. */
-    }
-  }, [key, recent]);
+  usePersisted("local", key, JSON.stringify(recent));
   return (
     <aside aria-label={uiText("Search panel")} className="flex h-full w-full shrink-0 flex-col">
       <h2 className="flex h-12 shrink-0 items-center px-4 font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">

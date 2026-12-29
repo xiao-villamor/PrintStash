@@ -180,8 +180,17 @@ def extract_next_data(html: str) -> Any | None:
         return None
     try:
         return json.loads(match.group(1).strip())
-    except json.JSONDecodeError:
+    except ValueError, RecursionError:
         return None
+
+
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _entries(value: Any) -> list[dict[str, Any]]:
+    rows = value if isinstance(value, list) else []
+    return [row for row in rows if isinstance(row, dict)]
 
 
 def pick_printables_pack(packs: Any) -> str | None:
@@ -201,25 +210,29 @@ def pick_printables_pack(packs: Any) -> str | None:
     return None
 
 
+def _download_output(payload: Any) -> dict[str, Any]:
+    """Return the download output, empty when GraphQL answered only with errors."""
+    data = _object(_object(payload).get("data"))
+    return _object(_object(data.get("getDownloadLink")).get("output"))
+
+
 def printables_link_from_output(payload: Any) -> str | None:
-    result = (payload or {}).get("data", {}).get("getDownloadLink") or {}
-    output = result.get("output") or {}
+    output = _download_output(payload)
     if isinstance(output.get("link"), str):
         return output["link"]
-    for entry in output.get("files") or []:
-        if isinstance(entry, dict) and isinstance(entry.get("link"), str):
+    for entry in _entries(output.get("files")):
+        if isinstance(entry.get("link"), str):
             return entry["link"]
     return None
 
 
 def printables_links_from_output(payload: Any) -> list[str]:
     """Return per-file Printables links, or the single output link as fallback."""
-    result = (payload or {}).get("data", {}).get("getDownloadLink") or {}
-    output = result.get("output") or {}
+    output = _download_output(payload)
     links = [
         entry["link"]
-        for entry in output.get("files") or []
-        if isinstance(entry, dict) and isinstance(entry.get("link"), str)
+        for entry in _entries(output.get("files"))
+        if isinstance(entry.get("link"), str)
     ]
     if links:
         return links
@@ -232,8 +245,8 @@ def printables_files_from_print(print_obj: dict[str, Any]) -> list[ModelFile]:
     """Normalize Printables file buckets into selectable model files."""
     files: list[ModelFile] = []
     for field, file_type in PRINTABLES_FILE_CATEGORIES:
-        for entry in print_obj.get(field) or []:
-            if isinstance(entry, dict) and entry.get("id"):
+        for entry in _entries(print_obj.get(field)):
+            if entry.get("id"):
                 size = entry.get("fileSize")
                 files.append(
                     ModelFile(
@@ -367,8 +380,8 @@ def makerworld_instance_id(design: Any) -> str | None:
         return None
     if design.get("defaultInstanceId"):
         return str(design["defaultInstanceId"])
-    for instance in design.get("instances") or []:
-        if isinstance(instance, dict) and instance.get("id"):
+    for instance in _entries(design.get("instances")):
+        if instance.get("id"):
             return str(instance["id"])
     return None
 
@@ -377,7 +390,7 @@ def makerworld_collection_title(next_data: Any, collection_id_value: str) -> str
     """Normalize a MakerWorld favorite/collection title with stable fallback."""
     title = f"Collection {collection_id_value}"
     try:
-        props = next_data["props"]["pageProps"]
+        props = _object(next_data["props"]["pageProps"])
         meta = props.get("favorite") or props.get("collection") or {}
         if isinstance(meta, dict) and (meta.get("title") or meta.get("name")):
             title = str(meta.get("title") or meta.get("name"))

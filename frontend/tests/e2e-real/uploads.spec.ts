@@ -25,16 +25,16 @@ test.describe("uploads", () => {
     const name = `e2e-job-reconnect-${Date.now()}`;
     let disconnected = true;
     let connections = 0;
-    const closeConnections: Array<() => void> = [];
+    const closeConnections: Array<() => Promise<void>> = [];
     await page.routeWebSocket("**/api/v1/events/ws?*", (socket) => {
       connections += 1;
       const server = socket.connectToServer();
       server.onMessage((message) => {
         if (!disconnected) socket.send(message);
       });
-      closeConnections.push(() => {
-        socket.close({ code: 1001, reason: "Simulated connection loss" });
-        server.close({ code: 1001, reason: "Simulated connection loss" });
+      closeConnections.push(async () => {
+        await socket.close({ code: 1001, reason: "Simulated connection loss" });
+        await server.close({ code: 1001, reason: "Simulated connection loss" });
       });
     });
     await page.route(/\/api\/v1\/jobs(?:\?.*)?$/, (route) =>
@@ -68,7 +68,7 @@ test.describe("uploads", () => {
     const previousConnections = connections;
 
     disconnected = false;
-    closeConnections.forEach((close) => close());
+    await Promise.all(closeConnections.map((close) => close()));
 
     await expect.poll(() => connections).toBeGreaterThan(previousConnections);
     await expect(task.getByText("completed", { exact: true })).toBeVisible();

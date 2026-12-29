@@ -1,13 +1,5 @@
 import { Loader2, Scan } from "lucide-react";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useMemo,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { lazy, Suspense, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { RangeSegments } from "@/components/ui/range-segments";
 import { Switch } from "@/components/ui/switch";
@@ -34,7 +26,7 @@ import { useMeshSource, type MeshSource } from "@/lib/use-mesh-source";
 import { stlPreviewMessage } from "@/lib/use-stl-preview";
 import type { DesignVersionRead, FileRead } from "@/types";
 import { pairVersionParts, type PartPair } from "./geometry-pairing";
-import type { GeometryDiffView, GeometryDiffViewerProps } from "./geometry-diff-viewer";
+import type { GeometryDiffView, GeometryDiffViewerProps, SceneFit } from "./geometry-diff-viewer";
 import { versionTag } from "./version-format";
 
 const GeometryDiffViewer = lazy(() =>
@@ -297,11 +289,7 @@ function Measured({
   const [view, setView] = useState<GeometryDiffView>("deviation");
   const [tolerance, setTolerance] = useState<DeviationTolerance>(DEFAULT_TOLERANCE);
   const [showRemoved, setShowRemoved] = useState(true);
-  const [fit, setFit] = useState<{ run: () => void } | null>(null);
-  const onFitReady = useCallback(
-    (run: () => void) => setFit((current) => (current?.run === run ? current : { run })),
-    [],
-  );
+  const [fit, setFit] = useState<SceneFit | null>(null);
   const diff = useGeometryDiff(referenceSoup, compareSoup, placement, props.seams.createWorker);
   const Scene = props.seams.Scene ?? GeometryDiffViewer;
   const [shown, setShown] = useState<Extract<GeometryDiff, { state: "ready" }> | null>(null);
@@ -345,7 +333,7 @@ function Measured({
               range={summary.range}
               showRemoved={showRemoved}
               names={props.names}
-              onFitReady={onFitReady}
+              fitControl={setFit}
             />
           </Suspense>
         ) : (
@@ -411,7 +399,7 @@ function SceneControls({
 }: {
   view: GeometryDiffView;
   onView: (view: GeometryDiffView) => void;
-  fit: { run: () => void } | null;
+  fit: SceneFit | null;
 }) {
   return (
     <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-3">

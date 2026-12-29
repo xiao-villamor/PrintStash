@@ -427,8 +427,9 @@ class TestRequiredTypeCheck:
             "scripts/check_type_scope.py",
             "scripts/architecture.py",
             "scripts/check_sizes.py",
+            "scripts/check_effects.py",
         ],
-        ids=["migrations", "type-scope", "private-names", "sizes"],
+        ids=["migrations", "type-scope", "private-names", "sizes", "effects"],
     )
     def test_ratchet_is_compared_with_the_commit_a_change_starts_from(
         self, script: str

@@ -68,6 +68,18 @@ Always verify `PR gate` on the final commit. Reserve local full suites for an
 explicit request, unavailable CI, release validation, or work on the suite or
 coverage floors.
 
+## Check that the tests would notice
+
+When a change touches access, file safety, money or a limit, run the
+[mutation command](../../../../CONTRIBUTING.md#tests-that-let-a-bug-through) of
+its side, backend or frontend, on the one module changed, with the test files that own it. Read each survivor:
+
+- It changes a result, a refusal or a row: add the missing assertion, then
+  rerun. First check that a test you did not name already covers it.
+- It rewords an internal message or behaves the same: leave it.
+
+There is no score to reach. Stop when no survivor changes what a caller sees.
+
 ## What a pull request runs
 
 `RULES` in [`scripts/ci_selection.py`](../../../../scripts/ci_selection.py) maps every

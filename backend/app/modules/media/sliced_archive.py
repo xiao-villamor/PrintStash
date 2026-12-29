@@ -262,7 +262,7 @@ def read_plate_filaments(
         if len(settings) == 1:
             try:
                 config = json.loads(_read(archive, settings[0]))
-            except ValueError, UnicodeError, ProfileError:
+            except ValueError, RecursionError, ProfileError:
                 config = None
             if isinstance(config, dict):
                 filament_types = config.get("filament_type")

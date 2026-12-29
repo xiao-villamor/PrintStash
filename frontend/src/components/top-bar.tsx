@@ -31,14 +31,8 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useMobileFilterDrawer } from "@/lib/mobile-filter-context";
-import {
-  clearCompletedTasks,
-  listTasks,
-  needsArchiveReview,
-  subscribeTasks,
-  startImportJobSync,
-  TaskItem,
-} from "@/lib/task-center";
+import { clearCompletedTasks, needsArchiveReview, startImportJobSync } from "@/lib/task-center";
+import { useTasks } from "@/lib/use-tasks";
 
 function pageTitle(pathname: string): MessageKey | null {
   if (pathname === "/") return "nav.vault";
@@ -134,7 +128,7 @@ export function TopBar() {
     !!user &&
     (user.is_superuser ||
       (!writableProbe.isError && (writableProbe.data?.pages[0]?.items.length ?? 0) > 0));
-  const [tasks, setTasks] = useState<TaskItem[]>(() => listTasks());
+  const tasks = useTasks();
   const [tasksOpen, setTasksOpen] = useState(false);
   const activityEnabled = (pathname !== "/home" || tasksOpen) && startup.canLoad("activity");
   const activeTaskCount = tasks.filter(
@@ -149,14 +143,7 @@ export function TopBar() {
       ? "/"
       : homeHref;
 
-  useEffect(() => {
-    const unsubscribe = subscribeTasks(() => setTasks(listTasks()));
-    const stopSync = activityEnabled ? startImportJobSync() : () => {};
-    return () => {
-      unsubscribe();
-      stopSync();
-    };
-  }, [activityEnabled]);
+  useEffect(() => (activityEnabled ? startImportJobSync() : undefined), [activityEnabled]);
 
   useEffect(() => subscribeArchiveReviewRequests(() => setTasksOpen(false)), []);
 
@@ -384,10 +371,7 @@ export function TopBar() {
             <TaskList
               onNavigate={() => setTasksOpen(false)}
               tasks={tasks}
-              onClear={() => {
-                clearCompletedTasks();
-                setTasks(listTasks());
-              }}
+              onClear={clearCompletedTasks}
             />
           </DropdownMenu>
         </div>

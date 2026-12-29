@@ -26,6 +26,12 @@
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.
+- **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
+- **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
+- **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
+- **Results written by hand.** A print you recorded as completed keeps that result. When its finish time was empty, a later report from the printer could change it.
+- **Comparing Revisions.** When the print results cannot be loaded, the comparison says so and offers to try again. Before, it looked as if neither file had been printed.
+- **Layers below zero.** The G-code preview dropped a layer printed below the bed's zero, and the layer slider then never reached the top of the print.
 - **Browser extension.** Choosing a theme no longer pushes the popup's header out of view and leaves a blank area below. The same happened in the page panel.
 
 ## 0.18.0

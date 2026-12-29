@@ -45,6 +45,7 @@ from app.db.models import (
     JobKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session, get_session_factory
 from app.modules.ingestion import importer, staging_leases
 from app.modules.ingestion.inbox import (
@@ -733,7 +734,7 @@ def resolve_item(
         if row.state == InboxItemState.FAILED:
             # Re-resolving is intent: the item becomes CAPTURED, which is exactly
             # what the resolve source looks for.
-            row.state = InboxItemState.CAPTURED
+            PENDING_IMPORT.enter(row, InboxItemState.CAPTURED)
             row.error_code = None
             session.add(row)
             session.commit()

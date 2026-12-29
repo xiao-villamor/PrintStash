@@ -27,7 +27,9 @@ function show() {
 }
 
 const drawn = (hook: ReturnType<typeof show>) => hook.result.current.points[0]?.values.value ?? 0;
-const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+const wait = (ms: number) => {
+  act(() => vi.advanceTimersByTime(ms));
+};
 
 describe("useFrame", () => {
   beforeEach(() => {

@@ -10,6 +10,7 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import CaptureUploadSlot, InboxItem, InboxItemState, JobKind
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session_factory
 from app.modules.ingestion import scratch_windows
 from app.modules.ingestion.inbox import (
@@ -90,7 +91,7 @@ def _withdraw(session: Session, subject_key: str) -> None:
         InboxItemState.IMPORTING,
     }:
         return
-    row.state = InboxItemState.FAILED
+    PENDING_IMPORT.enter(row, InboxItemState.FAILED)
     row.error_code = "cancelled"
     row.retryable = True
     row.updated_at = utcnow()
@@ -108,7 +109,7 @@ def _failed(session: Session, subject_key: str, reason: str) -> None:
         InboxItemState.IMPORTING,
     }:
         return
-    row.state = InboxItemState.FAILED
+    PENDING_IMPORT.enter(row, InboxItemState.FAILED)
     row.error_code = safe_error(reason) or "import_failed"
     row.retryable = row.error_code != stored_data.DATA_UNREADABLE
     row.updated_at = utcnow()

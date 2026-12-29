@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,10 @@ import {
 } from "@/lib/queries/settings-library-sources";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import type { VaultConfigRead } from "@/types";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { uiMessage, uiText } from "@/lib/locale";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type ActivationReview =
   | { phase: "idle" }
@@ -42,32 +42,26 @@ export function SetupFolder({
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
   const [review, setReview] = useState<ActivationReview>({ phase: "idle" });
-  const live = useRef(true);
   const pending = useRef(false);
   const config = useQuery({ ...vaultConfigOptions(), enabled: false });
   const sources = useQuery({ ...librarySourcesOptions(), enabled: false });
   const configCommand = useVaultConfigCommand();
   const sourceCommand = useLibrarySourceCommand();
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
       setName("");
       setPath("");
       setSource(null);
       setReview({ phase: "idle" });
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
   function assertCurrent() {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("First-folder view was disposed", "AbortError");
+    if (!lifecycle.isLive()) throw new DOMException("First-folder view was disposed", "AbortError");
   }
   function isCurrent() {
-    return live.current && session === getSessionVersion();
+    return lifecycle.isCurrent(session);
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

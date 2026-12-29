@@ -1,13 +1,14 @@
 /** Bounded backup execution history and exact-destination retry reconciliation. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { listBackupRuns, retryBackupDestination } from "@/lib/api/backup";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { waitForImportJob } from "@/lib/task-center";
 import type { JobStatus } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 export const backupRunKeys = { all: ["backup-runs"] as const };
 export function backupRunsOptions(reader: typeof listBackupRuns = listBackupRuns) {
@@ -32,45 +33,31 @@ type RetryState =
 export function useBackupDestinationRetry() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
+  const admin = useLatest(!!user?.is_superuser);
   const [state, setState] = useState<RetryState>({ status: "idle" });
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
-      active.current = null;
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setState({ status: "idle" });
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      active.current = null;
-      release();
-    };
-  }, []);
+    },
+  });
   async function retry(command: BackupRetryCommand): Promise<JobStatus> {
-    if (!live.current) throw new DOMException("Backup history view was disposed", "AbortError");
-    if (active.current) throw new Error("A backup destination retry is already pending");
+    if (!lifecycle.isLive())
+      throw new DOMException("Backup history view was disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("A backup destination retry is already pending");
     requireSessionVersion(command.session);
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     setState({ status: "pending", destinationId: command.destinationId });
     function assertLocalCurrent() {
       requireSessionVersion(command.session);
       controller.signal.throwIfAborted();
-      if (!live.current || active.current !== controller)
+      if (!lifecycle.isLive() || !lifecycle.owns(controller))
         throw new DOMException("Backup history view was disposed", "AbortError");
       if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");
     }
     function isLocalCurrent() {
       return (
-        live.current &&
-        active.current === controller &&
+        lifecycle.isLive() &&
+        lifecycle.owns(controller) &&
         !controller.signal.aborted &&
         admin.current &&
         command.session === getSessionVersion()
@@ -142,7 +129,7 @@ export function useBackupDestinationRetry() {
       if (isLocalCurrent()) setState({ status: "error", error });
       throw error;
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   return {

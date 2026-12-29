@@ -8,6 +8,8 @@ import {
   useRef,
   useState,
   type RefObject,
+  useImperativeHandle,
+  type Ref,
 } from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
@@ -41,6 +43,10 @@ import {
 
 export type GeometryDiffView = "deviation" | "overlay" | "split";
 
+export interface SceneFit {
+  run: () => void;
+}
+
 export interface GeometryDiffViewerProps {
   pair: MeasuredPair;
   deviations: MeshDeviations;
@@ -50,7 +56,7 @@ export interface GeometryDiffViewerProps {
   range: number;
   showRemoved: boolean;
   names: { reference: string; compare: string };
-  onFitReady?: (fit: () => void) => void;
+  fitControl?: Ref<SceneFit>;
 }
 
 const NORMALIZED_SIZE = 10;
@@ -270,7 +276,7 @@ function Scene({
   tolerance,
   range,
   showRemoved,
-  onFitReady,
+  fitControl,
   pane,
   active,
   camera: linked,
@@ -326,7 +332,7 @@ function Scene({
     unframed.current = false;
     fit();
   }, [fit, pair, pane, active, canvas.width, canvas.height]);
-  useEffect(() => onFitReady?.(fit), [fit, onFitReady]);
+  useImperativeHandle(fitControl, () => ({ run: fit }), [fit]);
   useEffect(() => invalidate(), [view, pane, placement, invalidate]);
 
   if (!frame) return null;
@@ -425,7 +431,7 @@ export function GeometryDiffViewer(props: GeometryDiffViewerProps) {
       {paired && (
         <Viewer
           {...props}
-          onFitReady={undefined}
+          fitControl={undefined}
           pane="compare"
           active={split}
           camera={camera}

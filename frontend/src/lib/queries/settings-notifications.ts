@@ -1,10 +1,8 @@
 import type { EditingBase } from "@/types/editing";
 import { captureEditingBase } from "@/lib/api/editing";
 /** Notification settings own masked server receipts; secret drafts never enter mutation history. */
-import { useEffect, useRef } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import * as notificationApi from "@/lib/api/notifications";
-import { onAuthChange } from "@/lib/auth-store";
 import { requireSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError } from "@/lib/errors";
 import type {
@@ -12,6 +10,7 @@ import type {
   NotificationChannelUpdate,
   NotificationsSettings,
 } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export type NotificationTransport = typeof notificationApi;
 export const notificationKeys = {
@@ -39,21 +38,7 @@ export function useNotificationCommands(
   api: NotificationTransport = notificationApi,
 ) {
   const client = useQueryClient();
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    if (!canEdit) active.current?.abort();
-    const release = onAuthChange(() => {
-      active.current?.abort();
-      active.current = null;
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, [canEdit]);
+  const lifecycle = useCommandLifecycle({ allowed: canEdit });
   // All these operations share the same panel lifetime and must not retain their
   // credential-bearing arguments in a MutationCache after returning.
   async function run<T>(
@@ -61,11 +46,10 @@ export function useNotificationCommands(
     operation: (signal: AbortSignal, current: () => void) => Promise<T>,
   ): Promise<T> {
     requireSessionVersion(session);
-    if (!canEdit || !live.current)
+    if (!canEdit || !lifecycle.isLive())
       throw new DOMException("Notification editor retired", "AbortError");
-    if (active.current) throw new Error("Notification command already pending");
-    const request = new AbortController();
-    active.current = request;
+    if (lifecycle.isBusy()) throw new Error("Notification command already pending");
+    const request = lifecycle.begin();
     const current = () => {
       requireSessionVersion(session);
       request.signal.throwIfAborted();
@@ -82,7 +66,7 @@ export function useNotificationCommands(
         await client.invalidateQueries({ queryKey: notificationKeys.all });
       throw error;
     } finally {
-      if (active.current === request) active.current = null;
+      lifecycle.end(request);
     }
   }
   async function publish(

@@ -17,6 +17,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
 import type { EditingBase } from "@/types/editing";
 import type { ModelRead, TagRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 function normalized(name: string): string {
   return name.trim().toLocaleLowerCase();
@@ -73,14 +74,8 @@ export function ModelTagsField({
   });
   const desiredRef = useRef(desired);
   const inFlight = useRef(false);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const modelKey = `${model.edit_epoch}:${model.edit_version}:${model.tags.join("\u0000")}`;
   const [adoptedModelKey, setAdoptedModelKey] = useState(modelKey);
@@ -129,7 +124,7 @@ export function ModelTagsField({
             (failure) => failure.model_id === model.id && failure.reason === "edit_conflict",
           )
         ) {
-          if (mounted.current) setProblem("conflict");
+          if (lifecycle.isLive()) setProblem("conflict");
           return;
         }
         if (result.succeeded_count !== 1 || result.succeeded_ids[0] !== model.id)
@@ -138,16 +133,16 @@ export function ModelTagsField({
         requireEditingReceipt(version, current.base);
         confirmed.current = { tags: [...target], base: captureEditingBase(version) };
         onSaved([...target], captureEditingBase(version));
-        if (mounted.current) setSavedOnce(true);
+        if (lifecycle.isLive()) setSavedOnce(true);
       }
     } catch (error) {
-      if (!mounted.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       if (error instanceof ApiError && error.status === 412) setProblem("conflict");
       else if (isUnknownOutcome(error)) setProblem("unconfirmed");
       else setProblem("rejected");
     } finally {
       inFlight.current = false;
-      if (mounted.current) setSaving(false);
+      if (lifecycle.isLive()) setSaving(false);
     }
   }
 
@@ -169,7 +164,7 @@ export function ModelTagsField({
     setReviewing(true);
     try {
       const latest = await getModel(model.id);
-      if (!mounted.current) return;
+      if (!lifecycle.isLive()) return;
       const next = keepMine
         ? replayed(latest.tags, confirmed.current.tags, desiredRef.current)
         : [...latest.tags];
@@ -182,9 +177,9 @@ export function ModelTagsField({
       if (keepMine) void sync();
     } catch {
       inFlight.current = false;
-      if (mounted.current) setProblem("unconfirmed");
+      if (lifecycle.isLive()) setProblem("unconfirmed");
     } finally {
-      if (mounted.current) setReviewing(false);
+      if (lifecycle.isLive()) setReviewing(false);
     }
   }
 

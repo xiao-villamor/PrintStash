@@ -4,7 +4,16 @@ import { uiText } from "@/lib/locale";
 import { ViewerGestureGuard, ViewerGestures } from "@/components/viewer-gestures";
 import { useUiLocale } from "@/lib/i18n";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useThree } from "@react-three/fiber";
 import { OrbitControls, PerspectiveCamera } from "@react-three/drei";
 import * as THREE from "three";
@@ -44,6 +53,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getPreviewLook } from "@/lib/api/config";
 import { queryKeys } from "@/lib/query-client";
 import { DEFAULT_PREVIEW_LOOK, studioMatcap } from "@/lib/studio-matcap";
+import { useLatest } from "@/lib/use-latest";
 
 export type ViewerDisplayMode = "solid" | "xray" | "wireframe";
 
@@ -74,7 +84,7 @@ export interface STLViewerProps {
   meshUrl?: string | null;
   modelId?: number;
   previewFetcher?: NonNullable<Parameters<typeof useStlPreview>[2]>;
-  onControlsReady?: (api: STLViewerControls) => void;
+  controls?: Ref<STLViewerControls>;
   onReadyChange?: (ready: boolean) => void;
   onFailureChange?: (feedback: STLPreviewFeedback) => void;
   /** Largest loaded dimension, before viewer normalization, in source units. */
@@ -140,10 +150,7 @@ function Mesh({
     const luminance = 0.2126 * material.r + 0.7152 * material.g + 0.0722 * material.b;
     return material.addScalar(Math.max(0, 0.1 - luminance));
   }, [color]);
-  const geometrySizeRef = useRef(onGeometrySize);
-  useEffect(() => {
-    geometrySizeRef.current = onGeometrySize;
-  }, [onGeometrySize]);
+  const geometrySizeRef = useLatest(onGeometrySize);
 
   useEffect(() => {
     if (!meshRef.current) return;
@@ -174,7 +181,7 @@ function Mesh({
     mesh.position.sub(centerVec.multiplyScalar(scale));
 
     onSized(sizeVec.clone().multiplyScalar(scale));
-  }, [geometry, onSized, comparison]);
+  }, [geometry, onSized, comparison, geometrySizeRef]);
 
   return (
     <mesh ref={meshRef} geometry={geometry} onAfterRender={onRendered}>
@@ -220,7 +227,7 @@ function Scene({
   renderer,
   restoredPose,
   rememberPose,
-  onControlsReady,
+  controls,
   onLoadedChange,
   onGeometrySize,
   onOrbit,
@@ -239,7 +246,7 @@ function Scene({
     | "meshUrl"
     | "modelId"
     | "previewFetcher"
-    | "onControlsReady"
+    | "controls"
     | "onReadyChange"
     | "onFailureChange"
     | "onGeometrySize"
@@ -252,7 +259,7 @@ function Scene({
   >
 > &
   Pick<STLViewerProps, "comparison" | "comparisonCamera" | "overlay" | "onOrbit"> & {
-    onControlsReady?: (api: STLViewerControls) => void;
+    controls?: Ref<STLViewerControls>;
     onLoadedChange?: (loaded: boolean) => void;
     onGeometrySize?: (size: number) => void;
     screenshotScale: ScreenshotScale;
@@ -312,10 +319,7 @@ function Scene({
   );
 
   const visible = useRef(false);
-  const loadedChangeRef = useRef(onLoadedChange);
-  useEffect(() => {
-    loadedChangeRef.current = onLoadedChange;
-  }, [onLoadedChange]);
+  const loadedChangeRef = useLatest(onLoadedChange);
   // Ref so fit() always reads the latest size without stale closure
   const sizeRef = useRef(modelSize);
   useEffect(() => {
@@ -337,7 +341,7 @@ function Scene({
       visible.current = true;
       loadedChangeRef.current?.(true);
     }
-  }, [loaded]);
+  }, [loaded, loadedChangeRef]);
 
   const gridSize = Math.max(modelSize.x, modelSize.z) * 2.6 || NORMALIZED_SIZE * 2.6;
   const floorY = -modelSize.y / 2;
@@ -434,25 +438,12 @@ function Scene({
     },
   };
 
-  useEffect(() => {
-    onControlsReady?.(controlsApi);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    onControlsReady,
-    modelSize,
-    comparisonSize,
-    comparisonCamera,
-    loaded,
-    canvasSize.width,
-    canvasSize.height,
-    renderer,
-    screenshotScale,
-  ]);
+  useImperativeHandle(controls, () => controlsApi);
 
   useLayoutEffect(() => {
     visible.current = false;
     loadedChangeRef.current?.(false);
-  }, [url]);
+  }, [loadedChangeRef, url]);
 
   // Re-fit when the source or viewport changes so tall/narrow layouts retain
   // the same safe framing as the generated thumbnail.
@@ -607,7 +598,7 @@ export function STLViewer({
   meshUrl = null,
   modelId,
   previewFetcher,
-  onControlsReady,
+  controls,
   onReadyChange,
   onFailureChange,
   onGeometrySize,
@@ -644,13 +635,10 @@ export function STLViewer({
   );
   const shownGeometry = usePlateGeometry(parsed, plate);
   const dimensions = useMemo(() => geometryDimensions(shownGeometry), [shownGeometry]);
-  const dimensionsCallback = useRef(onGeometryDimensions);
-  useEffect(() => {
-    dimensionsCallback.current = onGeometryDimensions;
-  }, [onGeometryDimensions]);
+  const dimensionsCallback = useLatest(onGeometryDimensions);
   useEffect(() => {
     dimensionsCallback.current?.(dimensions);
-  }, [dimensions]);
+  }, [dimensions, dimensionsCallback]);
 
   useEffect(() => {
     onReadyChange?.(meshLoaded && preview.state === "ready");
@@ -731,7 +719,7 @@ export function STLViewer({
         geometry={shownGeometry}
         overlayGeometry={parsedOverlay.state === "ready" ? parsedOverlay.geometry : null}
         preference={previewPreferences.meshRenderer}
-        onControlsReady={onControlsReady}
+        controls={controls}
         onLoadedChange={setMeshLoaded}
         onGeometrySize={onGeometrySize}
         onOrbit={onOrbit}

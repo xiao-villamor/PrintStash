@@ -90,6 +90,7 @@ from app.modules.printing import (
     remote_start,
     start_options,
 )
+from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_files import (
     deletion_etag,
@@ -940,7 +941,7 @@ async def _printer_control(
             stmt = stmt.where(col(PrintJob.id) == expected_job_id)
         active_jobs = session.exec(stmt).all()
         for job in active_jobs:
-            job.state = PrintJobState.CANCELLED
+            PRINT_JOB.enter(job, PrintJobState.CANCELLED)
             job.finished_at = now
             job.updated_at = now
             production_costing.finish_job_cost(job)

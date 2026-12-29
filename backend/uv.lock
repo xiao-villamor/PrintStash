@@ -2348,6 +2348,7 @@ dev = [
     { name = "duckdb" },
     { name = "fast-simplification" },
     { name = "httpx2" },
+    { name = "hypothesis" },
     { name = "ibis-framework" },
     { name = "onnx" },
     { name = "pip-audit" },
@@ -2432,6 +2433,7 @@ requires-dist = [
     { name = "greenlet", specifier = ">=3.5,<4" },
     { name = "httpx", specifier = ">=0.28,<0.30" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.10,<3" },
+    { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.177.3,<7" },
     { name = "ibis-framework", marker = "extra == 'analytics'", specifier = ">=12,<13" },
     { name = "ibis-framework", marker = "extra == 'dev'", specifier = ">=12,<13" },
     { name = "jsonschema", specifier = ">=4.26,<5" },
@@ -2509,6 +2511,7 @@ bambu = [
     { name = "paho-mqtt" },
 ]
 dev = [
+    { name = "hypothesis" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -2564,6 +2567,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'http'", specifier = ">=0.27,<0.30" },
     { name = "httpx", marker = "extra == 'network'", specifier = ">=0.27,<0.30" },
     { name = "httpx", marker = "extra == 'printers-all'", specifier = ">=0.27,<0.30" },
+    { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.177.3,<7" },
     { name = "ifaddr", marker = "extra == 'discovery'", specifier = ">=0.2,<1" },
     { name = "ifaddr", marker = "extra == 'printers-all'", specifier = ">=0.2,<1" },
     { name = "numpy", marker = "extra == 'mesh'", specifier = ">=2.5.5,<3" },

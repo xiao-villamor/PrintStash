@@ -1,13 +1,14 @@
 /** Printer settings commands own conditional writes and authorized conflict review.
  * Credential drafts remain in the form, outside the Query and Mutation caches.
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { updatePrinter } from "@/lib/api/printers";
 import { captureEditingBase } from "@/lib/api/editing";
 import { parseApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { PrinterRead, PrinterUpdate } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 import { printerDetailOptions, printerKeys } from "./queries";
 
 type ReviewProblem = "conflict" | "unconfirmed";
@@ -21,19 +22,13 @@ export function usePrinterSettingsCommand(id: number) {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
   const [state, setState] = useState<PrinterEditState>({ phase: "idle" });
-  const live = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const pending = useRef(false);
-  const current = () => live.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   function assertCurrent() {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("Printer editor was disposed", "AbortError");
+    if (!lifecycle.isLive()) throw new DOMException("Printer editor was disposed", "AbortError");
   }
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
   async function review() {
     assertCurrent();
     if (pending.current || (state.phase !== "required" && state.phase !== "ready")) return;

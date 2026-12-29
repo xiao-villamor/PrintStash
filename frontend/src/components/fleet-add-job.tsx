@@ -16,7 +16,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { ReportedSpoolmanHint } from "@/components/print-job-spools";
 import { PrintSpoolPlanField } from "@/components/print-spool-plan";
@@ -85,6 +85,7 @@ import type {
   QueueJobCreate,
   RoutingStrategy,
 } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 class SpoolReviewRequired extends Error {}
 
@@ -237,14 +238,8 @@ function AddJobForm({
 }) {
   useUiLocale();
   const client = useQueryClient();
-  const alive = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const submitting = useRef(false);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [selection, setSelection] = useState<RevisionSelection | null>(null);
   const { query: chosen, file } = useSavedRevision(repeatRevision ?? selection, !!repeatRevision);
@@ -431,10 +426,10 @@ function AddJobForm({
           : draft,
       });
       requireSessionVersion(session);
-      const closesDraft = alive.current && latestDraft.current === submittedDraft;
+      const closesDraft = lifecycle.isLive() && latestDraft.current === submittedDraft;
       if (draft.spool_selection_target)
         void refreshReservations(client, session, closesDraft ? preview : undefined);
-      if (alive.current) {
+      if (lifecycle.isLive()) {
         toast.success(
           uiText(saved.stock_held ? "reservations.queuedHeld" : "Added to fleet queue"),
         );
@@ -444,7 +439,7 @@ function AddJobForm({
       if (parseApiError(cause).code === "enqueue_request_conflict") requestKeys.settle();
       if (
         session === getSessionVersion() &&
-        alive.current &&
+        lifecycle.isLive() &&
         latestDraft.current === submittedDraft
       ) {
         if (isSpoolSelectionTargetChanged(cause)) spoolPlan.reject();
@@ -456,7 +451,7 @@ function AddJobForm({
       }
     } finally {
       submitting.current = false;
-      if (session === getSessionVersion() && alive.current) setBusy(false);
+      if (session === getSessionVersion() && lifecycle.isLive()) setBusy(false);
     }
   }
   const destination =

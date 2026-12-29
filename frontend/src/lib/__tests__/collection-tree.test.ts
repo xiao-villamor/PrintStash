@@ -7,10 +7,30 @@
 // @vitest-environment node
 
 import { setLocale } from "@/lib/locale";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { holds } from "@/test-support/properties";
 
 import { aCollectionNode } from "@/test-support/factories";
-import { ancestorPaths, buildFilteredTree, labelledChain } from "@/lib/collection-tree";
+import {
+  ancestorPaths,
+  buildFilteredTree,
+  labelledChain,
+  type FilteredFolder,
+} from "@/lib/collection-tree";
+
+const entryLabelledByLastFolders = fc
+  .array(fc.constantFrom("a", "b", "c"), { minLength: 1, maxLength: 4 })
+  .chain((folders) =>
+    fc.integer({ min: 1, max: folders.length }).map((visible) => ({
+      path: folders.join("/"),
+      label: folders.slice(-visible).join("/"),
+    })),
+  );
+
+function pathsOf(folders: FilteredFolder[]): string[] {
+  return folders.flatMap((folder) => [folder.path, ...pathsOf(folder.children)]);
+}
 
 describe("ancestorPaths", () => {
   it("lists the paths above a folder from the root down", () => {
@@ -39,6 +59,28 @@ describe("labelledChain", () => {
 });
 
 describe("buildFilteredTree", () => {
+  it("keeps a matched collection when a leaf in it follows", () => {
+    const node = aCollectionNode({ path: "parts" });
+
+    const [folder] = buildFilteredTree([
+      { path: "parts", label: "Parts", node },
+      { path: "parts", label: "Parts" },
+    ]);
+
+    expect(folder.node).toBe(node);
+  });
+
+  it("shows every matched folder exactly once", async () => {
+    await holds(
+      fc.property(fc.array(entryLabelledByLastFolders), (entries) => {
+        const paths = pathsOf(buildFilteredTree(entries));
+
+        expect(new Set(paths).size).toBe(paths.length);
+        expect(paths).toEqual(expect.arrayContaining(entries.map((entry) => entry.path)));
+      }),
+    );
+  });
+
   it("sorts sibling folders using Chinese collation", () => {
     setLocale("zh-CN");
     try {

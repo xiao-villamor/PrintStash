@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
@@ -8,7 +8,6 @@ import { StorageProviderPicker, defaultProviderValues } from "@/components/stora
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { backupSourcesOptions } from "@/lib/queries/settings-backup-catalog";
 import { storageProvidersOptions, storageReadDenied } from "@/lib/queries/settings-storage";
@@ -26,6 +25,7 @@ import { useI18n, type MessageKey } from "@/lib/i18n";
 import { parseApiError } from "@/lib/errors";
 import { providerFormError } from "@/lib/storage-provider-form";
 import type { StorageProviderConfigValues } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const labels = {
   planned: "migration.planReady",
@@ -104,8 +104,7 @@ export function VaultMigrationPanel() {
   const { user } = useAuth();
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
-  const mounted = useRef(true);
-  const current = () => mounted.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   const enabled = !retired && !!user?.is_superuser;
   const history = useQuery({ ...migrationHistoryOptions(), enabled });
   const providersQuery = useQuery({ ...storageProvidersOptions(), enabled });
@@ -174,22 +173,19 @@ export function VaultMigrationPanel() {
   const running = busy || denied || history.isError || detail.isError;
   const fullAuditState = run?.full_audit?.state;
   const date = (value: string) => instant(value).toLocaleString(locale);
-  useEffect(() => {
-    mounted.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
       setReview(null);
       setValues(null);
       setBackupId("");
       setError(null);
-    });
+    },
+  });
+  useEffect(() => {
     // This local clock is for expiry/grace labels, not remote status polling.
     const clock = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => {
-      mounted.current = false;
-      release();
-      window.clearInterval(clock);
-    };
+    return () => window.clearInterval(clock);
   }, []);
   async function refresh() {
     if (!current() || busy) return;

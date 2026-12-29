@@ -23,6 +23,7 @@ import { ReadFailure } from "@/components/read-failure";
 import { toast } from "@/lib/toast";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
 import type { ModelRead, TagRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 interface TaggedModel extends EditingBase {
   id: number;
@@ -55,7 +56,7 @@ export function ModelTagsDialog({
   const [busy, setBusy] = useState(false);
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const pending = useRef(false);
   const intent = useRef(0);
   const reviewRequest = useRef<AbortController | null>(null);
@@ -64,14 +65,13 @@ export function ModelTagsDialog({
   const [reviewing, setReviewing] = useState(false);
   const [editDenied, setEditDenied] = useState(false);
   const [readError, setReadError] = useState<Error | null>(null);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  useEffect(
+    () => () => {
       intent.current += 1;
       reviewRequest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
   useEffect(() => {
     if (!open || session !== currentSession) {
       intent.current += 1;
@@ -79,7 +79,7 @@ export function ModelTagsDialog({
     }
   }, [open, session, currentSession]);
   const isCurrent = (generation: number) =>
-    mounted.current && open && generation === intent.current && session === getSessionVersion();
+    lifecycle.isLive() && open && generation === intent.current && session === getSessionVersion();
   const needle = normalized(query);
   const selectedNames = useMemo(() => new Set(selected.map(normalized)), [selected]);
   const originalNames = useMemo(() => new Set(base.tags.map(normalized)), [base.tags]);

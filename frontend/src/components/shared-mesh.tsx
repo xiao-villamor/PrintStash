@@ -87,7 +87,7 @@ export function SharedMesh({
           meshUrl={meshUrl}
           look={look}
           previewFetcher={getPublicDerivedBlob}
-          onControlsReady={display.onViewerReady}
+          controls={display.onViewerReady}
           displayMode={display.mode}
           showGrid={display.showGrid}
           screenshotName={name}

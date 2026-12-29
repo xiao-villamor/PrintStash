@@ -5,15 +5,7 @@ import { translate } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import {
-  type ComponentType,
-  useDeferredValue,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentType, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Download, Eye, FileText, Loader2 } from "lucide-react";
@@ -36,6 +28,7 @@ import { createRequestKeys } from "@/lib/request-key";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import type { DocumentRead } from "@/types";
+import { useLatest } from "@/lib/use-latest";
 import NotFound from "./not-found";
 
 type ViewMode = "preview" | "edit";
@@ -163,10 +156,7 @@ export default function DocumentDetailPage({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [modeChoice, setModeChoice] = useState<{ docId: number; mode: ViewMode } | null>(null);
   const [recovery, setRecovery] = useState<SaveRecovery | null>(null);
-  const routeRef = useRef(id);
-  useLayoutEffect(() => {
-    routeRef.current = id;
-  }, [id]);
+  const routeRef = useLatest(id);
   const [savingKey, setSavingKey] = useState<number | null>(null);
   const [uploadingKey, setUploadingKey] = useState<number | null>(null);
   const [binaryPreview, setBinaryPreview] = useState<BinaryPreview | null>(null);
@@ -646,13 +636,13 @@ export default function DocumentDetailPage({
                       onPaste={(e) => {
                         if (e.clipboardData.files.length) {
                           e.preventDefault();
-                          handleImages(e.clipboardData.files);
+                          void handleImages(e.clipboardData.files);
                         }
                       }}
                       onDrop={(e) => {
                         if (e.dataTransfer.files.length) {
                           e.preventDefault();
-                          handleImages(e.dataTransfer.files);
+                          void handleImages(e.dataTransfer.files);
                         }
                       }}
                       placeholder={uiText(

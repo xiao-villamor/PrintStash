@@ -1,11 +1,10 @@
-import { useEffect, useRef } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import * as browserApi from "@/lib/api/browser-pairings";
 import { ApiError, parseApiError } from "@/lib/errors";
-import { onAuthChange } from "@/lib/auth-store";
 import { requireSessionVersion } from "@/lib/session-transport";
 import type { BrowserDeviceRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export type BrowserPairingsTransport = typeof browserApi;
 export const browserDevicesKey = ["browser-devices"] as const;
@@ -20,31 +19,16 @@ export function browserDevicesOptions(api: BrowserPairingsTransport = browserApi
 
 export function useBrowserDeviceCommands(api: BrowserPairingsTransport = browserApi) {
   const client = useQueryClient();
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
-      active.current = null;
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      active.current = null;
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
 
   async function run<T>(
     session: number,
     operation: (signal: AbortSignal, current: () => void) => Promise<T>,
   ): Promise<T> {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("Browser settings disposed", "AbortError");
-    if (active.current) throw new Error("Browser command already pending");
-    const request = new AbortController();
-    active.current = request;
+    if (!lifecycle.isLive()) throw new DOMException("Browser settings disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("Browser command already pending");
+    const request = lifecycle.begin();
     const current = () => {
       requireSessionVersion(session);
       request.signal.throwIfAborted();
@@ -61,7 +45,7 @@ export function useBrowserDeviceCommands(api: BrowserPairingsTransport = browser
         await client.invalidateQueries({ queryKey: browserDevicesKey });
       throw error;
     } finally {
-      if (active.current === request) active.current = null;
+      lifecycle.end(request);
     }
   }
   return {

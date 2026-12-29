@@ -20,6 +20,10 @@ harness and the relevant browser flow before reporting the change complete.
 
 ## Effects
 
+An effect belongs in the `use-*.ts` hook that owns the listener, timer, observer,
+request or viewer. Elsewhere the total may only go down: CI rejects a change that
+adds one to a screen. `scripts/check_effects.py --list` shows what is left.
+
 Before adding or keeping an effect, identify its trigger, the owner of the
 value, what it updates and what must stop when the input changes or the view
 unmounts. Choose the simplest path that preserves the behavior.
@@ -30,6 +34,11 @@ unmounts. Choose the simplest path that preserves the behavior.
 | Submit, retry or confirm | An effect watches a command flag | Call the feature command in the event handler. Verify one submission per confirmation. |
 | Server data changes | Fetch, copy and poll a server snapshot in the view | The [feature's Query options](../../frontend-backend-integration/SKILL.md) own keys, cancellation and refresh. Pass the signal to the transport. Invalidate affected reads after a confirmed write. |
 | Two controls need the same value | Publish local `open` to the shell with `setSavedViewsOpen` after render | Let the [nearest shared owner](views-navigation.md) hold one value. The trigger reads it and the menu reports changes through its event. Test dismissal and focus restoration. |
+| The parent needs a value the child computes | `useEffect(() => onReadyChange(ready), [ready])` | Compute it in a `use-*.ts` hook that both call, as `useOverviewUnavailable` does. Hand out an imperative object with `useImperativeHandle`. |
+| A store outside React changes | Subscribe in an effect and copy it with `setTasks(listTasks())` | `useSyncExternalStore`, wrapped once as in `useTasks`. The read returns the same reference until the store changes. |
+| The account changes | `onAuthChange` in an effect of the screen | `useSessionChange(forget)` clears what the view holds for the account that left. |
+| A command outlives its view, account or permission | `live` and `active` refs with their own effect | `useCommandLifecycle()` holds the one pending command and tells whether its answer still belongs to the view. |
+| Code after an `await` needs the newest prop | A ref written by an effect | `useLatest(value)`. Inside an effect, prefer `useEffectEvent`. |
 | A route changes | Copy search params into state or repair the URL from several children | Read filters from the route. Navigate in the initiating action. The route owner consumes a one-shot intent once it can accept or reject it, preserving unrelated filters. |
 
 ### Opening a draft
@@ -103,8 +112,13 @@ Check who owns the draft before changing a flagged transition. The rule skips
 cleanup, deferred callbacks, function calls in guards or values, updater
 functions and shared setters. Review `useLayoutEffect` separately.
 
-Run `pnpm exec vitest run tests/repo/no-effect-derived-state.test.ts` to
-check both configurations against the installed Oxlint.
+`no-effect-parent-notice`, `no-effect-store-copy` and `no-effect-session-listener`
+reject the other rows of the table. `stl-viewer.tsx` may report what its scene
+loaded; [.oxlintrc.json](../../../../frontend/.oxlintrc.json) names the owners of
+the session listener.
+
+Run `pnpm exec vitest run tests/repo/no-effect-derived-state.test.ts
+tests/repo/effect-owners.test.ts` to check the rules against the installed Oxlint.
 
 ## UI change checklist
 

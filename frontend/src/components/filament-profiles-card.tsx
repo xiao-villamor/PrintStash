@@ -75,6 +75,7 @@ import { ProfileSettingsDetails } from "@/components/slicer-profile-details";
 import { Localized } from "@/components/ui/localized";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type FilamentEdit = {
   name: string;
@@ -642,13 +643,11 @@ export function FilamentProfilesCard() {
   // Per-row auto-save indicator, keyed "f{id}" / "p{id}".
   const [rowStatus, setRowStatus] = useState<Record<string, "saving" | "saved">>({});
   const savedFeedbackTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const mounted = useRef(false);
+  const lifecycle = useCommandLifecycle();
 
   useEffect(() => {
-    mounted.current = true;
     const timers = savedFeedbackTimers.current;
     return () => {
-      mounted.current = false;
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
@@ -783,7 +782,7 @@ export function FilamentProfilesCard() {
   }
 
   function flashSaved(key: string) {
-    if (!mounted.current) return;
+    if (!lifecycle.isLive()) return;
     cancelSavedFeedback(key);
     setRowStatus((s) => ({ ...s, [key]: "saved" }));
     const timer = setTimeout(() => {
@@ -927,7 +926,7 @@ export function FilamentProfilesCard() {
         session,
         base: captureEditingBase(target),
       });
-      if (!mounted.current || getSessionVersion() !== session) return;
+      if (!lifecycle.isCurrent(session)) return;
       setError(null);
       setFilamentEdits((cur) => {
         const next = { ...cur };
@@ -941,7 +940,7 @@ export function FilamentProfilesCard() {
       });
       flashSaved(key);
     } catch (e) {
-      if (!mounted.current || getSessionVersion() !== session) return;
+      if (!lifecycle.isCurrent(session)) return;
       if (needsPresetReview(parseApiError(e)))
         setFilamentReviews((current) => ({ ...current, [profile.id]: { phase: "required" } }));
       setError(userMessage(e));
@@ -1092,7 +1091,7 @@ export function FilamentProfilesCard() {
         session,
         base: captureEditingBase(target),
       });
-      if (!mounted.current || getSessionVersion() !== session) return;
+      if (!lifecycle.isCurrent(session)) return;
       setError(null);
       setPrinterEdits((cur) => {
         const next = { ...cur };
@@ -1106,7 +1105,7 @@ export function FilamentProfilesCard() {
       });
       flashSaved(key);
     } catch (e) {
-      if (!mounted.current || getSessionVersion() !== session) return;
+      if (!lifecycle.isCurrent(session)) return;
       if (needsPresetReview(parseApiError(e)))
         setPrinterReviews((current) => ({ ...current, [profile.id]: { phase: "required" } }));
       setError(userMessage(e));
@@ -1288,7 +1287,7 @@ export function FilamentProfilesCard() {
                   id={filamentFormId}
                   {...filamentValidation.formProps}
                   onSubmit={(e) => {
-                    filamentValidation.handle(e, () => {
+                    void filamentValidation.handle(e, () => {
                       e.preventDefault();
                       void handleCreateFilament();
                     });
@@ -1678,7 +1677,7 @@ export function FilamentProfilesCard() {
                   id={printerFormId}
                   {...printerValidation.formProps}
                   onSubmit={(e) => {
-                    printerValidation.handle(e, () => {
+                    void printerValidation.handle(e, () => {
                       e.preventDefault();
                       void handleCreatePrinter();
                     });

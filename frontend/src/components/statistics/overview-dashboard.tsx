@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Download, LayoutDashboard, Plus } from "lucide-react";
 
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
-import { useSeries } from "@/components/statistics/catalog-queries";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
 import { useExportDashboard } from "@/components/statistics/use-export-dashboard";
+import { useOverviewUnavailable } from "@/components/statistics/use-overview-unavailable";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,7 +22,6 @@ import {
   type Overview,
 } from "@/lib/api/dashboards";
 import { placePanels } from "@/lib/dashboard-panels";
-import { UNSCOPED } from "@/lib/dashboard-scope";
 import { uiText } from "@/lib/locale";
 import { overviewWindows } from "@/lib/statistics-overview";
 
@@ -55,28 +54,21 @@ export function OverviewDashboard({
   range,
   currency,
   fallback,
-  onFallbackChange,
 }: {
   range: StatsRange;
   currency: string | null;
   fallback: ReactNode;
-  /** Told whether the legacy overview is showing, for controls that only apply to it. */
-  onFallbackChange?: (showing: boolean) => void;
 }) {
   const client = useQueryClient();
   const windows = overviewWindows(range, new Date());
   const choices = useScopeChoices(windows);
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState(false);
-  // The default overview's first chart reads this series, so the probe costs nothing extra.
-  const probe = useSeries("print_outcomes", windows?.current, windows ? "day" : "month", UNSCOPED);
+  const unavailable = useOverviewUnavailable(range);
   const overview = useQuery({
     queryKey: OVERVIEW,
     queryFn: ({ signal }) => getOverview({ signal }),
   });
-  // All history reads the same catalog panels, without a period to compare with.
-  const showingFallback = probe.data !== undefined && "status" in probe.data;
-  useEffect(() => onFallbackChange?.(showingFallback), [onFallbackChange, showingFallback]);
 
   const save = useMutation({
     mutationFn: (panels: DashboardPanel[]) => saveOverview(panels),
@@ -95,7 +87,7 @@ export function OverviewDashboard({
     },
   });
 
-  if (showingFallback) return fallback;
+  if (unavailable) return fallback;
   if (overview.isError)
     return (
       <Card>

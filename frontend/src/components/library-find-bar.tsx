@@ -44,8 +44,8 @@ export function LibraryFindBar({
   }, []);
   useEffect(() => {
     onReveal(target);
+    return () => onReveal(null);
   }, [onReveal, target]);
-  useEffect(() => () => onReveal(null), [onReveal]);
 
   function step(direction: 1 | -1) {
     if (matches.length === 0) return;

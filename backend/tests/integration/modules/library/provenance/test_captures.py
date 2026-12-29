@@ -231,6 +231,56 @@ class TestUpsertCapture:
             == 2
         )
 
+    def test_source_merge_keeps_what_a_person_typed(self, db_session: Session) -> None:
+        model = _model(db_session)
+        provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable")
+        )
+        legacy = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_legacy_capture(title="Legacy")
+        )
+        actor = build_user(db_session, "provenance-merge-owner")
+        provenance.set_user_override(
+            db_session,
+            provenance_source_id=legacy.source.id,
+            field_name="title",
+            value="My bracket",
+            actor_id=actor.id,
+        )
+        db_session.commit()
+
+        merged = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable update")
+        )
+        db_session.commit()
+
+        title = db_session.exec(select(ModelProvenanceField)).one()
+        assert title.provenance_source_id == merged.source.id
+        assert provenance.effective_value(title) == "My bracket"
+        assert title.user_updated_by == actor.id
+
+    def test_source_merge_keeps_every_capture(self, db_session: Session) -> None:
+        model = _model(db_session)
+        stable = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable")
+        )
+        legacy = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_legacy_capture(title="Legacy")
+        )
+        db_session.commit()
+        earlier = {stable.capture.snapshot_sha256, legacy.capture.snapshot_sha256}
+
+        merged = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable update")
+        )
+        db_session.commit()
+
+        rows = db_session.exec(select(ProvenanceCapture)).all()
+        assert {row.snapshot_sha256 for row in rows} == earlier | {
+            merged.capture.snapshot_sha256
+        }
+        assert {row.provenance_source_id for row in rows} == {merged.source.id}
+
     def test_source_merge_transfers_obsolete_cover_when_target_has_none(
         self,
         db_session: Session,

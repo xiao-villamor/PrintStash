@@ -10,7 +10,7 @@ import type {
   UnownedS3BackupCandidate,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { holdSessionExpiry, onAuthChange } from "@/lib/auth-store";
+import { holdSessionExpiry } from "@/lib/auth-store";
 import { formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -23,6 +23,7 @@ import {
 import { useBackupCommand } from "@/lib/queries/settings-backup-commands";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
+import { useSessionChange } from "@/lib/use-session-change";
 
 interface RestoredWithLoss {
   lost: LostCredential[];
@@ -58,15 +59,11 @@ function useBackupAdoption(backupCommand: ReturnType<typeof useBackupCommand>) {
   const [adoptingBackup, setAdoptingBackup] = useState(false);
   const [adoptingS3Backup, setAdoptingS3Backup] = useState(false);
   const [adoptingRemoteBackup, setAdoptingRemoteBackup] = useState(false);
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setAdoptTarget(null);
-        setAdoptS3Target(null);
-        setAdoptRemoteTarget(null);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    setAdoptTarget(null);
+    setAdoptS3Target(null);
+    setAdoptRemoteTarget(null);
+  });
 
   async function confirmAdoptBackup() {
     if (!adoptTarget) return;
@@ -146,7 +143,7 @@ function useBackupRestore(backupCommand: ReturnType<typeof useBackupCommand>) {
   const [restoreTarget, setRestoreTarget] = useState<BackupMeta | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const [restoredWithLoss, setRestoredWithLoss] = useState<RestoredWithLoss | null>(null);
-  useEffect(() => onAuthChange(() => setRestoreTarget(null)), []);
+  useSessionChange(() => setRestoreTarget(null));
   useEffect(() => restoredWithLoss?.endSession, [restoredWithLoss]);
 
   function continueAfterLoss() {
@@ -212,13 +209,9 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
 
   const [downloadingBackup, setDownloadingBackup] = useState<string | null>(null);
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setDeleteBackupTarget(null);
-      }),
-    [],
-  );
+  useSessionChange(() => {
+    setDeleteBackupTarget(null);
+  });
 
   async function handleBackupNow() {
     const session = getSessionVersion();

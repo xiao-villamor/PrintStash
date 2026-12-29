@@ -7,6 +7,7 @@ import {
   readStatsRange,
   statsRangeBounds,
   statsRangeDays,
+  statsRangeKey,
   statsWindow,
   writeStatsRange,
   type StatsRange,
@@ -32,6 +33,16 @@ describe("readStatsRange", () => {
     expect(
       readStatsRange(new URLSearchParams("range=custom&from=2026-03-05&to=2026-03-07")),
     ).toEqual({ kind: "custom", start: "2026-03-05", through: "2026-03-07" });
+  });
+
+  it("reads a single day", () => {
+    const day = "2026-03-05";
+
+    expect(readStatsRange(new URLSearchParams({ range: "custom", from: day, to: day }))).toEqual({
+      kind: "custom",
+      start: day,
+      through: day,
+    });
   });
 
   it.each([
@@ -127,5 +138,18 @@ describe("statsWindow", () => {
       from: new Date(2026, 2, 5).toISOString(),
       to: new Date(2026, 2, 8).toISOString(),
     });
+  });
+});
+
+describe("statsRangeKey", () => {
+  it("tells apart ranges that read different days", () => {
+    const keys = [
+      statsRangeKey({ kind: "preset", preset: "7d" }),
+      statsRangeKey({ kind: "preset", preset: "30d" }),
+      statsRangeKey({ kind: "custom", start: "2026-03-05", through: "2026-03-07" }),
+      statsRangeKey({ kind: "custom", start: "2026-03-05", through: "2026-03-08" }),
+    ];
+
+    expect(new Set(keys).size).toBe(4);
   });
 });

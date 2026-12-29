@@ -21,6 +21,7 @@ the main user guide.
 | Transfers | [Uploads](artifact-uploads.md) · [Downloads](artifact-delivery.md) · [Remote cache](artifact-cache.md) |
 | Storage | [Providers](storage-providers.md) · [Move storage](storage-migration.md) · [Capacity](storage-capacity.md) · [Data safety](storage-data-safety.md) |
 | Maintenance | [Audits](vault-maintenance-and-capture.md) · [Scheduled audits](scheduled-audits.md) · [Disaster recovery](disaster-recovery.md) |
+| Reference | [Lifecycles of a Print Job, a Pending Import and an upload](lifecycles.md) |
 | Compatibility | [Printer and storage support](provider-support.md) · [Known limitations](known-limitations.md) · [Roadmap](roadmap.md) |
 | Older installations | [0.13 migration](0.13.0-release-guide.md) · [MinIO migration](minio-migration.md) |
 

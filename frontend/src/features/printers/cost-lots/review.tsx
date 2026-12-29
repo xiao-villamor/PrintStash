@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 import { Figure } from "@/components/statistics/figure";
 import { MeasureBar } from "@/components/statistics/measure-bar";
 import { StatsPanel } from "@/components/statistics/stats-panel";
@@ -553,7 +553,7 @@ export function LotReview({
   const blockerCount = blockers.steps.length + blockers.lots.length;
   const totalNote =
     review.estimated && lotText(receipt?.accepted_estimates ? "estimateAccepted" : "estimate");
-  const figures: ReactNode[] = review.loss
+  const figures: ReactElement[] = review.loss
     ? [
         <Headline
           key="loss"

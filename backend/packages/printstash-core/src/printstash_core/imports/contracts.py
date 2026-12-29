@@ -407,7 +407,7 @@ class CapturedField:
     def from_dict(cls, data: Any, field_name: str) -> CapturedField:
         value = _require_mapping(data, f"fields.{field_name}")
         _strict_keys(value, {"value", "origin"}, f"fields.{field_name}")
-        if value["origin"] not in {"confirmed", "inferred"}:
+        if value["origin"] not in ("confirmed", "inferred"):
             raise CaptureContractError(f"fields.{field_name}.origin is invalid")
         field_value = (
             _iso8601(
