@@ -39,7 +39,7 @@ import {
   usePrinterCardImagePreference,
   writePrinterCardImagePreference,
 } from "@/lib/printer-card-display";
-import { useTelegramLanguage } from "@/lib/queries/settings-telegram";
+import { useTelegramLanguage } from "@/lib/queries/telegram-language";
 import { setThemeMode, useThemeMode } from "@/lib/theme";
 import { toast } from "@/lib/toast";
 

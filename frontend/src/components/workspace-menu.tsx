@@ -25,7 +25,7 @@ import { APP_VERSION } from "@/lib/app-version";
 import { cn } from "@/lib/utils";
 import { uiText } from "@/lib/locale";
 import { usePrintRequestSummary } from "@/lib/queries/print-request-summary";
-import { useTelegramLanguage } from "@/lib/queries/settings-telegram";
+import { useTelegramLanguage } from "@/lib/queries/telegram-language";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
 import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
 import { FilamentSpool } from "@/components/ui/filament-spool";
