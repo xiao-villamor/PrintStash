@@ -98,7 +98,7 @@ describe("PrinterDiscoverySettings", () => {
 
     const card = within(await screen.findByRole("group", { name: "Ways to find printers" }));
     expect(card.getByText("Address search").closest("div")).toHaveTextContent("Working");
-    expect(card.getByText("OctoPrint and Klipper announcements").closest("div")).toHaveTextContent(
+    expect(card.getByText("OctoPrint, Klipper and Prusa announcements").closest("div")).toHaveTextContent(
       "Not available on Docker’s default network",
     );
     expect(card.getByText("Elegoo broadcast (beta)").closest("div")).toHaveTextContent(

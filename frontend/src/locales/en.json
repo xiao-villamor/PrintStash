@@ -9622,7 +9622,7 @@
   "printerDiscovery.networkGuide": "About host networking",
   "printerDiscovery.searchNow": "Search now",
   "printerDiscovery.method.bambu_announcements": "Bambu Lab announcements (beta)",
-  "printerDiscovery.method.mdns": "OctoPrint and Klipper announcements",
+  "printerDiscovery.method.mdns": "OctoPrint, Klipper and Prusa announcements",
   "printerDiscovery.method.elegoo_broadcast": "Elegoo broadcast (beta)",
   "printerDiscovery.method.network_probe": "Address search",
   "printerDiscovery.detector.notYet": "Not tried yet",
