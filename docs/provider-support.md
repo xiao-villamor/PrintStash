@@ -237,6 +237,18 @@ as an advisory only.
   PrintStash reads the list when it connects and after a lane changes, and at
   most once a minute during a print. It shows no new lanes when two programs
   write different data for the same lane.
+- Flashforge AD5X, Creator 5 and Creator 5 Pro report the slots of their
+  **Material station**, with the material and color entered at the printer or in
+  the slicer. A slot is loaded or empty when the printer says so, and unknown
+  when it says nothing. The answer doesn't say whether a sensor saw the
+  filament. The slot the printer names as current reads **In use**. A printer
+  that reports no connected station, such as an Adventurer 5M, shows no slots.
+  The slots play no part in compatibility checks, routing or spool selection.
+  An answer PrintStash cannot read leaves the last slots marked as stale.
+  Field meanings come from
+  [Flashforge's slicer source](https://github.com/FlashForge/Orca-Flashforge/blob/c45cc8216c184574c36873314ae7caea67c7a1ad/src/slic3r/GUI/FlashForge/FlashNetwork.h#L397-L418)
+  and the [published recordings](#flashforge). This reader has not been tried on
+  a printer.
 - The slots of a QIDI Box, a Happy Hare or ACE unit, a Snapmaker U1 and written
   lanes play no part in compatibility checks, routing or spool selection, and
   aren't mapped to a slicer tool. A report PrintStash cannot read leaves the
@@ -1279,6 +1291,7 @@ advance one reading with `POST /emulator/advance`.
 | Trace | Evidence |
 | --- | --- |
 | `5m`, `5m-pro`, `creator5-pro-example` | Synthetic demonstrations of the local status format |
+| `ad5x-station`, `creator5-station` | Synthetic material stations. The `ad5x-station` sequence loads four slots, then leaves one empty and one undescribed, then disconnects the station. The shape follows the [AD5X](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [Creator 5](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) recordings |
 | `5m-start`, `5m-pro-ready` | Reconstructed [start observation](https://github.com/KeganHollern/waybar-flashforge/blob/26dfc4aa025d9e2033014e99d83132d9828d7208/README.md#L48-L59) and partial [Pro idle response](https://github.com/nvs161023/tridi-project/blob/788e1629c58b60e8e6f0defbfcf11f33c07c563f/PROJECT.md#L8623-L8637) |
 | `ad5x`, `ad5x-finish` | [Running job](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [paired printing and completion readings](https://github.com/tombanbury-cyber/hass_flashforge/blob/c8b4abed9b0059bd05f42b745342a4d7e8560c99/tests/http_response.py#L132-L268) with the same estimated weight |
 | `creator5-printing`, `creator5` | Separate [printing](https://github.com/fisromildojr/favo3d_vigia/blob/977fa18ac3aa23975bdb5a7bc2d0d185d0d95a9d/tests/captures/creator5_api.json) and [completed](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) samples with four toolheads |
