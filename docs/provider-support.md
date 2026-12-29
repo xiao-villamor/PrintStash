@@ -990,8 +990,10 @@ Safety rules:
 - When a queued start is refused for missing permission or not accepted, that job
   fails and routing to the printer pauses with the reason. Turn on LAN Only and
   Developer Mode, choose **Resume routing**, then retry the job.
-- A print cancelled at the printer is recorded as cancelled. If the printer first
-  reports a failure and names the cancellation later, the job stays failed.
+- A print cancelled at the printer is recorded as cancelled. The printer can report
+  a failure first and name the cancellation seconds later, so PrintStash waits up
+  to 10 seconds before it records a failure that has no error code. A failure with
+  a code is recorded at once.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
   print. Otherwise use **Resolve print outcome** in the queue's Recent view.
