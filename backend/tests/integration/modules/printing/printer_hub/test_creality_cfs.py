@@ -1,15 +1,13 @@
 """A Moonraker printer with a Creality CFS records each slot as a provider feed.
 
-Klipper sends only the units that changed, so the hub reads the merged report.
+Klipper sends only the units that changed, so the client merges its reports.
 """
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest
-from printstash_core.printers.creality_cfs import creality_cfs_report
 from sqlmodel import Session, select
 
 from app.db.models import (
@@ -17,10 +15,10 @@ from app.db.models import (
     MaterialSource,
     Printer,
     PrinterMaterialSlot,
-    PrinterProvider,
 )
-from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import build_printer
+
+from .conftest import StationFrames
 
 _LOADED = MaterialSlotState.LOADED
 _UNKNOWN = MaterialSlotState.UNKNOWN
@@ -46,18 +44,6 @@ _MATERIALS = [
 ]
 
 
-def _frame(hub: PrinterHub, printer: Printer, **box: Any) -> None:
-    connection = hub._status_connections.setdefault(int(printer.id), object())
-    asyncio.run(
-        hub._handle_status(
-            int(printer.id),
-            {"box": creality_cfs_report(box)},
-            provider=PrinterProvider.MOONRAKER,
-            connection=connection,
-        )
-    )
-
-
 def _rows(session: Session) -> list[PrinterMaterialSlot]:
     session.expire_all()
     return list(
@@ -67,13 +53,17 @@ def _rows(session: Session) -> list[PrinterMaterialSlot]:
 
 class TestCrealityCfsFeeds:
     def test_records_what_each_slot_holds(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
-        _frame(
-            hub,
+        station_frame(
             printer,
-            same_material=_MATERIALS,
-            T1=_unit("unknown", "none", "unknown", "none"),
+            {
+                "box": dict(
+                    same_material=_MATERIALS,
+                    T1=_unit("unknown", "none", "unknown", "none"),
+                )
+            },
+            listed=["box"],
         )
 
         rows = _rows(db_session)
@@ -88,26 +78,36 @@ class TestCrealityCfsFeeds:
         ]
 
     def test_a_recorded_slot_names_no_spool(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
-        _frame(hub, printer, same_material=_MATERIALS, T1=_unit(*["unknown"] * 4))
+        station_frame(
+            printer,
+            {"box": dict(same_material=_MATERIALS, T1=_unit(*["unknown"] * 4))},
+            listed=["box"],
+        )
 
         assert [(row.spool_id, row.tool_key) for row in _rows(db_session)] == [
             (None, None)
         ] * 4
 
     def test_a_partial_frame_keeps_the_other_unit(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
-        _frame(
-            hub,
+        station_frame(
             printer,
-            same_material=_MATERIALS,
-            T1=_unit(*["unknown"] * 4),
-            T2=_unit(*["unknown"] * 4),
+            {
+                "box": dict(
+                    same_material=_MATERIALS,
+                    T1=_unit(*["unknown"] * 4),
+                    T2=_unit(*["unknown"] * 4),
+                )
+            },
+            listed=["box"],
         )
 
-        _frame(hub, printer, T2=_unit("none", "unknown", "unknown", "unknown"))
+        station_frame(
+            printer, {"box": dict(T2=_unit("none", "unknown", "unknown", "unknown"))}
+        )
 
         assert [(row.state, row.material_type) for row in _rows(db_session)] == [
             (_LOADED, "PLA"),
@@ -121,32 +121,42 @@ class TestCrealityCfsFeeds:
         ]
 
     def test_an_unchanged_report_does_not_rewrite_the_slots(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
         unit = _unit(*["unknown"] * 4)
-        _frame(hub, printer, same_material=_MATERIALS, T1=unit)
+        station_frame(
+            printer, {"box": dict(same_material=_MATERIALS, T1=unit)}, listed=["box"]
+        )
         first = [row.observed_at for row in _rows(db_session)]
 
-        _frame(hub, printer, T1={**unit, "measuring_wheel": 12.5})
+        station_frame(printer, {"box": dict(T1={**unit, "measuring_wheel": 12.5})})
 
         assert [row.observed_at for row in _rows(db_session)] == first
 
     def test_a_disconnected_unit_removes_its_slots(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
-        _frame(hub, printer, same_material=_MATERIALS, T1=_unit(*["unknown"] * 4))
+        station_frame(
+            printer,
+            {"box": dict(same_material=_MATERIALS, T1=_unit(*["unknown"] * 4))},
+            listed=["box"],
+        )
 
-        _frame(hub, printer, T1=_unit(*["-1"] * 4, state="None"))
+        station_frame(printer, {"box": dict(T1=_unit(*["-1"] * 4, state="None"))})
 
         assert _rows(db_session) == []
 
     def test_records_the_slots_only_while_provider_sync_is_enabled(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
         printer.provider_material_sync_enabled = False
         db_session.add(printer)
         db_session.commit()
 
-        _frame(hub, printer, same_material=_MATERIALS, T1=_unit(*["unknown"] * 4))
+        station_frame(
+            printer,
+            {"box": dict(same_material=_MATERIALS, T1=_unit(*["unknown"] * 4))},
+            listed=["box"],
+        )
 
         assert _rows(db_session) == []

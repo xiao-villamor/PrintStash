@@ -11,7 +11,11 @@ from pydantic import (
     model_validator,
 )
 
-from app.db.models import MaterialSlotState, MaterialSource
+from app.db.models import (
+    MaterialPresenceBasis,
+    MaterialSlotState,
+    MaterialSource,
+)
 from app.schemas.instants import UtcInstant, VersionInstant
 from app.schemas.print_spools import SpoolSelectionTarget
 
@@ -111,6 +115,13 @@ class MaterialSlotRead(BaseModel):
     label: str
     tool_key: str | None = None
     state: MaterialSlotState
+    presence_basis: MaterialPresenceBasis = Field(
+        default=MaterialPresenceBasis.UNKNOWN,
+        description=(
+            "What the state rests on: a sensor, the spool's tag, what a person "
+            "declared, or unknown."
+        ),
+    )
     source: MaterialSource
     confidence: Literal["operator_set", "provider_reported", "externally_tracked"]
     material_type: str | None = None
@@ -125,8 +136,8 @@ class MaterialSlotRead(BaseModel):
     external_spool_id: int | None = Field(
         default=None,
         description=(
-            "Spool number reported by Moonraker or recorded by FilaMan for a QIDI "
-            "Box slot. Inventory is unverified."
+            "Spool number reported by Moonraker or a material station, or recorded "
+            "by FilaMan for a QIDI Box slot. Inventory is unverified."
         ),
     )
     observed_at: UtcInstant | None = None

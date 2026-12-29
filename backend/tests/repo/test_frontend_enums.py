@@ -27,6 +27,8 @@ from app.db.models import (
     JobKind,
     LaneName,
     LibrarySourceKind,
+    MaterialPresenceBasis,
+    MaterialSource,
     NotificationFailure,
     NotificationTarget,
 )
@@ -71,7 +73,17 @@ class TestUnions:
         }
 
     @pytest.mark.parametrize(
-        "enum", [PrintStage, AmsModel, FaultSeverity, FaultPart, FaultCause], ids=str
+        "enum",
+        [
+            PrintStage,
+            AmsModel,
+            FaultSeverity,
+            FaultPart,
+            FaultCause,
+            MaterialSource,
+            MaterialPresenceBasis,
+        ],
+        ids=str,
     )
     def test_lists_exactly_what_a_printer_reports(self, enum: type[Enum]) -> None:
         assert _union(enum.__name__, PRINTERS_TS) == {member.value for member in enum}

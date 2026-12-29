@@ -589,6 +589,7 @@ class TestQueryStatus:
 
     @pytest.mark.asyncio
     async def test_a_poll_asks_for_no_material_station(self) -> None:
+        """Their raw objects hold serial numbers and tag records."""
         asked: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -600,7 +601,6 @@ class TestQueryStatus:
             await client.query_status()
         await client.aclose()
 
-        # Their raw objects hold serial numbers and tag records.
         assert "print_stats" in asked
         assert not {"box", "mmu", "print_task_config", "save_variables"} & set(asked)
 

@@ -22968,6 +22968,17 @@
         "title": "MaterialNozzleWrite",
         "type": "object"
       },
+      "MaterialPresenceBasis": {
+        "description": "What makes a slot count as loaded or empty.",
+        "enum": [
+          "sensor",
+          "tag",
+          "declared",
+          "unknown"
+        ],
+        "title": "MaterialPresenceBasis",
+        "type": "string"
+      },
       "MaterialSlotRead": {
         "properties": {
           "color_hex": {
@@ -22999,7 +23010,7 @@
                 "type": "null"
               }
             ],
-            "description": "Spool number reported by Moonraker or recorded by FilaMan for a QIDI Box slot. Inventory is unverified.",
+            "description": "Spool number reported by Moonraker or a material station, or recorded by FilaMan for a QIDI Box slot. Inventory is unverified.",
             "title": "External Spool Id"
           },
           "label": {
@@ -23039,6 +23050,11 @@
               }
             ],
             "title": "Observed At"
+          },
+          "presence_basis": {
+            "$ref": "#/components/schemas/MaterialPresenceBasis",
+            "default": "unknown",
+            "description": "What the state rests on: a sensor, the spool's tag, what a person declared, or unknown."
           },
           "remain_percent": {
             "anyOf": [
@@ -23280,7 +23296,10 @@
           "bambu_ams",
           "moonraker_spoolman",
           "qidi_box",
-          "creality_cfs"
+          "creality_cfs",
+          "snapmaker_u1",
+          "happy_hare",
+          "moonraker_lanes"
         ],
         "title": "MaterialSource",
         "type": "string"

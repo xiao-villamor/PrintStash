@@ -20,11 +20,13 @@ from functools import partial
 from typing import Any, Callable, Dict
 
 from printstash_core.printers import ArtifactCaptureClient
-from printstash_core.printers.creality_cfs import (
-    CREALITY_CFS_OBJECTS,
-    creality_cfs_material_slots,
+from printstash_core.printers.material_stations import (
+    STATION_STATUS_KEY,
+    NoStation,
+    StationReport,
+    StationSlots,
+    StationUnread,
 )
-from printstash_core.printers.qidi_box import QIDI_BOX_OBJECTS, qidi_box_material_slots
 from sqlmodel import select
 
 from app.core.config import settings
@@ -33,7 +35,6 @@ from app.core.time import ensure_utc, utcnow
 from app.core.topology import shared_runtime, try_lease
 from app.db.models import (
     JobKind,
-    MaterialSource,
     NotificationEventType,
     Printer,
     PrinterProvider,
@@ -52,7 +53,10 @@ from app.modules.printing import (
 from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.external_artifacts import capture_external_artifact
-from app.modules.printing.material_reports import record_material_report
+from app.modules.printing.material_reports import (
+    record_material_report,
+    record_station_report,
+)
 from app.modules.printing.message_log import LoggedMessage, MessageLog, secrets_of
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
@@ -248,25 +252,6 @@ def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _KlipperFeeds:
-    source: MaterialSource
-    objects: frozenset[str]
-    read: Callable[[Mapping[str, object]], list[dict[str, object]] | None]
-
-
-_KLIPPER_FEEDS = (
-    _KlipperFeeds(
-        MaterialSource.QIDI_BOX, frozenset(QIDI_BOX_OBJECTS), qidi_box_material_slots
-    ),
-    _KlipperFeeds(
-        MaterialSource.CREALITY_CFS,
-        frozenset(CREALITY_CFS_OBJECTS),
-        creality_cfs_material_slots,
-    ),
-)
-
-
 class PrinterHub:
     def __init__(
         self,
@@ -279,9 +264,7 @@ class PrinterHub:
         self.live_print_observations: dict[int, LivePrintObservation] = {}
         self._live_runs: dict[int, _LiveRun] = {}
         self._status_connections: dict[int, object] = {}
-        self._feed_reports: dict[
-            int, dict[MaterialSource, tuple[object, list[dict[str, object]]]]
-        ] = {}
+        self._station_reports: dict[int, tuple[object, StationReport]] = {}
         self._status_frame = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
@@ -363,7 +346,7 @@ class PrinterHub:
             self._subscriptions.pop(printer_id, None)
             self._status_connections.pop(printer_id, None)
             self._usage.forget(printer_id)
-            self._feed_reports.pop(printer_id, None)
+            self._station_reports.pop(printer_id, None)
             self.snapshots.pop(printer_id, None)
             self._clear_live_print(printer_id)
             self._last_status_write.pop(printer_id, None)
@@ -603,7 +586,7 @@ class PrinterHub:
     async def _provider_offline(self, printer_id: int, error: str) -> None:
         self._status_connections.pop(printer_id, None)
         self._usage.forget(printer_id)
-        self._feed_reports.pop(printer_id, None)
+        self._station_reports.pop(printer_id, None)
         self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
         self._clear_live_print(printer_id)
@@ -724,9 +707,7 @@ class PrinterHub:
             else None
         )
 
-        await self._sync_materials(
-            printer_id, status, changes, snap, provider, connection
-        )
+        await self._sync_materials(printer_id, status, provider, connection)
 
         window = None
         new_usage_start = False
@@ -900,8 +881,6 @@ class PrinterHub:
         self,
         printer_id: int,
         status: Mapping[str, object],
-        changes: dict[str, dict[str, object]],
-        snap: dict[str, dict[str, object]],
         provider: PrinterProvider | None,
         connection: object | None,
     ) -> None:
@@ -925,10 +904,9 @@ class PrinterHub:
                 )
             finally:
                 end_mutating_operation()
-        if provider is PrinterProvider.MOONRAKER:
-            for feeds in _KLIPPER_FEEDS:
-                if not feeds.objects.isdisjoint(changes):
-                    await self._sync_klipper_feeds(printer_id, feeds, snap, connection)
+        report = status.get(STATION_STATUS_KEY)
+        if isinstance(report, (StationSlots, NoStation, StationUnread)):
+            await self._sync_station(printer_id, report, connection)
 
     def _clear_live_print(self, printer_id: int) -> None:
         self.live_print_observations.pop(printer_id, None)
@@ -977,45 +955,30 @@ class PrinterHub:
             estimated_finish_at=eta,
         )
 
-    async def _sync_klipper_feeds(
-        self,
-        printer_id: int,
-        feeds: _KlipperFeeds,
-        snap: dict[str, dict[str, object]],
-        connection: object | None,
+    async def _sync_station(
+        self, printer_id: int, report: StationReport, connection: object | None
     ) -> None:
-        slots = feeds.read(snap)
-        if slots is None:
-            return
-        reports = self._feed_reports.setdefault(printer_id, {})
-        reported = reports.get(feeds.source)
+        reported = self._station_reports.get(printer_id)
         if (
             connection is not None
             and reported is not None
             and reported[0] is connection
-            and reported[1] == slots
+            and reported[1] == report
         ):
             return
         if not begin_mutating_operation():
             return
         try:
             applied = await asyncio.to_thread(
-                record_material_report,
-                self._session_factory,
-                printer_id,
-                list(slots),
-                provider=PrinterProvider.MOONRAKER,
-                source=feeds.source,
+                record_station_report, self._session_factory, printer_id, report
             )
         except Exception:
             logger.exception(
-                "printer hub: %s state sync failed for %s",
-                feeds.source.value,
-                printer_id,
+                "printer hub: material-station sync failed for %s", printer_id
             )
         else:
             if applied and connection is not None:
-                reports[feeds.source] = (connection, slots)
+                self._station_reports[printer_id] = (connection, report)
         finally:
             end_mutating_operation()
 
