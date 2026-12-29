@@ -7,6 +7,10 @@ from enum import StrEnum
 from typing import Any
 
 MAX_STATION_SLOTS = 64
+MAX_NUMBER_DIGITS = 9
+
+_MAX_TEXT_LENGTH = 128
+_MAX_SPOOL_NUMBER = 2**31 - 1
 
 Slot = dict[str, Any]
 
@@ -27,8 +31,16 @@ class StationUnreadable(ValueError):
     """The station answered in a shape its reader does not know."""
 
 
+def reported_text(value: object) -> str:
+    """The text without what a database refuses, and no longer than a name needs."""
+    if not isinstance(value, str):
+        return ""
+    storable = value.replace("\0", "").encode(errors="ignore").decode()
+    return storable.strip()[:_MAX_TEXT_LENGTH].rstrip()
+
+
 def reported_name(value: object) -> str | None:
-    text = value.strip() if isinstance(value, str) else ""
+    text = reported_text(value)
     return None if text.lower() in _ABSENT else text
 
 
@@ -39,7 +51,9 @@ def reported_color(value: object) -> str | None:
 
 
 def reported_spool(value: object) -> int | None:
-    return value if type(value) is int and value > 0 else None
+    if type(value) is not int or not 0 < value <= _MAX_SPOOL_NUMBER:
+        return None
+    return value
 
 
 def entry(values: object, index: int) -> object:

@@ -18,6 +18,8 @@
   "print_changed": "打印机上现在是另一个打印任务，因此未发送任何内容。",
   "print_object_not_found": "打印机当前的打印中没有此对象。",
   "print_object_last": "这是剩下的最后一个对象。要停止它，请取消打印。",
+  "print_object_name_unsafe": "PrintStash 无法将此对象的名称发送给打印机。",
+  "print_object_skip_unproven": "之前的跳过尚未确认，因此这可能是最后一个对象。请等待打印机。",
   "printer_command_outcome_unknown": "打印机未确认该命令。请先查看打印机，再重试。",
   "start_option_unsupported": "此打印机不支持所选的某个打印选项。",
   "bambuSetup.serialHint": "可在打印机的设备信息中查看。",

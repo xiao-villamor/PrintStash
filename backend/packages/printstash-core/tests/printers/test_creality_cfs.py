@@ -163,6 +163,13 @@ class TestCrealityCfsSlots:
 
 
 class TestCrealityCfsReport:
+    def test_names_a_material_without_what_a_database_refuses(self) -> None:
+        report = creality_cfs_report(
+            {"same_material": [["000001", "0000000", ["T1A"], "PL\0A"]]}
+        )
+
+        assert report["materials"] == {"000001": "PLA"}
+
     @pytest.mark.parametrize("private", [TAG, SERIAL, "103", "3544"])
     def test_keeps_no_hardware_identity(self, private: str) -> None:
         assert private not in json.dumps(creality_cfs_report(_box()))

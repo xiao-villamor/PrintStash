@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from math import ceil, isfinite
@@ -118,6 +119,9 @@ class SpeedProfile(StrEnum):
     LUDICROUS = "ludicrous"
 
 
+_SAME_START = timedelta(seconds=30)
+
+
 @dataclass(frozen=True)
 class PrintObject:
     """One of the parts that a print announces, by the printer's own name."""
@@ -130,10 +134,24 @@ class PrintObject:
 
 @dataclass(frozen=True)
 class PrintObjects:
-    """The parts of the print that is on the printer now."""
+    """The parts of the print that is on the printer now.
+
+    ``started_at`` tells one run of a file from the next. It is worked out from the
+    time the printer says it has been printing, so two readings of one run differ a
+    little.
+    """
 
     filename: str
     objects: tuple[PrintObject, ...]
+    started_at: datetime | None = None
+
+    def is_run(self, filename: str, started_at: datetime | None) -> bool:
+        """Whether this is that run. A time nobody knows does not tell them apart."""
+        if self.filename != filename:
+            return False
+        if self.started_at is None or started_at is None:
+            return True
+        return abs(self.started_at - started_at) <= _SAME_START
 
     def named(self, name: str) -> PrintObject | None:
         return next((entry for entry in self.objects if entry.name == name), None)
@@ -157,6 +175,8 @@ class MachineControlConflict(StrEnum):
     PRINT_CHANGED = "print_changed"
     OBJECT_NOT_FOUND = "print_object_not_found"
     LAST_OBJECT = "print_object_last"
+    OBJECT_NAME_UNSAFE = "print_object_name_unsafe"
+    SKIP_UNPROVEN = "print_object_skip_unproven"
 
 
 class MachineControlError(RuntimeError):

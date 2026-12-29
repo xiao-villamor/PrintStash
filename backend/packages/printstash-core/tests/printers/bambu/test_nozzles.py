@@ -85,6 +85,22 @@ class TestNozzleReader:
 
         assert status[RIGHT]["temperature"] is None
 
+    @pytest.mark.parametrize(
+        "report",
+        [{}, {"device": {}}, {"device": {"extruder": "broken"}}],
+        ids=["no device", "no nozzles", "malformed"],
+    )
+    def test_both_are_unknown_after_a_complete_report_without_them(self, report):
+        first = complete(nozzles(WARM_RIGHT, HOT_LEFT))
+
+        status = read(first, complete(report))[1]
+
+        assert (status[RIGHT], status[LEFT], status["toolhead"]) == (
+            {"side": NozzleSide.RIGHT, "temperature": None, "target": None},
+            {"side": NozzleSide.LEFT, "temperature": None, "target": None},
+            {"extruder": None},
+        )
+
     def test_an_impossible_reading_is_unknown(self):
         status = read(complete(nozzles(WARM_RIGHT, {"id": 1, "temp": 0xFFFFFFFF})))[0]
 

@@ -477,7 +477,7 @@ export type MaintenanceTask =
   | "lubricate_linear_rods"
   | "lubricate_rails"
   | "clean_hotend_changer"
-  | "check_hotend_latch"
+  | "replace_hotend_latch"
   | "clean_air_filter"
   | "clean_laser"
   | "replace_air_filter";
@@ -533,6 +533,7 @@ export interface PrintObject {
 
 export interface PrintObjects {
   filename: string;
+  started_at: string | null;
   objects: readonly PrintObject[];
 }
 

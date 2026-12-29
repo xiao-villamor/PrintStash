@@ -40,7 +40,7 @@ HAPPY_HARE_OBJECTS: dict[str, list[str] | None] = {
 }
 
 _STATES = {0: "empty", 1: "loaded", 2: "loaded"}
-_SPOOLMAN_MODES = frozenset({"readonly", "push", "pull"})
+_SPOOLMAN_MODES = ("readonly", "push", "pull")
 
 
 def _color(mmu: Mapping[str, Any], gate: int) -> str | None:

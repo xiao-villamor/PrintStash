@@ -19,6 +19,7 @@ const klipper = {
 } satisfies PrinterRead;
 const LIST = "GET /api/v1/printers/3/objects";
 const SKIP = "POST /api/v1/printers/3/objects/skip";
+const STARTED = "2026-04-01T09:00:00Z";
 
 function part(name: string, over: Partial<PrintObject> = {}): PrintObject {
   return { name, center: [20, 40], skipped: false, printing: false, ...over };
@@ -63,7 +64,7 @@ function show({
     </>,
     {
       routes: {
-        [LIST]: json({ filename: "plate.gcode", objects }),
+        [LIST]: json({ filename: "plate.gcode", started_at: STARTED, objects }),
         [SKIP]: json({ ok: true }),
         ...routes,
       },
@@ -94,7 +95,11 @@ describe("SkipObject", () => {
       expect(requestsWithMethod("POST")).toEqual([
         expect.objectContaining({
           url: "/api/v1/printers/3/objects/skip",
-          body: JSON.stringify({ name: "CLIP_2", filename: "plate.gcode" }),
+          body: JSON.stringify({
+            name: "CLIP_2",
+            filename: "plate.gcode",
+            started_at: STARTED,
+          }),
         }),
       ]),
     );
@@ -160,6 +165,20 @@ describe("SkipObject", () => {
       ),
     ).toBeVisible();
     expect(list.queryByText("Object skipped")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "print_object_skip_unproven",
+      "An earlier skip is not confirmed yet, so this may be the last object. Wait for the printer.",
+    ],
+    ["print_object_name_unsafe", "PrintStash cannot send this object’s name to the printer."],
+  ])("explains the refusal %s", async (detail, message) => {
+    show({ routes: { [SKIP]: json({ detail }, 409) } });
+    const question = await choose("CLIP_2");
+    await userEvent.click(question.getByRole("button", { name: "Skip object" }));
+    const list = within(await screen.findByRole("dialog", { name: "Skip an object" }));
+    expect(await list.findByText(message)).toBeVisible();
   });
 
   it("says that it is reading while the printer answers", async () => {

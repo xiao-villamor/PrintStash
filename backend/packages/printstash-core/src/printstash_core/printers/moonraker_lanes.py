@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from enum import StrEnum
 from typing import Any
 
 from .station_slots import (
+    MAX_NUMBER_DIGITS,
     MAX_STATION_SLOTS,
     PresenceBasis,
     Slot,
@@ -29,8 +31,18 @@ LANE_OBJECT_FIELDS = ["map", "material", "color", "spool_id"]
 
 _SETTLE_S = 2.0
 _INTERVAL_S = 60.0
+_LONGEST_INTERVAL_S = 3600.0
 _ACTIVE = frozenset({"printing", "paused"})
-_NUMBERED_KEY = re.compile(r"(?:T|lane)(\d+)")
+_NUMBER = re.compile(rf"[0-9]{{1,{MAX_NUMBER_DIGITS}}}")
+_NUMBERED_KEY = re.compile(rf"(?:T|lane)({_NUMBER.pattern})")
+
+
+class LaneReading(StrEnum):
+    """What one request for the lanes brought back."""
+
+    WRITTEN = "written"
+    ABSENT = "absent"
+    UNREAD = "unread"
 
 
 def _lane_number(key: str, record: Mapping[str, Any]) -> int:
@@ -38,9 +50,9 @@ def _lane_number(key: str, record: Mapping[str, Any]) -> int:
     if lane is None:
         match = _NUMBERED_KEY.fullmatch(key)
         lane = match[1] if match else None
-    if type(lane) is int and lane >= 0:
+    if type(lane) is int and 0 <= lane < 10**MAX_NUMBER_DIGITS:
         return lane
-    if isinstance(lane, str) and lane.isascii() and lane.isdigit():
+    if isinstance(lane, str) and _NUMBER.fullmatch(lane):
         return int(lane)
     raise StationUnreadable("a lane has no number")
 
@@ -86,20 +98,25 @@ class LanePace:
     """When to read ``lane_data`` again; times are seconds of one steady clock.
 
     A change is read once it settles. A print allows one reading a minute, whatever
-    changes, and so does a list that could not be understood.
+    changes, and so does a list that could not be understood. While nobody has
+    written lanes, each reading of a print doubles the wait for the next one.
     """
 
     def __init__(self) -> None:
         self._lanes: dict[str, dict[str, Any]] = {}
         self._active = False
-        self._understood = True
+        self._reading = LaneReading.ABSENT
+        self._interval = _INTERVAL_S
         self._changed_at: float | None = None
         self._read_at = 0.0
 
     def observe(self, frame: Mapping[str, Any], now: float) -> None:
         print_stats = frame.get("print_stats")
         if isinstance(print_stats, Mapping) and "state" in print_stats:
-            self._active = print_stats["state"] in _ACTIVE
+            active = print_stats["state"] in _ACTIVE
+            if active and not self._active:
+                self._interval = _INTERVAL_S
+            self._active = active
         for name, fields in frame.items():
             if not name.startswith(LANE_OBJECT_PREFIX) or not isinstance(
                 fields, Mapping
@@ -112,12 +129,17 @@ class LanePace:
                 self._changed_at = now
             self._lanes[name] = {**(known or {}), **fields}
 
-    def read(self, now: float, *, understood: bool) -> None:
+    def read(self, now: float, reading: LaneReading) -> None:
         self._read_at = now
-        self._understood = understood
+        self._reading = reading
+        self._interval = (
+            min(self._interval * 2, _LONGEST_INTERVAL_S)
+            if self._active and reading is LaneReading.ABSENT
+            else _INTERVAL_S
+        )
         self._changed_at = None
 
     def due(self, now: float) -> bool:
-        if self._active or not self._understood:
-            return now - self._read_at >= _INTERVAL_S
+        if self._active or self._reading is LaneReading.UNREAD:
+            return now - self._read_at >= self._interval
         return self._changed_at is not None and now - self._changed_at >= _SETTLE_S

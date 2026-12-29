@@ -71,21 +71,15 @@ class TestMoonrakerClientHTTP:
             assert "/printer/objects/query?" in url
             assert "print_stats=" in url
             assert calls[1][0][1].endswith("/server/spoolman/spool_id")
-            assert result == {
-                "result": {
-                    "status": {
-                        "material_slots": [
-                            {
-                                "slot_key": "tool0",
-                                "label": "Moonraker active spool",
-                                "tool_key": "tool0",
-                                "state": "unknown",
-                                "external_spool_id": None,
-                            }
-                        ]
-                    }
+            assert result["result"]["status"]["material_slots"] == [
+                {
+                    "slot_key": "tool0",
+                    "label": "Moonraker active spool",
+                    "tool_key": "tool0",
+                    "state": "unknown",
+                    "external_spool_id": None,
                 }
-            }
+            ]
 
     def test_list_gcode_files_uses_gcodes_root(self):
         client = MoonrakerClient("http://printer.local:7125")
@@ -281,6 +275,14 @@ class TestMoonrakerClientHTTP:
 
 
 class TestMoonrakerWS:
+    @pytest.fixture(autouse=True)
+    def without_http(self):
+        """A printer whose optional components are missing still streams status."""
+        missing = AsyncMock(return_value=httpx.Response(404, text="not found"))
+        with patch("app.modules.printing.moonraker.get_http_client") as http:
+            http.return_value.request = missing
+            yield
+
     def _make_ws_messages(self, *payloads):
         """Yield raw WS message generators that feed to a mock WS."""
         for payload in payloads:
@@ -357,13 +359,7 @@ class TestMoonrakerWS:
             async def ping(self):
                 pass
 
-        # A printer without Moonraker's history component still streams status.
-        no_history = AsyncMock(return_value=httpx.Response(404, text="not found"))
-        with (
-            patch("websockets.connect", return_value=MockWS()),
-            patch("app.modules.printing.moonraker.get_http_client") as http,
-        ):
-            http.return_value.request = no_history
+        with patch("websockets.connect", return_value=MockWS()):
             task = asyncio.create_task(client.subscribe(on_status, stop_event=stop))
             try:
                 await asyncio.wait_for(stop.wait(), timeout=2.0)
@@ -512,13 +508,7 @@ class TestMoonrakerWS:
                     stop.set()
                     return await asyncio.sleep(10)
 
-        # A printer without Moonraker's history component still streams status.
-        no_history = AsyncMock(return_value=httpx.Response(404, text="not found"))
-        with (
-            patch("websockets.connect", return_value=MockWS()),
-            patch("app.modules.printing.moonraker.get_http_client") as http,
-        ):
-            http.return_value.request = no_history
+        with patch("websockets.connect", return_value=MockWS()):
             task = asyncio.create_task(client.subscribe(on_status, stop_event=stop))
             await asyncio.wait_for(stop.wait(), timeout=2.0)
             task.cancel()
@@ -527,7 +517,7 @@ class TestMoonrakerWS:
             except asyncio.CancelledError:
                 pass
 
-        assert received == [{"print_stats": {"state": "printing"}}]
+        assert [status["print_stats"] for status in received] == [{"state": "printing"}]
 
     @pytest.mark.asyncio
     async def test_subscribe_pings_on_recv_timeout(self):

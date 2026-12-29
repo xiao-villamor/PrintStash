@@ -136,6 +136,22 @@ class TestQidiBoxFeeds:
 
         assert _box_rows(db_session) == []
 
+    def test_a_layout_it_cannot_read_leaves_the_slots_stale(
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
+    ) -> None:
+        station_frame(
+            printer,
+            {"multi_color_controller": {"box_count": 1, "box": _box(1, 1, 1, 1)}},
+            listed=_LISTED,
+        )
+
+        station_frame(printer, {"multi_color_controller": {"box_count": 5}})
+
+        rows = db_session.exec(
+            select(PrinterMaterialSlot).execution_options(populate_existing=True)
+        ).all()
+        assert [row.observed_at for row in rows] == [None] * 4
+
     def test_saved_variables_without_a_box_record_nothing(
         self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
@@ -147,7 +163,7 @@ class TestQidiBoxFeeds:
 
         assert db_session.exec(select(PrinterMaterialSlot)).all() == []
 
-    def test_records_the_box_only_while_provider_sync_is_enabled(
+    def test_records_the_box_on_the_connection_that_follows_enabling_sync(
         self, station_frame: StationFrames, printer: Printer, db_session: Session
     ) -> None:
         printer.provider_material_sync_enabled = False
@@ -161,6 +177,6 @@ class TestQidiBoxFeeds:
         printer.provider_material_sync_enabled = True
         db_session.add(printer)
         db_session.commit()
-        station_frame(printer, {"multi_color_controller": {"operation": {"step": 1}}})
+        station_frame(printer, report, listed=_LISTED)
 
         assert len(_box_rows(db_session)) == 4

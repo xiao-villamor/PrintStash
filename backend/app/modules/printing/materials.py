@@ -75,7 +75,7 @@ class MaterialStateError(Exception):
 
 
 STATION_SOURCES = frozenset(MaterialSource(row.value) for row in MaterialStation)
-"""The stations a Klipper printer describes.
+"""The stations a printer describes by itself.
 
 PrintStash shows them and cannot direct them, so no compatibility, routing or
 start decision reads their slots.

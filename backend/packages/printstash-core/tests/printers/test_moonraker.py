@@ -607,6 +607,18 @@ class TestQueryStatus:
         assert not {"box", "mmu", "print_task_config", "save_variables"} & set(asked)
 
     @pytest.mark.asyncio
+    async def test_a_poll_says_that_it_read_no_station(self) -> None:
+        client = _client(
+            lambda _request: httpx.Response(200, json={"result": {"status": {}}})
+        )
+        report = await client.query_status()
+        snapshot = await client.query_snapshot()
+        await client.aclose()
+
+        assert report["result"]["status"][STATION_STATUS_KEY] == StationUnread()
+        assert STATION_STATUS_KEY not in repr(snapshot.to_legacy_payload())
+
+    @pytest.mark.asyncio
     async def test_reports_the_active_spool_as_a_loaded_material_slot(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/server/spoolman/spool_id":
@@ -2522,8 +2534,13 @@ class TestSubscribe:
     async def test_subscribes_to_every_object_it_polls(self) -> None:
         stop = asyncio.Event()
         websocket = _FakeWebSocket([_subscribe_result(1, {"print_stats": {}})])
+        listed = httpx.MockTransport(
+            lambda _r: httpx.Response(200, json={"result": {"objects": []}})
+        )
         client = MoonrakerClient(
-            MoonrakerConfig(BASE_URL, None), websocket_connector=_connector(websocket)
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(websocket),
+            http_client_factory=lambda: httpx.AsyncClient(transport=listed),
         )
 
         async def on_status(_status: dict[str, Any]) -> None:
@@ -2904,13 +2921,13 @@ class TestKlipperRestart:
     @staticmethod
     async def _collect(websocket: _FakeWebSocket, count: int) -> list[dict[str, Any]]:
         stop = asyncio.Event()
-        history = {"result": {"jobs": [_history_job("00000A")]}}
+        known = {"result": {"objects": [], "jobs": [_history_job("00000A")]}}
         client = MoonrakerClient(
             MoonrakerConfig(BASE_URL, None),
             websocket_connector=_connector(websocket),
             http_client_factory=lambda: httpx.AsyncClient(
                 transport=httpx.MockTransport(
-                    lambda _r: httpx.Response(200, json=history)
+                    lambda _r: httpx.Response(200, json=known)
                 )
             ),
         )
@@ -3369,6 +3386,19 @@ class TestMaterialStation:
         objects = websocket.sent[0]["params"]["objects"]
         assert "num_gates" in objects.pop("mmu")
         assert objects == SUBSCRIPTIONS
+
+    @pytest.mark.asyncio
+    async def test_a_failed_object_list_leaves_the_station_readable(self) -> None:
+        mmu = {"num_gates": 1, "gate_status": [1]}
+        seen, websocket = await self._collect(
+            [_subscribe_result(1, {"webhooks": {"state": "ready"}, "mmu": mmu})],
+            listed=None,
+        )
+
+        assert "mmu" in websocket.sent[0]["params"]["objects"]
+        report = seen[0][STATION_STATUS_KEY]
+        assert isinstance(report, StationSlots)
+        assert report.station is MaterialStation.HAPPY_HARE
 
     @pytest.mark.parametrize("pushed", [False, True], ids=["first", "pushed"])
     @pytest.mark.asyncio

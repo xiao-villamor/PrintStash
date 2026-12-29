@@ -253,6 +253,11 @@ class FakeMqttClient:
             return True
         return False
 
+    def _change(self, field: str) -> dict[str, Any]:
+        """The report of one value, which a real printer sends when it changes."""
+        shown = self.panel.report()
+        return {"print": {"command": "push_status", "msg": 1, field: shown.get(field)}}
+
     def publish(
         self, topic: str, payload: str, qos: int = 1, retain: bool = False
     ) -> _FakePublishInfo:
@@ -275,7 +280,10 @@ class FakeMqttClient:
                 reports = [{"system": echoed}]
             else:
                 self.panel.switch(request["led_node"], request["led_mode"] == "on")
-                reports = [{"system": {**echoed, "result": "success"}}]
+                reports = [
+                    {"system": {**echoed, "result": "success"}},
+                    self._change("lights_report"),
+                ]
         elif self.acknowledge_only:
             echoed = {key: body["print"].get(key) for key in ("command", "sequence_id")}
             reports = [{"print": {**echoed, "err_code": NOT_SIGNED}}]
@@ -305,6 +313,8 @@ class FakeMqttClient:
                 elif command == "print_speed":
                     self.panel.speed_level = int(request["param"])
             reports = [{"print": {**request, **outcome}}]
+            if command == "print_speed" and not self.reject_commands:
+                reports.append(self._change("spd_lvl"))
         for report in reports:
             self._deliver(report)
         return _FakePublishInfo(published=True)

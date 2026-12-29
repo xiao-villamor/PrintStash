@@ -155,7 +155,11 @@ function ObjectDialog({
                   last={last}
                   chosen={chosen?.name === entry.name}
                   onChoose={() => {
-                    setPicked({ name: entry.name, filename: shown.filename });
+                    setPicked({
+                      name: entry.name,
+                      filename: shown.filename,
+                      started_at: shown.started_at,
+                    });
                     setOutcome(null);
                   }}
                   t={t}

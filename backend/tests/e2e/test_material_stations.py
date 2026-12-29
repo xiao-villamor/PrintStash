@@ -13,6 +13,7 @@ import pytest
 from sqlmodel import Session
 
 from app.db.models import Printer
+from app.main import app
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     build_provider_registry,
@@ -193,6 +194,43 @@ class TestMaterialStations:
             )
 
         assert {slot["material_type"] for slot in slots} == {None}
+
+    @pytest.mark.parametrize("device", ["happy_hare"], indirect=True)
+    async def test_turning_material_sync_on_reads_the_station_again(
+        self,
+        api: httpx.AsyncClient,
+        e2e_db: Session,
+        superuser_headers: dict[str, str],
+        device: tuple[RunningServer, MockState],
+    ) -> None:
+        server, _ = device
+        printer = build_printer(
+            e2e_db,
+            moonraker_url=server.base_url,
+            provider_material_sync_enabled=False,
+        )
+        hub: PrinterHub = app.state.printer_hub
+        assert printer.id is not None
+        await hub.add_printer(printer.id)
+        try:
+            async with asyncio.timeout(8):
+                while printer.id not in hub._station_reports:
+                    await asyncio.sleep(0.05)
+            refused = await _slots_once(
+                api, superuser_headers, printer, lambda rows: True
+            )
+            response = await api.patch(
+                f"/api/v1/printers/{printer.id}",
+                headers=superuser_headers,
+                json={"provider_material_sync_enabled": True},
+            )
+            assert response.status_code == 200, response.text
+
+            slots = await _slots_once(api, superuser_headers, printer, bool)
+        finally:
+            await hub.stop_all()
+
+        assert (len(refused), len(slots)) == (0, 8)
 
     @pytest.mark.parametrize("device", ["written_lanes"], indirect=True)
     async def test_asks_an_idle_printer_for_its_lanes_once(

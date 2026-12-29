@@ -4,9 +4,9 @@ A printer reports faults in two ways: a list of health messages, each with a
 severity and the part it is about, and the single error of the current print.
 
 Some health messages only ask for upkeep and stay until a person confirms it on
-the printer. Bambu gives them the level of a notification, which its wiki
-defines as "no impact, prompt only", and says in its public code list what each
-one asks for. A code whose published text is not about upkeep stays a fault.
+the printer. They carry the level of a common fault, so only the code tells them
+apart: Bambu's public list says what each one asks for. A code whose published
+text is not about upkeep stays a fault.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class MaintenanceTask(StrEnum):
     LUBRICATE_LINEAR_RODS = "lubricate_linear_rods"
     LUBRICATE_RAILS = "lubricate_rails"
     CLEAN_HOTEND_CHANGER = "clean_hotend_changer"
-    CHECK_HOTEND_LATCH = "check_hotend_latch"
+    REPLACE_HOTEND_LATCH = "replace_hotend_latch"
     CLEAN_AIR_FILTER = "clean_air_filter"
     CLEAN_LASER = "clean_laser"
     REPLACE_AIR_FILTER = "replace_air_filter"
@@ -66,7 +66,7 @@ _MAINTENANCE = MappingProxyType(
         "0501_0400_0003_0003": MaintenanceTask.LUBRICATE_LINEAR_RODS,
         "0501_0400_0003_0004": MaintenanceTask.LUBRICATE_RAILS,
         "0501_0400_0003_0005": MaintenanceTask.CLEAN_HOTEND_CHANGER,
-        "0501_0400_0003_0006": MaintenanceTask.CHECK_HOTEND_LATCH,
+        "0501_0400_0003_0006": MaintenanceTask.REPLACE_HOTEND_LATCH,
         "0501_0400_0003_0007": MaintenanceTask.CLEAN_AIR_FILTER,
         "0501_0400_0003_0010": MaintenanceTask.CLEAN_LASER,
         "2900_0000_0003_0001": MaintenanceTask.REPLACE_AIR_FILTER,

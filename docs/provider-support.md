@@ -275,7 +275,7 @@ Snapmaker U1, show each of their nozzles in the same place.
 Requests for upkeep, such as lubricating the lead screws or changing the air
 filter, are listed under **Maintenance**, apart from the faults. They stay until
 someone confirms them on the printer. PrintStash moves a message there only when
-Bambu publishes its code as a notification that asks for upkeep. Any other code
+Bambu publishes its code with a text that asks for upkeep. Any other code
 stays a fault. Neither has been tried on a printer.
 
 The notice for a paused print names the cause the printer gives with its stage.
@@ -375,8 +375,9 @@ Bambu `.3mf` files, and refuses them.
   unknown beside its material, brand, color and spool number. AFC lists a lane
   once for each virtual tool; lanes with the same spool number appear once.
   PrintStash reads the list when it connects and after a lane changes, and at
-  most once a minute during a print. It shows no new lanes when two programs
-  write different data for the same lane.
+  most once a minute during a print. While the list is empty it asks less and
+  less often during a print, down to once an hour. It shows no new lanes when
+  two programs write different data for the same lane.
 - Flashforge AD5X, Creator 5 and Creator 5 Pro report the slots of their
   **Material station**, with the material and color entered at the printer or in
   the slicer. A slot is loaded or empty when the printer says so, and unknown
@@ -409,6 +410,10 @@ mark which filaments it uses lists every filament set up in the slicer.
 | Different color | A slot holds the material, but every report of it names another color. |
 | Not found | At least one slot names its material and none matches, or every slot is empty. |
 | Not confirmed | No slot names its material, or the report is out of date. |
+
+Only manual feeds and Bambu feeds count here. The slots of any other material
+station, such as a CFS or a QIDI Box, are shown but prove nothing: with those
+alone the material reads as not confirmed, whatever the station names.
 
 The list follows the printer while the dialog is open. It is a reading aid: it
 doesn't choose a slot, change the print or stop it. The compatibility check

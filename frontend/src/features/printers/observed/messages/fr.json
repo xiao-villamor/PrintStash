@@ -56,7 +56,7 @@
   "nozzle.right": "Buse droite",
   "nozzle.title": "Buses",
   "maintenance.title": "Entretien",
-  "maintenance.check_hotend_latch": "Vérifiez l'usure du verrou de la tête chauffante.",
+  "maintenance.replace_hotend_latch": "Remplacez le verrou de la tête chauffante et nettoyez les tiges du support.",
   "maintenance.clean_air_filter": "Nettoyez ou remplacez le filtre à air.",
   "maintenance.clean_carbon_rods": "Nettoyez les tiges en carbone.",
   "maintenance.clean_hotend_changer": "Nettoyez et lubrifiez le changeur de têtes chauffantes.",

@@ -22,7 +22,7 @@ const TASKS = [
   "lubricate_linear_rods",
   "lubricate_rails",
   "clean_hotend_changer",
-  "check_hotend_latch",
+  "replace_hotend_latch",
   "clean_air_filter",
   "clean_laser",
   "replace_air_filter",

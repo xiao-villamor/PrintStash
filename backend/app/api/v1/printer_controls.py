@@ -149,5 +149,5 @@ async def skip_print_object(
 ) -> dict:
     client = _skips_objects(_client(request, printer_id, current_user, session))
     with _answered():
-        await client.skip_object(payload.name, payload.filename)
+        await client.skip_object(payload.name, payload.filename, payload.started_at)
     return {"ok": True}

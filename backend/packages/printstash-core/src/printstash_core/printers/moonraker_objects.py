@@ -9,22 +9,25 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
 
-from .models import PrintObject
+from .models import PrintObject, PrintObjects
 
 _OBJECT = "exclude_object"
 _COUNTS = "print_objects"
+_LONGEST_RUN = timedelta(days=365)
 _PLAIN_NAME = re.compile(r"[^\s\x00-\x1f\x7f\"'\\#*;]+")
-_SPACED_NAME = re.compile(r"[^\x00-\x1f\x7f\"'\\#*;]+")
+_QUOTED_NAME = re.compile(r"[^\x00-\x1f\x7f\"\\#*;]+")
 
 EXCLUDE_OBJECT_OBJECTS: dict[str, list[str] | None] = {
     _OBJECT: ["objects", "excluded_objects"]
 }
 PRINT_OBJECTS_QUERY: dict[str, list[str] | None] = {
     "webhooks": ["state"],
-    "print_stats": ["state", "filename"],
+    "print_stats": ["state", "filename", "total_duration"],
     _OBJECT: ["objects", "excluded_objects", "current_object"],
 }
 
@@ -75,9 +78,35 @@ def skip_script(name: str) -> str | None:
     """The command that skips one object, or None for a name that could end it early."""
     if _PLAIN_NAME.fullmatch(name):
         return f"EXCLUDE_OBJECT NAME={name}"
-    if _SPACED_NAME.fullmatch(name):
+    if _QUOTED_NAME.fullmatch(name):
         return f'EXCLUDE_OBJECT NAME="{name}"'
     return None
+
+
+@dataclass(frozen=True)
+class UnprovenSkips:
+    """Skips sent in one run that the printer's list has not shown.
+
+    Klipper runs commands in order, so one can wait for minutes behind the heating of
+    the bed and still take effect. Each counts as skipped until the run ends.
+    """
+
+    filename: str
+    started_at: datetime | None
+    names: frozenset[str]
+
+    def within(self, shown: PrintObjects) -> frozenset[str]:
+        """The ones that this reading has still not settled."""
+        if not shown.is_run(self.filename, self.started_at):
+            return frozenset()
+        return self.names & {entry.name for entry in shown.objects if not entry.skipped}
+
+
+def run_start(elapsed: float | None) -> datetime | None:
+    """When a run began, from the seconds it has lasted with its pauses."""
+    if elapsed is None or not 0 <= elapsed <= _LONGEST_RUN.total_seconds():
+        return None
+    return datetime.now(UTC) - timedelta(seconds=elapsed)
 
 
 class ObjectCounts:

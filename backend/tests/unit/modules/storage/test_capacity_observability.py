@@ -35,7 +35,9 @@ class TestCapacityObservability:
         observe_inventory(
             SimpleNamespace(
                 buckets=[
-                    SimpleNamespace(category=category, lifecycle="live", logical_bytes=7)
+                    SimpleNamespace(
+                        category=category, lifecycle="live", logical_bytes=7
+                    )
                 ],
                 provider_capacity=SimpleNamespace(available_bytes=None),
             ),

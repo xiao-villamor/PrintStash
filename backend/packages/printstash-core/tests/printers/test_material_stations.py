@@ -15,6 +15,7 @@ from printstash_core.printers.material_stations import (
     StationTracker,
     StationUnread,
 )
+from printstash_core.printers.moonraker_lanes import LaneReading
 
 _READY = {"webhooks": {"state": "ready"}}
 _MMU = {"num_gates": 1, "gate_status": [1], "gate_material": ["PLA"]}
@@ -147,6 +148,20 @@ class TestStationTrackerLanes:
 
         assert _report(tracker, _READY) == StationUnread()
 
+    @pytest.mark.parametrize(
+        ("names", "written", "reading"),
+        [
+            pytest.param([], _WRITTEN, LaneReading.WRITTEN, id="written"),
+            pytest.param([], None, LaneReading.ABSENT, id="nobody-writes"),
+            pytest.param(["AFC"], None, LaneReading.UNREAD, id="changer-starting"),
+            pytest.param([], [], LaneReading.UNREAD, id="another-shape"),
+        ],
+    )
+    def test_says_what_a_reading_brought_back(
+        self, names: list[str], written: object, reading: LaneReading
+    ) -> None:
+        assert _tracker(*names).hear_lanes(written) is reading
+
     @pytest.mark.parametrize("written", [{"T0": "PLA"}, []])
     def test_lanes_of_another_shape_are_unread(self, written: object) -> None:
         tracker = _tracker()
@@ -180,13 +195,85 @@ class TestStationTrackerLanes:
     ) -> None:
         assert _tracker(*names).reads_lanes is expected
 
-    def test_reads_no_lanes_when_the_printer_lists_no_objects(self) -> None:
-        tracker = StationTracker()
-        tracker.announce(None)
-
-        assert not tracker.reads_lanes
-
     def test_follows_at_most_the_largest_station_of_lanes(self) -> None:
         tracker = _tracker(*(f"AFC_lane {n}" for n in range(100)))
 
         assert len(tracker.objects) == 64
+
+
+class TestStationTrackerWithoutAList:
+    """A failed object list hides no station and proves none missing."""
+
+    @staticmethod
+    def _unlisted() -> StationTracker:
+        tracker = StationTracker()
+        tracker.announce(None)
+        return tracker
+
+    @pytest.mark.parametrize(
+        ("status", "station"),
+        [
+            pytest.param(
+                {"multi_color_controller": {"box_count": 1, "box": {}}},
+                MaterialStation.QIDI_BOX,
+                id="qidi-box",
+            ),
+            pytest.param(
+                {"box": {"T1": {"state": "connect"}}},
+                MaterialStation.CREALITY_CFS,
+                id="cfs",
+            ),
+            pytest.param(
+                {"print_task_config": _U1}, MaterialStation.SNAPMAKER_U1, id="u1"
+            ),
+            pytest.param({"mmu": _MMU}, MaterialStation.HAPPY_HARE, id="happy-hare"),
+        ],
+    )
+    def test_asks_for_every_station(
+        self, status: dict[str, Any], station: MaterialStation
+    ) -> None:
+        tracker = self._unlisted()
+        unanswered = {
+            name: dict.fromkeys(fields or ())
+            for name, fields in tracker.objects.items()
+        }
+
+        report = _report(tracker, {**_READY, **unanswered, **status})
+
+        assert isinstance(report, StationSlots)
+        assert report.station is station
+
+    @pytest.mark.parametrize("fields", [True, False], ids=["null-fields", "left-out"])
+    def test_silence_is_unread(self, fields: bool) -> None:
+        tracker = self._unlisted()
+        silence = {
+            name: dict.fromkeys(asked or ()) if fields else {}
+            for name, asked in tracker.objects.items()
+        }
+
+        assert _report(tracker, {**_READY, **silence}) == StationUnread()
+
+    def test_reports_the_written_lanes(self) -> None:
+        tracker = self._unlisted()
+        assert tracker.reads_lanes
+        tracker.hear_lanes({"T0": {"lane": "0", "material": "PLA"}})
+
+        report = _report(tracker, _READY)
+
+        assert isinstance(report, StationSlots)
+        assert report.station is MaterialStation.MOONRAKER_LANES
+
+    def test_unwritten_lanes_stay_unread(self) -> None:
+        tracker = self._unlisted()
+        tracker.hear_lanes(None)
+
+        assert _report(tracker, _READY) == StationUnread()
+
+    def test_a_station_object_outranks_written_lanes(self) -> None:
+        tracker = self._unlisted()
+        tracker.hear_lanes({"T0": {"lane": "0", "material": "PLA"}})
+
+        report = _report(tracker, {**_READY, "mmu": _MMU})
+
+        assert isinstance(report, StationSlots)
+        assert report.station is MaterialStation.HAPPY_HARE

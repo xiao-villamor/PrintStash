@@ -94,7 +94,7 @@ class TestHappyHareSlots:
         assert slot["material_type"] is None
         assert slot.get("color_hex") is None
 
-    @pytest.mark.parametrize("support", ["off", None, True])
+    @pytest.mark.parametrize("support", ["off", None, True, ["readonly"], {}])
     def test_ignores_spool_numbers_without_spoolman(self, support: object) -> None:
         slots = _slots(spoolman_support=support)
 

@@ -56,7 +56,7 @@
   "nozzle.right": "Rechte Düse",
   "nozzle.title": "Düsen",
   "maintenance.title": "Wartung",
-  "maintenance.check_hotend_latch": "Prüfe, ob die Hotend-Verriegelung abgenutzt ist.",
+  "maintenance.replace_hotend_latch": "Ersetze die Hotend-Verriegelung und reinige die Stangen der Halterung.",
   "maintenance.clean_air_filter": "Reinige oder ersetze den Luftfilter.",
   "maintenance.clean_carbon_rods": "Reinige die Carbonstangen.",
   "maintenance.clean_hotend_changer": "Reinige und schmiere den Hotend-Wechsler.",

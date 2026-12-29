@@ -21,6 +21,7 @@ from app.db.models import Printer, PrinterProvider, PrinterStatus
 from app.modules.printing.materials import read_material_state
 from app.modules.printing.printer_hub import PrinterHub
 from app.schemas.materials import MaterialSlotRead
+from tests._statements import StatementLog
 from tests.factories import build_material_slot, build_printer
 
 Poll = Callable[..., None]
@@ -148,6 +149,27 @@ class TestFlashForgeStation:
         poll()
 
         assert _recorded(db_session, printer) == []
+
+    def test_a_repeated_answer_costs_nothing_more_with_provider_sync_off(
+        self,
+        poll: Poll,
+        printer: Printer,
+        db_session: Session,
+        sql_statements: StatementLog,
+    ) -> None:
+        poll()
+        with sql_statements.recording():
+            poll()
+        synced = [row.sql for row in sql_statements.statements]
+        printer.provider_material_sync_enabled = False
+        db_session.add(printer)
+        db_session.commit()
+        poll(hasMatlStation=False)
+
+        with sql_statements.recording():
+            poll(hasMatlStation=False)
+
+        assert [row.sql for row in sql_statements.statements] == synced
 
     def test_follows_the_slot_in_use(
         self, hub: PrinterHub, poll: Poll, printer: Printer

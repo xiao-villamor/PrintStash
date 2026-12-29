@@ -4,7 +4,9 @@ Every command reads a full report on its own connection before it is published.
 That report must show a known state. Commands about the print also need it not
 to say that Developer Mode is off. A light does not, because its command carries
 no signature.
-A printer that already shows the asked value is sent nothing. After the publish
+A printer that already shows the asked value is sent nothing. A light and a speed
+change at once, so the printer's word for them is not enough: a report has to show
+the new value. After the publish
 the session never reconnects, because the MQTT client would send the command
 again, and a missing answer stays an unknown outcome.
 
@@ -45,14 +47,30 @@ CHANGEABLE = {
 ANY_COMMAND = pytest.mark.parametrize("name", list(COMMANDS))
 
 
-class ControlSession(ScriptedMqttClient):
-    """Shows its reports in turn and answers a command as it is told."""
+def _changed(request):
+    report = {"command": "push_status", "msg": 1}
+    match request:
+        case {"command": "ledctrl", "led_node": node, "led_mode": mode}:
+            return report | {"lights_report": [{"node": node, "mode": mode}]}
+        case {"command": "print_speed", "param": level}:
+            return report | {"spd_lvl": int(level)}
+        case _:
+            return report
 
-    def __init__(self, *reports, answers=SUCCESS, drop=False):
+
+class ControlSession(ScriptedMqttClient):
+    """Shows its reports in turn and answers a command as it is told.
+
+    A real printer reports a light or a speed as soon as it changes. ``obeys`` is
+    that report.
+    """
+
+    def __init__(self, *reports, answers=SUCCESS, drop=False, obeys=False):
         super().__init__()
         self.reports = list(reports)
         self.answers = answers
         self.drop = drop
+        self.obeys = obeys
         self.reconnects = None
 
     def publish(self, topic, payload, *, qos, retain):
@@ -66,6 +84,8 @@ class ControlSession(ScriptedMqttClient):
         echoed = {key: request[key] for key in ("command", "sequence_id")}
         for answer in self.answers:
             self._deliver({root: {**echoed, **answer}})
+        if self.obeys:
+            self._deliver({"print": _changed(request)})
         if self.drop:
             self.on_disconnect(self, None, None, 1)
         return info
@@ -105,7 +125,7 @@ class TestCommand:
         ],
     )
     async def test_sends_one_print_command(self, name, payload):
-        wire = ControlSession(CHANGEABLE[name])
+        wire = ControlSession(CHANGEABLE[name], obeys=True)
         assert await COMMANDS[name](_client(wire)) == {"ok": True}
         assert wire.sent == [{"print": {"sequence_id": "7", **payload}}]
 
@@ -114,7 +134,7 @@ class TestCommand:
         ("shown", "asked", "mode"), [(DARK, True, "on"), (LIT, False, "off")]
     )
     async def test_sends_one_light_command(self, shown, asked, mode):
-        wire = ControlSession({"gcode_state": "IDLE", **shown})
+        wire = ControlSession({"gcode_state": "IDLE", **shown}, obeys=True)
         await _client(wire).set_light(PrinterLight.CHAMBER, asked)
         assert wire.sent == [
             {
@@ -133,7 +153,7 @@ class TestCommand:
 
     @pytest.mark.asyncio
     async def test_names_the_second_light_by_its_own_node(self):
-        wire = ControlSession({"gcode_state": "IDLE", **SECOND_DARK})
+        wire = ControlSession({"gcode_state": "IDLE", **SECOND_DARK}, obeys=True)
         await _client(wire).set_light(PrinterLight.CHAMBER_2, True)
         assert [body["system"]["led_node"] for body in wire.sent] == ["chamber_light2"]
 
@@ -143,14 +163,14 @@ class TestCommand:
         [("silent", "1"), ("standard", "2"), ("sport", "3"), ("ludicrous", "4")],
     )
     async def test_names_each_speed_by_its_level(self, profile, level):
-        wire = ControlSession({"gcode_state": "RUNNING"})
+        wire = ControlSession({"gcode_state": "RUNNING"}, obeys=True)
         await _client(wire).set_speed_profile(SpeedProfile(profile))
         assert wire.sent[0]["print"]["param"] == level
 
     @pytest.mark.asyncio
     @ANY_COMMAND
     async def test_works_on_a_printer_in_developer_mode(self, name):
-        wire = ControlSession({**CHANGEABLE[name], **DEVELOPER_MODE_ON})
+        wire = ControlSession({**CHANGEABLE[name], **DEVELOPER_MODE_ON}, obeys=True)
         assert await COMMANDS[name](_client(wire)) == {"ok": True}
 
     @pytest.mark.asyncio
@@ -211,7 +231,7 @@ class TestReadOnlyPrinter:
 
     @pytest.mark.asyncio
     async def test_switches_the_light_without_developer_mode(self):
-        wire = ControlSession({**PRINTING, **DEVELOPER_MODE_OFF})
+        wire = ControlSession({**PRINTING, **DEVELOPER_MODE_OFF}, obeys=True)
         assert await COMMANDS["light"](_client(wire)) == {"ok": True}
         assert len(wire.sent) == 1
 
@@ -249,7 +269,7 @@ class TestOutcome:
     @pytest.mark.asyncio
     @ANY_COMMAND
     async def test_asks_for_a_session_that_never_reconnects(self, name):
-        wire = ControlSession(CHANGEABLE[name])
+        wire = ControlSession(CHANGEABLE[name], obeys=True)
         await COMMANDS[name](_client(wire))
         assert wire.reconnects is False
 
@@ -282,6 +302,24 @@ class TestOutcome:
     async def test_accepts_an_acknowledgement_once_the_change_shows(self, name, after):
         wire = ControlSession(CHANGEABLE[name], after, answers=({},))
         assert await COMMANDS[name](_client(wire)) == {"ok": True}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["light", "speed"])
+    async def test_claims_no_accepted_value_before_the_printer_shows_it(self, name):
+        wire = ControlSession(CHANGEABLE[name], CHANGEABLE[name])
+        assert await _refusal(wire, name) == "bambu_command_outcome_unknown"
+        assert len(wire.sent) == 1
+
+    @pytest.mark.asyncio
+    async def test_reads_again_when_no_report_follows_the_answer(self):
+        after = {"gcode_state": "RUNNING", **LIT}
+        wire = ControlSession(CHANGEABLE["light"], after)
+        assert await COMMANDS["light"](_client(wire)) == {"ok": True}
+
+    @pytest.mark.asyncio
+    async def test_a_report_of_the_change_is_enough_without_an_answer(self):
+        wire = ControlSession(CHANGEABLE["light"], answers=(), obeys=True)
+        assert await COMMANDS["light"](_client(wire)) == {"ok": True}
 
     @pytest.mark.asyncio
     async def test_ignores_the_answer_to_another_command(self):
