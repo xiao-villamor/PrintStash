@@ -29,6 +29,7 @@ Spoolman) the Spoolman base URL ``http://HOST:PORT/spoolman``.
 
 Every fault is off unless asked for. ``--start-reply`` decides what one start command
 does and answers, repeated for the following ones, and later starts answer normally.
+``--macro-seconds`` holds the answer to a pause, resume or cancel until its macro ends.
 ``--report-fault`` delivers the WebSocket's status reports late, repeated or out of
 order, and HTTP queries keep telling the truth. ``--no-history`` leaves out the
 optional history component, so nothing says how an earlier print ended.
@@ -113,6 +114,7 @@ class MockState:
         uncertain_spoolman_use: bool = False,
         start_replies: Sequence[StartReply] = (),
         late_start_s: float = 0.0,
+        macro_seconds: float = 0.0,
         report_faults: Collection[ReportFault] = (),
         spool_grams: Sequence[float] = (1000.0,),
         controls: bool = False,
@@ -142,6 +144,7 @@ class MockState:
         self.spoolman_use_count = 0
         self.start_replies = list(start_replies)
         self.late_start_s = late_start_s
+        self.macro_seconds = macro_seconds
         self.report_faults = set(report_faults)
 
         self.files: list[dict] = [
@@ -643,6 +646,7 @@ def create_app(
     uncertain_spoolman_use: bool = False,
     start_replies: Sequence[StartReply] = (),
     late_start_s: float = 0.0,
+    macro_seconds: float = 0.0,
     report_faults: Collection[ReportFault] = (),
     spool_grams: Sequence[float] = (1000.0,),
     controls: bool = False,
@@ -662,6 +666,7 @@ def create_app(
         uncertain_spoolman_use=uncertain_spoolman_use,
         start_replies=start_replies,
         late_start_s=late_start_s,
+        macro_seconds=macro_seconds,
         report_faults=report_faults,
         spool_grams=spool_grams,
         controls=controls,
@@ -889,18 +894,21 @@ def create_app(
     @app.post("/printer/print/pause")
     async def print_pause() -> JSONResponse:
         state.receive("pause")
+        await asyncio.sleep(state.macro_seconds)
         state.pause()
         return ok("ok")
 
     @app.post("/printer/print/resume")
     async def print_resume() -> JSONResponse:
         state.receive("resume")
+        await asyncio.sleep(state.macro_seconds)
         state.resume()
         return ok("ok")
 
     @app.post("/printer/print/cancel")
     async def print_cancel() -> JSONResponse:
         state.receive("cancel")
+        await asyncio.sleep(state.macro_seconds)
         state.cancel()
         return ok("ok")
 
@@ -1210,6 +1218,12 @@ def main() -> None:
         help="How long a late start waits before it answers.",
     )
     parser.add_argument(
+        "--macro-seconds",
+        type=float,
+        default=0.0,
+        help="How long pause, resume and cancel take to answer, as slow macros do.",
+    )
+    parser.add_argument(
         "--report-fault",
         action="append",
         default=[],
@@ -1268,6 +1282,7 @@ def main() -> None:
             uncertain_spoolman_use=args.uncertain_spoolman_use,
             start_replies=args.start_reply,
             late_start_s=args.late_start_seconds,
+            macro_seconds=args.macro_seconds,
             report_faults=args.report_fault,
             spool_grams=args.spool_grams or (1000.0,),
             controls=args.controls,

@@ -22,7 +22,7 @@ from printstash_core.printers.moonraker_spoolman import (
 )
 from printstash_core_testkit.mock_printer import ChamberSource
 
-from app.modules.printing.moonraker import MoonrakerClient
+from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.printer_jobs import start_failure_code
 from app.modules.printing.printer_provider import MoonrakerProvider
 from tests.fakes.mock_printer import create_app
@@ -450,6 +450,31 @@ class TestStartReceipt:
         assert failure.value.code == "dispatch_outcome_unknown"
         assert start_failure_code(failure.value) == "dispatch_outcome_unknown"
         assert detail not in str(failure.value)
+
+
+class TestPrintCommands:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("command", ["pause", "resume", "cancel"])
+    async def test_a_macro_outlasts_the_ordinary_deadline(self, command: str) -> None:
+        app, state = create_app(macro_seconds=0.6, print_seconds=60)
+        state.start("existing.gcode")
+        server = start_server(app)
+        client = MoonrakerClient(server.base_url, timeout=0.3)
+        try:
+            running = asyncio.create_task(getattr(client, command)())
+            async with asyncio.timeout(5):
+                while not state.received:
+                    await asyncio.sleep(0.01)
+            with pytest.raises(MoonrakerError) as refusal:
+                await getattr(client, command)()
+            answer = await running
+        finally:
+            await client.aclose()
+            server.stop()
+
+        assert answer["result"] == "ok"
+        assert getattr(refusal.value, "code", None) == "printer_command_in_progress"
+        assert [entry["command"] for entry in state.received] == [command]
 
 
 def _history_job(job_id: str, start: float) -> dict[str, Any]:

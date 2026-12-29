@@ -153,8 +153,15 @@ export function startPrinterFile(
   });
 }
 
-function printerControl(id: number, action: "pause" | "resume" | "cancel"): Promise<void> {
-  return sendAction(`/api/v1/printers/${id}/${action}`, "POST");
+const PROXY_STOPPED_WAITING = new Set([504, 524]);
+
+async function printerControl(id: number, action: "pause" | "resume" | "cancel"): Promise<void> {
+  try {
+    await sendAction(`/api/v1/printers/${id}/${action}`, "POST");
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || !PROXY_STOPPED_WAITING.has(cause.status)) throw cause;
+    throw new ApiError(cause.status, "printer_command_unconfirmed", cause.detail, cause.requestId);
+  }
 }
 
 export function pausePrinter(id: number): Promise<void> {

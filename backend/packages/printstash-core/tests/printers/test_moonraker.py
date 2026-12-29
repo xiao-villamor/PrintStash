@@ -1224,6 +1224,249 @@ class TestPrintActions:
             await client.aclose()
 
 
+_PRINT_COMMANDS = ("pause", "resume", "cancel")
+
+
+def _slow_macro(seconds: float, sent: list[str]) -> Any:
+    """Answer when the macro ends, or let the caller's own deadline pass first."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        if request.extensions["timeout"]["read"] < seconds:
+            raise httpx.ReadTimeout("no answer yet")
+        return httpx.Response(200, json={"result": "ok"})
+
+    return handler
+
+
+class _HeldMacro:
+    """A printer whose print commands answer only when the test lets them."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.received = asyncio.Event()
+        self.finish = asyncio.Event()
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.sent.append(request.url.path)
+        if request.url.path.startswith("/printer/print/"):
+            self.received.set()
+            await self.finish.wait()
+        return httpx.Response(200, json={"result": "ok"})
+
+
+class TestPrintCommands:
+    """Pausing, resuming and cancelling answer when the printer's macro ends."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("command", _PRINT_COMMANDS)
+    async def test_waits_for_a_macro_that_purges_before_it_answers(
+        self, command: str
+    ) -> None:
+        sent: list[str] = []
+        client = _client(_slow_macro(70, sent))
+        try:
+            assert await getattr(client, command)() == {"result": "ok"}
+        finally:
+            await client.aclose()
+
+        assert sent == [f"/printer/print/{command}"]
+
+    @pytest.mark.asyncio
+    async def test_gives_up_soon_on_a_printer_that_does_not_connect(self) -> None:
+        deadlines: list[dict[str, float]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            deadlines.append(request.extensions["timeout"])
+            return httpx.Response(200, json={"result": "ok"})
+
+        client = _client(handler)
+        try:
+            await client.resume()
+        finally:
+            await client.aclose()
+
+        assert deadlines[0]["connect"] == client.timeout
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("command", _PRINT_COMMANDS)
+    async def test_a_macro_past_the_deadline_is_unconfirmed(self, command: str) -> None:
+        sent: list[str] = []
+        client = _client(_slow_macro(10_000, sent))
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await getattr(client, command)()
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "printer_command_unconfirmed"
+        assert str(failure.value) == "printer_command_unconfirmed"
+        assert sent == [f"/printer/print/{command}"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(503), id="klipper-went-away"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
+            pytest.param(httpx.Response(200, json=["ok"]), id="not-an-object"),
+        ],
+    )
+    async def test_an_answer_that_settles_nothing_is_unconfirmed(
+        self, reply: httpx.Response
+    ) -> None:
+        client = _client(lambda _request: reply)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.resume()
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "printer_command_unconfirmed"
+
+    @pytest.mark.asyncio
+    async def test_a_command_that_never_left_can_be_sent_again(self) -> None:
+        replies = iter(
+            [httpx.ConnectError("not sent"), httpx.Response(200, json={"result": "ok"})]
+        )
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            reply = next(replies)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        client = _client(handler)
+        try:
+            with pytest.raises(MoonrakerError, match="not sent") as failure:
+                await client.resume()
+            assert getattr(failure.value, "code", None) is None
+            assert await client.resume() == {"result": "ok"}
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_words_of_a_refusal(self) -> None:
+        body = {"error": {"code": 400, "message": "No print to resume"}}
+        client = _client(lambda _request: httpx.Response(400, json=body))
+        try:
+            with pytest.raises(MoonrakerError, match="No print to resume") as failure:
+                await client.resume()
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first", _PRINT_COMMANDS)
+    @pytest.mark.parametrize("second", _PRINT_COMMANDS)
+    async def test_refuses_another_print_command_until_the_first_ends(
+        self, first: str, second: str
+    ) -> None:
+        macro = _HeldMacro()
+        client, another_page = _client(macro), _client(macro)
+        try:
+            running = asyncio.create_task(getattr(client, first)())
+            await macro.received.wait()
+            with pytest.raises(MoonrakerError) as refusal:
+                await getattr(another_page, second)()
+            sent_meanwhile = list(macro.sent)
+            macro.finish.set()
+            await running
+            await getattr(another_page, second)()
+        finally:
+            await client.aclose()
+            await another_page.aclose()
+
+        assert getattr(refusal.value, "code", None) == "printer_command_in_progress"
+        assert sent_meanwhile == [f"/printer/print/{first}"]
+        assert macro.sent == [f"/printer/print/{first}", f"/printer/print/{second}"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(lambda client: client.run_gcode("M104 S0"), id="gcode"),
+            pytest.param(lambda client: client.home((MotionAxis.X,)), id="home"),
+            pytest.param(
+                lambda client: client.tune(TuningControl.SPEED, 100), id="tune"
+            ),
+        ],
+    )
+    async def test_refuses_other_controls_while_a_print_command_runs(
+        self, command: Any
+    ) -> None:
+        macro = _HeldMacro()
+        client = _client(macro)
+        try:
+            running = asyncio.create_task(client.resume())
+            await macro.received.wait()
+            with pytest.raises(MoonrakerError) as refusal:
+                await command(client)
+            macro.finish.set()
+            await running
+        finally:
+            await client.aclose()
+
+        assert getattr(refusal.value, "code", None) == "printer_command_in_progress"
+        assert macro.sent == ["/printer/print/resume"]
+
+    @pytest.mark.asyncio
+    async def test_a_start_meanwhile_is_refused_as_busy(self) -> None:
+        macro = _HeldMacro()
+        client = _client(macro)
+        try:
+            running = asyncio.create_task(client.cancel())
+            await macro.received.wait()
+            with pytest.raises(MoonrakerError) as refusal:
+                await client.start("next.gcode")
+            macro.finish.set()
+            await running
+        finally:
+            await client.aclose()
+
+        assert getattr(refusal.value, "code", None) == "printer_busy"
+        assert macro.sent == ["/printer/print/cancel"]
+
+    @pytest.mark.asyncio
+    async def test_a_command_in_flight_holds_no_other_printer(self) -> None:
+        macro = _HeldMacro()
+        client = _client(macro)
+        neighbour = MoonrakerClient(
+            MoonrakerConfig("http://neighbour.local:7125", API_KEY),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _request: httpx.Response(200, json={"result": "ok"})
+                )
+            ),
+        )
+        try:
+            running = asyncio.create_task(client.resume())
+            await macro.received.wait()
+            assert await neighbour.pause() == {"result": "ok"}
+            macro.finish.set()
+            await running
+        finally:
+            await client.aclose()
+            await neighbour.aclose()
+
+    @pytest.mark.asyncio
+    async def test_emergency_stop_does_not_wait(self) -> None:
+        macro = _HeldMacro()
+        client = _client(macro)
+        try:
+            running = asyncio.create_task(client.resume())
+            await macro.received.wait()
+            assert await client.emergency_stop() == {"result": "ok"}
+            macro.finish.set()
+            await running
+        finally:
+            await client.aclose()
+
+        assert macro.sent == ["/printer/print/resume", "/printer/emergency_stop"]
+
+
 def _controller(variant: str | None = None):
     """Expose the controller's wire status and capture commands it receives."""
     status = {

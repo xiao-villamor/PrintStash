@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 from printstash_core.printers import creality_lan
 from printstash_core.printers.contracts import PrinterClient
@@ -21,8 +23,10 @@ from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core.printers.models import (
     Capability,
     CrealityLanConfig,
+    FileRefusal,
     PrinterSnapshot,
     ProviderError,
+    StartRefusal,
     TemperatureSnapshot,
 )
 from printstash_core.printers.native_queue import NativeQueue
@@ -37,6 +41,10 @@ RESTART = {
     "printProgress": 0,
     "usedMaterialLength": 0,
 }
+HEARTBEAT = {"ModeCode": "heart_beat"}
+ROOT = "/usr/data/printer_data/gcodes"
+LISTED = {"retGcodeFileInfo2": [{"path": f"{ROOT}/demo.gcode"}]}
+START = {"method": "set", "params": {"opGcodeFile": f"printprt:{ROOT}/demo.gcode"}}
 PRINTING = {
     "state": 1,
     "printFileName": "/usr/data/printer_data/gcodes/demo.gcode",
@@ -63,12 +71,15 @@ class Socket:
     def __init__(self, *messages: object, refresh: Socket | None = None):
         self.messages = list(messages)
         self.commands: list[dict[str, object]] = []
+        self.answers: list[str] = []
+        self.options: dict[str, Any] = {}
         self.opens = 0
         self.refresh = refresh
 
     @asynccontextmanager
     async def connect(self, url: str, **kwargs: Any) -> AsyncGenerator[Socket]:
         assert url == URL
+        self.options = kwargs
         self.opens += 1
         if self.opens == 1:
             yield self
@@ -77,15 +88,18 @@ class Socket:
             yield self.refresh
 
     async def send(self, message: str) -> None:
-        self.commands.append(json.loads(message))
+        if message.startswith("{"):
+            self.commands.append(json.loads(message))
+        else:
+            self.answers.append(message)
 
-    async def recv(self) -> str:
+    async def recv(self) -> str | bytes:
         value = self.messages.pop(0)
         if isinstance(value, Exception):
             raise value
         if isinstance(value, asyncio.Event):
             await value.wait()
-        return value if isinstance(value, str) else json.dumps(value)
+        return value if isinstance(value, (str, bytes)) else json.dumps(value)
 
 
 def client(*frames: object) -> CrealityLanClient:
@@ -321,7 +335,7 @@ class TestCrealityLan:
         seen: list[PrinterSnapshot] = []
 
         class StoppingSocket(Socket):
-            async def recv(self) -> str:
+            async def recv(self) -> str | bytes:
                 stop.set()
                 return await super().recv()
 
@@ -343,7 +357,7 @@ class TestCrealityLan:
         stop = asyncio.Event()
 
         class StoppingSocket(Socket):
-            async def recv(self) -> str:
+            async def recv(self) -> str | bytes:
                 stop.set()
                 return await super().recv()
 
@@ -469,10 +483,37 @@ class TestCrealityLan:
         assert snap.gcode_move.speed_factor is snap.gcode_move.extrude_factor is None
         assert snap.fan_speed is snap.progress is None
 
+    async def test_answers_a_heartbeat_without_reporting_it(self) -> None:
+        device = Socket(HEARTBEAT, PRINTING, HEARTBEAT, {"state": 2})
+        stop = asyncio.Event()
+        states: list[str | None] = []
+
+        async def record(snapshot: PrinterSnapshot) -> None:
+            states.append(snapshot.state)
+            if not device.messages:
+                stop.set()
+
+        await CrealityLanClient(
+            URL, websocket_connector=device.connect
+        ).subscribe_snapshots(record, stop_event=stop)
+
+        assert device.answers == ["ok", "ok"]
+        assert device.commands == []
+        assert states == ["printing", "complete"]
+
+    @pytest.mark.parametrize("acknowledgement", ["ok", b"ok"])
+    async def test_ignores_a_bare_acknowledgement(self, acknowledgement) -> None:
+        updates = await collect(
+            acknowledgement, PRINTING, acknowledgement, {"state": 2}
+        )
+
+        assert [update.state for update in updates] == ["printing", "complete"]
+
     @pytest.mark.parametrize(
         "first",
         [
             "[",
+            "okay",
             [],
             {},
             {"state": True},
@@ -784,29 +825,179 @@ class TestCrealityCommands:
             {"method": "set", "params": {"opGcodeFile": f"printprt:{root}/demo.gcode"}},
         ]
 
+    async def test_answers_a_heartbeat_during_a_control(self, monkeypatch):
+        device = Socket("ok", PRINTING, HEARTBEAT, "ok", {"state": 5})
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+
+        await NativeQueue(CrealityLanConfig(URL), "enabled").pause()
+
+        assert device.answers == ["ok"]
+        assert device.commands == [{"method": "set", "params": {"pause": 1}}]
+
+
+@pytest.mark.asyncio
+class TestStartListedFile:
+    @pytest.fixture
+    def start(self, monkeypatch):
+        """Start demo.gcode on a printer that sends these frames, then prints it."""
+
+        async def run(device: Socket) -> None:
+            monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+
+            async def printing(_self: CrealityLanClient) -> PrinterSnapshot:
+                return await original(client(PRINTING))
+
+            original = CrealityLanClient.query_snapshot
+            monkeypatch.setattr(CrealityLanClient, "query_snapshot", printing)
+            await NativeQueue(CrealityLanConfig(URL), "enabled").start("demo.gcode")
+
+        return run
+
     @pytest.mark.parametrize(
         "frames",
         [
-            [PRINTING],
-            [{"state": 0}, {"state": 1}],
-            [{"state": 0}, {"state": False}],
-            [{"state": 0}, {"retGcodeFileInfo2": [{"path": "/tmp/demo.gcode"}]}],
-            [
-                {"state": 0},
-                {
-                    "retGcodeFileInfo": {
-                        "fileInfo": "/usr/data/printer_data/gcodes:other.gcode"
-                    }
-                },
-            ],
+            pytest.param([{"state": 0}, HEARTBEAT, LISTED], id="heartbeat"),
+            pytest.param([HEARTBEAT, {"state": 0}, "ok", LISTED], id="acknowledgement"),
+            pytest.param([{"state": 0, "cfsConnect": 0}, LISTED], id="no-cfs"),
         ],
     )
-    async def test_rejects_an_unconfirmed_start(self, monkeypatch, frames):
+    async def test_starts_once_through_other_messages(self, start, frames) -> None:
         device = Socket(*frames)
+
+        await start(device)
+
+        assert device.commands[1:] == [START]
+        assert device.answers == ["ok"] * frames.count(HEARTBEAT)
+
+    @pytest.mark.parametrize(
+        "listing",
+        [
+            pytest.param(
+                {
+                    "retGcodeFileInfo2": [
+                        {"path": f"{ROOT}/part-{index}.gcode"} for index in range(2000)
+                    ]
+                    + LISTED["retGcodeFileInfo2"]
+                },
+                id="modern",
+            ),
+            pytest.param(
+                {
+                    "retGcodeFileInfo": {
+                        "fileInfo": "".join(
+                            f"{ROOT}:part-{index}.gcode:7:1;" for index in range(2000)
+                        )
+                        + f"{ROOT}:demo.gcode:7:1;"
+                    }
+                },
+                id="legacy",
+            ),
+        ],
+    )
+    async def test_finds_its_file_among_two_thousand(self, start, listing) -> None:
+        device = Socket({"state": 0}, listing)
+
+        await start(device)
+
+        assert device.commands[1:] == [START]
+        assert device.options["max_size"] == 16 * 1024 * 1024
+
+    @pytest.mark.parametrize(
+        "frames",
+        [
+            pytest.param([{"state": 0, "cfsConnect": 1}, LISTED], id="greeting"),
+            pytest.param([{"state": 0}, {"cfsConnect": 1}, LISTED], id="update"),
+            pytest.param([{"state": 0}, {**LISTED, "cfsConnect": 1}], id="listing"),
+        ],
+    )
+    async def test_never_starts_with_a_cfs_connected(self, start, frames) -> None:
+        device = Socket(*frames)
+
+        with pytest.raises(ProviderError) as error:
+            await start(device)
+
+        assert error.value.code == "feed_mapping_unsupported"
+        assert START not in device.commands
+
+    @pytest.mark.parametrize(
+        ("frames", "reason"),
+        [
+            pytest.param([PRINTING], StartRefusal.BUSY, id="printing"),
+            pytest.param([{"state": 7}], StartRefusal.BUSY, id="preparing"),
+            pytest.param(
+                [{"state": 0}, {"state": 1}, LISTED], StartRefusal.BUSY, id="begun"
+            ),
+            pytest.param(
+                [{"state": 0}, {"retGcodeFileInfo2": [{"path": "/tmp/demo.gcode"}]}],
+                FileRefusal.NOT_VISIBLE,
+                id="another-folder",
+            ),
+            pytest.param(
+                [{"state": 0}, {"retGcodeFileInfo": {"fileInfo": f"{ROOT}:b.gcode"}}],
+                FileRefusal.NOT_VISIBLE,
+                id="not-listed",
+            ),
+            pytest.param(
+                [{"state": 0}, ConnectionClosedError(None, Close(1009, "too big"))],
+                FileRefusal.LIST_TOO_LARGE,
+                id="listing-too-large",
+            ),
+            pytest.param(
+                [{"state": 0}, ConnectionClosedError(None, None)],
+                StartRefusal.NO_ANSWER,
+                id="closed",
+            ),
+            pytest.param([TimeoutError()], StartRefusal.NO_ANSWER, id="silent"),
+            pytest.param(
+                [{"state": 0}, {"state": False}], StartRefusal.NO_ANSWER, id="malformed"
+            ),
+            pytest.param([{}], StartRefusal.NO_ANSWER, id="no-state"),
+        ],
+    )
+    async def test_says_why_nothing_was_sent(self, start, frames, reason) -> None:
+        device = Socket(*frames)
+
+        with pytest.raises(ProviderError) as error:
+            await start(device)
+
+        assert error.value.code == reason
+        assert START not in device.commands
+
+    async def test_a_connection_lost_with_the_start_is_uncertain(
+        self, start, monkeypatch
+    ) -> None:
+        device = Socket({"state": 0}, LISTED)
+        deliver = device.send
+
+        async def send(message: str) -> None:
+            await deliver(message)
+            if "opGcodeFile" in message:
+                raise ConnectionClosedError(None, None)
+
+        monkeypatch.setattr(device, "send", send)
+
+        with pytest.raises(ProviderError) as error:
+            await start(device)
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert device.commands[1:] == [START]
+
+    async def test_a_start_never_seen_printing_is_uncertain(self, monkeypatch) -> None:
+        device = Socket({"state": 0}, LISTED)
         monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
-        with pytest.raises(ProviderError):
-            await creality_lan.start_listed_file(URL, "demo.gcode")
-        assert all(command["method"] == "get" for command in device.commands)
+        monkeypatch.setattr(creality_lan, "_START_CONFIRMATION_S", 0.01)
+        original = CrealityLanClient.query_snapshot
+
+        async def idle(_self: CrealityLanClient) -> PrinterSnapshot:
+            return await original(client({"state": 0}))
+
+        monkeypatch.setattr(CrealityLanClient, "query_snapshot", idle)
+
+        with pytest.raises(ProviderError) as error:
+            await NativeQueue(CrealityLanConfig(URL), "enabled").start("demo.gcode")
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert device.commands[1:] == [START]
 
 
 @pytest.mark.asyncio

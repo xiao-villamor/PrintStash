@@ -6,6 +6,7 @@ upload and fail every job that follows.
 
 from __future__ import annotations
 
+from printstash_core.printers import PrintCommandFailure
 from printstash_core.printers.bambu_answers import CommandRefusal
 from printstash_core.printers.bambu_controls import ControlRefusal
 from printstash_core.printers.bambu_families import StartBlock, start_block
@@ -28,14 +29,18 @@ def start_block_of(printer: Printer) -> StartBlock | None:
     return start_block(printer.bambu_serial or "")
 
 
+def _never_sent(code: str) -> bool:
+    return code in ControlRefusal or code == PrintCommandFailure.IN_PROGRESS
+
+
 def failure_status(code: str) -> int:
     """409 for a command that was never sent, 502 for one that failed or may not have."""
-    return 409 if code in ControlRefusal else 502
+    return 409 if _never_sent(code) else 502
 
 
 def was_refused(code: str) -> bool:
     """Whether the printer certainly did not act on a control with this error."""
-    return code in ControlRefusal or code == REFUSED_BY_THE_PRINTER
+    return _never_sent(code) or code == REFUSED_BY_THE_PRINTER
 
 
 def require_startable(printer: Printer) -> None:

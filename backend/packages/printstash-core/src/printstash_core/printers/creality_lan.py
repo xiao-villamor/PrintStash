@@ -11,13 +11,17 @@ from typing import Any, Literal, Protocol, Self
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, WebSocketException
+from websockets.frames import CloseCode
 
 from .dialing import printer_websocket
 from .models import (
     CHAMBER_SENSOR,
+    FEED_MAPPING_UNSUPPORTED,
     CrealityLanConfig,
+    FileRefusal,
     ProviderError,
+    StartRefusal,
     remaining_minutes,
     telemetry_counter,
     telemetry_number,
@@ -59,11 +63,20 @@ _FIELDS = _MEASUREMENTS | {
 }
 
 
-class _Receiver(Protocol):
+_HEARTBEAT = "heart_beat"
+_ACKNOWLEDGEMENT = "ok"
+_FILE_LISTING_BYTES = 16 * 1024 * 1024
+_START_PREPARATION_S = 12
+_START_CONFIRMATION_S = 12
+
+
+class _Socket(Protocol):
     async def recv(self) -> str | bytes: ...
 
+    async def send(self, message: str) -> None: ...
 
-Connector = Callable[..., AbstractAsyncContextManager[_Receiver]]
+
+Connector = Callable[..., AbstractAsyncContextManager[_Socket]]
 
 
 class _DirectConnection(connect):
@@ -105,26 +118,39 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _decode(raw: str | bytes) -> dict[str, object] | None:
+def _decode(raw: str | bytes) -> dict[str, object]:
     try:
         frame = json.loads(raw, object_pairs_hook=_unique_fields)
     except ValueError, RecursionError:
         raise _invalid_response() from None
     if not isinstance(frame, dict):
         raise _invalid_response()
-    if frame.keys() == {"connectionCount"}:
-        return None
     if "state" in frame and (
         type(frame["state"]) is not int or frame["state"] not in _STATES
     ):
         raise _invalid_response()
-    return {key: value for key, value in frame.items() if key in _FIELDS}
-
-
-async def _greeting(socket: _Receiver) -> dict[str, object]:
-    while (frame := _decode(await socket.recv())) is None:
-        pass
     return frame
+
+
+async def _receive(socket: _Socket) -> dict[str, object]:
+    """The next message about the printer, answering heartbeats on the way.
+
+    Firmware that gets no answer to a heartbeat closes the connection.
+    """
+    while True:
+        raw = await socket.recv()
+        if raw in (_ACKNOWLEDGEMENT, _ACKNOWLEDGEMENT.encode()):
+            continue
+        frame = _decode(raw)
+        if frame.get("ModeCode") == _HEARTBEAT:
+            await socket.send(_ACKNOWLEDGEMENT)
+        elif frame.keys() != {"connectionCount"}:
+            return frame
+
+
+async def _readings(socket: _Socket) -> dict[str, object]:
+    frame = await _receive(socket)
+    return {key: value for key, value in frame.items() if key in _FIELDS}
 
 
 def _filename(value: object) -> str | None:
@@ -300,7 +326,7 @@ class CrealityLanClient(MonitoringClient):
 
     def _connection(
         self, timeout: float, *, close_timeout: float = 2
-    ) -> AbstractAsyncContextManager[_Receiver]:
+    ) -> AbstractAsyncContextManager[_Socket]:
         options: dict[str, Any] = {
             "open_timeout": timeout,
             "close_timeout": close_timeout,
@@ -322,7 +348,7 @@ class CrealityLanClient(MonitoringClient):
                 socket = await stack.enter_async_context(
                     self._connection(timeout, close_timeout=0.05)
                 )
-                fresh = await _greeting(socket)
+                fresh = await _readings(socket)
         except ProviderError, WebSocketException, OSError, ValueError:
             return
         if any(
@@ -346,7 +372,7 @@ class CrealityLanClient(MonitoringClient):
                 report: dict[str, object] = {}
                 prior_file: object = None
                 async with asyncio.timeout(self._timeout):
-                    greeting = await _greeting(socket)
+                    greeting = await _readings(socket)
                 if stop_event is not None and stop_event.is_set():
                     return
                 _merge(report, greeting)
@@ -356,7 +382,7 @@ class CrealityLanClient(MonitoringClient):
                         async with asyncio.timeout(
                             1 if stop_event is not None else None
                         ):
-                            delta = _decode(await socket.recv())
+                            delta = await _readings(socket)
                     except TimeoutError:
                         continue
                     if delta:
@@ -409,7 +435,7 @@ class CrealityLanClient(MonitoringClient):
                 await on_status(status)
 
 
-def _listed_path(frame: dict[str, Any], name: str) -> str | None:
+def _listed_path(frame: Mapping[str, object], name: str) -> str | None:
     roots = ("/usr/data/printer_data/gcodes", "/mnt/UDISK/printer_data/gcodes")
     allowed = {f"{root}/{name}" for root in roots}
     files = frame.get("retGcodeFileInfo2")
@@ -432,8 +458,8 @@ def _listed_path(frame: dict[str, Any], name: str) -> str | None:
     return None
 
 
-def _command_socket(url: str) -> AbstractAsyncContextManager[Any]:
-    options: dict[str, Any] = {"compression": None, "close_timeout": 1}
+def _command_socket(url: str, **limits: int) -> AbstractAsyncContextManager[_Socket]:
+    options: dict[str, Any] = {"compression": None, "close_timeout": 1, **limits}
     if "proxy" in inspect.signature(connect).parameters:
         options["proxy"] = None
     return _connect_directly(creality_address(url), **options)
@@ -447,14 +473,14 @@ async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) 
         "cancel": ({1, 5}, {"stop": 1}, 4),
     }[action]
     async with asyncio.timeout(12), _command_socket(url) as socket:
-        greeting = await _greeting(socket)
+        greeting = await _readings(socket)
         if greeting.get("state") not in allowed:
             raise ProviderError(
                 "provider_command_rejected", code="provider_command_rejected"
             )
         await socket.send(json.dumps({"method": "set", "params": params}))
         while True:
-            update = await _greeting(socket)
+            update = await _readings(socket)
             if _identity_changed(greeting, update):
                 raise _invalid_response()
             if update.get("state") == target:
@@ -463,43 +489,72 @@ async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) 
                 raise _invalid_response()
 
 
-async def start_listed_file(url: str, name: str) -> None:
-    """Issue one start only after seeing the exact name on the controller."""
-    async with asyncio.timeout(12):
-        async with _command_socket(url) as socket:
-            greeting = await _greeting(socket)
-            if greeting.get("state") not in _INACTIVE:
-                raise _invalid_response()
+class StartNotSent(ProviderError):
+    """The start order never left, so nothing can have begun."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason, code=reason)
+
+
+async def _startable_path(socket: _Socket, name: str) -> str:
+    """The listed path of a file that a free printer can print unattended."""
+    asked = False
+    while True:
+        frame = await _receive(socket)
+        if not asked and "state" not in frame:
+            raise _invalid_response()
+        if frame.get("state", 0) not in _INACTIVE:
+            raise StartNotSent(StartRefusal.BUSY)
+        if frame.get("cfsConnect"):
+            raise StartNotSent(FEED_MAPPING_UNSUPPORTED)
+        if not asked:
             await socket.send(
                 json.dumps({"method": "get", "params": {"reqGcodeFile": 1}})
             )
-            while True:
-                frame = json.loads(
-                    await socket.recv(), object_pairs_hook=_unique_fields
-                )
-                if not isinstance(frame, dict) or (
-                    "state" in frame and _decode_state(frame) not in _INACTIVE
-                ):
-                    raise _invalid_response()
-                if path := _listed_path(frame, name):
-                    break
-                if "retGcodeFileInfo" in frame or "retGcodeFileInfo2" in frame:
-                    raise _invalid_response()
-            await socket.send(
-                json.dumps(
-                    {"method": "set", "params": {"opGcodeFile": "printprt:" + path}}
-                )
+            asked = True
+        elif path := _listed_path(frame, name):
+            return path
+        elif "retGcodeFileInfo" in frame or "retGcodeFileInfo2" in frame:
+            raise StartNotSent(FileRefusal.NOT_VISIBLE)
+
+
+async def _prepare_start(
+    connections: AsyncExitStack, url: str, name: str
+) -> tuple[_Socket, str]:
+    """Everything before the start order, where any failure proves no start."""
+    try:
+        async with asyncio.timeout(_START_PREPARATION_S):
+            socket = await connections.enter_async_context(
+                _command_socket(url, max_size=_FILE_LISTING_BYTES)
             )
-        client = CrealityLanClient(url)
+            return socket, await _startable_path(socket, name)
+    except ConnectionClosed as exc:
+        too_large = exc.sent is not None and exc.sent.code == CloseCode.MESSAGE_TOO_BIG
+        raise StartNotSent(
+            FileRefusal.LIST_TOO_LARGE if too_large else StartRefusal.NO_ANSWER
+        ) from None
+    except WebSocketException, OSError, ValueError:
+        raise StartNotSent(StartRefusal.NO_ANSWER) from None
+    except ProviderError as exc:
+        if isinstance(exc, StartNotSent):
+            raise
+        raise StartNotSent(StartRefusal.NO_ANSWER) from exc
+
+
+async def start_listed_file(url: str, name: str) -> None:
+    """Issue one start only after seeing the exact name on the controller.
+
+    A connected CFS refuses every start: this route cannot choose its slots.
+    """
+    async with AsyncExitStack() as connections:
+        socket, path = await _prepare_start(connections, url, name)
+        await socket.send(
+            json.dumps({"method": "set", "params": {"opGcodeFile": "printprt:" + path}})
+        )
+    client = CrealityLanClient(url)
+    async with asyncio.timeout(_START_CONFIRMATION_S):
         while True:
             snapshot = await client.query_snapshot()
             if snapshot.state == "printing" and snapshot.filename == name:
                 return
             await asyncio.sleep(0.5)
-
-
-def _decode_state(frame: dict[str, Any]) -> int:
-    value = frame.get("state")
-    if type(value) is not int:
-        raise _invalid_response()
-    return value

@@ -7,7 +7,8 @@ import json
 import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -32,6 +33,7 @@ from .models import (
     MoonrakerConfig,
     MotionAxis,
     PrintArtifactFormat,
+    PrintCommandFailure,
     PrinterConfig,
     PrinterControl,
     PrinterSnapshot,
@@ -113,6 +115,22 @@ class _AlreadyPrinting(MoonrakerError):
     code = StartRefusal.BUSY.value
 
 
+class _CommandInProgress(MoonrakerError):
+    code = PrintCommandFailure.IN_PROGRESS.value
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
+class _CommandUnconfirmed(MoonrakerError):
+    """The command left for the printer, which has not said what came of it."""
+
+    code = PrintCommandFailure.UNCONFIRMED.value
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
 class _KlipperUnavailable(MoonrakerError):
     """Moonraker still answers, but Klipper has not come back behind it."""
 
@@ -174,6 +192,7 @@ _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary req
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
 _LAST_RUN_TIMEOUT = 4.5
+_PRINT_COMMAND_TIMEOUT = 120.0
 _IDLE_PING_S = 60.0
 _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
@@ -187,6 +206,8 @@ _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
 _COMMAND_LOCKS: WeakValueDictionary[
     tuple[asyncio.AbstractEventLoop, str], asyncio.Lock
 ] = WeakValueDictionary()
+
+_PRINT_COMMANDS_RUNNING: dict[str, object] = {}
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -262,7 +283,7 @@ class MoonrakerClient:
         method: str,
         path: str,
         *,
-        timeout: float | None = None,
+        timeout: float | httpx.Timeout | None = None,
         expected_status: int | None = None,
         require_gcode_receipt: bool = False,
         **kwargs: Any,
@@ -598,6 +619,8 @@ class MoonrakerClient:
         return await self.upload_gcode(local_path, remote_filename, start_print=False)
 
     async def start_print(self, remote_filename: str) -> dict[str, Any]:
+        if self._print_command_running():
+            raise _AlreadyPrinting(StartRefusal.BUSY.value)
         async with self._command_lock():
             try:
                 receipt = await self._request(
@@ -624,26 +647,57 @@ class MoonrakerClient:
         return await self.start_print(remote_filename)
 
     async def pause_print(self) -> dict[str, Any]:
-        return await self._request("POST", "/printer/print/pause")
+        return await self._print_command("/printer/print/pause")
 
     async def pause(self) -> dict[str, Any]:
         return await self.pause_print()
 
     async def resume_print(self) -> dict[str, Any]:
-        async with self._command_lock():
-            return await self._request("POST", "/printer/print/resume")
+        return await self._print_command("/printer/print/resume")
 
     async def resume(self) -> dict[str, Any]:
         return await self.resume_print()
 
     async def cancel_print(self) -> dict[str, Any]:
-        return await self._request("POST", "/printer/print/cancel")
+        return await self._print_command("/printer/print/cancel")
 
     async def cancel(self) -> dict[str, Any]:
         return await self.cancel_print()
 
-    async def run_gcode(self, script: str) -> dict[str, Any]:
+    async def _print_command(self, path: str) -> dict[str, Any]:
+        """Send one command that Moonraker answers when its macro has ended."""
+        command = object()
+        if _PRINT_COMMANDS_RUNNING.setdefault(self.base_url, command) is not command:
+            raise _CommandInProgress()
+        try:
+            async with self._command_lock():
+                return await self._request(
+                    "POST",
+                    path,
+                    timeout=httpx.Timeout(self.timeout, read=_PRINT_COMMAND_TIMEOUT),
+                )
+        except MoonrakerError as error:
+            if isinstance(error.__cause__, _PRE_SEND_ERRORS):
+                raise
+            if error.status_code is not None and error.status_code < 500:
+                raise
+            raise _CommandUnconfirmed() from error
+        finally:
+            del _PRINT_COMMANDS_RUNNING[self.base_url]
+
+    def _print_command_running(self) -> bool:
+        return self.base_url in _PRINT_COMMANDS_RUNNING
+
+    @asynccontextmanager
+    async def _control(self) -> AsyncGenerator[None]:
+        """Take this printer's turn, unless a print command would hold it up."""
+        if self._print_command_running():
+            raise _CommandInProgress()
         async with self._command_lock():
+            yield
+
+    async def run_gcode(self, script: str) -> dict[str, Any]:
+        async with self._control():
             return await self._send_gcode(script)
 
     async def _send_gcode(
@@ -700,7 +754,7 @@ class MoonrakerClient:
             raise MachineControlError(MachineControlConflict.UNAVAILABLE)
 
     async def home(self, axes: tuple[MotionAxis, ...]) -> dict[str, Any]:
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=True)
             self._require_idle_motion(snapshot)
             script = " ".join(("G28", *(axis.value.upper() for axis in axes)))
@@ -711,7 +765,7 @@ class MoonrakerClient:
             raise ValueError(
                 "Jog distance must be between 0.1 and 10 mm in either direction"
             )
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=True)
             if snapshot.homed_axes is None:
                 raise MachineControlError(MachineControlConflict.UNAVAILABLE)
@@ -749,7 +803,7 @@ class MoonrakerClient:
             raise ValueError(
                 "Extrusion distance must be between 0.1 and 50 mm in either direction"
             )
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=True)
             extruder = snapshot.extruder
             if (
@@ -797,7 +851,7 @@ class MoonrakerClient:
                 raise ValueError("Fan percentage must be between 0 and 100")
         elif not 50 <= percent <= 150:
             raise ValueError("Print override percentage must be between 50 and 150")
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=False)
             if control is TuningControl.FAN:
                 if snapshot.fan_speed is None or not 0 <= snapshot.fan_speed <= 1:

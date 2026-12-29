@@ -75,6 +75,23 @@ class StartRefusal(StrEnum):
     NO_ANSWER = "printer_did_not_answer"
 
 
+class FileRefusal(StrEnum):
+    """Why the printer's own storage stopped a start, each one proof of no start."""
+
+    NOT_VISIBLE = "printer_file_not_visible"
+    LIST_TOO_LARGE = "printer_file_list_too_large"
+
+
+FEED_MAPPING_UNSUPPORTED = "feed_mapping_unsupported"
+
+
+class PrintCommandFailure(StrEnum):
+    """Why a pause, resume or cancel has no result to show."""
+
+    IN_PROGRESS = "printer_command_in_progress"
+    UNCONFIRMED = "printer_command_unconfirmed"
+
+
 class TuningControl(StrEnum):
     FAN = "fan"
     SPEED = "speed"
