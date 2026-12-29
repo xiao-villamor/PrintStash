@@ -24,7 +24,6 @@ function ownPrivateAddress(): string {
   return own.address;
 }
 
-/** An OctoPrint on its standard port, reachable the way a printer on the network is. */
 const test = base.extend<{ octoprint: string }>({
   octoprint: async ({ site: _site }, use) => {
     const host = ownPrivateAddress();

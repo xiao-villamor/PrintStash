@@ -13,6 +13,7 @@ the main user guide.
 | Topic | Guides |
 | --- | --- |
 | Installation | [Deployment](deployment.md) · [First run](first-run.md) · [GPU and compute settings](compute.md) |
+| Printers | [Find printers on your network](printer-discovery.md) · [Printer cameras](cameras.md) |
 | Library | [Design Versions](design-versions.md) · [Folders and NAS](library-sources.md) · [Similar Models](similar-models.md) · [Multipart builds](multipart-builds.md) · [Connect assistants with MCP](mcp.md) · [Dashboard totals](dashboards.md) |
 | Files | [3MF capabilities](3mf-capabilities.md) · [BGCODE previews](bgcode-preview.md) · [Browser rendering](webgpu-preview.md) · [OrcaSlicer](orcaslicer.md) |
 | Materials | [Find a spool](provider-support.md#find-a-spool) · [Printer feeds](provider-support.md#material-and-tool-state) · [Consumption and reconciliation](provider-support.md#spoolman-consumption) |
