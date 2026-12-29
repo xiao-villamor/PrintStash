@@ -304,7 +304,8 @@ export const SHARED_PRINTER_CONTRACT = {
     },
     "creality_lan": {
       "capabilities": [
-        "live_status"
+        "live_status",
+        "print_history"
       ],
       "controls": [],
       "supportNotes": [],

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -42,6 +42,7 @@ from app.db.models.spool_consumption import (
     SpoolConsumptionReason,
     SpoolConsumptionState,
 )
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.session import (
     SQLiteSessionFactory,
     get_session_factory,
@@ -800,6 +801,69 @@ class TestPrinterWideImport:
 
         assert result.imported is False
         assert len(_printer_attempts(db_session, printer)) == 1
+
+    @pytest.mark.parametrize(
+        ("recorded", "error"),
+        [
+            pytest.param(PrintJobState.COMPLETED, None, id="watched-to-its-end"),
+            pytest.param(PrintJobState.CANCELLED, None, id="seen-cancelled"),
+            pytest.param(
+                PrintJobState.FAILED, PROVIDER_JOB_DISAPPEARED, id="lost-from-view"
+            ),
+        ],
+    )
+    def test_recognizes_a_creality_print_by_its_start(
+        self, db_session, gcode, printer, make_print_job, recorded, error
+    ):
+        """The live job ID is not in the history, but the start is the same."""
+        printer.provider = PrinterProvider.CREALITY_LAN
+        watched = make_print_job(
+            gcode,
+            printer=printer,
+            state=recorded,
+            source="external",
+            error=error,
+            provider_job_id="64f0c2",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START) + timedelta(hours=5),
+            finished_at=_instant(FIRST_END) + timedelta(hours=5),
+        )
+
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        assert result.imported is False
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.id, job.provider_job_id) == (watched.id, "64f0c2")
+        assert job.state is (PrintJobState.COMPLETED if error else recorded)
+
+    def test_assumes_no_material_for_a_creality_length(self, db_session, printer):
+        printer.provider = PrinterProvider.CREALITY_LAN
+        db_session.add(printer)
+        db_session.commit()
+
+        _sync(db_session, printer, [_provider_run(filament_used_mm=3984.0)])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.filament_used_mm, job.filament_used_g) == (3984.0, None)
+
+    def test_adds_only_the_length_to_a_recorded_creality_print(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        printer.provider = PrinterProvider.CREALITY_LAN
+        make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="external",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+        )
+
+        _sync(db_session, printer, [_provider_run(filament_used_mm=3984.0)])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.filament_used_mm, job.filament_used_g) == (3984.0, None)
 
     def test_attributes_a_run_of_one_library_file(self, db_session, gcode, printer):
         [result] = _sync(db_session, printer, [_provider_run(run_id="9")])
