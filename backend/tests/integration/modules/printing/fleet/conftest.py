@@ -14,10 +14,12 @@ directories that otherwise have nothing to say to each other.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from sqlmodel import Session
 
-from app.db.models import File, Printer, PrinterStatus, User
+from app.db.models import File, MaterialSource, Printer, PrinterStatus, User
 from app.modules.printing import fleet, materials
 from app.schemas.materials import (
     ManualMaterialStateUpdate,
@@ -27,10 +29,13 @@ from app.schemas.materials import (
 from tests.factories import (
     a_gcode_artifact,
     build_material_requirement,
+    build_material_slot,
     build_metadata,
+    build_model,
     build_printer,
     build_user,
 )
+from tests.factories.printable import build_free_printer, build_printable
 
 
 @pytest.fixture
@@ -105,6 +110,47 @@ def load_manual_state(
         ),
         user,
     )
+
+
+def evidence_for(session: Session, file: File, printer: Printer) -> str:
+    """What the browser sends back once a person has accepted the mismatch."""
+    evidence = materials.compatibility_for_printer(
+        session, int(file.id), int(printer.id)
+    ).compatibility_confirmation
+    assert evidence is not None
+    return evidence
+
+
+@pytest.fixture
+def mk4(db_session: Session) -> Printer:
+    return build_free_printer(db_session, "Prusa")
+
+
+@pytest.fixture
+def voron(db_session: Session) -> Printer:
+    return build_free_printer(db_session, "Voron", machine="Voron 2.4")
+
+
+@pytest.fixture
+def voron_gcode(db_session: Session, voron: Printer) -> File:
+    """A G-code sliced for the Voron, while the fleet has one."""
+    return build_printable(
+        db_session, build_model(db_session, "Voron part"), machine="Voron 2.4"
+    )
+
+
+def with_cfs(session: Session, printer: Printer, **slot: Any) -> Printer:
+    """Connect a CFS with a loaded PLA slot and a loaded PETG slot."""
+    for letter, material in (("A", "PLA"), ("B", "PETG")):
+        build_material_slot(
+            session,
+            printer,
+            slot_key=f"creality_cfs:1:{letter}",
+            source=MaterialSource.CREALITY_CFS,
+            material_type=material,
+            **slot,
+        )
+    return printer
 
 
 def snapshot_for(session: Session, file: File) -> fleet.RoutingSnapshot:

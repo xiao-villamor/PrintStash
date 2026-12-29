@@ -43,9 +43,11 @@ from tests.factories import (
     build_material_requirement,
     build_material_slot,
     build_metadata,
+    build_model,
     build_printer,
     build_printer_tool,
 )
+from tests.factories.printable import build_free_printer, build_printable
 from tests.integration.modules.printing.materials.conftest import (
     load_manual_state,
     requiring,
@@ -570,3 +572,85 @@ class TestCompatibilityForPrinter:
             materials.compatibility_for_printer(
                 db_session, int(pla_artifact.id), 999_999
             )
+
+
+class TestFileOfAnotherMachine:
+    @pytest.fixture
+    def mk4(self, db_session: Session) -> Printer:
+        return build_free_printer(db_session)
+
+    @pytest.fixture
+    def voron(self, db_session: Session) -> Printer:
+        return build_free_printer(db_session, "Voron", machine="Voron 2.4")
+
+    @pytest.mark.parametrize(
+        ("facts", "reasons"),
+        [
+            pytest.param({}, ("sliced_for_other_machine",), id="material-fits"),
+            pytest.param(
+                {"materials": (), "nozzle_mm": None},
+                ("sliced_for_other_machine",),
+                id="nothing-else-recorded",
+            ),
+            pytest.param(
+                {"materials": ("PETG",)},
+                ("sliced_for_other_machine", "material_type_mismatch"),
+                id="material-differs-too",
+            ),
+        ],
+    )
+    def test_is_a_mismatch_that_can_be_confirmed(
+        self, db_session: Session, mk4: Printer, voron: Printer, facts, reasons
+    ) -> None:
+        file = build_printable(
+            db_session, build_model(db_session), machine="Voron 2.4", **facts
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(file.id), int(mk4.id)
+        )
+
+        assert (result.verdict, result.reasons) == ("mismatch", reasons)
+        assert result.compatibility_confirmation is not None
+
+    @pytest.mark.parametrize(
+        ("change", "void"),
+        [
+            pytest.param({"model_name": "MINI"}, True, id="another-machine"),
+            pytest.param({"name": "Renamed"}, False, id="another-label"),
+        ],
+    )
+    def test_a_confirmation_covers_the_machine_it_was_given_for(
+        self, db_session: Session, mk4: Printer, voron: Printer, change, void: bool
+    ) -> None:
+        file = build_printable(db_session, build_model(db_session), machine="Voron 2.4")
+
+        def evidence() -> str | None:
+            return materials.compatibility_for_printer(
+                db_session, int(file.id), int(mk4.id)
+            ).compatibility_confirmation
+
+        before = evidence()
+        for field, value in change.items():
+            setattr(mk4, field, value)
+        db_session.commit()
+
+        assert (evidence() != before) is void
+
+    def test_the_machine_adds_nothing_to_a_material_confirmation(
+        self, db_session: Session, mk4: Printer
+    ) -> None:
+        """An answer saved before this rule existed has to stay valid."""
+        model = build_model(db_session)
+        file = build_printable(db_session, model, materials=("PETG",), machine="MK4")
+
+        def evidence() -> str | None:
+            return materials.compatibility_for_printer(
+                db_session, int(file.id), int(mk4.id)
+            ).compatibility_confirmation
+
+        before = evidence()
+        build_free_printer(db_session, "Voron", machine="Voron 2.4")
+
+        assert before is not None
+        assert evidence() == before

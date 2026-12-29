@@ -757,6 +757,7 @@ export interface CompatibilityPrinterRead {
 
 export interface CompatibilityRead {
   file_id: number;
+  sliced_for?: string | null;
   requirements: Array<{
     tool_index: number;
     material_type: string | null;

@@ -175,6 +175,8 @@ class _AdmittedSend:
     artifact: File
     provider: PrinterProviderClient
     spools: _ManagedStock | print_spools.VerifiedSpoolTarget | None
+    machine_evidence: str | None = None
+    """What a person confirmed to print a file sliced for another machine."""
 
 
 @dataclass(frozen=True)
@@ -254,7 +256,7 @@ async def _admit_send(
             session, printer, payload.file_id, plate_index, payload.feed_assignment
         )
     start_options.validate(printer, plate_index, payload.start_options)
-    confirmation = None
+    confirmation = machine_evidence = None
     if payload.start_print and bound:
         confirmation = materials.require_compatibility_confirmation(
             session,
@@ -265,19 +267,14 @@ async def _admit_send(
             payload.compatibility_confirmation,
         )
     elif payload.start_print:
-        try:
-            compatibility = materials.compatibility_for_printer(
-                session, payload.file_id, printer_id
-            )
-        except materials.MaterialStateError as exc:
-            raise OperationError(exc.code, kind=ErrorKind.NOT_FOUND) from exc
-        if (
-            compatibility.verdict == "mismatch"
-            and payload.compatibility_policy == CompatibilityPolicy.SAFE
-        ):
-            raise OperationError(
-                materials.CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT
-            )
+        machine_evidence = materials.require_machine_confirmation(
+            session,
+            payload.file_id,
+            printer_id,
+            plate_index,
+            payload.compatibility_policy,
+            payload.compatibility_confirmation,
+        )
     backend = backend_provider()
     blob_exists = await asyncio.to_thread(backend.exists, artifact.path)
     if not blob_exists:
@@ -326,7 +323,9 @@ async def _admit_send(
         spool_reservations.require_feed_mapping(
             plan, spool_reservations.feed_slots(payload.feed_assignment)
         )
-    return _AdmittedSend(transfer, printer, artifact, provider, selection)
+    return _AdmittedSend(
+        transfer, printer, artifact, provider, selection, machine_evidence
+    )
 
 
 def _remote_filename(
@@ -483,6 +482,10 @@ def _commit_leased_upload(
         assert current_user.id is not None
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
     start_options.choose(session, job, payload.start_options)
+    if admitted.machine_evidence is not None:
+        spool_reservations.set_compatibility_confirmation(
+            session, job, admitted.machine_evidence
+        )
     if managed is not None:
         try:
             fleet.stage_stock_admission(

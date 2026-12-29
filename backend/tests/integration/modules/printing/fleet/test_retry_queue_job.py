@@ -18,6 +18,7 @@ import pytest
 from sqlmodel import Session
 
 from app.db.models import (
+    CompatibilityPolicy,
     FailureCategory,
     File,
     Printer,
@@ -27,6 +28,7 @@ from app.db.models import (
 )
 from app.modules.printing import fleet
 from app.schemas.fleet import QueueJobCreate
+from tests.integration.modules.printing.fleet.conftest import evidence_for
 
 
 def _queue(session: Session, artifact: File, printer: Printer, user: User):
@@ -99,3 +101,45 @@ class TestRetryQueueJob:
     ) -> None:
         with pytest.raises(fleet.FleetError, match="queue_job_not_found"):
             fleet.retry_queue_job(db_session, 999_999, operator)
+
+    @pytest.mark.parametrize(
+        ("renamed", "blocked"),
+        [
+            pytest.param(False, None, id="same-facts"),
+            pytest.param(
+                True, "material_mismatch_confirmation_required", id="printer-changed"
+            ),
+        ],
+    )
+    def test_a_retry_checks_the_machine_a_person_accepted(
+        self,
+        db_session: Session,
+        operator: User,
+        mk4: Printer,
+        voron_gcode: File,
+        renamed: bool,
+        blocked: str | None,
+    ) -> None:
+        job = fleet.enqueue_job(
+            db_session,
+            QueueJobCreate(
+                file_id=voron_gcode.id,
+                strategy="manual",
+                printer_id=mk4.id,
+                compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+                compatibility_confirmation=evidence_for(db_session, voron_gcode, mk4),
+            ),
+            operator,
+        )
+        job.state = PrintJobState.FAILED
+        job.retryable = True
+        if renamed:
+            mk4.model_name = "MINI"
+        db_session.commit()
+
+        retried = fleet.retry_queue_job(db_session, int(job.id), operator)
+
+        assert (retried.state, retried.blocked_reason) == (
+            PrintJobState.QUEUED,
+            blocked,
+        )

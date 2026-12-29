@@ -220,7 +220,7 @@ const ERROR_MESSAGES = {
   feed_color_changed: "An assigned feed has a different color.",
   feed_unit_missing: "An assigned AMS unit is missing.",
   feed_state_unknown: "Current feed information is unavailable.",
-  feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
+  feed_mapping_unsupported: "feed_mapping_unsupported",
   enqueue_request_conflict:
     "This request was already used for another job. Check the queue before adding it again.",
   bambu_several_nozzles_unsupported: "bambu_several_nozzles_unsupported",

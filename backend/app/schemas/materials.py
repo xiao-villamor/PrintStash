@@ -166,6 +166,9 @@ class ArtifactRequirementRead(BaseModel):
 
 class CompatibilityRead(BaseModel):
     file_id: int
+    sliced_for: str | None = Field(
+        default=None, description="The machine the G-code names, if it names one."
+    )
     requirements: list[ArtifactRequirementRead]
     nozzle_diameter_mm: float | None = None
     printers: list[CompatibilityPrinterRead]

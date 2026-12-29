@@ -1,5 +1,7 @@
 import {
+  mismatchReviewCopy,
   mismatchReviewFacts,
+  otherMachine,
   reviewedMismatches,
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
@@ -384,7 +386,7 @@ function AddJobForm({
     setError(null);
     try {
       requireSessionVersion(session);
-      if (!review && manualTarget && (policy === "safe" || draft.spool_selection_target)) {
+      if (!review && manualTarget) {
         const report =
           repeatedPlate == null
             ? await checkFleetCompatibility(draft.file_id, [manualTarget.id])
@@ -398,7 +400,8 @@ function AddJobForm({
           setError(uiText("Compatibility check failed"));
           return;
         }
-        if (policy === "allow_mismatch") {
+        const machine = otherMachine(report);
+        if (policy === "allow_mismatch" && (machine || draft.spool_selection_target)) {
           const mismatches = reviewedMismatches(report, draft.file_id, [manualTarget.id]);
           if (!mismatches) {
             setError(uiText("Compatibility check failed"));
@@ -408,11 +411,13 @@ function AddJobForm({
             setMismatchReview({ draft: submittedDraft, key: draftKey, mismatch: mismatches[0] });
             return;
           }
-        } else if (assessment.verdict === "mismatch") {
+        } else if (policy === "safe" && assessment.verdict === "mismatch") {
           setError(
-            uiText(
-              "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
-            ),
+            machine
+              ? uiText("mismatch.machineRefused", { machine })
+              : uiText(
+                  "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
+                ),
           );
           return;
         }
@@ -753,10 +758,7 @@ function AddJobForm({
           setMismatchReview(null);
           if (mismatchReview) void submit(mismatchReview);
         }}
-        title={uiText("Print with a known material mismatch?")}
-        description={uiText(
-          "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
-        )}
+        {...mismatchReviewCopy(mismatchReview ? [mismatchReview.mismatch] : [])}
         confirmLabel={uiText("Print anyway")}
       >
         {mismatchReview && file && (

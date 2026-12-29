@@ -25,7 +25,7 @@ export function queueHoldLabel(code: string): string {
     case "feed_unit_missing":
       return uiText("An assigned AMS unit is missing.");
     case "feed_mapping_unsupported":
-      return uiText("Feed assignment is unavailable for this printer or AMS.");
+      return uiText("feed_mapping_unsupported");
     case "start_window_missed":
       return uiText("fleet.start.missed");
     default:

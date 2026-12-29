@@ -7,7 +7,9 @@ import { reservationReasonLabel, reservationRefusalReason } from "@/components/r
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import {
   compatibilityConfirmationRequired,
+  mismatchReviewCopy,
   mismatchReviewFacts,
+  otherMachine,
   reviewedMismatches,
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
@@ -623,7 +625,7 @@ export function SendToButtons({
     const retryScope = (printerId: number) =>
       JSON.stringify([session, selectedFile, plateIndex, choice, feeds.assignments[printerId]]);
     let mismatches = review?.mismatches ?? [];
-    if (!review && (boundManual || !allowMismatch) && targetPrinterIds.length > 0) {
+    if (!review && targetPrinterIds.length > 0) {
       try {
         const report =
           plateIndex == null
@@ -632,7 +634,9 @@ export function SendToButtons({
         requireSessionVersion(session);
         if (!targetsStillCurrent()) return;
         setCompatibility(report);
-        if (boundManual) {
+        const prints = deliveryMode === "queue" || startPrint;
+        const machineDiffers = prints && otherMachine(report) !== null;
+        if (boundManual || machineDiffers) {
           const reviewed = reviewedMismatches(report, selectedFile, targetPrinterIds);
           if (!reviewed) {
             setError(uiText("Compatibility check failed"));
@@ -649,8 +653,8 @@ export function SendToButtons({
                 retry?.proof !== row.compatibility_confirmation
               );
             })
-          : (deliveryMode === "queue" || startPrint) &&
-            report.printers.some((row) => row.verdict === "mismatch");
+          : machineDiffers ||
+            (prints && !allowMismatch && report.printers.some((row) => row.verdict === "mismatch"));
         if (needsReview) {
           setMismatchReview({ draft: submittedDraft, session, mismatches });
           return;
@@ -991,10 +995,7 @@ export function SendToButtons({
             setMismatchReview(null);
             if (mismatchReview) void send(true, mismatchReview);
           }}
-          title={uiText("Print with a known material mismatch?")}
-          description={uiText(
-            "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
-          )}
+          {...mismatchReviewCopy(mismatchReview?.mismatches ?? [])}
           confirmLabel={uiText("Print anyway")}
         >
           {mismatchReview && mismatchReview.mismatches.length > 0 && selectedFileDetails && (

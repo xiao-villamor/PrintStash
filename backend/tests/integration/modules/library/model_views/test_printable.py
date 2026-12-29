@@ -453,6 +453,34 @@ class TestBambuFeeds:
         assert offered == expected
 
 
+class TestStationWithoutSlotChoice:
+    @pytest.mark.parametrize(
+        ("materials", "expected"),
+        [
+            pytest.param(("PLA",), ["Part"], id="one"),
+            pytest.param(("PLA", "PETG"), [], id="several"),
+            pytest.param((), [], id="not-recorded"),
+        ],
+    )
+    def test_a_cfs_is_offered_one_filament_only(
+        self, ask, db_session: Session, materials, expected: list[str]
+    ):
+        printer = build_free_printer(db_session, materials=())
+        for letter, material in (("A", "PLA"), ("B", "PETG")):
+            build_material_slot(
+                db_session,
+                printer,
+                slot_key=f"creality_cfs:1:{letter}",
+                source=MaterialSource.CREALITY_CFS,
+                material_type=material,
+            )
+        build_printable(
+            db_session, build_model(db_session, "Part"), materials=materials
+        )
+
+        assert names(ask()) + names(ask(group="check")) == expected
+
+
 class TestFilamentLeft:
     @pytest.mark.parametrize(
         ("grams", "expected"),

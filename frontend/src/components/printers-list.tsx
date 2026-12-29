@@ -6,6 +6,7 @@ import {
 } from "@/components/printer-connection-fields";
 import { NO_PRINTER_SECRETS, printerConnection } from "@/components/printer-credentials";
 import { PrinterCredentialFields } from "@/components/printer-credential-fields";
+import { PrinterReleaseChoice } from "@/components/printer-release-choice";
 import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
@@ -50,6 +51,7 @@ import { useAuth } from "@/lib/auth-context";
 import {
   PRINTER_MODEL_OPTIONS,
   PRINTER_SETUP_OPTIONS,
+  asksForBedRelease,
   canSchedulePrinter,
   isMonitoringOnly,
   providerAddress,
@@ -1291,6 +1293,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [credentials, setCredentials] = useState<MonitorCredentials>({});
   const [secrets, setSecrets] = useState(NO_PRINTER_SECRETS);
   const [notes, setNotes] = useState("");
+  const [releaseRequired, setReleaseRequired] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1343,6 +1346,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         model_name: modelName || undefined,
         ...setup,
         notes: notes || undefined,
+        operator_release_required: asksForBedRelease(setup.provider) ? releaseRequired : undefined,
         ...printerConnection(setupKind, url.trim(), credentials, secrets, octoprint),
       };
       if ((found || payload.octoprint_key_request) && !skipTest) {
@@ -1476,6 +1480,12 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                 disabled={submitting}
               />
             </div>
+            <PrinterReleaseChoice
+              provider={setup.provider}
+              checked={releaseRequired}
+              onChange={setReleaseRequired}
+              disabled={submitting}
+            />
             {!compact && (
               <div className="grid gap-4">
                 <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3 sm:flex-row sm:items-center">
@@ -1488,7 +1498,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                       </span>
                     </p>
                     <p className="wrap-anywhere text-xs text-muted-foreground">
-                      {modelName || uiText("Used to show your printer’s image.")}
+                      {modelName || uiText("printers.modelPurpose")}
                     </p>
                   </div>
                   <Button

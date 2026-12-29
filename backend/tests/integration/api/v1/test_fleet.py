@@ -51,6 +51,7 @@ from app.db.models import (
     FileType,
     JobKind,
     JobPriority,
+    Metadata,
     Model,
     OperatorGateState,
     Printer,
@@ -4325,6 +4326,28 @@ class TestGetPrintOptions:
         assert default.json()["design_version_id"] == v1.id
         assert [row["file_id"] for row in default.json()["options"]] == [active.id]
         assert [row["file_id"] for row in explicit.json()["options"]] == [other.id]
+
+    def test_leaves_out_a_revision_sliced_for_another_printer_here(
+        self, client, auth_headers, db_session, configured_printer
+    ):
+        model = build_model(db_session)
+        version = build_design_version(db_session, model)
+        artifact = self._known_good(db_session, model, version, "voron.gcode")
+        metadata = db_session.exec(
+            select(Metadata).where(Metadata.file_id == artifact.id)
+        ).one()
+        metadata.printer_model = "Voron 2.4"
+        build_printer(db_session, model_name="Voron 2.4")
+
+        response = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={"printer_id": configured_printer.id},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["options"] == []
+        assert response.json()["excluded"] == {"compatibility_mismatch": 1}
 
     def test_an_active_version_without_g_code_offers_nothing_from_another(
         self, client, auth_headers, db_session, configured_printer

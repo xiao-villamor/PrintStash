@@ -206,6 +206,14 @@ compatibility; a proven material or nozzle mismatch requires confirmation for a
 direct/manual print and is excluded from safe automatic routing. Color is shown
 as an advisory only.
 
+The queue also reads the printer model a G-code was sliced for. When another of
+your printers has that model, automatic routing leaves this printer out and the
+job waits for the right one. To print it here anyway, choose the printer, allow
+the mismatch and confirm the model PrintStash names. A model none of your
+printers has never blocks a print. The check needs the **Printer model** set on
+your printers. A start from a printer's **Files** list checks it only for sliced
+Bambu `.3mf` files, and refuses them.
+
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
   merged with the last full state. AMS units are named A to D and their trays A1
@@ -241,9 +249,13 @@ as an advisory only.
   slot. After a restart the slots appear once the CFS connects, which can take
   about 30 seconds. CFS material plays no part in compatibility checks, routing
   or spool selection, and a slot is not mapped to a slicer tool. PrintStash
-  does not keep the CFS serial number or RFID data, and does not show the
-  external spool holder. This reader follows a K2 capture and has not yet been
-  tried against a live printer.
+  cannot tell a CFS which slot feeds which filament, so it does not start a file
+  that uses several filaments, or whose filaments it cannot read, on a printer
+  with a CFS. Start that file at the printer. The check needs a current CFS
+  report. Until the CFS connects after a restart, PrintStash cannot see it and
+  can start such a file. PrintStash does not keep the CFS serial number or RFID
+  data, and does not show the external spool holder. This reader and the refusal
+  follow a K2 capture and have not yet been tried on a live printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 **Prepare print** lists the filaments the print needs beside the slots of the
@@ -729,6 +741,18 @@ refuse if the print is already paused.
 
 The G-code console is not covered. An administrator who types a start command
 there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.
+
+### Waiting for the bed
+
+**Wait until someone removes the part before the next print** is ticked when you
+add a printer. The queue then waits after every print until someone selects
+**Release only** or records how the print came out. This includes a print started
+at the printer, when the queue can print there and PrintStash saw it running.
+Releasing the bed needs the print role on the printer. You can change the
+setting on the printer's page.
+
+A print PrintStash first learns about from the printer's history, after it ended,
+does not hold the bed.
 
 ## Uncertain print starts
 

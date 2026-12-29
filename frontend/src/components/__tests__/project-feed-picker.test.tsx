@@ -128,12 +128,15 @@ describe("useProjectFeeds", () => {
   it("says that several filaments cannot be assigned when only an AMS HT is loaded", async () => {
     renderPicker([slot("ams:128:0", "HT-A"), slot("external", "External spool")], [pla, petg]);
     expect(
-      await screen.findByText("Feed assignment is unavailable for this printer or AMS."),
+      await screen.findByText(
+        "PrintStash cannot choose this printer’s filament slots. Start the print at the printer.",
+      ),
     ).toBeVisible();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(state()).toMatchObject({
       invalid: true,
-      problem: "Feed assignment is unavailable for this printer or AMS.",
+      problem:
+        "PrintStash cannot choose this printer’s filament slots. Start the print at the printer.",
       assigned: [],
     });
   });
