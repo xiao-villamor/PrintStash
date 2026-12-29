@@ -69,7 +69,7 @@ test.describe("Uncertain start", () => {
     const row = await recentRow(shop, uncertain);
     await expect(row).toContainText(/completed/i);
     await expect(row.getByRole("button", { name: "Resolve print outcome" })).toHaveCount(0);
-    await row.getByRole("button", { name: "Release", exact: true }).click();
+    await row.getByRole("button", { name: "Release only", exact: true }).click();
     await expect
       .poll(() => commands(shop), { timeout: 45_000 })
       .toEqual(sent(file, following.remote_filename));
@@ -126,7 +126,7 @@ test.describe("Uncertain start", () => {
     expect(await spool(shop)).toEqual({ used_weight: 0, uses: 0 });
 
     const row = await recentRow(shop, uncertain);
-    await row.getByRole("button", { name: "Release", exact: true }).click();
+    await row.getByRole("button", { name: "Release only", exact: true }).click();
     await expect
       .poll(() => commands(shop), { timeout: 45_000 })
       .toEqual(sent(file, following.remote_filename));
