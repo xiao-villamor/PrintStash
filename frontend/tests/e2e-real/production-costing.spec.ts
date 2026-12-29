@@ -109,10 +109,11 @@ test.describe("production costing", () => {
       .poll(async () => {
         await page.request.get(`${moonraker}/printer/objects/query?print_stats`);
         const history = await page.request.get(`${moonraker}/server/history/list`);
-        const payload: { result: { jobs: { filename: string }[] } } = await history.json();
-        return payload.result.jobs.some((job) => job.filename === filename);
+        const payload: { result: { jobs: { filename: string; status: string }[] } } =
+          await history.json();
+        return payload.result.jobs.find((job) => job.filename === filename)?.status;
       })
-      .toBe(true);
+      .toBe("completed");
     const printerResponse = await page.request.post(`${api}/printers`, {
       headers,
       data: {
