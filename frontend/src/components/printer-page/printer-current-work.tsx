@@ -165,7 +165,6 @@ function PrintProgress({
   );
 }
 
-/** The photo of the last print, and whether it came out well. */
 function LastPrint({
   job,
   photo,
