@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from zeroconf import (
-    DNSAddress,
     DNSIncoming,
     DNSOutgoing,
     DNSPointer,
@@ -32,7 +31,7 @@ from .models import DiscoveryMethod, PrinterSighting, Report, http_address, ipv4
 
 MDNS_GROUP = ("224.0.0.251", 5353)
 _QUERY, _IN = 0x0000, 1
-_A, _PTR, _TXT, _SRV = 1, 12, 16, 33
+_PTR, _TXT, _SRV = 12, 16, 33
 _MULTICAST_TTL = 255
 _ASK_AT = (0.0, 1.0, 2.0)
 _MAX_INSTANCES = 256
@@ -210,38 +209,3 @@ async def browse_mdns(
                 for transport in transports:
                     transport.sendto(packet, group)
         await asyncio.sleep(seconds - elapsed)
-
-
-async def resolve_local_name(
-    hostname: str,
-    *,
-    seconds: float,
-    interfaces: Sequence[str],
-    group: tuple[str, int] = MDNS_GROUP,
-) -> str | None:
-    """Return the IPv4 address a ``.local`` name answers with, or ``None``."""
-    wanted = f"{hostname.lower().rstrip('.')}."
-    answered: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-
-    def receive(data: bytes, _source: str) -> None:
-        incoming = DNSIncoming(data)
-        if not incoming.valid or not incoming.is_response():
-            return
-        for record in incoming.answers():
-            if (
-                isinstance(record, DNSAddress)
-                and record.type == _A
-                and record.name.lower() == wanted
-                and not answered.done()
-            ):
-                answered.set_result(socket.inet_ntoa(record.address))
-
-    async with _askers(interfaces, receive) as transports:
-        for packet in _question([(wanted, _A)]):
-            for transport in transports:
-                transport.sendto(packet, group)
-        try:
-            async with asyncio.timeout(seconds):
-                return await answered
-        except TimeoutError:
-            return None

@@ -50,6 +50,9 @@ function DetectorStatus({ detector }: { detector: DiscoveryDetector | undefined 
 function DetectorsCard({ discovery }: { discovery: PrinterDiscovery }) {
   const start = useStartDiscovery();
   const searching = start.isPending || discovery.active_job_id !== null;
+  const { ranges, probe_mode } = discovery.settings;
+  const nothingToAsk =
+    discovery.network_mode === "bridge" && (probe_mode === "off" || ranges.length === 0);
   return (
     <SettingsCard
       id="discovery-detectors"
@@ -61,6 +64,7 @@ function DetectorsCard({ discovery }: { discovery: PrinterDiscovery }) {
           variant="outline"
           type="button"
           loading={searching}
+          disabled={nothingToAsk}
           onClick={() => start.mutate({})}
         >
           {t("searchNow")}
@@ -70,7 +74,9 @@ function DetectorsCard({ discovery }: { discovery: PrinterDiscovery }) {
       {METHODS.map((method) => (
         <div key={method} className="settings-preference-row">
           <span className="text-sm">{t(`method.${method}`)}</span>
-          <DetectorStatus detector={discovery.detectors.find((item) => item.method === method)} />
+          <span className="justify-self-end">
+            <DetectorStatus detector={discovery.detectors.find((item) => item.method === method)} />
+          </span>
         </div>
       ))}
       {start.error && (
@@ -111,6 +117,7 @@ function RangesCard({
             type="button"
             size="sm"
             variant="outline"
+            className="justify-self-end"
             aria-label={t("removeRange", { range })}
             disabled={pending}
             onClick={() =>

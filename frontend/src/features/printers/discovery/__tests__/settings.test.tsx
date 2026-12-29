@@ -97,13 +97,19 @@ describe("PrinterDiscoverySettings", () => {
     );
 
     const card = within(await screen.findByRole("group", { name: "Ways to find printers" }));
-    expect(card.getByText("Address search").parentElement).toHaveTextContent("Working");
-    expect(card.getByText("OctoPrint and Klipper announcements").parentElement).toHaveTextContent(
+    expect(card.getByText("Address search").closest("div")).toHaveTextContent("Working");
+    expect(card.getByText("OctoPrint and Klipper announcements").closest("div")).toHaveTextContent(
       "Not available on Docker’s default network",
     );
-    expect(card.getByText("Elegoo broadcast (beta)").parentElement).toHaveTextContent(
+    expect(card.getByText("Elegoo broadcast (beta)").closest("div")).toHaveTextContent(
       "Not tried yet",
     );
+  });
+
+  it("has nothing to search behind a bridge without a range", async () => {
+    renderSettings(aPrinterDiscovery({ network_mode: "bridge", own_range: null }));
+
+    expect(await screen.findByRole("button", { name: "Search now" })).toBeDisabled();
   });
 
   it("names the variable that turned discovery off", async () => {

@@ -63,6 +63,25 @@ describe("FoundPrinters", () => {
     expect(scans()).toEqual([]);
   });
 
+  it("claims nothing before a search could run", async () => {
+    renderPanel(
+      aPrinterDiscovery({
+        ...BRIDGED,
+        detectors: [
+          {
+            method: "network_probe",
+            outcome: "unavailable",
+            reason: "no_range",
+            finished_at: "2026-12-01T10:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    expect(await screen.findByLabelText("Network range")).toBeVisible();
+    expect(screen.queryByText("No new printers found.")).toBeNull();
+  });
+
   it("does not search again while a search is under way", async () => {
     const { scans } = renderPanel(aPrinterDiscovery({ active_job_id: "job-0" }));
 

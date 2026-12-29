@@ -83,6 +83,7 @@ export function FoundPrinters({ onChoose }: { onChoose: (printer: DiscoveredPrin
   const visible = data?.printers.filter((printer) => !printer.dismissed) ?? [];
   const hidden = data?.printers.filter((printer) => printer.dismissed) ?? [];
   const shown = hiddenShown ? [...visible, ...hidden] : visible;
+  const searched = data?.detectors.some((detector) => detector.outcome === "ran");
   const problem = start.error ?? dismiss.error;
 
   return (
@@ -123,7 +124,7 @@ export function FoundPrinters({ onChoose }: { onChoose: (printer: DiscoveredPrin
           ))}
         </ul>
       )}
-      {data && visible.length === 0 && !searching && data.detectors.length > 0 && (
+      {data && visible.length === 0 && !searching && searched && (
         <p className="text-sm text-muted-foreground">{t("empty")}</p>
       )}
       {hidden.length > 0 && (
@@ -131,6 +132,7 @@ export function FoundPrinters({ onChoose }: { onChoose: (printer: DiscoveredPrin
           type="button"
           size="xs"
           variant="ghost"
+          className="-ml-3"
           aria-pressed={hiddenShown}
           onClick={() => setHiddenShown((value) => !value)}
         >

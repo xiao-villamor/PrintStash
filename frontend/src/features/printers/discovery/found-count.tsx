@@ -16,7 +16,13 @@ export function FoundCount({ onOpen }: { onOpen: () => void }) {
   const count = foundCount(useLivePrinterDiscovery().data);
   if (count === 0) return null;
   return (
-    <Button type="button" size="sm" variant="ghost" onClick={onOpen}>
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="text-muted-foreground"
+      onClick={onOpen}
+    >
       {t("found", { count })}
     </Button>
   );

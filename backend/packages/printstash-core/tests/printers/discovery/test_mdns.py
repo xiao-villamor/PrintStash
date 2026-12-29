@@ -155,33 +155,3 @@ class TestBrowseMdns:
             )
 
         assert {printer.address for printer in found} == {"http://127.0.0.1"}
-
-
-class TestResolveLocalName:
-    @pytest.mark.asyncio
-    async def test_returns_the_answered_address(self):
-        records: list[DNSRecord] = [
-            DNSAddress("mk4.local.", 1, IN, 120, socket.inet_aton("192.168.1.40"))
-        ]
-
-        with UdpResponder(lambda asked: dns_answers(asked, records)) as responder:
-            found = await mdns.resolve_local_name(
-                "MK4.local",
-                seconds=1,
-                interfaces=[SOURCE],
-                group=(SOURCE, responder.port),
-            )
-
-        assert found == "192.168.1.40"
-
-    @pytest.mark.asyncio
-    async def test_gives_up_on_a_silent_name(self):
-        with UdpResponder(lambda _: None) as responder:
-            found = await mdns.resolve_local_name(
-                "gone.local",
-                seconds=0.2,
-                interfaces=[SOURCE],
-                group=(SOURCE, responder.port),
-            )
-
-        assert found is None
