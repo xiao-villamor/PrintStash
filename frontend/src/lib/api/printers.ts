@@ -235,6 +235,19 @@ export function listPrinterJobs(
   return getJson<PrintJobRead[]>(`/api/v1/printers/${id}/jobs?limit=${limit}`, options);
 }
 
+/** One print of a printer, however old; null when this printer has no such print. */
+export async function getPrinterJob(
+  id: number,
+  jobId: number,
+  options?: GetJsonOptions,
+): Promise<PrintJobRead | null> {
+  const [job] = await getJson<PrintJobRead[]>(
+    `/api/v1/printers/${id}/jobs?job_id=${jobId}`,
+    options,
+  );
+  return job ?? null;
+}
+
 export async function openPrinterWS(id: number, signal?: AbortSignal): Promise<WebSocket> {
   let closeOpened = () => {};
   try {

@@ -155,6 +155,18 @@ class TestArtifactOutcomes:
         }
         assert loaded == []
 
+    def test_counts_a_print_marked_bad_as_failed(
+        self, db_session, make_model, make_file, make_print_job, make_print_review
+    ):
+        file = make_file(make_model())
+        make_print_job(file, state=PrintJobState.COMPLETED)
+        make_print_review(make_print_job(file, state=PrintJobState.COMPLETED))
+
+        [row] = artifact_outcomes(db_session, file.model_id, [file.id])
+
+        assert (row["completed_count"], row["failed_count"]) == (1, 1)
+        assert row["success_rate"] == 0.5
+
     def test_rejects_mixed_model_outcomes(self, db_session, make_model, make_file):
         model = make_model()
         first = make_file(model)

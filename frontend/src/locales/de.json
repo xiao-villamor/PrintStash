@@ -9541,5 +9541,21 @@
   "ready.modelsUnavailable": "Es konnte nicht geprüft werden, was druckbereit ist.",
   "ready.openList": "Ganze Liste öffnen",
   "workshop.widget.ready_to_print": "Druckbereit",
-  "workshop.about.ready_to_print": "Modelle, die ein freier Drucker jetzt mit dem geladenen Filament starten kann."
+  "workshop.about.ready_to_print": "Modelle, die ein freier Drucker jetzt mit dem geladenen Filament starten kann.",
+  "Photos of finished prints": "Fotos fertiger Drucke",
+  "Print photos": "Druckfotos",
+  "Photo when a print ends": "Foto, wenn ein Druck endet",
+  "Include photo": "Foto mitsenden",
+  "Open the photo of {title}": "Foto von {title} öffnen",
+  "Photo of {title} when it ended": "Foto von {title} bei Druckende",
+  "The photo could not be loaded.": "Das Foto konnte nicht geladen werden.",
+  "Did it come out well?": "Ist der Druck gelungen?",
+  "Came out well": "Gelungen",
+  "Came out badly": "Misslungen",
+  "What went wrong? (optional)": "Was ging schief? (optional)",
+  "Edit answer: {answer}": "Antwort ändern: {answer}",
+  "Remove answer": "Antwort entfernen",
+  "This print is no longer in the history.": "Dieser Druck ist nicht mehr im Verlauf.",
+  "Only a completed print can be answered.": "Nur ein abgeschlossener Druck kann bewertet werden.",
+  "The pieces confirmed in the build already answer this.": "Die im Build bestätigten Teile beantworten das bereits."
 }

@@ -6,6 +6,7 @@ from .contracts import (
     OutboundRequest,
     RenderError,
 )
+from .photos import NotificationPhoto, attach_photo
 from .renderers import (
     RENDERERS,
     TELEGRAM_API_BASE,
@@ -20,11 +21,13 @@ from .renderers import (
 
 __all__ = [
     "NotificationEventType",
+    "NotificationPhoto",
     "NotificationTarget",
     "OutboundRequest",
     "RENDERERS",
     "RenderError",
     "TELEGRAM_API_BASE",
+    "attach_photo",
     "event_label",
     "render",
     "render_discord",

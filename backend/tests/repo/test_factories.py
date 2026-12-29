@@ -37,6 +37,7 @@ from printstash_core.mesh.measurements import (
     encode_volume,
 )
 from printstash_core.search.passages import SearchSubject, SubjectType
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc, utcnow
@@ -54,11 +55,14 @@ from app.db.models import (
     MultipartModelTagLink,
     PrinterProvider,
     PrintJobState,
+    PrintPhotoKind,
 )
 from app.db.scopes import live, trashed
 from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
+from app.modules.printing import cameras, print_photos
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests import factories
 from tests.factories.library_scale import build_library_at_scale
 
@@ -73,6 +77,38 @@ class TestGeneratedIdentities:
         assert model.thumbnail_file_id is None
         assert cover.size_bytes > 0
         assert len(cover.sha256) == 64
+
+    def test_print_photo_builder_gives_a_print_one_finish_photo(self, db_session):
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+        )
+        photo = factories.build_print_photo(db_session, job)
+
+        with pytest.raises(IntegrityError):
+            factories.build_print_photo(db_session, job)
+
+        db_session.rollback()
+        assert photo.kind is PrintPhotoKind.FINISH
+
+    def test_stored_print_photo_builder_owns_readable_bytes(self, db_session):
+        backend = get_backend()
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+        )
+
+        photo = factories.build_stored_print_photo(db_session, backend, job)
+
+        assert print_photos.read_photo(photo).data == factories.jpeg_bytes()
+
+    def test_camera_grant_builder_opens_the_camera(self, db_session):
+        printer = factories.build_printer(db_session)
+        viewer = factories.build_user(db_session)
+
+        factories.grant_camera_role(db_session, viewer, printer)
+
+        cameras.require_view(db_session, viewer, printer.id)
 
     def test_search_dependency_builder_tracks_removed_sources(self, db_session):
         from app.db.projections import ContentSource
@@ -733,7 +769,7 @@ class TestBuildAuditFinding:
         # That code plus OPEN is a switch rather than a record: while it stands,
         # no ownership proof is trustworthy and nothing may be deleted.
         with pytest.raises(UnsafeStorageDeleteError):
-            trash._require_destructive_maintenance_safe(db_session)
+            trash.require_destructive_maintenance_safe(db_session)
 
     def test_another_open_finding_does_not(self, db_session: Session) -> None:
         from app.modules.library import trash
@@ -743,7 +779,7 @@ class TestBuildAuditFinding:
 
         factories.build_audit_finding(db_session, run, code="orphan_blob")
 
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
 
 class TestScenarios:

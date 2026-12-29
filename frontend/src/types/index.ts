@@ -30,7 +30,6 @@ export type {
   ModelPrinterPresenceRead,
   ModelBoundingBoxRead,
   ModelPrintJobRead,
-  FailureCategory,
   ArtifactOutcomeRead,
   ModelListItem,
   ModelPageRead,
@@ -302,3 +301,11 @@ export type {
 } from "./browser-pairings";
 
 export type { TrashedMultipartModelRead, MultipartTrashPurgeRead } from "./multipart-models";
+
+export type {
+  FailureCategory,
+  PrintOutcomeFields,
+  PrintReviewRead,
+  PrintReviewWrite,
+  PrintVerdict,
+} from "./print-outcomes";

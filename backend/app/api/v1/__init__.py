@@ -39,7 +39,9 @@ from app.api.v1 import (
     octoprint_keys,
     outliner,
     pricing_templates,
+    print_photos,
     print_requests,
+    print_reviews,
     printer_cameras,
     printer_config_files,
     printer_discovery,
@@ -107,6 +109,8 @@ api_router.include_router(slicer_profiles.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
 api_router.include_router(printer_cameras.router)
+api_router.include_router(print_photos.router)
+api_router.include_router(print_reviews.router)
 api_router.include_router(energy.router)
 api_router.include_router(energy_alerts.router)
 api_router.include_router(energy_tariffs.router)

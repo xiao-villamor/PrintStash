@@ -145,6 +145,25 @@ class FailureCategory(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PrintVerdict(StrEnum):
+    """What a person said about the pieces of a completed print."""
+
+    GOOD = "good"
+    BAD = "bad"
+
+
+class PrintPhotoKind(StrEnum):
+    """Why the printer's camera photographed a print."""
+
+    FINISH = "finish"
+    ALERT = "alert"
+
+
+class PrintPhotoType(StrEnum):
+    JPEG = "image/jpeg"
+    PNG = "image/png"
+
+
 class PrintSpoolRole(StrEnum):
     """Which record of a print attempt a spool row belongs to.
 
@@ -341,6 +360,7 @@ class JobKind(StrEnum):
     PRINTING_SLICER_QUEUE = "printing.slicer_queue"
     PRINTING_BACKFILL = "printing.backfill"
     PRINTING_DISCOVER = "printing.discover"
+    PRINTING_FINISH_PHOTO = "printing.finish_photo"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"

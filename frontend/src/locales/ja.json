@@ -9418,5 +9418,21 @@
   "ready.modelsUnavailable": "すぐに印刷できるモデルを確認できませんでした。",
   "ready.openList": "一覧をすべて開く",
   "workshop.widget.ready_to_print": "すぐに印刷可能",
-  "workshop.about.ready_to_print": "空いているプリンターが、セット中のフィラメントで今すぐ印刷できるモデルです。"
+  "workshop.about.ready_to_print": "空いているプリンターが、セット中のフィラメントで今すぐ印刷できるモデルです。",
+  "Photos of finished prints": "完了したプリントの写真",
+  "Print photos": "プリントの写真",
+  "Photo when a print ends": "プリント終了時に撮影",
+  "Include photo": "写真を付ける",
+  "Open the photo of {title}": "{title}の写真を開く",
+  "Photo of {title} when it ended": "終了時の{title}の写真",
+  "The photo could not be loaded.": "写真を読み込めませんでした。",
+  "Did it come out well?": "うまくできましたか？",
+  "Came out well": "うまくできた",
+  "Came out badly": "うまくできなかった",
+  "What went wrong? (optional)": "何が問題でしたか？（任意）",
+  "Edit answer: {answer}": "回答を変更：{answer}",
+  "Remove answer": "回答を削除",
+  "This print is no longer in the history.": "このプリントは履歴に残っていません。",
+  "Only a completed print can be answered.": "回答できるのは完了したプリントだけです。",
+  "The pieces confirmed in the build already answer this.": "ビルドで確認した部品がすでに回答になっています。"
 }

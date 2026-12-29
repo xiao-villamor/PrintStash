@@ -38,9 +38,11 @@ from app.modules.analytics.print_facts import (
     DashboardPrint,
     confirmed_terminal_print,
     live_terminal_prints,
+    print_outcome,
     projected_failure_category,
 )
 from app.modules.analytics.reads import projected_dashboard_prints
+from app.modules.printing import print_photos, print_reviews
 from app.schemas.models import (
     LibraryCountsRead,
     PrintOutcomesRead,
@@ -272,7 +274,7 @@ def _transactional_print_rows(
     scope = live_terminal_prints()
     anchor = scope.selected_columns.occurred_at
     query = scope.with_only_columns(
-        col(PrintJob.state),
+        print_outcome(),
         col(PrintJob.cost),
         col(PrintJob.filament_g_effective),
         col(PrintJob.filament_used_g),
@@ -313,11 +315,12 @@ def _printer_history_rows(printer_id: int, window: StatsWindow):
             func.coalesce(
                 col(PrintJob.external_display_name), col(PrintJob.remote_filename)
             ).label("filename"),
-            col(PrintJob.state),
+            print_outcome().label("state"),
+            col(PrintJob.state).label("printer_state"),
             projected_failure_category(),
             anchor.label("occurred_at"),
             case(
-                (col(PrintJob.state) == PrintJobState.COMPLETED, col(PrintJob.cost))
+                (print_outcome() == PrintJobState.COMPLETED, col(PrintJob.cost))
             ).label("cost"),
             case((known_revision, col(File.id))).label("file_id"),
             case((known_revision, col(Model.name))).label("model_name"),
@@ -448,11 +451,18 @@ def printer_print_history_jobs(
         .offset(offset)
         .limit(limit + 1),
     ).all()
+    photos = print_photos.finish_photo_ids(session, {row["id"] for row in page[:limit]})
+    reviews = print_reviews.for_jobs(
+        session, {row["id"]: row["printer_state"] for row in page[:limit]}
+    )
     return PrintHistoryJobsRead(
         items=[
             PrintHistoryJobRead.model_validate(
                 dict(
                     row,
+                    state=row["printer_state"],
+                    finish_photo_id=photos.get(row["id"]),
+                    **reviews[row["id"]],
                     revision=_printed_revision(row),
                     occurred_at=ensure_utc(row["occurred_at"]),
                 )

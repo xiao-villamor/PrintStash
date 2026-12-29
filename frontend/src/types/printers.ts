@@ -5,6 +5,7 @@ import type {
 } from "@/generated/printer-contracts";
 import type { PrintJobFields } from "@/generated/print-job-fields";
 import type { EditingBase } from "./editing";
+import type { PrintOutcomeFields } from "./print-outcomes";
 import type { JobProductionCost } from "./production-costing";
 import type { PlannedSpoolWrite } from "./print-spools";
 
@@ -272,7 +273,8 @@ export interface FeedAssignment extends FeedSelection {
   printer_estimated_usage_pct_points?: number | null;
 }
 
-export interface PrintJobRead extends PrintJobFields {
+/** A printer's own job list says how each print came out; a queue answer does not. */
+export interface PrintJobRead extends PrintJobFields, Partial<PrintOutcomeFields> {
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
   start_mode?: "at_time" | "cheapest" | null;

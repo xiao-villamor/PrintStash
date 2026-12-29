@@ -45,6 +45,7 @@ from app.modules.printing import (
     dispatch_leases,
     failure_categories,
     feed_assignments,
+    finish_photos,
     history_sync,
     print_results,
     production_attempts,
@@ -296,6 +297,7 @@ def _reconcile_report(
         job = _record_external_run(session, report)
     assert job.id is not None
     job_id = job.id
+    watched_live = memory.watched_job_id(report.printer_id) == job_id
     reconciled = _apply_report(
         session,
         job,
@@ -305,6 +307,7 @@ def _reconcile_report(
         progress,
         usage,
         pending_start=pending_start,
+        watched_live=watched_live,
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -699,6 +702,7 @@ def _apply_report(
     usage: UsageEvidence,
     *,
     pending_start: PendingStart | None,
+    watched_live: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
@@ -743,6 +747,7 @@ def _apply_report(
             print_stats,
             just_finished=just_finished,
             receipt_id=consumption.receipt_id if consumption else None,
+            watched_live=watched_live,
         )
         session.commit()
         if just_finished:
@@ -973,6 +978,7 @@ def _record_change(
     *,
     just_finished: bool,
     receipt_id: int | None,
+    watched_live: bool,
 ) -> None:
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()
@@ -994,7 +1000,11 @@ def _record_change(
     event_type = _TERMINAL_EVENT.get(new_state)
     if event_type is not None:
         notifications.enqueue_for_event(
-            session, event_type, printer_id=job.printer_id, job=job
+            session,
+            event_type,
+            printer_id=job.printer_id,
+            job=job,
+            photo_owed=watched_live and finish_photos.request(session, job, printer),
         )
     if (
         new_state != PrintJobState.COMPLETED

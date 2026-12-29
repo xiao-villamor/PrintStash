@@ -82,6 +82,7 @@ from app.modules.library import (
 from app.modules.library.restore_destination import restore_destination
 from app.modules.printing import (
     dispatch_leases,
+    print_photos,
     production_attempts,
     spool_consumption,
 )
@@ -221,7 +222,7 @@ class StorageRiskConfirmationRequired(UnsafeStorageDeleteError):
         }
 
 
-def _require_storage_risk(
+def require_storage_risk(
     *, operation: str, storage_backed: bool, confirmed: bool
 ) -> None:
     if (
@@ -232,7 +233,7 @@ def _require_storage_risk(
         raise StorageRiskConfirmationRequired(operation)
 
 
-def _require_destructive_maintenance_safe(session: Session) -> None:
+def require_destructive_maintenance_safe(session: Session) -> None:
     unsafe = session.exec(
         select(VaultAuditFinding.id).where(
             VaultAuditFinding.code == "managed_storage_namespace_escape",
@@ -520,7 +521,7 @@ def _prepare_primary_artifact(
 def prepare_purge_deletions(
     session: Session,
     resources: Iterable[
-        Model | File | Document | Collection | Printer | MultipartModel
+        Model | File | Document | Collection | Printer | MultipartModel | PrintJob
     ],
     *,
     confirm_storage_risk: bool = False,
@@ -618,8 +619,14 @@ def prepare_purge_deletions(
         elif isinstance(resource, Printer):
             # Printer inventory names remote files; it owns no Vault bytes.
             continue
+        elif isinstance(resource, PrintJob):
+            keys.extend(
+                print_photos.owned_keys(session, col(PrintJob.id) == resource.id)
+            )
         else:
             raise ValueError("purge_resource_unsupported")
+    if files:
+        keys.extend(print_photos.owned_keys(session, col(PrintJob.file_id).in_(files)))
     prepared: list[PurgeDeletion] = []
     for identifier, file_row in files.items():
         if not file_row.is_external:
@@ -675,7 +682,7 @@ def prepare_purge_deletions(
             resource_id=resource_id,
             allow_unverified=confirm_storage_risk
             and (
-                kind not in {"multipart_model_cover", "model_cover"}
+                kind not in {"multipart_model_cover", "model_cover", "print_photo"}
                 or backend.capabilities.tier is not StorageTier.VERIFIED
             ),
         )
@@ -868,7 +875,7 @@ def hard_delete_multipart(
     """Purge only the grouping and its owned cover; guides detach via their FK."""
     if aggregate.deleted_at is None:
         raise PurgeConflictError("multipart_model_not_in_trash")
-    _require_storage_risk(
+    require_storage_risk(
         operation="purge_multipart",
         storage_backed=bool(aggregate.cover_filename),
         confirmed=confirm_storage_risk,
@@ -882,7 +889,7 @@ def hard_delete_multipart(
         else prepared_deletions
     )
     assert deletions is not None
-    _require_destructive_maintenance_safe(session)
+    require_destructive_maintenance_safe(session)
     _claim_purge(session, aggregate)
     session.delete(aggregate)
     content_changed(session, "multipart_model", [aggregate.id])
@@ -916,7 +923,7 @@ def hard_delete_file(
     if file_row.id is None:
         return
     if not purge_claimed_by_parent:
-        _require_storage_risk(
+        require_storage_risk(
             operation="purge_file",
             storage_backed=True,
             confirmed=confirm_storage_risk,
@@ -934,7 +941,7 @@ def hard_delete_file(
         deletions = PreparedPurge(prepared_deletions, checked, (file_row,))
     else:
         deletions = prepared_deletions
-    _require_destructive_maintenance_safe(session)
+    require_destructive_maintenance_safe(session)
     choosing = (
         maintain_revision_invariant
         and file_row.file_type == FileType.GCODE
@@ -1009,7 +1016,7 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     """
     if printer.id is None or printer.deleted_at is None:
         raise PurgeConflictError("storage_cleanup_blocked")
-    _require_destructive_maintenance_safe(session)
+    require_destructive_maintenance_safe(session)
     printer_jobs = col(PrintJob.printer_id) == printer.id
     checked = _fence_postgres_purge(
         session, file_ids=[], model_ids=[], printer_ids=[printer.id]
@@ -1077,7 +1084,7 @@ def hard_delete_document(
     """Permanently remove a Document row and every vault-owned blob."""
     if document.id is None:
         return
-    _require_storage_risk(
+    require_storage_risk(
         operation="purge_document",
         storage_backed=_document_has_storage(document),
         confirmed=confirm_storage_risk,
@@ -1091,7 +1098,7 @@ def hard_delete_document(
         else prepared_deletions
     )
     assert deletions is not None
-    _require_destructive_maintenance_safe(session)
+    require_destructive_maintenance_safe(session)
     _claim_purge(session, document)
     session.delete(document)
     content_changed(session, "document", [document.id])
@@ -1288,7 +1295,7 @@ def hard_delete_collection_tree(
         blocker = collection_purge_blocker(session, row.id, purging=ids)
         if blocker is not None:
             raise PurgeConflictError(blocker)
-    _require_storage_risk(
+    require_storage_risk(
         operation="purge_collection",
         storage_backed=any(_collection_has_images(row) for row in tree),
         confirmed=confirm_storage_risk,
@@ -1332,7 +1339,7 @@ def hard_delete_collection(
     blocker = collection_purge_blocker(session, collection.id)
     if blocker is not None:
         raise PurgeConflictError(blocker)
-    _require_storage_risk(
+    require_storage_risk(
         operation="purge_collection",
         storage_backed=_collection_has_images(collection),
         confirmed=confirm_storage_risk,
@@ -1346,7 +1353,7 @@ def hard_delete_collection(
         else prepared_deletions
     )
     assert deletions is not None
-    _require_destructive_maintenance_safe(session)
+    require_destructive_maintenance_safe(session)
     _claim_purge(session, collection)
     _release_collection_references(session, collection.id)
     session.delete(collection)
@@ -1378,7 +1385,7 @@ def hard_delete_model(
         .where(ModelProvenanceSource.model_id == model.id)
         .limit(1)
     ).first()
-    _require_storage_risk(
+    require_storage_risk(
         operation="purge_model",
         storage_backed=bool(file_rows)
         or has_cover is not None
@@ -1396,7 +1403,7 @@ def hard_delete_model(
         else prepared_deletions
     )
     assert deletions is not None
-    _require_destructive_maintenance_safe(session)
+    require_destructive_maintenance_safe(session)
 
     _claim_purge(session, model)
     job_scope = deletions.job_scope

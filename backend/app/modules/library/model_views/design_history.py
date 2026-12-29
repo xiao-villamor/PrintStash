@@ -27,6 +27,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.analytics.print_facts import print_outcome
 from app.modules.identity import rbac
 from app.modules.library.design_versions import SLICED_TYPES
 from app.schemas.design_versions import (
@@ -222,7 +223,7 @@ def _print_facts(
     )
     if not version_of:
         return {}
-    state = col(PrintJob.state)
+    state = print_outcome()
     totals: dict[int, DesignVersionPrintsRead] = {}
     for file_id, completed, failed, last in session.exec(
         select(

@@ -266,6 +266,10 @@ from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
 from .octoprint_keys import OctoPrintKeyRequest as OctoPrintKeyRequest
+from .print_photos import PrintPhoto as PrintPhoto
+from .print_photos import PrintPhotoRequest as PrintPhotoRequest
+from .print_reviews import AutomaticPromotion as AutomaticPromotion
+from .print_reviews import PrintReview as PrintReview
 from .printer_discovery import DetectorOutcome as DetectorOutcome
 from .printer_discovery import DetectorReason as DetectorReason
 from .printer_discovery import DiscoveredPrinter as DiscoveredPrinter
@@ -565,7 +569,16 @@ from .types import (
     PrintJobState as PrintJobState,
 )
 from .types import (
+    PrintPhotoKind as PrintPhotoKind,
+)
+from .types import (
+    PrintPhotoType as PrintPhotoType,
+)
+from .types import (
     PrintSpoolRole as PrintSpoolRole,
+)
+from .types import (
+    PrintVerdict as PrintVerdict,
 )
 from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (

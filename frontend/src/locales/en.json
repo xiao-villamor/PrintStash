@@ -9541,5 +9541,21 @@
   "ready.modelsUnavailable": "Could not check what is ready to print.",
   "ready.openList": "Open the full list",
   "workshop.widget.ready_to_print": "Ready to print",
-  "workshop.about.ready_to_print": "Models a free printer can start now with the filament it has loaded."
+  "workshop.about.ready_to_print": "Models a free printer can start now with the filament it has loaded.",
+  "Photos of finished prints": "Photos of finished prints",
+  "Print photos": "Print photos",
+  "Photo when a print ends": "Photo when a print ends",
+  "Include photo": "Include photo",
+  "Open the photo of {title}": "Open the photo of {title}",
+  "Photo of {title} when it ended": "Photo of {title} when it ended",
+  "The photo could not be loaded.": "The photo could not be loaded.",
+  "Did it come out well?": "Did it come out well?",
+  "Came out well": "Came out well",
+  "Came out badly": "Came out badly",
+  "What went wrong? (optional)": "What went wrong? (optional)",
+  "Edit answer: {answer}": "Edit answer: {answer}",
+  "Remove answer": "Remove answer",
+  "This print is no longer in the history.": "This print is no longer in the history.",
+  "Only a completed print can be answered.": "Only a completed print can be answered.",
+  "The pieces confirmed in the build already answer this.": "The pieces confirmed in the build already answer this."
 }

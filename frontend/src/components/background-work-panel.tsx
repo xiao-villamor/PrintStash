@@ -101,6 +101,7 @@ const JOB_LABELS = {
   "notifications.deliver": "Notifications",
   "notifications.retention": "Notification history retention",
   "printing.dispatch": "Sending prints to printers",
+  "printing.finish_photo": "Photos of finished prints",
   "printing.history_sync": "Printer history sync",
   "printing.energy": "energy.jobLabel",
   "printing.settle": "energy.settleLabel",

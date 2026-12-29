@@ -1955,6 +1955,9 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
                         : jobState === "cancelled"
                           ? "cancelled"
                           : "completed",
+          finish_photo_id: null,
+          review: null,
+          can_review: jobState === "completed",
           material_type: null,
           error: payload.error ?? null,
           failure_category: jobState === "failed" ? (payload.failure_category ?? "unknown") : null,
@@ -2173,6 +2176,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       gateway_configured: false,
       chamber_available: false,
       sources_enabled: true,
+      photo_on_finish: true,
       cameras: [],
     });
   }

@@ -625,6 +625,9 @@ export function aModelPrintJob(
 ): import("@/types").ModelPrintJobRead {
   return {
     ...aPrintJob(),
+    finish_photo_id: null,
+    review: null,
+    can_review: false,
     printer_name: "Workshop",
     gcode_revision_number: 1,
     revision_label: null,

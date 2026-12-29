@@ -52,7 +52,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.ingestion.library_transfer import jobs as library_transfer_jobs
     from app.modules.library.multipart_export import jobs as export_jobs
     from app.modules.notifications import notifications
-    from app.modules.printing import attempt_backfill, slicer_queue
+    from app.modules.printing import attempt_backfill, finish_photos, slicer_queue
     from app.modules.printing import jobs as printing_jobs
     from app.modules.printing.discovery import jobs as discovery_jobs
     from app.modules.printing.energy import jobs as energy_jobs
@@ -101,6 +101,7 @@ def definitions() -> list[JobDefinition]:
         *energy_jobs.definitions(),
         *discovery_jobs.definitions(),
         attempt_backfill.definition(),
+        finish_photos.definition(),
         *identity_jobs.definitions(),
         *sharing_jobs.definitions(),
     ]

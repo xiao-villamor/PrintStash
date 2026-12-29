@@ -14,6 +14,9 @@ const categoryLabels = FAILURE_CATEGORY_LABELS;
 
 const categories = Object.keys(categoryLabels).filter(isFailureCategory);
 
+const categoryOptions = () =>
+  categories.map((category) => ({ value: category, label: uiText(categoryLabels[category]) }));
+
 export function PrintFailureCategoryField({
   value,
   onChange,
@@ -26,13 +29,36 @@ export function PrintFailureCategoryField({
   return (
     <OptionPicker
       label={uiText("Failure category")}
-      options={categories.map((category) => ({
-        value: category,
-        label: uiText(categoryLabels[category]),
-      }))}
+      options={categoryOptions()}
       value={value}
       onChange={onChange}
       disabled={disabled}
+    />
+  );
+}
+
+/** The same causes where naming one is optional. */
+export function OptionalFailureCategoryField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: FailureCategory | null;
+  onChange: (value: FailureCategory | null) => void;
+  disabled: boolean;
+}) {
+  return (
+    <OptionPicker
+      label={uiText("What went wrong? (optional)")}
+      options={categoryOptions()}
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      other={{
+        label: uiText("Not specified"),
+        selected: value === null,
+        onSelect: () => onChange(null),
+      }}
     />
   );
 }

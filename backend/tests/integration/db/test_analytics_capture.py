@@ -3,11 +3,17 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, delete, text, update
+from sqlalchemy import create_engine, delete, insert, text, update
 from sqlmodel import SQLModel
 
 from app.db import analytics_capture, analytics_statistics_capture_v2
-from app.db.models import PrintJob, PrintJobState
+from app.db.models import (
+    FailureCategory,
+    PrintJob,
+    PrintJobState,
+    PrintReview,
+    PrintVerdict,
+)
 
 _LOOKUP = text(
     "SELECT revision, applied_revision FROM analytics_changes WHERE fact_kind = 'print_job' AND subject_id = :id"
@@ -60,6 +66,47 @@ class TestPrintJobCapture:
         db_session.commit()
 
         assert db_session.execute(_LOOKUP, {"id": job.id}).one() == (1, 0)
+
+
+class TestPrintReviewCapture:
+    """A verdict changes the facts of its print, whoever writes it."""
+
+    @pytest.fixture
+    def reviewed(self, db_session, make_file, make_model, make_print_job):
+        job = make_print_job(make_file(make_model()), state=PrintJobState.COMPLETED)
+        db_session.execute(
+            insert(PrintReview).values(job_id=job.id, verdict=PrintVerdict.BAD)
+        )
+        db_session.commit()
+        return job.id
+
+    def test_records_a_new_verdict(self, db_session, reviewed):
+        assert db_session.execute(_LOOKUP, {"id": reviewed}).one() == (2, 0)
+
+    @pytest.mark.parametrize(
+        ("values", "revision"),
+        [
+            ({"verdict": PrintVerdict.GOOD}, 3),
+            ({"failure_category": FailureCategory.CLOG}, 3),
+            ({"verdict": PrintVerdict.BAD}, 2),
+        ],
+        ids=["verdict", "reason", "same"],
+    )
+    def test_records_only_a_changed_verdict(
+        self, db_session, reviewed, values, revision
+    ):
+        db_session.execute(
+            update(PrintReview).where(PrintReview.job_id == reviewed).values(**values)
+        )
+        db_session.commit()
+
+        assert db_session.execute(_LOOKUP, {"id": reviewed}).one() == (revision, 0)
+
+    def test_records_a_removed_verdict(self, db_session, reviewed):
+        db_session.execute(delete(PrintReview).where(PrintReview.job_id == reviewed))
+        db_session.commit()
+
+        assert db_session.execute(_LOOKUP, {"id": reviewed}).one() == (3, 0)
 
 
 def _triggers(engine) -> set[str]:

@@ -234,6 +234,10 @@ class Printer(SQLModel, table=True):
         default=False,
         sa_column=Column(Boolean, nullable=False, server_default="0", index=True),
     )
+    photo_on_finish: bool = Field(
+        default=True,
+        sa_column=Column(Boolean, nullable=False, server_default="1"),
+    )
 
     # Cached liveness info (refreshed by the live-state worker).
     status: PrinterStatus = Field(default=PrinterStatus.UNKNOWN, index=True)
