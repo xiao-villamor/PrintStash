@@ -1,5 +1,6 @@
 """Source contract for terminal print jobs and the first monthly report."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import NamedTuple
@@ -82,6 +83,15 @@ def print_outcome() -> ColumnElement[PrintJobState]:
     """
     failed = literal(PrintJobState.FAILED, inspect(PrintJob).columns["state"].type)
     return case((_came_out_bad(), failed), else_=col(PrintJob.state))
+
+
+def counts_as(outcomes: Sequence[PrintJobState]) -> ColumnElement[bool]:
+    """``print_outcome()`` is one of these, in a form the state index can answer."""
+    reported = col(PrintJob.state).in_(outcomes)
+    completed = PrintJobState.COMPLETED in outcomes
+    if completed is (PrintJobState.FAILED in outcomes):
+        return reported
+    return reported & ~_came_out_bad() if completed else reported | _came_out_bad()
 
 
 def projected_failure_category():
