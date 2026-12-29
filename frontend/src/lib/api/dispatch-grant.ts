@@ -17,7 +17,6 @@ export interface ActionEvidence {
 
 export interface DispatchGrant {
   state: DispatchGrantState;
-  /** Null while the saved connection is incomplete. */
   address: string | null;
   machines: string[];
   evidence: ActionEvidence[];

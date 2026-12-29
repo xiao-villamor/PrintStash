@@ -52,7 +52,6 @@ export function PrinterDispatchGrantSettings({ printer }: { printer: GrantedPrin
   );
 }
 
-/** The printer's own answer explains itself; anything else uses the app's error copy. */
 function useRefusalText(provider: PrinterProvider) {
   const explain = useObservedText();
   return (error: Error) => {
