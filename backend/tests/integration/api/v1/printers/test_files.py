@@ -31,6 +31,7 @@ from app.db.models import (
     CollectionRole,
     File,
     FileType,
+    MaterialSource,
     Model,
     Printer,
     PrinterDispatchLease,
@@ -50,6 +51,7 @@ from app.modules.work import fences
 from tests.factories import (
     build_collection,
     build_file,
+    build_material_slot,
     build_model,
     build_printer,
     build_printer_file,
@@ -1626,6 +1628,31 @@ class TestPrinterFiles:
         assert response.json()["detail"] == "feed_mapping_unsupported"
         assert db_session.exec(select(Model)).all() == []
         assert db_session.exec(select(File)).all() == []
+
+    def test_a_file_of_unknown_filaments_does_not_start_on_a_cfs(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key="creality_cfs:1:A",
+            source=MaterialSource.CREALITY_CFS,
+        )
+
+        with patch(
+            "app.modules.printing.printer_provider.MoonrakerProvider.start",
+            new_callable=AsyncMock,
+        ) as start:
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/start",
+                json={"remote_filename": "external.gcode"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "feed_state_unknown"
+        start.assert_not_awaited()
 
     @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_a_first_external_start_keeps_its_record(

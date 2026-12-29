@@ -20,6 +20,7 @@ once, explicitly, rather than being asked per copy.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.db.migrate import run_migrations
 from app.db.models import (
     CollectionRole,
+    CompatibilityPolicy,
     File,
     FileType,
     JobPriority,
@@ -82,8 +84,12 @@ from tests.factories import (
     grant_collection_role,
     grant_printer_role,
 )
+from tests.factories.printable import build_free_printer
 from tests.factories.stock_reservations import build_plain_demand
-from tests.integration.modules.printing.fleet.conftest import load_manual_state
+from tests.integration.modules.printing.fleet.conftest import (
+    evidence_for,
+    load_manual_state,
+)
 
 
 class TestRepeatedBatchRequest:
@@ -218,6 +224,50 @@ class TestCreateBatch:
                 BatchCreate(file_id=int(artifact.id), quantity=101),
                 operator,
             )
+
+    def test_every_copy_goes_to_a_printer_of_that_machine(
+        self,
+        db_session: Session,
+        operator: User,
+        mk4: Printer,
+        voron: Printer,
+        voron_gcode: File,
+    ) -> None:
+        second = build_free_printer(db_session, "Second Voron", machine="voron  2.4")
+
+        _batch, jobs = fleet.create_batch(
+            db_session,
+            BatchCreate(file_id=voron_gcode.id, quantity=6, strategy="least_busy"),
+            operator,
+        )
+
+        assert Counter(job.printer_id for job in jobs) == {voron.id: 3, second.id: 3}
+
+    def test_one_answer_covers_every_copy(
+        self, db_session: Session, operator: User, mk4: Printer, voron_gcode: File
+    ) -> None:
+        request = {
+            "file_id": voron_gcode.id,
+            "quantity": 2,
+            "strategy": "manual",
+            "printer_id": mk4.id,
+            "compatibility_policy": CompatibilityPolicy.ALLOW_MISMATCH,
+        }
+        with pytest.raises(
+            fleet.FleetError, match="material_mismatch_confirmation_required"
+        ):
+            fleet.create_batch(db_session, BatchCreate(**request), operator)
+
+        evidence = evidence_for(db_session, voron_gcode, mk4)
+        _batch, jobs = fleet.create_batch(
+            db_session,
+            BatchCreate(**request, compatibility_confirmation=evidence),
+            operator,
+        )
+
+        saved = stock.saved_confirmations(db_session, {int(job.id) for job in jobs})
+        assert [job.blocked_reason for job in jobs] == [None, None]
+        assert list(saved.values()) == [evidence, evidence]
 
     def test_refuses_a_file_that_is_not_gcode(
         self, db_session: Session, operator: User, artifact: File

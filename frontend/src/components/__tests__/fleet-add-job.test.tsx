@@ -679,6 +679,48 @@ describe("Fleet Add to queue", () => {
     ).toBe("allow_mismatch");
   });
 
+  it("confirms a file sliced for another printer before queueing it", async () => {
+    const confirmation = "c".repeat(64);
+    const assessment = report("mismatch");
+    const app = setup({
+      "POST /api/v1/fleet/compatibility": json({
+        ...assessment,
+        sliced_for: "Voron 2.4",
+        printers: [
+          {
+            ...assessment.printers[0],
+            reasons: ["sliced_for_other_machine"],
+            compatibility_confirmation: confirmation,
+          },
+        ],
+      }),
+    });
+    const queueWrites = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue"));
+    await selectRevision();
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This file was sliced for Voron 2.4.",
+    );
+
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    const review = await screen.findByRole("dialog", {
+      name: "Print a file sliced for Voron 2.4?",
+    });
+    expect(review).toHaveTextContent("Workshop · Sliced for Voron 2.4");
+    expect(queueWrites()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+    await waitFor(() => expect(queueWrites()).toHaveLength(1));
+    expect(JSON.parse(queueWrites()[0].body ?? "{}")).toMatchObject({
+      compatibility_policy: "allow_mismatch",
+      compatibility_confirmation: confirmation,
+    });
+  });
+
   it("disables the compatibility checkbox while saving the job", async () => {
     const pending = Promise.withResolvers<Response>();
     const app = setup({ "POST /api/v1/fleet/queue": () => pending.promise });

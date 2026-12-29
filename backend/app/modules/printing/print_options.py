@@ -25,6 +25,7 @@ from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
 from app.modules.printing.native_dispatch import effective_capabilities
+from app.modules.printing.printer_names import FleetMachines, MachineFit
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     capabilities_for_provider,
@@ -56,6 +57,14 @@ def _material_estimate(
     if cost is not None and isfinite(cost) and cost >= 0:
         return Decimal(str(cost)), "slicer"
     return None
+
+
+def _is_for_another(
+    machines: FleetMachines, metadata: Metadata | None, printer: Printer
+) -> bool:
+    assert printer.id is not None
+    sliced_for = metadata.printer_model if metadata is not None else None
+    return machines.fit(sliced_for, printer.id) is MachineFit.OTHER
 
 
 def print_options(
@@ -92,6 +101,7 @@ def print_options(
     ):
         requirements[requirement.file_id].append(requirement)
     state = materials.read_material_state(session, printer.id)
+    machines = FleetMachines.read(session)
     rates = cost_profiles(session)
     hourly = printer_hourly_cost(session, printer)
     provider = routing_capabilities(capabilities, printer.provider)
@@ -138,7 +148,7 @@ def print_options(
             else None
         )
         fit = materials.compatibility_for_material_state(needs, nozzle, state)
-        if fit.verdict == "mismatch":
+        if fit.verdict == "mismatch" or _is_for_another(machines, metadata, printer):
             excluded["compatibility_mismatch"] += 1
             continue
         if (

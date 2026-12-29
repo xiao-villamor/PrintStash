@@ -27,8 +27,6 @@ from app.db.models import (
     FileType,
     MaterialSlotState,
     Metadata,
-    Printer,
-    PrinterProfile,
 )
 from app.db.scopes import live
 from app.modules.derivatives.sliced_reads import plate_metadata_for
@@ -43,7 +41,12 @@ from app.modules.printing import (
 )
 from app.modules.printing.feed_fit import normalise
 from app.modules.printing.native_dispatch import effective_capabilities
-from app.modules.printing.printer_names import machine_key, machine_keys
+from app.modules.printing.printer_names import (
+    FleetMachines,
+    MachineFit,
+    machine_fit,
+    machine_key,
+)
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     capabilities_for_provider,
@@ -194,17 +197,7 @@ def ready_printers(
     ]
     if not free:
         return []
-    machines = {
-        int(printer.id): machine_keys(printer, profile)
-        for printer, profile in session.exec(
-            select(Printer, PrinterProfile)
-            .outerjoin(
-                PrinterProfile, col(PrinterProfile.id) == col(Printer.cost_profile_id)
-            )
-            .where(live(Printer))
-        )
-        if printer.id is not None
-    }
+    machines = FleetMachines.read(session)
     remaining: dict[int, dict[str, tuple[int, Decimal]]] = defaultdict(dict)
     for level in levels.levels:
         if level.remaining_weight is not None:
@@ -222,7 +215,6 @@ def ready_printers(
         provider = routing_capabilities(capabilities, printer.provider)
         assert provider is not None
         state = states[printer.id]
-        own = machines[printer.id]
         result.append(
             ReadyPrinter(
                 id=printer.id,
@@ -230,8 +222,8 @@ def ready_printers(
                 formats=effective_capabilities(
                     printer, provider
                 ).accepted_print_formats,
-                machines=own,
-                other_machines=frozenset().union(*machines.values()) - own,
+                machines=machines.own(printer.id),
+                other_machines=machines.others(printer.id),
                 state=state,
                 feeds=_feeds(state, remaining[printer.id], committed),
                 feeds_complete=materials.feeds_are_complete(state),
@@ -338,10 +330,10 @@ def assess(
     if artifact_format not in printer.formats:
         return None
     within_s = shortest(within_s, printer.free_for_s)
-    if printer.one_filament and len(toolpath.needs) > 1:
+    if printer.one_filament and len(toolpath.needs) != 1:
         return None
-    machine = machine_key(toolpath.printer_model or "")
-    if machine in printer.other_machines:
+    fit = machine_fit(toolpath.printer_model, printer.machines, printer.other_machines)
+    if fit is MachineFit.OTHER:
         return None
     if (
         within_s is not None
@@ -349,12 +341,12 @@ def assess(
         and toolpath.seconds > within_s
     ):
         return None
-    fit = materials.compatibility_for_material_state(
+    loaded = materials.compatibility_for_material_state(
         toolpath.needs, toolpath.nozzle_mm, printer.state
     )
-    if fit.verdict == "mismatch":
+    if loaded.verdict == "mismatch":
         return None
-    reasons = [_COMPATIBILITY_REASONS[reason] for reason in fit.reasons]
+    reasons = [_COMPATIBILITY_REASONS[reason] for reason in loaded.reasons]
     material_known = bool(toolpath.needs) and all(
         (need.material_type or "").strip() for need in toolpath.needs
     )

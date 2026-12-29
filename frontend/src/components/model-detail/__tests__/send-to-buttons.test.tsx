@@ -1135,7 +1135,7 @@ describe("SendToQueue", () => {
 
       const advice =
         code === "material_mismatch_confirmation_required"
-          ? /review the material or nozzle mismatch/i
+          ? /review the machine, material or nozzle mismatch/i
           : /the printer is not ready/i;
       expect(await screen.findByText(advice)).toBeVisible();
       proof = nextProof.repeat(64);
@@ -1585,6 +1585,83 @@ describe("SendToQueue", () => {
         compatibility_confirmation: confirmation,
       }),
       requestId,
+    );
+  });
+
+  it("sends the proof of a file sliced for another printer", async () => {
+    const confirmation = "c".repeat(64);
+    checkFleetCompatibility.mockResolvedValue({
+      file_id: 42,
+      sliced_for: "Voron 2.4",
+      requirements: [],
+      nozzle_diameter_mm: null,
+      printers: [
+        {
+          printer_id: 7,
+          verdict: "mismatch",
+          reasons: ["sliced_for_other_machine"],
+          missing_materials: [],
+          color_advisories: [],
+          compatibility_confirmation: confirmation,
+        },
+      ],
+    });
+    renderPanel({ open: true });
+    sendToPrinter.mockResolvedValue(queuedJob);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send & start print" }));
+
+    const review = await screen.findByRole("dialog", {
+      name: "Print a file sliced for Voron 2.4?",
+    });
+    expect(review).toHaveTextContent("Sliced for Voron 2.4");
+    expect(sendToPrinter).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({
+          compatibility_policy: "allow_mismatch",
+          compatibility_confirmation: confirmation,
+        }),
+      ),
+    );
+  });
+
+  it("asks about another machine even when a mismatch was allowed", async () => {
+    checkFleetCompatibility.mockResolvedValue({
+      file_id: 42,
+      sliced_for: "Voron 2.4",
+      requirements: [],
+      nozzle_diameter_mm: null,
+      printers: [
+        {
+          printer_id: 7,
+          verdict: "mismatch",
+          reasons: ["sliced_for_other_machine"],
+          missing_materials: [],
+          color_advisories: [],
+          compatibility_confirmation: "c".repeat(64),
+        },
+      ],
+    });
+    renderPanel({ open: true, initialDeliveryMode: "queue" });
+    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
+    );
+    await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
+
+    await screen.findByRole("dialog", { name: "Print a file sliced for Voron 2.4?" });
+    expect(enqueueFleetJob).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+
+    await waitFor(() =>
+      expect(enqueueFleetJob).toHaveBeenCalledWith(
+        expect.objectContaining({ compatibility_confirmation: "c".repeat(64) }),
+        requestId,
+      ),
     );
   });
 

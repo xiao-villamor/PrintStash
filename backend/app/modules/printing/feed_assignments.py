@@ -28,25 +28,44 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import start_options
-from app.modules.printing.materials import read_material_state
+from app.modules.printing.materials import material_requirements, read_material_state
 from app.schemas.feed_assignments import FeedSelection
 from app.schemas.materials import PrinterMaterialStateRead
 
+UNDIRECTED_SOURCES = frozenset({MaterialSource.CREALITY_CFS})
+"""Material stations PrintStash reads but cannot tell which slot to feed from."""
+
 
 def starts_one_filament_only(printer: Printer, state: PrinterMaterialStateRead) -> bool:
-    """Whether a loaded AMS closes this printer to prints of several filaments.
+    """Whether a connected material station closes this printer to several filaments.
 
-    Such a print needs a feed assignment, which its model or its AMS lacks.
+    Such a print needs a slot for each filament, and PrintStash cannot choose
+    them on this printer.
     """
+    if printer.provider is not PrinterProvider.BAMBU_LAN:
+        return _has_undirected_station(state)
     trays = [key for slot in state.slots if (key := slot.slot_key).startswith("ams:")]
-    return (
-        printer.provider is PrinterProvider.BAMBU_LAN
-        and bool(trays)
-        and not (
-            supported_printer(printer.bambu_serial or "")
-            and any(assignable_tray(key) for key in trays)
-        )
+    return bool(trays) and not (
+        supported_printer(printer.bambu_serial or "")
+        and any(assignable_tray(key) for key in trays)
     )
+
+
+def _has_undirected_station(state: PrinterMaterialStateRead) -> bool:
+    return any(
+        slot.source in UNDIRECTED_SOURCES and not slot.stale for slot in state.slots
+    )
+
+
+def undirected_station_reason(filaments: int) -> FeedHoldReason | None:
+    """Why a printer that picks its own slot cannot be sent this print.
+
+    It resolves a single filament by itself. For several it may reuse the slots
+    of an earlier print.
+    """
+    if filaments == 0:
+        return FeedHoldReason.STATE_UNKNOWN
+    return FeedHoldReason.UNSUPPORTED if filaments > 1 else None
 
 
 def unassigned_reason(
@@ -115,7 +134,10 @@ def validate(
     selections: Sequence[FeedSelection],
     strategy: RoutingStrategy = RoutingStrategy.MANUAL,
 ) -> None:
-    """Refuse feeds that do not fit; a file only the printer has takes none."""
+    """Refuse feeds that do not fit; a file only the printer has takes none.
+
+    Its filaments are unknown, so a printer with an undirected station refuses it.
+    """
     if selections and (
         strategy != RoutingStrategy.MANUAL
         or printer is None
@@ -124,13 +146,19 @@ def validate(
         or not supported_printer(printer.bambu_serial or "")
     ):
         raise _conflict(FeedHoldReason.UNSUPPORTED)
-    if (
-        printer is None
-        or printer.id is None
-        or printer.provider != PrinterProvider.BAMBU_LAN
-        or file_id is None
-        or plate_index is None
-    ):
+    if printer is None or printer.id is None:
+        return
+    if printer.provider != PrinterProvider.BAMBU_LAN:
+        if _has_undirected_station(read_material_state(session, printer.id)):
+            filaments = (
+                material_requirements(session, file_id, plate_index)
+                if file_id is not None
+                else ()
+            )
+            if refusal := undirected_station_reason(len(filaments)):
+                raise _conflict(refusal)
+        return
+    if file_id is None or plate_index is None:
         return
     count, needs = plate_requirements(session, file_id, plate_index)
     state = read_material_state(session, printer.id)

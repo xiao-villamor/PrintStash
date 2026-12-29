@@ -23,6 +23,7 @@ from sqlmodel import Session
 from app.core.errors import OperationError
 from app.db.models import CompatibilityPolicy, DerivativeKind, FileType, Printer, User
 from app.modules.printing import materials
+from tests._statements import StatementLog
 from tests.factories import (
     build_derivative,
     build_file,
@@ -30,6 +31,7 @@ from tests.factories import (
     build_model,
     build_printer_tool,
 )
+from tests.factories.printable import build_free_printer, build_printable
 from tests.factories.stock_reservations import build_sliced_demand
 from tests.integration.modules.printing.materials.conftest import requiring
 
@@ -105,3 +107,37 @@ class TestCompatibilityReport:
                 CompatibilityPolicy.ALLOW_MISMATCH,
                 evidence,
             )
+
+    def test_names_the_machine_the_file_was_sliced_for(
+        self, db_session: Session
+    ) -> None:
+        """The confirmation has to say which machine, not a slicer's part code."""
+        a1 = build_free_printer(db_session, "A1", machine="Bambu Lab A1")
+        x1 = build_free_printer(db_session, "X1", machine="Bambu Lab X1 Carbon")
+        file = build_printable(db_session, build_model(db_session), machine="BL-P001")
+
+        report = materials.compatibility_report(
+            db_session, int(file.id), [int(a1.id), int(x1.id)]
+        )
+
+        assert report.sliced_for == "Bambu Lab X1 Carbon"
+        assert [row.verdict for row in report.printers] == ["mismatch", "compatible"]
+
+    def test_more_printers_read_the_fleet_once(self, db_session: Session) -> None:
+        file = build_printable(db_session, build_model(db_session), machine="Voron 2.4")
+        printers = [build_free_printer(db_session, f"P{n}") for n in range(8)]
+        reads = []
+        for count in (1, 8):
+            db_session.expire_all()
+            with StatementLog().recording() as log:
+                materials.compatibility_report(
+                    db_session, int(file.id), [int(row.id) for row in printers[:count]]
+                )
+            reads.append(
+                sum(
+                    "LEFT OUTER JOIN printer_profile" in " ".join(row.sql.split())
+                    for row in log.statements
+                )
+            )
+
+        assert reads == [1, 1]

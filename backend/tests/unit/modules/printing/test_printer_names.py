@@ -7,7 +7,13 @@ print. Two similar machines must not, or a plate is offered to the wrong bed.
 import pytest
 
 from app.db.models import PrinterProfile, PrinterProvider
-from app.modules.printing.printer_names import machine_key, machine_keys
+from app.modules.printing.printer_names import (
+    FleetMachines,
+    MachineFit,
+    machine_key,
+    machine_keys,
+    machine_label,
+)
 from tests.factories import printer_config
 
 
@@ -71,3 +77,48 @@ class TestMachineKeys:
 
     def test_a_printer_without_a_model_has_no_names(self):
         assert machine_keys(printer_config("P"), None) == frozenset()
+
+
+class TestMachineLabel:
+    @pytest.mark.parametrize(
+        ("stored", "shown"),
+        [
+            pytest.param("BL-P001", "Bambu Lab X1 Carbon", id="part-code"),
+            pytest.param(" Voron  2.4 ", "Voron 2.4", id="spacing"),
+            pytest.param("  ", None, id="blank"),
+            pytest.param(None, None, id="missing"),
+        ],
+    )
+    def test_names_the_machine_as_a_person_would(self, stored, shown):
+        assert machine_label(stored) == shown
+
+
+class TestFleetMachines:
+    FLEET = FleetMachines(
+        {
+            1: frozenset({"mk4", "workshop mk4"}),
+            2: frozenset({"voron 2.4"}),
+            3: frozenset(),
+            4: frozenset({"mk4"}),
+        }
+    )
+
+    @pytest.mark.parametrize(
+        ("sliced_for", "printer_id", "fit"),
+        [
+            pytest.param("Prusa MK4", 1, MachineFit.SAME, id="own"),
+            pytest.param("MK4", 4, MachineFit.SAME, id="own-and-shared"),
+            pytest.param("Voron 2.4", 1, MachineFit.OTHER, id="another-printer"),
+            pytest.param("Voron 2.4", 3, MachineFit.OTHER, id="no-name-of-its-own"),
+            pytest.param("MK4S", 1, MachineFit.UNKNOWN, id="nobody"),
+            pytest.param("", 1, MachineFit.UNKNOWN, id="blank"),
+            pytest.param(None, 1, MachineFit.UNKNOWN, id="missing"),
+        ],
+    )
+    def test_excludes_only_what_another_printer_goes_by(
+        self, sliced_for, printer_id, fit
+    ):
+        assert self.FLEET.fit(sliced_for, printer_id) is fit
+
+    def test_a_shared_name_is_not_another_printers(self):
+        assert self.FLEET.others(4) == {"workshop mk4", "voron 2.4"}
