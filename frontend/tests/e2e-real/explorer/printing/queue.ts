@@ -112,7 +112,14 @@ export const queueActs: ActsOf<Changes> = {
       await openTab(page, "Overview");
       await button(page.getByRole("main"), "Record result").click();
       const dialog = page.getByRole("dialog", { name: "Record result", exact: true });
-      await dialog.getByRole("radio", { name: OUTCOME[as], exact: true }).click();
+      const outcome = dialog.getByRole("radio", { name: OUTCOME[as], exact: true });
+      const unlisted = dialog.getByRole("radio", {
+        name: "Another print that is not listed",
+        exact: true,
+      });
+      await unlisted.or(outcome).first().waitFor();
+      if (await unlisted.isVisible()) await unlisted.check();
+      await outcome.click();
       await choosePrinter(page, dialog, printer);
       return clicking(button(dialog, "Save record"), twice);
     },

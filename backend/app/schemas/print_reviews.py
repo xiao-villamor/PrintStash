@@ -1,4 +1,4 @@
-"""Whether a completed print came out well."""
+"""Whether a print came out well."""
 
 from typing import Annotated, Literal, TypedDict
 

@@ -131,14 +131,16 @@ Trash. Restoring those records restores their contribution to the totals. A
 print without an identified G-code revision can still contribute to totals
 and appears under **Unknown revision** in Printer history.
 
-When a print completes, you can say whether it came out well. A print marked
+When a print completes, or fails or is cancelled after it started, you can say
+whether it came out well. A print marked
 **No** counts as failed everywhere in Statistics: in the success rate, the
 failure causes, the insights, and the waste figures, and no longer in the
 totals of completed prints. Its cause is the one you chose, or unknown. The
 success rate and the completed and failed counts of a Model, a Design Version
 and a G-code comparison follow the same rule. The print history still shows
 what the printer reported next to your answer, and cost receipts do not change.
-A print marked **Yes**, or without an answer, counts as the printer reported it.
+A print marked **Yes** counts as completed, also when it failed or was cancelled.
+Without an answer, a print counts as the printer reported it.
 For a print that belongs to a multipart build, the pieces you confirm are the
 answer: a print without a single valid piece counts as failed.
 

@@ -33276,7 +33276,7 @@
         "type": "object"
       },
       "PrintVerdict": {
-        "description": "What a person said about the pieces of a completed print.",
+        "description": "What a person said about the pieces of a print.",
         "enum": [
           "good",
           "bad"
@@ -81034,7 +81034,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Say whether a completed print came out well",
+        "summary": "Say whether a print came out well",
         "tags": [
           "print reviews"
         ]

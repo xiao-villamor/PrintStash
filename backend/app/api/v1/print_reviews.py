@@ -1,4 +1,4 @@
-"""Say whether a completed print came out well."""
+"""Say whether a print came out well."""
 
 from typing import Annotated
 
@@ -16,7 +16,7 @@ UserDep = Annotated[User, Depends(require_user)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-@router.put("", summary="Say whether a completed print came out well")
+@router.put("", summary="Say whether a print came out well")
 def set_print_review(
     job_id: int, payload: PrintReviewWrite, user: UserDep, session: SessionDep
 ) -> PrintReviewRead:
