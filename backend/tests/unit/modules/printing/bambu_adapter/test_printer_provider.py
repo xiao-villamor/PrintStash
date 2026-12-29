@@ -95,12 +95,12 @@ class TestCapabilities:
 class TestDetectPrinterModel:
     def test_detects_bambu_model_from_serial_prefix(self):
         p = printer_config(
-            "X1C",
+            "P1S",
             credentials=False,
             provider=PrinterProvider.BAMBU_LAN,
             bambu_serial="01P00A123456",
         )
-        assert detect_printer_model(p) == "Bambu Lab X1 Carbon"
+        assert detect_printer_model(p) == "Bambu Lab P1S"
 
     def test_unknown_bambu_serial_prefix_returns_none(self):
         p = printer_config(

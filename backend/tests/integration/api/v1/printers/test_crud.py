@@ -23,6 +23,7 @@ from sqlalchemy import event
 from sqlmodel import Session
 
 from app.db.models import (
+    PrinterProvider,
     PrinterStatus,
 )
 from app.db.transactions import begin_write
@@ -218,6 +219,20 @@ class TestUpdatePrinter:
             headers=auth_headers,
         )
         assert resp.status_code == 404
+
+    def test_a_printer_saved_with_a_wrong_model_shows_the_right_one(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        p = build_printer(
+            db_session,
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_serial="00M00A000000000",
+            detected_model="Bambu Lab P1P",
+        )
+
+        resp = client.get(f"/api/v1/printers/{p.id}", headers=auth_headers)
+
+        assert resp.json()["detected_model"] == "Bambu Lab X1 Carbon"
 
     def test_update_manual_model_name_overrides_display(
         self, client: TestClient, auth_headers, db_session: Session

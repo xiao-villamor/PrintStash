@@ -25,6 +25,20 @@ class TestBambuAnnouncement:
         assert (found.name, found.model) == ("Workshop P1S", "Bambu Lab P1S")
         assert found.address == SOURCE
 
+    @pytest.mark.parametrize(
+        ("code", "model"),
+        [
+            ("BL-P001", "Bambu Lab X1 Carbon"),
+            ("N7", "Bambu Lab P2S"),
+            ("O1C2", "Bambu Lab H2C"),
+        ],
+    )
+    def test_names_the_model_behind_an_announced_code(self, code, model):
+        found = bambu.bambu_announcement(bambu_notify(model=code), SOURCE)
+
+        assert found is not None
+        assert found.model == model
+
     def test_leaves_an_unknown_model_unnamed(self):
         found = bambu.bambu_announcement(bambu_notify(model="Z9"), SOURCE)
 

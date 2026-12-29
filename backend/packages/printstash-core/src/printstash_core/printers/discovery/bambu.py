@@ -10,8 +10,8 @@ import asyncio
 import contextlib
 import socket
 from collections.abc import Sequence
-from types import MappingProxyType
 
+from ..bambu_families import family_named_by
 from ..models import ProviderId
 from .datagrams import datagrams, udp_socket
 from .models import DiscoveryMethod, PrinterSighting, Report, ipv4, label, serial_number
@@ -21,20 +21,6 @@ _MULTICAST_GROUP = "239.255.255.250"
 _DEVICE_TYPE = "urn:bambulab-com:device:3dprinter:1"
 _MQTT_PORT = 8883
 _MAX_HEADERS = 40
-_MODELS = MappingProxyType(
-    {
-        "3DPrinter-X1-Carbon": "Bambu Lab X1 Carbon",
-        "BL-P001": "Bambu Lab X1 Carbon",
-        "3DPrinter-X1": "Bambu Lab X1",
-        "BL-P002": "Bambu Lab X1",
-        "C13": "Bambu Lab X1E",
-        "C11": "Bambu Lab P1P",
-        "C12": "Bambu Lab P1S",
-        "N1": "Bambu Lab A1 mini",
-        "N2S": "Bambu Lab A1",
-        "O1D": "Bambu Lab H2D",
-    }
-)
 
 
 def _headers(datagram: bytes) -> dict[str, str] | None:
@@ -57,7 +43,7 @@ def bambu_announcement(datagram: bytes, source: str) -> PrinterSighting | None:
     serial = serial_number(headers.get("usn"))
     if host is None or serial is None or headers.get("location") != host:
         return None
-    code = headers.get("devmodel.bambu.com")
+    family = family_named_by(headers.get("devmodel.bambu.com", ""))
     return PrinterSighting(
         provider_id=ProviderId.BAMBU_LAN,
         method=DiscoveryMethod.BAMBU_ANNOUNCEMENTS,
@@ -66,7 +52,7 @@ def bambu_announcement(datagram: bytes, source: str) -> PrinterSighting | None:
         port=_MQTT_PORT,
         address=host,
         name=label(headers.get("devname.bambu.com")),
-        model=None if code is None else _MODELS.get(code),
+        model=None if family is None else family.name,
         serial=serial,
     )
 

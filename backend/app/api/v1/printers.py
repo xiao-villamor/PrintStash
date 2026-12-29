@@ -269,7 +269,7 @@ def _to_read(
         octoprint_url=p.octoprint_url if can_admin else None,
         has_octoprint_api_key=bool(p.octoprint_api_key) if can_admin else False,
         model_name=p.model_name,
-        detected_model=p.detected_model,
+        detected_model=detect_printer_model(p),
         cost_profile_id=p.cost_profile_id,
         capabilities=PrinterCapabilities.model_validate(caps.as_api_dict()),
         access=PrinterAccess(

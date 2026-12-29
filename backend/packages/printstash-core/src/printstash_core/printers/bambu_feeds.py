@@ -4,10 +4,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .bambu_families import AmsKind, family_of
 from .models import ProviderError
 
-# Both generations of the X1C serial prefix occur in the field.
-_SUPPORTED_PREFIXES = frozenset({"00M", "31B", "03W", "01P", "01S", "030", "039"})
+_UNREPORTED_AMS = 0
 _AMS_ADDRESS = re.compile(r"ams:([0-3]):([0-3])")
 _RGB = re.compile(r"[0-9A-F]{6}")
 
@@ -29,7 +29,8 @@ class ProjectFeeds:
 
 
 def supported_printer(serial: str) -> bool:
-    return serial[:3].upper() in _SUPPORTED_PREFIXES
+    family = family_of(serial)
+    return family is not None and family.assignable_ams is not None
 
 
 def feed_address(key: str) -> tuple[int, int]:
@@ -123,7 +124,7 @@ def project_feed_payload(
     for unit_id, unit in (units or {}).items():
         info = hex_bits(unit.get("info"))
         if unit_id not in {"0", "1", "2", "3"} or (
-            info is not None and info & 0xF not in {0, 1, 2}
+            info is not None and info & 0xF not in (_UNREPORTED_AMS, *AmsKind)
         ):
             _fail("feed_mapping_unsupported")
 
