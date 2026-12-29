@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from app.core.logging import get_logger
+from app.core.worker_context import finish_in_thread
 from app.db.session import SessionFactory
 from app.modules.printing import spool_consumption
 from app.modules.printing.printer_reports import (
@@ -271,7 +272,7 @@ class SpoolUsageWatch:
             if not begin_mutating_operation():
                 return
             try:
-                remembered = await asyncio.to_thread(
+                remembered = await finish_in_thread(
                     spool_consumption.remember_start,
                     self._session_factory,
                     printer_id,
