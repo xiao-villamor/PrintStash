@@ -228,10 +228,7 @@ class TestHistoryLeftOpen:
     def _legacy(self, bench: Bench) -> None:
         bench.state.legacy_history = True
 
-    @pytest.mark.asyncio
-    async def test_a_start_lost_to_a_power_cut_ends_as_one_job(
-        self, bench: Bench
-    ) -> None:
+    async def _lose_a_start(self, bench: Bench) -> None:
         artifact = a_gcode_artifact(bench.session, "Bracket", filename=FILE)
         bench.state.start(FILE)
         open_job = bench.state.active_history_job()
@@ -249,6 +246,12 @@ class TestHistoryLeftOpen:
         bench.session.commit()
         bench.state.cut_power()
 
+    @pytest.mark.asyncio
+    async def test_a_start_lost_to_a_power_cut_ends_as_one_job(
+        self, bench: Bench
+    ) -> None:
+        await self._lose_a_start(bench)
+
         await bench.read_history()
         await bench.read_history()
 
@@ -257,6 +260,18 @@ class TestHistoryLeftOpen:
         with get_session_factory().scoped_session() as session:
             [failure] = session.exec(select(PrintFailure)).all()
             assert failure.category is FailureCategory.POWER_LOSS
+
+    @pytest.mark.asyncio
+    async def test_a_reprint_after_a_lost_start_is_another_job(
+        self, bench: Bench
+    ) -> None:
+        bench.state.clock_error = 6 * 3600.0
+        await self._lose_a_start(bench)
+        await bench.read_history()
+        bench.state.start(FILE)
+
+        async with bench.watched():
+            await bench.reach(PrintJobState.FAILED, PrintJobState.PRINTING)
 
     @pytest.mark.asyncio
     async def test_a_later_print_closes_the_one_before_it(self, bench: Bench) -> None:
