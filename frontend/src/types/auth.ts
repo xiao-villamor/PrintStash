@@ -52,7 +52,8 @@ export type ApiKeyAccess =
   | "library_read"
   | "library_upload"
   | "library_edit"
-  | "library_write";
+  | "library_write"
+  | "slicer_print";
 
 export interface ApiKeyOptions {
   access?: ApiKeyAccess;

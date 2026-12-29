@@ -34,7 +34,9 @@ _UNKNOWN = "Not saved. PrintStash could not take this file."
 NOT_QUEUED_LIBRARY = (
     "Saved to PrintStash but NOT queued. To print, use the address of a printer."
 )
-NOT_QUEUED_KEY = "Saved to PrintStash but NOT queued. Printing needs an account key."
+NOT_QUEUED_KEY = (
+    "Saved to PrintStash but NOT queued. Printing needs a key that can print."
+)
 NOT_QUEUED_ROLE = (
     "Saved to PrintStash but NOT queued. You cannot print on this printer."
 )

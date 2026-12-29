@@ -166,6 +166,21 @@ class TestAllowScopedApiKey:
             pytest.param(
                 ApiKeyAccess.LIBRARY_WRITE, LIBRARY_UPLOAD, 422, id="write-upload"
             ),
+            pytest.param(
+                ApiKeyAccess.SLICER_PRINT, LIBRARY_UPLOAD, 422, id="slicer-upload"
+            ),
+            pytest.param(
+                ApiKeyAccess.SLICER_PRINT, LIBRARY_EDIT, 403, id="slicer-edit"
+            ),
+            pytest.param(
+                ApiKeyAccess.SLICER_PRINT, PRINTER_READ, 403, id="slicer-printer-route"
+            ),
+            pytest.param(
+                ApiKeyAccess.SLICER_PRINT,
+                ADMINISTRATION,
+                403,
+                id="slicer-administration-route",
+            ),
             pytest.param(ApiKeyAccess.LIBRARY_WRITE, UNDECLARED, 403, id="undeclared"),
             pytest.param(
                 ApiKeyAccess.LIBRARY_WRITE, PRINTER_READ, 403, id="printer-route"

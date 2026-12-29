@@ -84,7 +84,7 @@ describe("SlicerCard", () => {
 
   it.each([
     { destination: "Library only", access: "library_upload" },
-    { destination: "Voron", access: "account" },
+    { destination: "Voron", access: "slicer_print" },
   ])("creates a key with the access $destination needs", async ({ destination, access }) => {
     const app = renderCard({
       [PRINTERS]: () => json([aPrinter({ id: 7, name: "Voron" })]),

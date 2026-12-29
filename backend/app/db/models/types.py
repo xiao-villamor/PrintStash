@@ -450,6 +450,12 @@ class ApiKeyAccess(StrEnum):
     LIBRARY_UPLOAD = "library_upload"
     LIBRARY_EDIT = "library_edit"
     LIBRARY_WRITE = "library_write"
+    SLICER_PRINT = "slicer_print"
+    """Reads the library, uploads, and queues those uploads on its user's printers."""
+
+    @property
+    def queues_prints(self) -> bool:
+        return self in (ApiKeyAccess.ACCOUNT, ApiKeyAccess.SLICER_PRINT)
 
 
 class CollectionRole(str, Enum):

@@ -81,6 +81,9 @@ _ALLOWED_KEY_OPERATIONS = {
     ),
     ApiKeyAccess.LIBRARY_EDIT: frozenset({ApiKeyOperation.READ, ApiKeyOperation.EDIT}),
     ApiKeyAccess.LIBRARY_WRITE: frozenset(ApiKeyOperation),
+    ApiKeyAccess.SLICER_PRINT: frozenset(
+        {ApiKeyOperation.READ, ApiKeyOperation.UPLOAD}
+    ),
 }
 
 Endpoint = TypeVar("Endpoint", bound=Callable)

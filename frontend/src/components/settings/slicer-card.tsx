@@ -112,7 +112,7 @@ export function SlicerCard({
             onCreateKey({
               ...NEW_KEY,
               name: uiText("slicer.keyName"),
-              access: printer ? "account" : "library_upload",
+              access: printer ? "slicer_print" : "library_upload",
               lifetime: "365",
             })
           }
