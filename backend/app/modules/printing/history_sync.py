@@ -33,7 +33,9 @@ from printstash_core.printers import (
     ProviderError,
     ProviderRun,
 )
-from sqlalchemy import ColumnElement, and_, func, or_, update
+from sqlalchemy import ColumnElement, DateTime, and_, func, literal, or_
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -152,16 +154,30 @@ def mark_unread(printer_id: int) -> None:
 
 
 def mark_all_unread() -> None:
-    """The same for every such printer, before a starting process runs the queue.
+    """The same for every such printer, before a process runs the queue.
 
-    The stored status is from before PrintStash stopped and may still say ready.
+    The stored status is from before PrintStash stopped, or from a restored
+    backup, and may still say ready.
     """
-    waits = select(Printer.id).where(col(Printer.operator_release_required).is_(True))
     with get_session_factory().scoped_session() as session:
-        session.exec(
-            update(PrinterHistorySync)
-            .where(col(PrinterHistorySync.printer_id).in_(waits))
-            .values(requested_at=utcnow(), attempted_at=None)
+        insert = (
+            sqlite_insert
+            if session.get_bind().dialect.name == "sqlite"
+            else postgres_insert
+        )
+        mark = {"requested_at": utcnow().replace(tzinfo=None), "attempted_at": None}
+        waits = select(
+            col(Printer.id),
+            *(literal(value, DateTime()) for value in mark.values()),
+        ).where(
+            live(Printer),
+            col(Printer.operator_release_required).is_(True),
+            col(Printer.provider).in_(sorted(history_providers())),
+        )
+        session.execute(
+            insert(PrinterHistorySync)
+            .from_select(["printer_id", *mark], waits)
+            .on_conflict_do_update(index_elements=["printer_id"], set_=mark)
         )
         session.commit()
 
@@ -439,7 +455,7 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
                 updated += sum(result.updated for result in results)
                 holds_bed_as = next(
                     (r.holds_bed_as for r in results if r.holds_bed_as is not None),
-                    None,
+                    holds_bed_as,
                 )
                 cursor = scan
                 if past := [run for run in runs if run.started_at <= attempted_at]:

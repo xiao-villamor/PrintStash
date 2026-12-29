@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from printstash_core.printers import LastRun
 from printstash_core.printers.models import ProviderError, StartRefusal
-from sqlalchemy import and_, case, delete, func, inspect, literal, or_, update
+from sqlalchemy import and_, case, delete, false, func, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
@@ -819,12 +819,14 @@ class LastRunOnBed:
     """The newest run a read of the printer's history brought, on its clock.
 
     ``read_before`` is when PrintStash last read that history to its end, on its
-    own clock. The run was not there yet, so it ended after that.
+    own clock. The run was not there yet, so it ended after that. ``read_at`` is
+    when this read took place.
     """
 
     started_at: datetime
     finished_at: datetime | None
     read_before: datetime | None
+    read_at: datetime
 
     def later_than(self, moment: datetime) -> datetime:
         """The earliest time on PrintStash's clock that is surely after ``moment``.
@@ -833,6 +835,42 @@ class LastRunOnBed:
         would then look later.
         """
         return max(moment, self.read_before or moment)
+
+    def _dated_ahead(self) -> ColumnElement[bool]:
+        """Prints whose date is from before the printer's clock was corrected.
+
+        If this run is dated ahead too, the clock still is, and dates compare.
+        """
+        if self.started_at > self.read_at:
+            return false()
+        return func.coalesce(
+            col(PrintJob.provider_started_at) > self.read_at, literal(False)
+        )
+
+    def began_later(self) -> ColumnElement[bool]:
+        """Prints that began after this run, on the printer's clock if it tells."""
+        return or_(
+            and_(
+                col(PrintJob.provider_started_at) > self.started_at,
+                ~self._dated_ahead(),
+            ),
+            and_(
+                or_(
+                    col(PrintJob.provider_started_at).is_(None),
+                    and_(
+                        self._dated_ahead(), col(PrintJob.source) != "printer_history"
+                    ),
+                ),
+                col(PrintJob.started_at) > self.later_than(self.started_at),
+            ),
+        )
+
+    def began_before(self) -> ColumnElement[bool]:
+        return or_(
+            func.coalesce(PrintJob.provider_started_at, PrintJob.started_at)
+            < self.started_at,
+            and_(self._dated_ahead(), ~self.began_later()),
+        )
 
 
 def hold_bed_of_last_run(
@@ -856,8 +894,7 @@ def hold_bed_of_last_run(
         PrintJob.printer_id == printer.id,
         PENDING_RELEASE_PREDICATE,
         col(PrintJob.source).in_(_STARTED_AT_THE_PRINTER),
-        func.coalesce(PrintJob.provider_started_at, PrintJob.started_at)
-        < run.started_at,
+        run.began_before(),
         live(PrintJob),
     )
     for replaced in session.exec(older.with_for_update()).all():
@@ -878,14 +915,7 @@ def hold_bed_of_last_run(
 
 
 def _cleared_since(session: Session, job: PrintJob, run: LastRunOnBed) -> bool:
-    began_later = or_(
-        col(PrintJob.provider_started_at) > run.started_at,
-        and_(
-            col(PrintJob.provider_started_at).is_(None),
-            col(PrintJob.started_at) > run.later_than(run.started_at),
-        ),
-    )
-    if _another_print_reached_the_bed(session, job, run.started_at, began_later):
+    if _another_print_reached_the_bed(session, job, run.started_at, run.began_later()):
         return True
     recent = (
         select(PrintJob.operator_gate_state, PrintJob.operator_decided_at)

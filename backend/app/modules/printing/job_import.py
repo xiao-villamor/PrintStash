@@ -40,6 +40,7 @@ from app.db.models import (
     FileType,
     Metadata,
     Model,
+    OperatorGateState,
     Printer,
     PrinterHistorySync,
     PrinterProvider,
@@ -813,30 +814,77 @@ def _select_runs(
     return selected, results
 
 
+def _end_known(job: PrintJob | ProductionAttempt) -> bool:
+    return job.finished_at is not None and job.error not in (
+        dispatch_leases.OUTCOME_UNKNOWN,
+        _DISAPPEARED,
+    )
+
+
+def _answered(
+    job: PrintJob | ProductionAttempt, last_read: datetime | None, now: datetime
+) -> bool:
+    """Whether an earlier read, or a person, already settled the bed of this run.
+
+    An end on the printer's clock can lie ahead, so it does not tell when
+    PrintStash learned of it.
+    """
+    if isinstance(job, PrintJob) and job.operator_gate_state in (
+        OperatorGateState.RELEASED,
+        OperatorGateState.HELD,
+    ):
+        return True
+    on_printer_clock = job.source == "printer_history"
+    learned = job.finished_at
+    if on_printer_clock or learned is None or learned > now:
+        learned = job.created_at
+    return last_read is not None and learned <= last_read
+
+
 def _hold_newest_bed(
     session: Session,
     printer: Printer,
-    newest: _Run,
-    recorded: PrintJob | ProductionAttempt | None,
+    selected: Sequence[_Run],
+    recorded: Mapping[int, PrintJob | ProductionAttempt],
+    ended: Collection[int],
     created: Mapping[Hashable, int],
-) -> int | None:
-    """The job that keeps the bed from now on because of the newest run."""
-    if recorded is None:
-        run_key = newest.started_at, newest.run.run_id
-        recorded = session.get_one(PrintJob, created[run_key])
-    job = recorded if isinstance(recorded, PrintJob) else None
+) -> tuple[int, int] | None:
+    """The run that keeps the bed from now on, by its index, and its job.
+
+    A run dated ahead that PrintStash knew already comes back in every read. It
+    ran before any other run here, whatever its date says, so it withdraws no hold
+    either. ``ended`` holds the indexes of the runs whose end was known before this
+    import.
+    """
+    now = _naive(utcnow())
+    returned = {
+        run.index for run in selected if run.started_at > now and run.index in ended
+    }
+    newest = next(
+        (run for run in reversed(selected) if run.index not in returned), selected[-1]
+    )
     sync = session.get(PrinterHistorySync, printer.id)
+    last_read = sync.synced_at if sync is not None else None
+    job = recorded.get(newest.index)
+    if job is None:
+        run_key = newest.started_at, newest.run.run_id
+        job = session.get_one(PrintJob, created[run_key])
+    elif newest.index in ended and _answered(job, last_read, now):
+        if newest.started_at > now:
+            return None
+        job = None
     held = dispatch_leases.hold_bed_of_last_run(
         session,
         printer,
-        job,
+        job if isinstance(job, PrintJob) else None,
         dispatch_leases.LastRunOnBed(
             started_at=newest.started_at,
             finished_at=newest.finished_at,
-            read_before=sync.synced_at if sync is not None else None,
+            read_before=last_read,
+            read_at=now,
         ),
     )
-    return job.id if held and job is not None else None
+    return (newest.index, job.id) if held and job and job.id is not None else None
 
 
 def import_runs(
@@ -984,6 +1032,7 @@ def import_runs(
             and job.source == "external"
             and (job.error == _DISAPPEARED or job.state in production_attempts.ACTIVE)
         ]
+    ended = {index for index, job in pairs.items() if _end_known(job)}
     paired_jobs = [job for job in pairs.values() if isinstance(job, PrintJob)]
     dispatch_leases.lock_stock_settlement(session, paired_jobs)
 
@@ -1045,11 +1094,7 @@ def import_runs(
             new_reports[run.started_at, reported.run_id] = report
         if recorded_job is not None:
             assert recorded_job.id is not None
-            end_observed = (
-                recorded_job.finished_at is not None
-                and recorded_job.error
-                not in (dispatch_leases.OUTCOME_UNKNOWN, _DISAPPEARED)
-            )
+            end_observed = run.index in ended
             was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = _complete_recorded(session, recorded_job, run, printer)
             if (
@@ -1155,11 +1200,10 @@ def import_runs(
         },
     )
     if selected and model_id is None and not recover_only:
-        newest = selected[-1]
-        holder = _hold_newest_bed(
-            session, printer, newest, pairs.get(newest.index), identities
-        )
-        results[newest.index] = replace(results[newest.index], holds_bed_as=holder)
+        held = _hold_newest_bed(session, printer, selected, pairs, ended, identities)
+        if held is not None:
+            index, holder = held
+            results[index] = replace(results[index], holds_bed_as=holder)
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):

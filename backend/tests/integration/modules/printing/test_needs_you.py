@@ -541,6 +541,52 @@ class TestReleaseBed:
 
         assert notices() == expected
 
+    def test_a_known_run_read_after_it_does_not_silence_the_notice(
+        self, db_session, artifact, notices, monkeypatch
+    ) -> None:
+        """A run the printer dated ahead comes back in every read, as the last."""
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        printer = build_printer(
+            db_session, operator_release_required=True, created_at=utcnow() - 9 * HOUR
+        )
+        runs = [
+            ProviderRun(
+                filename="ahead.gcode",
+                started_at=utcnow() + 99 * HOUR,
+                finished_at=utcnow() + 100 * HOUR,
+                outcome=RunOutcome.COMPLETED,
+                status="completed",
+            )
+        ]
+
+        class History:
+            async def print_history(self, *, since, limit) -> HistoryPage:
+                after = [run for run in runs if run.started_at > since]
+                return HistoryPage(tuple(after[:limit]), complete=len(after) <= limit)
+
+        def read() -> None:
+            history_sync.mark_unread(stored_id(printer))
+            history_sync.sync_printer(stored_id(printer), lambda _printer: History())
+
+        for _ in range(2):
+            read()
+        build_print_job(db_session, artifact, printer=printer)
+        runs.insert(
+            0,
+            ProviderRun(
+                filename="right.gcode",
+                started_at=utcnow() - 2 * HOUR,
+                finished_at=utcnow() - HOUR,
+                outcome=RunOutcome.COMPLETED,
+                status="completed",
+            ),
+        )
+
+        for _ in range(2):
+            read()
+
+        assert notices() == [{"need": "release_bed", "waiting": 1}]
+
 
 class TestHeld:
     def test_a_print_that_missed_its_hours_says_so_once(
