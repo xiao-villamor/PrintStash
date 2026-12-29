@@ -107,6 +107,34 @@ class TestRunFromHistoryJob:
         assert run is not None
         assert run.energy_kwh is None
 
+    def test_the_zeros_of_a_run_without_an_end_are_not_measured(self) -> None:
+        """Moonraker stores zeros at the start and fills them in at the end."""
+        run = run_from_history_job(
+            _job(
+                status="interrupted",
+                end_time=None,
+                print_duration=0.0,
+                total_duration=0.0,
+                filament_used=0.0,
+            )
+        )
+
+        assert run is not None
+        assert (
+            run.finished_at,
+            run.print_duration_s,
+            run.total_duration_s,
+            run.filament_used_mm,
+        ) == (None, None, None, None)
+
+    def test_a_run_that_ended_before_it_extruded_used_nothing(self) -> None:
+        run = run_from_history_job(
+            _job(status="cancelled", print_duration=0.0, filament_used=0.0)
+        )
+
+        assert run is not None
+        assert (run.print_duration_s, run.filament_used_mm) == (0.0, 0.0)
+
     def test_an_end_before_the_start_is_dropped(self) -> None:
         run = run_from_history_job(_job(end_time=1_600_000_000.0))
 
