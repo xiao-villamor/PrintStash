@@ -61,26 +61,31 @@ class Sightings:
     """Sightings handed from the network loop to the Job's thread, bounded.
 
     Whoever is on the network chooses what arrives here, so one machine may claim a
-    few printers and a search accepts a few hundred.
+    few printers and a search accepts a few hundred. A printer found by its address is
+    taken again when it then announces its name.
     """
 
     _waiting: list[PrinterSighting] = field(default_factory=list)
-    _seen: set[tuple[str, str]] = field(default_factory=set)
+    _seen: dict[tuple[str, str], str | None] = field(default_factory=dict)
     _per_host: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def report(self, sighting: PrinterSighting) -> None:
         key = (sighting.provider_id.value, sighting.identity)
         with self._lock:
+            if key in self._seen:
+                if self._seen[key] is None and sighting.name is not None:
+                    self._seen[key] = sighting.name
+                    self._waiting.append(sighting)
+                return
             from_host = self._per_host.get(sighting.host, 0)
             if (
-                key in self._seen
-                or not is_private_host(sighting.host)
+                not is_private_host(sighting.host)
                 or len(self._seen) >= MAX_SIGHTINGS
                 or from_host >= MAX_PER_HOST
             ):
                 return
-            self._seen.add(key)
+            self._seen[key] = sighting.name
             self._per_host[sighting.host] = from_host + 1
             self._waiting.append(sighting)
 

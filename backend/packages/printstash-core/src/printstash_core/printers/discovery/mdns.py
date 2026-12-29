@@ -1,4 +1,4 @@
-"""Ask the local network for OctoPrint and Moonraker by multicast DNS.
+"""Ask the local network for OctoPrint, Moonraker and PrusaLink by multicast DNS.
 
 The questions leave from an ordinary port, so nothing has to own port 5353 and every
 answer arrives with the address of the machine that sent it. That address is the one
@@ -28,6 +28,7 @@ from zeroconf import (
 from ..models import ProviderId
 from .datagrams import Receive, datagrams, udp_socket
 from .models import DiscoveryMethod, PrinterSighting, Report, http_address, ipv4, label
+from .prusalink_service import PRUSALINK_SERVICE, is_prusa_connect, packets_of
 
 MDNS_GROUP = ("224.0.0.251", 5353)
 _QUERY, _IN = 0x0000, 1
@@ -39,6 +40,7 @@ _SERVICES = MappingProxyType(
     {
         "_octoprint._tcp.local.": ProviderId.OCTOPRINT,
         "_moonraker._tcp.local.": ProviderId.MOONRAKER,
+        PRUSALINK_SERVICE: ProviderId.PRUSALINK,
     }
 )
 _PATH_CHARACTERS = frozenset(
@@ -145,8 +147,11 @@ def _program(name: str, announced: ProviderId) -> ProviderId:
 def _service(host: str, name: str, instance: _Instance) -> PrinterSighting | None:
     if instance.port is None or instance.text is None or instance.port == 0:
         return None
+    if instance.provider is ProviderId.PRUSALINK and is_prusa_connect(instance.text):
+        return None
     octoprint = instance.provider is ProviderId.OCTOPRINT
-    path = _path(instance.text.get("path" if octoprint else "route_prefix"))
+    moonraker = instance.provider is ProviderId.MOONRAKER
+    path = _path(instance.text.get("route_prefix" if moonraker else "path"))
     if path is None:
         return None
     return PrinterSighting(
@@ -215,7 +220,8 @@ async def browse_mdns(
             wanted = [(name, _PTR) for name in _SERVICES]
             for name in answers.unanswered():
                 wanted += [(name, _SRV), (name, _TXT)]
-            for packet in _question(wanted):
-                for transport in transports:
-                    transport.sendto(packet, group)
+            for questions in packets_of(wanted):
+                for packet in _question(questions):
+                    for transport in transports:
+                        transport.sendto(packet, group)
         await asyncio.sleep(seconds - elapsed)

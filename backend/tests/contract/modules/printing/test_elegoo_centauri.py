@@ -47,6 +47,61 @@ class TestQueryStatus:
         assert stats["external_current_layer"] is None
         assert stats["external_total_layers"] is None
 
+    @pytest.mark.asyncio
+    async def test_carbon_2_says_what_it_does_until_it_stops(self, monkeypatch) -> None:
+        sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=60.0)
+        sim.start(REMOTE)
+        broker = SimulatedCC2Broker(sim)
+        broker.install(monkeypatch)
+        broker.step = 1405
+        client = ElegooCentauriClient(
+            "192.0.2.10", model="elegoo_centauri_carbon_2", access_code="mock"
+        )
+
+        heating = (await client.query_status())["result"]["status"]
+        sim.pause()
+        broker.step, broker.exceptions = None, [109, 1211, 1299]
+        stopped = (await client.query_status())["result"]["status"]
+
+        assert heating["print_stats"]["stage"] == "bed_heating"
+        assert heating["faults"] == {"active": [], "maintenance": []}
+        assert stopped["print_stats"]["stage"] is None
+        assert stopped["print_stats"]["message"] == "1211"
+        assert [
+            (fault["code"], fault["cause"]) for fault in stopped["faults"]["active"]
+        ] == [("1211", "filament_runout"), ("1299", None)]
+        assert stopped["faults"]["maintenance"] == [
+            {"code": "109", "task": "replace_air_filter"}
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("print_info", "stage", "cause"),
+        [
+            pytest.param({"Status": 16}, "heating", None, id="heating"),
+            pytest.param(
+                {"Status": 14, "ErrorNumber": 1}, None, "file_damaged", id="failed"
+            ),
+        ],
+    )
+    async def test_carbon_names_its_step_or_its_error(
+        self, monkeypatch, print_info, stage, cause
+    ) -> None:
+        sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=60.0)
+        sim.start(REMOTE)
+        running = start_cc1_server(sim, print_info=print_info)
+        monkeypatch.setattr(pycentauri_client, "WS_PORT", running.port)
+        client = ElegooCentauriClient("127.0.0.1", model="elegoo_centauri_carbon")
+        try:
+            status = (await client.query_status())["result"]["status"]
+        finally:
+            running.stop()
+
+        assert status["print_stats"]["stage"] == stage
+        assert [fault["cause"] for fault in status["faults"]["active"]] == (
+            [cause] if cause else []
+        )
+
 
 class TestStart:
     def test_cc1_real_sdcp_websocket_round_trip(self, monkeypatch) -> None:

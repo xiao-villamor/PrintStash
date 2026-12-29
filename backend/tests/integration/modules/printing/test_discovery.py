@@ -91,6 +91,25 @@ class TestSightings:
 
         assert len(heard.take()) == MAX_PER_HOST
 
+    @pytest.mark.parametrize("named_first", [True, False])
+    def test_keeps_the_name_a_printer_announces(self, named_first):
+        heard = Sightings()
+        probed = sighting(provider=ProviderId.PRUSALINK, port=80)
+        announced = sighting(
+            provider=ProviderId.PRUSALINK,
+            method=DiscoveryMethod.MDNS,
+            port=80,
+            name="shelf-mk4",
+        )
+
+        for seen in (announced, probed) if named_first else (probed, announced):
+            heard.report(seen)
+        heard.report(announced)
+
+        assert heard.take()[-1].name == "shelf-mk4"
+        assert heard.take() == []
+        assert heard.seen() == {("prusalink", "192.168.1.40:80")}
+
     def test_keeps_a_bounded_number_in_total(self):
         heard = Sightings()
 

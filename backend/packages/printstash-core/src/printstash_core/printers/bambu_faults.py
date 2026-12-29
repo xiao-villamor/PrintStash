@@ -13,51 +13,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from enum import StrEnum
 from types import MappingProxyType
 
 from .bambu_run_state import cancelled_at_the_printer
+from .faults import (
+    MOST_FAULTS,
+    FaultCause,
+    FaultPart,
+    FaultSeverity,
+    MaintenanceTask,
+    fault_record,
+)
 
-_MOST_FAULTS = 16
 _CODE = re.compile(r"[0-9A-F]{4}_[0-9A-F]{4}(?:_[0-9A-F]{4}_[0-9A-F]{4})?")
 _ROUTINE = frozenset({"0C00_0300_0003_000B"})
-
-
-class FaultSeverity(StrEnum):
-    FATAL = "fatal"
-    SERIOUS = "serious"
-    COMMON = "common"
-    NOTICE = "notice"
-
-
-class FaultPart(StrEnum):
-    MOTION = "motion"
-    MAINBOARD = "mainboard"
-    AMS = "ams"
-    TOOLHEAD = "toolhead"
-    CAMERA = "camera"
-
-
-class FaultCause(StrEnum):
-    BED_TEMPERATURE_SENSOR = "bed_temperature_sensor"
-    FILAMENT_NOT_FED = "filament_not_fed"
-    FILAMENT_RUNOUT = "filament_runout"
-    WRONG_BUILD_PLATE = "wrong_build_plate"
-
-
-class MaintenanceTask(StrEnum):
-    """The upkeep a printer asks for."""
-
-    CLEAN_CARBON_RODS = "clean_carbon_rods"
-    LUBRICATE_LEAD_SCREWS = "lubricate_lead_screws"
-    LUBRICATE_LINEAR_RODS = "lubricate_linear_rods"
-    LUBRICATE_RAILS = "lubricate_rails"
-    CLEAN_HOTEND_CHANGER = "clean_hotend_changer"
-    REPLACE_HOTEND_LATCH = "replace_hotend_latch"
-    CLEAN_AIR_FILTER = "clean_air_filter"
-    CLEAN_LASER = "clean_laser"
-    REPLACE_AIR_FILTER = "replace_air_filter"
-
 
 _MAINTENANCE = MappingProxyType(
     {
@@ -120,20 +89,6 @@ def _grouped(*words: int) -> str:
     return "_".join(f"{word >> 16:04X}_{word & 0xFFFF:04X}" for word in words)
 
 
-def _fault(
-    code: str,
-    severity: FaultSeverity | None,
-    part: FaultPart | None,
-    cause: FaultCause | None,
-) -> dict[str, str | None]:
-    return {
-        "code": code,
-        "severity": severity and severity.value,
-        "part": part and part.value,
-        "cause": cause and cause.value,
-    }
-
-
 def _health_words(item: object) -> tuple[int, int] | None:
     if not isinstance(item, dict):
         return None
@@ -145,11 +100,11 @@ def _health_fault(attribute: int, number: int) -> dict[str, str | None] | None:
     code = _grouped(attribute, number)
     if code in _ROUTINE or code in _MAINTENANCE:
         return None
-    return _fault(
+    return fault_record(
         code,
-        _SEVERITIES.get(number >> 16),
-        _PARTS.get(attribute >> 24),
-        _HEALTH_CAUSES.get(code),
+        severity=_SEVERITIES.get(number >> 16),
+        part=_PARTS.get(attribute >> 24),
+        cause=_HEALTH_CAUSES.get(code),
     )
 
 
@@ -163,7 +118,7 @@ def _print_error(value: object) -> dict[str, str | None] | None:
         if part is FaultPart.AMS
         else _PRINT_CAUSES.get(error)
     )
-    return _fault(_grouped(error), None, part, cause)
+    return fault_record(_grouped(error), part=part, cause=cause)
 
 
 def stopping_fault(error: object) -> tuple[str, FaultCause | None] | None:
@@ -191,7 +146,7 @@ class FaultReader:
         if isinstance(listed, list):
             words = [pair for item in listed if (pair := _health_words(item))]
             read = (_health_fault(*pair) for pair in words)
-            self._health = [item for item in read if item][:_MOST_FAULTS]
+            self._health = [item for item in read if item][:MOST_FAULTS]
             asked = dict.fromkeys(_grouped(*pair) for pair in words)
             self._maintenance = [
                 {"code": code, "task": _MAINTENANCE[code].value}

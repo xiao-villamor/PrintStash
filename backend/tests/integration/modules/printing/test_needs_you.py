@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from printstash_core.printers import PrintCommandFailure, PrintStage, ProviderError
 from printstash_core.printers.bambu_controls import ControlRefusal, refuse
+from printstash_core.printers.faults import FaultCause
 from printstash_core.printers.native_queue import NativeQueue
 from pydantic import SecretStr
 from sqlmodel import Session, col, select
@@ -36,6 +37,7 @@ from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.printing import (
     fleet,
     fleet_overview,
+    needs_you,
     printer_jobs,
     start_schedule,
 )
@@ -106,6 +108,25 @@ def running(db_session: Session, printer: Printer, artifact: File) -> PrintJob:
         remote_filename=FILE,
         started_at=utcnow(),
     )
+
+
+@pytest.fixture
+def start_on(db_session: Session, artifact: File):
+    """A printer of another maker with a print running on it."""
+
+    def start(provider: PrinterProvider, variant: str | None = None) -> Printer:
+        other = build_printer(db_session, provider=provider, provider_variant=variant)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=other,
+            state=PrintJobState.PRINTING,
+            remote_filename=FILE,
+            started_at=utcnow(),
+        )
+        return other
+
+    return start
 
 
 @pytest.fixture
@@ -301,18 +322,74 @@ class TestPaused:
 
         assert notices() == [{"need": "paused", "cause": None}]
 
-    def test_the_message_of_another_provider_is_not_read_as_a_code(
-        self, hub, db_session, artifact, notices
+    @pytest.mark.parametrize(
+        ("variant", "code", "cause"),
+        [
+            pytest.param(
+                "elegoo_centauri_carbon_2", "1211", "the filament ran out", id="known"
+            ),
+            pytest.param("elegoo_centauri_carbon_2", "1299", None, id="unknown"),
+            pytest.param(
+                "elegoo_centauri_carbon", "1", "the print file is damaged", id="carbon"
+            ),
+            pytest.param("elegoo_centauri_carbon", "1211", None, id="other-model"),
+        ],
+    )
+    def test_a_stopped_elegoo_names_its_fault(
+        self, hub, start_on, notices, variant, code, cause
     ) -> None:
-        voron = build_printer(db_session, provider=PrinterProvider.MOONRAKER)
-        build_print_job(
-            db_session,
-            artifact,
-            printer=voron,
-            state=PrintJobState.PRINTING,
-            remote_filename=FILE,
-            started_at=utcnow(),
-        )
+        elegoo = start_on(PrinterProvider.ELEGOO_CENTAURI, variant)
+
+        hub._sync_active_job_db(elegoo.id, "paused", FILE, 0.4, {"message": code})
+
+        assert notices() == [{"need": "paused", "cause": cause, "fault_code": code}]
+
+    @pytest.mark.parametrize(
+        ("stage", "told"),
+        [
+            pytest.param(
+                PrintStage.PAUSED_NO_FLOW,
+                [{"need": "paused", "cause": "no filament flows"}],
+                id="flow-sensor",
+            ),
+            pytest.param(
+                PrintStage.PAUSED_BY_PRINTER,
+                [{"need": "paused", "cause": "the printer paused it by itself"}],
+                id="printer",
+            ),
+            pytest.param(
+                PrintStage.PAUSED_BY_APP,
+                [{"need": "paused", "cause": None}],
+                id="another-app",
+            ),
+            pytest.param(PrintStage.PAUSED_BY_USER, [], id="on-its-display"),
+        ],
+    )
+    def test_an_ultimaker_says_who_paused(
+        self, hub, start_on, notices, stage, told
+    ) -> None:
+        ultimaker = start_on(PrinterProvider.ULTIMAKER)
+
+        hub._sync_active_job_db(ultimaker.id, "paused", FILE, 0.4, {"stage": stage})
+
+        assert notices() == told
+
+    def test_a_pause_sent_by_printstash_is_silent_when_the_printer_names_an_app(
+        self, press, report, notices
+    ) -> None:
+        press("pause")
+
+        report("paused", stage=PrintStage.PAUSED_BY_APP)
+
+        assert notices() == []
+
+    def test_every_cause_has_its_words(self) -> None:
+        assert set(needs_you._FAULTS) == set(FaultCause)
+
+    def test_the_message_of_another_provider_is_not_read_as_a_code(
+        self, hub, start_on, notices
+    ) -> None:
+        voron = start_on(PrinterProvider.MOONRAKER)
 
         hub._sync_active_job_db(voron.id, "paused", FILE, 0.4, {"message": "83886223"})
 

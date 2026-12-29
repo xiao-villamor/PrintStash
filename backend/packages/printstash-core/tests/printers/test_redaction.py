@@ -246,6 +246,25 @@ class TestPrinterMessages:
 
         assert redact(STATUS, status, SECRETS).value == status
 
+    def test_a_status_keeps_the_codes_of_every_maker(self):
+        status = {
+            "print_stats": {"state": "paused", "stage": "paused_no_flow"},
+            "faults": {
+                "active": [
+                    {"code": "1211", "cause": "filament_runout"},
+                    {"code": "0700_8011", "cause": "filament_runout"},
+                ],
+                "maintenance": [{"code": "109", "task": "replace_air_filter"}],
+            },
+        }
+
+        assert redact(STATUS, status, SECRETS).value == status
+
+    def test_a_status_withholds_a_code_no_maker_writes(self):
+        status = {"faults": {"active": [{"code": "part.gcode"}]}}
+
+        assert "part.gcode" not in str(redact(STATUS, status, SECRETS).value)
+
     def test_the_firmware_answer_keeps_versions_without_the_serials_beside_them(self):
         modules = [
             {"name": "ota", "sw_ver": "01.09.01.00", "sn": SERIAL},
