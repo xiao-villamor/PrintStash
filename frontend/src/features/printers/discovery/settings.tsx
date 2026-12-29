@@ -24,7 +24,8 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 
 import { NetworkGuide } from "./network-guide";
-import { useLivePrinterDiscovery, useSaveDiscoverySettings, useStartDiscovery } from "./queries";
+import { useSaveDiscoverySettings, useStartDiscovery } from "./queries";
+import { useLivePrinterDiscovery } from "./use-live-discovery";
 import { RANGE_EXAMPLE, discoveryText as t } from "./text";
 
 const MAX_RANGES = 4;

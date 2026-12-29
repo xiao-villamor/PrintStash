@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Camera } from "lucide-react";
 
@@ -13,6 +12,7 @@ import {
   printerFailureAlertsOptions,
   usePrinterFailureAlertCommands,
 } from "./queries";
+import { usePhotoSource } from "./use-photo-source";
 
 const NOT_WATCHING: readonly FailureWatchStatus[] = [
   "no_camera",
@@ -134,13 +134,7 @@ function AlertPhoto({
   printer: string;
 }) {
   const { t } = useI18n();
-  const image = useRef<HTMLImageElement>(null);
-  useEffect(() => {
-    if (!photo || !image.current) return;
-    const url = URL.createObjectURL(photo);
-    image.current.src = url;
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
+  const image = usePhotoSource(photo);
   return (
     <div className="grid aspect-video w-72 max-w-full shrink-0 place-items-center overflow-hidden rounded-md bg-preview-image-matte text-sm text-muted-foreground">
       {photo ? (

@@ -1,6 +1,6 @@
 import { MultipartExportDownload } from "@/components/multipart-export-download";
 import { Spinner } from "@/components/ui/spinner";
-import { useExportTask } from "@/features/library/multipart-export";
+import { useExportTask } from "@/lib/use-export-task";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { taskDetail } from "@/lib/task-center";

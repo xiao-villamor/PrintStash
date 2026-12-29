@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -11,7 +10,6 @@ import {
   type PrinterDiscovery,
 } from "@/lib/api/printer-discovery";
 import { useAuth } from "@/lib/auth-context";
-import { subscribeEvents } from "@/lib/events";
 import { withSessionRequest } from "@/lib/session-transport";
 
 const SEARCHING_REFRESH_MS = 2_000;
@@ -31,24 +29,6 @@ function discoveryOptions() {
 /** What was found nearby. Only an administrator may add printers, so only they read it. */
 export function usePrinterDiscovery() {
   return useQuery({ ...discoveryOptions(), enabled: Boolean(useAuth().user?.is_superuser) });
-}
-
-/** The same read, refreshed as each search starts and ends. */
-export function useLivePrinterDiscovery() {
-  const enabled = Boolean(useAuth().user?.is_superuser);
-  const client = useQueryClient();
-  const query = usePrinterDiscovery();
-  useEffect(() => {
-    if (!enabled) return;
-    return subscribeEvents((notice) => {
-      if (
-        notice.type === "resync" ||
-        (notice.type === "job" && notice.kind === "printing.discover")
-      )
-        void client.invalidateQueries({ queryKey: discoveryKey, exact: true });
-    });
-  }, [client, enabled]);
-  return query;
 }
 
 function useDiscoveryCommand<Input, Output>(

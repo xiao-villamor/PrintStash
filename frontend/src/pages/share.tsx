@@ -17,9 +17,11 @@ import { MESH_TYPES, previewButtonClass, useMeshDisplay } from "@/lib/mesh-displ
 import { sharedDownloadUrl, sharedGcodeUrl, sharedStlUrl } from "@/lib/api/share";
 import { formatDuration } from "@/lib/format";
 import { PublicFileRead } from "@/types";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { parseApiError } from "@/lib/errors";
 import { sharedModelOptions } from "@/lib/queries/share";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { usePageQueryClient } from "@/lib/use-page-query-client";
 import { PageFailure } from "@/components/page-failure";
 import { meshLoadPolicy } from "@/lib/mesh-load-policy";
 import { preloadMeshPreview } from "@/components/stl-viewer-preload";
@@ -48,8 +50,7 @@ export default function SharePage() {
 }
 
 function ShareScope({ token }: { token: string }) {
-  const [client] = useState(() => new QueryClient());
-  useEffect(() => () => client.clear(), [client]);
+  const client = usePageQueryClient();
   return (
     <QueryClientProvider client={client}>
       <ShareContent token={token} />
@@ -65,11 +66,11 @@ function ShareContent({ token }: { token: string }) {
   const [viewerMode, setViewerMode] = useState<ShareViewerMode>("model");
   const display = useMeshDisplay();
 
-  useEffect(() => {
-    document.title = model
+  useDocumentTitle(
+    model
       ? translate(locale, "{value1} · Shared · PrintStash", { value1: String(model.name) })
-      : translate(locale, "Shared model · PrintStash");
-  }, [model, locale]);
+      : translate(locale, "Shared model · PrintStash"),
+  );
 
   const meshFile = useMemo(
     () => model?.files.find((f) => MESH_TYPES.has(f.file_type)) ?? null,

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 
-import type { KeyRequest, OctoPrintKey } from "./key-request";
+import type { KeyRequest, OctoPrintKey } from "./use-octoprint-key";
 
 const PROBLEMS = {
   refused: "octoprintKey.refused",

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Box } from "lucide-react";
 
@@ -16,6 +16,8 @@ import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import { MESH_TYPES, useMeshDisplay } from "@/lib/mesh-display";
 import { sharedCollectionModelOptions } from "@/lib/queries/sharing";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { usePageScroll } from "@/lib/use-page-scroll";
 import type { SharedCollectionRead, SharedFileRead, SharedModelRead } from "@/types/sharing";
 import { SharedLinkFailure, SharedLinkLoading } from "./link-state";
 import { PrintRequestDialog } from "./print-request-dialog";
@@ -32,7 +34,7 @@ export function SharedCollectionModel({
   collection: SharedCollectionRead;
   listSearch: string;
 }) {
-  useLayoutEffect(() => window.scrollTo(0, 0), []);
+  usePageScroll(0);
   const query = useQuery(sharedCollectionModelOptions(token, ref));
   if (query.isPending) return <SharedLinkLoading />;
   if (query.isError)
@@ -68,9 +70,7 @@ function SharedModelPage({
 }) {
   const [asking, setAsking] = useState(false);
   const mesh = model.files.find((file) => MESH_TYPES.has(file.file_type)) ?? null;
-  useEffect(() => {
-    document.title = `${model.name} · ${collection.name} · PrintStash`;
-  }, [model.name, collection.name]);
+  useDocumentTitle(`${model.name} · ${collection.name} · PrintStash`);
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border bg-card px-4 py-4 md:px-6">
