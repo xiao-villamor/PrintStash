@@ -1133,10 +1133,12 @@ What does not work, or needs care:
   can be higher than the percentage you set. In quiet mode it can also be lower.
 - After a start the printer tests itself for several minutes. **Cancel** does
   not stop that test. Stop it on the printer's screen.
-- Resuming reheats and purges, which can take more than a minute. If PrintStash
-  reports an error, look at the printer before pressing **Resume** again.
-- With a CFS, PrintStash shows the slots and does not choose one. Check the
-  filament on the printer's screen before you start a print.
+- Resuming reheats and purges, which can take more than a minute. PrintStash
+  waits up to two minutes. If it says the command is not confirmed, look at the
+  printer before pressing **Resume** again.
+- With a CFS, PrintStash shows the slots and does not choose one, so it refuses
+  a file with several filaments. For a file with one, check the filament on the
+  printer's screen before you start.
 
 ### QIDI
 
