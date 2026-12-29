@@ -8,11 +8,17 @@ import { FilamentSpool } from "@/components/ui/filament-spool";
 import { RevisionDeliveryActions } from "./revision-delivery-actions";
 import { summarizePrintEstimate } from "./print-estimate";
 import { formatPlateEstimate } from "./format-plate-estimate";
+import { cameOutWell, printReviewLabel } from "@/features/printers/outcomes";
 import { uiText } from "@/lib/locale";
 import { timeAgo } from "@/lib/format";
 import type { GcodePlates } from "@/lib/api/plates";
 import type { FileRead, ModelPrintJobRead } from "@/types";
-import { PRINT_JOB_PRESENTATION, revisionStatusLabel, sourceProviderName } from "./presentation";
+import {
+  PRINT_JOB_PRESENTATION,
+  revisionStatusLabel,
+  sourceProviderName,
+  jobInstant,
+} from "./presentation";
 
 const REVISION_STATUS_DOT = {
   known_good: "bg-success",
@@ -20,10 +26,6 @@ const REVISION_STATUS_DOT = {
   failed: "bg-destructive",
   archived: "bg-muted-foreground",
 };
-
-function jobInstant(job: ModelPrintJobRead): string {
-  return job.finished_at ?? job.started_at ?? job.created_at;
-}
 
 /** The most recent recorded result for one revision, or null when none exists. */
 function latestRevisionJob(jobs: ModelPrintJobRead[], fileId: number): ModelPrintJobRead | null {
@@ -194,6 +196,11 @@ export function ModelPrintSummary({
                       printer: latest.printer_name,
                       when: timeAgo(jobInstant(latest)),
                     })}
+                    {latest.review && (
+                      <span className="block text-muted-foreground">
+                        {printReviewLabel(latest.review)}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <>
@@ -257,7 +264,7 @@ export function ModelPrintSummary({
         )}
         {untested &&
           onMarkKnownGood &&
-          jobs?.some((job) => job.file_id === revision.id && job.state === "completed") && (
+          jobs?.some((job) => job.file_id === revision.id && cameOutWell(job)) && (
             <div className="flex flex-wrap items-center gap-3 border-t border-border px-3.5 py-2.5 text-sm">
               <span className="min-w-0 flex-1 basis-36 text-muted-foreground">
                 {uiText("Successful print recorded. Is Rev {value1} ready to reuse?", {

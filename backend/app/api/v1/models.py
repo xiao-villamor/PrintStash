@@ -80,6 +80,7 @@ from app.db.models import (
     Printer,
     PrintJob,
     PrintJobState,
+    PrintReview,
     StagingLease,
     User,
 )
@@ -1614,6 +1615,10 @@ def edit_print_failure_category(
     if job.state != PrintJobState.FAILED:
         raise HTTPException(
             status_code=409, detail={"code": "failure_category_requires_failed_print"}
+        )
+    if session.get(PrintReview, job_id) is not None:
+        raise HTTPException(
+            status_code=409, detail={"code": "failure_category_set_by_review"}
         )
     set_failure_category(session, job_id, payload.failure_category)
     job.updated_by = current_user.id

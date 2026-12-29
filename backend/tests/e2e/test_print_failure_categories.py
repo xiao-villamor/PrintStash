@@ -5,7 +5,7 @@ from pydantic import SecretStr
 
 from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import JobKind, PrintJobState
+from app.db.models import FailureCategory, JobKind, PrintJobState
 from app.modules.analytics.metric_catalog import MetricKind
 from app.modules.analytics.metric_reads import Measurement, MetricReport, Rate
 from app.modules.analytics.reads import catalog_metric
@@ -13,6 +13,7 @@ from app.modules.identity.auth import create_access_token
 from app.modules.work import nudge
 from tests.factories.analytics import build_statistics_vault
 from tests.factories.library import build_file, build_model
+from tests.factories.print_reviews import build_print_review
 from tests.factories.printers import build_print_job
 
 
@@ -226,3 +227,21 @@ class TestPrintFailureClassification:
             json={"failure_category": category},
         )
         assert result.status_code == status, result.text
+
+    @pytest.mark.asyncio
+    async def test_an_answered_print_keeps_the_cause_of_its_answer(
+        self, api, superuser_headers, e2e_db, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        build_print_review(
+            e2e_db, vault.failed, failure_category=FailureCategory.ADHESION
+        )
+
+        result = await api.patch(
+            f"/api/v1/models/print-jobs/{vault.failed.id}/failure-category",
+            headers=superuser_headers,
+            json={"failure_category": "clog"},
+        )
+
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"]["code"] == "failure_category_set_by_review"

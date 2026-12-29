@@ -157,7 +157,7 @@ class FailureCategory(StrEnum):
 
 
 class PrintVerdict(StrEnum):
-    """What a person said about the pieces of a completed print."""
+    """What a person said about the pieces of a print."""
 
     GOOD = "good"
     BAD = "bad"

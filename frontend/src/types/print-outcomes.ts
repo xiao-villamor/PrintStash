@@ -9,7 +9,7 @@ export type FailureCategory =
   | "user_cancelled"
   | "unknown";
 
-/** Whether a completed print came out well, as the person at the printer said. */
+/** Whether a print came out well, as the person at the printer said. */
 export type PrintVerdict = "good" | "bad";
 
 export type PrintReviewWrite =
