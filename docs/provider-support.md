@@ -1272,7 +1272,9 @@ validation is tracked [separately](#hardware-validation-log).
 ### Flashforge
 
 Run `printstash_core_testkit.mock_flashforge` with `--trace`. For a sequence,
-advance one reading with `POST /emulator/advance`.
+advance one reading with `POST /emulator/advance`. With
+`--start prints`, `ignores` or `refuses` it also takes uploads and answers a
+start that way. Those answers are synthetic.
 
 | Trace | Evidence |
 | --- | --- |
