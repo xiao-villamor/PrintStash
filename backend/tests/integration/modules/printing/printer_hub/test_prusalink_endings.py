@@ -10,7 +10,7 @@ from datetime import timedelta
 
 import pytest
 from printstash_core.printers.prusalink import PrusaLinkClient
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     Printer,
@@ -19,6 +19,7 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
+from app.db.stored_ids import stored_id
 from app.modules.printing import printer_hub
 from app.modules.printing.printer_hub import PrinterHub
 
@@ -45,7 +46,7 @@ async def _answer(
             "file": {"name": FILE, "path": "/usb"},
         }
     await hub._handle_status(
-        printer.id,
+        stored_id(printer),
         PrusaLinkClient._normalize_status(status, job),
         provider=PrinterProvider.PRUSALINK,
     )
@@ -57,7 +58,7 @@ def _printer_history(session: Session, printer: Printer) -> list[PrintJob]:
         session.exec(
             select(PrintJob)
             .where(PrintJob.printer_id == printer.id)
-            .order_by(PrintJob.id)
+            .order_by(col(PrintJob.id))
         )
     )
 

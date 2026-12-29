@@ -94,7 +94,7 @@ def _reported_row(
 class TestCurrentPrintName:
     """X1, P2 and H2 name the plate inside the project, not the print."""
 
-    STATS = {
+    STATS: dict[str, object] = {
         "external_subtask_id": "1501",
         "external_task_id": "77",
         "external_display_name": "My vase",
