@@ -34,6 +34,9 @@ _CAVITY = "temperature_sensor cavity"
 _MAX_HEATER = "heater_generic chamber_temp"
 _ZERO_HEATER = "heater_generic chamber_heater"
 _FAN = "fan_generic fan0"
+_K2 = "creality_k2"
+_K2_CHAMBER = "temperature_sensor chamber_temp"
+_K2_FAN = "output_pin fan0"
 
 
 class _Socket:
@@ -141,6 +144,11 @@ class TestQueryStatus:
             pytest.param(
                 _ZERO, {_ZERO_HEATER: ["temperature"], _FAN: ["speed"]}, id="zero"
             ),
+            pytest.param(
+                _K2, {_K2_CHAMBER: ["temperature"], _K2_FAN: ["value"]}, id="k2"
+            ),
+            pytest.param("qidi", {}, id="qidi"),
+            pytest.param("anycubic_rinkhals", {}, id="rinkhals"),
         ],
     )
     async def test_requests_scoped_objects(
@@ -154,10 +162,7 @@ class TestQueryStatus:
             await client.query_status()
             await _receive(client, 1)
 
-        assert [url.path for url in printer.requests] == [
-            "/printer/objects/query",
-            "/server/spoolman/spool_id",
-        ]
+        assert printer.requests[0].path == "/printer/objects/query"
         assert dict(printer.requests[0].params) == {
             key: ",".join(fields or []) for key, fields in expected.items()
         }
@@ -175,7 +180,47 @@ class TestQueryStatus:
             _MAX_HEATER,
             _ZERO_HEATER,
             _FAN,
+            _K2_CHAMBER,
+            _K2_FAN,
         }
+
+    @pytest.mark.parametrize(
+        ("variant", "asked", "spool"),
+        [
+            pytest.param(None, ["/server/spoolman/spool_id"], 42, id="generic"),
+            pytest.param("qidi", ["/server/spoolman/spool_id"], 42, id="qidi"),
+            pytest.param(_K2, [], None, id="k2"),
+        ],
+    )
+    async def test_asks_for_a_spool_unless_the_firmware_has_none(
+        self, variant: str | None, asked: list[str], spool: int | None
+    ) -> None:
+        printer = _Printer({})
+
+        async with aclosing(printer.client(variant)) as client:
+            response = await client.query_status()
+
+        assert [url.path for url in printer.requests[1:]] == asked
+        (slot,) = response["result"]["status"]["material_slots"]
+        assert slot["external_spool_id"] == spool
+
+    async def test_reads_a_k2_without_its_named_objects_as_any_klipper(self) -> None:
+        printer = _Printer({CHAMBER_SENSOR: {"temperature": 31}, "fan": {"speed": 0.4}})
+
+        async with aclosing(printer.client(_K2)) as client:
+            snapshot = await client.query_snapshot()
+
+        assert snapshot.chamber == TemperatureSnapshot(31)
+        assert snapshot.fan_speed == 0.4
+
+    async def test_leaves_out_what_a_k2_does_not_report(self) -> None:
+        printer = _Printer({"heater_bed": {"temperature": 25}})
+
+        async with aclosing(printer.client(_K2)) as client:
+            snapshot = await client.query_snapshot()
+
+        assert snapshot.chamber is None
+        assert snapshot.fan_speed is None
 
     @pytest.mark.parametrize(
         ("selected", "expected"),
@@ -225,6 +270,7 @@ class TestQueryStatus:
             pytest.param(_U1, _CAVITY, CHAMBER_SENSOR, id="cavity"),
             pytest.param(_SV08, _MAX_HEATER, CHAMBER_HEATER, id="sv08-max"),
             pytest.param(_ZERO, _ZERO_HEATER, CHAMBER_HEATER, id="zero"),
+            pytest.param(_K2, _K2_CHAMBER, CHAMBER_SENSOR, id="k2"),
         ],
     )
     async def test_maps_variant_chamber(
@@ -319,6 +365,7 @@ class TestSubscribeStatus:
             pytest.param(
                 _ZERO, _ZERO_HEATER, CHAMBER_HEATER, CHAMBER_SENSOR, id="zero"
             ),
+            pytest.param(_K2, _K2_CHAMBER, CHAMBER_SENSOR, CHAMBER_HEATER, id="k2"),
         ],
     )
     async def test_prefers_canonical_chambers(
@@ -345,17 +392,24 @@ class TestSubscribeStatus:
         assert cleared[canonical] == {"temperature": None}
 
     @pytest.mark.parametrize(
-        "variant", [pytest.param(_SV08, id="sv08"), pytest.param(_ZERO, id="zero")]
+        ("variant", "native", "field"),
+        [
+            pytest.param(_SV08, _FAN, "speed", id="sv08"),
+            pytest.param(_ZERO, _FAN, "speed", id="zero"),
+            pytest.param(_K2, _K2_FAN, "value", id="k2"),
+        ],
     )
-    async def test_maps_part_cooling(self, variant: str) -> None:
+    async def test_maps_part_cooling(
+        self, variant: str, native: str, field: str
+    ) -> None:
         first, stopped, standard, parked, resumed, invalid, other = await _stream(
             variant,
-            {_FAN: {"speed": 0.6}, "fan_generic fan2": {"speed": 1}},
-            {_FAN: {"speed": 0}},
+            {native: {field: 0.6}, "fan_generic fan2": {"speed": 1}},
+            {native: {field: 0}},
             {"fan": {"speed": 0.25}},
-            {_FAN: {"speed": 0.75}, "fan": {"rpm": 1900}},
+            {native: {field: 0.75}, "fan": {"rpm": 1900}},
             {"fan": {"speed": None}},
-            {_FAN: {"speed": 1.1}},
+            {native: {field: 1.1}},
             {"fan_generic fan1": {"speed": 0.9}},
         )
 
@@ -387,6 +441,18 @@ class TestSubscribeStatus:
             ),
             pytest.param(_SV08, {_ZERO_HEATER: {"temperature": 45}}, 22, id="sv08"),
             pytest.param(_ZERO, {_MAX_HEATER: {"temperature": 40}}, 22, id="zero"),
+            pytest.param(
+                "qidi",
+                {_K2_CHAMBER: {"temperature": 40}, _K2_FAN: {"value": 0.5}},
+                22,
+                id="qidi",
+            ),
+            pytest.param(
+                _K2,
+                {_MAX_HEATER: {"temperature": 40}, _FAN: {"speed": 0.5}},
+                22,
+                id="k2",
+            ),
         ],
     )
     async def test_ignores_foreign_aliases(

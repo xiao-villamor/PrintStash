@@ -58,7 +58,7 @@ from .moonraker_spoolman import (
     native_spoolman_status,
     spoolman_component,
 )
-from .moonraker_variants import VariantStatus
+from .moonraker_variants import VariantStatus, has_spoolman, start_may_have_begun
 from .qidi_box import QIDI_BOX_OBJECTS
 
 
@@ -370,17 +370,20 @@ class MoonrakerClient:
         )
         return await self._request("GET", f"/printer/objects/query?{params}")
 
-    async def query_status(self) -> dict[str, Any]:
-        variant = VariantStatus(self.config.variant)
-        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+    async def _active_spool_id(self) -> object:
+        if not has_spoolman(self.config.variant):
+            return None
         try:
             spool = await self._request("GET", "/server/spoolman/spool_id")
         except MoonrakerError:
-            spool_id = None
-        else:
-            result = spool.get("result")
-            spool_id = result.get("spool_id") if isinstance(result, Mapping) else result
-        material_slots = self.spoolman_material_slots(spool_id)
+            return None
+        result = spool.get("result")
+        return result.get("spool_id") if isinstance(result, Mapping) else result
+
+    async def query_status(self) -> dict[str, Any]:
+        variant = VariantStatus(self.config.variant)
+        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+        material_slots = self.spoolman_material_slots(await self._active_spool_id())
         status_result = status.get("result")
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
@@ -585,6 +588,8 @@ class MoonrakerClient:
             except MoonrakerError as error:
                 if isinstance(error.__cause__, _PRE_SEND_ERRORS):
                     raise
+                if start_may_have_begun(self.config.variant, error.status_code):
+                    raise _StartOutcomeUnknown() from error
                 if error.status_code == 400 and _SD_BUSY.search(str(error)):
                     if await self._prints_another_file(remote_filename):
                         raise _AlreadyPrinting(str(error), status_code=400) from error
