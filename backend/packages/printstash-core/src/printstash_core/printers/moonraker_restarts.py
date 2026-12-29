@@ -14,6 +14,7 @@ import asyncio
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Any
 
 import httpx
@@ -39,7 +40,7 @@ class RestOfFile:
     def matches(self, response: httpx.Response) -> bool:
         """Whether a server answered with exactly this part of the same file."""
         return (
-            response.status_code == httpx.codes.PARTIAL_CONTENT
+            response.status_code == HTTPStatus.PARTIAL_CONTENT
             and response.headers.get("content-range")
             == f"bytes {self.position}-{self.size - 1}/{self.size}"
             and len(response.content) == self.size - self.position
@@ -100,7 +101,7 @@ async def had_printed_out(
         require_http_address(url)
         async with asyncio.timeout(_READ_TIMEOUT):
             async with http.stream("GET", url, headers=wanted) as response:
-                if response.status_code != httpx.codes.PARTIAL_CONTENT:
+                if response.status_code != HTTPStatus.PARTIAL_CONTENT:
                     return False
                 await response.aread()
     except httpx.HTTPError, httpx.InvalidURL, TimeoutError:

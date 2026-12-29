@@ -347,6 +347,7 @@
     "app/modules/printing/estimated_consumption.py",
     "app/modules/printing/failure_alerts",
     "app/modules/printing/feed_changes.py",
+    "app/modules/printing/interrupted_runs.py",
     "app/modules/printing/job_lifecycle.py",
     "app/modules/printing/local_names.py",
     "app/modules/printing/maintenance.py",
