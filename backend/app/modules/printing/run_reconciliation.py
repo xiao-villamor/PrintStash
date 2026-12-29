@@ -55,6 +55,7 @@ from app.modules.printing import (
     print_results,
     production_attempts,
     production_costing,
+    prusalink_endings,
     run_continuity,
     run_matching,
     spool_consumption,
@@ -106,6 +107,7 @@ _FINISHED_JOB_STATES = (
     PrintJobState.CANCELLED,
     PrintJobState.FAILED,
 )
+_NAMELESS_ENDS = ("complete", "cancelled", "error")
 _EXTERNAL_RUN_STATES = ("printing", "paused", "complete", "cancelled", "error")
 
 _TERMINAL_EVENT: dict[PrintJobState, NotificationEventType] = {
@@ -195,20 +197,27 @@ def reconcile_run(
         begin_write(session, immediate=True)
         production_attempts.lock_printer(session, printer_id)
         if ms_state in NO_ACTIVE_JOB_STATES:
-            if _stage_disappeared_jobs(session, printer_id):
-                wake_dispatch_after_commit(session)
-                session.commit()
-            memory.active_jobs.pop(printer_id, None)
+            _end_disappeared_jobs(session, memory, printer_id)
             return None
         watched = None
         if not filename:
-            watched = _watched_terminal_job(
-                session, memory, printer_id, ms_state, print_stats
-            )
+            first_report = print_stats.get("_first_report")
+            if ms_state in _NAMELESS_ENDS and isinstance(
+                first_report, prusalink_endings.FirstReport
+            ):
+                watched = prusalink_endings.job_ended_in_gap(
+                    session, printer_id, first_report
+                )
+                if watched is None:
+                    _end_disappeared_jobs(session, memory, printer_id)
+            else:
+                watched = _watched_terminal_job(
+                    session, memory, printer_id, ms_state, print_stats
+                )
             if watched is None:
                 return None
             filename = watched.remote_filename
-            if ms_state == "cancelled":
+            if ms_state != "complete":
                 progress = watched.progress
         printer = session.get(Printer, printer_id)
         report = RunReport.from_print_stats(
@@ -693,7 +702,7 @@ def _watched_terminal_job(
     print_stats: dict[str, object],
 ) -> PrintJob | None:
     """The watched job an outcome without a filename or an identity is about."""
-    if ms_state not in ("complete", "cancelled"):
+    if ms_state not in _NAMELESS_ENDS:
         return None
     job_id = memory.watched_job_id(printer_id)
     if job_id is None or bambu_identity(print_stats):
@@ -761,6 +770,13 @@ def _withdraw_provisional_start(
         ).scalar_one_or_none()
         is not None
     )
+
+
+def _end_disappeared_jobs(session: Session, memory: RunMemory, printer_id: int) -> None:
+    if _stage_disappeared_jobs(session, printer_id):
+        wake_dispatch_after_commit(session)
+        session.commit()
+    memory.active_jobs.pop(printer_id, None)
 
 
 def _stage_disappeared_jobs(

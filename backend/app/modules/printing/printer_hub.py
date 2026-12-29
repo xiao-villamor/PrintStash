@@ -48,6 +48,7 @@ from app.modules.printing import (
     dispatch_leases,
     finish_photos,
     history_sync,
+    prusalink_endings,
     spool_consumption,
 )
 from app.modules.printing.energy import idle
@@ -283,6 +284,7 @@ class PrinterHub:
         self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
         self._runs = RunMemory()
         self._unsettled_idle: set[int] = set()
+        self._last_seen_running: dict[int, datetime] = {}
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._lock = asyncio.Lock()
@@ -370,6 +372,7 @@ class PrinterHub:
             self._job_sync_breakers.pop(printer_id, None)
             self._runs.last_writes.pop(printer_id, None)
             self._unsettled_idle.discard(printer_id)
+            self._last_seen_running.pop(printer_id, None)
             self._history_requested.discard(printer_id)
             self._message_logs.pop(printer_id, None)
             capture_tasks = [
@@ -704,6 +707,7 @@ class PrinterHub:
             idle_session.observe(status, time.monotonic(), received_at)
         snap = self.snapshots.setdefault(printer_id, {})
         previous_key = live_run_key(snap.get("print_stats", {}))
+        is_first_report = "print_stats" not in snap
         changes = _merge_frame(snap, status, provider)
         print_stats = snap.get("print_stats", {})
         reported_stats = changes.get("print_stats", {})
@@ -721,9 +725,21 @@ class PrinterHub:
             and snap.get("webhooks", {}).get("state") != "shutdown"
         )
         run_changed = previous_key != live_run_key(print_stats)
-        prusa_result = provider is PrinterProvider.PRUSALINK and ms_state in (
+        run_state = ms_state
+        if provider is PrinterProvider.PRUSALINK:
+            if prusalink_endings.has_error_without_job(snap):
+                run_state = "error"
+                facts["_error_without_job"] = True
+            if is_first_report:
+                facts["_first_report"] = prusalink_endings.FirstReport(
+                    received_at, self._last_seen_running.get(printer_id)
+                )
+            if active:
+                self._last_seen_running[printer_id] = received_at
+        prusa_result = provider is PrinterProvider.PRUSALINK and run_state in (
             "complete",
             "cancelled",
+            "error",
         )
         if prusa_result and not filename:
             observed = self.live_print_observations.get(printer_id)
@@ -779,7 +795,7 @@ class PrinterHub:
         elif usage.observed is not None or new_usage_start:
             reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
         reconciled = (
-            await reconcile(printer_id, ms_state, filename, progress, facts)
+            await reconcile(printer_id, run_state, filename, progress, facts)
             if ms_state not in NO_ACTIVE_JOB_STATES
             or printer_id in self._unsettled_idle
             else None
@@ -1116,10 +1132,10 @@ class PrinterHub:
         or paused, a placeholder row with source="external" is created so
         externally-initiated jobs are captured in the vault history.
         """
-        if not filename and ms_state not in (
-            *NO_ACTIVE_JOB_STATES,
-            "complete",
-            "cancelled",
+        if (
+            not filename
+            and ms_state not in (*NO_ACTIVE_JOB_STATES, "complete", "cancelled")
+            and not print_stats.get("_error_without_job")
         ):
             self._runs.last_writes.pop(printer_id, None)
             return None
