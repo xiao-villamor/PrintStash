@@ -22,6 +22,8 @@
 - **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
 - **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
+- **More material stations.** The printer page shows the slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)

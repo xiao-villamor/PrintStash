@@ -32,6 +32,10 @@ for published builds.
   manual motion.
 - The Creality K2, QIDI and Rinkhals setups have not been tried on a printer.
 - The two Elegoo Centauri Carbon setups cannot be exchanged. Add the printer again.
+- The slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge
+  station and Moonraker lanes are display only and have not been tried on a
+  printer. PrintStash does not choose or check filament from them.
+- Telemetry history records only the active nozzle of a printer with several.
 - Skipping an object needs `[exclude_object]` and a file with labelled objects.
   Bambu Lab is not supported yet.
 - Sending to Creality, Flashforge, Duet, UltiMaker and Raise3D has only been
