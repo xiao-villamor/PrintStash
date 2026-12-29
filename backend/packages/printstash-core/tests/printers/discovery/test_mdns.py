@@ -18,7 +18,11 @@ from zeroconf import (
 from printstash_core.printers.discovery import mdns
 from printstash_core.printers.discovery.models import PrinterSighting
 from printstash_core.printers.models import ProviderId
-from printstash_core_testkit.mock_announcements import UdpResponder, dns_answers
+from printstash_core_testkit.mock_announcements import (
+    UdpResponder,
+    dns_answers,
+    prusalink_on_a_pi,
+)
 
 SOURCE = "127.0.0.1"
 OCTOPRINT = "_octoprint._tcp.local."
@@ -155,3 +159,20 @@ class TestBrowseMdns:
             )
 
         assert {printer.address for printer in found} == {"http://127.0.0.1"}
+
+    @pytest.mark.asyncio
+    async def test_a_prusalink_that_poses_as_octoprint_is_a_prusalink(self):
+        records = prusalink_on_a_pi()
+        found: list[PrinterSighting] = []
+
+        with UdpResponder(lambda asked: dns_answers(asked, records)) as responder:
+            await mdns.browse_mdns(
+                found.append,
+                seconds=1.3,
+                interfaces=[SOURCE],
+                group=(SOURCE, responder.port),
+            )
+
+        assert {(item.provider_id, item.address, item.name) for item in found} == {
+            (ProviderId.PRUSALINK, "http://127.0.0.1", "PrusaLink at shelf-pi")
+        }

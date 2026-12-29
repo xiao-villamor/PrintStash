@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import re
 from collections.abc import (
@@ -22,6 +23,7 @@ from typing import Any, Never, Protocol, cast
 
 from pycentauri.cc2 import CC2Printer
 from pycentauri.client import Printer, PrinterError
+from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import dial_host_async
@@ -70,6 +72,8 @@ _CARBON_FILE_NOT_FOUND = 2
 _CARBON_2_FILE_NOT_FOUND = 1021
 _FILE_VISIBLE_RETRIES = 5
 _FILE_VISIBLE_WAIT_S = 2.0
+
+_CONNECTION_LOST = (OSError, asyncio.TimeoutError, WebSocketException)
 
 # Allow time for pycentauri's fallback status poll before declaring an outage.
 _STATUS_UPDATE_TIMEOUT = 30.0
@@ -141,7 +145,17 @@ _LIVE_PERIOD_MS = 5000
 _QUESTION_PERIOD_MS = 1000
 
 _CARBON_2_PRINTING = 2
+_CARBON_2_STOPPED = 2504
+_STOP_REASON_WAIT_S = 2.0
 _CARBON_2_CALIBRATING_PID = 6
+
+
+class _FilamentStep(IntEnum):
+    """What pycentauri calls a Carbon 2 that loads, swaps or unloads filament."""
+
+    LOADING = 27
+    LOADED = 28
+    UNLOADING = 29
 
 
 def _step_state(step: _PrintStep, machine: Collection[int], *, carbon_2: bool) -> str:
@@ -164,7 +178,28 @@ def _step_state(step: _PrintStep, machine: Collection[int], *, carbon_2: bool) -
     return "busy"
 
 
+def _filament_state(machine: Collection[int], job: object) -> str:
+    """What a filament operation belongs to: a print, or the printer's menu."""
+    if _CARBON_2_PRINTING in machine:
+        return "printing"
+    return job if isinstance(job, str) and job in _ACTIVE_PRINT_STATES else "busy"
+
+
+def _carbon_2_job(status: object) -> object:
+    """The Carbon 2's own word for its print, as :class:`_Carbon2Printer` keeps it."""
+    raw = getattr(status, "raw", None)
+    cc2 = raw.get("_cc2") if isinstance(raw, Mapping) else None
+    return cc2.get("print_state") if isinstance(cc2, Mapping) else None
+
+
 def _print_state(status: object, *, carbon_2: bool) -> str:
+    state = _coded_state(status, carbon_2=carbon_2)
+    if state in ("cancelled", "standby") and _carbon_2_job(status) == "error":
+        return "error"
+    return state
+
+
+def _coded_state(status: object, *, carbon_2: bool) -> str:
     print_state = getattr(status, "print_status", None)
     state_map = {
         5: "paused",
@@ -176,9 +211,6 @@ def _print_state(status: object, *, carbon_2: bool) -> str:
         13: "printing",
         14: "error",
         18: "printing",
-        27: "paused",
-        28: "paused",
-        29: "paused",
     }
     machine = getattr(status, "current_status", None)
     if machine is None:
@@ -187,6 +219,8 @@ def _print_state(status: object, *, carbon_2: bool) -> str:
         return "busy"
     if print_state in _PrintStep:
         return _step_state(_PrintStep(print_state), machine, carbon_2=carbon_2)
+    if print_state in _FilamentStep:
+        return _filament_state(machine, _carbon_2_job(status))
     return state_map.get(
         cast(int, print_state),
         "standby" if print_state is None else "unknown",
@@ -374,7 +408,42 @@ def _carbon_2_run_changed(previous: Mapping[str, Any], incoming: object) -> bool
     return before is not None and after is not None and 0 <= after < before
 
 
+def _registration_refusal(payload: str | bytes) -> str | None:
+    try:
+        reply = json.loads(payload)
+    except ValueError:
+        return None
+    error = reply.get("error") if isinstance(reply, Mapping) else None
+    return error if isinstance(error, str) and error not in ("", "ok") else None
+
+
+def _stops_without_reason(
+    current: Mapping[str, Any] | None, delta: Mapping[str, Any]
+) -> bool:
+    """Whether a print reached the step of a cancel and of a failure, still unnamed."""
+    machine = delta.get("machine_status")
+    job = delta.get("print_status")
+    before = current.get("print_status") if current is not None else None
+    return (
+        isinstance(machine, Mapping)
+        and machine.get("sub_status") == _CARBON_2_STOPPED
+        and (job is None or (isinstance(job, Mapping) and "state" not in job))
+        and isinstance(before, Mapping)
+        and before.get("state") in _ACTIVE_PRINT_STATES
+    )
+
+
 class _Carbon2Printer(CC2Printer):
+    registration_refusal: str | None = None
+    _unexplained: tuple[dict[str, Any], ...] = ()
+
+    def _on_message(self, client: Any, userdata: Any, msg: Any) -> None:
+        """Keep why the printer refused this client; pycentauri takes any reply as yes."""
+        own = f"elegoo/{self._serial_number}/{self._request_id_prefix}"
+        if msg.topic == f"{own}/register_response":
+            self.registration_refusal = _registration_refusal(msg.payload)
+        super()._on_message(client, userdata, msg)
+
     def _fill_total_layer(self, payload: dict[str, Any]) -> None:
         """Preserve native measurements on this frame and skip the file-list lookup."""
         result = self._last_full_result
@@ -389,8 +458,37 @@ class _Carbon2Printer(CC2Printer):
         payload["_cc2"]["reported_progress"] = (
             machine.get("progress") if isinstance(machine, Mapping) else None
         )
+        job = result.get("print_status")
+        payload["_cc2"]["print_state"] = (
+            job.get("state") if isinstance(job, Mapping) else None
+        )
 
     def _apply_push(self, result: dict[str, Any]) -> None:
+        """Hold a stop until the printer says why, or for a moment if it never does."""
+        job = result.get("print_status")
+        if self._unexplained and isinstance(job, Mapping) and "state" in job:
+            self._release_stop({"state": job["state"]})
+        elif self._unexplained:
+            self._unexplained += (result,)
+            return
+        elif _stops_without_reason(self._last_full_result, result):
+            self._unexplained = (result,)
+            asyncio.get_running_loop().call_later(
+                _STOP_REASON_WAIT_S, self._release_stop
+            )
+            return
+        self._merge_push(result)
+
+    def _release_stop(self, reason: Mapping[str, object] | None = None) -> None:
+        held, self._unexplained = self._unexplained, ()
+        if held:
+            first, *rest = held
+            job = {**first.get("print_status", {}), **(reason or {})}
+            self._merge_push({**first, "print_status": job})
+            for delta in rest:
+                self._merge_push(delta)
+
+    def _merge_push(self, result: dict[str, Any]) -> None:
         """Expire the previous job's readings before pycentauri merges the delta."""
         if self._last_full_result is not None and self._latest_status is not None:
             previous = self._last_full_result.get("print_status")
@@ -497,16 +595,15 @@ class ElegooCentauriClient:
                         code="provider_credentials_missing",
                     )
                 connect = cast(AsyncAction, _Carbon2Printer.connect)
-                return cast(
-                    _CentauriConnection,
-                    await _call_supported_kwargs(
-                        connect,
-                        await dial_host_async(self.host),
-                        enable_control=enable_control,
-                        access_code=self.access_code,
-                        mainboard_id=self.mainboard_id,
-                    ),
+                connection = await _call_supported_kwargs(
+                    connect,
+                    await dial_host_async(self.host),
+                    enable_control=enable_control,
+                    access_code=self.access_code,
+                    mainboard_id=self.mainboard_id,
                 )
+                await self._require_registration(connection)
+                return cast(_CentauriConnection, connection)
             connect = cast(AsyncAction, Printer.connect)
             return cast(
                 _CentauriConnection,
@@ -528,8 +625,23 @@ class ElegooCentauriClient:
                 else "provider_transport_error"
             )
             raise ElegooCentauriError(detail, code=code) from exc
-        except (OSError, asyncio.TimeoutError) as exc:
+        except _CONNECTION_LOST as exc:
             raise ElegooCentauriError(str(exc)) from exc
+
+    async def _require_registration(self, connection: object) -> None:
+        """Say so when the printer takes no more clients, instead of timing out.
+
+        An unregistered client gets no answer, and an unanswered start would
+        hold the printer as if a print might have begun.
+        """
+        if (
+            isinstance(connection, _Carbon2Printer)
+            and connection.registration_refusal is not None
+        ):
+            await self._close_quietly(cast(_CentauriConnection, connection))
+            raise ElegooCentauriError(
+                f"The printer refused the connection: {connection.registration_refusal}"
+            )
 
     async def _close_quietly(self, connection: _CentauriConnection) -> None:
         try:
@@ -549,7 +661,7 @@ class ElegooCentauriClient:
             raise
         except PrinterError as exc:
             raise ElegooCentauriError(str(exc)) from exc
-        except (OSError, asyncio.TimeoutError) as exc:
+        except _CONNECTION_LOST as exc:
             raise ElegooCentauriError(str(exc)) from exc
         finally:
             await self._close_quietly(connection)
@@ -824,7 +936,7 @@ class ElegooCentauriClient:
                 await on_status(self.normalize_status(status, connection=connection))
         except PrinterError as exc:
             raise ElegooCentauriError(str(exc)) from exc
-        except (OSError, asyncio.TimeoutError) as exc:
+        except _CONNECTION_LOST as exc:
             raise ElegooCentauriError(str(exc)) from exc
         finally:
             await self._close_quietly(connection)

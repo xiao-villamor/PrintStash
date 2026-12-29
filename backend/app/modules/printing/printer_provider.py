@@ -766,6 +766,10 @@ class Raise3DProvider(DelegatingProvider[Raise3DClient]):
     def build(cls, printer: Printer) -> Raise3DProvider:
         return cls.from_config(cls.config_from_model(printer))
 
+    async def last_run(self) -> LastRun:
+        with self._operation("query_status"):
+            return await self.client.last_run()
+
 
 def _adapter_capabilities(adapter: type[DeclaresProvider]) -> ProviderCapabilities:
     capabilities = getattr(adapter, "capabilities", None)

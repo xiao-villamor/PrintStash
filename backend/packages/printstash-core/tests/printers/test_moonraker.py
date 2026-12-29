@@ -1122,11 +1122,21 @@ class TestPrintActions:
             ),
         ],
     )
+    @pytest.mark.parametrize(
+        "message",
+        [
+            pytest.param("SD busy", id="moonraker-0.9"),
+            pytest.param(
+                "{'error': 'WebRequestError', 'message': 'SD busy'}",
+                id="moonraker-0.8",
+            ),
+        ],
+    )
     async def test_sd_busy_proves_no_start_only_while_another_file_prints(
-        self, shown: dict[str, str] | None, code: str
+        self, message: str, shown: dict[str, str] | None, code: str
     ) -> None:
         """A macro can start our file and have its own resume refused."""
-        busy = {"error": {"code": 400, "message": "SD busy", "traceback": ""}}
+        busy = {"error": {"code": 400, "message": message, "traceback": ""}}
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/printer/print/start":
@@ -1962,6 +1972,26 @@ class TestLastRun:
 
         assert await _client(handler).last_run() == LastRun("paused", "cube.gcode")
 
+    @pytest.mark.parametrize("klipper", ["startup", "shutdown", "error"])
+    @pytest.mark.parametrize("state", ["standby", "complete", "error", "paused"])
+    @pytest.mark.asyncio
+    async def test_a_klipper_that_is_not_ready_shows_no_print_state(
+        self, klipper: str, state: str
+    ) -> None:
+        """``print_stats`` alone would let a start through."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                return httpx.Response(200, json={"result": {"jobs": []}})
+            shown = {
+                "print_stats": {"state": state, "filename": "cube.gcode"},
+                "webhooks": {"state": klipper},
+            }
+            asked = {name: shown[name] for name in request.url.params}
+            return httpx.Response(200, json={"result": {"status": asked}})
+
+        assert (await _client(handler).last_run()).state == "not_ready"
+
     @pytest.mark.parametrize("state", ["printing", "paused"])
     @pytest.mark.asyncio
     async def test_an_unfinished_print_is_answered_without_its_history(
@@ -2138,6 +2168,94 @@ class TestPrintHistory:
                 await client.print_history(since=None, limit=0)
         finally:
             await client.aclose()
+
+
+class TestHistoryOfARunningPrint:
+    """Moonraker ends its history job when it stops, and Klipper prints on."""
+
+    @staticmethod
+    async def _read(
+        jobs: list[dict[str, Any]], shown: dict[str, Any] | None
+    ) -> list[str | None]:
+        def handler(request: httpx.Request) -> httpx.Response:
+            match request.url.path:
+                case "/printer/objects/query" if shown is None:
+                    return httpx.Response(503, text="Klippy Host not connected")
+                case "/printer/objects/query":
+                    return httpx.Response(200, json={"result": {"status": shown}})
+                case "/server/history/totals":
+                    return httpx.Response(404)
+                case _:
+                    return httpx.Response(200, json={"result": {"jobs": jobs}})
+
+        client = _client(handler)
+        try:
+            page = await client.print_history(since=None, limit=10)
+        finally:
+            await client.aclose()
+        return [run.run_id for run in page.runs]
+
+    @pytest.mark.parametrize("status", ["interrupted", "server_exit"])
+    @pytest.mark.parametrize("state", ["printing", "paused"])
+    @pytest.mark.asyncio
+    async def test_leaves_out_the_print_that_klipper_still_shows(
+        self, status: str, state: str
+    ) -> None:
+        jobs = [
+            _history_job("000001"),
+            _history_job("000002", status=status, start=1_700_001_000.0, end=None),
+        ]
+        shown = {"print_stats": {"state": state, "filename": "cube.gcode"}}
+
+        assert await self._read(jobs, shown) == ["000001"]
+
+    @pytest.mark.asyncio
+    async def test_leaves_it_out_while_klipper_does_not_answer(self) -> None:
+        jobs = [_history_job("000002", status="interrupted", end=None)]
+
+        assert await self._read(jobs, None) == []
+
+    @pytest.mark.parametrize(
+        "shown",
+        [
+            pytest.param(
+                {"print_stats": {"state": "standby", "filename": ""}}, id="power-cut"
+            ),
+            pytest.param(
+                {"print_stats": {"state": "printing", "filename": "other.gcode"}},
+                id="another-file",
+            ),
+            pytest.param(
+                {
+                    "print_stats": {"state": "paused", "filename": "cube.gcode"},
+                    "webhooks": {"state": "shutdown"},
+                },
+                id="shut-down",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reports_a_print_that_stopped(self, shown: dict[str, Any]) -> None:
+        jobs = [_history_job("000002", status="interrupted", end=None)]
+
+        assert await self._read(jobs, shown) == ["000002"]
+
+    @pytest.mark.asyncio
+    async def test_a_reprint_does_not_hide_the_run_before_it(self) -> None:
+        jobs = [
+            _history_job("000002", status="interrupted", end=None),
+            _history_job("000003", status="in_progress", start=1_700_001_000.0),
+        ]
+        shown = {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+
+        assert await self._read(jobs, shown) == ["000002"]
+
+    @pytest.mark.asyncio
+    async def test_any_other_ending_is_final(self) -> None:
+        jobs = [_history_job("000002", status="klippy_shutdown")]
+        shown = {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+
+        assert await self._read(jobs, shown) == ["000002"]
 
 
 class TestInvalidHistory:
@@ -2480,6 +2598,34 @@ class TestSubscribe:
         with pytest.raises(MoonrakerError, match="authentication failed: invalid"):
             await client.subscribe(on_status)
         await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_notice_ahead_of_the_identify_reply_is_no_refusal(self) -> None:
+        """A trusted client hears notifications before it has identified itself."""
+        websocket = _FakeWebSocket(
+            [
+                _notice("notify_proc_stat_update", {"cpu_temp": 41.5}),
+                _identify_ok(1),
+                _subscribe_result(2, {"print_stats": {"state": "standby"}}),
+            ]
+        )
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, "secret"),
+            websocket_connector=_connector(websocket),
+        )
+        stop = asyncio.Event()
+
+        async def on_status(_status: dict[str, Any]) -> None:
+            stop.set()
+
+        async with asyncio.timeout(5):
+            await client.subscribe(on_status, stop_event=stop, reconnect=False)
+        await client.aclose()
+
+        assert [one["method"] for one in websocket.sent] == [
+            "server.connection.identify",
+            "printer.objects.subscribe",
+        ]
 
     @pytest.mark.asyncio
     async def test_refuses_to_subscribe_when_identify_answers_another_request(
@@ -2918,6 +3064,310 @@ class TestKlipperRestart:
         await client.aclose()
 
         assert connections == []
+
+
+_SHUTDOWN = {"state": "shutdown", "state_message": "Shutdown due to M112 command"}
+_HALTED = {"state": "error", "message": "Shutdown due to M112 command"}
+
+
+class TestKlipperShutdown:
+    """Klipper halts without ending its print: only ``webhooks`` tells."""
+
+    @staticmethod
+    async def _reported(
+        first: dict[str, Any], *deltas: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        messages: list[object] = [
+            _subscribe_result(1, first),
+            *(_notice("notify_status_update", delta, 5.0) for delta in deltas),
+        ]
+        seen = await TestKlipperRestart._collect(
+            _FakeWebSocket(messages), len(messages)
+        )
+        return [status.get("print_stats", {}) for status in seen]
+
+    @pytest.mark.parametrize("state", ["printing", "paused"])
+    @pytest.mark.asyncio
+    async def test_ends_the_print_it_leaves_unfinished(self, state: str) -> None:
+        _running, halted = await self._reported(
+            {
+                "print_stats": {"state": state, "filename": ""},
+                "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+            },
+            {"webhooks": _SHUTDOWN},
+        )
+
+        assert halted == _HALTED
+
+    @pytest.mark.asyncio
+    async def test_a_pause_reported_after_it_is_no_pause(self) -> None:
+        reports = await self._reported(
+            {"print_stats": {"state": "printing", "filename": ""}},
+            {"webhooks": _SHUTDOWN},
+            {"print_stats": {"state": "paused", "filament_used": 7.5}},
+        )
+
+        assert reports[1:] == [_HALTED, {**_HALTED, "filament_used": 7.5}]
+
+    @pytest.mark.asyncio
+    async def test_an_unrelated_change_does_not_repeat_the_end(self) -> None:
+        reports = await self._reported(
+            {
+                "print_stats": {"state": "paused", "filename": ""},
+                "webhooks": _SHUTDOWN,
+            },
+            {"print_stats": {"total_duration": 90.0}},
+        )
+
+        assert reports[1] == {"total_duration": 90.0}
+
+    @pytest.mark.parametrize("state", ["standby", "complete", "cancelled"])
+    @pytest.mark.asyncio
+    async def test_leaves_a_finished_print_as_it_ended(self, state: str) -> None:
+        _before, after = await self._reported(
+            {"print_stats": {"state": state, "filename": ""}},
+            {"webhooks": _SHUTDOWN},
+        )
+
+        assert after == {}
+
+    @pytest.mark.asyncio
+    async def test_a_restart_forgets_it(self) -> None:
+        printing = {"print_stats": {"state": "printing", "filename": ""}}
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(1, {**printing, "webhooks": _SHUTDOWN}),
+                _KLIPPER_LEFT,
+                _KLIPPER_READY,
+                _subscribe_result(2, {**printing, "webhooks": {"state": "ready"}}),
+            ]
+        )
+
+        _halted, after = await TestKlipperRestart._collect(websocket, 2)
+
+        assert after["print_stats"]["state"] == "printing"
+
+    @pytest.mark.asyncio
+    async def test_a_query_answers_the_same(self) -> None:
+        shown = {
+            "print_stats": {"state": "paused", "filename": "", "message": ""},
+            "webhooks": _SHUTDOWN,
+        }
+        client = _client(
+            lambda _r: httpx.Response(200, json={"result": {"status": shown}})
+        )
+        try:
+            status = await client.query_status()
+        finally:
+            await client.aclose()
+
+        assert status["result"]["status"]["print_stats"] == {**_HALTED, "filename": ""}
+
+
+class TestUnseenEnd:
+    """A macro that clears the file hides how the print ended from ``print_stats``."""
+
+    RUNNING = _history_job("00000A", status="in_progress", end=None)
+    CLEARED = {"print_stats": {"state": "standby", "filename": ""}}
+
+    @classmethod
+    async def _reported(
+        cls,
+        history: list[dict[str, Any]],
+        monkeypatch: pytest.MonkeyPatch,
+        state: str = "printing",
+    ) -> list[dict[str, Any]]:
+        """What a subscriber hears while the history gives these answers in turn."""
+        monkeypatch.setattr(moonraker, "_UNSEEN_END_RETRY_S", 0.0)
+        answers = list(history)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path != "/server/history/list":
+                return httpx.Response(404)
+            job = answers.pop(0) if len(answers) > 1 else answers[0]
+            return httpx.Response(200, json={"result": {"jobs": [job]}})
+
+        stop = asyncio.Event()
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(
+                _FakeWebSocket(
+                    [
+                        _subscribe_result(
+                            1,
+                            {"print_stats": {"state": state, "filename": "cube.gcode"}},
+                        ),
+                        _notice("notify_status_update", cls.CLEARED, 5.0),
+                    ]
+                )
+            ),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ),
+        )
+        seen: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            seen.append(status["print_stats"])
+            if status["print_stats"].get("state") == "standby":
+                stop.set()
+
+        async with asyncio.timeout(5):
+            await client.subscribe(on_status, stop_event=stop, reconnect=False)
+        await client.aclose()
+        return seen[1:]
+
+    @pytest.mark.parametrize("state", ["printing", "paused"])
+    @pytest.mark.parametrize(
+        ("status", "shown"),
+        [("cancelled", "cancelled"), ("completed", "complete"), ("error", "error")],
+    )
+    @pytest.mark.asyncio
+    async def test_is_taken_from_the_history(
+        self, monkeypatch, state: str, status: str, shown: str
+    ) -> None:
+        ended = _history_job("00000A", status=status)
+
+        reports = await self._reported([self.RUNNING, ended], monkeypatch, state)
+
+        assert [report["state"] for report in reports] == [shown, "standby"]
+
+    @pytest.mark.asyncio
+    async def test_waits_for_the_history_to_close_the_job(self, monkeypatch) -> None:
+        ended = _history_job("00000A", status="cancelled")
+
+        reports = await self._reported(
+            [self.RUNNING, self.RUNNING, self.RUNNING, ended], monkeypatch
+        )
+
+        assert [report["state"] for report in reports] == ["cancelled", "standby"]
+
+    @pytest.mark.parametrize(
+        "last",
+        [
+            pytest.param(RUNNING, id="never-closed"),
+            pytest.param(
+                _history_job("00000B", status="cancelled", start=1_700_009_000.0),
+                id="another-run",
+            ),
+            pytest.param(
+                _history_job("00000A", status="klippy_disconnect"), id="lost-klipper"
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_stays_unknown_when_the_history_does_not_say(
+        self, monkeypatch, last: dict[str, Any]
+    ) -> None:
+        reports = await self._reported([self.RUNNING, last], monkeypatch)
+
+        assert [report["state"] for report in reports] == ["standby"]
+
+    @pytest.mark.asyncio
+    async def test_a_history_that_does_not_answer_holds_nothing_back(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(moonraker, "_UNSEEN_END_TIMEOUT", 0.05)
+        asked = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal asked
+            if request.url.path != "/server/history/list":
+                return httpx.Response(404)
+            asked += 1
+            if asked > 1:
+                await asyncio.Event().wait()
+            return httpx.Response(200, json={"result": {"jobs": [self.RUNNING]}})
+
+        stop = asyncio.Event()
+        shown = {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+        messages: list[object] = [
+            _subscribe_result(1, shown),
+            _notice("notify_status_update", self.CLEARED, 5.0),
+        ]
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(_FakeWebSocket(messages)),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ),
+        )
+        states: list[str] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            states.append(status["print_stats"]["state"])
+            if states[-1] == "standby":
+                stop.set()
+
+        async with asyncio.timeout(3):
+            await client.subscribe(on_status, stop_event=stop, reconnect=False)
+        await client.aclose()
+
+        assert states == ["printing", "standby"]
+
+
+class TestUnchangedIdle:
+    """Klipper never repeats a state, so its other reports say that it still holds."""
+
+    WARM = {"heater_bed": {"temperature": 24.1}}
+
+    @classmethod
+    async def _after(
+        cls, monkeypatch: pytest.MonkeyPatch, interval: float, *told: dict[str, Any]
+    ) -> dict[str, Any]:
+        """What a temperature report carries after these ones."""
+        monkeypatch.setattr(moonraker, "_IDLE_CONFIRMATION_S", interval)
+        first, *deltas = [*told, cls.WARM]
+        messages: list[object] = [
+            _subscribe_result(1, first),
+            *(_notice("notify_status_update", delta, 5.0) for delta in deltas),
+        ]
+        seen = await TestKlipperRestart._collect(
+            _FakeWebSocket(messages), len(messages)
+        )
+        return seen[-1]
+
+    IDLE = {
+        "print_stats": {"state": "standby", "filename": ""},
+        "webhooks": {"state": "ready"},
+        "idle_timeout": {"state": "Idle"},
+    }
+
+    @pytest.mark.asyncio
+    async def test_is_confirmed_by_another_report(self, monkeypatch) -> None:
+        assert await self._after(monkeypatch, 0.0, self.IDLE) == {
+            **self.WARM,
+            "print_stats": {"state": "standby"},
+            "webhooks": {"state": "ready"},
+            "idle_timeout": {"state": "Idle"},
+        }
+
+    @pytest.mark.asyncio
+    async def test_is_not_repeated_with_every_report(self, monkeypatch) -> None:
+        assert await self._after(monkeypatch, 60.0, self.IDLE) == self.WARM
+
+    @pytest.mark.parametrize(
+        ("change", "name"),
+        [
+            ({"webhooks": {"state": "shutdown"}}, "webhooks"),
+            ({"idle_timeout": {"state": "Printing"}}, "idle_timeout"),
+        ],
+        ids=["shut down", "moving"],
+    )
+    @pytest.mark.asyncio
+    async def test_repeats_what_contradicts_an_idle_printer(
+        self, monkeypatch, change: dict[str, Any], name: str
+    ) -> None:
+        report = await self._after(monkeypatch, 0.0, self.IDLE, change)
+
+        assert report[name] == change[name]
+
+    @pytest.mark.parametrize("state", ["printing", "paused", "complete", "error"])
+    @pytest.mark.asyncio
+    async def test_no_other_state_is_repeated(self, monkeypatch, state: str) -> None:
+        told = {**self.IDLE, "print_stats": {"state": state, "filename": ""}}
+
+        assert await self._after(monkeypatch, 0.0, told) == self.WARM
 
 
 _STATION_OBJECTS = [

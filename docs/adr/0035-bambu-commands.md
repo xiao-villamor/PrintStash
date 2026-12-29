@@ -42,7 +42,7 @@ Each printer keeps its own proof. The rule is the same for all: read the printer
 
 ## Skip an object only while one remains
 
-Klipper's `exclude_object` takes any name, even one that the print does not have, and cannot take a skip back. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker_objects.py) therefore reads the print before each command. It refuses a name that this print does not announce, and a request made in another print. The same file can be printed twice in a row, so the list carries when its run began, worked out from the time the printer has been printing. A pause is not a reason to refuse: people pause the print to look at the part that failed.
+Klipper's `exclude_object` takes any name, even one that the print does not have, and cannot take a skip back. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker_skipping.py) therefore reads the print before each command. It refuses a name that this print does not announce, and a request made in another print. The same file can be printed twice in a row, so the list carries when its run began, worked out from the time the printer has been printing. A pause is not a reason to refuse: people pause the print to look at the part that failed.
 
 The last object left is refused too. Skipping it would leave the printer moving to the end over a print of nothing. Cancelling is what the person means, and it has its own button.
 

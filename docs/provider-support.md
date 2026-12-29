@@ -75,9 +75,14 @@ you added the printer. Other older jobs require a separate history import.
   answers the printer's heartbeat, without which it can close the connection.
   At a new print, PrintStash can read one additional greeting to confirm
   counters omitted by the firmware. Print progress can fall after reaching
-  100%. The printer's final state decides the outcome.
+  100%. The printer's final state decides the outcome. Pausing, resuming and
+  stopping each show a state of their own first, for up to 75 seconds on the
+  recorded printers. A pause or resume counts as taken once that state shows. A
+  cancel is confirmed when the printer has stopped.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
+  A print stays under way while the board cancels it or runs its closing macro,
+  and for one more reading when it is idle but has not said how the print ended.
 - **UltiMaker** preserves separate print-core readings. The first core
   supplies the main temperature. A cleanup screen can follow a cancellation.
   History distinguishes `Finished`, `Aborted` and `Failed` and keeps the
@@ -99,13 +104,16 @@ printer yet.
 | Detector | Finds | Evidence it accepts | Networking |
 | --- | --- | --- | --- |
 | Bambu Lab announcements (beta) | Bambu Lab printers | The SSDP `NOTIFY` a printer repeats on UDP `2021` and `1990`, when its `Location` is the address that sent it | Host, `macvlan` or `ipvlan` |
-| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
+| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, PrusaLink on a Raspberry Pi, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
 | Elegoo broadcast (beta) | Centauri Carbon and Carbon 2 | Answers to one broadcast on UDP `3000` and `52700` | Host, `macvlan` or `ipvlan` |
 | Address search | Moonraker, OctoPrint, PrusaLink, UltiMaker, stock Creality, Centauri Carbon and Carbon 2 | A known answer to a read without credentials on TCP `80`, `5000`, `7125` and `9999`, and UDP `3000` and `52700` | Any |
 
 Duet, Flashforge and Raise3D have no answer that identifies them without a login,
-so add them by hand. So is PrusaLink on a Raspberry Pi, whose login prompt does
-not name the program. A stock Creality printer that also runs Moonraker is offered
+so add them by hand. An address search does not find PrusaLink on a Raspberry Pi
+either, because its login prompt does not name the program. It is found by its
+announcement, which it makes under OctoPrint's service for older slicers.
+
+A stock Creality printer that also runs Moonraker is offered
 as Moonraker. A K2, K2 Pro or K2 Plus that also names its model on port `9999` is
 offered with the [Creality K2 family](#creality-k2-family) setup.
 
@@ -120,9 +128,9 @@ has been tried on a printer, only on emulators.
 | --- | --- | --- |
 | Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled. The start counts once the printer shows that file printing, within 15 seconds. | Pause, continue, cancel |
 | Creality K1 family, stock LAN | HTTP upload on port 80, then look up the exact file and start over WebSocket on port 9999 | Pause, resume, stop |
-| Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32 | M25, M24, M0 |
-| UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
-| Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job | Pause, resume, stop |
+| Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32. The start counts once the board answers that it selected that file. | M25, M24, M0. The board only cancels a paused print, so cancelling a running one pauses it first. |
+| UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort. Each is sent only in a state that allows it, because firmware 8.0 can stop with an error when a pause arrives while a print resumes. |
+| Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job if the printer is idle. While it shows a finished print it takes no new one: close that view at the printer. | Pause, resume, stop |
 
 Other models of these brands stay read-only.
 
@@ -224,11 +232,16 @@ PrintStash does not offer the action.
 A Flashforge printer can accept a start and not carry it out. If it does not show
 the file printing in time, the outcome is uncertain: check the printer, then
 resolve the job. The 15 seconds have not been measured on a printer. A model that
-reports leveling as another state may need longer.
+reports leveling as another state may need longer. The only
+[recording](https://github.com/danm1989/spoolio-orcaslicer/issues/25#issuecomment-7911577626)
+found of a Flashforge preparing a print, a Creator 5 Pro on firmware 2.0.0, shows
+it as printing with the whole file name while it still heats.
 
 On a stock Creality printer, PrintStash reads the file list (up to 16 MiB) before
 the start. A busy printer, a missing file, a longer list or a printer that stops
-answering is reported as such, and nothing is started. When the printer reports a
+answering is reported as such, and nothing is started. A list without the file is
+asked again for up to 8 seconds, because a new upload can take a moment to appear.
+When the printer reports a
 connected CFS, PrintStash never starts a print through this connection, not even
 one with a single filament: it cannot choose a CFS slot yet. The queued job waits
 with that reason. Start it on the printer. None of this has been tried on a printer.
@@ -846,11 +859,17 @@ These states also count as a print in progress:
 
 - **PrusaLink:** Attention and Error. Both wait for a person and can hide a print
   that has not ended. A job in Attention shows as paused, as Prusa's own
-  firmware reports it.
+  firmware reports it. Busy counts too: loading filament or a self-test at the
+  printer shows as printing, without a file.
 - **Elegoo:** homing, file and printer checks, levelling, preheating and
   resonance testing. The same steps run from the printer's menu refuse a start
   until they end.
 - **OctoPrint:** a cancel that has not finished.
+
+An OctoPrint whose printer is off or not connected yet shows as offline. A queued
+job waits for it, and a direct start is refused with `printer_not_ready`. OctoPrint
+ends a print whose connection is lost, so the job fails, at the latest when the
+printer is connected again.
 
 What happens when the printer does not answer within five seconds, or answers
 with an error, depends on whether the printer itself refuses a start while it
@@ -977,10 +996,18 @@ PrintStash can mark a previously listed file as missing. If the printer reports
 an error or sends a damaged listing, the Files tab keeps the last confirmed
 inventory. Retry the sync when the printer can return a complete list.
 
-For OctoPrint and PrusaLink, a folder must include its contents. An explicit
-empty list confirms that the folder is empty. A folder entry without its list
-of children leaves the contents unknown and stops the sync. PrusaLink can
-still identify a file by its short name when its display label is missing.
+For OctoPrint and PrusaLink, an explicit empty list confirms that a folder is
+empty. An OctoPrint folder without its list of children leaves the contents
+unknown and stops the sync. PrusaLink lists folders without what they hold, so
+PrintStash asks for each one. If one of them cannot be read, or there are more
+than 500, the sync stops.
+
+Files on PrusaLink appear under their full names. Prusa's own firmware also
+gives each a short name such as `BRACKE~1.BGC`, which PrintStash uses only when
+the full name is missing. An inventory saved by an older PrintStash can still
+show short names until the next sync. You can start such a file, and its job takes
+the full name once the printer reports it. A job that was printing during the update
+also takes the full name, or the folder on OctoPrint.
 
 PrintStash links a listed file to a Library Revision by the first evidence that
 fits:
@@ -1302,7 +1329,7 @@ Safety rules:
   Developer Mode, choose **Resume routing**, then retry the job.
 - A print cancelled at the printer is recorded as cancelled. The printer can report
   a failure first and name the cancellation seconds later, so PrintStash waits up
-  to 10 seconds before it records a failure that has no error code. A failure with
+  to 20 seconds before it records a failure that has no error code. A failure with
   a code is recorded at once.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
@@ -1475,7 +1502,12 @@ filename stays the same.
 Raw G-code commands and measured filament consumption are not supported.
 PrusaLink's job ID tells a reprint finished while PrintStash was disconnected
 apart from the previous run of the same file. PrusaLink keeps no job history, so
-a run that starts and ends while PrintStash is away is not recorded.
+a run that starts and ends while PrintStash is away is not recorded. It also
+forgets the job the moment a print ends, and then shows only Finished or
+Stopped. PrintStash can tell which job that was only if it was watching.
+
+PrusaLink does not say which tool or MMU slot is printing. The temperature of a
+multi-tool XL is that of its active tool.
 BGCODE is validated locally before transfer, keeps its `.bgcode` suffix, and is
 uploaded as `application/octet-stream`; upload never implies start. Other
 providers remain plain-text-only until their capability contract declares
@@ -1540,6 +1572,23 @@ Any other unexpected acknowledgement leaves the outcome uncertain. Check the
 printer before using **Resolve print outcome** in the queue’s **Recent**
 view. An idle printer may already have finished the print.
 
+A Carbon that levels the bed first can take about eight minutes before it names
+the file it prints. PrintStash shows it as printing and keeps the job it sent.
+
+The Carbon 2 ends a failed and a cancelled print with the same step.
+PrintStash reads the state of the print itself to record the first as failed.
+If the step arrives first, PrintStash waits up to two seconds for that state and
+then records a cancelled print.
+While the Carbon 2 changes filament during a print, the print stays shown as
+printing. Loading or unloading filament from the printer's menu keeps queued
+prints waiting until it ends.
+
+Both models accept few connections at once: a Carbon refuses the sixth, and
+owners report between two and four for a Carbon 2. The Elegoo app, the slicer and
+other tools count too. When the printer has no room, PrintStash reports a
+connection error and sends nothing. Close another client, or restart the printer
+if the error stays. None of this has been tried on a printer by this project.
+
 Both models keep a task history. PrintStash reads it only while the printer is
 not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
 task's ID tells a reprint apart from the previous run.
@@ -1578,12 +1627,56 @@ measurements, replaces identifying data and uses synthetic names, times and
 credentials. A replay verifies the client against those inputs. Physical
 validation is tracked [separately](#hardware-validation-log).
 
+### Bambu Lab
+
+`backend/tests/fakes/bambu_run.py` plays one job from start to end as a printer
+reports it, and `mock_bambu.py` carries it over the emulated MQTT connection. The
+messages are written for the tests, with invented values. No recording is copied.
+A P1 or A1 sends one full report and then only changes. An X1, P2 or H2 repeats
+everything, with the old values nothing has replaced yet.
+
+| Behaviour | Evidence |
+| --- | --- |
+| Changes only, pause and stop | [P1S pause and stop](https://github.com/sirmeili/rollcall/tree/bdc8a43f5557ce0d7d29092d267a67c598921072/server/tests/printer/reports) from Bambu Studio |
+| `project_file` names the next job while the state is still the old one, then `PREPARE` with the new IDs and `RUNNING` | [P1S 01.10.00.00 message logs](https://github.com/Rdiger-36/HaspelSync/issues/146) |
+| `PREPARE` and `RUNNING` with the file name and no job name | [A1 01.06.00.00 log](https://github.com/maziggy/bambuddy/issues/1078) |
+| The new name in a status that still says `FINISH`, for 48 to 210 seconds | H2D and H2D Pro 01.01.00.00: [first report](https://github.com/maziggy/bambuddy/issues/1078), [log with three starts](https://github.com/maziggy/bambuddy/issues/1157) |
+| `PREPARE`, then `FINISH` with code `0500-4008` and no print | The same H2D Pro log. Bambu's text for the code is "Starting task failed" |
+| `FINISH` to `RUNNING` without `PREPARE`, with the old layer in the first report | [H2S 01.02.00.00](https://github.com/maziggy/bambuddy/issues/3317) |
+| A stop reports `FAILED` first and its code 4 to 8 seconds later, then repeats the code in every report | [H2D stop](https://github.com/persano/bamboo-network-plugin/issues/32) and [H2D 01.03.00.00 log](https://github.com/maziggy/bambuddy/issues/1078) |
+| A code left from before a start is still in the first `RUNNING` reports | The H2D Pro log above |
+| A start without Developer Mode is repeated with `err_code` and no `result` | [Refused start](https://github.com/hapo31/pi_wedge/issues/10). Bambu publishes no text for this code |
+| `result` `FAIL` with the reason `ERROR STATE` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72) |
+| `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
+
+The A1 mini follows the P1S messages, and the X1C and P2S follow the H2 ones. Only
+single reports of those three were found, not a whole job. Trays, nozzles and
+AMS numbers were compared with [one report per model](https://github.com/greghesp/ha-bambulab/tree/f68d1d3a58fb8f871b51065f0c412b3b0df71194/custom_components/bambu_lab/pybambu/mock_data).
+
+### Elegoo Centauri
+
+`backend/tests/fakes/mock_centauri.py` simulates both models for the tests. The
+messages have the shape of the recordings below, with invented values. No capture
+is stored.
+
+| Behaviour | Evidence |
+| --- | --- |
+| Carbon status and attributes, and a printer at rest that keeps the last code without a file or task | [Read-only capture](https://github.com/TigerTag-Project/TigerTag-Studio-Manager/issues/41), firmware 1.4.49 |
+| Carbon start with bed levelling, without a file name for minutes | Two owners' observations, firmware [1.4.46](https://github.com/bjan/pycentauri/issues/2) and [1.4.49](https://github.com/bjan/pycentauri/issues/2#issuecomment-5377365248) |
+| Carbon refuses a sixth connection with HTTP 500 | [Owner's report](https://github.com/elegooofficial/CentauriCarbon/issues/30), firmware 1.4.49 |
+| Carbon 2 messages at the end of a completed print | [Capture of one print](https://github.com/spooler-v2/spooler-v2/pull/66), firmware 02.01.01.13. The failed ending is built from the same report's description of the firmware |
+| Carbon 2 registration, its refusal and the states of a print | [Protocol notes](https://github.com/danielcherubini/elegoo-homeassistant/blob/5db6c8a2c0f06f33afc750cee1b870a49e95c91a/docs/CC2_PROTOCOL.md) |
+| Carbon 2 stays in its printing state while a Canvas swaps filament | [Owner's notes](https://github.com/runnane/elegoo-web/blob/8b80bbd07d3a903eece133dade1712eb7036edab/.github/lessons-learned.md), firmware 01.03.01.89 |
+
 ### Flashforge
 
 Run `printstash_core_testkit.mock_flashforge` with `--trace`. For a sequence,
 advance one reading with `POST /emulator/advance`. With
 `--start prints`, `ignores` or `refuses` it also takes uploads and answers a
-start that way. Those answers are synthetic.
+start that way. It refuses a start while it prints, and pauses, continues and
+cancels through the states in the
+[documented list](https://github.com/Parallel-7/flashforge-api-docs/wiki/State-Machines/885702f513425c7be378cdb3820e19b639051295).
+Those answers are synthetic.
 
 | Trace | Evidence |
 | --- | --- |
@@ -1594,6 +1687,48 @@ start that way. Those answers are synthetic.
 | `creator5-printing`, `creator5` | Separate [printing](https://github.com/fisromildojr/favo3d_vigia/blob/977fa18ac3aa23975bdb5a7bc2d0d185d0d95a9d/tests/captures/creator5_api.json) and [completed](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) samples with four toolheads |
 | `creator5-pro` | [Owner's tool change and cancellation sequence](https://github.com/danm1989/spoolio-orcaslicer/issues/25#issuecomment-8047561128) |
 
+### PrusaLink
+
+`printstash_core_testkit.mock_prusalink` plays the two programs called PrusaLink.
+`--storage-path /usb` is the one in Prusa's firmware for the MINI, MK3.5, MK3.9,
+MK4, XL and CORE One. `/local` is the one on a Raspberry Pi. All its values are
+synthetic.
+
+| Behaviour | Evidence |
+| --- | --- |
+| Printing, with a job in both answers | [CORE One with MMU3](https://github.com/sargonas/filabridge/issues/36), [CORE One](https://github.com/pubeldev/prusa_exporter/issues/114), [MINI+ 6.4.0](https://github.com/prusa3d/Prusa-Firmware-Buddy/issues/5217) |
+| Finished and stopped, without a job | The same CORE One and MINI+ reports |
+| Attention, with the job called paused and a refused resume | [CORE One 6.4.0](https://github.com/prusa3d/Prusa-Firmware-Buddy/issues/5488) |
+| Short and full file names | The CORE One reports, and [the firmware's job answer](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/link_content/basic_gets.cpp#L392-L463) |
+| Folders without their content, refusals and login prompts | The [firmware's API](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/link_content/prusa_link_api_v1.cpp) and [file answers](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/nhttp/file_info.cpp#L232-L263) |
+| Raspberry Pi answers and announcements | [PrusaLink's job answer](https://github.com/prusa3d/Prusa-Link/blob/f9c30a56109688ed5669c430b9dd2a595d57adf9/prusa/link/web/main.py#L566-L603), [file answers](https://github.com/prusa3d/Prusa-Link/blob/f9c30a56109688ed5669c430b9dd2a595d57adf9/prusa/link/web/files.py) and [announcements](https://github.com/prusa3d/Prusa-Link/blob/f9c30a56109688ed5669c430b9dd2a595d57adf9/prusa/link/service_discovery.py) |
+
+No recording was found for the MK4, MK3.9 or XL, nor for a Raspberry Pi. Their
+behaviour comes from the source alone. The emulator does not simulate a running
+transfer, an expired login or an unplugged USB drive.
+
+### OctoPrint
+
+`printstash_core_testkit.mock_octoprint` answers requests and pushes states and
+print events over the socket. `app.state.link` disconnects its printer. All its
+values are synthetic.
+
+| Behaviour | Evidence |
+| --- | --- |
+| State texts and flags, with the printer off or in error | [Three recorded states](https://community.octoprint.org/t/how-do-i-interpret-printer-state-string-in-my-plugin/16128) and [OctoPrint 1.11.3](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/printer/standard.py) |
+| `409` from `/api/printer` while the printer is off | [Printer API](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/server/api/printer.py) |
+| The job after a print, a cancel or a lost connection | [Printer state](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/printer/standard.py) and [job API](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/server/api/job.py) |
+| Push messages and login | [Push socket](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/server/util/sockjs.py) |
+
+No recording was found of Klipper behind OctoPrint, of a printer with several tools
+or of a plugin that changes these answers.
+
+### Announcements
+
+The Bambu Lab packet follows [published captures](https://gist.github.com/Alex-Schaefer/72a9e2491a42da2ef99fb87601955cc3).
+PrusaLink's services follow its source. Published answers of a Centauri Carbon 2
+were not found again for this comparison.
+
 ### Creality
 
 Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
@@ -1601,6 +1736,11 @@ the initial WebSocket greeting and subsequent changes, and sends only the answer
 to a heartbeat. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
 drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
 and start a file, and `--cfs` reports a connected CFS. Those three are synthetic.
+Every client receives every message, including file lists it did not ask for, as in
+the [K3 recordings](https://github.com/HoffmanEngineering/printlog-bridge/issues/87).
+A start gets no reply and shows as state 9 first, as in the K2 Pro recording. A
+pause, resume or stop shows state 6, 8 or 7 before its result, as in the
+[K2 recordings](https://github.com/sairaph/creality-k2-mcp/tree/25f789cc64b077db30c93f1742c44c9565b8585e/internal/printerstate/testdata).
 
 | Trace | Evidence |
 | --- | --- |
@@ -1614,14 +1754,21 @@ and start a file, and `--cfs` reports a connected CFS. Those three are synthetic
 
 - **Duet** uses an [MB6HC idle sample](https://github.com/DanalEstes/DuetWebAPI/issues/2#issuecomment-750845479)
   and synthetic job transitions based on the [DSF API](https://github.com/Duet3D/DuetSoftwareFramework/blob/7ad51f2c58c0e12537bd7ccac228b59303e70f2d/OpenAPI.yaml).
+  The status after a print has the shape of a [DSF 3.4.1 capture](https://forum.duet3d.com/post/290039).
+  The answers to M32, M25 and M0 follow console logs of a [good start](https://forum.duet3d.com/post/365451),
+  a [pause](https://forum.duet3d.com/post/335096) and a [refused cancellation](https://forum.duet3d.com/post/216319).
 - **UltiMaker** combines [printing counters](https://github.com/helloingob/Ultimaster/blob/231090a155db6502307087f02341c5ce033344f1/Ultimaster-API/src/test/resources/de/fhl/ultimaster/api/v1/response/print_job/PrintJobGetLive.json) with synthetic
   temperatures. Cleanup uses [a separate observation](https://github.com/Ultimaker/Cura/issues/1110#issuecomment-332885291).
   The optional history replay preserves the elapsed and estimated seconds
   from [four finished runs](https://github.com/helloingob/Ultimaster/blob/231090a155db6502307087f02341c5ce033344f1/Ultimaster-API/src/test/resources/de/fhl/ultimaster/api/v1/response/history/print_jobs/HistoryPrintJobsGetLive.json). The failure, cancellation
-  and unresolved history records are synthetic.
+  and unresolved history records are synthetic. Pause, resume and abort take the
+  object that [Cura 4.0](https://github.com/Ultimaker/Cura/blob/00e22d6c112bb5e750d115876b9b4d1cdc777c44/plugins/UM3NetworkPrinting/src/LegacyUM3PrinterOutputController.py#L32-L34)
+  sent. The [published schema](https://gist.github.com/SimonIT/ea672554e9d642b517202125b10d3b37)
+  shows a bare string instead, which owners report as refused.
 - **Raise3D** uses [a published running job and heater readings](https://github.com/ptro46/kore.io.raise3d/blob/c37ac8620e999322f870a335312ba8e8e61ecc40/README.md)
   and the [RaiseTouch login format](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/user/user.md). Pause, completion,
-  stop and expired-session transitions are synthetic.
+  stop and expired-session transitions are synthetic. Refusals and the busy state
+  after a control follow the [published job calls](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/set_job.md).
 
 ### Moonraker model profiles
 
@@ -1639,6 +1786,21 @@ and the missing `fan` object and Spoolman component from a
 [published K2 capture](https://github.com/sairaph/creality-k2-mcp/tree/25f789cc64b077db30c93f1742c44c9565b8585e/internal/moonraker/testdata).
 `--start-reply` can start the print and answer 400, as
 [Rinkhals](https://github.com/rinkhals-community/Rinkhals/tree/257d3f6/files/4-apps/home/rinkhals/apps/40-moonraker) does when it stops waiting.
+
+The emulator follows [Klipper](https://github.com/Klipper3d/klipper/tree/57330fa0a5b9e7d8ea73984a616f0a9f91470476/klippy)
+and [Moonraker](https://github.com/Arksine/moonraker/tree/44c800f5b01becb9d98e45ce5defc83baa16139f/moonraker)
+at these commits. Every value is invented, and nothing here was tried on a printer.
+
+| Emulator scene | Observed behavior it follows |
+| --- | --- |
+| Always | The WebSocket reports only the fields that changed, every 0.25 seconds. A cancel drops the progress to 0 and keeps the file. A pause shows before its macro answers. History lists a print from its start, with zeros and no end. |
+| `MockState.shut_down` | Klipper halts and `print_stats` goes on showing the print as paused. Only `webhooks` tells, as [a dashboard for generic Klipper](https://github.com/luke-kearney/klippyface/issues/36) and [one for the U1](https://github.com/bloodf/u1control/pull/286) report. |
+| `MockState.restart_moonraker` | History ends as `server_exit` or `interrupted` while Klipper prints on, as [a K1C owner](https://github.com/Arksine/moonraker/pull/1102) found. |
+| `cancel_clears_file` | The cancel macro also runs `SDCARD_RESET_FILE`, so the status goes from printing to standby. [Rinkhals](https://github.com/rinkhals-community/Rinkhals/blob/257d3f6eec77e84a99b07a327b0cebfe5721ed86/files/4-apps/home/rinkhals/apps/40-moonraker/kobra.py) shows a cancel the same way. |
+
+When Klipper shuts down, PrintStash fails the running job with the reason that
+Klipper gives, shows the printer as offline and refuses to start a print until
+Klipper is ready again.
 
 ## Hardware Validation Log
 

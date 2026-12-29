@@ -46,6 +46,7 @@ _STATES = {
     "cloud_slicing": "busy",
     "sending": "busy",
     "unzipping": "busy",
+    "loading": "busy",
 }
 
 
@@ -198,9 +199,9 @@ def _normalize(
     detail: Mapping[str, object], config: FlashForgeConfig
 ) -> dict[str, Any]:
     native = detail.get("status")
-    if not isinstance(native, str) or native not in _STATES:
+    if not isinstance(native, str) or not native:
         raise _invalid_response()
-    state = _STATES[native]
+    state = _STATES.get(native, "unknown")
     active = state in {"printing", "paused"}
     job = detail if active or state in {"complete", "cancelled"} else {}
     current, total = _layers(job) if active else (None, None)

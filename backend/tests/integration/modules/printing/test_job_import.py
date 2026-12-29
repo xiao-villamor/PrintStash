@@ -723,6 +723,7 @@ def _provider_run(
     print_duration_s: float | None = None,
     filament_used_mm: float | None = None,
     spools: tuple[RunSpools, ...] = (),
+    cut_short: bool = False,
 ) -> ProviderRun:
     return ProviderRun(
         filename=filename,
@@ -735,6 +736,7 @@ def _provider_run(
         print_duration_s=print_duration_s,
         filament_used_mm=filament_used_mm,
         spools=spools,
+        cut_short=cut_short,
     )
 
 
@@ -782,6 +784,22 @@ class TestPrinterWideImport:
         assert not any(result.imported for result in replay)
         jobs = _printer_attempts(db_session, printer)
         assert sorted(job.provider_job_id for job in jobs) == ["8", "9"]
+
+    def test_recognizes_an_octoprint_run_recorded_without_its_folder(
+        self, db_session, printer
+    ):
+        """PrintStash used to record only the name of a file in a folder."""
+        printer.provider = PrinterProvider.OCTOPRINT
+        db_session.add(printer)
+        db_session.commit()
+        _sync(db_session, printer, [_provider_run(filename="benchy.gcode")])
+
+        [result] = _sync(
+            db_session, printer, [_provider_run(filename="boats/benchy.gcode")]
+        )
+
+        assert result.imported is False
+        assert len(_printer_attempts(db_session, printer)) == 1
 
     def test_attributes_a_run_of_one_library_file(self, db_session, gcode, printer):
         [result] = _sync(db_session, printer, [_provider_run(run_id="9")])
@@ -1092,6 +1110,62 @@ class TestRecordedRunCompletion:
         # The attempt keeps the end PrintStash observed.
         assert job.finished_at == _instant(FIRST_START + 300)
         assert _failure(db_session, job) is None
+
+    @pytest.mark.parametrize(
+        ("state", "error", "energy_kwh", "end"),
+        [
+            pytest.param(PrintJobState.COMPLETED, None, None, SECOND_END, id="ended"),
+            pytest.param(
+                PrintJobState.FAILED,
+                "provider_job_disappeared",
+                0.2,
+                FIRST_END,
+                id="never-seen-to-end",
+            ),
+        ],
+    )
+    def test_a_record_cut_short_does_not_measure_a_print_that_went_on(
+        self,
+        db_session,
+        gcode,
+        printer,
+        make_print_job,
+        state,
+        error,
+        energy_kwh,
+        end,
+    ):
+        """Moonraker stopped at the first end, and the print at the second."""
+        job = make_print_job(
+            gcode,
+            printer=printer,
+            state=state,
+            source="vault",
+            error=error,
+            provider_job_id="17",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(SECOND_END),
+        )
+
+        _sync(
+            db_session,
+            printer,
+            [
+                _provider_run(
+                    outcome=RunOutcome.FAILED,
+                    status="server_exit",
+                    run_id="17",
+                    energy_kwh=0.2,
+                    cut_short=True,
+                )
+            ],
+        )
+
+        attempt = db_session.exec(select(ProductionAttempt)).one()
+        assert db_session.get_one(PrintJob, job.id).energy_kwh == energy_kwh
+        assert attempt.energy_kwh == energy_kwh
+        assert attempt.finished_at == _instant(end)
 
     def test_keeps_an_outcome_printstash_recorded(
         self, db_session, gcode, printer, make_print_job

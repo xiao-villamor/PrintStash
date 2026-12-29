@@ -507,6 +507,7 @@ class TestQueryStatus:
                     "print_stats": {
                         "state": "printing",
                         "filename": "cube.gcode",
+                        "short_filename": None,
                         "message": "",
                         "print_duration": 120,
                         "remaining_minutes": 6,
@@ -657,12 +658,69 @@ class TestNormalizeStatus:
         normalized = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
         snapshot = PrinterSnapshot.from_legacy_payload(normalized)
 
-        assert snapshot.filename == "TEST_1~1.BGC"
+        assert snapshot.filename == "Test 1.bgcode"
         assert snapshot.print.external_display_name == "Test 1.bgcode"
         assert snapshot.print.file_size == 72042
         assert snapshot.print.external_nozzle_diameter == 0.4
         assert snapshot.print.slicer_filament_g == 4.81
         assert snapshot.print.filament_used is None
+
+    @pytest.mark.parametrize(
+        ("file", "filename"),
+        [
+            pytest.param(
+                {"name": "GEAR~1.BGC", "display_name": "gear.bgcode", "path": "/usb"},
+                "gear.bgcode",
+                id="buddy",
+            ),
+            pytest.param(
+                {
+                    "name": "GEAR~1.BGC",
+                    "display_name": "gear.bgcode",
+                    "path": "/usb/SPAREP~1/A",
+                },
+                "SPAREP~1/A/gear.bgcode",
+                id="buddy-folder",
+            ),
+            pytest.param(
+                {
+                    "name": "gear.gcode",
+                    "display_name": "gear.gcode",
+                    "path": "/PrusaLink gcodes/gear.gcode",
+                },
+                "gear.gcode",
+                id="raspberry-pi",
+            ),
+            pytest.param(
+                {"name": "gear.gcode", "path": "/PrusaLink gcodes/sub/gear.gcode"},
+                "sub/gear.gcode",
+                id="raspberry-pi-folder",
+            ),
+            pytest.param(
+                {"name": "GEAR~1.BGC", "display_name": "", "path": "/usb"},
+                "GEAR~1.BGC",
+                id="no-long-name",
+            ),
+            pytest.param(
+                {"name": "GEAR~1.BGC", "display_name": "a/b.gcode"},
+                "GEAR~1.BGC",
+                id="separator-in-long-name",
+            ),
+            pytest.param(
+                {"name": "gear.gcode", "path": "usb/sub"},
+                "gear.gcode",
+                id="relative-path",
+            ),
+        ],
+    )
+    def test_names_the_file_a_listing_names(
+        self, file: dict[str, str], filename: str
+    ) -> None:
+        normalized = PrusaLinkClient._normalize_status(
+            PRINTING_STATUS, {**PRINTING_JOB, "file": file}
+        )
+
+        assert normalized["print_stats"]["filename"] == filename
 
     @pytest.mark.parametrize(
         ("flow", "expected"),
@@ -1262,6 +1320,66 @@ class TestListFiles:
         ]
 
     @pytest.mark.asyncio
+    async def test_asks_for_a_folder_listed_without_its_content(self) -> None:
+        client = make_client(
+            responding(
+                **{
+                    "/api/v1/files/local/": {
+                        "children": [
+                            {
+                                "name": "SPAREP~1",
+                                "display_name": "spare parts",
+                                "type": "FOLDER",
+                            },
+                            {"name": "cube.gcode", "type": "PRINT_FILE"},
+                        ]
+                    },
+                    "/api/v1/files/local/SPAREP~1": {
+                        "type": "FOLDER",
+                        "children": [{"name": "deep", "type": "FOLDER"}],
+                    },
+                    "/api/v1/files/local/SPAREP~1/deep": {
+                        "type": "FOLDER",
+                        "children": [{"name": "gear.gcode", "type": "PRINT_FILE"}],
+                    },
+                }
+            )
+        )
+
+        assert [item["path"] for item in await client.list_files()] == [
+            "cube.gcode",
+            "SPAREP~1/deep/gear.gcode",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_fails_when_a_folder_cannot_be_read(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/files/local/":
+                folder = {"name": "sub", "type": "FOLDER"}
+                return httpx.Response(200, json={"children": [folder]})
+            return httpx.Response(404 if "storage" in request.url.path else 500)
+
+        with pytest.raises(PrusaLinkError):
+            await make_client(handler).list_files()
+
+    @pytest.mark.asyncio
+    async def test_stops_at_folders_that_never_end(self) -> None:
+        asked: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(404)
+            asked.append(request.url.path)
+            folder = {"name": "sub", "path": "sub", "type": "FOLDER"}
+            return httpx.Response(200, json={"children": [folder]})
+
+        with pytest.raises(PrusaLinkError) as error:
+            await make_client(handler).list_files()
+
+        assert error.value.code == "provider_invalid_response"
+        assert len(asked) <= 500
+
+    @pytest.mark.asyncio
     async def test_reports_file_size_alongside_modification_time(self) -> None:
         client = make_client(
             responding(
@@ -1308,9 +1426,8 @@ class TestListFiles:
             )
         )
 
-        # PrusaLink reports 8.3 short names on FAT-formatted media; the display
-        # name is the one an operator can recognize.
-        assert (await client.list_files())[0]["filename"] == "cube.gcode"
+        (file,) = await client.list_files()
+        assert (file["path"], file["filename"]) == ("cube.gcode", "cube.gcode")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("display_name", [None, ""])
@@ -1336,7 +1453,7 @@ class TestListFiles:
         }
         client = make_client(responding(**{"/api/v1/files/local/": body}))
 
-        assert [row["path"] for row in await client.list_files()] == ["GEAR~1.BGC"]
+        assert [row["path"] for row in await client.list_files()] == ["gear.bgcode"]
 
     @pytest.mark.asyncio
     async def test_keeps_a_zero_modification_timestamp(self) -> None:

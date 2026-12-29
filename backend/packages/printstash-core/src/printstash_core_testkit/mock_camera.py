@@ -80,7 +80,8 @@ class Camera:
         self._last: tuple[tuple[object, ...], float, bytes] = ((), 0.0, b"")
 
     def progress(self) -> float:
-        return self.printer.status()["virtual_sdcard"]["progress"]
+        self.printer.status()
+        return self.printer.sim.progress()
 
     def start(self, name: str) -> None:
         if name not in self.printer.file_contents:

@@ -360,6 +360,22 @@ def watched_ultimaker_ids(session: Session, printer_id: int) -> set[str]:
     }
 
 
+def _facts_about(run: _Run, recorded: PrintJob | ProductionAttempt | None) -> _Run:
+    """What the run adds to its attempt.
+
+    A record that was cut short measured only a part of a print that PrintStash
+    saw end.
+    """
+    if (
+        recorded is None
+        or not run.run.cut_short
+        or recorded.state not in production_attempts.TERMINAL
+        or recorded.error in _OPERATIONAL_FAILURES
+    ):
+        return run
+    return replace(run, run=run.run.without_end(), finished_at=None)
+
+
 def _matches_observed_terminal(run: _Run, job: PrintJob) -> bool:
     if job.state is PrintJobState.FAILED and job.error in _OPERATIONAL_FAILURES:
         return False
@@ -404,6 +420,17 @@ def _selected_dispatch_match(
     # History may arrive long after dispatch. Only the printer's start time
     # establishes whether this run belongs to the confirmed command window.
     return (run.started_at - requested_at).total_seconds()
+
+
+def _recorded_names(filename: str, provider: PrinterProvider) -> set[str]:
+    """The names an attempt of this file can have, in lower case.
+
+    PrintStash used to record an OctoPrint file without its folder.
+    """
+    name = filename.lower()
+    if provider is PrinterProvider.OCTOPRINT:
+        return {name, revision_names.basename(name)}
+    return {name}
 
 
 def _pair_recorded_attempts(
@@ -458,7 +485,11 @@ def _pair_recorded_attempts(
                     continue
                 elif _id_match(run, job):
                     candidates.append((-2.0, run.index, job))
-        named = by_name.get(run.name, [])
+        named = [
+            job
+            for name in _recorded_names(run.name, provider)
+            for job in by_name.get(name, ())
+        ]
         if run.revision is not None:
             stored_name = run.revision.filename.lower()
             if stored_name != run.name:
@@ -798,7 +829,9 @@ def import_runs(
     revisions = _attributed_revisions(
         session, {run.filename for run in runs}, model_id, sentinel_model_id
     )
-    names = {run.filename.lower() for run in runs}
+    names = {
+        name for run in runs for name in _recorded_names(run.filename, printer.provider)
+    }
     logged_names = names | {
         revision.filename.lower() for revision in revisions.values()
     }
@@ -928,8 +961,9 @@ def import_runs(
     new_reports: dict[tuple[datetime, str | None], tuple[ReportedSpool, ...]] = {}
     profiles = None
     for run in selected:
-        reported = run.run
         recorded_job = pairs.get(run.index)
+        run = _facts_about(run, recorded_job)
+        reported = run.run
         if (
             printer.provider is PrinterProvider.ULTIMAKER
             and recorded_job is not None

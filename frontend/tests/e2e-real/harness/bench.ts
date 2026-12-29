@@ -18,7 +18,6 @@ export const emulatorOf = (home: string): string[] => [
   `--print-seconds=${PRINT_SECONDS}`,
   "--no-native-spoolman",
   `--moonraker-instance-id=${createHash("md5").update(home).digest("hex")}`,
-  "--announce-history-start",
 ];
 
 /** Where the emulator serves a printer by itself, without the network between. */

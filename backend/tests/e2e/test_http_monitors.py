@@ -5,11 +5,9 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
-from fastapi import Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import Response
 from printstash_core_testkit import mock_raise3d, mock_ultimaker
 from pydantic import SecretStr
-from starlette.datastructures import UploadFile
 
 from app.core.config import settings
 from app.core.time import utcnow
@@ -129,6 +127,11 @@ class TestHttpMonitors:
         paused = await observed_job(api, superuser_headers, printer_id, "paused")
         assert paused["id"] == printing["id"]
         assert device.logins == 1
+        device.status = "busy"
+        before = device.requests
+        async with asyncio.timeout(10):
+            while device.requests < before + 5:
+                await asyncio.sleep(0.05)
         device.tokens.clear()
         device.status = ending
         result = await observed_job(api, superuser_headers, printer_id, state)
@@ -268,33 +271,49 @@ class TestHttpMonitors:
             server.stop()
 
     @pytest.mark.asyncio
+    async def test_a_finished_view_on_raisetouch_receives_no_file(
+        self, api, superuser_headers, e2e_db, monkeypatch
+    ):
+        emulator, device = mock_raise3d.create_app(allow_writes=True)
+        device.status = "completed"
+        server = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                provider=PrinterProvider.RAISE3D,
+                raise3d_url=server.base_url,
+                raise3d_password=device.password,
+            )
+            monkeypatch.setitem(
+                settings.frozen.native_printer_queues,
+                f"raise3d:{printer.id}:{server.base_url}",
+                SecretStr("enabled"),
+            )
+            revision = a_gcode_artifact(e2e_db, "native")
+            get_backend().write_bytes(content.gcode(), revision.path)
+            queued = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={"file_id": revision.id, "printer_id": printer.id},
+            )
+            assert queued.status_code == 201, queued.text
+
+            assert await dispatch_next(build_provider_registry()) is None
+            assert (device.uploaded, device.starts) == (b"", 0)
+
+            device.status = "idle"
+            job_id = queued.json()["id"]
+            assert await dispatch_next(build_provider_registry()) == job_id
+            assert (device.uploaded, device.starts) == (content.gcode(), 1)
+        finally:
+            server.stop()
+
+    @pytest.mark.asyncio
     async def test_dispatches_paired_ultimaker(
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
         emulator, device = mock_ultimaker.create_app()
         device.status = "idle"
-        submissions = []
-
-        @emulator.post("/api/v1/print_job")
-        async def submit(request: Request):
-            if not request.headers.get("authorization", "").startswith(
-                'Digest username="user"'
-            ):
-                return Response(
-                    status_code=401,
-                    headers={
-                        "WWW-Authenticate": 'Digest realm="printer", nonce="test", qop="auth"'
-                    },
-                )
-            async with request.form() as form:
-                file = form["file"]
-                assert isinstance(file, UploadFile)
-                assert file.filename == form["jobname"]
-                submissions.append(await file.read())
-            device.status = "printing"
-            return JSONResponse(
-                {"uuid": "5005c92f-0c44-40ed-9b77-ab38024a0ef4"}, status_code=201
-            )
 
         server = start_server(emulator)
         try:
@@ -315,7 +334,7 @@ class TestHttpMonitors:
                 json={"file_id": revision.id, "start_print": False},
             )
             assert result.status_code == 409, result.text
-            assert not submissions
+            assert not device.submissions
             result = await api.post(
                 "/api/v1/fleet/queue",
                 headers=superuser_headers,
@@ -323,13 +342,26 @@ class TestHttpMonitors:
             )
             assert result.status_code == 201, result.text
             assert await dispatch_next(build_provider_registry()) == result.json()["id"]
-            assert submissions == [content.gcode()]
+            assert device.submissions == [content.gcode()]
             assert (
                 e2e_db.get_one(
                     PrintJob, result.json()["id"], populate_existing=True
                 ).error
                 is None
             )
+            device.advance()
+            for action, state in [
+                ("pause", "paused"),
+                ("resume", "printing"),
+                ("cancel", "aborted"),
+            ]:
+                response = await api.post(
+                    f"/api/v1/printers/{printer.id}/{action}", headers=superuser_headers
+                )
+                assert response.is_success, response.text
+                device.advance()
+                assert device.status == state
+            assert device.controls == ["pause", "print", "abort"]
         finally:
             await app.state.printer_hub.stop_all()
             server.stop()

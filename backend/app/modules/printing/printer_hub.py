@@ -183,6 +183,7 @@ def _merge_frame(
                 *PRINT_COUNTER_FIELDS,
                 "external_nozzle_diameter",
                 "remaining_minutes",
+                "run_first_seen_over",
             )
             if "speed_factor" in snapshot.get("gcode_move", {}):
                 changes["gcode_move"] = {
@@ -688,6 +689,7 @@ class PrinterHub:
         print_stats = snap.get("print_stats", {})
         reported_stats = changes.get("print_stats", {})
         facts = _reconciliation_facts(print_stats, status, client)
+        print_stats.pop("external_artifact_path", None)
         ms_state, vault_status = derive_printer_status(snap)
         if ms_state not in NO_ACTIVE_JOB_STATES:
             self._unsettled_idle.discard(printer_id)

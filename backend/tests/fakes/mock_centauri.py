@@ -2,9 +2,10 @@
 
 CC1 uses real SDCP v3 frames over loopback WebSocket, exercising pycentauri's
 transport, parsing, command envelopes, and status normalization. CC2 runs
-pycentauri's request, reply and timeout code over ``SimulatedCC2Broker``, a
-stand-in for the paho client: its connect needs an MQTT registration plus an HTTP
-serial-number bootstrap. ``FakeCentauriConnection`` replaces the whole connection.
+pycentauri's registration, request, reply and timeout code over
+``SimulatedCC2Broker``, a stand-in for the paho client and the broker behind it.
+``FakeCentauriConnection`` replaces the whole connection. The recordings the
+frames follow are listed in ``docs/provider-support.md``.
 
 ``start_faults`` decides what happens to the first start commands, one fault each,
 so a test can retry against a printer that answers normally afterwards.
@@ -15,17 +16,18 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
+from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any, Callable
 
+import pytest
+from paho.mqtt import client as paho
+from pycentauri import cc2 as cc2_transport
 from pycentauri import sdcp
-from pycentauri.cc2 import CC2Printer
-from pycentauri.client import Printer
 from pycentauri.models import PrintStatus, Status
-from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 from app.modules.printing.elegoo_centauri import ElegooCentauriError
@@ -45,6 +47,19 @@ _STATE_CODES = {
 # How often watch() pushes a status tick.
 PUSH_INTERVAL_S = 0.2
 MAINBOARD_ID = "MOCK-CENTAURI-MAINBOARD"
+TASK_ID = "00000000-0000-4000-8000-000000000001"
+
+CC1_MAX_CLIENTS = 5
+"""A sixth connection is refused until one of the five closes."""
+
+CC1_LEVELLING = {
+    "Status": int(PrintStatus.PREHEATING_COMPLETED),
+    "Filename": "",
+    "TaskId": "",
+    "Progress": 0,
+    "CurrentTicks": 0,
+}
+"""What a Carbon says of a print it is levelling the bed for: nothing names it yet."""
 
 
 class StartFault(Enum):
@@ -74,9 +89,11 @@ _FULL_PUSH_PERIOD_S = 5.0
 
 
 def _status_payload(sim: PrintSim) -> dict[str, Any]:
+    """One SDCP status. A printer at rest keeps the last code, but not the job."""
     sim.progress()
     active = sim.is_active()
     return {
+        "CurrentStatus": [1 if active else 0],
         "TempOfNozzle": 210.0 if active else 25.0,
         "TempTargetNozzle": 210.0 if active else 0.0,
         "TempOfHotbed": 60.0 if active else 25.0,
@@ -84,12 +101,13 @@ def _status_payload(sim: PrintSim) -> dict[str, Any]:
         "TempOfBox": 32.0 if active else 22.0,
         "CurrentFanSpeed": {"ModelFan": 58 if active else 0, "BoxFan": 68},
         "PrintInfo": {
-            "Status": _STATE_CODES.get(sim.state, int(PrintStatus.ERROR)),
-            "Filename": sim.filename,
-            "Progress": round(sim.progress() * 100),
-            "CurrentTicks": sim.elapsed(),
+            "Status": _STATE_CODES[sim.state],
+            "Filename": sim.filename if active else "",
+            "TaskId": TASK_ID if active else "",
+            "Progress": round(sim.progress() * 100) if active else 0,
+            "CurrentTicks": sim.elapsed() if active else 0,
+            "TotalTicks": sim.total_seconds,
         },
-        "Message": sim.message,
     }
 
 
@@ -105,13 +123,26 @@ class RunningCentauriServer:
         self._thread.join(timeout=10)
 
 
+def _cc1_push(kind: str, content: dict[str, Any]) -> str:
+    """A message the Carbon sends by itself: the content is not under ``Data``."""
+    return json.dumps(
+        {
+            kind: content,
+            "MainboardID": MAINBOARD_ID,
+            "TimeStamp": 89654,
+            "Topic": f"sdcp/{kind.lower()}/{MAINBOARD_ID}",
+        }
+    )
+
+
 def start_cc1_server(
     sim: PrintSim,
     *,
     start_faults: Sequence[StartFault] = (),
     after_answer: list[Callable[[], None]] | None = None,
     first_push: FirstPush = FirstPush.AT_ONCE,
-    print_counters: dict[str, int] | None = None,
+    print_info: Mapping[str, object] | None = None,
+    max_clients: int = CC1_MAX_CLIENTS,
 ) -> RunningCentauriServer:
     """Run SDCP v3 over a real loopback WebSocket for CC1 tests.
 
@@ -119,6 +150,8 @@ def start_cc1_server(
     after a subscription (Cmd 512). ``first_push`` is how a real Carbon can be
     late or, as pycentauri saw on V0.3.0-o, never push at all.
     Each ``after_answer`` step runs once, just before the next status is sent.
+    ``print_info`` replaces fields of the job in every status, ``CC1_LEVELLING``
+    for one.
     """
     steps = [] if after_answer is None else after_answer
     starts: list[str] = []
@@ -130,11 +163,9 @@ def start_cc1_server(
     async def send_status(ws) -> None:  # noqa: ANN001
         while steps:
             steps.pop()()
-        status = {"MainboardID": MAINBOARD_ID, **_status_payload(sim)}
-        if print_counters is not None:
-            status["PrintInfo"].update(print_counters)
-        topic = f"sdcp/status/{MAINBOARD_ID}"
-        await ws.send(json.dumps({"Id": MAINBOARD_ID, "Topic": topic, "Data": status}))
+        status = _status_payload(sim)
+        status["PrintInfo"].update(print_info or {})
+        await ws.send(_cc1_push("Status", status))
 
     async def push(ws, period: float) -> None:  # noqa: ANN001
         if first_push is FirstPush.AFTER_A_FULL_PERIOD:
@@ -153,18 +184,7 @@ def start_cc1_server(
             await asyncio.gather(*pushing, return_exceptions=True)
 
     async def answer(ws, pushing) -> None:  # noqa: ANN001
-        await ws.send(
-            json.dumps(
-                {
-                    "Id": MAINBOARD_ID,
-                    "Topic": f"sdcp/attributes/{MAINBOARD_ID}",
-                    "Data": {
-                        "MainboardID": MAINBOARD_ID,
-                        "Attributes": {"MainboardID": MAINBOARD_ID},
-                    },
-                }
-            )
-        )
+        await ws.send(_cc1_push("Attributes", {"MainboardID": MAINBOARD_ID}))
         async for raw in ws:
             message = json.loads(raw)
             data = message.get("Data", {})
@@ -212,9 +232,16 @@ def start_cc1_server(
                 period = command_data["TimePeriod"] / 1000
                 pushing.append(asyncio.create_task(push(ws, period)))
 
+    def admit(connection, _request):  # noqa: ANN001, ANN202
+        if len(connection.server.connections) < max_clients:
+            return None
+        return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "too many client\n")
+
     async def run() -> None:
         try:
-            async with serve(handler, "127.0.0.1", 0, compression=None) as server:
+            async with serve(
+                handler, "127.0.0.1", 0, compression=None, process_request=admit
+            ) as server:
                 sockets = server.sockets
                 if not sockets:
                     raise RuntimeError("mock Centauri WebSocket has no bound socket")
@@ -240,72 +267,120 @@ def start_cc1_server(
     )
 
 
-def cc1_connector(port: int) -> Callable[[bool], Any]:
-    """Connect the real pycentauri client to a dynamically allocated fake port."""
-
-    async def connector(enable_control: bool) -> Printer:
-        printer = Printer("127.0.0.1", enable_control=enable_control)
-        printer._ws = await connect(  # type: ignore[attr-defined]
-            f"ws://127.0.0.1:{port}/websocket", max_size=None
-        )
-        printer._reader = asyncio.create_task(  # type: ignore[attr-defined]
-            printer._read_loop(),  # type: ignore[attr-defined]
-            name=f"pycentauri-reader-127.0.0.1:{port}",
-        )
-        return printer
-
-    return connector
-
-
 _CC2_STATUS = {
-    "standby": (1, 0),
-    "printing": (2, 0),
-    "paused": (2, 2502),
-    "complete": (2, 2077),
-    "cancelled": (2, 2504),
-    "error": (6, 0),
+    "standby": (1, 0, ""),
+    "printing": (2, 2075, "printing"),
+    "paused": (2, 2502, "paused"),
+    "complete": (1, 2077, ""),
+    "cancelled": (1, 2504, ""),
+    "error": (1, 2504, ""),
 }
+"""Machine status, step and the job's own state for each ``PrintSim.state``.
+
+The Carbon 2 is idle again within a second of any end, so a question only sees that.
+"""
+
+CC2_COMPLETES: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2077}},
+    {"print_status": {"print_duration": 0, "remaining_time_sec": 0}},
+    {"machine_status": {"status": 1}},
+    {"print_status": {"state": "complete", "print_duration": 600}},
+    {"print_status": {"state": ""}},
+)
+CC2_FAILS: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}, "print_status": {"state": "error"}},
+    {"machine_status": {"status": 1}},
+    {"print_status": {"state": ""}},
+)
+"""The pushes of that second, in order. A cancelled print ends at step 2504 too."""
+CC2_FAILS_STEP_FIRST: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}},
+    {"print_status": {"print_duration": 0, "remaining_time_sec": 0}},
+    {"machine_status": {"status": 1}},
+    {"print_status": {"state": "error", "print_duration": 600}},
+    {"print_status": {"state": ""}},
+)
+"""A failure told in the order that the recorded completion has."""
+CC2_STOPS_UNEXPLAINED: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}},
+    {"machine_status": {"status": 1}},
+)
+"""A stop that the printer never gives a reason for."""
+CC2_CANCELS: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}},
+    {"machine_status": {"status": 1}},
+    {"print_status": {"state": "cancelled"}},
+    {"print_status": {"state": ""}},
+)
 
 
 class SimulatedCC2Broker:
-    """The printer behind the broker: takes each publish and answers its topic."""
+    """The printer behind the broker: takes each publish and answers its topic.
+
+    ``full`` is a printer that already serves all the clients it accepts. It
+    lets another one connect and refuses its registration.
+    """
 
     def __init__(
         self,
         sim: PrintSim,
         *,
         start_faults: Sequence[StartFault] = (),
+        access_code: str = "mock",
+        full: bool = False,
     ) -> None:
         self.sim = sim
         self.start_faults = start_faults
+        self.access_code = access_code
+        self.full = full
         self.starts: list[str] = []
+        self.sessions: list[_CC2Session] = []
 
-    async def connect(self, host: str, *, enable_control: bool = False) -> CC2Printer:
-        """A registered pycentauri client whose MQTT transport is this broker."""
-        printer = CC2Printer(
-            host,
-            enable_control=enable_control,
-            access_code="mock",
-            serial_number=MAINBOARD_ID,
-            mainboard_id=MAINBOARD_ID,
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Let pycentauri's own connect reach this broker."""
+
+        def client(**_options: object) -> _CC2Session:
+            return _CC2Session(self)
+
+        async def serial(*_args: object) -> str:
+            return MAINBOARD_ID
+
+        library = SimpleNamespace(
+            Client=client,
+            CallbackAPIVersion=paho.CallbackAPIVersion,
+            MQTTv311=paho.MQTTv311,
         )
-        printer._loop = asyncio.get_running_loop()
-        printer._mqtt = _CC2Session(self, printer)
-        return printer
+        monkeypatch.setattr(cc2_transport, "mqtt", library)
+        monkeypatch.setattr(cc2_transport, "_fetch_serial", serial)
+
+    def push(self, *deltas: dict[str, Any]) -> None:
+        """Send each partial status to every client, as the firmware does."""
+        for session in self.sessions:
+            for delta in deltas:
+                session.deliver(
+                    f"elegoo/{MAINBOARD_ID}/api_status",
+                    {"method": 6000, "result": delta},
+                )
 
     def handle(self, method: int, params: dict[str, Any]) -> dict[str, Any] | None:
         """The result of one request, or None when no reply is sent."""
         self.sim.progress()
         if method == 1002:
-            status, sub_status = _CC2_STATUS[self.sim.state]
+            status, sub_status, job = _CC2_STATUS[self.sim.state]
+            active = self.sim.is_active()
             return {
                 "error_code": 0,
                 "machine_status": {
                     "status": status,
                     "sub_status": sub_status,
-                    "progress": round(self.sim.progress() * 100),
+                    "progress": round(self.sim.progress() * 100) if active else 0,
                 },
-                "print_status": {"filename": self.sim.filename},
+                "print_status": {
+                    "state": job,
+                    "filename": self.sim.filename if active else "",
+                    "uuid": TASK_ID if active else "",
+                    "print_duration": round(self.sim.elapsed()),
+                },
             }
         if method == 1020:
             fault = _fault_of_next(self.start_faults, self.starts)
@@ -321,29 +396,54 @@ class SimulatedCC2Broker:
 
 
 class _CC2Session:
-    """The part of ``paho.mqtt.client.Client`` a registered CC2Printer uses."""
+    """The part of ``paho.mqtt.client.Client`` a CC2Printer uses."""
 
-    def __init__(self, broker: SimulatedCC2Broker, printer: CC2Printer) -> None:
+    on_connect: Callable[..., None]
+    on_message: Callable[..., None]
+    on_disconnect: Callable[..., None]
+
+    def __init__(self, broker: SimulatedCC2Broker) -> None:
         self._broker = broker
-        self._printer = printer
+        self._code = ""
+
+    def username_pw_set(self, _username: str, password: str) -> None:
+        self._code = password
+
+    def connect_async(self, _host: str, _port: int, *, keepalive: int) -> None:
+        return None
+
+    def loop_start(self) -> None:
+        accepted = self._code == self._broker.access_code
+        self.on_connect(self, None, None, 0 if accepted else "Not authorized", None)
+
+    def subscribe(self, _topic: str, *, qos: int) -> None:
+        self._broker.sessions.append(self)
 
     def publish(self, topic: str, body: str, qos: int = 0) -> None:
         request = json.loads(body)
+        if topic.endswith("/api_register"):
+            refusal = "too many clients" if self._broker.full else "ok"
+            reply = {"client_id": request["client_id"], "error": refusal}
+            serial = topic.removesuffix("/api_register")
+            self.deliver(f"{serial}/{request['request_id']}/register_response", reply)
+            return
+        if self._broker.full or "method" not in request:
+            return
         result = self._broker.handle(request["method"], request["params"])
         if result is None:
             return
-        reply = {"id": request["id"], "method": request["method"], "result": result}
-        self._printer._on_message(
-            self,
-            None,
-            SimpleNamespace(
-                topic=topic.replace("api_request", "api_response"),
-                payload=json.dumps(reply),
-            ),
+        self.deliver(
+            topic.replace("api_request", "api_response"),
+            {"id": request["id"], "method": request["method"], "result": result},
         )
 
+    def deliver(self, topic: str, message: dict[str, Any]) -> None:
+        sent = SimpleNamespace(topic=topic, payload=json.dumps(message))
+        self.on_message(self, None, sent)
+
     def disconnect(self) -> None:
-        return None
+        if self in self._broker.sessions:
+            self._broker.sessions.remove(self)
 
     def loop_stop(self) -> None:
         return None
@@ -398,18 +498,11 @@ class FakeCentauriConnection:
 
 
 def make_connector(
-    sim: PrintSim,
-    *,
-    expected_access_code: str | None = None,
-    given_access_code: str | None = None,
-    fail_transport: bool = False,
-    fail_after_connects: int | None = None,
+    sim: PrintSim, *, fail_after_connects: int | None = None
 ) -> tuple[Callable[[bool], Any], FakeCentauriConnection]:
     """Build a ``Connector`` closure plus the connection it will hand back.
 
-    Pass ``expected_access_code``/``given_access_code`` to simulate a Carbon 2
-    access-code check (real firmware rejects the handshake with an
-    "access code" error); ``fail_transport`` simulates a network-layer drop.
+    ``fail_after_connects`` drops the network after that many connections.
     """
     connection = FakeCentauriConnection(sim)
     connect_count = 0
@@ -420,17 +513,8 @@ def make_connector(
         # is responsible for translating transport/auth failures into
         # ElegooCentauriError itself — `_with_connection`'s try/except only
         # wraps `action(connection)`, not the connect call.
-        if fail_transport or (
-            fail_after_connects is not None and connect_count >= fail_after_connects
-        ):
+        if fail_after_connects is not None and connect_count >= fail_after_connects:
             raise ElegooCentauriError("simulated connection refused")
-        if (
-            expected_access_code is not None
-            and given_access_code != expected_access_code
-        ):
-            raise ElegooCentauriError(
-                "access code rejected by printer", code="provider_authentication_failed"
-            )
         connect_count += 1
         return connection
 

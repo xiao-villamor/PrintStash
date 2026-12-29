@@ -651,11 +651,25 @@ class TestCrealityLan:
             await client(PRINTING).subscribe_snapshots(fail)
 
     @pytest.mark.parametrize(
-        "unsafe", ["../demo.gcode", "f\nx", ".", "/etc/test", 123, "x" * 4097]
+        "unsafe", ["../demo.gcode", "f\nx", ".", "/", f"{ROOT}/a//b", 123, "x" * 4097]
     )
     async def test_limits_data_from_filenames(self, unsafe) -> None:
         with pytest.raises(ProviderError, match="invalid_response"):
             await client({**PRINTING, "printFileName": unsafe}).query_snapshot()
+
+    @pytest.mark.parametrize(
+        ("path", "filename"),
+        [
+            pytest.param(f"{ROOT}/toys/demo.gcode", "toys/demo.gcode", id="subfolder"),
+            pytest.param("/media/usb/a b.gcode", "/media/usb/a b.gcode", id="usb"),
+        ],
+    )
+    async def test_keeps_reading_a_print_from_another_folder(
+        self, path, filename
+    ) -> None:
+        snapshot = await client({**PRINTING, "printFileName": path}).query_snapshot()
+
+        assert (snapshot.state, snapshot.filename) == ("printing", filename)
 
     @pytest.mark.parametrize(
         ("code", "state"),
@@ -843,6 +857,7 @@ class TestStartListedFile:
 
         async def run(device: Socket) -> None:
             monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+            monkeypatch.setattr(creality_lan, "_UPLOAD_INDEXING_S", 0)
 
             async def printing(_self: CrealityLanClient) -> PrinterSnapshot:
                 return await original(client(PRINTING))
@@ -963,6 +978,26 @@ class TestStartListedFile:
         assert error.value.code == reason
         assert START not in device.commands
 
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            pytest.param({"state": 1}, StartRefusal.BUSY, id="print"),
+            pytest.param({"cfsConnect": 1}, "feed_mapping_unsupported", id="cfs"),
+            pytest.param(TimeoutError(), StartRefusal.NO_ANSWER, id="lost"),
+        ],
+    )
+    async def test_a_wait_for_the_upload_notices_a_change(
+        self, monkeypatch, change, reason
+    ) -> None:
+        device = Socket({"state": 0}, {"retGcodeFileInfo2": []}, change, LISTED)
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+
+        with pytest.raises(ProviderError) as error:
+            await NativeQueue(CrealityLanConfig(URL), "enabled").start("demo.gcode")
+
+        assert error.value.code == reason
+        assert START not in device.commands
+
     async def test_a_connection_lost_with_the_start_is_uncertain(
         self, start, monkeypatch
     ) -> None:
@@ -980,6 +1015,23 @@ class TestStartListedFile:
             await start(device)
 
         assert error.value.code == "dispatch_outcome_unknown"
+        assert device.commands[1:] == [START]
+
+    async def test_a_failed_reading_does_not_end_the_confirmation(
+        self, monkeypatch
+    ) -> None:
+        device = Socket({"state": 0}, LISTED)
+        monkeypatch.setattr(creality_lan, "_DirectConnection", device.connect)
+        original = CrealityLanClient.query_snapshot
+        readings = iter([OSError(), PRINTING])
+
+        async def read(_self: CrealityLanClient) -> PrinterSnapshot:
+            return await original(client(next(readings)))
+
+        monkeypatch.setattr(CrealityLanClient, "query_snapshot", read)
+
+        await NativeQueue(CrealityLanConfig(URL), "enabled").start("demo.gcode")
+
         assert device.commands[1:] == [START]
 
     async def test_a_start_never_seen_printing_is_uncertain(self, monkeypatch) -> None:

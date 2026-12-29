@@ -18,6 +18,7 @@ from .conftest import make_client
 CANCELLED = 0x0300400C
 CANCELLED_ON_NEW_FIRMWARE = 0x0500400E
 CLOG = 0x03008004
+UNREADABLE = 0x05004003
 
 
 def _states(*reports):
@@ -90,7 +91,7 @@ class TestFollow:
     def test_tells_a_failure_with_its_own_code_at_once(self):
         assert _watched_failure(CLOG)[1] == "failed"
 
-    @pytest.mark.parametrize("elapsed", [0, 4.2, 9.9])
+    @pytest.mark.parametrize("elapsed", [0, 4.2, 8.2, 19.9])
     def test_a_cancellation_named_in_time_replaces_the_failure(self, elapsed):
         ending, _ = _watched_failure()
 
@@ -112,6 +113,43 @@ class TestFollow:
         ending, _ = _watched_failure()
 
         assert ending.follow("FAILED", 0, now=100 + elapsed) == told
+
+    def test_a_code_left_by_the_last_run_does_not_cancel_the_next(self):
+        ending = RunEnding()
+        for state in ("FAILED", "PREPARE", "RUNNING", "RUNNING"):
+            ending.follow(state, CANCELLED, now=0)
+        ending.follow("RUNNING", 0, now=1)
+
+        assert ending.follow("FAILED", CLOG, now=100) == "failed"
+
+    def test_a_cancellation_counts_again_after_the_old_code_is_cleared(self):
+        ending = RunEnding()
+        for state, error in (("FAILED", CANCELLED), ("RUNNING", CANCELLED), (None, 0)):
+            ending.follow(state, error, now=0)
+
+        assert ending.follow("FAILED", CANCELLED, now=100) == "cancelled"
+
+    @pytest.mark.parametrize("later", [0, CLOG])
+    def test_a_code_found_on_connecting_goes_when_the_run_outlives_it(self, later):
+        ending = RunEnding()
+        ending.follow("RUNNING", CANCELLED, now=0)
+        ending.follow("RUNNING", later, now=1)
+
+        assert ending.follow("FAILED", UNREADABLE, now=100) == "failed"
+
+    def test_a_code_found_on_connecting_counts_when_the_run_ends_with_it(self):
+        ending = RunEnding()
+        ending.follow("RUNNING", CANCELLED, now=0)
+
+        assert ending.follow("FAILED", None, now=4) == "cancelled"
+        assert ending.follow("FAILED", 0, now=6) == "cancelled"
+
+    def test_waits_when_the_failure_shows_only_an_older_code(self):
+        ending = RunEnding()
+        ending.follow("RUNNING", CLOG, now=0)
+
+        assert ending.follow("FAILED", CLOG, now=100) is None
+        assert ending.follow("FAILED", CANCELLED, now=108) == "cancelled"
 
     def test_does_not_hold_a_failure_already_told(self):
         ending, _ = _watched_failure()

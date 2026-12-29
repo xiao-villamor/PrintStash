@@ -54,7 +54,7 @@ async def listed(others: int) -> AsyncGenerator[tuple[NativeQueue, CrealityDevic
     emulator, device = create_app("k2")
     device.files = [f"{ROOT}/{index:060}.gcode" for index in range(others)]
     device.files.append(f"{ROOT}/cube.gcode")
-    device.heartbeat_seconds = 0.1
+    device.heartbeat_seconds = 5
     server = start_server(emulator)
     try:
         yield (
@@ -283,8 +283,8 @@ class TestCrealityLan:
     @pytest.mark.parametrize(
         "scenario", ["legacy", "modern", "missing", "busy", "foreign"]
     )
-    async def test_starts_listed_file(self, scenario):
-
+    async def test_starts_listed_file(self, monkeypatch, scenario):
+        monkeypatch.setattr(creality_lan, "_UPLOAD_INDEXING_S", 0)
         emulator = FastAPI()
         commands = []
         root = "/usr/data/printer_data/gcodes"
@@ -401,41 +401,123 @@ class TestCrealityLan:
         assert device.starts == []
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("action", "initial", "params", "terminal"),
-        [
-            ("pause", 1, {"pause": 1}, 5),
-            ("resume", 5, {"pause": 0}, 1),
-            ("cancel", 1, {"stop": 1}, 4),
-            ("cancel", 5, {"stop": 1}, 4),
-            ("pause", 0, None, 0),
-        ],
-    )
-    async def test_confirms_live_control(self, action, initial, params, terminal):
-        emulator = FastAPI()
-        commands = []
+    async def test_lists_again_until_a_fresh_upload_appears(self):
+        async with listed(1) as (queue, device):
+            device.unindexed = 1
+            await queue.start("cube.gcode")
 
-        @emulator.websocket("/")
-        async def socket(ws: WebSocket):
-            await ws.accept()
-            await ws.send_json({"state": initial, "printId": "123"})
-            message = await ws.receive()
-            if message["type"] == "websocket.receive":
-                commands.append(json.loads(message["text"]))
-                await ws.send_json({"nozzleTemp": "225.0"})
-                await ws.send_json({"state": terminal})
+        assert device.starts == [f"{ROOT}/cube.gcode"]
 
+    @pytest.mark.asyncio
+    async def test_keeps_the_connection_of_a_start_open(self):
+        async with listed(1) as (queue, device):
+            device.drops_hurried_starts = True
+            await queue.start("cube.gcode")
+
+        assert device.starts == [f"{ROOT}/cube.gcode"]
+
+    @pytest.mark.asyncio
+    async def test_outlives_a_large_listing_asked_by_another_client(self):
+        emulator, device = create_app("finish")
+        device.files = [f"{ROOT}/{index:060}.gcode" for index in range(20_000)]
         server = start_server(emulator)
+        stop = asyncio.Event()
+        states = []
+
+        async def receive(snapshot: PrinterSnapshot) -> None:
+            if not states:
+                device.list_files()
+            states.append(snapshot.state)
+            if not device.advance():
+                stop.set()
+
         try:
-            queue = NativeQueue(
-                CrealityLanConfig(f"ws://127.0.0.1:{server.port}"), "enabled"
-            )
-            if params is None:
-                with pytest.raises(ProviderError):
-                    await queue.pause()
-                assert not commands
-            else:
-                await getattr(queue, action)()
-                assert commands == [{"method": "set", "params": params}]
+            client = CrealityLanClient(f"ws://127.0.0.1:{server.port}")
+            async with asyncio.timeout(10):
+                await client.subscribe_snapshots(receive, stop_event=stop)
         finally:
             server.stop()
+
+        assert (states[-1], device.connections) == ("standby", 1)
+
+
+@asynccontextmanager
+async def printing_in(state: int) -> AsyncGenerator[tuple[NativeQueue, CrealityDevice]]:
+    emulator, device = create_app()
+    device.frames = [{"state": state, "printId": "123"}]
+    server = start_server(emulator)
+    try:
+        yield (
+            NativeQueue(CrealityLanConfig(f"ws://127.0.0.1:{server.port}"), "enabled"),
+            device,
+        )
+    finally:
+        server.stop()
+
+
+@pytest.mark.asyncio
+class TestCrealityControl:
+    @pytest.mark.parametrize(
+        ("action", "initial", "command", "carrying_out"),
+        [
+            pytest.param("pause", 1, "pause", 6, id="pausing"),
+            pytest.param("resume", 5, "resume", 8, id="resuming"),
+        ],
+    )
+    async def test_confirms_a_command_the_printer_is_still_carrying_out(
+        self, action, initial, command, carrying_out
+    ):
+        async with printing_in(initial) as (queue, device):
+            await getattr(queue, action)()
+
+            assert device.greeting(device.position)["state"] == carrying_out
+            assert device.controls == [command]
+
+    @pytest.mark.parametrize(
+        "initial",
+        [
+            pytest.param(1, id="a-print"),
+            pytest.param(5, id="a-pause"),
+            pytest.param(6, id="while-pausing"),
+            pytest.param(8, id="while-resuming"),
+        ],
+    )
+    async def test_a_cancel_ends_when_the_printer_has_stopped(self, initial):
+        async with printing_in(initial) as (queue, device), asyncio.timeout(10):
+            cancelling = asyncio.create_task(queue.cancel())
+            while not device.controls:
+                await asyncio.sleep(0.01)
+            finished, _ = await asyncio.wait({cancelling}, timeout=0.5)
+            assert not finished
+
+            while device.advance():
+                pass
+            await cancelling
+
+            assert device.controls == ["stop"]
+
+    async def test_a_stop_that_never_ends_is_unconfirmed(self, monkeypatch):
+        monkeypatch.setattr(creality_lan, "_STOPPING_S", 0.2)
+        async with printing_in(1) as (queue, device), asyncio.timeout(10):
+            with pytest.raises(ProviderError) as error:
+                await queue.cancel()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert device.controls == ["stop"]
+
+    @pytest.mark.parametrize(
+        ("action", "state"),
+        [
+            pytest.param("pause", 0, id="pause-idle"),
+            pytest.param("pause", 6, id="pause-while-pausing"),
+            pytest.param("resume", 8, id="resume-while-resuming"),
+            pytest.param("cancel", 7, id="cancel-while-stopping"),
+        ],
+    )
+    async def test_sends_nothing_the_printer_cannot_act_on(self, action, state):
+        async with printing_in(state) as (queue, device):
+            with pytest.raises(ProviderError) as error:
+                await getattr(queue, action)()
+
+        assert error.value.code == "provider_command_rejected"
+        assert (device.controls, device.commands) == ([], 0)

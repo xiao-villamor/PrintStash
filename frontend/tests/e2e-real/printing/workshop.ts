@@ -43,7 +43,6 @@ export async function openWorkshop(
     printer: [
       "--no-native-spoolman",
       `--moonraker-instance-id=${randomUUID().replaceAll("-", "")}`,
-      "--announce-history-start",
       ...printer,
     ],
   });

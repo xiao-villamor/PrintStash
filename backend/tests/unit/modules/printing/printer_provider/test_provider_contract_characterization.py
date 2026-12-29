@@ -171,6 +171,7 @@ class TestQueryStatus:
                     "print_stats": {
                         "state": "printing",
                         "filename": "cube.gcode",
+                        "short_filename": None,
                         "message": "",
                         "print_duration": 120,
                         "remaining_minutes": 6,
@@ -332,7 +333,7 @@ class TestCaptureArtifact:
     def test_bambu_project_request_exposes_current_capture_hint_shape(self) -> None:
         provider = BambuLanProvider("192.0.2.10", "TEST-SERIAL", "test-code")
 
-        assert provider._normalize_project_request(
+        assert provider._normalize_status(
             {
                 "print": {
                     "command": "project_file",

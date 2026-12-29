@@ -12,13 +12,16 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from printstash_core_testkit.print_sim import PrintSim
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
+    File,
     FileType,
     Printer,
     PrinterProvider,
@@ -55,6 +58,7 @@ def _use_threaded_db(threaded_hub_db: None) -> None:
 
 
 REMOTE = "demo.gcode"
+LONG_NAME = "Gear bracket_0.2mm_PLA__vault-f7-0123456789ab.bgcode"
 API_KEY = "prusa-test-key"
 REGISTRY = build_provider_registry()
 USERNAME = "maker"
@@ -81,7 +85,9 @@ def buddy_prusalink() -> Iterator[tuple[PrinterProviderClient, PrintSim]]:
         running.stop()
 
 
-def _seed(db_session: Session, base_url: str, *, auth_mode: str) -> tuple[int, int]:
+def _seed(
+    db_session: Session, base_url: str, *, auth_mode: str, remote: str = REMOTE
+) -> tuple[int, int]:
     model = build_model(
         db_session,
         name="Mock",
@@ -115,7 +121,7 @@ def _seed(db_session: Session, base_url: str, *, auth_mode: str) -> tuple[int, i
         db_session,
         f,
         printer_id=printer.id,
-        remote_filename=REMOTE,
+        remote_filename=remote,
         state=PrintJobState.STARTED,
     )
 
@@ -298,6 +304,157 @@ class TestBuddyStorage:
 
         files = asyncio.run(provider.list_files())
         assert "existing.gcode" not in {item["path"] for item in files}
+
+
+class TestBuddyPrintNames:
+    """Buddy firmware names a file by its 8.3 name, and by its own name beside it."""
+
+    @pytest.mark.parametrize("auth_mode", ["api_key", "digest"])
+    @pytest.mark.parametrize("remote", [LONG_NAME, f"PARTS/{LONG_NAME}"])
+    def test_a_print_completes_the_job_that_started_it(
+        self, db_session: Session, auth_mode: str, remote: str
+    ) -> None:
+        app, _sim = create_app(
+            total_seconds=10.0,
+            print_seconds=1.5,
+            auth_mode=auth_mode,
+            api_key=API_KEY,
+            username=USERNAME,
+            password=PASSWORD,
+            storage_path="/usb",
+            stored=[remote],
+        )
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(
+                db_session, running.base_url, auth_mode=auth_mode, remote=remote
+            )
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                listed = {item["path"] for item in await provider.list_files()}
+                assert remote in listed
+                await provider.start(remote)
+                await _run_hub(
+                    printer_id, lambda: _wait_job_state(job_id, PrintJobState.COMPLETED)
+                )
+
+            asyncio.run(_drive())
+
+            with get_session_factory().session() as s:
+                jobs = s.exec(select(PrintJob)).all()
+                assert [(job.id, job.state) for job in jobs] == [
+                    (job_id, PrintJobState.COMPLETED)
+                ]
+        finally:
+            running.stop()
+
+    def test_lists_files_in_folders(self) -> None:
+        deep = f"parts/spare parts/{LONG_NAME}"
+        app, _sim = create_app(api_key=API_KEY, storage_path="/usb", stored=[deep])
+        running = start_server(app)
+        try:
+            provider = get_provider_client(
+                printer_config(
+                    "Core One",
+                    provider=PrinterProvider.PRUSALINK,
+                    prusalink_url=running.base_url,
+                    prusalink_auth_mode="api_key",
+                    prusalink_api_key=API_KEY,
+                ),
+                registry=REGISTRY,
+            )
+
+            files = asyncio.run(provider.list_files())
+
+            assert {item["path"] for item in files} == {
+                "existing.gcode",
+                "demo.gcode",
+                f"PARTS/SPAREP~1/{LONG_NAME}",
+            }
+        finally:
+            running.stop()
+
+
+class TestNamesFromBefore:
+    """PrintStash used to record the 8.3 name, and those records outlive the update."""
+
+    SHORT_NAME = "GEARBR~1.BGC"
+
+    def _finish(
+        self, db_session: Session, recorded: list[dict[str, Any]], *, asked: str
+    ) -> list[tuple[str, PrintJobState]]:
+        """Print ``LONG_NAME`` to its end over these jobs, and say what they became."""
+        app, sim = create_app(
+            total_seconds=10.0,
+            print_seconds=1.5,
+            api_key=API_KEY,
+            storage_path="/usb",
+            stored=[LONG_NAME],
+        )
+        running = start_server(app)
+        try:
+            printer_id, first = _seed(
+                db_session, running.base_url, auth_mode="api_key", remote=asked
+            )
+            started = db_session.get(PrintJob, first)
+            assert started is not None
+            file = db_session.get(File, started.file_id)
+            assert file is not None
+            if recorded:
+                db_session.delete(started)
+                db_session.commit()
+            ids = [
+                build_print_job(db_session, file, printer_id=printer_id, **fields).id
+                for fields in recorded
+            ] or [first]
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(asked)
+
+                async def until_the_plate_is_cleared() -> None:
+                    assert ids[0] is not None
+                    await _wait_job_state(ids[0], PrintJobState.COMPLETED)
+                    sim.state = "standby"
+                    await asyncio.sleep(2.5)
+
+                await _run_hub(printer_id, until_the_plate_is_cleared)
+
+            asyncio.run(_drive())
+            with get_session_factory().session() as s:
+                jobs = s.exec(select(PrintJob).order_by(col(PrintJob.id))).all()
+                return [(job.remote_filename, job.state) for job in jobs]
+        finally:
+            running.stop()
+
+    def test_a_print_under_way_during_the_update_stays_one_job(
+        self, db_session: Session
+    ) -> None:
+        watched: dict[str, Any] = {
+            "remote_filename": self.SHORT_NAME,
+            "source": "external",
+            "state": PrintJobState.PRINTING,
+            "started_at": utcnow(),
+            "provider_job_id": "1",
+        }
+
+        assert self._finish(db_session, [watched], asked=LONG_NAME) == [
+            (LONG_NAME, PrintJobState.COMPLETED)
+        ]
+
+    def test_a_file_listed_before_the_update_completes_its_job(
+        self, db_session: Session
+    ) -> None:
+        assert self._finish(db_session, [], asked=self.SHORT_NAME) == [
+            (LONG_NAME, PrintJobState.COMPLETED)
+        ]
 
 
 class TestCancel:

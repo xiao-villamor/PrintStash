@@ -53,12 +53,15 @@ class TestPrintHistory:
                     "type": "folder",
                     "name": "parts",
                     "children": [
-                        _file(
-                            "b.gcode",
-                            {"date": 1_700_005_000.0, "success": False},
-                            0,
-                            2,
-                        )
+                        {
+                            **_file(
+                                "b.gcode",
+                                {"date": 1_700_005_000.0, "success": False},
+                                0,
+                                2,
+                            ),
+                            "path": "parts/b.gcode",
+                        }
                     ],
                 },
                 _file("never.gcode", None, 0, 0),
@@ -70,7 +73,7 @@ class TestPrintHistory:
 
         assert [(run.filename, run.outcome) for run in page.runs] == [
             ("a.gcode", RunOutcome.COMPLETED),
-            ("b.gcode", RunOutcome.FAILED),
+            ("parts/b.gcode", RunOutcome.FAILED),
         ]
         first = page.runs[0]
         # OctoPrint stamps the end; the start is the end less the print time.

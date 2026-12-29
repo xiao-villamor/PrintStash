@@ -12,6 +12,7 @@ from typing import Any, Never, Self
 
 import httpx
 
+from .history import LastRun
 from .models import (
     ProviderError,
     Raise3DConfig,
@@ -224,6 +225,8 @@ class Raise3DClient(PollingMonitor):
         self._transport = transport
         self._session: _Session | None = None
         self._lock = asyncio.Lock()
+        self._run: tuple[str | None, str | None] | None = None
+        self._shows_finished_job = False
 
     @classmethod
     def from_config(
@@ -287,6 +290,29 @@ class Raise3DClient(PollingMonitor):
             await self._login(transport, raise3d_address(config.base_url), config)
         ).token
 
+    async def last_run(self) -> LastRun:
+        """The newest run, without a state while its view keeps a new job out."""
+        shown = (await self.query_snapshot()).print
+        return LastRun(
+            state=None if self._shows_finished_job else shown.state,
+            filename=shown.filename,
+            run_id=shown.run_id,
+        )
+
+    async def running_status(
+        self, transport: httpx.AsyncBaseTransport, token: str
+    ) -> object:
+        """What the printer is doing, in its own word."""
+        config = self._require_config(Raise3DConfig)
+        origin = raise3d_address(config.base_url)
+        try:
+            machine = await self._get(
+                transport, origin, _Endpoint.STATUS, {"token": token}
+            )
+        except _ExpiredToken:
+            raise _authentication_failed() from None
+        return machine.get("running_status")
+
     async def _status(self) -> dict[str, Any]:
         config = self._require_config(Raise3DConfig)
         try:
@@ -307,11 +333,23 @@ class Raise3DClient(PollingMonitor):
                 "raise3d_transport_error", code="provider_transport_error"
             ) from None
 
+    def _following(self, status: dict[str, Any]) -> dict[str, Any]:
+        """Keep naming the print while the printer pauses, resumes or stops it."""
+        stats = status["print_stats"]
+        if stats["state"] in ("printing", "paused"):
+            self._run = stats["filename"], stats["run_id"]
+        elif stats["state"] not in ("busy", "attention"):
+            self._run = None
+        elif self._run is not None:
+            stats["filename"], stats["run_id"] = self._run
+        return status
+
     async def _poll(
         self, transport: httpx.AsyncBaseTransport, origin: httpx.URL, session: _Session
     ) -> dict[str, Any]:
         params = {"token": session.token}
         machine = await self._get(transport, origin, _Endpoint.STATUS, params)
+        self._shows_finished_job = machine.get("running_status") == "completed"
         job = await self._get(transport, origin, _Endpoint.JOB, params)
         basic = await self._get(transport, origin, _Endpoint.BASIC, params)
         left = await self._get(transport, origin, _Endpoint.LEFT, params)
@@ -319,7 +357,7 @@ class Raise3DClient(PollingMonitor):
         primary = _heater(left, "nozzle")
         feed = _number(basic.get("feed_cur_rate"))
         return {
-            **_job_status(machine.get("running_status"), job, session),
+            **self._following(_job_status(machine.get("running_status"), job, session)),
             "extruder": primary,
             "temperature_sensor nozzle T0": primary.copy(),
             "temperature_sensor nozzle T1": _heater(right, "nozzle"),

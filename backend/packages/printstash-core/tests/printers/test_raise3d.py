@@ -239,6 +239,28 @@ class TestRaise3DClient:
         assert (snapshot.print.total_duration is None) == (filename is None)
         assert bool(snapshot.print.run_id) == bool(filename)
 
+    async def test_names_a_print_while_it_stops(self) -> None:
+        wire = Wire()
+        client = wire.client()
+        first = await client.query_snapshot()
+
+        wire.data[STATUS]["running_status"] = "busy"
+        wire.data[JOB]["job_status"] = "stopped"
+        stopping = await client.query_snapshot()
+        wire.data[STATUS]["running_status"] = "idle"
+        wire.data[JOB].clear()
+        await client.query_snapshot()
+        wire.data[STATUS]["running_status"] = "busy"
+        later = await client.query_snapshot()
+
+        assert first.filename is not None
+        assert (stopping.state, stopping.filename, stopping.print.run_id) == (
+            "busy",
+            first.filename,
+            first.print.run_id,
+        )
+        assert (later.state, later.filename, later.print.run_id) == ("busy", None, None)
+
     async def test_handles_single_nozzle(self) -> None:
         wire = Wire()
         wire.data[LEFT].update(nozzle_cur_temp=25)

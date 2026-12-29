@@ -132,7 +132,10 @@ class TestStartReply:
     def test_spends_one_reply_per_start(self, emulator) -> None:
         url, state = emulator
 
-        assert [_start(url) for _ in range(3)] == [UNKNOWN, "ok", "ok"]
+        answers = [_start(url), _start(url)]
+        state.pause()
+
+        assert [*answers, _start(url)] == [UNKNOWN, "ok", "ok"]
         assert state.sim.is_active()
 
     @pytest.mark.parametrize(
@@ -153,7 +156,7 @@ class TestStartReply:
 
 class TestReportedState:
     def test_misleads_only_the_subscriber(self, monkeypatch) -> None:
-        monkeypatch.setattr(mock_printer, "PUSH_INTERVAL_S", 0.001)
+        monkeypatch.setattr(mock_printer, "PUSH_INTERVAL_S", 0.02)
         app, state = create_app(
             print_seconds=600, report_faults={ReportFault.OUT_OF_ORDER}
         )
@@ -161,13 +164,19 @@ class TestReportedState:
             "jsonrpc": "2.0",
             "id": 1,
             "method": "printer.objects.subscribe",
-            "params": {"objects": {"print_stats": ["state"]}},
+            "params": {"objects": {"print_stats": ["state", "total_duration"]}},
         }
         with TestClient(app) as client, client.websocket_connect("/websocket") as ws:
             ws.send_text(json.dumps(subscribe))
             ws.receive_json()
             state.start(FILE)
-            newer, older = (ws.receive_json()["params"][1] for _ in range(2))
+            told = (ws.receive_json() for _ in range(9))
+            reports = (
+                one["params"][1]
+                for one in told
+                if one["method"] == "notify_status_update"
+            )
+            newer, older = next(reports), next(reports)
             asked = client.get("/printer/objects/query?print_stats").json()
 
         assert newer > older
@@ -179,9 +188,7 @@ class TestHistory:
     def test_names_the_last_run_only_when_the_printer_keeps_a_history(
         self, keeps
     ) -> None:
-        app, state = create_app(
-            print_seconds=600, announce_history_start=True, keeps_history=keeps
-        )
+        app, state = create_app(print_seconds=600, keeps_history=keeps)
         server = start_server(app)
         client = MoonrakerClient(MoonrakerConfig(base_url=server.base_url))
 
@@ -204,9 +211,7 @@ class TestHistory:
 
     @pytest.mark.parametrize("keeps", [True, False])
     def test_lists_the_component_with_its_answers(self, keeps) -> None:
-        app, state = create_app(
-            print_seconds=600, announce_history_start=True, keeps_history=keeps
-        )
+        app, state = create_app(print_seconds=600, keeps_history=keeps)
 
         with TestClient(app) as client:
             state.start(FILE)

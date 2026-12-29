@@ -874,9 +874,6 @@ class TestNormalizeStatus:
             (20, "printing"),
             (21, "printing"),
             (22, "printing"),
-            (27, "paused"),
-            (28, "paused"),
-            (29, "paused"),
         ],
     )
     def test_translates_every_known_status_code(self, code: int, state: str) -> None:
@@ -938,6 +935,69 @@ class TestNormalizeStatus:
         normalized = ElegooCentauriClient.normalize_status(Status.from_payload(payload))
 
         assert normalized["print_stats"]["state"] == state
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("machine", "job", "state"),
+        [
+            pytest.param((2, 2075, 264.0), "printing", "printing", id="canvas-swap"),
+            pytest.param((3, 1133, 100.0), "printing", "printing", id="loads-in-print"),
+            pytest.param((4, 1144, 100.0), "paused", "paused", id="unloads-in-pause"),
+            pytest.param(
+                (2, 2502, 264.0), "paused", "paused", id="paused-at-the-chute"
+            ),
+            pytest.param((3, 1133, 100.0), "", "busy", id="loads-from-the-menu"),
+            pytest.param((3, 1136, 100.0), "", "busy", id="load-ends-from-the-menu"),
+            pytest.param((4, 1145, 100.0), "", "busy", id="unloads-from-the-menu"),
+            pytest.param((3, 1405, 100.0), None, "busy", id="job-not-reported"),
+        ],
+    )
+    async def test_a_carbon_2_filament_operation_is_not_a_pause(
+        self, machine: tuple[int, int, float], job: str | None, state: str
+    ) -> None:
+        """A Canvas swaps filament many times in one print without anybody's help."""
+        status, step, head_y = machine
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {
+                    "status": status,
+                    "sub_status": step,
+                    "progress": 40,
+                },
+                "gcode_move": {"x": 202.0, "y": head_y, "z": 5.0},
+                "print_status": {"filename": "cube.gcode"}
+                | ({} if job is None else {"state": job}),
+            }
+        )
+
+        assert (await publisher.client().query_snapshot()).state == state
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("machine", "job", "state"),
+        [
+            pytest.param((2, 2504), "error", "error", id="failed"),
+            pytest.param((1, 2504), "error", "error", id="failed-now-idle"),
+            pytest.param((2, 2504), "cancelled", "cancelled", id="cancelled"),
+            pytest.param((2, 2504), "", "cancelled", id="stopped-without-a-result"),
+            pytest.param((1, 2504), "", "standby", id="idle-after-the-end"),
+            pytest.param((2, 1045), "error", "printing", id="next-print-heating"),
+            pytest.param((2, 2075), "error", "printing", id="next-print"),
+        ],
+    )
+    async def test_tells_a_failed_carbon_2_print_from_a_cancelled_one(
+        self, machine: tuple[int, int], job: str, state: str
+    ) -> None:
+        """The firmware ends both with the same step, 2504."""
+        status, step = machine
+        publisher = Carbon2Publisher(
+            {
+                "machine_status": {"status": status, "sub_status": step},
+                "print_status": {"filename": "cube.gcode", "state": job},
+            }
+        )
+
+        assert (await publisher.client().query_snapshot()).state == state
 
     @pytest.mark.parametrize("code", [2, 3, 4, 23, 24, 25, 26, 999])
     def test_reports_an_unrecognised_code_as_unknown(self, code: int) -> None:

@@ -5,7 +5,9 @@ import asyncio
 import pytest
 import pytest_asyncio
 from printstash_core_testkit.mock_duet import create_app
+from pydantic import SecretStr
 
+from app.core.config import settings
 from app.main import app
 from tests.e2e._native_monitors import observed_job, read
 from tests.fakes.server import start_server
@@ -39,15 +41,15 @@ async def monitor(api, superuser_headers, request):
 class TestDuet:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("outcome", "state", "duration"),
+        ("ending", "outcome", "state", "duration"),
         [
-            ("completed", "completed", 210),
-            ("cancelled", "cancelled", 120),
-            ("aborted", "failed", 120),
+            ("stopping", "completed", "completed", 210),
+            ("cancelling", "cancelled", "cancelled", 120),
+            ("stopping", "aborted", "failed", 120),
         ],
     )
     async def test_records_the_reported_result(
-        self, api, superuser_headers, monitor, outcome, state, duration
+        self, api, superuser_headers, monitor, ending, outcome, state, duration
     ):
         device, printer_id = monitor
         printing = await observed_job(api, superuser_headers, printer_id, "printing")
@@ -59,6 +61,11 @@ class TestDuet:
         device.set_state("paused")
         paused = await observed_job(api, superuser_headers, printer_id, "paused")
         assert paused["id"] == printing["id"]
+        device.set_state(ending)
+        seen = device.requests
+        async with asyncio.timeout(10):
+            while device.requests <= seen:
+                await asyncio.sleep(0.05)
         device.set_state(outcome)
         result = await observed_job(api, superuser_headers, printer_id, state)
         assert result["id"] == printing["id"]
@@ -80,3 +87,29 @@ class TestDuet:
         device, printer_id = monitor
         assert await read(api, superuser_headers, f"printers/{printer_id}/jobs") == []
         assert not device.sessions
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_leaves_one_print(
+        self, api, superuser_headers, monkeypatch, monitor
+    ):
+        device, printer_id = monitor
+        device.macro_seconds = device.late_result_seconds = 2.5
+        printer = await read(api, superuser_headers, f"printers/{printer_id}")
+        monkeypatch.setitem(
+            settings.frozen.native_printer_queues,
+            f"duet:{printer_id}:{printer['duet_url']}",
+            SecretStr("enabled"),
+        )
+        await observed_job(api, superuser_headers, printer_id, "printing")
+
+        cancelled = await api.post(
+            f"/api/v1/printers/{printer_id}/cancel", headers=superuser_headers
+        )
+
+        assert cancelled.status_code == 200, cancelled.text
+        seen = device.requests
+        async with asyncio.timeout(15):
+            while device.requests < seen + 3:
+                await asyncio.sleep(0.05)
+        await observed_job(api, superuser_headers, printer_id, "cancelled")
+        assert device.codes == ["M25", "M0"]

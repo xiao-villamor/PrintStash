@@ -238,14 +238,6 @@ class TestFlashForgeClient:
             pytest.param(b'{"code":0,"detail":{}}', id="missing-status"),
             pytest.param(b'{"code":0,"detail":{"status":[]}}', id="non-text"),
             pytest.param(b'{"code":0,"detail":{"status":""}}', id="empty"),
-            pytest.param(
-                b'{"code":0,"detail":{"status":"complete","printProgress":1}}',
-                id="internal-state",
-            ),
-            pytest.param(
-                b'{"code":0,"detail":{"status":"fake-code","printProgress":1}}',
-                id="unknown",
-            ),
         ],
     )
     async def test_rejects_invalid_replies(self, body: bytes) -> None:
@@ -321,6 +313,7 @@ class TestFlashForgeClient:
             ("cloud_slicing", "busy"),
             ("sending", "busy"),
             ("unzipping", "busy"),
+            ("loading", "busy"),
         ],
     )
     async def test_translates_lifecycle(self, native: str, expected: str) -> None:
@@ -330,6 +323,27 @@ class TestFlashForgeClient:
 
         assert snapshot.state == expected
         assert snapshot.print.remaining_minutes == (1 if native == "printing" else None)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "native",
+        [
+            pytest.param("not_seen_yet", id="new-firmware"),
+            pytest.param("complete", id="internal-state"),
+            pytest.param(CODE, id="credential"),
+        ],
+    )
+    async def test_an_unlisted_state_is_unknown(self, native: str) -> None:
+        """Firmware adds states. The printer still answers, so it is not offline."""
+        client = responding(reply(**{**PRINTING, "status": native}))
+
+        snapshot = await client.query_snapshot()
+
+        assert snapshot.state == "unknown"
+        assert snapshot.filename is None
+        assert snapshot.bed is not None
+        assert snapshot.bed.temperature == 59.5
+        assert CODE not in str(snapshot.raw_payload)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("state", ["ready", "busy", "canceling", "error"])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
@@ -25,12 +25,15 @@ from .models import (
     CrealityLanConfig,
     DuetConfig,
     FlashForgeConfig,
+    PrintCommandFailure,
     ProviderError,
     Raise3DConfig,
+    StartRefusal,
     UltiMakerConfig,
 )
 from .monitoring import monitor_address, poll_transport
 from .raise3d import Raise3DClient
+from .ultimaker import UltiMakerClient
 
 type NativeConfig = (
     CrealityLanConfig | DuetConfig | FlashForgeConfig | Raise3DConfig | UltiMakerConfig
@@ -38,6 +41,8 @@ type NativeConfig = (
 
 
 _FLASHFORGE_START_S = 15
+_DUET_CONTROL_S = 10
+_DUET_DEADLINE_S = 90
 _POLL_S = 0.5
 
 
@@ -58,6 +63,10 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     if len(result) != len(pairs):
         raise _invalid()
     return result
+
+
+def _rejected() -> ProviderError:
+    return ProviderError("provider_command_rejected", code="provider_command_rejected")
 
 
 def _body(reply: httpx.Response) -> dict[str, object]:
@@ -122,6 +131,13 @@ async def _duet(
     client = DuetClient.from_config(config)
     async with client.session(transport) as key:
         headers = {"X-Session-Key": key}
+
+        async def run(code: str) -> str:
+            request = httpx.Request(
+                "POST", origin.join("/machine/code"), headers=headers, content=code
+            )
+            return (await _send(transport, request)).text
+
         if path is not None:
             headers.update(
                 {
@@ -140,20 +156,97 @@ async def _duet(
                 201,
             )
             return
-        command = {
-            _Action.START: f'M32 "0:/gcodes/{name}"',
-            _Action.PAUSE: "M25",
-            _Action.RESUME: "M24",
-            _Action.CANCEL: "M0",
-        }[action]
-        response = await _send(
-            transport,
-            httpx.Request(
-                "POST", origin.join("/machine/code"), headers=headers, content=command
-            ),
-        )
-        if response.content.strip():
-            raise _invalid()
+        if action is _Action.START:
+            reply = await run(f'M32 "0:/gcodes/{name}"')
+            if f"File 0:/gcodes/{name} selected for printing" not in reply:
+                raise _invalid()
+            return
+
+        async def shown() -> tuple[str, str | None]:
+            stats = (await client.read(transport, key))["print_stats"]
+            return stats["state"], stats["filename"]
+
+        await _control_duet(action, run, shown)
+
+
+async def _control_duet(
+    action: _Action,
+    run: Callable[[str], Awaitable[str]],
+    shown: Callable[[], Awaitable[tuple[str, str | None]]],
+) -> None:
+    """Send a control to the print that is shown, and confirm it by its state.
+
+    The board only cancels a paused print, so a running one is paused first. A
+    resume outside a pause could start a file that somebody selected. A code answers
+    when its macro ends, and a pause waits for a macro of the print, so a print can
+    still be on its way to the asked state when the time is up.
+    """
+    state, name = await shown()
+    allowed = {
+        _Action.PAUSE: ("printing",),
+        _Action.RESUME: ("paused",),
+        _Action.CANCEL: ("printing", "paused"),
+    }[action]
+    if state not in allowed:
+        raise _rejected()
+
+    async def reading() -> tuple[str, str | None]:
+        while True:
+            with suppress(ProviderError, httpx.HTTPError):
+                return await shown()
+            await asyncio.sleep(_POLL_S)
+
+    async def reach(wanted: str) -> None:
+        async with asyncio.timeout(_DUET_CONTROL_S):
+            while (now := await reading()) != (wanted, name):
+                if now[0] not in ("printing", "paused") or now[1] != name:
+                    raise _invalid()
+                await asyncio.sleep(_POLL_S)
+
+    async def ended() -> None:
+        idle = False
+        async with asyncio.timeout(_DUET_CONTROL_S):
+            while (now := await reading()) != ("cancelled", name):
+                if idle and now[0] == "standby":
+                    return
+                idle = now[0] == "standby"
+                await asyncio.sleep(_POLL_S)
+
+    try:
+        async with asyncio.timeout(_DUET_DEADLINE_S):
+            if action is _Action.RESUME:
+                await run("M24")
+                await reach("printing")
+                return
+            if state == "printing":
+                await run("M25")
+                await reach("paused")
+            if action is _Action.CANCEL:
+                await run("M0")
+                await ended()
+    except TimeoutError, httpx.TimeoutException:
+        raise ProviderError(
+            PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
+        ) from None
+
+
+async def _raise3d_ready(
+    client: Raise3DClient, transport: httpx.AsyncBaseTransport
+) -> str:
+    """Sign in and make sure that the printer can take a new job.
+
+    It refuses one while it shows a finished print, until somebody closes that view.
+    """
+    try:
+        token = await client.write_token(transport)
+        status = await client.running_status(transport, token)
+    except (ProviderError, httpx.HTTPError) as exc:
+        raise StartNotSent(StartRefusal.NO_ANSWER) from exc
+    if status in ("running", "paused", "busy"):
+        raise StartNotSent(StartRefusal.BUSY)
+    if status != "idle":
+        raise StartNotSent(StartRefusal.NOT_READY)
+    return token
 
 
 async def _raise3d(
@@ -164,7 +257,12 @@ async def _raise3d(
     path: Path | None,
 ) -> None:
     origin = monitor_address(config.base_url, "raise3d")
-    token = await Raise3DClient.from_config(config).write_token(transport)
+    client = Raise3DClient.from_config(config)
+    token = await (
+        _raise3d_ready(client, transport)
+        if action is _Action.START
+        else client.write_token(transport)
+    )
     params = {"token": token}
     if path is not None:
         with path.open("rb") as stream:
@@ -242,9 +340,7 @@ async def _flashforge(
     if type(code) is not int:
         raise _invalid()
     if code in {1, 2, 3, -1}:
-        raise ProviderError(
-            "provider_command_rejected", code="provider_command_rejected"
-        )
+        raise _rejected()
     if code != 0:
         raise _invalid()
     if action is _Action.UPLOAD:
@@ -253,13 +349,13 @@ async def _flashforge(
     if action is _Action.START:
         await _flashforge_printing(client, name)
         return
-    target = {
-        _Action.PAUSE: "paused",
-        _Action.RESUME: "printing",
-        _Action.CANCEL: "cancelled",
+    reached = {
+        _Action.PAUSE: {"paused"},
+        _Action.RESUME: {"printing"},
+        _Action.CANCEL: {"cancelled", "standby"},
     }[action]
     async with asyncio.timeout(10):
-        while (await client.query_snapshot()).state != target:
+        while (await client.query_snapshot()).state not in reached:
             await asyncio.sleep(_POLL_S)
 
 
@@ -275,6 +371,24 @@ async def _flashforge_printing(client: FlashForgeClient, name: str) -> None:
                 if snapshot.state == "printing" and snapshot.filename == name:
                     return
             await asyncio.sleep(_POLL_S)
+
+
+_ULTIMAKER_CONTROLS = {
+    _Action.PAUSE: (("pre_print", "printing"), "pause"),
+    _Action.RESUME: (("paused",), "print"),
+    _Action.CANCEL: (
+        (
+            "pre_print",
+            "printing",
+            "pausing",
+            "paused",
+            "resuming",
+            "wait_user_action",
+            "post_print",
+        ),
+        "abort",
+    ),
+}
 
 
 async def _ultimaker(
@@ -309,14 +423,12 @@ async def _ultimaker(
                 raise _invalid()
             UUID(identifier)
         else:
-            state = {
-                _Action.PAUSE: "pause",
-                _Action.RESUME: "print",
-                _Action.CANCEL: "abort",
-            }[action]
-            if (
-                await client.put("/api/v1/print_job/state", json=state)
-            ).status_code != 204:
+            allowed, target = _ULTIMAKER_CONTROLS[action]
+            monitor = UltiMakerClient.from_config(config, transport=transport)
+            if await monitor.job_state() not in allowed:
+                raise _rejected()
+            reply = await client.put("/api/v1/print_job/state", json={"target": target})
+            if reply.status_code != 204:
                 raise _invalid()
 
 

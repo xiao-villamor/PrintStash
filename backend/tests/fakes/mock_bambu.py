@@ -1,7 +1,8 @@
 """Protocol fakes for Bambu LAN MQTT and implicit FTPS transports.
 
 MQTT fake implements authentication, TLS configuration, subscription, command
-acknowledgements, and pushall status reports. FTPS fake records login and private
+acknowledgements, and pushall status reports. With a ``BambuRun`` it plays a
+whole job as a real printer reports it. FTPS fake records login and private
 data-channel setup. No fake REST status API: Bambu LAN status arrives on MQTT's
 ``device/{serial}/report`` topic.
 """
@@ -17,6 +18,7 @@ from typing import Any, Callable, Optional
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
+from .bambu_run import NOT_SIGNED, BambuRun
 from .print_sim import PrintSim
 
 # -- Bambu print.gcode_state <-> PrintSim.state, mirrors
@@ -40,7 +42,8 @@ class FakePanel:
     printer's ``fun`` field, which carries Developer Mode. ``feeds`` holds the
     connected AMS units. ``nozzles`` is the reading and target of each nozzle,
     from the right one, on a printer with several. ``health`` lists the active
-    health messages by their two numbers.
+    health messages by their two numbers. ``project`` names the last sliced
+    project it was sent.
     """
 
     light: bool | None = None
@@ -51,6 +54,7 @@ class FakePanel:
     nozzles: list[tuple[int, int]] = field(default_factory=list)
     active_nozzle: int = 0
     health: list[tuple[int, int]] = field(default_factory=list)
+    project: dict[str, Any] = field(default_factory=dict)
 
     def report(self) -> dict[str, Any]:
         shown: dict[str, Any] = {"ams": {"ams": self.feeds}}
@@ -117,6 +121,7 @@ def _status_report(sim: PrintSim, panel: FakePanel) -> dict[str, Any]:
             "gcode_state": _SIM_TO_BAMBU_STATE.get(sim.state, "IDLE"),
             "mc_percent": round(sim.progress() * 100),
             "subtask_name": sim.filename or None,
+            **panel.project,
             "print_error": _CANCELLED_AT_THE_PRINTER
             if sim.state == "cancelled"
             else sim.message or "",
@@ -155,8 +160,10 @@ class FakeMqttClient:
         acknowledge_only: bool = False,
         firmware: str = "01.09.01.00",
         panel: FakePanel | None = None,
+        run: BambuRun | None = None,
     ) -> None:
         self.sim = sim
+        self.run = run
         self.panel = panel or FakePanel()
         self.version_report = {
             "info": {
@@ -180,6 +187,7 @@ class FakeMqttClient:
         self.reconnect_on_failure = True
         self.subscriptions: list[tuple[str, int]] = []
         self.on_connect = None
+        self.on_disconnect: Callable[..., None] | None = None
         self.on_message = None
 
     def username_pw_set(self, username: str, password: Optional[str] = None) -> None:
@@ -204,6 +212,8 @@ class FakeMqttClient:
 
     def subscribe(self, topic: str, qos: int = 0) -> tuple[int, int]:
         self.subscriptions.append((topic, qos))
+        if self.run is not None:
+            self.run.listeners.append(self._deliver)
         return 0, len(self.subscriptions)
 
     def loop_start(self) -> None:
@@ -212,8 +222,36 @@ class FakeMqttClient:
     def loop_stop(self) -> None:
         return None
 
+    @property
+    def listening(self) -> bool:
+        return self.run is not None and self._deliver in self.run.listeners
+
     def disconnect(self) -> None:
-        return None
+        if self.run is not None and self.listening:
+            self.run.listeners.remove(self._deliver)
+
+    def drop(self) -> None:
+        """Lose the connection without a word, as these printers do."""
+        self.disconnect()
+        assert self.on_disconnect is not None
+        self.on_disconnect(self, None, None, ReasonCode(PacketTypes.DISCONNECT), None)
+
+    def _deliver(self, report: dict[str, Any] | bytes) -> None:
+        payload = report if isinstance(report, bytes) else json.dumps(report).encode()
+        topic = self.subscriptions[0][0] if self.subscriptions else ""
+        if self.on_message is not None:
+            self.on_message(self, None, SimpleNamespace(topic=topic, payload=payload))
+
+    def _follow_run(self, run: BambuRun, body: dict[str, Any]) -> bool:
+        """Let the printer of a whole job answer. False when it leaves it."""
+        if "pushing" in body:
+            run.full()
+            return True
+        if "print" in body:
+            assert body["print"]["command"] == "project_file", "the test plays the rest"
+            run.answer(body["print"])
+            return True
+        return False
 
     def _change(self, field: str) -> dict[str, Any]:
         """The report of one value, which a real printer sends when it changes."""
@@ -226,6 +264,8 @@ class FakeMqttClient:
         body = json.loads(payload)
         self.published_topics.append(topic)
         self.published.append(body)
+        if self.run is not None and self._follow_run(self.run, body):
+            return _FakePublishInfo(published=True)
         reports: list[dict[str, Any] | bytes]
         if "info" in body:
             reports = [self.version_report]
@@ -246,15 +286,24 @@ class FakeMqttClient:
                 ]
         elif self.acknowledge_only:
             echoed = {key: body["print"].get(key) for key in ("command", "sequence_id")}
-            reports = [{"print": echoed}]
+            reports = [{"print": {**echoed, "err_code": NOT_SIGNED}}]
         else:
             request = body.get("print", {})
             command = request.get("command")
-            result = "failed" if self.reject_commands else "success"
+            outcome = {"result": "success", "reason": "success"}
+            if self.reject_commands:
+                outcome = {"result": "FAIL", "reason": "ERROR STATE"}
             if not self.reject_commands:
                 if command == "gcode_file":
                     param = request["param"]
+                    self.panel.project = {}
                     self.sim.start(param.rsplit("/", 1)[-1])
+                elif command == "project_file":
+                    self.panel.project = {
+                        name: request[name]
+                        for name in ("subtask_id", "task_id", "project_id")
+                    }
+                    self.sim.start(request["subtask_name"])
                 elif command == "pause":
                     self.sim.pause()
                 elif command == "resume":
@@ -263,26 +312,11 @@ class FakeMqttClient:
                     self.sim.cancel()
                 elif command == "print_speed":
                     self.panel.speed_level = int(request["param"])
-            reports = [
-                {
-                    "print": {
-                        "command": command,
-                        "sequence_id": request.get("sequence_id"),
-                        "result": result,
-                        "reason": "simulated rejection" if self.reject_commands else "",
-                    }
-                }
-            ]
+            reports = [{"print": {**request, **outcome}}]
             if command == "print_speed" and not self.reject_commands:
                 reports.append(self._change("spd_lvl"))
-        for report in reports if self.on_message is not None else ():
-            message = SimpleNamespace(
-                topic=topic.replace("/request", "/report"),
-                payload=report
-                if isinstance(report, bytes)
-                else json.dumps(report).encode(),
-            )
-            self.on_message(self, None, message)
+        for report in reports:
+            self._deliver(report)
         return _FakePublishInfo(published=True)
 
 
@@ -295,6 +329,7 @@ def make_mqtt_factory(
     pushall_reports: Sequence[dict[str, Any]] = (),
     acknowledge_only: bool = False,
     panel: FakePanel | None = None,
+    run: BambuRun | None = None,
 ) -> tuple[Callable[..., FakeMqttClient], list[FakeMqttClient]]:
     """Raw-client factory injected below provider credential/TLS setup."""
     built: list[FakeMqttClient] = []
@@ -311,6 +346,7 @@ def make_mqtt_factory(
             pushall_reports=pushall_reports,
             acknowledge_only=acknowledge_only,
             panel=shared,
+            run=run,
         )
         client.reconnect_on_failure = reconnect
         built.append(client)

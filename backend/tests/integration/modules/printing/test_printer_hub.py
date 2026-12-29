@@ -933,6 +933,25 @@ class TestStateMapping:
             PrinterStatus.PRINTING,
         )
 
+    @pytest.mark.parametrize(
+        ("klipper", "shown"),
+        [
+            ("shutdown", PrinterStatus.OFFLINE),
+            ("error", PrinterStatus.ERROR),
+            ("startup", PrinterStatus.UNKNOWN),
+        ],
+    )
+    @pytest.mark.parametrize("print_state", ["standby", "complete", "cancelled"])
+    def test_a_klipper_that_is_not_ready_never_shows_a_ready_printer(
+        self, klipper: str, shown: PrinterStatus, print_state: str
+    ):
+        status: dict[str, dict[str, object]] = {
+            "print_stats": {"state": print_state},
+            "webhooks": {"state": klipper},
+        }
+
+        assert printer_reports.derive_printer_status(status) == (print_state, shown)
+
     def test_derive_status_unknown_state_maps_to_unknown(self):
         ms_state, vault_status = printer_reports.derive_printer_status(
             {"print_stats": {"state": "warming_up"}}

@@ -456,6 +456,62 @@ class TestDuetSnapshot:
         assert snapshot.progress is None
 
     @pytest.mark.parametrize(
+        ("then", "expected"),
+        [
+            pytest.param(
+                [("cancelling", {}), ("idle", {**LAST, "lastFileCancelled": True})],
+                [("printing", "cube.gcode"), ("cancelled", "cube.gcode")],
+                id="cancelling",
+            ),
+            pytest.param(
+                [("busy", LAST), ("busy", LAST), ("idle", LAST)],
+                [("printing", "cube.gcode")] * 2 + [("complete", "cube.gcode")],
+                id="closing-macro",
+            ),
+            pytest.param(
+                [("idle", {**LAST, "lastFileName": "old.gcode"}), ("idle", LAST)],
+                [("printing", "cube.gcode"), ("complete", "cube.gcode")],
+                id="late-result",
+            ),
+            pytest.param(
+                [("idle", {}), ("idle", {}), ("busy", {})],
+                [("printing", "cube.gcode"), ("standby", None), ("busy", None)],
+                id="no-result",
+            ),
+            pytest.param(
+                [("halted", {}), ("idle", {})],
+                [("attention", None), ("standby", None)],
+                id="emergency-stop",
+            ),
+            pytest.param(
+                [("simulating", {}), ("idle", {})],
+                [("busy", None), ("standby", None)],
+                id="simulation",
+            ),
+        ],
+    )
+    async def test_follows_a_print_to_its_result(self, then, expected) -> None:
+        running = {"file": {"fileName": LAST["lastFileName"]}}
+        wire = Wire({"state": {"status": "processing"}, "job": running})
+        client = wire.client()
+        await client.query_snapshot()
+
+        seen = []
+        for status, job in then:
+            wire.responses["/machine/status"] = httpx.Response(
+                200, json={"state": {"status": status}, "job": job}
+            )
+            snapshot = await client.query_snapshot()
+            seen.append((snapshot.state, snapshot.filename))
+
+        assert seen == expected
+
+    async def test_reports_the_last_outcome_without_a_file_object(self) -> None:
+        wire = Wire({**IDLE, "job": {**LAST, "file": None}})
+
+        assert (await wire.client().query_snapshot()).state == "complete"
+
+    @pytest.mark.parametrize(
         "job",
         [
             {},

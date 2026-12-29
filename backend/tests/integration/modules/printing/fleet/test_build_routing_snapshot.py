@@ -12,15 +12,19 @@ from datetime import datetime, timedelta
 import pytest
 from sqlmodel import Session
 
-from app.db.models import PrinterStatus, PrintJobState
+from app.db.models import PrinterProvider, PrinterStatus, PrintJobState
 from app.modules.printing import fleet
-from app.modules.printing.dispatch_leases import START_OBSERVATION_MAX_AGE
+from app.modules.printing.dispatch_leases import (
+    NEXT_RUN_NAMED_FOR,
+    START_OBSERVATION_MAX_AGE,
+)
 from tests._statements import StatementLog
 from tests.factories import a_gcode_artifact, build_print_job, build_printer
 
 NOW = datetime(2026, 12, 21, 12, 0)
 AN_INSTANT = timedelta(microseconds=1)
 SLOW_FIRST_REPORT = timedelta(seconds=45)
+LONGEST_RECORDED_WAIT = timedelta(minutes=3, seconds=30)
 
 
 @pytest.fixture(autouse=True)
@@ -92,6 +96,32 @@ class TestDispatchingPrinters:
 
         assert reserved == ({printer.id} if busy else set())
         assert idle.id not in reserved
+
+    @pytest.mark.parametrize(
+        ("waited", "busy"),
+        [
+            pytest.param(LONGEST_RECORDED_WAIT, True, id="longest-recorded-wait"),
+            pytest.param(NEXT_RUN_NAMED_FOR, True, id="last-instant"),
+            pytest.param(NEXT_RUN_NAMED_FOR + AN_INSTANT, False, id="never-observed"),
+        ],
+    )
+    def test_a_bambu_stays_reserved_while_it_still_shows_the_print_before(
+        self, db_session: Session, waited: timedelta, busy: bool
+    ) -> None:
+        printer = build_printer(
+            db_session, provider=PrinterProvider.BAMBU_LAN, status=PrinterStatus.READY
+        )
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session),
+            printer=printer,
+            state=PrintJobState.STARTED,
+            start_confirmed_at=NOW - waited,
+        )
+
+        reserved = fleet.build_routing_snapshot(db_session).dispatching_printer_ids
+
+        assert reserved == ({printer.id} if busy else set())
 
     def test_the_check_costs_the_same_for_every_fleet_size(
         self, db_session: Session

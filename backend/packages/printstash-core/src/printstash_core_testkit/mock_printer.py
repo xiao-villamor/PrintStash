@@ -35,14 +35,21 @@ order, and HTTP queries keep telling the truth. ``--no-history`` leaves out the
 optional history component, so nothing says how an earlier print ended.
 ``MockState.stop_klipper`` and ``start_klipper`` restart Klipper behind a Moonraker that
 stays up: it keeps each WebSocket open, forgets its subscription and announces both.
+``MockState.shut_down`` halts Klipper as M112 or a heater fault does: ``webhooks`` says so,
+and ``print_stats`` goes on showing the interrupted print as paused, with its file.
+``MockState.restart_moonraker`` closes each WebSocket and the history job while Klipper goes
+on printing. ``cancel_clears_file`` ends a cancel with ``SDCARD_RESET_FILE``, as some
+macros do, so ``print_stats`` never says that the print was cancelled.
+
+The WebSocket reports what changed since the last report, and nothing when nothing did.
+A Klipper object that the printer lacks is answered with null in each field asked for.
 
 ``--controls`` adds what somebody at the machine can do, under ``/emulator/``: move
 the clock of a print, end it, or use the printer's own screen. It also lists what the
-printer received, with the bytes of each file at that moment, refuses a start while it
-prints and a change of the file that it prints, keeps cancelled and failed runs in the
-history, and leaves the first tenth of a print out of ``print_duration``, as Moonraker does
-until the first filament flows. ``--benches`` serves more printers of the same kind from this
-process, the second one under ``/bench-2`` and so on.
+printer received, with the bytes of each file at that moment, refuses a change of the file
+that it prints, and leaves the first tenth of a print out of ``print_duration``, as Moonraker
+does until the first filament flows. ``--benches`` serves more printers of the same kind from
+this process, the second one under ``/bench-2`` and so on.
 
 ``--camera`` points a webcam at the bed: it draws the G-code that this printer received, as
 far as it has printed it. Moonraker advertises it, so PrintStash can import it. Open ``/`` for
@@ -59,6 +66,8 @@ import math
 import shlex
 import time
 from collections.abc import Collection, Mapping, Sequence
+from copy import deepcopy
+from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -80,9 +89,7 @@ from .mock_moonraker_profiles import MoonrakerProfile, tool_reading
 from .print_sim import PrintSim
 from .printer_faults import ReportFault, ReportFeed, StartReply
 
-# How often the WebSocket pushes a status update. Real Moonraker is faster; this
-# is snappy enough for tests while keeping log noise down.
-PUSH_INTERVAL_S = 0.5
+PUSH_INTERVAL_S = 0.25
 FLOWING = 0.9
 
 type ChamberSource = Literal[
@@ -95,7 +102,32 @@ type ChamberSource = Literal[
 ]
 
 
-_KLIPPER_AWAY = {"code": 503, "message": "Klippy Host not connected"}
+_KLIPPER_AWAY = "Klippy Host not connected"
+_READY_MESSAGE = "Printer is ready"
+
+
+class KlipperState(StrEnum):
+    """What ``webhooks.state`` says of a Klipper that answers."""
+
+    STARTUP = "startup"
+    READY = "ready"
+    SHUTDOWN = "shutdown"
+    ERROR = "error"
+
+
+def _changes(
+    status: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """The fields that differ from what this subscriber was told last."""
+    changed = {
+        name: {
+            field: value
+            for field, value in fields.items()
+            if field not in known.get(name, {}) or known[name][field] != value
+        }
+        for name, fields in status.items()
+    }
+    return {name: fields for name, fields in changed.items() if fields}
 
 
 class MockState:
@@ -111,11 +143,11 @@ class MockState:
         native_spoolman: bool = True,
         keeps_history: bool = True,
         moonraker_instance_id: str | None = None,
-        announce_history_start: bool = False,
         uncertain_spoolman_use: bool = False,
         start_replies: Sequence[StartReply] = (),
         late_start_s: float = 0.0,
         macro_seconds: float = 0.0,
+        cancel_clears_file: bool = False,
         report_faults: Collection[ReportFault] = (),
         spool_grams: Sequence[float] = (1000.0,),
         controls: bool = False,
@@ -141,12 +173,12 @@ class MockState:
         )
         self.keeps_history = keeps_history
         self.moonraker_instance_id = moonraker_instance_id
-        self.announce_history_start = announce_history_start
         self.uncertain_spoolman_use = uncertain_spoolman_use
         self.spoolman_use_count = 0
         self.start_replies = list(start_replies)
         self.late_start_s = late_start_s
         self.macro_seconds = macro_seconds
+        self.cancel_clears_file = cancel_clears_file
         self.report_faults = set(report_faults)
 
         self.files: list[dict] = [
@@ -172,7 +204,9 @@ class MockState:
         self.config_read_only_files = {"includes/read-only.conf"}
         self.config_save_unconfirmed = False
         self.history: list[dict] = []
+        self.history_events: list[dict[str, Any]] = []
         self._job_id = 0
+        self._job_open = False
         self._job_started_at: float | None = None
         # Moonraker's ``spoolman`` component: the active spool, and every spool
         # made active while the current job ran (reported as ``spool_ids``).
@@ -199,9 +233,11 @@ class MockState:
         elif profile is MoonrakerProfile.CREALITY_K2:
             self.chamber_temperatures["temperature_sensor chamber_temp"] = 33.0
         self.idle_state = "Idle"
-        self.ready = True
+        self.klipper_state = KlipperState.READY
+        self.klipper_message = _READY_MESSAGE
         self.klipper_connected = True
         self.klipper_losses = 0
+        self.moonraker_restarts = 0
         self.max_extrude_only_distance = 50.0
 
         filament = {
@@ -236,7 +272,7 @@ class MockState:
 
     def fail(self) -> None:
         self.sim.fail()
-        self._record_unfinished("error")
+        self._record_history("error")
 
     def store(self, name: str, content: bytes) -> None:
         """Keep a file on the printer, in place of one with the same name."""
@@ -256,7 +292,7 @@ class MockState:
 
     def refuses_start(self) -> bool:
         """Klipper answers "SD busy" while it prints, but not while it is paused."""
-        return self.controls and self.status()["print_stats"]["state"] == "printing"
+        return self.status()["print_stats"]["state"] == "printing"
 
     def refuses_change(self, filename: str) -> bool:
         """Moonraker keeps the file that is on the table, paused or not."""
@@ -267,20 +303,18 @@ class MockState:
         """The seconds of the print in which filament flowed, with controls a part of all."""
         return self.sim.elapsed() * (FLOWING if self.controls else 1.0)
 
-    def _record_unfinished(self, status: str) -> None:
-        if self.controls:
-            self._record_history(status)
-
     def start(self, filename: str) -> None:
         self.status()
         if self.sim.is_active():
-            self._record_unfinished("cancelled")
+            self._record_history("cancelled")
         self.sim.start(filename)
         self.excluded = []
         self.on_bed = self.file_contents.get(filename, b"")
         self._job_started_at = time.time()
         self._job_spool_ids = []
         self._track_spool()
+        self._job_open = True
+        self._announce("added", self.active_history_job())
 
     def set_active_spool(self, spool_id: int | None) -> None:
         self.active_spool_id = spool_id
@@ -302,29 +336,51 @@ class MockState:
         active = self.sim.is_active()
         self.sim.cancel()
         if active:
-            self._record_unfinished("cancelled")
+            self._record_history("cancelled")
+            if self.cancel_clears_file:
+                self.sim.reset_file()
 
     def emergency_stop(self) -> None:
-        self.sim.emergency_stop()
-        self.ready = False
+        self.shut_down("Shutdown due to webhooks request")
+
+    def shut_down(self, message: str) -> None:
+        """Halt Klipper as a fault does: its print keeps its file and stays paused."""
+        self.status()
+        self.sim.pause()
+        if self.sim.is_active():
+            self._record_history("klippy_shutdown")
+        self.klipper_state = KlipperState.SHUTDOWN
+        self.klipper_message = message
+
+    def restart_moonraker(self, *, crashed: bool = False) -> None:
+        """Start Moonraker again while Klipper goes on with its print.
+
+        The history job ends there for good: ``server_exit`` after an orderly stop,
+        and after a crash ``interrupted``, with the numbers that it began with.
+        """
+        self.status()
+        if self.sim.is_active():
+            self._record_history("interrupted" if crashed else "server_exit")
+        self.moonraker_restarts += 1
 
     def stop_klipper(self) -> None:
         """Take Klipper away while Moonraker keeps its own connections open."""
         if self.sim.is_active():
-            self._record_unfinished("klippy_disconnect")
+            self._record_history("klippy_disconnect")
         self.sim.emergency_stop()
         self.klipper_connected = False
         self.klipper_losses += 1
 
     def start_klipper(self) -> None:
         self.sim.reset_file()
-        self.ready = True
+        self.klipper_state = KlipperState.READY
+        self.klipper_message = _READY_MESSAGE
         self.klipper_connected = True
 
     def run_gcode(self, script: str) -> None:
         """Apply the emulator's supported operators using Klipper units."""
-        if not self.ready:
-            raise ValueError("Printer is not ready")
+        if self.klipper_state is not KlipperState.READY:
+            raise ValueError(self.klipper_message)
         match script.split():
             case ["EXCLUDE_OBJECT", *_] if self.objects is not None:
                 self._exclude(script)
@@ -415,50 +471,55 @@ class MockState:
                 raise ValueError("Move out of range")
         self.position[index] = new_position
 
-    def _record_history(self, status: str = "completed") -> None:
-        self._job_id += 1
-        ended = time.time()
-        self.history.insert(
-            0,
-            {
-                "job_id": f"{self._job_id:06X}",
-                "filename": self.sim.filename,
-                "status": status,
+    def _announce(self, action: str, job: dict[str, Any] | None) -> None:
+        if self.keeps_history and job is not None:
+            self.history_events.append({"action": action, "job": job})
+
+    def _record_history(self, status: str) -> None:
+        """End the open history job. Moonraker ends each one only once."""
+        if not self._job_open:
+            return
+        job = self._history_job(status)
+        if status != "interrupted":
+            job |= {
                 "filament_used": self.sim.filament_used(),
                 "print_duration": self._printed(),
                 "total_duration": self.sim.elapsed(),
-                "start_time": self._job_started_at
-                if self._job_started_at is not None
-                else ended - self.sim.total_seconds,
-                "end_time": ended,
-                "auxiliary_data": [
-                    {
-                        "provider": "spoolman",
-                        "name": "spool_ids",
-                        "value": list(self._job_spool_ids),
-                        "description": "Spool IDs used",
-                        "units": None,
-                    }
-                ]
-                if self._job_spool_ids
-                else [],
-            },
-        )
+                "end_time": time.time(),
+            }
+        self._job_open = False
+        self._job_id += 1
+        self.history.insert(0, job)
+        self._announce("finished", job)
 
-    def active_history_job(self) -> dict[str, Any] | None:
-        if (
-            not self.keeps_history
-            or not self.announce_history_start
-            or self._job_started_at is None
-            or not self.sim.is_active()
-        ):
-            return None
+    def _history_job(self, status: str) -> dict[str, Any]:
+        """A history job with the numbers it is stored with when a print starts."""
+        spools = {
+            "provider": "spoolman",
+            "name": "spool_ids",
+            "value": list(self._job_spool_ids),
+            "description": "Spool IDs used",
+            "units": None,
+        }
         return {
             "job_id": f"{self._job_id + 1:06X}",
+            "exists": True,
+            "user": "No User",
             "filename": self.sim.filename,
+            "status": status,
+            "filament_used": 0.0,
+            "print_duration": 0.0,
+            "total_duration": 0.0,
             "start_time": self._job_started_at,
-            "status": "in_progress",
+            "end_time": None,
+            "metadata": {},
+            "auxiliary_data": [spools] if self._job_spool_ids else [],
         }
+
+    def active_history_job(self) -> dict[str, Any] | None:
+        if not self.keeps_history or not self._job_open:
+            return None
+        return self._history_job("in_progress")
 
     def _tool_readings(self, active: bool) -> dict[str, dict[str, float | bool]]:
         if self.profile is not None:
@@ -486,11 +547,12 @@ class MockState:
         was_printing = self.sim.state == "printing"
         progress = self.sim.progress()
         if was_printing and self.sim.state == "complete":
-            self._record_history()
+            self._record_history("completed")
         elapsed = self.sim.elapsed()
 
         filament_used = self.sim.filament_used()
         active = self.sim.is_active()
+        cancelled = self.sim.state == "cancelled"
         bed_target = self.heater_targets.get("heater_bed", 60.0 if active else 0.0)
         gcode_position = [
             position - origin
@@ -504,12 +566,12 @@ class MockState:
                 "print_duration": round(self._printed(), 2),
                 "total_duration": round(elapsed, 2),
                 "filament_used": filament_used,
-                "message": "",
+                "message": self.sim.message,
             },
             "virtual_sdcard": {
-                "progress": progress,
-                "file_position": int(progress * 1000),
-                "file_size": 1000,
+                "progress": 0.0 if cancelled else progress,
+                "file_position": 0 if cancelled else int(progress * 1000),
+                "file_size": 0 if cancelled else 1000,
             },
             "heater_bed": {
                 "temperature": max(bed_target, 25.0),
@@ -541,19 +603,18 @@ class MockState:
                 else {}
             ),
             "webhooks": {
-                "state": "ready" if self.ready else "shutdown",
-                "state_message": "Printer is ready" if self.ready else "Emergency stop",
+                "state": self.klipper_state.value,
+                "state_message": self.klipper_message,
             },
             **self.station,
         }
         if objects is None:
             return status
         return {
-            name: status[name]
+            name: status.get(name, {})
             if fields is None
-            else {field: status[name].get(field) for field in fields}
+            else {field: status.get(name, {}).get(field) for field in fields}
             for name, fields in objects.items()
-            if name in status
         }
 
 
@@ -652,11 +713,11 @@ def create_app(
     keeps_history: bool = True,
     history_total_jobs: int | float | None = None,
     moonraker_instance_id: str | None = None,
-    announce_history_start: bool = False,
     uncertain_spoolman_use: bool = False,
     start_replies: Sequence[StartReply] = (),
     late_start_s: float = 0.0,
     macro_seconds: float = 0.0,
+    cancel_clears_file: bool = False,
     report_faults: Collection[ReportFault] = (),
     spool_grams: Sequence[float] = (1000.0,),
     controls: bool = False,
@@ -673,11 +734,11 @@ def create_app(
         native_spoolman=native_spoolman,
         keeps_history=keeps_history,
         moonraker_instance_id=moonraker_instance_id,
-        announce_history_start=announce_history_start,
         uncertain_spoolman_use=uncertain_spoolman_use,
         start_replies=start_replies,
         late_start_s=late_start_s,
         macro_seconds=macro_seconds,
+        cancel_clears_file=cancel_clears_file,
         report_faults=report_faults,
         spool_grams=spool_grams,
         controls=controls,
@@ -687,6 +748,12 @@ def create_app(
     )
     app = FastAPI()
 
+    def refused(code: int, message: str) -> JSONResponse:
+        """An answer that Moonraker gives for an error, whatever the endpoint."""
+        return JSONResponse(
+            {"error": {"code": code, "message": message}}, status_code=code
+        )
+
     @app.middleware("http")
     async def moonraker_auth(request: Request, call_next):  # type: ignore[no-untyped-def]
         if (
@@ -695,9 +762,9 @@ def create_app(
             and request.url.path not in state.without_key
             and request.headers.get("X-Api-Key") != state.api_key
         ):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return refused(401, "Unauthorized")
         if not state.klipper_connected and request.url.path.startswith("/printer/"):
-            return JSONResponse({"error": _KLIPPER_AWAY}, status_code=503)
+            return refused(503, _KLIPPER_AWAY)
         return await call_next(request)
 
     def ok(result: Any) -> JSONResponse:
@@ -708,13 +775,10 @@ def create_app(
         return Response(b"{", headers={"Content-Length": "64"})
 
     def not_found() -> JSONResponse:
-        return JSONResponse({"error": {"code": 404}}, status_code=404)
+        return refused(404, "Not Found")
 
     def in_use() -> JSONResponse:
-        message = "File is loaded, the change is not permitted"
-        return JSONResponse(
-            {"error": {"code": 403, "message": message}}, status_code=403
-        )
+        return refused(403, "File is loaded, the change is not permitted")
 
     if controls:
         _add_controls(app, state)
@@ -723,14 +787,23 @@ def create_app(
 
     @app.get("/printer/info")
     async def printer_info() -> JSONResponse:
-        return ok({"hostname": "mock-moonraker", "state": "ready", "klipper_path": "/"})
+        return ok(
+            {
+                "hostname": "mock-moonraker",
+                "state": state.klipper_state.value,
+                "state_message": state.klipper_message,
+                "klipper_path": "/",
+            }
+        )
 
     @app.get("/server/info")
     async def server_info() -> JSONResponse:
         return ok(
             {
                 "klippy_connected": state.klipper_connected,
-                "klippy_state": "ready" if state.klipper_connected else "disconnected",
+                "klippy_state": state.klipper_state.value
+                if state.klipper_connected
+                else "disconnected",
                 "components": [
                     "database",
                     *(["history"] if state.keeps_history else []),
@@ -879,19 +952,32 @@ def create_app(
             state.store(name, b"")
         state.receive("upload", name)
         asked = str(form.get("print", "")).lower() in ("true", "1", "yes")
-        started = asked and not state.refuses_start()
+        started = (
+            asked
+            and state.klipper_state is KlipperState.READY
+            and not state.refuses_start()
+        )
         if started:
             state.receive("start", name)
             state.start(name)
-        return ok({"item": {"path": name, "root": "gcodes"}, "print_started": started})
+        return JSONResponse(
+            {
+                "item": {"path": name, "root": "gcodes"},
+                "print_started": started,
+                "print_queued": False,
+                "action": "create_file",
+            },
+            status_code=201,
+        )
 
     @app.post("/printer/print/start")
     async def print_start(filename: str = "") -> Response:
+        if state.klipper_state is not KlipperState.READY:
+            state.receive("refused start", filename)
+            return refused(400, state.klipper_message)
         if state.refuses_start():
             state.receive("refused start", filename)
-            return JSONResponse(
-                {"error": {"code": 400, "message": "SD busy"}}, status_code=400
-            )
+            return refused(400, "SD busy")
         state.receive("start", filename)
         reply = state.start_replies.pop(0) if state.start_replies else StartReply.OK
         if reply is StartReply.LOST_BEFORE_START:
@@ -900,24 +986,26 @@ def create_app(
         if reply is StartReply.LOST_AFTER_START:
             return lost()
         if reply is StartReply.REFUSED_AFTER_START:
-            return JSONResponse(
-                {"error": {"code": 400, "message": "No answer from the firmware"}},
-                status_code=400,
-            )
+            return refused(400, "No answer from the firmware")
         if reply is StartReply.LATE:
             await asyncio.sleep(state.late_start_s)
         return ok("ok")
 
     @app.post("/printer/print/pause")
     async def print_pause() -> JSONResponse:
+        """Klipper pauses first, and answers when the head is parked."""
         state.receive("pause")
-        await asyncio.sleep(state.macro_seconds)
+        if state.klipper_state is not KlipperState.READY:
+            return refused(400, state.klipper_message)
         state.pause()
+        await asyncio.sleep(state.macro_seconds)
         return ok("ok")
 
     @app.post("/printer/print/resume")
     async def print_resume() -> JSONResponse:
         state.receive("resume")
+        if state.klipper_state is not KlipperState.READY:
+            return refused(400, state.klipper_message)
         await asyncio.sleep(state.macro_seconds)
         state.resume()
         return ok("ok")
@@ -925,6 +1013,8 @@ def create_app(
     @app.post("/printer/print/cancel")
     async def print_cancel() -> JSONResponse:
         state.receive("cancel")
+        if state.klipper_state is not KlipperState.READY:
+            return refused(400, state.klipper_message)
         await asyncio.sleep(state.macro_seconds)
         state.cancel()
         return ok("ok")
@@ -941,7 +1031,7 @@ def create_app(
         try:
             state.run_gcode(script)
         except ValueError as exc:
-            return JSONResponse({"error": {"message": str(exc)}}, status_code=400)
+            return refused(400, str(exc))
         return ok("ok")
 
     @app.get("/server/spoolman/spool_id")
@@ -959,9 +1049,7 @@ def create_app(
         if spool_id is not None and (
             type(spool_id) is not int or spool_id not in state.spools
         ):
-            return JSONResponse(
-                {"error": {"message": "Unknown spool"}}, status_code=400
-            )
+            return refused(400, "Unknown spool")
         state.set_active_spool(spool_id)
         return ok({"spool_id": state.active_spool_id})
 
@@ -1030,12 +1118,15 @@ def create_app(
         authenticated = state.api_key is None
 
         subscribed: dict[str, list[str] | None] | None = None
-        previous: set[str] = set()
+        known: dict[str, dict[str, Any]] = {}
 
         async def pusher(losses: int, klipper_announced: bool) -> None:
-            nonlocal subscribed, previous
-            announced: str | None = None
+            nonlocal subscribed, known
+            restarts = state.moonraker_restarts
+            shutdown_announced = state.klipper_state is KlipperState.SHUTDOWN
+            heard = len(state.history_events)
             feed = ReportFeed(state.report_faults)
+            last: tuple[Any, dict[str, Any]] | None = None
 
             async def notify(method: str, *params: Any) -> None:
                 await ws.send_json(
@@ -1045,32 +1136,39 @@ def create_app(
             while True:
                 await asyncio.sleep(PUSH_INTERVAL_S)
                 try:
+                    if state.moonraker_restarts != restarts:
+                        await ws.close(1001)
+                        return
                     if state.klipper_losses != losses:
                         losses = state.klipper_losses
                         subscribed, klipper_announced = None, False
+                        shutdown_announced = False
                         await notify("notify_klippy_disconnected")
                     if state.klipper_connected and not klipper_announced:
                         klipper_announced = True
                         await notify("notify_klippy_ready")
                     reports = []
                     if subscribed is not None:
-                        status = state.status(subscribed)
-                        present = set(status)
-                        for missing in previous - present:
-                            if missing.startswith(
-                                ("heater_generic ", "temperature_sensor ")
-                            ):
-                                status[missing] = {"temperature": None}
-                        previous = present
-                        reports = feed.deliver((status, time.time()))
-                    job = state.active_history_job()
-                    for report in reports:
-                        await notify("notify_status_update", *report)
-                    if job is not None and job["job_id"] != announced:
-                        announced = job["job_id"]
-                        await notify(
-                            "notify_history_changed", {"action": "added", "job": job}
+                        reports = feed.deliver(
+                            (state.status(subscribed), time.monotonic())
                         )
+                    events = state.history_events[heard:]
+                    heard += len(events)
+                    for report in reports:
+                        status, made_at = report
+                        if last is None or last[0] is not report:
+                            last = (report, _changes(status, known))
+                            known = deepcopy(status)
+                        if last[1]:
+                            await notify("notify_status_update", last[1], made_at)
+                    if (
+                        state.klipper_state is KlipperState.SHUTDOWN
+                        and not shutdown_announced
+                    ):
+                        shutdown_announced = True
+                        await notify("notify_klippy_shutdown")
+                    for event in events:
+                        await notify("notify_history_changed", event)
                 except Exception:
                     return
 
@@ -1090,7 +1188,7 @@ def create_app(
                                 {
                                     "jsonrpc": "2.0",
                                     "id": msg.get("id"),
-                                    "error": {"code": 401, "message": "unauthorized"},
+                                    "error": {"code": 401, "message": "Unauthorized"},
                                 }
                             )
                         )
@@ -1113,7 +1211,7 @@ def create_app(
                                 {
                                     "jsonrpc": "2.0",
                                     "id": msg.get("id"),
-                                    "error": {"code": 401, "message": "unauthorized"},
+                                    "error": {"code": 401, "message": "Unauthorized"},
                                 }
                             )
                         )
@@ -1127,20 +1225,20 @@ def create_app(
                             {
                                 "jsonrpc": "2.0",
                                 "id": msg.get("id"),
-                                "error": _KLIPPER_AWAY,
+                                "error": {"code": 503, "message": _KLIPPER_AWAY},
                             }
                         )
                         continue
                     subscribed = msg["params"]["objects"]
                     initial = state.status(subscribed)
-                    previous = set(initial)
+                    known = deepcopy(initial)
                     await ws.send_json(
                         {
                             "jsonrpc": "2.0",
                             "id": msg.get("id"),
                             "result": {
                                 "status": initial,
-                                "eventtime": time.time(),
+                                "eventtime": time.monotonic(),
                             },
                         }
                     )
@@ -1223,7 +1321,6 @@ def main() -> None:
         help="Serve no print history, as a Moonraker without that component does.",
     )
     parser.add_argument("--moonraker-instance-id", default=None)
-    parser.add_argument("--announce-history-start", action="store_true")
     parser.add_argument("--uncertain-spoolman-use", action="store_true")
     parser.add_argument(
         "--start-reply",
@@ -1300,7 +1397,6 @@ def main() -> None:
             native_spoolman=not args.no_native_spoolman,
             keeps_history=not args.no_history,
             moonraker_instance_id=instance,
-            announce_history_start=args.announce_history_start,
             uncertain_spoolman_use=args.uncertain_spoolman_use,
             start_replies=args.start_reply,
             late_start_s=args.late_start_seconds,

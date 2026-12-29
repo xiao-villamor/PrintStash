@@ -5,6 +5,10 @@ https://github.com/ptro46/kore.io.raise3d/blob/c37ac8620e999322f870a335312ba8e8e
 Login, running status and errors follow the published protocol examples:
 https://github.com/Cobular/Raise3d/tree/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs
 All other states are synthetic.
+
+With writes allowed it follows the published job calls: a refusal carries an error
+code, a control shows as ``busy`` in the next reading before its result, and the
+view of a finished job refuses a new one until somebody closes it at the printer.
 """
 
 from __future__ import annotations
@@ -35,6 +39,13 @@ class Raise3DDevice:
     starts: int = 0
     logins: int = 0
     requests: int = 0
+    settling: int = 0
+
+    def running_status(self) -> str:
+        if self.settling:
+            self.settling -= 1
+            return "busy"
+        return "idle" if self.status == "stopped" else self.status
 
     def job(self) -> dict[str, Any]:
         if self.status in ("idle", "busy", "error"):
@@ -54,13 +65,17 @@ class Raise3DDevice:
         }
 
 
+def _refusal(code: int, message: str) -> dict[str, Any]:
+    return {"status": 0, "error": {"code": code, "msg": message}}
+
+
 def _enable_queue(app: FastAPI, device: Raise3DDevice) -> None:
     @app.post("/v1/fileops/upload")
     @app.post("/v1/job/newjob/set")
     @app.post("/v1/job/currentjob/set")
-    async def write(request: Request, token: str = "") -> dict[str, int]:
+    async def write(request: Request, token: str = "") -> dict[str, Any]:
         if device.tokens.get(token, 0) <= monotonic():
-            return {"status": 0}
+            return _refusal(401, "token error")
         if request.url.path.endswith("/upload"):
             async with request.form() as form:
                 file = form.get("file")
@@ -71,16 +86,16 @@ def _enable_queue(app: FastAPI, device: Raise3DDevice) -> None:
                     or not isinstance(desc, str)
                     or json.loads(desc) != {"dir_path": "Local"}
                 ):
-                    return {"status": 0}
+                    return _refusal(10005, "wrong directory")
                 device.uploaded = await file.read()
                 device.name = file.filename
         elif request.url.path.endswith("/newjob/set"):
             if (
-                device.status != "idle"
+                device.status not in ("idle", "stopped")
                 or not device.uploaded
                 or await request.json() != {"file_path": f"Local/{device.name}"}
             ):
-                return {"status": 0}
+                return _refusal(500, "refused")
             device.starts += 1
             device.status = "running"
         else:
@@ -92,7 +107,8 @@ def _enable_queue(app: FastAPI, device: Raise3DDevice) -> None:
                 case "stop", "running" | "paused":
                     device.status = "stopped"
                 case _:
-                    return {"status": 0}
+                    return _refusal(500, "refused")
+            device.settling = 1
         return {"status": 1}
 
 
@@ -131,16 +147,12 @@ def create_app(*, allow_writes: bool = False) -> tuple[FastAPI, Raise3DDevice]:
     @app.get("/v1/printer/nozzle2")
     async def read(request: Request, token: str = "") -> dict[str, Any]:
         if token not in device.tokens or device.tokens[token] <= monotonic():
-            return {"status": 0, "error": {"code": 401, "msg": "token error"}}
+            return _refusal(401, "token error")
         device.requests += 1
         data: dict[str, Any]
         match request.url.path:
             case "/v1/printer/runningstatus":
-                data = {
-                    "running_status": "idle"
-                    if device.status == "stopped"
-                    else device.status
-                }
+                data = {"running_status": device.running_status()}
             case "/v1/job/currentjob":
                 data = device.job()
             case "/v1/printer/basic":

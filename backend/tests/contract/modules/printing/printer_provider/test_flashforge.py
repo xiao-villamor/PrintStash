@@ -49,6 +49,14 @@ def _flashforge_provider(config: Printer) -> FlashForgeProvider:
     return provider
 
 
+def _queue(device: FlashForgeDevice, row: Printer) -> NativeQueue:
+    assert row.flashforge_url is not None
+    return NativeQueue(
+        FlashForgeConfig(row.flashforge_url, device.serial, device.check_code),
+        "enabled",
+    )
+
+
 class TestFlashForge:
     @pytest.mark.asyncio
     async def test_reads_native_status_over_http(self, printer):
@@ -203,10 +211,7 @@ class TestFlashForge:
         device.detail = {"status": "completed", "printFileName": "cube.gcode"}
         path = tmp_path / "cube.gcode"
         path.write_bytes(b"G28")
-        queue = NativeQueue(
-            FlashForgeConfig(row.flashforge_url, device.serial, device.check_code),
-            "enabled",
-        )
+        queue = _queue(device, row)
         await queue.upload(path, path.name)
 
         with (
@@ -215,6 +220,32 @@ class TestFlashForge:
             await queue.start(path.name)
 
         assert device.starts == [path.name]
+
+    @pytest.mark.asyncio
+    async def test_a_busy_printer_refuses_a_start(self, printer):
+        device, row = printer
+        device.start_answer = StartAnswer.PRINTS
+        device.files["cube.gcode"] = b"G28"
+
+        with pytest.raises(ProviderError, match="provider_command_rejected"):
+            await _queue(device, row).start("cube.gcode")
+
+        assert device.detail["printFileName"] == "cube.3mf"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ends", ["cancel", "ready"])
+    async def test_follows_a_print_until_it_is_cancelled(self, printer, ends):
+        device, row = printer
+        device.cancelled_state = ends
+        queue = _queue(device, row)
+
+        await queue.pause()
+        assert device.detail["status"] == "pause"
+        await queue.resume()
+        assert device.detail["status"] == "printing"
+        await queue.cancel()
+
+        assert device.detail["status"] == ends
 
     @pytest.mark.asyncio
     async def test_keeps_upload_separate(self, printer, tmp_path):

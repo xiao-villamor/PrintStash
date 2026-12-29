@@ -36,7 +36,7 @@ from tests.factories import (
     build_printer,
     printer_config,
 )
-from tests.fakes.mock_octoprint import create_app
+from tests.fakes.mock_octoprint import PrinterLink, create_app
 from tests.fakes.server import start_server
 
 
@@ -54,7 +54,9 @@ API_KEY = "octo-test-key"
 REGISTRY = build_provider_registry()
 
 
-def _seed(db_session: Session, base_url: str) -> tuple[int, int]:
+def _seed(
+    db_session: Session, base_url: str, *, remote: str = REMOTE
+) -> tuple[int, int]:
     model = build_model(db_session, name="Mock", slug="mock-octo-model", hash="o" * 64)
 
     f = build_file(
@@ -80,7 +82,7 @@ def _seed(db_session: Session, base_url: str) -> tuple[int, int]:
         db_session,
         f,
         printer_id=printer.id,
-        remote_filename=REMOTE,
+        remote_filename=remote,
         state=PrintJobState.STARTED,
     )
 
@@ -148,22 +150,56 @@ class TestQueryStatus:
         finally:
             running.stop()
 
+    @pytest.mark.parametrize("link", list(PrinterLink)[1:])
+    def test_reports_a_printer_that_is_off_as_offline(self, link: PrinterLink) -> None:
+        app, _sim = create_app(api_key=API_KEY)
+        app.state.link = link
+        running = start_server(app)
+        try:
+            client = get_provider_client(
+                printer_config(
+                    "OctoPrint",
+                    provider=PrinterProvider.OCTOPRINT,
+                    octoprint_url=running.base_url,
+                    octoprint_api_key=API_KEY,
+                ),
+                registry=REGISTRY,
+            )
+
+            status = status_from_reply(asyncio.run(client.query_status()))
+
+            assert status is not None
+            stats = status["print_stats"]
+            assert isinstance(stats, dict)
+            assert (stats["state"], stats["message"]) == ("shutdown", link.value)
+        finally:
+            running.stop()
+
 
 class TestStart:
-    def test_send_print_completes(self, db_session: Session) -> None:
-        app, sim = create_app(
-            total_mm=1000.0, total_seconds=10.0, print_seconds=1.5, api_key=API_KEY
+    @pytest.mark.parametrize("push", [True, False], ids=["push", "polling"])
+    @pytest.mark.parametrize("remote", [REMOTE, f"brackets/{REMOTE}"])
+    def test_send_print_completes(
+        self, db_session: Session, push: bool, remote: str
+    ) -> None:
+        app, _sim = create_app(
+            total_mm=1000.0,
+            total_seconds=10.0,
+            print_seconds=1.5,
+            api_key=API_KEY,
+            push=push,
+            stored=[remote],
         )
         running = start_server(app)
         try:
-            printer_id, job_id = _seed(db_session, running.base_url)
+            printer_id, job_id = _seed(db_session, running.base_url, remote=remote)
 
             async def _drive() -> None:
                 with get_session_factory().session() as session:
                     provider = get_provider_client(
                         session.get(Printer, printer_id), registry=REGISTRY
                     )
-                await provider.start(REMOTE)
+                await provider.start(remote)
                 await _run_hub(
                     printer_id, lambda: _wait_job_state(job_id, PrintJobState.COMPLETED)
                 )
@@ -171,8 +207,112 @@ class TestStart:
             asyncio.run(_drive())
 
             with get_session_factory().session() as s:
-                job = s.exec(select(PrintJob).where(PrintJob.id == job_id)).one()
-                assert job.state == PrintJobState.COMPLETED
+                jobs = s.exec(select(PrintJob)).all()
+                assert [(job.id, job.state) for job in jobs] == [
+                    (job_id, PrintJobState.COMPLETED)
+                ]
+        finally:
+            running.stop()
+
+
+class TestNamesFromBefore:
+    def test_a_print_in_a_folder_during_the_update_stays_one_job(
+        self, db_session: Session
+    ) -> None:
+        """PrintStash used to record such a print without its folder."""
+        remote = f"brackets/{REMOTE}"
+        app, _sim = create_app(
+            total_seconds=10.0, print_seconds=1.5, api_key=API_KEY, stored=[remote]
+        )
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url, remote=REMOTE)
+            job = db_session.get(PrintJob, job_id)
+            assert job is not None
+            job.source, job.state = "external", PrintJobState.PRINTING
+            db_session.add(job)
+            db_session.commit()
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(remote)
+                await _run_hub(
+                    printer_id, lambda: _wait_job_state(job_id, PrintJobState.COMPLETED)
+                )
+
+            asyncio.run(_drive())
+
+            with get_session_factory().session() as s:
+                jobs = s.exec(select(PrintJob)).all()
+                assert [(row.id, row.remote_filename) for row in jobs] == [
+                    (job_id, remote)
+                ]
+        finally:
+            running.stop()
+
+
+class TestLostConnection:
+    @pytest.mark.parametrize("push", [True, False], ids=["push", "polling"])
+    def test_a_print_cut_off_fails_its_job(
+        self, db_session: Session, push: bool
+    ) -> None:
+        app, _sim = create_app(
+            print_seconds=600, api_key=API_KEY, push=push, stored=[REMOTE]
+        )
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(REMOTE)
+
+                async def body() -> None:
+                    await _wait_job_state(job_id, PrintJobState.PRINTING)
+                    app.state.link = PrinterLink.LOST
+                    if not push:
+                        await asyncio.sleep(2.5)
+                        app.state.link = PrinterLink.OPERATIONAL
+                    await _wait_job_state(job_id, PrintJobState.FAILED)
+
+                await _run_hub(printer_id, body)
+
+            asyncio.run(_drive())
+        finally:
+            running.stop()
+
+
+class TestCutOffWhilePaused:
+    def test_the_job_fails(self, db_session: Session) -> None:
+        """OctoPrint announces no end for a print that was paused."""
+        app, sim = create_app(print_seconds=600, api_key=API_KEY, stored=[REMOTE])
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(REMOTE)
+
+                async def body() -> None:
+                    await _wait_job_state(job_id, PrintJobState.PRINTING)
+                    sim.pause()
+                    await _wait_job_state(job_id, PrintJobState.PAUSED)
+                    app.state.link = PrinterLink.LOST
+                    await _wait_job_state(job_id, PrintJobState.FAILED)
+
+                await _run_hub(printer_id, body)
+
+            asyncio.run(_drive())
         finally:
             running.stop()
 
@@ -180,7 +320,11 @@ class TestStart:
 class TestCancel:
     def test_cancel_marks_job_cancelled(self, db_session: Session) -> None:
         app, sim = create_app(
-            total_mm=1000.0, total_seconds=10.0, print_seconds=5.0, api_key=API_KEY
+            total_mm=1000.0,
+            total_seconds=10.0,
+            print_seconds=5.0,
+            api_key=API_KEY,
+            stored=[REMOTE],
         )
         running = start_server(app)
         try:
@@ -213,8 +357,6 @@ class TestRaises:
     def test_invalid_api_key_raises_authentication_error(
         self, db_session: Session
     ) -> None:
-        import pytest
-
         from app.modules.printing.printer_provider import (
             ProviderError,
             get_provider_client,
@@ -244,7 +386,11 @@ class TestRaises:
 class TestResume:
     def test_pause_then_resume_runs_to_completion(self, db_session: Session) -> None:
         app, sim = create_app(
-            total_mm=1000.0, total_seconds=10.0, print_seconds=4.0, api_key=API_KEY
+            total_mm=1000.0,
+            total_seconds=10.0,
+            print_seconds=4.0,
+            api_key=API_KEY,
+            stored=[REMOTE],
         )
         running = start_server(app)
         try:

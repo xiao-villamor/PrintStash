@@ -203,7 +203,8 @@ class TestLoading:
 
         jobs = printer.get("/server/history/list").json()["result"]["jobs"]
         assert [(job["filename"], job["status"]) for job in jobs] == [
-            (TOWER, "cancelled")
+            ("square.gcode", "in_progress"),
+            (TOWER, "cancelled"),
         ]
 
 
