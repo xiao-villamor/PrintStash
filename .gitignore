@@ -163,6 +163,8 @@ screenshots/gif-frames/
 !/docs/adr/0034-services-in-china.md
 !/docs/adr/0035-bambu-commands.md
 !/docs/adr/0036-printer-grants.md
+!/docs/adr/0037-telegram-bot.md
+!/docs/adr/0038-failure-model.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

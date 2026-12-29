@@ -41,6 +41,7 @@ for _override in (
     "VAULT_BACKUP_DIR",
     "VAULT_ARTIFACT_CACHE_ROOT",
     "VAULT_EMBEDDING_CACHE_DIR",
+    "VAULT_FAILURE_MODEL_DIR",
     "VAULT_SECRETS_KEY_FILE",
     "VAULT_DB_URL",
 ):
@@ -738,6 +739,7 @@ def threaded_hub_db() -> Iterator[None]:
 @pytest.fixture
 def app() -> FastAPI:
     """Return the FastAPI app with in-memory DB, printer hub attached."""
+    from app.bootstrap.telegram import build_reader
     from app.main import app as _app
     from app.modules.printing.printer_hub import PrinterHub
     from app.modules.printing.printer_provider import (
@@ -758,6 +760,7 @@ def app() -> FastAPI:
         ),
     )
     _app.state.printer_hub = hub
+    _app.state.telegram_reader = build_reader(_app)
     return _app
 
 

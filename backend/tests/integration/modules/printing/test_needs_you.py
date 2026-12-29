@@ -99,7 +99,14 @@ def notices(db_session: Session):
         return [
             {
                 key: context[key]
-                for key in ("need", "cause", "fault_code", "waiting")
+                for key in (
+                    "need",
+                    "cause",
+                    "stage",
+                    "fault",
+                    "fault_code",
+                    "waiting",
+                )
                 if key in context
             }
             for context in contexts
@@ -174,25 +181,25 @@ def report(client: TestClient, printer):
 
 class TestPaused:
     @pytest.mark.parametrize(
-        ("stage", "cause"),
+        ("stage", "told"),
         [
             pytest.param(
                 PrintStage.PAUSED_FILAMENT_RUNOUT,
-                "the filament ran out",
+                {"cause": "the filament ran out", "stage": "paused_filament_runout"},
                 id="known-cause",
             ),
-            pytest.param(None, None, id="printer-does-not-say"),
+            pytest.param(None, {"cause": None}, id="printer-does-not-say"),
         ],
     )
     def test_one_pause_sends_one_notice(
-        self, hub, printer, running, notices, stage, cause
+        self, hub, printer, running, notices, stage, told
     ) -> None:
         stats = {} if stage is None else {"stage": stage}
         hub._sync_active_job_db(printer.id, "printing", FILE, 0.4, {})
         for _ in range(3):
             hub._sync_active_job_db(printer.id, "paused", FILE, 0.4, stats)
 
-        assert notices() == [{"need": "paused", "cause": cause}]
+        assert notices() == [{"need": "paused", **told}]
 
     def test_a_second_pause_sends_a_second_notice(
         self, hub, printer, running, notices
@@ -279,29 +286,44 @@ class TestPaused:
 
         report("paused", stage=PrintStage.PAUSED_FILAMENT_RUNOUT)
 
-        assert notices() == [{"need": "paused", "cause": "the filament ran out"}]
+        assert notices() == [
+            {
+                "need": "paused",
+                "cause": "the filament ran out",
+                "stage": PrintStage.PAUSED_FILAMENT_RUNOUT.value,
+            }
+        ]
 
     @pytest.mark.parametrize(
-        ("error", "code", "cause"),
+        ("error", "code", "fault", "cause"),
         [
-            pytest.param(0x0500808F, "0500_808F", None, id="meaning-unknown"),
+            pytest.param(0x0500808F, "0500_808F", None, None, id="meaning-unknown"),
             pytest.param(
                 0x05008051,
                 "0500_8051",
+                "wrong_build_plate",
                 "the build plate is not the one the file was sliced for",
                 id="other-plate",
             ),
-            pytest.param(0x07008011, "0700_8011", "the filament ran out", id="ran-out"),
+            pytest.param(
+                0x07008011,
+                "0700_8011",
+                "filament_runout",
+                "the filament ran out",
+                id="ran-out",
+            ),
         ],
     )
     def test_a_pause_without_a_cause_names_the_error_of_the_print(
-        self, hub, printer, running, notices, error, code, cause
+        self, hub, printer, running, notices, error, code, fault, cause
     ) -> None:
         stats = {"stage": PrintStage.HOMING, "message": error}
 
         hub._sync_active_job_db(printer.id, "paused", FILE, 0.4, stats)
 
-        assert notices() == [{"need": "paused", "cause": cause, "fault_code": code}]
+        assert notices() == [
+            {"need": "paused", "cause": cause, "fault": fault, "fault_code": code}
+        ]
 
     def test_the_cause_of_the_stage_wins_over_the_error(
         self, hub, printer, running, notices
@@ -310,7 +332,13 @@ class TestPaused:
 
         hub._sync_active_job_db(printer.id, "paused", FILE, 0.4, stats)
 
-        assert notices() == [{"need": "paused", "cause": "the cover is open"}]
+        assert notices() == [
+            {
+                "need": "paused",
+                "cause": "the cover is open",
+                "stage": "paused_cover_open",
+            }
+        ]
 
     def test_an_error_is_news_after_pressing_pause(
         self, press, report, notices
@@ -320,7 +348,12 @@ class TestPaused:
         report("paused", message=0x0500808F)
 
         assert notices() == [
-            {"need": "paused", "cause": None, "fault_code": "0500_808F"}
+            {
+                "need": "paused",
+                "cause": None,
+                "fault": None,
+                "fault_code": "0500_808F",
+            }
         ]
 
     def test_the_code_of_a_cancellation_is_not_a_fault(
@@ -333,26 +366,38 @@ class TestPaused:
         assert notices() == [{"need": "paused", "cause": None}]
 
     @pytest.mark.parametrize(
-        ("variant", "code", "cause"),
+        ("variant", "code", "fault", "cause"),
         [
             pytest.param(
-                "elegoo_centauri_carbon_2", "1211", "the filament ran out", id="known"
+                "elegoo_centauri_carbon_2",
+                "1211",
+                "filament_runout",
+                "the filament ran out",
+                id="known",
             ),
-            pytest.param("elegoo_centauri_carbon_2", "1299", None, id="unknown"),
+            pytest.param("elegoo_centauri_carbon_2", "1299", None, None, id="unknown"),
             pytest.param(
-                "elegoo_centauri_carbon", "1", "the print file is damaged", id="carbon"
+                "elegoo_centauri_carbon",
+                "1",
+                "file_damaged",
+                "the print file is damaged",
+                id="carbon",
             ),
-            pytest.param("elegoo_centauri_carbon", "1211", None, id="other-model"),
+            pytest.param(
+                "elegoo_centauri_carbon", "1211", None, None, id="other-model"
+            ),
         ],
     )
     def test_a_stopped_elegoo_names_its_fault(
-        self, hub, start_on, notices, variant, code, cause
+        self, hub, start_on, notices, variant, code, fault, cause
     ) -> None:
         elegoo = start_on(PrinterProvider.ELEGOO_CENTAURI, variant)
 
         hub._sync_active_job_db(elegoo.id, "paused", FILE, 0.4, {"message": code})
 
-        assert notices() == [{"need": "paused", "cause": cause, "fault_code": code}]
+        assert notices() == [
+            {"need": "paused", "cause": cause, "fault": fault, "fault_code": code}
+        ]
 
     def test_a_fault_an_elegoo_lists_does_not_explain_a_pause_sent_by_printstash(
         self, hub, start_on, notices
@@ -369,12 +414,24 @@ class TestPaused:
         [
             pytest.param(
                 PrintStage.PAUSED_NO_FLOW,
-                [{"need": "paused", "cause": "no filament flows"}],
+                [
+                    {
+                        "need": "paused",
+                        "cause": "no filament flows",
+                        "stage": "paused_no_flow",
+                    }
+                ],
                 id="flow-sensor",
             ),
             pytest.param(
                 PrintStage.PAUSED_BY_PRINTER,
-                [{"need": "paused", "cause": "the printer paused it by itself"}],
+                [
+                    {
+                        "need": "paused",
+                        "cause": "the printer paused it by itself",
+                        "stage": "paused_by_printer",
+                    }
+                ],
                 id="printer",
             ),
             pytest.param(

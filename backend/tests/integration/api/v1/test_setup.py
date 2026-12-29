@@ -29,10 +29,11 @@ from sqlmodel import Session, select
 
 from app.core.config import _overlay, settings
 from app.core.telemetry_sampling import TelemetryInterval
-from app.db.models import SystemConfig, User
+from app.db.models import Job, JobKind, JobState, SystemConfig, User
 from app.modules.administration import runtime_config
 from app.modules.analytics.configuration import configured_analytics
 from app.modules.analytics.telemetry_sampling import SamplingSource, current_sampling
+from app.modules.printing.failure_alerts.model import release as failure_model
 from tests.factories import build_user
 
 USERNAME = "admin"
@@ -288,6 +289,64 @@ class TestSetupTelemetrySampling:
         self, client: TestClient, db_session: Session, sampling: dict[str, object]
     ) -> None:
         assert _complete(client, telemetry_sampling=sampling).status_code == 422
+        assert db_session.exec(select(User)).first() is None
+
+
+class TestSetupWatchPrints:
+    def test_says_what_would_be_downloaded(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: True)
+
+        status = client.get("/api/v1/setup/status").json()
+
+        assert status["failure_model"] == {
+            "size_bytes": 202_223_918,
+            "source_url": failure_model.RELEASE.page,
+        }
+
+    def test_does_not_offer_what_cannot_run(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: False)
+
+        assert "failure_model" not in client.get("/api/v1/setup/status").json()
+
+    @pytest.mark.parametrize(
+        ("choice", "queued"),
+        [({"watch_prints": True}, 1), ({"watch_prints": False}, 0), ({}, 0)],
+        ids=["on", "off", "not-asked"],
+    )
+    def test_the_download_waits_for_the_background(
+        self,
+        client: TestClient,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        choice: dict[str, bool],
+        queued: int,
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: True)
+
+        response = _complete(client, **choice)
+
+        assert response.status_code == 201, response.text
+        jobs = db_session.exec(
+            select(Job).where(Job.kind == JobKind.PRINTING_FAILURE_MODEL)
+        ).all()
+        assert [job.state for job in jobs] == [JobState.QUEUED] * queued
+        assert all(job.owner_user_id == response.json()["user_id"] for job in jobs)
+
+    def test_an_impossible_choice_does_not_create_the_owner(
+        self,
+        client: TestClient,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: False)
+
+        response = _complete(client, watch_prints=True)
+
+        assert response.status_code == 409, response.text
         assert db_session.exec(select(User)).first() is None
 
 

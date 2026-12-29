@@ -39,6 +39,7 @@ def definitions() -> list[JobDefinition]:
         inference_available,
         similarity_available,
     )
+    from app.bootstrap.telegram import photograph
     from app.modules.administration import audit_jobs
     from app.modules.analytics import insight_jobs, telemetry_jobs, thermal_jobs
     from app.modules.analytics import jobs as analytics_jobs
@@ -67,6 +68,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.sharing import jobs as sharing_jobs
     from app.modules.sources import external_library
     from app.modules.storage import jobs as storage_jobs
+    from app.modules.telegram import messages
     from app.modules.work import housekeeping
 
     optional: list[JobDefinition] = []
@@ -101,13 +103,15 @@ def definitions() -> list[JobDefinition]:
         thermal_jobs.definition(),
         *storage_jobs.definitions(),
         *export_jobs.definitions(),
-        *notifications.definitions(print_photos.read_original),
+        *notifications.definitions(
+            print_photos.read_original, photograph, messages.notice
+        ),
         *printing_jobs.definitions(),
         slicer_queue.definition(),
         settlement_jobs.definition(),
         *energy_jobs.definitions(),
         *discovery_jobs.definitions(),
-        failure_alert_jobs.definition(),
+        *failure_alert_jobs.definitions(),
         attempt_backfill.definition(),
         finish_photos.definition(),
         estimated_consumption.definition(),

@@ -121,7 +121,13 @@ def paused(
         return
     cause = _CAUSES.get(stage)
     if cause is not None:
-        _tell(session, job, PrinterNeed.PAUSED, cause=cause)
+        _tell(
+            session,
+            job,
+            PrinterNeed.PAUSED,
+            cause=cause,
+            stage=PrintStage(stage).value,
+        )
         return
     printer = session.get(Printer, job.printer_id)
     fault = _stopping_fault(printer, print_stats.get("message"), asked=asked)
@@ -132,6 +138,7 @@ def paused(
             job,
             PrinterNeed.PAUSED,
             cause=None if known is None else _FAULTS[known],
+            fault=None if known is None else known.value,
             fault_code=code,
         )
     elif not asked:

@@ -50,8 +50,13 @@ class DuePrint:
 
 
 @dataclass(frozen=True, slots=True)
+class InstalledModel:
+    """PrintStash looks at the photos itself, with Obico's model."""
+
+
+@dataclass(frozen=True, slots=True)
 class PassPlan:
-    detector: Detector
+    detector: Detector | InstalledModel
     prints: tuple[DuePrint, ...]
 
 
@@ -75,10 +80,12 @@ def backoff(failures: int) -> timedelta:
     return timedelta(seconds=min(MAX_BACKOFF_S, SAMPLE_S * 2 ** min(failures, 8)))
 
 
-def configured_detector(session: Session) -> Detector | None:
+def configured_detector(session: Session) -> Detector | InstalledModel | None:
     row = session.get(FailureDetector, FAILURE_DETECTOR_ID)
     if row is None:
         return None
+    if row.url is None or row.photo_base_url is None:
+        return InstalledModel()
     return Detector(row.url, row.access_token, row.photo_base_url)
 
 
@@ -219,6 +226,10 @@ def plan_pass(session: Session, *, now: datetime) -> PassPlan | None:
     )
 
 
+def nothing_watched(session: Session) -> bool:
+    return session.exec(select(PrintFailureWatch.job_id).limit(1)).first() is None
+
+
 def open_alert(session: Session, job_id: int) -> PrintFailureAlert | None:
     return session.exec(
         select(PrintFailureAlert).where(
@@ -307,12 +318,13 @@ def raise_alert(
         job_id=job_id, printer_id=watch.printer_id, photo_id=photo_id, raised_at=now
     )
     session.add(alert)
+    session.flush()
     enqueue_for_event(
         session,
         NotificationEventType.PRINT_FAILURE_SUSPECTED,
         printer_id=watch.printer_id,
         job=job,
-        event_context={"photo_id": photo_id},
+        event_context={"photo_id": photo_id, "alert_id": alert.id},
     )
     logger.info(
         "possible print failure job_id=%s printer_id=%s", job_id, watch.printer_id

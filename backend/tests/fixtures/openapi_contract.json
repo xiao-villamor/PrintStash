@@ -3624,6 +3624,19 @@
         "title": "Body_upload_document_image_api_v1_documents__document_id__images_post",
         "type": "object"
       },
+      "BotLocale": {
+        "description": "A language the bot speaks: the languages of the interface.",
+        "enum": [
+          "en",
+          "es",
+          "fr",
+          "de",
+          "ja",
+          "zh-CN"
+        ],
+        "title": "BotLocale",
+        "type": "string"
+      },
       "BrowseCardRevision": {
         "properties": {
           "file_id": {
@@ -7627,6 +7640,17 @@
           },
           "target": {
             "$ref": "#/components/schemas/NotificationTarget"
+          },
+          "telegram_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramChatKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for a chat of the installation's own bot, which has no token."
           }
         },
         "required": [
@@ -7639,6 +7663,7 @@
           "include_photo",
           "config",
           "config_flags",
+          "telegram_chat",
           "events",
           "printer_ids",
           "last_status",
@@ -11526,6 +11551,44 @@
         "title": "DesignVersionUpdate",
         "type": "object"
       },
+      "DetectorModelRead": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "kind": {
+            "const": "model",
+            "default": "model",
+            "title": "Kind",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "problem",
+          "checked_at"
+        ],
+        "title": "DetectorModelRead",
+        "type": "object"
+      },
       "DetectorOutcome": {
         "enum": [
           "ran",
@@ -11543,7 +11606,10 @@
           "timeout",
           "unauthorized",
           "photo_unreachable",
-          "unexpected_answer"
+          "unexpected_answer",
+          "model_missing",
+          "model_failed",
+          "out_of_memory"
         ],
         "title": "DetectorProblem",
         "type": "string"
@@ -11590,6 +11656,59 @@
         ],
         "title": "DetectorReason",
         "type": "string"
+      },
+      "DetectorServerRead": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "has_access_token": {
+            "title": "Has Access Token",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "server",
+            "default": "server",
+            "title": "Kind",
+            "type": "string"
+          },
+          "photo_base_url": {
+            "title": "Photo Base Url",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "problem",
+          "checked_at",
+          "url",
+          "photo_base_url",
+          "has_access_token"
+        ],
+        "title": "DetectorServerRead",
+        "type": "object"
       },
       "DeviceInfo": {
         "additionalProperties": false,
@@ -14297,59 +14416,38 @@
         "title": "FailureCausesPanel",
         "type": "object"
       },
-      "FailureDetectorRead": {
+      "FailureDetectorState": {
+        "description": "``model`` is null where PrintStash cannot run one, as in the lite image.",
         "properties": {
-          "checked_at": {
+          "detector": {
             "anyOf": [
               {
-                "format": "date-time",
-                "type": "string"
+                "discriminator": {
+                  "mapping": {
+                    "model": "#/components/schemas/DetectorModelRead",
+                    "server": "#/components/schemas/DetectorServerRead"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DetectorServerRead"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DetectorModelRead"
+                  }
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Checked At"
+            "title": "Detector"
           },
-          "has_access_token": {
-            "title": "Has Access Token",
-            "type": "boolean"
-          },
-          "photo_base_url": {
-            "title": "Photo Base Url",
-            "type": "string"
-          },
-          "problem": {
+          "model": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DetectorProblem"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "photo_base_url",
-          "has_access_token",
-          "problem",
-          "checked_at"
-        ],
-        "title": "FailureDetectorRead",
-        "type": "object"
-      },
-      "FailureDetectorState": {
-        "properties": {
-          "detector": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FailureDetectorRead"
+                "$ref": "#/components/schemas/FailureModelRead"
               },
               {
                 "type": "null"
@@ -14370,6 +14468,7 @@
         },
         "required": [
           "detector",
+          "model",
           "public_url"
         ],
         "title": "FailureDetectorState",
@@ -14446,6 +14545,51 @@
           "failure_domain"
         ],
         "title": "FailureDomainDeclarationInput",
+        "type": "object"
+      },
+      "FailureModelRead": {
+        "description": "Obico's model: where it comes from, and its last installation if unfinished.",
+        "properties": {
+          "installation": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "failed": "#/components/schemas/ModelInstallFailed",
+                    "installing": "#/components/schemas/ModelInstalling"
+                  },
+                  "propertyName": "state"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelInstalling"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ModelInstallFailed"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "size_bytes",
+          "source_url",
+          "installation"
+        ],
+        "title": "FailureModelRead",
         "type": "object"
       },
       "FailureSensitivity": {
@@ -18831,6 +18975,7 @@
           "printing.dispatch",
           "printing.history_sync",
           "printing.failure_watch",
+          "printing.failure_model",
           "printing.energy_retention",
           "printing.energy",
           "printing.settle",
@@ -25615,6 +25760,61 @@
           }
         },
         "title": "ModelFilters",
+        "type": "object"
+      },
+      "ModelInstallFailed": {
+        "properties": {
+          "problem": {
+            "$ref": "#/components/schemas/ModelInstallProblem"
+          },
+          "state": {
+            "const": "failed",
+            "default": "failed",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "problem"
+        ],
+        "title": "ModelInstallFailed",
+        "type": "object"
+      },
+      "ModelInstallProblem": {
+        "description": "Why the model could not be installed.",
+        "enum": [
+          "no_space",
+          "download_failed",
+          "wrong_file",
+          "does_not_run",
+          "interrupted"
+        ],
+        "title": "ModelInstallProblem",
+        "type": "string"
+      },
+      "ModelInstalling": {
+        "description": "``progress`` is the part downloaded, from 0 to 1.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "state": {
+            "const": "installing",
+            "default": "installing",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "progress"
+        ],
+        "title": "ModelInstalling",
         "type": "object"
       },
       "ModelLibrarySourceRead": {
@@ -33252,7 +33452,7 @@
         "type": "object"
       },
       "PrintVerdict": {
-        "description": "What a person said about the pieces of a completed print.",
+        "description": "What a person said about the pieces of a print.",
         "enum": [
           "good",
           "bad"
@@ -41718,6 +41918,25 @@
         "title": "SetupCheckResponse",
         "type": "object"
       },
+      "SetupFailureModel": {
+        "description": "What the wizard says before it offers to download the detection model.",
+        "properties": {
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "size_bytes",
+          "source_url"
+        ],
+        "title": "SetupFailureModel",
+        "type": "object"
+      },
       "SetupPreviewAppearance": {
         "additionalProperties": false,
         "properties": {
@@ -41993,6 +42212,11 @@
             "minLength": 3,
             "title": "Username",
             "type": "string"
+          },
+          "watch_prints": {
+            "default": false,
+            "title": "Watch Prints",
+            "type": "boolean"
           }
         },
         "required": [
@@ -42265,6 +42489,16 @@
               }
             ],
             "title": "Default Thumb Dir"
+          },
+          "failure_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupFailureModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "observed_host": {
             "anyOf": [
@@ -47936,6 +48170,213 @@
           "has_more"
         ],
         "title": "TariffScheduleRead",
+        "type": "object"
+      },
+      "TelegramBotProblem": {
+        "description": "Why the bot hears nothing.",
+        "enum": [
+          "unauthorized",
+          "another_reader",
+          "webhook",
+          "unreachable"
+        ],
+        "title": "TelegramBotProblem",
+        "type": "string"
+      },
+      "TelegramBotRead": {
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramBotProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bot hears nothing. Null while it listens."
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "locale",
+          "problem",
+          "updated_at"
+        ],
+        "title": "TelegramBotRead",
+        "type": "object"
+      },
+      "TelegramBotState": {
+        "properties": {
+          "bot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramBotRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "bot"
+        ],
+        "title": "TelegramBotState",
+        "type": "object"
+      },
+      "TelegramBotWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale",
+            "description": "The language for people the bot does not know yet."
+          },
+          "token": {
+            "description": "The token that BotFather gives for the bot.",
+            "format": "password",
+            "title": "Token",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "token",
+          "locale"
+        ],
+        "title": "TelegramBotWrite",
+        "type": "object"
+      },
+      "TelegramChatKind": {
+        "enum": [
+          "person",
+          "group"
+        ],
+        "title": "TelegramChatKind",
+        "type": "string"
+      },
+      "TelegramLanguageWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale",
+            "description": "The language the caller uses PrintStash in."
+          }
+        },
+        "required": [
+          "locale"
+        ],
+        "title": "TelegramLanguageWrite",
+        "type": "object"
+      },
+      "TelegramLinkRead": {
+        "properties": {
+          "bot_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no bot is configured.",
+            "title": "Bot Username"
+          },
+          "linked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller linked their Telegram. Null when they have not.",
+            "title": "Linked At"
+          }
+        },
+        "required": [
+          "bot_username",
+          "linked_at"
+        ],
+        "title": "TelegramLinkRead",
+        "type": "object"
+      },
+      "TelegramPairingCreated": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "url": {
+            "description": "Opens Telegram and links one chat, once.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "expires_at"
+        ],
+        "title": "TelegramPairingCreated",
+        "type": "object"
+      },
+      "TelegramPairingRead": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/TelegramPairingState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "TelegramPairingRead",
+        "type": "object"
+      },
+      "TelegramPairingState": {
+        "enum": [
+          "waiting",
+          "linked",
+          "expired"
+        ],
+        "title": "TelegramPairingState",
+        "type": "string"
+      },
+      "TelegramPairingWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TelegramChatKind"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale"
+          }
+        },
+        "required": [
+          "kind",
+          "locale"
+        ],
+        "title": "TelegramPairingWrite",
         "type": "object"
       },
       "TelemetryInterval": {
@@ -62442,6 +62883,33 @@
           }
         ],
         "summary": "Save Failure Detector",
+        "tags": [
+          "failure alerts"
+        ]
+      }
+    },
+    "/api/v1/failure-detector/model": {
+      "post": {
+        "description": "Download Obico's model and watch with it once it is installed.",
+        "operationId": "install_failure_model_api_v1_failure_detector_model_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureDetectorState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Install Failure Model",
         "tags": [
           "failure alerts"
         ]
@@ -80803,7 +81271,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Say whether a completed print came out well",
+        "summary": "Say whether a print came out well",
         "tags": [
           "print reviews"
         ]
@@ -93425,6 +93893,274 @@
         "summary": "Delete a tag",
         "tags": [
           "taxonomy"
+        ]
+      }
+    },
+    "/api/v1/telegram/bot": {
+      "delete": {
+        "description": "Forget the bot and every chat linked to it.",
+        "operationId": "remove_telegram_bot_api_v1_telegram_bot_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "get": {
+        "operationId": "read_telegram_bot_api_v1_telegram_bot_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramBotState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "put": {
+        "description": "Ask Telegram who the token belongs to, then use that bot.",
+        "operationId": "save_telegram_bot_api_v1_telegram_bot_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramBotWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramBotState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/language": {
+      "put": {
+        "description": "Write to the caller in the language they now use PrintStash in.\n\nGroups follow the administrator who set the bot up. Without a bot or a linked\nchat, nothing changes.",
+        "operationId": "choose_telegram_language_api_v1_telegram_language_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramLanguageWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Choose Telegram Language",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/me": {
+      "delete": {
+        "operationId": "unlink_my_telegram_api_v1_telegram_me_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Unlink My Telegram",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "get": {
+        "operationId": "read_my_telegram_api_v1_telegram_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramLinkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read My Telegram",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/pairings": {
+      "post": {
+        "description": "A link that connects the caller's own chat or, for administrators, a group.",
+        "operationId": "create_telegram_pairing_api_v1_telegram_pairings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramPairingWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramPairingCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Telegram Pairing",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/pairings/{pairing_id}": {
+      "get": {
+        "operationId": "read_telegram_pairing_api_v1_telegram_pairings__pairing_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pairing_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Pairing Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramPairingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Telegram Pairing",
+        "tags": [
+          "telegram"
         ]
       }
     }

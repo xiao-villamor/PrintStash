@@ -61,6 +61,7 @@ class LostCredentialKind(StrEnum):
     STORAGE_CONNECTION = "storage_connection"
     STORAGE_MIGRATION = "storage_migration"
     NOTIFICATION_CHANNEL = "notification_channel"
+    TELEGRAM_BOT = "telegram_bot"
     MODEL_SITE = "model_site"
     AI_ENDPOINT = "ai_endpoint"
     IMPORT = "import"

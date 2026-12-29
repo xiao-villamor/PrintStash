@@ -52,6 +52,8 @@ _ALLOWED_HTML_TAGS = {
     "/b",
     "i",
     "/i",
+    "tg-time",
+    "/tg-time",
     "u",
     "/u",
     "s",
@@ -80,7 +82,7 @@ def _strip_escaped(text: str, specials: str) -> str:
     return "".join(out)
 
 
-def _telegram_parse_error(text: str, parse_mode: Optional[str]) -> Optional[str]:
+def telegram_parse_error(text: str, parse_mode: Optional[str]) -> Optional[str]:
     """Return a Bot-API-style error string if ``text`` is invalid for ``parse_mode``.
 
     Faithful to the real failure modes we care about, not a full parser.
@@ -199,7 +201,7 @@ def build_provider_app(recorder: Recorder) -> Starlette:
         )
         text = (body or {}).get("text", "") if isinstance(body, dict) else ""
         parse_mode = (body or {}).get("parse_mode") if isinstance(body, dict) else None
-        err = _telegram_parse_error(text, parse_mode)
+        err = telegram_parse_error(text, parse_mode)
         if err:
             return JSONResponse(
                 {"ok": False, "error_code": 400, "description": err}, status_code=400

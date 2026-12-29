@@ -53,6 +53,7 @@ BACKEND_SUITES = {
     ),
     "integration-api-domains": (
         "tests/integration/api/v1/auth tests/integration/api/v1/config"
+        " tests/integration/api/v1/failure_alerts"
         " tests/integration/api/v1/files tests/integration/api/v1/fleet"
         " tests/integration/api/v1/inbox"
         " tests/integration/api/v1/ingest tests/integration/api/v1/models"
@@ -90,6 +91,7 @@ BACKEND_SUITES = {
         "tests/integration/modules/notifications tests/integration/modules/printing"
         " tests/integration/modules/search tests/integration/modules/similarity"
         " tests/integration/modules/sources tests/integration/modules/storage"
+        " tests/integration/modules/telegram"
         " tests/integration/modules/work"
     ),
     "repository": "tests/repo",

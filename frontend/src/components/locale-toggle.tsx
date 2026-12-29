@@ -3,11 +3,17 @@ import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
-import { localeDefinitions, SUPPORTED_LOCALES } from "@/lib/locale";
+import { localeDefinitions, SUPPORTED_LOCALES, type Locale } from "@/lib/locale";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
-export function LocaleToggle({ variant = "icon" }: { variant?: "icon" | "field" | "submenu" }) {
+export function LocaleToggle({
+  variant = "icon",
+  onChoose,
+}: {
+  variant?: "icon" | "field" | "submenu";
+  onChoose?: (locale: Locale) => void;
+}) {
   const { locale, setLocale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -81,6 +87,7 @@ export function LocaleToggle({ variant = "icon" }: { variant?: "icon" | "field" 
           )}
           onClick={() => {
             setLocale(option);
+            onChoose?.(option);
             setOpen(false);
             triggerRef.current?.focus();
           }}

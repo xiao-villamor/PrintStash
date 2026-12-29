@@ -278,7 +278,7 @@ const ERROR_MESSAGES = {
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",
   print_job_not_found: "This print is no longer in the history.",
-  review_requires_completed_print: "Only a completed print can be answered.",
+  review_requires_ended_print: "Only a print that started and has ended can be answered.",
   review_belongs_to_build: "The pieces confirmed in the build already answer this.",
   // Ingest
   unsupported_file_type: "Unsupported file type.",

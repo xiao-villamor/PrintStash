@@ -1,4 +1,5 @@
 import type { EditingBase } from "./editing";
+import type { TelegramChatKind } from "./telegram";
 
 export type NotificationTarget =
   | "webhook"
@@ -30,13 +31,21 @@ export type NotificationEvent =
 /** Whether a channel sends an event, leaves it out, or none could send it. */
 export type AlertReach = "sent" | "not_chosen" | "no_channel";
 
-export interface NotificationChannel extends EditingBase {
+type ChannelDestination =
+  | {
+      telegram_chat: null;
+      target: NotificationTarget;
+      /** Non-secret config returned as-is; secret values appear as "********". */
+      config: Record<string, string>;
+    }
+  | { telegram_chat: TelegramChatKind; target: "telegram"; config: Record<string, never> };
+
+export type NotificationChannel = ChannelDestination & ChannelSettings;
+
+interface ChannelSettings extends EditingBase {
   id: number;
   name: string;
-  target: NotificationTarget;
   enabled: boolean;
-  /** Non-secret config returned as-is; secret values appear as "********". */
-  config: Record<string, string>;
   /** has_<secretKey> booleans, e.g. { has_url: true }. */
   config_flags: Record<string, boolean>;
   events: NotificationEvent[];

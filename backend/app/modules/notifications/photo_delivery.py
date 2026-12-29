@@ -7,8 +7,9 @@ retry carries a photo that arrived late, and one that was deleted is not sent.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+from printstash_core.notifications import PrinterNeed
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
@@ -32,12 +33,15 @@ from app.modules.notifications.notification_renderers import (
 logger = get_logger(__name__)
 
 WAIT_FOR_PHOTO = timedelta(seconds=20)
+LIVE_PHOTO_FOR = timedelta(minutes=5)
+_SHOWN_LIVE = frozenset({PrinterNeed.PAUSED.value, PrinterNeed.RELEASE_BED.value})
 _ENDINGS = frozenset(
     {NotificationEventType.PRINT_COMPLETED, NotificationEventType.PRINT_FAILED}
 )
 
 
 PhotoReader = Callable[[int, str], bytes]
+Photographer = Callable[[int], NotificationPhoto | None]
 
 
 def carries(channel: NotificationChannel) -> bool:
@@ -73,6 +77,39 @@ def release(session: Session, job_id: int) -> None:
     nudge_after_commit(session, JobKind.NOTIFICATIONS_DELIVER)
 
 
+def live_printer(
+    channel: NotificationChannel,
+    delivery: NotificationDelivery,
+    context: dict[str, object],
+    *,
+    now: datetime,
+) -> int | None:
+    """The printer to photograph now, for a notice about how it is at this moment.
+
+    A late notice gets no photo: it would show something else.
+    """
+    shows_now = delivery.event_type is NotificationEventType.PRINT_CANCELLED or (
+        delivery.event_type is NotificationEventType.PRINTER_NEEDS_YOU
+        and context.get("need") in _SHOWN_LIVE
+    )
+    if (
+        not shows_now
+        or channel.target is NotificationTarget.WEBHOOK
+        or now - ensure_utc(delivery.created_at) > LIVE_PHOTO_FOR
+    ):
+        return None
+    return delivery.printer_id
+
+
+def take(printer_id: int, photograph: Photographer) -> NotificationPhoto | None:
+    """A photo of the printer now, or ``None`` when its camera cannot give one."""
+    try:
+        return photograph(printer_id)
+    except Exception as exc:  # noqa: BLE001 — the text must leave without it
+        logger.warning("no live photo of printer %s", printer_id, exc_info=exc)
+        return None
+
+
 def _photo(
     session: Session, delivery: NotificationDelivery, photo_id: object
 ) -> PrintPhoto | None:
@@ -93,6 +130,8 @@ def resolve(
     channel: NotificationChannel,
     delivery: NotificationDelivery,
     context: dict[str, object],
+    *,
+    pictured: bool,
 ) -> tuple[dict[str, object], StoredPhoto | None]:
     """The context to render, and the image to send with it.
 
@@ -100,7 +139,7 @@ def resolve(
     finish photo. A webhook receives what describes the photo, never its bytes.
     """
     described = {key: value for key, value in context.items() if key != "photo_id"}
-    if not carries(channel):
+    if not pictured:
         return described, None
     photo = _photo(session, delivery, context.get("photo_id"))
     if photo is None:

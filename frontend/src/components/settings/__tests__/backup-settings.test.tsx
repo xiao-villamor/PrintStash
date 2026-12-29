@@ -1690,13 +1690,19 @@ describe("BackupSettings", () => {
           { kind: "spoolman", name: null },
           { kind: "printer", name: "Voron" },
           { kind: "printer", name: "Voron" },
+          { kind: "telegram_bot", name: "workshop_bot" },
         ]);
 
         expect(
           within(dialog)
             .getAllByRole("listitem")
             .map((item) => item.textContent),
-        ).toEqual(["Spoolman API key", "Printer: Voron", "Printer: Voron"]);
+        ).toEqual([
+          "Spoolman API key",
+          "Printer: Voron",
+          "Printer: Voron",
+          "Telegram bot: workshop_bot",
+        ]);
       });
 
       it.each([

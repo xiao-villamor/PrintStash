@@ -42,7 +42,13 @@ export interface SetupStatus {
   preview_appearance?: PreviewAppearance;
   preview_mode?: PreviewMode;
   telemetry_sampling?: SetupTelemetryStatus;
+  failure_model?: SetupFailureModel;
   configured_at?: string | null;
+}
+
+export interface SetupFailureModel {
+  size_bytes: number;
+  source_url: string;
 }
 
 /** Whether and how often printer telemetry is sampled, chosen in the wizard. */
@@ -63,6 +69,7 @@ export interface SetupRequest {
   preview_appearance?: PreviewAppearance;
   preview_mode?: PreviewMode;
   telemetry_sampling?: SetupTelemetrySampling;
+  watch_prints?: boolean;
   storage_backend?: string;
   storage_provider?: string;
   storage_provider_config?: StorageProviderConfigValues;
@@ -83,7 +90,13 @@ export interface SetupRequest {
 
 export type SetupStorageRequest = Omit<
   SetupRequest,
-  "username" | "password" | "email" | "preview_appearance" | "preview_mode" | "telemetry_sampling"
+  | "username"
+  | "password"
+  | "email"
+  | "preview_appearance"
+  | "preview_mode"
+  | "telemetry_sampling"
+  | "watch_prints"
 >;
 
 export interface SetupStorageCheck {

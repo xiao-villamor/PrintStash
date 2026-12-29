@@ -66,6 +66,7 @@ from app.modules.printing import (
     feed_assignments,
     history_wait,
     materials,
+    print_reviews,
     print_spools,
     printer_refusals,
     production_attempts,
@@ -1732,6 +1733,7 @@ def retry_queue_job(
     session.add(job)
     session.flush()
     clear_failure_category(session, job_id)
+    print_reviews.forget(session, job)
     session.commit()
     session.refresh(job)
     return job

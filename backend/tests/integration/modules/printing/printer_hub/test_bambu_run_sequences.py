@@ -69,6 +69,7 @@ class Watched:
         self._session = session
         self._hub = PrinterHub()
         self.client = PrinterWithoutTheFile()
+        self.report_taken = asyncio.Event()
         self._read = 0
         self.printer = build_printer(session, provider=PrinterProvider.BAMBU_LAN)
         self.old = self._sent(
@@ -170,12 +171,14 @@ class Watched:
         assert self.printer.id is not None
         for body in printer.reports[self._read :]:
             status = self.client._normalize_status(body, hold_failure=True)
+            self.report_taken.clear()
             await self._hub._handle_status(
                 self.printer.id,
                 status,
                 client=self.client,
                 provider=PrinterProvider.BAMBU_LAN,
             )
+            self.report_taken.set()
             await asyncio.gather(*self._hub._capture_tasks.values())
         self._read = len(printer.reports)
         self._session.expire_all()
@@ -191,7 +194,18 @@ class Watched:
 @pytest.fixture
 def watched(db_session, monkeypatch):
     monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
-    return Watched(db_session)
+    watched = Watched(db_session)
+    capture = printer_hub.capture_external_artifact
+
+    async def capture_on_a_free_connection(*args):
+        """All threads share this database's one connection, so writes take turns."""
+        await watched.report_taken.wait()
+        return await capture(*args)
+
+    monkeypatch.setattr(
+        printer_hub, "capture_external_artifact", capture_on_a_free_connection
+    )
+    return watched
 
 
 class TestHandleStatus:

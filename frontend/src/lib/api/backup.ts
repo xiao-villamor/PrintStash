@@ -101,6 +101,7 @@ export type LostCredentialKind =
   | "storage_connection"
   | "storage_migration"
   | "notification_channel"
+  | "telegram_bot"
   | "model_site"
   | "ai_endpoint"
   | "import";

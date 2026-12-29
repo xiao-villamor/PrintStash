@@ -30,6 +30,7 @@ _PATH_OVERRIDES = frozenset(
         "VAULT_BACKUP_DIR",
         "VAULT_ARTIFACT_CACHE_ROOT",
         "VAULT_EMBEDDING_CACHE_DIR",
+        "VAULT_FAILURE_MODEL_DIR",
     }
 )
 
@@ -291,6 +292,9 @@ class TestDockerEntrypointIdentity:
                 "VAULT_ARTIFACT_CACHE_ROOT", "artifact-cache", id="artifact-cache"
             ),
             pytest.param("VAULT_EMBEDDING_CACHE_DIR", "ai-models", id="ai-models"),
+            pytest.param(
+                "VAULT_FAILURE_MODEL_DIR", "failure-model", id="failure-model"
+            ),
         ],
     )
     def test_creates_an_overridden_cache_directory(
@@ -317,6 +321,9 @@ class TestDockerEntrypointIdentity:
                 "VAULT_ARTIFACT_CACHE_ROOT", "artifact-cache", id="artifact-cache"
             ),
             pytest.param("VAULT_EMBEDDING_CACHE_DIR", "ai-models", id="ai-models"),
+            pytest.param(
+                "VAULT_FAILURE_MODEL_DIR", "failure-model", id="failure-model"
+            ),
         ],
     )
     def test_re_owns_an_overridden_cache_directory(
@@ -417,6 +424,9 @@ class TestDockerEntrypointIdentity:
                 "VAULT_ARTIFACT_CACHE_ROOT", "artifact-cache", id="artifact-cache"
             ),
             pytest.param("VAULT_EMBEDDING_CACHE_DIR", "ai-models", id="ai-models"),
+            pytest.param(
+                "VAULT_FAILURE_MODEL_DIR", "failure-model", id="failure-model"
+            ),
         ],
     )
     def test_treats_an_empty_override_as_the_default(

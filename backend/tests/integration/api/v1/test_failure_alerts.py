@@ -30,6 +30,7 @@ from app.db.models.failure_alerts import (
 from app.modules.printing.failure_alerts import detector as detector_client
 from app.modules.printing.failure_alerts import photos
 from app.modules.printing.failure_alerts.detector import Detector
+from app.modules.printing.failure_alerts.model import release
 from app.modules.printing.failure_alerts.photos import DetectorPhoto
 
 DETECTOR = "/api/v1/failure-detector"
@@ -83,13 +84,28 @@ def probed(monkeypatch: pytest.MonkeyPatch) -> list[Detector]:
 class TestReadFailureDetector:
     def test_starts_without_one(self, client, auth_headers, monkeypatch) -> None:
         monkeypatch.setitem(_overlay, "public_url", "https://prints.example.test")
+        monkeypatch.setattr(release, "available", lambda: True)
 
         response = client.get(DETECTOR, headers=auth_headers)
 
         assert response.json() == {
             "detector": None,
+            "model": {
+                "size_bytes": 202_223_918,
+                "source_url": release.RELEASE.page,
+                "installation": None,
+            },
             "public_url": "https://prints.example.test",
         }
+
+    def test_offers_no_model_where_it_cannot_run(
+        self, client, auth_headers, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(release, "available", lambda: False)
+
+        response = client.get(DETECTOR, headers=auth_headers)
+
+        assert response.json()["model"] is None
 
     def test_says_a_token_is_saved_without_showing_it(
         self, client, auth_headers, make_failure_detector
@@ -119,6 +135,7 @@ class TestSaveFailureDetector:
 
         assert response.status_code == 200, response.text
         assert response.json()["detector"] == {
+            "kind": "server",
             "url": "http://obico-ml:3333",
             "photo_base_url": "http://printstash:8000",
             "has_access_token": False,

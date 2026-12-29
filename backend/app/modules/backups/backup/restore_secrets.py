@@ -43,6 +43,8 @@ from app.db.models import (
     ProviderConnection,
     StorageConnection,
     SystemConfig,
+    TelegramBot,
+    TelegramChat,
     User,
     VaultMigrationRun,
 )
@@ -229,8 +231,18 @@ def _rules() -> tuple[_Rule, ...]:
         ),
         _Rule(
             NotificationChannel,
+            (_Clear(("config_json",), {"config_json": "{}"}),),
+            only=col(NotificationChannel.id).in_(select(TelegramChat.channel_id)),
+        ),
+        _Rule(
+            NotificationChannel,
             (_Clear(("config_json",), {"config_json": "{}", "enabled": False}),),
             _Named(lost.NOTIFICATION_CHANNEL, col(NotificationChannel.name)),
+        ),
+        _Rule(
+            TelegramBot,
+            (_Drop(("access_token",)),),
+            _Named(lost.TELEGRAM_BOT, col(TelegramBot.username)),
         ),
         _Rule(
             ProviderConnection,
