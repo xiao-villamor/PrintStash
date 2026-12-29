@@ -139,3 +139,24 @@ class TestCrealityLanCfs:
 
         assert [slot["material_type"] for slot in slots].count("PLA") == 1
         assert len(slots) == 5
+
+    async def test_a_printer_that_no_longer_mentions_a_cfs_shows_its_slots_as_stale(
+        self,
+        api: httpx.AsyncClient,
+        superuser_headers: dict[str, str],
+        monitor: tuple[CrealityDevice, int],
+    ) -> None:
+        device, printer_id = monitor
+        await _slots_once(api, superuser_headers, printer_id, bool)
+
+        await app.state.printer_hub.remove_printer(printer_id)
+        device.cfs = False
+        await app.state.printer_hub.add_printer(printer_id)
+        slots = await _slots_once(
+            api,
+            superuser_headers,
+            printer_id,
+            lambda rows: all(row["stale"] for row in rows),
+        )
+
+        assert len(slots) == 5

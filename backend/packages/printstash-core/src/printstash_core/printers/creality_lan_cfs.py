@@ -157,6 +157,13 @@ def creality_lan_cfs_slots(boxes: Mapping[str, Any]) -> tuple[Slot, ...]:
     return (*slots, *external)
 
 
+def _described(boxes: Mapping[str, Any]) -> StationReport:
+    try:
+        return StationSlots(MaterialStation.CREALITY_CFS, creality_lan_cfs_slots(boxes))
+    except StationUnreadable:
+        return StationUnread()
+
+
 class CfsWatch:
     """What one status connection knows about the CFS, and when to ask again."""
 
@@ -201,9 +208,15 @@ class CfsWatch:
         return self._report != self._told
 
     def status(self) -> dict[str, Any]:
-        """The station for this status, or nothing while the printer said nothing."""
+        """The station for this status, or nothing until the first answer.
+
+        A printer that mentions no CFS leaves the slots of an earlier connection
+        unread.
+        """
         self._told = self._report
-        return {} if self._report is None else {STATION_STATUS_KEY: self._report}
+        if self._report is None:
+            return {} if self._connected else {STATION_STATUS_KEY: StationUnread()}
+        return {STATION_STATUS_KEY: self._report}
 
     def _hear_connection(self, connected: bool) -> None:
         if connected and not self._connected:
@@ -216,20 +229,21 @@ class CfsWatch:
 
     def _hear_answer(self, boxes: Mapping[str, Any]) -> None:
         self._waiting = False
-        try:
-            slots = creality_lan_cfs_slots(boxes)
-        except StationUnreadable:
-            self._report = StationUnread()
-        else:
-            self._report = StationSlots(MaterialStation.CREALITY_CFS, slots)
+        self._report = _described(boxes)
 
     def _hears_change(self, frame: Mapping[str, object]) -> bool:
         """Whether a slot, a unit or an unasked list says something new.
 
         A message about a slot repeats while a print uses its spool, so only its
-        state counts and not how much filament is left.
+        state counts and not how much filament is left. An unasked list can be the
+        answer to another client, and asking after each would set both off.
         """
-        changed = "boxsInfo" in frame
+        boxes = frame.get("boxsInfo")
+        changed = (
+            isinstance(boxes, Mapping)
+            and "materialBoxs" in boxes
+            and _described(boxes) != self._report
+        )
         for kind, names in (
             ("materialState", ("boxId", "materialId")),
             ("boxState", ("id",)),

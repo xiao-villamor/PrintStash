@@ -242,7 +242,7 @@ class TestCfsWatch:
         watch.hear(greeting)
 
         assert watch.question() is None
-        assert watch.status() == {}
+        assert _report(watch) == StationUnread()
 
     def test_a_printer_that_says_it_has_none_has_no_station(
         self, clock: _Clock
@@ -354,6 +354,22 @@ class TestCfsWatch:
         watch.hear({"materialState": said})
 
         assert watch.question() is None
+
+    def test_two_listeners_do_not_set_each_other_off(self, clock: _Clock) -> None:
+        """Every client hears every answer, also the one another client asked for."""
+        listeners = [CfsWatch(clock), CfsWatch(clock)]
+        for listener in listeners:
+            listener.hear(_CONNECTED)
+        asked = 0
+        for _ in range(600):
+            for asking in listeners:
+                if asking.question():
+                    asked += 1
+                    for listener in listeners:
+                        listener.hear(_answer(_record()))
+            clock.now += 1
+
+        assert asked <= 20
 
     def test_a_disconnected_cfs_stops_the_questions(
         self, watch: CfsWatch, clock: _Clock

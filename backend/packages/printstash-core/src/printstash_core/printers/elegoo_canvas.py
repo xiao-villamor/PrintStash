@@ -143,19 +143,31 @@ class CanvasWatch:
         self._report: StationReport | None = None
 
     def status(self, status: object) -> dict[str, Any]:
-        """The station to go with this status, or nothing while nobody said a word."""
+        """The station to go with this status, or nothing until the first answer.
+
+        A printer that mentions no Canvas leaves the trays of an earlier
+        connection unread.
+        """
         if self._carbon_2:
             self._hear_push(self._connection.pushed_canvas)
         else:
             self._hear_connection(getattr(status, "raw", None))
-        return {} if self._report is None else {STATION_STATUS_KEY: self._report}
+        if self._report is None:
+            return {} if self._connected else {STATION_STATUS_KEY: StationUnread()}
+        return {STATION_STATUS_KEY: self._report}
 
     async def ask(self) -> None:
-        """Ask when it is time. The answer goes with the next status."""
+        """Ask when it is time. The answer goes with the next status.
+
+        What the printer says by itself meanwhile is newer than the question.
+        """
         if not self._connected or self._clock() < self._ask_at:
             return
         self._ask_at = self._clock() + _ASK_EVERY_S
-        self._report = elegoo_canvas_report(await self._answer())
+        before = self._report
+        answer = await self._answer()
+        if self._report is before:
+            self._report = elegoo_canvas_report(answer)
 
     def _hear_connection(self, raw: object) -> None:
         said = raw.get("AmsConnectStatus") if isinstance(raw, Mapping) else None
@@ -173,7 +185,10 @@ class CanvasWatch:
             self._report = elegoo_canvas_report(pushed)
 
     async def _answer(self) -> object:
-        """The printer's description, or ``None`` when it gave none in time."""
+        """The printer's description, or ``None`` when it gave none in time.
+
+        pycentauri trips over a Carbon 2 result that is no object.
+        """
         try:
             if self._carbon_2:
                 result = await self._connection._cc2_request(
@@ -186,6 +201,6 @@ class CanvasWatch:
                 await self._connection.wait_for_mainboard(),
                 timeout=_ANSWER_WITHIN_S,
             )
-        except PrinterError:
+        except PrinterError, AttributeError:
             return None
         return reply.inner.get("Data") if isinstance(reply.inner, Mapping) else None

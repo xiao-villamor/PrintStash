@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -181,9 +182,12 @@ class _Connection:
     def __init__(self) -> None:
         self.answer: object = _canvas(_unit(0, _tray()))
         self.asked: list[int] = []
+        self.may_answer = asyncio.Event()
+        self.may_answer.set()
 
-    def _next(self, number: int) -> object:
+    async def _next(self, number: int) -> object:
         self.asked.append(number)
+        await self.may_answer.wait()
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -192,10 +196,10 @@ class _Connection:
         return "SAMPLE-BOARD"
 
     async def _request(self, cmd: int, _data: object, _board: str, **_: Any) -> object:
-        return SimpleNamespace(inner={"Cmd": cmd, "Data": self._next(cmd)})
+        return SimpleNamespace(inner={"Cmd": cmd, "Data": await self._next(cmd)})
 
     async def _cc2_request(self, method: int, _params: object, **_: Any) -> object:
-        return {"error_code": 0, "canvas_info": self._next(method)}
+        return {"error_code": 0, "canvas_info": await self._next(method)}
 
 
 @pytest.fixture
@@ -233,10 +237,10 @@ class TestCanvasWatchCarbon1:
     async def test_never_asks_a_printer_that_mentions_no_canvas(
         self, watch: CanvasWatch, connection: _Connection, status: object
     ) -> None:
-        assert watch.status(status) == {}
+        report = _report(watch, status)
         await watch.ask()
 
-        assert connection.asked == []
+        assert (report, connection.asked) == (StationUnread(), [])
 
     async def test_a_printer_that_says_it_has_none_has_no_station(
         self, watch: CanvasWatch, connection: _Connection
@@ -311,6 +315,20 @@ class TestCanvasWatchCarbon1:
         assert len(connection.asked) == 2
         assert isinstance(_report(watch), StationSlots)
 
+    async def test_an_answer_after_the_canvas_left_does_not_bring_it_back(
+        self, watch: CanvasWatch, connection: _Connection
+    ) -> None:
+        watch.status(_WITH_CANVAS)
+        connection.may_answer.clear()
+        question = asyncio.create_task(watch.ask())
+        await asyncio.sleep(0)
+
+        watch.status(_status(AmsConnectStatus=0))
+        connection.may_answer.set()
+        await question
+
+        assert _report(watch, _status()) == NoStation()
+
 
 @pytest.mark.asyncio
 class TestCanvasWatchCarbon2:
@@ -359,3 +377,18 @@ class TestCanvasWatchCarbon2:
         await watch.ask()
 
         assert _report(watch) == StationUnread()
+
+    async def test_a_question_without_an_answer_keeps_what_was_pushed_meanwhile(
+        self, watch: CanvasWatch, connection: _Connection
+    ) -> None:
+        connection.answer = RequestTimeoutError("no answer")
+        connection.may_answer.clear()
+        question = asyncio.create_task(watch.ask())
+        await asyncio.sleep(0)
+
+        connection.pushed_canvas = _canvas(_unit(0, _tray()))
+        _report(watch)
+        connection.may_answer.set()
+        await question
+
+        assert isinstance(_report(watch), StationSlots)

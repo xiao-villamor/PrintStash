@@ -928,6 +928,7 @@ class ElegooCentauriClient:
             asyncio.get_running_loop().time,
             carbon_2=isinstance(connection, _Carbon2Printer),
         )
+        question: asyncio.Task[None] | None = None
         try:
             updates = aiter(connection.watch())
             while stop_event is None or not stop_event.is_set():
@@ -945,12 +946,18 @@ class ElegooCentauriClient:
                     self.normalize_status(status, connection=connection)
                     | canvas.status(status)
                 )
-                await canvas.ask()
+                if question is None or question.done():
+                    if question is not None:
+                        question.result()
+                    question = asyncio.create_task(canvas.ask())
         except PrinterError as exc:
             raise ElegooCentauriError(str(exc)) from exc
         except _CONNECTION_LOST as exc:
             raise ElegooCentauriError(str(exc)) from exc
         finally:
+            if question is not None:
+                question.cancel()
+                await asyncio.gather(question, return_exceptions=True)
             await self._close_quietly(connection)
 
     async def subscribe_snapshots(

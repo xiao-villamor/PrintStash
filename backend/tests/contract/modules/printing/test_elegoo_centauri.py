@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from collections.abc import Callable
+from typing import Any
 
 import pycentauri.client as pycentauri_client
 import pytest
+from printstash_core.printers.material_stations import (
+    STATION_STATUS_KEY,
+    StationSlots,
+    StationUnread,
+)
 from websockets.asyncio.client import connect
 
 from app.db.models import PrinterProvider
@@ -19,7 +27,10 @@ from app.modules.printing.printer_provider import (
 )
 from tests.factories import printer_config
 from tests.fakes.mock_centauri import (
+    CC2_CANVAS_STATUS,
+    MockCanvas,
     SimulatedCC2Broker,
+    _CC2Session,
     make_connector,
     start_cc1_server,
 )
@@ -223,3 +234,131 @@ class TestCancel:
             assert ("stop", None) in connection.calls
 
         asyncio.run(_run())
+
+
+class TestSubscribeStatus:
+    """A question about the Canvas never costs the status that shares its connection."""
+
+    @pytest.fixture
+    def broker(self, monkeypatch: pytest.MonkeyPatch) -> SimulatedCC2Broker:
+        sim = PrintSim(total_mm=1000.0, total_seconds=600.0, print_seconds=600.0)
+        sim.start(REMOTE)
+        broker = SimulatedCC2Broker(sim, canvas=MockCanvas())
+        broker.install(monkeypatch)
+        return broker
+
+    @staticmethod
+    async def _follow(
+        within_s: float, seen: Callable[[list[dict[str, Any]]], bool]
+    ) -> list[dict[str, Any]]:
+        stop = asyncio.Event()
+        statuses: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            statuses.append(status)
+            if seen(statuses):
+                stop.set()
+
+        client = ElegooCentauriClient(
+            "192.0.2.10", model="elegoo_centauri_carbon_2", access_code="mock"
+        )
+        async with asyncio.timeout(within_s):
+            await client.subscribe_status(on_status, stop_event=stop)
+        return statuses
+
+    @pytest.mark.asyncio
+    async def test_an_unanswered_canvas_question_does_not_hold_the_status_back(
+        self, broker: SimulatedCC2Broker
+    ) -> None:
+        assert broker.canvas is not None
+        broker.canvas.answers = False
+
+        def seen(statuses: list[dict[str, Any]]) -> bool:
+            if len(statuses) == 1:
+                broker.push({"extruder": {"temperature": 187}})
+            return len(statuses) == 2
+
+        statuses = await self._follow(2, seen)
+
+        assert statuses[-1]["extruder"]["temperature"] == 187
+        assert broker.sessions == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("result", [[], None, "busy"], ids=["list", "null", "text"])
+    async def test_a_canvas_answer_that_is_no_object_keeps_the_connection(
+        self,
+        broker: SimulatedCC2Broker,
+        monkeypatch: pytest.MonkeyPatch,
+        result: object,
+    ) -> None:
+        publish = _CC2Session.publish
+
+        def deliver_anything(
+            session: _CC2Session, topic: str, body: str, qos: int = 0
+        ) -> None:
+            request = json.loads(body)
+            if request.get("method") != CC2_CANVAS_STATUS:
+                return publish(session, topic, body, qos)
+            session.deliver(
+                topic.replace("api_request", "api_response"),
+                {"id": request["id"], "result": result},
+            )
+
+        monkeypatch.setattr(_CC2Session, "publish", deliver_anything)
+
+        def seen(statuses: list[dict[str, Any]]) -> bool:
+            broker.push({"extruder": {"temperature": 187}})
+            return STATION_STATUS_KEY in statuses[-1]
+
+        statuses = await self._follow(2, seen)
+
+        assert statuses[-1][STATION_STATUS_KEY] == StationUnread()
+
+    @pytest.mark.asyncio
+    async def test_a_stop_held_back_keeps_its_canvas_descriptions_in_order(
+        self, broker: SimulatedCC2Broker
+    ) -> None:
+        assert broker.canvas is not None
+        broker.canvas.answers = False
+        first = broker.canvas.described()
+        broker.canvas.trays[0]["status"] = 0
+        second = broker.canvas.described()
+
+        def seen(statuses: list[dict[str, Any]]) -> bool:
+            if len(statuses) == 1:
+                broker.push(
+                    {"machine_status": {"sub_status": 2504}, "canvas_info": first},
+                    {"canvas_info": second},
+                    {"print_status": {"state": "cancelled"}},
+                )
+            return len(statuses) == 4
+
+        statuses = await self._follow(1.5, seen)
+
+        report = statuses[-1][STATION_STATUS_KEY]
+        assert isinstance(report, StationSlots)
+        assert [slot["state"] for slot in report.slots] == [
+            "empty",
+            "empty",
+            "loaded",
+            "loaded",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_stop_nobody_explains_still_brings_its_canvas_description(
+        self, broker: SimulatedCC2Broker
+    ) -> None:
+        assert broker.canvas is not None
+        broker.canvas.answers = False
+        described = broker.canvas.described()
+
+        def seen(statuses: list[dict[str, Any]]) -> bool:
+            if len(statuses) == 1:
+                broker.push(
+                    {"machine_status": {"sub_status": 2504}, "canvas_info": described}
+                )
+            return len(statuses) == 2
+
+        statuses = await self._follow(4, seen)
+
+        assert isinstance(statuses[-1][STATION_STATUS_KEY], StationSlots)
