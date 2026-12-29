@@ -65,6 +65,7 @@ test.describe("Permission to send", () => {
       await page.goto(settings);
       await permission.click();
       await expect(permission).not.toBeChecked();
+      await expect(permission).toBeEnabled();
       expect(await canStart()).toBe(false);
       await expect(page.getByRole("button", { name: "Scheduling & release" })).toHaveCount(0);
     });
