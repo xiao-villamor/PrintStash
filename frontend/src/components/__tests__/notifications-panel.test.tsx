@@ -43,17 +43,21 @@ import type {
   NotificationTarget,
   PrinterRead,
 } from "@/types";
+import type { TelegramChatKind } from "@/types/telegram";
 
 const EDIT_BASE = { edit_epoch: "a".repeat(32), edit_version: 1 };
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
 
-function aChannel(over: Partial<NotificationChannel> = {}): NotificationChannel {
+type ConfiguredChannel = Extract<NotificationChannel, { telegram_chat: null }>;
+
+function aChannel(over: Partial<ConfiguredChannel> = {}): ConfiguredChannel {
   return {
     ...EDIT_BASE,
     id: 3,
     name: "Workshop webhook",
     target: "webhook",
+    telegram_chat: null,
     enabled: true,
     // As the server returns it: the URL is a secret, so it comes back masked.
     config: { url: "********" },
@@ -67,6 +71,16 @@ function aChannel(over: Partial<NotificationChannel> = {}): NotificationChannel 
     last_delivered_at: FROZEN_NOW,
     consecutive_failures: 0,
     ...over,
+  };
+}
+
+function aBotChat(chat: TelegramChatKind, name: string): NotificationChannel {
+  return {
+    ...aChannel({ id: chat === "person" ? 7 : 8, name }),
+    target: "telegram",
+    telegram_chat: chat,
+    config: {},
+    config_flags: {},
   };
 }
 
@@ -1414,6 +1428,71 @@ describe("NotificationsPanel", () => {
       await user.click(screen.getByRole("button", { name: /Save changes/ }));
 
       expect(await screen.findByText("Confirmed channel")).toBeVisible();
+    });
+  });
+
+  describe("a chat of the Telegram bot", () => {
+    const withChats = (...channels: NotificationChannel[]) => ({
+      getNotificationsSettings: vi
+        .fn<() => Promise<NotificationsSettings>>()
+        .mockResolvedValue({ ...EDIT_BASE, enabled: true, channels }),
+    });
+
+    it.each([
+      { chat: "person" as const, badge: "Telegram, private chat" },
+      { chat: "group" as const, badge: "Telegram, group" },
+    ])("is recognisable as a $chat in the list", async ({ chat, badge }) => {
+      renderPanel(withChats(aBotChat(chat, "Workshop")));
+
+      expect(await screen.findByText(badge)).toBeVisible();
+    });
+
+    it("keeps the plain name for a channel with its own token", async () => {
+      renderPanel(withChats(aChannel({ target: "telegram", config: { chat_id: "-100" } })));
+
+      expect(await screen.findByText("Telegram")).toBeVisible();
+    });
+
+    it("asks for no credentials when edited", async () => {
+      const user = userEvent.setup();
+      renderPanel(withChats(aBotChat("person", "Workshop")));
+
+      await user.click(await screen.findByTitle("Edit channel"));
+
+      expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent(
+        "Telegram, private chat",
+      );
+      expect(screen.queryByLabelText("Bot token")).toBeNull();
+      expect(screen.queryByLabelText("Chat ID")).toBeNull();
+    });
+
+    it("saves its events without a config", async () => {
+      const user = userEvent.setup();
+      const { deps } = renderPanel(withChats(aBotChat("group", "Workshop")));
+      await user.click(await screen.findByTitle("Edit channel"));
+
+      await user.click(screen.getByRole("checkbox", { name: "Printer offline" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(deps.updateNotificationChannel).toHaveBeenCalledWith(
+          8,
+          { events: ["print_completed", "print_failed", "printer_offline"] },
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("rereads who is linked after its channel is deleted", async () => {
+      const user = userEvent.setup();
+      const { client } = renderPanel(withChats(aBotChat("person", "Workshop")));
+      client.setQueryData(notificationKeys.telegram, "linked");
+
+      await user.click(await screen.findByTitle("Delete channel"));
+
+      await waitFor(() =>
+        expect(client.getQueryState(notificationKeys.telegram)?.isInvalidated).toBe(true),
+      );
     });
   });
 

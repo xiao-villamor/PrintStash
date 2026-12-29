@@ -17,12 +17,16 @@ import type { AlertReach } from "@/types/notifications";
 const REACH = "GET /api/v1/notifications/reach?event=print_failure_suspected&printer_id=4";
 const SETTINGS = "GET /api/v1/notifications";
 
-function channel(id: number, overrides: Partial<NotificationChannel> = {}): NotificationChannel {
+function channel(
+  id: number,
+  overrides: Partial<Extract<NotificationChannel, { telegram_chat: null }>> = {},
+): NotificationChannel {
   return {
     ...anEditingBase(),
     id,
     name: `Channel ${id}`,
     target: "ntfy",
+    telegram_chat: null,
     enabled: true,
     include_photo: true,
     config: {},

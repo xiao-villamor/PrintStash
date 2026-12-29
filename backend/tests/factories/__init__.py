@@ -241,6 +241,12 @@ from tests.factories.storage import (
     build_unowned_file,
     store_owned_bytes,
 )
+from tests.factories.telegram import (
+    build_telegram_bot,
+    build_telegram_button,
+    build_telegram_chat,
+    build_telegram_pairing,
+)
 from tests.factories.vault_migrations import (
     build_vault_generation,
     build_vault_migration,
@@ -252,6 +258,10 @@ __all__ = [
     "build_failure_detector",
     "build_failure_settings",
     "build_failure_watch",
+    "build_telegram_bot",
+    "build_telegram_button",
+    "build_telegram_chat",
+    "build_telegram_pairing",
     "build_vault_generation",
     "build_vault_migration",
     "build_vault_migration_object",

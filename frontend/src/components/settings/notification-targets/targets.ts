@@ -1,5 +1,5 @@
 import { uiText } from "@/lib/locale";
-import type { NotificationTarget } from "@/types";
+import type { NotificationChannel, NotificationTarget } from "@/types";
 import type { TargetText } from "./text";
 
 /** One editable entry of a channel's `config` map. */
@@ -143,6 +143,16 @@ export function targetForm(target: NotificationTarget, text: TargetText): Target
         ],
       };
   }
+}
+
+/** What the settings show for a channel that exists. */
+export function channelForm(
+  channel: Pick<NotificationChannel, "target" | "telegram_chat">,
+  text: TargetText,
+): TargetForm {
+  const form = targetForm(channel.target, text);
+  if (channel.telegram_chat === null) return form;
+  return { ...form, label: text(`telegram.${channel.telegram_chat}`), fields: [] };
 }
 
 function robotAddress(placeholder: string, text: TargetText): TargetField {

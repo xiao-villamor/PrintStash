@@ -738,6 +738,7 @@ def threaded_hub_db() -> Iterator[None]:
 @pytest.fixture
 def app() -> FastAPI:
     """Return the FastAPI app with in-memory DB, printer hub attached."""
+    from app.bootstrap.telegram import build_reader
     from app.main import app as _app
     from app.modules.printing.printer_hub import PrinterHub
     from app.modules.printing.printer_provider import (
@@ -758,6 +759,7 @@ def app() -> FastAPI:
         ),
     )
     _app.state.printer_hub = hub
+    _app.state.telegram_reader = build_reader(_app)
     return _app
 
 
