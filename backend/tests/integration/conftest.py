@@ -68,6 +68,7 @@ from tests.factories.protocols import (
     MakeMultipartModelStar,
     MakeMultipartPart,
     MakeNotificationDelivery,
+    MakeOctoPrintKeyRequest,
     MakeOwnedStorageObject,
     MakePassageVector,
     MakePrinter,
@@ -266,6 +267,12 @@ def make_printer(db_session: Session) -> MakePrinter:
 def make_discovered_printer(db_session: Session) -> MakeDiscoveredPrinter:
     """A printer found on the network that nobody has added."""
     return _bound(factories.build_discovered_printer, db_session)
+
+
+@pytest.fixture
+def make_octoprint_key_request(db_session: Session) -> MakeOctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for while adding a printer."""
+    return _bound(factories.build_octoprint_key_request, db_session)
 
 
 @pytest.fixture

@@ -35,6 +35,7 @@ from app.api.v1 import (
     multipart_builds,
     multipart_models,
     notifications,
+    octoprint_keys,
     outliner,
     pricing_templates,
     printer_cameras,
@@ -114,6 +115,7 @@ api_router.include_router(printers.router)
 api_router.include_router(printer_config_files.router)
 api_router.include_router(printer_inspection.router)
 api_router.include_router(printer_discovery.router)
+api_router.include_router(octoprint_keys.router)
 api_router.include_router(backup.router)
 api_router.include_router(config.router)
 api_router.include_router(artifact_cache.router)

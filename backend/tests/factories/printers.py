@@ -30,6 +30,7 @@ from app.db.models import (
     NotificationChannel,
     NotificationDelivery,
     NotificationEventType,
+    OctoPrintKeyRequest,
     Printer,
     PrinterFile,
     PrinterMaintenanceLog,
@@ -40,6 +41,7 @@ from app.db.models import (
     PrinterTool,
     PrintJob,
     PrintJobState,
+    User,
 )
 from tests.factories._support import nth, reject_aliases, save
 
@@ -182,6 +184,37 @@ def build_discovered_printer(
             provider=provider,
             host=host,
             dismissed_at=now if dismissed else None,
+            **overrides,
+        ),
+    )
+
+
+def build_octoprint_key_request(
+    session: Session,
+    owner: User,
+    address: str = "http://192.168.1.41:5000",
+    *,
+    allowed: bool = False,
+    expired: bool = False,
+    **overrides: Any,
+) -> OctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for in Add printer.
+
+    `allowed` is the state after Allow was pressed there: the key has arrived.
+    """
+    reject_aliases(overrides, {"api_key": "allowed", "expires_at": "expired"})
+    index = nth("octoprint_key_request")
+    now = utcnow()
+    overrides.setdefault("id", f"key-request-{index}")
+    overrides.setdefault("app_token", f"app-token-{index}")
+    overrides.setdefault("answered_at", now)
+    return save(
+        session,
+        OctoPrintKeyRequest(
+            owner_user_id=owner.id,
+            address=address,
+            api_key=f"granted-key-{index}" if allowed else None,
+            expires_at=now + timedelta(minutes=-1 if expired else 5),
             **overrides,
         ),
     )

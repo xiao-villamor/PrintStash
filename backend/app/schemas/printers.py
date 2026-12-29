@@ -219,10 +219,21 @@ class PrinterCreate(PrinterConnectionFields):
     provider_material_sync_enabled: bool = True
     operator_release_required: bool = False
     cost_profile_id: int | None = Field(default=None, gt=0)
+    octoprint_key_request: str | None = Field(
+        default=None,
+        max_length=64,
+        description="An allowed OctoPrint key request, in place of octoprint_api_key",
+    )
 
     @model_validator(mode="after")
     def validate_provider_fields(self) -> "PrinterCreate":
-        if error := printer_connection_error(self):
+        error = printer_connection_error(self)
+        if self.octoprint_key_request is not None:
+            if self.provider != PrinterProvider.OCTOPRINT or self.octoprint_api_key:
+                raise ValueError("octoprint_key_request_not_applicable")
+            if error == "octoprint_api_key_required":
+                return self
+        if error:
             raise ValueError(error)
         return self
 

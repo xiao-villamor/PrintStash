@@ -510,6 +510,27 @@ class TestBuildDiscoveredPrinter:
         assert store.candidates(db_session) == []
 
 
+class TestBuildOctoPrintKeyRequest:
+    def test_gives_its_key_to_its_owner_once_allowed(self, db_session: Session) -> None:
+        from app.core.errors import OperationError
+        from app.modules.printing import octoprint_keys
+
+        owner = factories.build_user(db_session)
+        waiting = factories.build_octoprint_key_request(db_session, owner)
+        allowed = factories.build_octoprint_key_request(db_session, owner, allowed=True)
+
+        with pytest.raises(OperationError):
+            octoprint_keys.key_for(
+                db_session, waiting.owner_user_id, waiting.id, waiting.address
+            )
+        assert (
+            octoprint_keys.key_for(
+                db_session, allowed.owner_user_id, allowed.id, allowed.address
+            )
+            == allowed.api_key
+        )
+
+
 class TestBuildPrinterFile:
     @pytest.mark.parametrize("plate", [None, 10])
     def test_preserves_selected_plate(self, db_session: Session, plate) -> None:

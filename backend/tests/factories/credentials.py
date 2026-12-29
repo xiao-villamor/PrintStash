@@ -39,7 +39,7 @@ from tests.factories.ops import (
     build_storage_connection,
     build_system_config,
 )
-from tests.factories.printers import build_printer
+from tests.factories.printers import build_octoprint_key_request, build_printer
 from tests.factories.vault_migrations import build_vault_migration
 
 
@@ -118,6 +118,7 @@ def build_every_secret(session: Session, owner: User) -> None:
     )
     build_printer(session, "Bambu", provider=PrinterProvider.BAMBU_LAN)
     assert printer.id is not None
+    build_octoprint_key_request(session, owner, allowed=True)
     build_printer_camera(session, printer.id)
     build_energy_connection(session, username="ha-user")
     build_provider_connection(session, owner)
