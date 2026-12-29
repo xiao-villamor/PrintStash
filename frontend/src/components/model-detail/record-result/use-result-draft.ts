@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { suggestedVerdict, useReviewPrint } from "@/features/printers/outcomes";
+import { suggestedCause, suggestedVerdict, useReviewPrint } from "@/features/printers/outcomes";
 import { currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { createManualPrintJob } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -128,7 +128,7 @@ export function useResultDraft({
   const run = runs.find((candidate) => candidate.id === choice);
   const chosenRun = choice === "unlisted" ? choice : (run?.id ?? null);
   const outcome = chosenOutcome ?? suggestedOutcome(run, asked);
-  const cause = chosenCause === undefined ? (run?.review?.failure_category ?? null) : chosenCause;
+  const cause = chosenCause === undefined ? (run ? suggestedCause(run) : null) : chosenCause;
 
   function chooseRun(next: RunChoice | null) {
     setChoice(next);

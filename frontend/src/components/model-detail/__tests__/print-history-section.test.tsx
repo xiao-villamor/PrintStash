@@ -401,10 +401,17 @@ describe("PrintHistorySection", () => {
       state: "cancelled",
       printer_name: "Prusa",
     });
+    const failed = aPrintJob({
+      id: 43,
+      can_review: true,
+      state: "failed",
+      failure_category: "clog",
+    });
     const review = { verdict: "bad", failure_category: null, reviewed_at: FROZEN_NOW };
     const REVIEWS = {
       "PUT /api/v1/print-jobs/41/review": json(review),
       "PUT /api/v1/print-jobs/42/review": json(review),
+      "PUT /api/v1/print-jobs/43/review": json(review),
       "POST /api/v1/models/1/print-jobs": json(aPrintJob({ id: 50 })),
     };
     const asked = { fileId: 20, state: "completed" as const };
@@ -557,8 +564,48 @@ describe("PrintHistorySection", () => {
       expect(screen.getByRole("textbox", { name: "What went wrong" })).toHaveValue("Corner lifted");
     });
 
-    it("shows a failed print without asking about it again", async () => {
-      await renderAsked({ jobs: [aPrintJob({ state: "failed" })] });
+    it("lets a print the printer reported as failed be a success", async () => {
+      const user = userEvent.setup();
+      const app = await renderAsked({ jobs: [failed], routes: REVIEWS });
+      expect(prints().getByRole("radio", { name: /Voron.*Failed/ })).not.toBeChecked();
+
+      await user.click(prints().getByRole("radio", { name: /Voron.*Failed/ }));
+      expect(screen.getByRole("radio", { name: "Failed" })).toBeChecked();
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(put(app)).toEqual([
+          { url: "/api/v1/print-jobs/43/review", body: { verdict: "good" } },
+        ]),
+      );
+    });
+
+    it("keeps the cause a failed print already has", async () => {
+      const user = userEvent.setup();
+      const app = await renderAsked({ jobs: [failed], routes: REVIEWS });
+
+      await user.click(prints().getByRole("radio", { name: /Voron.*Failed/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(put(app)).toEqual([
+          {
+            url: "/api/v1/print-jobs/43/review",
+            body: { verdict: "bad", failure_category: "clog" },
+          },
+        ]),
+      );
+    });
+
+    it("starts from the unanswered print when another one failed", async () => {
+      await renderAsked({ jobs: [failed, finished] });
+
+      expect(prints().getByRole("radio", { name: /PLA Red/ })).toBeChecked();
+    });
+
+    it("shows a print that never started without asking about it", async () => {
+      await renderAsked({ jobs: [aPrintJob({ state: "failed", can_review: false })] });
 
       expect(prints().getByRole("radio", { name: /Voron.*Failed/ })).toBeDisabled();
       expect(

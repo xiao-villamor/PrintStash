@@ -19,10 +19,13 @@ export function recordedRuns(jobs: readonly ModelPrintJobRead[], fileId: number 
     .sort((a, b) => Date.parse(jobInstant(b)) - Date.parse(jobInstant(a)));
 }
 
-/** What the dialog starts from: the one print still without an answer, if there is only one. */
+/**
+ * What the dialog starts from: the one print still without an answer, if there is only one.
+ * A failed print already says how it came out, so it waits for nobody.
+ */
 export function defaultRunChoice(runs: readonly ModelPrintJobRead[]): RunChoice | null {
   const answerable = runs.filter((run) => run.can_review);
   if (answerable.length === 0) return "unlisted";
-  const unanswered = answerable.filter((run) => !run.review);
+  const unanswered = answerable.filter((run) => !run.review && run.state !== "failed");
   return unanswered.length === 1 ? unanswered[0].id : null;
 }

@@ -9705,7 +9705,7 @@
   "Another print that is not listed": "Otra impresión que no está en la lista",
   "Choose the print.": "Elige la impresión.",
   "Result saved": "Resultado guardado",
-  "Only a print that finished or was stopped can be answered.": "Solo se puede responder sobre una impresión terminada o detenida.",
+  "Only a print that started and has ended can be answered.": "Solo se puede responder sobre una impresión que empezó y ya terminó.",
   "The pieces confirmed in the build already answer this.": "Las piezas confirmadas en la fabricación ya responden a esto.",
   "alertReach.sent": "Este aviso también sale por tus canales de notificación.",
   "alertReach.onlyHere": "Este aviso solo se verá dentro de PrintStash.",

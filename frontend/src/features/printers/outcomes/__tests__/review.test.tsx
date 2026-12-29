@@ -105,8 +105,8 @@ describe("PrintReviewControl", () => {
       expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
-    it("suggests No for a print that was stopped", async () => {
-      renderReview({ variant: "compact", state: "cancelled" });
+    it.each(["cancelled", "failed"] as const)("suggests No for a %s print", async (state) => {
+      renderReview({ variant: "compact", state });
 
       await userEvent.click(screen.getByRole("button", { name: QUESTION }));
 

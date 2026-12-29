@@ -1,7 +1,7 @@
 """Did a print come out well? One verdict per attempt.
 
-A person may judge a completed print, and one stopped after it started. The
-verdict is theirs; the printer's own state never changes. A bad print
+A person may judge a completed print, and one that failed or was stopped after
+it started. The verdict is theirs; the printer's own state never changes. A bad print
 counts as failed in Statistics and takes back a ``known_good`` that PrintStash
 gave the revision for this print alone. A print that belongs to a multipart
 build is not asked about twice: confirming its pieces records the verdict.
@@ -29,7 +29,6 @@ from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
-from app.modules.analytics.print_facts import REVIEWED_STATES
 from app.modules.identity import printer_rbac
 from app.modules.printing import print_results
 from app.modules.work import events
@@ -48,9 +47,12 @@ class Run(NamedTuple):
 
     @property
     def can_be_judged(self) -> bool:
-        if self.state is PrintJobState.CANCELLED:
-            return self.started_at is not None
-        return self.state in REVIEWED_STATES
+        if self.state is PrintJobState.COMPLETED:
+            return True
+        return self.started_at is not None and self.state in (
+            PrintJobState.FAILED,
+            PrintJobState.CANCELLED,
+        )
 
 
 def _in_builds(session: Session, job_ids: Collection[int]) -> set[int]:
@@ -181,6 +183,19 @@ def clear_review(session: Session, user: User, job_id: int) -> None:
         print_results.promote(session, [job.file_id])
     session.commit()
     published(model_id)
+
+
+def forget(session: Session, job: PrintJob) -> None:
+    """Drop the verdict of an attempt that is about to run again.
+
+    Part of the transaction that queues it.
+    """
+    review = session.get(PrintReview, job.id)
+    if review is None:
+        return
+    session.delete(review)
+    session.flush()
+    print_results.withdraw_promotion(session, job.file_id)
 
 
 def record_build_result(

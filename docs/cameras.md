@@ -112,8 +112,8 @@ goes out as text. See [Notification channels](notifications.md).
 
 ## Did it come out well?
 
-A printer can only report that a print finished. For a completed print, or one
-that was cancelled after it started, you can answer **Yes** or **No**, and with
+A printer can only report how a print ended, not how the part came out. For a
+completed print, or one that failed or was cancelled after it started, you can answer **Yes** or **No**, and with
 **No** name what went wrong. The question is with the last job on the printer
 page and with each print in the histories, and the print link of a notification
 opens it. **Record result** on a Model asks the same: choose the print it is
@@ -122,8 +122,10 @@ If the printer waits for someone to release its bed, **Came out well** and **Cam
 release it at once. Answering needs the Print role on
 that printer. You can change or remove the answer at any time, and an
 unanswered print blocks nothing. A print that came out badly counts as failed
-in [Statistics](statistics.md) and no longer marks its Revision Known Good. The
-job itself still says Completed or Cancelled.
+in [Statistics](statistics.md) and no longer marks its Revision Known Good. A
+print that came out well counts as completed, also when the printer reported a
+failure. The job itself still says Completed, Failed or Cancelled. Queueing a
+failed job again removes its answer.
 
 ## Network and media security
 

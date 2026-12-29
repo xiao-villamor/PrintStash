@@ -9705,7 +9705,7 @@
   "Another print that is not listed": "Another print that is not listed",
   "Choose the print.": "Choose the print.",
   "Result saved": "Result saved",
-  "Only a print that finished or was stopped can be answered.": "Only a print that finished or was stopped can be answered.",
+  "Only a print that started and has ended can be answered.": "Only a print that started and has ended can be answered.",
   "The pieces confirmed in the build already answer this.": "The pieces confirmed in the build already answer this.",
   "alertReach.sent": "This alert also goes to your notification channels.",
   "alertReach.onlyHere": "You will only see this alert in PrintStash.",

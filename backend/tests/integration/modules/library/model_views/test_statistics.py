@@ -21,6 +21,7 @@ from app.modules.library.model_views.statistics import (
     printer_print_history_jobs,
     stats_window,
 )
+from app.modules.printing.failure_categories import set_failure_category
 
 START = datetime(2026, 3, 1, tzinfo=UTC)
 END = datetime(2026, 4, 1, tzinfo=UTC)
@@ -415,8 +416,66 @@ class TestPrintVerdicts:
             result.outcomes.cancelled,
         ) == (1, 1, 1)
 
+    def test_a_failed_print_that_came_out_well_is_no_failure(
+        self, db_session, make_finished_print, make_print_review
+    ) -> None:
+        make_finished_print(state=PrintJobState.FAILED)
+        make_print_review(
+            make_finished_print(state=PrintJobState.FAILED), verdict=PrintVerdict.GOOD
+        )
+
+        result = print_statistics(db_session, MARCH)
+
+        assert (result.total_prints, result.outcomes.failed) == (1, 1)
+
 
 class TestPrinterPrintHistoryJobs:
+    @pytest.mark.parametrize(
+        ("review", "cause"),
+        [
+            (None, FailureCategory.CLOG),
+            ({"verdict": PrintVerdict.BAD}, FailureCategory.CLOG),
+            (
+                {
+                    "verdict": PrintVerdict.BAD,
+                    "failure_category": FailureCategory.ADHESION,
+                },
+                FailureCategory.ADHESION,
+            ),
+            ({"verdict": PrintVerdict.GOOD}, None),
+        ],
+        ids=["unanswered", "bad", "bad-with-a-cause", "good"],
+    )
+    def test_the_answer_decides_why_a_print_failed(
+        self,
+        db_session,
+        make_printer,
+        make_finished_print,
+        make_print_review,
+        review,
+        cause,
+    ) -> None:
+        printer = make_printer()
+        job = make_finished_print(
+            printer=printer, state=PrintJobState.FAILED, started_at=datetime(2026, 3, 2)
+        )
+        set_failure_category(db_session, job.id, FailureCategory.CLOG)
+        db_session.commit()
+        if review is not None:
+            make_print_review(job, **review)
+
+        [row] = printer_print_history_jobs(
+            db_session,
+            printer.id,
+            MARCH,
+            limit=10,
+            offset=0,
+            state=None,
+            revision=None,
+        ).items
+
+        assert row.failure_category is cause
+
     @pytest.mark.parametrize(
         "reported", [PrintJobState.COMPLETED, PrintJobState.CANCELLED]
     )

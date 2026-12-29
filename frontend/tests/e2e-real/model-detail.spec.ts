@@ -55,7 +55,9 @@ test.describe("model detail", () => {
     expect((await page.request.delete(`/api/v1/models/${modelId}`)).status()).toBe(204);
   });
 
-  test("records the result of a stopped print without adding another", async ({ page }) => {
+  test("records the results of a stopped and a failed print without adding others", async ({
+    page,
+  }) => {
     const name = `e2e-record-result-${Date.now()}`;
     await uploadGcodeModel(page, name);
     const href = await modelCard(page, name).getAttribute("href");
@@ -64,6 +66,7 @@ test.describe("model detail", () => {
     const ran = [
       { printer_name: "Garage Voron", state: "cancelled", started_at: "2026-03-01T10:00:00Z" },
       { printer_name: "Workshop MK4", state: "completed", started_at: "2026-03-02T10:00:00Z" },
+      { printer_name: "Attic Ender", state: "failed", started_at: "2026-03-03T10:00:00Z" },
     ];
     for (const print of ran) {
       const recorded = await page.request.post(`${modelPath}/print-jobs`, {
@@ -77,24 +80,32 @@ test.describe("model detail", () => {
     await page.getByRole("button", { name: "Record result", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Record result" });
     const prints = dialog.getByRole("group", { name: "Which print was it?" });
-    await expect(prints.getByRole("radio")).toHaveCount(3);
+    await expect(prints.getByRole("radio")).toHaveCount(4);
     await prints.getByRole("radio", { name: /Garage Voron/ }).check();
     await expect(dialog.getByRole("radio", { name: "Failed", exact: true })).toBeChecked();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByRole("button", { name: "Record result", exact: true }).click();
+    await prints.getByRole("radio", { name: /Attic Ender/ }).check();
+    await dialog.getByRole("radio", { name: "Success", exact: true }).check();
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(dialog).toBeHidden();
 
     await page.reload();
     await page.getByRole("tab", { name: /^Activity/ }).click();
     const rows = page.getByRole("article");
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(3);
     const stopped = rows.filter({ hasText: "Garage Voron" });
     await expect(stopped.getByText("Cancelled", { exact: true })).toBeVisible();
     await expect(stopped.getByRole("button", { name: /Came out badly/ })).toBeVisible();
+    const failed = rows.filter({ hasText: "Attic Ender" });
+    await expect(failed.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(failed.getByRole("button", { name: /Came out well/ })).toBeVisible();
     expect(
       await (
         await page.request.get(`${modelPath}/artifact-outcomes?file_id=${files[0].id}`)
       ).json(),
-    ).toMatchObject([{ completed_count: 1, failed_count: 1, cancelled_count: 0 }]);
+    ).toMatchObject([{ completed_count: 2, failed_count: 1, cancelled_count: 0 }]);
     expect((await page.request.delete(modelPath)).status()).toBe(204);
   });
 

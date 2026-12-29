@@ -9582,7 +9582,7 @@
   "Another print that is not listed": "一覧にない別のプリント",
   "Choose the print.": "プリントを選択してください。",
   "Result saved": "結果を保存しました",
-  "Only a print that finished or was stopped can be answered.": "回答できるのは、完了または中止したプリントだけです。",
+  "Only a print that started and has ended can be answered.": "回答できるのは、開始後に終了したプリントだけです。",
   "The pieces confirmed in the build already answer this.": "ビルドで確認した部品がすでに回答になっています。",
   "alertReach.sent": "このアラートは通知チャンネルにも送信されます。",
   "alertReach.onlyHere": "このアラートは PrintStash 内にのみ表示されます。",

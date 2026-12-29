@@ -15,7 +15,7 @@ import type {
   PrintReviewWrite,
   PrintVerdict,
 } from "@/types";
-import { printReviewLabel, suggestedVerdict } from "./presentation";
+import { printReviewLabel, suggestedCause, suggestedVerdict } from "./presentation";
 import { useReviewPrint } from "./queries";
 
 interface Draft {
@@ -96,6 +96,7 @@ export function PrintReviewControl({
     state: PrintJobState;
     review?: PrintReviewRead | null;
     can_review?: boolean;
+    failure_category?: FailureCategory | null;
   };
   modelId: number | null;
   variant: "prompt" | "compact";
@@ -124,7 +125,7 @@ export function PrintReviewControl({
   }
 
   function edit(verdict: PrintVerdict | null) {
-    setDraft({ verdict, category: review?.failure_category ?? null });
+    setDraft({ verdict, category: suggestedCause(job) });
   }
 
   const answer = draft && answerOf(draft);

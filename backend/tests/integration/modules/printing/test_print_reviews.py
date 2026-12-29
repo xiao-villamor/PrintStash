@@ -25,7 +25,7 @@ from app.db.models import (
 from app.modules.administration import runtime_config
 from app.modules.analytics.print_facts import print_outcome
 from app.modules.library import commands
-from app.modules.printing import multipart_builds, print_results, print_reviews
+from app.modules.printing import fleet, multipart_builds, print_results, print_reviews
 from app.modules.printing.print_reviews import Run
 from app.schemas.models import FileRevisionUpdate
 from app.schemas.multipart_builds import BuildConfirm
@@ -69,6 +69,14 @@ def stopped(make_print_job, file, printer) -> PrintJob:
     )
 
 
+@pytest.fixture
+def failed(make_print_job, file, printer) -> PrintJob:
+    """A print the printer reported as failed after it started."""
+    return make_print_job(
+        file, printer=printer, state=PrintJobState.FAILED, started_at=STARTED
+    )
+
+
 def _status(session: Session, file: File) -> FileRevisionStatus | None:
     session.expire_all()
     return session.get_one(File, file.id).revision_status
@@ -104,24 +112,21 @@ class TestSetReview:
         [review] = db_session.exec(select(PrintReview)).all()
         assert (review.verdict, review.failure_category) == (GOOD, None)
 
-    @pytest.mark.parametrize(
-        "state",
-        [PrintJobState.PRINTING, PrintJobState.FAILED],
-    )
-    def test_a_print_in_another_state_has_no_verdict(
-        self, db_session, owner, make_print_job, file, state
+    def test_a_print_still_running_has_no_verdict(
+        self, db_session, owner, make_print_job, file
     ) -> None:
-        job = make_print_job(file, state=state, started_at=STARTED)
+        job = make_print_job(file, state=PrintJobState.PRINTING, started_at=STARTED)
 
         with pytest.raises(OperationError) as refused:
             print_reviews.set_review(db_session, owner, job.id, GOOD, None)
 
         assert refused.value.code == "review_requires_ended_print"
 
-    def test_a_print_cancelled_before_it_started_has_no_verdict(
-        self, db_session, owner, make_print_job, file
+    @pytest.mark.parametrize("state", [PrintJobState.CANCELLED, PrintJobState.FAILED])
+    def test_a_print_that_never_started_has_no_verdict(
+        self, db_session, owner, make_print_job, file, state
     ) -> None:
-        job = make_print_job(file, state=PrintJobState.CANCELLED, started_at=None)
+        job = make_print_job(file, state=state, started_at=None)
 
         with pytest.raises(OperationError) as refused:
             print_reviews.set_review(db_session, owner, job.id, BAD, None)
@@ -141,6 +146,20 @@ class TestSetReview:
             select(print_outcome()).where(PrintJob.id == stopped.id)
         ).one()
         assert counted is outcome
+
+    @pytest.mark.parametrize(
+        ("verdict", "outcome"),
+        [(BAD, PrintJobState.FAILED), (GOOD, PrintJobState.COMPLETED)],
+    )
+    def test_a_failed_print_counts_as_its_verdict(
+        self, db_session, owner, failed, verdict, outcome
+    ) -> None:
+        print_reviews.set_review(db_session, owner, failed.id, verdict, None)
+
+        counted, reported = db_session.exec(
+            select(print_outcome(), PrintJob.state).where(PrintJob.id == failed.id)
+        ).one()
+        assert (counted, reported) == (outcome, PrintJobState.FAILED)
 
     def test_a_verdict_keeps_the_cancellation_the_printer_reported(
         self, db_session, owner, stopped
@@ -227,6 +246,13 @@ class TestKnownGood:
 
         assert _status(db_session, file) is None
 
+    def test_a_failed_print_that_came_out_well_proves_it(
+        self, db_session, owner, failed, file
+    ) -> None:
+        print_reviews.set_review(db_session, owner, failed.id, GOOD, None)
+
+        assert _status(db_session, file) is FileRevisionStatus.KNOWN_GOOD
+
     def test_a_status_someone_chose_stays(
         self, db_session, owner, completed, file
     ) -> None:
@@ -296,13 +322,29 @@ class TestClearReview:
         assert _status(db_session, file) is None
 
     @pytest.mark.parametrize("verdict", [GOOD, BAD])
-    def test_a_stopped_print_proves_nothing_once_unanswered(
-        self, db_session, owner, stopped, file, verdict
+    @pytest.mark.parametrize("state", [PrintJobState.CANCELLED, PrintJobState.FAILED])
+    def test_a_print_that_did_not_finish_proves_nothing_once_unanswered(
+        self, db_session, owner, make_print_job, file, verdict, state
     ) -> None:
-        print_reviews.set_review(db_session, owner, stopped.id, verdict, None)
+        job = make_print_job(file, state=state, started_at=STARTED)
+        print_reviews.set_review(db_session, owner, job.id, verdict, None)
 
-        print_reviews.clear_review(db_session, owner, stopped.id)
+        print_reviews.clear_review(db_session, owner, job.id)
 
+        assert _status(db_session, file) is None
+
+
+class TestRetry:
+    def test_queueing_a_failed_print_again_drops_its_verdict(
+        self, db_session, owner, failed, file
+    ) -> None:
+        failed.retryable = True
+        db_session.commit()
+        print_reviews.set_review(db_session, owner, failed.id, GOOD, None)
+
+        fleet.retry_queue_job(db_session, failed.id, owner)
+
+        assert db_session.exec(select(PrintReview)).all() == []
         assert _status(db_session, file) is None
 
 
@@ -365,9 +407,11 @@ class TestForJobs:
         stopped = make_print_job(
             file, state=PrintJobState.CANCELLED, started_at=STARTED
         )
+        broken = make_print_job(file, state=PrintJobState.FAILED, started_at=STARTED)
         never_ran = make_print_job(file, state=PrintJobState.CANCELLED, started_at=None)
+        never_sent = make_print_job(file, state=PrintJobState.FAILED, started_at=None)
         make_print_review(judged, verdict=GOOD)
-        jobs = (printing, waiting, judged, stopped, never_ran)
+        jobs = (printing, waiting, judged, stopped, broken, never_ran, never_sent)
 
         rows = print_reviews.for_jobs(db_session, {job.id: Run.of(job) for job in jobs})
 
@@ -376,6 +420,8 @@ class TestForJobs:
             True,
             True,
             True,
+            True,
+            False,
             False,
         ]
         assert rows[waiting.id]["review"] is None

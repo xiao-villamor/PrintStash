@@ -30,8 +30,8 @@ _TERMINAL_STATES = (
     PrintJobState.CANCELLED,
 )
 
-REVIEWED_STATES = (PrintJobState.COMPLETED, PrintJobState.CANCELLED)
-"""The endings a person may judge; a failed print already says how it came out."""
+_OVERRULED_BY_BAD = (PrintJobState.COMPLETED, PrintJobState.CANCELLED)
+_OVERRULED_BY_GOOD = (PrintJobState.FAILED, PrintJobState.CANCELLED)
 
 
 @dataclass(frozen=True)
@@ -78,29 +78,32 @@ def _came_out_bad(*reported: PrintJobState) -> ColumnElement[bool]:
     )
 
 
-def _stopped_but_good() -> ColumnElement[bool]:
-    good = (
+def _judged(*verdicts: PrintVerdict) -> ColumnElement[bool]:
+    return (
         select(col(PrintReview.job_id))
         .where(
             col(PrintReview.job_id) == col(PrintJob.id),
-            col(PrintReview.verdict) == PrintVerdict.GOOD,
+            col(PrintReview.verdict).in_(verdicts),
         )
         .correlate(PrintJob)
         .exists()
     )
-    return (col(PrintJob.state) == PrintJobState.CANCELLED) & good
+
+
+def _came_out_good(*reported: PrintJobState) -> ColumnElement[bool]:
+    return col(PrintJob.state).in_(reported) & _judged(PrintVerdict.GOOD)
 
 
 def print_outcome() -> ColumnElement[PrintJobState]:
     """The result a print counts as, which a person may correct.
 
-    A completed or stopped print counts as the verdict someone gave it.
+    A print that ended counts as the verdict someone gave it.
     ``PrintJob.state`` keeps what the printer reported.
     """
     state = inspect(PrintJob).columns["state"].type
     return case(
-        (_came_out_bad(*REVIEWED_STATES), literal(PrintJobState.FAILED, state)),
-        (_stopped_but_good(), literal(PrintJobState.COMPLETED, state)),
+        (_came_out_bad(*_OVERRULED_BY_BAD), literal(PrintJobState.FAILED, state)),
+        (_came_out_good(*_OVERRULED_BY_GOOD), literal(PrintJobState.COMPLETED, state)),
         else_=col(PrintJob.state),
     )
 
@@ -109,20 +112,22 @@ def counts_as(outcomes: Sequence[PrintJobState]) -> ColumnElement[bool]:
     """``print_outcome()`` is one of these, in a form the state index can answer."""
     counted = col(PrintJob.state).in_(outcomes)
     failed = PrintJobState.FAILED in outcomes
-    judged_bad = [
-        state for state in REVIEWED_STATES if (state in outcomes) is not failed
-    ]
-    if judged_bad:
-        bad = _came_out_bad(*judged_bad)
+    moved = [state for state in _OVERRULED_BY_BAD if (state in outcomes) is not failed]
+    if moved:
+        bad = _came_out_bad(*moved)
         counted = counted | bad if failed else counted & ~bad
     completed = PrintJobState.COMPLETED in outcomes
-    if completed is not (PrintJobState.CANCELLED in outcomes):
-        good = _stopped_but_good()
+    moved = [
+        state for state in _OVERRULED_BY_GOOD if (state in outcomes) is not completed
+    ]
+    if moved:
+        good = _came_out_good(*moved)
         counted = counted | good if completed else counted & ~good
     return counted
 
 
 def projected_failure_category():
+    """Why a print counts as failed: the cause a person gave, else the printer's."""
     reason = (
         select(col(PrintReview.failure_category))
         .where(col(PrintReview.job_id) == col(PrintJob.id))
@@ -131,18 +136,23 @@ def projected_failure_category():
     )
     return case(
         (
-            col(PrintJob.state) == PrintJobState.FAILED,
-            func.coalesce(col(PrintFailure.category), FailureCategory.UNKNOWN.value),
+            (col(PrintJob.state) == PrintJobState.FAILED) & ~_judged(PrintVerdict.GOOD),
+            func.coalesce(
+                reason, col(PrintFailure.category), FailureCategory.UNKNOWN.value
+            ),
         ),
         (
-            _came_out_bad(*REVIEWED_STATES),
+            _came_out_bad(*_OVERRULED_BY_BAD),
             func.coalesce(reason, FailureCategory.UNKNOWN.value),
         ),
     ).label("failure_category")
 
 
 def confirmed_terminal_print() -> ColumnElement[bool]:
-    """A read-only monitor losing a live job does not establish a failed print."""
+    """A read-only monitor losing a live job does not establish a failed print.
+
+    Someone saying how that print came out does.
+    """
     recorded_provider = (
         select(col(ProductionAttempt.provider))
         .where(
@@ -157,6 +167,7 @@ def confirmed_terminal_print() -> ColumnElement[bool]:
         col(PrintJob.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
         col(PrintJob.source) != "external",
         provider.in_(MONITORING_PROVIDERS).is_not(True),
+        _judged(*PrintVerdict),
     )
 
 
