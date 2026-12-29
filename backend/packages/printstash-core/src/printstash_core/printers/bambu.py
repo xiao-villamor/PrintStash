@@ -62,6 +62,7 @@ from .bambu_feeds import (
     tray_state,
 )
 from .bambu_nozzles import NozzleReader
+from .bambu_run_start import RunStart, ShownRun
 from .bambu_run_state import (
     FAILURE_GRACE_S,
     RunEnding,
@@ -200,6 +201,7 @@ class BambuClient:
         self._request_topic = f"device/{self.serial}/request"
         self._report_topic = f"device/{self.serial}/report"
         self._material_slots: dict[str, dict[str, Any]] = {}
+        self._run_start = RunStart()
         self._run_ending = RunEnding(failure_grace)
         self._stage = StageReader()
         self._faults = FaultReader()
@@ -756,7 +758,16 @@ class BambuClient:
         self, report: dict[str, Any], *, hold_failure: bool = False
     ) -> dict[str, Any]:
         """Translate one report. ``hold_failure`` waits for a late cancellation."""
-        print_report = report.get("print", {})
+        return self._normalize_shown(
+            self._run_start.follow(report.get("print", {})),
+            full_status=self._is_full_status(report),
+            hold_failure=hold_failure,
+        )
+
+    def _normalize_shown(
+        self, shown: ShownRun, *, full_status: bool, hold_failure: bool
+    ) -> dict[str, Any]:
+        print_report = shown.report
         status: dict[str, Any] = {}
         print_stats: dict[str, Any] = dict(self._stage.follow(print_report))
         error = print_report.get("print_error")
@@ -775,7 +786,8 @@ class BambuClient:
         )
         if filename:
             print_stats["filename"] = str(filename)
-        full_status = self._is_full_status(report)
+        if shown.artifact_path is not None:
+            print_stats["external_artifact_path"] = shown.artifact_path
         if "mc_remaining_time" in print_report or full_status:
             print_stats["remaining_minutes"] = telemetry_counter(
                 print_report.get("mc_remaining_time")
@@ -1003,29 +1015,6 @@ class BambuClient:
             }
             for slot in slots
         ]
-
-    def _normalize_project_request(
-        self, report: dict[str, Any], *, hold_failure: bool = False
-    ) -> dict[str, Any]:
-        """Extract a best-effort FTPS capture hint from project_file traffic."""
-
-        print_request = report.get("print", {})
-        if (
-            not isinstance(print_request, dict)
-            or print_request.get("command") != "project_file"
-        ):
-            return {}
-        candidate = (
-            print_request.get("url")
-            or print_request.get("file")
-            or print_request.get("gcode_file")
-        )
-        normalized = self._normalize_status(report, hold_failure=hold_failure)
-        if candidate:
-            normalized.setdefault("print_stats", {})["external_artifact_path"] = str(
-                candidate
-            )
-        return normalized
 
     async def info(self) -> dict[str, Any]:
         return {
@@ -1391,18 +1380,15 @@ class BambuClient:
                 asyncio.run_coroutine_threadsafe(dispatch(firmware), loop)
             if not isinstance(body.get("print"), dict):
                 return
-            # Bambu can put project_file capture hints on the report topic,
-            # which is the only topic this persistent session subscribes to.
-            # Prefer that shape regardless of topic, then fall back to the
-            # ordinary status normalizer for all other printer reports.
+            shown = self._run_start.follow(body["print"])
             told = (
                 [failure]
-                if self._run_ending.leaves_failure(body["print"].get("gcode_state"))
+                if self._run_ending.leaves_failure(shown.report.get("gcode_state"))
                 else []
             )
-            normalized = self._normalize_project_request(
-                body, hold_failure=True
-            ) or self._normalize_status(body, hold_failure=True)
+            normalized = self._normalize_shown(
+                shown, full_status=self._is_full_status(body), hold_failure=True
+            )
             if normalized:
                 told.append(normalized)
             if told:

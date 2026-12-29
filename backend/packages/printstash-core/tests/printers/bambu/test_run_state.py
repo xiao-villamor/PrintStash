@@ -90,7 +90,7 @@ class TestFollow:
     def test_tells_a_failure_with_its_own_code_at_once(self):
         assert _watched_failure(CLOG)[1] == "failed"
 
-    @pytest.mark.parametrize("elapsed", [0, 4.2, 9.9])
+    @pytest.mark.parametrize("elapsed", [0, 4.2, 8.2, 19.9])
     def test_a_cancellation_named_in_time_replaces_the_failure(self, elapsed):
         ending, _ = _watched_failure()
 
@@ -112,6 +112,28 @@ class TestFollow:
         ending, _ = _watched_failure()
 
         assert ending.follow("FAILED", 0, now=100 + elapsed) == told
+
+    def test_a_code_left_by_the_last_run_does_not_cancel_the_next(self):
+        ending = RunEnding()
+        for state in ("FAILED", "PREPARE", "RUNNING", "RUNNING"):
+            ending.follow(state, CANCELLED, now=0)
+        ending.follow("RUNNING", 0, now=1)
+
+        assert ending.follow("FAILED", CLOG, now=100) == "failed"
+
+    def test_a_cancellation_counts_again_after_the_old_code_is_cleared(self):
+        ending = RunEnding()
+        for state, error in (("FAILED", CANCELLED), ("RUNNING", CANCELLED), (None, 0)):
+            ending.follow(state, error, now=0)
+
+        assert ending.follow("FAILED", CANCELLED, now=100) == "cancelled"
+
+    def test_waits_when_the_failure_shows_only_an_older_code(self):
+        ending = RunEnding()
+        ending.follow("RUNNING", CLOG, now=0)
+
+        assert ending.follow("FAILED", CLOG, now=100) is None
+        assert ending.follow("FAILED", CANCELLED, now=108) == "cancelled"
 
     def test_does_not_hold_a_failure_already_told(self):
         ending, _ = _watched_failure()

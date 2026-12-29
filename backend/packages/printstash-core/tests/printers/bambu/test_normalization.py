@@ -17,8 +17,9 @@ normalizer and easy to break: a merge that replaced instead of updating would
 make every spool but the one that just changed vanish from the UI, and a
 malformed report would empty the whole panel.
 
-`_normalize_project_request` is the artifact-capture hint. It is the only place
+The `project_file` message is the artifact-capture hint. It is the only place
 the printer tells us where the bytes of an externally-started print live.
+`test_run_start.py` covers which run it belongs to.
 """
 
 from __future__ import annotations
@@ -586,9 +587,9 @@ class TestFreshRfidReport:
         assert "bambu_rfid" not in status
 
 
-class TestNormalizeProjectRequest:
+class TestProjectFile:
     def test_captures_the_artifact_url_alongside_the_status(self) -> None:
-        status = make_client()._normalize_project_request(
+        status = make_client()._normalize_status(
             {
                 "print": {
                     "command": "project_file",
@@ -614,25 +615,27 @@ class TestNormalizeProjectRequest:
     def test_accepts_the_other_field_names_bambu_uses_for_the_path(
         self, field: str
     ) -> None:
-        status = make_client()._normalize_project_request(
-            {"print": {"command": "project_file", field: "cache/benchy.3mf"}}
+        status = make_client()._normalize_status(
+            {
+                "print": {
+                    "command": "project_file",
+                    "gcode_state": "RUNNING",
+                    field: "cache/benchy.3mf",
+                }
+            }
         )
 
         assert status["print_stats"]["external_artifact_path"] == "cache/benchy.3mf"
 
-    def test_ignores_a_report_that_is_not_a_project_file_command(self) -> None:
-        assert (
-            make_client()._normalize_project_request(
-                {"print": {"command": "pushall", "url": "cache/benchy.3mf"}}
-            )
-            == {}
+    def test_takes_no_path_from_any_other_command(self) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"command": "pushall", "url": "cache/benchy.3mf"}}
         )
 
-    def test_ignores_a_report_with_no_print_section(self) -> None:
-        assert make_client()._normalize_project_request({"print": "broken"}) == {}
+        assert status == {}
 
     def test_returns_the_plain_status_when_the_command_carries_no_path(self) -> None:
-        status = make_client()._normalize_project_request(
+        status = make_client()._normalize_status(
             {"print": {"command": "project_file", "gcode_state": "RUNNING"}}
         )
 
