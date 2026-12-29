@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 import printstash_core.printers.bambu as bambu_module
-from printstash_core.printers.bambu import BambuClient, _ImplicitFTP_TLS
+from printstash_core.printers.bambu import BambuClient, ImplicitFTP_TLS
 from printstash_core.printers.bambu_certificates import BAMBU_CA_CERTIFICATES
 from printstash_core.printers.models import ProviderError
 
@@ -346,7 +346,7 @@ class TestFtpsClient:
 
         # `ftplib` speaks explicit TLS (AUTH TLS after a plaintext greeting);
         # Bambu's port 990 wraps the socket before the greeting.
-        assert isinstance(ftp, _ImplicitFTP_TLS)
+        assert isinstance(ftp, ImplicitFTP_TLS)
         assert ftp.timeout == 30
 
     def test_accepts_the_printers_device_local_self_signed_certificate(self) -> None:

@@ -132,7 +132,7 @@ class _DataSocket(ssl.SSLSocket):
         return self
 
 
-class _ImplicitFTP_TLS(FTP_TLS):
+class ImplicitFTP_TLS(FTP_TLS):
     """``ftplib`` variant for Bambu's implicit-TLS port 990."""
 
     _prot_p: bool
