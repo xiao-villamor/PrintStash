@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from .dialing import printer_websocket
 from .models import (
     CHAMBER_SENSOR,
     CrealityLanConfig,
@@ -68,6 +69,10 @@ Connector = Callable[..., AbstractAsyncContextManager[_Receiver]]
 class _DirectConnection(connect):
     def process_redirect(self, exc: Exception) -> Exception:
         return exc
+
+
+def _connect_directly(url: str, **options: Any) -> AbstractAsyncContextManager[Any]:
+    return printer_websocket(url, connect=_DirectConnection, **options)
 
 
 def creality_address(url: str) -> str:
@@ -275,7 +280,7 @@ class CrealityLanClient(MonitoringClient):
         base_url: str,
         *,
         timeout: float = 15.0,
-        websocket_connector: Connector = _DirectConnection,
+        websocket_connector: Connector = _connect_directly,
     ) -> None:
         self.config = CrealityLanConfig(base_url)
         self._timeout = timeout
@@ -287,7 +292,7 @@ class CrealityLanClient(MonitoringClient):
         config: CrealityLanConfig,
         *,
         timeout: float = 15.0,
-        websocket_connector: Connector = _DirectConnection,
+        websocket_connector: Connector = _connect_directly,
     ) -> Self:
         return cls(
             config.base_url, timeout=timeout, websocket_connector=websocket_connector
@@ -412,11 +417,11 @@ def _listed_path(frame: dict[str, Any], name: str) -> str | None:
     return None
 
 
-def _command_socket(url: str) -> _DirectConnection:
+def _command_socket(url: str) -> AbstractAsyncContextManager[Any]:
     options: dict[str, Any] = {"compression": None, "close_timeout": 1}
     if "proxy" in inspect.signature(connect).parameters:
         options["proxy"] = None
-    return _DirectConnection(creality_address(url), **options)
+    return _connect_directly(creality_address(url), **options)
 
 
 async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) -> None:

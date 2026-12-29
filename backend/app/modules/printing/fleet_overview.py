@@ -1,6 +1,7 @@
 """Bounded views for the workshop's printer state and actionable queue entries."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import cast
 
 from sqlalchemy import ColumnElement, and_, case, false, func, or_, true
@@ -8,6 +9,7 @@ from sqlalchemy import select as sql_select
 from sqlalchemy.orm import QueryableAttribute, lazyload, load_only
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     File,
     Model,
@@ -29,6 +31,7 @@ from app.db.scopes import live
 from app.modules.identity.printer_rbac import role_allows
 from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.media.thumbnail_urls import thumb_url
+from app.modules.printing import start_schedule
 from app.modules.printing.observations import LivePrintObservation, active_prints
 from app.modules.printing.queue_page import queue_order
 from app.schemas.fleet import (
@@ -210,6 +213,7 @@ def read_overview(
     session: Session,
     user: User,
 ) -> FleetOverviewRead:
+    now = utcnow()
     printers = _printer_scope(user)
     running = session.execute(
         sql_select(printers)
@@ -278,7 +282,7 @@ def read_overview(
         if active_ids
         else {}
     )
-    upcoming = _next_jobs(session, eligible)
+    upcoming = _next_jobs(session, eligible, now)
     models = _authorized_job_models(
         session,
         user,
@@ -301,7 +305,7 @@ def read_overview(
             printer=FleetOverviewPrinter(id=job.printer_id, name=name)
             if job.printer_id is not None
             else None,
-            job=_job(job, models),
+            job=_job(job, models, now),
         )
         for job, name, reason in incident_jobs
     )
@@ -327,6 +331,7 @@ def read_overview(
                 current.get(row.id),
                 upcoming.get(row.id),
                 models,
+                now,
             )
             for row in running
         ],
@@ -338,16 +343,23 @@ _ATTENTION_ORDER_BY_VALUE = {
 }
 
 
-def _next_jobs(session: Session, printer_ids: set[int]) -> dict[int, PrintJob]:
+def _next_jobs(
+    session: Session, printer_ids: set[int], now: datetime
+) -> dict[int, PrintJob]:
     if not printer_ids:
         return {}
+    waiting = ~start_schedule.due(now)
     ranked = (
         select(
             col(PrintJob.id),
             func.row_number()
             .over(
                 partition_by=col(PrintJob.printer_id),
-                order_by=queue_order(),
+                order_by=(
+                    waiting,
+                    case((waiting, col(PrintJob.scheduled_start_at))),
+                    *queue_order(),
+                ),
             )
             .label("position"),
         )
@@ -371,7 +383,7 @@ def _next_jobs(session: Session, printer_ids: set[int]) -> dict[int, PrintJob]:
 
 
 def _job(
-    job: PrintJob | None, models: dict[int, FleetOverviewModel]
+    job: PrintJob | None, models: dict[int, FleetOverviewModel], now: datetime
 ) -> FleetOverviewJob | None:
     if job is None:
         return None
@@ -381,6 +393,9 @@ def _job(
         id=job.id,
         state=job.state,
         model=model if model and model.id == job.model_id else None,
+        start_at=start_schedule.not_due_until(job, now)
+        if job.state is PrintJobState.QUEUED
+        else None,
     )
 
 
@@ -392,6 +407,7 @@ def _running(
     current: PrintJob | None,
     upcoming: PrintJob | None,
     models: dict[int, FleetOverviewModel],
+    now: datetime,
 ) -> FleetRunningRead:
     return FleetRunningRead(
         printer=FleetOverviewPrinter(id=printer_id, name=name),
@@ -399,6 +415,6 @@ def _running(
         observed_at=observation.observed_at if observation else None,
         progress=observation.progress if observation else None,
         estimated_finish_at=observation.estimated_finish_at if observation else None,
-        current_job=_job(current, models),
-        next_job=_job(upcoming, models),
+        current_job=_job(current, models, now),
+        next_job=_job(upcoming, models, now),
     )

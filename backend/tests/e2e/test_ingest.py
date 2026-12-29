@@ -28,7 +28,7 @@ from sqlmodel import select
 from app.core.config import _overlay, settings
 from app.db.models import ArtifactDerivative, GeometryFingerprint
 from app.modules.derivatives import kinds
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 from tests.e2e._jobs import settle
 from tests.factories import content
 from tests.factories.geometry import tetrahedron, three_mf
@@ -216,7 +216,7 @@ class TestOrcaLineage:
         assert revision["revision_status"] == "needs_test"
         assert revision["metadata"][
             "native_context"
-        ] == OrcaNativeContext.model_validate(context).model_dump(mode="json")
+        ] == StoredNativeContext.model_validate(context).model_dump(mode="json")
 
 
 def _largest_component_fraction(mask: np.ndarray) -> float:

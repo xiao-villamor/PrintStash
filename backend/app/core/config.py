@@ -86,6 +86,19 @@ DATA_ROOT_LAYOUT: dict[str, str] = {
 SQLITE_DATABASE_PATH = "db/printstash.sqlite"
 
 
+class PrinterDiscoveryNetwork(StrEnum):
+    """Where printer discovery runs (``VAULT_PRINTER_DISCOVERY_NETWORK``).
+
+    ``auto`` looks at the interfaces. ``local`` and ``bridge`` correct a wrong guess, and
+    ``off`` keeps PrintStash from looking at the network at all.
+    """
+
+    AUTO = "auto"
+    LOCAL = "local"
+    BRIDGE = "bridge"
+    OFF = "off"
+
+
 class ProcessRole(StrEnum):
     """What one process of a deployment does (``VAULT_PROCESS_ROLE``).
 
@@ -249,6 +262,7 @@ class Settings(BaseSettings):
     # tick is a safety net: hot paths and job completions nudge the one source
     # that has new work, so the interval only bounds how long a lost nudge waits.
     process_role: ProcessRole = ProcessRole.ALL
+    printer_discovery_network: PrinterDiscoveryNetwork = PrinterDiscoveryNetwork.AUTO
     api_runs_jobs: bool = True
     analytics_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
@@ -572,6 +586,7 @@ class Settings(BaseSettings):
     # Zero means eligible for cleanup immediately; negative retention is invalid.
     backup_retention_days: int = Field(default=30, ge=0)
     trash_retention_days: int = Field(default=30, ge=0)
+    print_request_retention_days: int = Field(default=90, ge=1, le=3650)
     # Approved GC plans retain restorable catalog rows for this interval before
     # any exact owned object may be physically deleted.
     gc_quarantine_days: int = Field(default=7, ge=1, le=90)

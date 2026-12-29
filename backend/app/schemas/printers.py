@@ -25,6 +25,7 @@ from app.db.models import (
     PrinterStatus,
     PrintJobState,
     RoutingStrategy,
+    StartMode,
 )
 from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
@@ -219,12 +220,30 @@ class PrinterCreate(PrinterConnectionFields):
     provider_material_sync_enabled: bool = True
     operator_release_required: bool = False
     cost_profile_id: int | None = Field(default=None, gt=0)
+    octoprint_key_request: str | None = Field(
+        default=None,
+        max_length=64,
+        description="An allowed OctoPrint key request, in place of octoprint_api_key",
+    )
 
     @model_validator(mode="after")
     def validate_provider_fields(self) -> "PrinterCreate":
-        if error := printer_connection_error(self):
+        error = printer_connection_error(self)
+        if self.octoprint_key_request is not None:
+            if self.provider != PrinterProvider.OCTOPRINT or self.octoprint_api_key:
+                raise ValueError("octoprint_key_request_not_applicable")
+            if error == "octoprint_api_key_required":
+                return self
+        if error:
             raise ValueError(error)
         return self
+
+
+class PrinterConnectionTest(BaseModel):
+    """Whether a printer answered. ``code`` names the first step that failed."""
+
+    ok: bool
+    code: str | None
 
 
 def printer_connection_error(printer: PrinterCreate | Printer) -> str | None:
@@ -534,6 +553,9 @@ class PrintJobRead(BaseModel):
     queue_position: int
     provider_job_id: Optional[str]
     hold_reason: str | None = None
+    start_mode: StartMode | None = None
+    scheduled_start_at: Optional[UtcInstant] = None
+    latest_start_at: Optional[UtcInstant] = None
     # Fleet can explain a pause without exposing the administrator's inventory.
     stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)

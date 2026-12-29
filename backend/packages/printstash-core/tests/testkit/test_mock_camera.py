@@ -71,7 +71,7 @@ def _filament(printer: TestClient) -> int:
 
 
 class TestToolpath:
-    def test_keeps_extrusion_and_skips_travel(self) -> None:
+    def test_keeps_only_the_extruding_moves(self) -> None:
         path = read_toolpath(SQUARE)
 
         assert path.end.tolist() == [
@@ -133,7 +133,7 @@ class TestPicture:
         assert state["file"] == "part.gcode"
         assert 0 < early < _filament(printer) / 2
 
-    def test_keeps_the_part_after_the_print_and_until_the_bed_is_cleared(
+    def test_keeps_the_part_until_the_bed_is_cleared(
         self, printer: TestClient
     ) -> None:
         _control(printer, start=TOWER, progress=0.6, color=ORANGE)
@@ -171,7 +171,7 @@ class TestPicture:
 
 
 class TestLoading:
-    def test_loads_and_prints_a_file(self, printer: TestClient) -> None:
+    def test_prints_an_uploaded_file(self, printer: TestClient) -> None:
         loaded = printer.put("/gcode?name=square.gcode", content=SQUARE).json()
         assert (loaded["printer"], "square.gcode" in loaded["files"]) == (
             "standby",

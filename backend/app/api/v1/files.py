@@ -730,11 +730,16 @@ def thumbnail_response(
     thumbnail_path: str | None = None,
     purpose: DeliveryPurpose = DeliveryPurpose.THUMBNAIL,
     immutable: bool = False,
+    stem: str | None = None,
 ):
-    """Serve a file's thumbnail. No access checks — authorise the caller first."""
+    """Serve a file's thumbnail. No access checks — authorise the caller first.
+
+    ``stem`` names the download for a reader who must not learn ``file_id``.
+    """
     backend = get_backend()
+    stem = stem or str(file_id)
     thumb_key = thumbnail_path or backend.thumbnail_key(file_id)
-    filename, media_type = f"{file_id}.webp", "image/webp"
+    filename, media_type = f"{stem}.webp", "image/webp"
     info = backend.object_info(thumb_key)
     if info is None and thumbnail_path is not None:
         thumb_key = backend.thumbnail_key(file_id)
@@ -742,7 +747,7 @@ def thumbnail_response(
     if info is None:
         # Thumbnails written before the WebP switch are still PNG on disk.
         thumb_key = backend.legacy_thumbnail_key(file_id)
-        filename, media_type = f"{file_id}.png", "image/png"
+        filename, media_type = f"{stem}.png", "image/png"
         info = backend.object_info(thumb_key)
         if info is None:
             raise HTTPException(status_code=404, detail="thumbnail_not_found")

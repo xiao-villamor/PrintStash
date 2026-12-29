@@ -36,6 +36,7 @@ from app.db.models import (
     DerivativeKind,
     DerivativeRegeneration,
     DerivativeState,
+    DiscoveredPrinter,
     Document,
     DocumentKind,
     EmbeddingSpace,
@@ -72,6 +73,7 @@ from app.db.models import (
     MultipartPart,
     NotificationChannel,
     NotificationDelivery,
+    OctoPrintKeyRequest,
     OwnedStorageObject,
     PassageVector,
     Printer,
@@ -83,6 +85,9 @@ from app.db.models import (
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    PrintRequest,
+    PrintRequestJob,
+    PrintRequestState,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -285,6 +290,29 @@ class MakePrinter(Protocol):
         trashed: bool | datetime = False,
         **overrides: Any,
     ) -> Printer: ...
+
+
+class MakeDiscoveredPrinter(Protocol):
+    def __call__(
+        self,
+        host: str = ...,
+        *,
+        provider: PrinterProvider = ...,
+        dismissed: bool = False,
+        **overrides: Any,
+    ) -> DiscoveredPrinter: ...
+
+
+class MakeOctoPrintKeyRequest(Protocol):
+    def __call__(
+        self,
+        owner: User,
+        address: str = ...,
+        *,
+        allowed: bool = False,
+        expired: bool = False,
+        **overrides: Any,
+    ) -> OctoPrintKeyRequest: ...
 
 
 class MakePrinterFile(Protocol):
@@ -526,6 +554,35 @@ class MakeShareLink(Protocol):
     ) -> ShareLink: ...
 
 
+class MakeCollectionShareLink(Protocol):
+    def __call__(
+        self,
+        collection: Collection,
+        creator: User,
+        *,
+        token: str = ...,
+        expired: bool = False,
+        revoked: bool = False,
+        **overrides: Any,
+    ) -> ShareLink: ...
+
+
+class MakePrintRequest(Protocol):
+    def __call__(
+        self,
+        link: ShareLink,
+        model: Model,
+        *,
+        token: str | None = None,
+        state: PrintRequestState = PrintRequestState.RECEIVED,
+        **overrides: Any,
+    ) -> PrintRequest: ...
+
+
+class MakePrintRequestJob(Protocol):
+    def __call__(self, request: PrintRequest, job: PrintJob) -> PrintRequestJob: ...
+
+
 class AGcodeArtifact(Protocol):
     def __call__(
         self, name: str = "Cube", *, dispatchable: bool = False, **overrides: Any
@@ -563,6 +620,8 @@ __all__ = [
     "MakeStoragePublicationLocator",
     "MakePrintJob",
     "MakePrinter",
+    "MakeDiscoveredPrinter",
+    "MakeOctoPrintKeyRequest",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",

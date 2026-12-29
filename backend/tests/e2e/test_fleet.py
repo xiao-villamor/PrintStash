@@ -370,6 +370,46 @@ class TestFleetOverRealApi:
         assert summary["maintenance_printers"] == 1
 
     @pytest.mark.asyncio
+    async def test_a_print_waits_for_its_time_before_it_reaches_the_printer(
+        self, api, superuser_headers, e2e_db
+    ):
+        emulator, _ = create_app(total_mm=500.0, total_seconds=6.0, print_seconds=1.0)
+        running = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                name="Night shift",
+                moonraker_url=running.base_url,
+                status=PrinterStatus.READY,
+            )
+            artifact = a_gcode_artifact(e2e_db, "nightcube")
+            start = utcnow() + timedelta(seconds=2)
+            queued = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={
+                    "file_id": artifact.id,
+                    "printer_id": printer.id,
+                    "start": {"mode": "at_time", "at": start.isoformat()},
+                },
+            )
+            assert queued.status_code == 201, queued.text
+
+            with patch(
+                "app.modules.printing.printer_jobs.get_backend", return_value=_Backend()
+            ):
+                assert await dispatch_next(_provider_builder) is None
+                await asyncio.sleep(max(0.0, (start - utcnow()).total_seconds()))
+                assert await dispatch_next(_provider_builder) == queued.json()["id"]
+
+            [row] = (
+                await api.get("/api/v1/fleet/queue", headers=superuser_headers)
+            ).json()
+            assert row["state"] in {"started", "printing"}
+        finally:
+            running.stop()
+
+    @pytest.mark.asyncio
     async def test_a_restart_reconciles_a_stranded_dispatch(
         self, api, superuser_headers, e2e_db
     ):

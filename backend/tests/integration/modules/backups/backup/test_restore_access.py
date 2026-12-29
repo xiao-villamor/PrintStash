@@ -32,19 +32,21 @@ from app.db.models import (
     ApiKey,
     AuditLog,
     BrowserDevice,
+    Collection,
     File,
     McpOAuthRecord,
     RefreshToken,
     ShareLink,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.modules.backups.backup import creation, restore_journal
 from app.modules.backups.backup import snapshot as backup_snapshot
 from app.modules.identity import mcp_oauth
 from app.modules.identity.mcp_oauth import READ_SCOPE, PrintStashOAuth
 from app.modules.ingestion import provider_connections
 from tests._bounds import received_until_closed
-from tests.factories import build_printer, build_user
+from tests.factories import build_collection, build_printer, build_user
 from tests.factories.identity import PASSWORD
 from tests.integration._backup_harness import (
     BackupEnv,
@@ -242,8 +244,32 @@ def _share_link(vault: Vault, headers: dict[str, str]) -> Credential:
     )
 
 
+def _shelf(vault: Vault) -> int:
+    with vault.env.new_session() as session:
+        shelf = session.exec(
+            select(Collection).where(Collection.slug == "shelf")
+        ).first()
+        return stored_id(shelf or build_collection(session, "Shelf"))
+
+
+def _collection_link(vault: Vault, headers: dict[str, str]) -> Credential:
+    shares = f"/api/v1/collections/{_shelf(vault)}/shares"
+    link = _ok(vault.client().post(shares, headers=headers, json={}))
+
+    def works() -> bool:
+        response = vault.client().get(f"/api/v1/shared-collections/{link['token']}")
+        assert response.status_code in {200, 404}, response.text
+        return response.status_code == 200
+
+    return Credential(
+        link["token"],
+        works,
+        lambda by: _ok(vault.client().delete(f"{shares}/{link['id']}", headers=by)),
+    )
+
+
 OWNED = [_account_key, _library_key, _paired_browser]
-HANDED_OUT = [*OWNED, _share_link]
+HANDED_OUT = [*OWNED, _share_link, _collection_link]
 
 
 @dataclass
@@ -422,6 +448,20 @@ class TestRestoredCredentials:
         _ok(
             vault.client().delete(
                 f"/api/v1/models/{vault.model_id}", headers=vault.admin
+            )
+        )
+        assert not link.works()
+
+        assert vault.restore(backup.id) == 200
+
+        assert not link.works()
+
+    def test_refuses_a_link_to_a_collection_trashed_since(self, vault: Vault) -> None:
+        link = _collection_link(vault, vault.admin)
+        backup = creation.create_backup()
+        _ok(
+            vault.client().delete(
+                f"/api/v1/collections/{_shelf(vault)}", headers=vault.admin
             )
         )
         assert not link.works()
@@ -740,7 +780,7 @@ class TestCloseRestoredAccess:
                 "browser_devices_kept": 0,
                 "browser_devices_revoked": 1,
                 "share_links_kept": 0,
-                "share_links_revoked": 1,
+                "share_links_revoked": 2,
                 "mcp_grants_kept": 1,
                 "mcp_grants_revoked": 0,
             }

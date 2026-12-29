@@ -16,8 +16,7 @@ from app.modules.analytics.generation import needs_rebuild
 from app.modules.analytics.insight_catalog import MIN_QUEUE_FAILURES
 from app.modules.analytics.outbox import pending_query
 from app.modules.analytics.outcomes import PrintCombination
-from app.modules.derivatives.sliced_reads import plate_metadata
-from app.modules.media.sliced_gcode import is_container
+from app.modules.printing.costing import sliced_metadata
 from app.schemas.plates import GcodePlateMetadata
 
 
@@ -38,21 +37,6 @@ class QueueEstimate:
 class QueueAdvice:
     risk: QueueRisk | None
     estimate: QueueEstimate | None
-
-
-def _metadata(
-    session: Session, file: File, plate_index: int | None
-) -> Metadata | GcodePlateMetadata | None:
-    if is_container(file):
-        plates = plate_metadata(session, file)
-        if plate_index is None and len(plates) == 1:
-            return plates[0].metadata
-        return next(
-            (plate.metadata for plate in plates if plate.number == plate_index), None
-        )
-    if plate_index is not None:
-        return None
-    return session.exec(select(Metadata).where(Metadata.file_id == file.id)).first()
 
 
 def _risk(session: Session, combo: PrintCombination) -> QueueRisk | None:
@@ -122,7 +106,7 @@ def read_queue_advice(
     plate_index: int | None,
     spool_filament_id: int | None,
 ) -> QueueAdvice:
-    metadata = _metadata(session, file, plate_index)
+    metadata = sliced_metadata(session, file, plate_index)
     if metadata is None:
         return QueueAdvice(None, None)
     material_type = metadata.material_type

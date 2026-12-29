@@ -449,6 +449,7 @@ fn cover_depth_shade(
     hits.map_err(invalid)
 }
 
+mod arranged_3mf;
 mod mesh_windows;
 
 /// Python adapters refuse a module whose canonical 3MF contract differs.
@@ -526,6 +527,30 @@ impl From<printstash_3mf::ExportError> for Canonical3mfFailure {
     }
 }
 
+impl From<Canonical3mfFailure> for PyErr {
+    fn from(failure: Canonical3mfFailure) -> Self {
+        match failure {
+            Canonical3mfFailure::Refused(class, code) => Canonical3mfError::new_err((class, code)),
+            Canonical3mfFailure::Misuse(message) => PyValueError::new_err(message),
+            Canonical3mfFailure::Io(error) => error.into(),
+        }
+    }
+}
+
+/// The bytes of an STL no longer than the reader's archive ceiling.
+fn stl_bytes(source: &std::fs::File) -> Result<Vec<u8>, printstash_3mf::ExportError> {
+    use std::io::Read;
+
+    use printstash_3mf::{Reason, contract::MAX_ARCHIVE_BYTES};
+
+    let mut bytes = Vec::new();
+    if source.metadata()?.len() > MAX_ARCHIVE_BYTES {
+        return Err(Reason::ArchiveResourceLimit.into());
+    }
+    source.take(MAX_ARCHIVE_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Write `source`, an STL (`"stl"`) or a 3MF (`"3mf"`), as a canonical 3MF
 /// package at `destination`, which must not exist yet and never grows past
 /// `max_output_bytes`. Returns the objects, build items and placed triangles
@@ -546,9 +571,9 @@ fn canonical_3mf(
     timeout_ns: u64,
 ) -> PyResult<(usize, usize, u64)> {
     use std::fs::{File, OpenOptions};
-    use std::io::{BufReader, BufWriter, Read, Write};
+    use std::io::{BufReader, BufWriter, Write};
 
-    use printstash_3mf::{Budget, Control, Limits, contract, export_stl, normalize_3mf};
+    use printstash_3mf::{Budget, Control, Limits, export_stl, normalize_3mf};
 
     let written = detached(py, move || -> Result<_, Canonical3mfFailure> {
         let budget = Budget::new(max_faces, max_xml_bytes)
@@ -574,18 +599,7 @@ fn canonical_3mf(
                 remaining: max_output_bytes,
             });
             let written = if source_format == "stl" {
-                if input.metadata()?.len() > contract::MAX_ARCHIVE_BYTES {
-                    let limit = printstash_3mf::Reason::ArchiveResourceLimit;
-                    return Err(Canonical3mfFailure::Refused(
-                        limit.class().code(),
-                        limit.code(),
-                    ));
-                }
-                let mut bytes = Vec::new();
-                (&input)
-                    .take(contract::MAX_ARCHIVE_BYTES + 1)
-                    .read_to_end(&mut bytes)?;
-                export_stl(&bytes, &mut sink, budget, &control)?
+                export_stl(&stl_bytes(&input)?, &mut sink, budget, &control)?
             } else {
                 normalize_3mf(BufReader::new(&input), &mut sink, budget, &control)?
             };
@@ -600,14 +614,8 @@ fn canonical_3mf(
         }
         result
     })?;
-    match written {
-        Ok(written) => Ok((written.objects, written.items, written.triangles)),
-        Err(Canonical3mfFailure::Refused(class, code)) => {
-            Err(Canonical3mfError::new_err((class, code)))
-        }
-        Err(Canonical3mfFailure::Misuse(message)) => Err(PyValueError::new_err(message)),
-        Err(Canonical3mfFailure::Io(error)) => Err(error.into()),
-    }
+    let written = written?;
+    Ok((written.objects, written.items, written.triangles))
 }
 
 /// Python adapters refuse a module whose project conversion contract differs.
@@ -982,6 +990,9 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "Canonical3mfError",
         module.py().get_type::<Canonical3mfError>(),
     )?;
+    module.add("ARRANGED_3MF_ABI", arranged_3mf::ABI)?;
+    module.add_function(wrap_pyfunction!(arranged_3mf::mesh_bounds, module)?)?;
+    module.add_function(wrap_pyfunction!(arranged_3mf::arranged_3mf, module)?)?;
     module.add("PROJECT_CONVERSION_ABI", PROJECT_CONVERSION_ABI)?;
     module.add_function(wrap_pyfunction!(convert_project, module)?)?;
     module.add(

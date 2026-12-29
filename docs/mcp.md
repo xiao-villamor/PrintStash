@@ -108,6 +108,7 @@ assistant can see them, try a workflow below.
 | Record where a design came from | “Set the source link on my cable comb to this page.” |
 | Add a slice | “Add this G-code to my cable comb. Note that it uses 3 walls and 25% infill.” |
 | Download a source file | “Find my router bracket and give me a download link to the original STEP.” |
+| Find something to print | “What can I print now in under three hours?” |
 | Preview a batch | “Find untagged mounts in Workshop. Show me which models you would move to Network. Wait for my confirmation.” |
 | Link printable alternatives | “Group the reinforced bracket and the original as printable alternatives in Workshop.” |
 | Find parts by size | “Find tube holders with an X extent from 24 to 26 mm. Explain why the results matched.” |
@@ -118,6 +119,10 @@ Open the link in the browser you want to change, sign in with the same
 PrintStash account and select **Apply**. Gallery appears as **Library** in
 Settings. The assistant cannot read the browser's current choice. Cancelling
 leaves it unchanged.
+
+`find_printable_now` lists Models a free printer can start with the filament it
+has loaded, the same as [Ready to print](ready-to-print.md) in the Library. It
+needs the `printstash:printers:read` scope, and it starts nothing.
 
 Use `list_projects` to find multipart projects and variant sets. Pass the
 returned ID to `get_project` to inspect the parts and guide references.
@@ -153,6 +158,7 @@ clearance in the CAD file or design notes.
 | “What does one bracket cost to produce?” | Read a saved per-piece estimate for its G-code or STL Artifact. |
 | “Show print time, filament use, costs, and failed prints for the last 30 days.” | Read the vault-wide print statistics available to administrators. |
 | “Queue that revision on the Voron, then move it to the front of the queue.” | Queue, reorder, reassign, remove, or retry a print Job. The queue may start it automatically. |
+| “Queue it on the Voron for 2 am, or when electricity is cheapest before noon tomorrow.” | Set or remove [when a queued print starts](scheduled-start.md). |
 | “Pause the print currently running on the Voron.” | Pause, resume, or cancel the specific active Job when the printer supports the action. |
 
 Printer tools use separate OAuth grants. Approve `printstash:printers:read` for

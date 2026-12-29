@@ -47,6 +47,7 @@ from printstash_core.printers import (
 )
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS, SETUP_OPTIONS
 from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core.printers.dialing import use_local_names
 from printstash_core.printers.duet import DuetClient
 from printstash_core.printers.flashforge import FlashForgeClient
 from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
@@ -56,6 +57,7 @@ from printstash_core.printers.ultimaker import UltiMakerClient
 from pydantic import JsonValue
 
 from app.db.models import Printer, PrinterProvider
+from app.modules.printing import local_names
 from app.modules.printing.bambu_adapter import BambuLanProvider
 from app.modules.printing.elegoo_centauri import (
     ElegooCentauriClient,
@@ -65,6 +67,8 @@ from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.native_dispatch import authorization, effective_capabilities
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
+
+use_local_names(local_names.find)
 
 # Provider method -> capability required before an adapter may perform I/O.
 _METHOD_CAPABILITY: dict[str, Capability] = {

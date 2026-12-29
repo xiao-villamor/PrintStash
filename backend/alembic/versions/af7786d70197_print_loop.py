@@ -1,0 +1,704 @@
+"""Store what the print loop needs: discovery, slicer jobs, start times and requests.
+
+New tables hold discovered printers, OctoPrint key requests, prints asked for by a
+slicer, print requests and 3MF exports of a Multipart Model. ``print_jobs`` gains
+its start time and ``share_links`` can point at a collection. Existing rows keep
+their meaning: jobs start as soon as possible and links still open one model.
+
+A downgrade removes what the previous release cannot read: the new kinds of Job,
+their cursors and notifications, and the links that open a collection. A print that
+waits for its hour must not start at once, so it is held as ``feed_state_unknown``,
+which the previous release holds as well.
+
+Revision ID: af7786d70197
+Revises: 39a518949a92
+Create Date: 2026-12-28 16:46:42.476919
+
+"""
+
+from contextlib import contextmanager
+from typing import Sequence, Union
+
+import sqlalchemy as sa
+
+from alembic import op
+
+# revision identifiers, used by Alembic.
+revision: str = "af7786d70197"
+down_revision: Union[str, Sequence[str], None] = "39a518949a92"
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+@contextmanager
+def _preserve_sqlite_triggers():
+    """Keep every trigger across the SQLite table rebuilds."""
+    bind = op.get_bind()
+    if bind.dialect.name != "sqlite":
+        yield
+        return
+    triggers = bind.execute(
+        sa.text("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")
+    ).all()
+    for name, _sql in triggers:
+        quoted = name.replace('"', '""')
+        bind.exec_driver_sql(f'DROP TRIGGER "{quoted}"')
+    try:
+        yield
+    finally:
+        for _name, sql in triggers:
+            bind.exec_driver_sql(sql)
+
+
+def upgrade() -> None:
+    """Upgrade schema."""
+    with _preserve_sqlite_triggers():
+        op.create_table(
+            "discovered_printers",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("provider", sa.Text(), nullable=False),
+            sa.Column("method", sa.Text(), nullable=False),
+            sa.Column("identity", sa.String(length=255), nullable=False),
+            sa.Column("host", sa.String(length=15), nullable=False),
+            sa.Column("port", sa.Integer(), nullable=False),
+            sa.Column("address", sa.String(length=255), nullable=False),
+            sa.Column("variant", sa.String(length=64), nullable=True),
+            sa.Column("name", sa.String(length=120), nullable=True),
+            sa.Column("model", sa.String(length=120), nullable=True),
+            sa.Column("serial", sa.String(length=64), nullable=True),
+            sa.Column("first_seen_at", sa.DateTime(), nullable=False),
+            sa.Column("last_seen_at", sa.DateTime(), nullable=False),
+            sa.Column("missed_scans", sa.Integer(), nullable=False),
+            sa.Column("dismissed_at", sa.DateTime(), nullable=True),
+            sa.CheckConstraint(
+                "method IN ('bambu_announcements', 'mdns', 'elegoo_broadcast', 'network_probe')",
+                name=op.f("ck_discovered_printers_method_values"),
+            ),
+            sa.CheckConstraint(
+                "provider IN ('moonraker', 'bambu_lan', 'prusalink', 'elegoo_centauri', 'octoprint', 'flashforge', 'creality_lan', 'duet', 'ultimaker', 'raise3d')",
+                name=op.f("ck_discovered_printers_provider_values"),
+            ),
+            sa.CheckConstraint(
+                "last_seen_at >= first_seen_at",
+                name=op.f("ck_discovered_printers_seen_in_order"),
+            ),
+            sa.CheckConstraint(
+                "missed_scans >= 0",
+                name=op.f("ck_discovered_printers_missed_scans_nonnegative"),
+            ),
+            sa.CheckConstraint(
+                "port BETWEEN 1 AND 65535",
+                name=op.f("ck_discovered_printers_port_range"),
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_discovered_printers")),
+        )
+        with op.batch_alter_table("discovered_printers", schema=None) as batch_op:
+            batch_op.create_index(
+                "uq_discovered_printers_provider_identity",
+                ["provider", "identity"],
+                unique=True,
+            )
+
+        op.create_table(
+            "printer_discovery_detectors",
+            sa.Column("method", sa.Text(), nullable=False),
+            sa.Column("outcome", sa.Text(), nullable=False),
+            sa.Column("reason", sa.Text(), nullable=True),
+            sa.Column("finished_at", sa.DateTime(), nullable=False),
+            sa.CheckConstraint(
+                "(outcome = 'ran') = (reason IS NULL)",
+                name=op.f("ck_printer_discovery_detectors_reason_required"),
+            ),
+            sa.CheckConstraint(
+                "method IN ('bambu_announcements', 'mdns', 'elegoo_broadcast', 'network_probe')",
+                name=op.f("ck_printer_discovery_detectors_method_values"),
+            ),
+            sa.CheckConstraint(
+                "outcome IN ('ran', 'unavailable', 'failed')",
+                name=op.f("ck_printer_discovery_detectors_outcome_values"),
+            ),
+            sa.CheckConstraint(
+                "reason IN ('bridge_network', 'no_range', 'socket_unavailable')",
+                name=op.f("ck_printer_discovery_detectors_reason_values"),
+            ),
+            sa.PrimaryKeyConstraint(
+                "method", name=op.f("pk_printer_discovery_detectors")
+            ),
+        )
+        op.create_table(
+            "printer_discovery_ranges",
+            sa.Column("cidr", sa.String(length=18), nullable=False),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.PrimaryKeyConstraint("cidr", name=op.f("pk_printer_discovery_ranges")),
+        )
+        op.create_table(
+            "printer_discovery_settings",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("background_enabled", sa.Boolean(), nullable=False),
+            sa.Column("cadence", sa.Text(), nullable=False),
+            sa.Column("probe_mode", sa.Text(), nullable=False),
+            sa.CheckConstraint(
+                "cadence IN ('hourly', 'six_hours', 'daily')",
+                name=op.f("ck_printer_discovery_settings_cadence_values"),
+            ),
+            sa.CheckConstraint(
+                "probe_mode IN ('off', 'on_demand', 'background')",
+                name=op.f("ck_printer_discovery_settings_probe_mode_values"),
+            ),
+            sa.CheckConstraint(
+                "id = 1", name=op.f("ck_printer_discovery_settings_singleton")
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_printer_discovery_settings")),
+        )
+        op.create_table(
+            "octoprint_key_requests",
+            sa.Column("id", sa.String(length=64), nullable=False),
+            sa.Column("owner_user_id", sa.Integer(), nullable=False),
+            sa.Column("address", sa.String(length=512), nullable=False),
+            sa.Column("app_token", sa.Text(), nullable=False),
+            sa.Column("api_key", sa.Text(), nullable=True),
+            sa.Column("answered_at", sa.DateTime(), nullable=False),
+            sa.Column("expires_at", sa.DateTime(), nullable=False),
+            sa.ForeignKeyConstraint(
+                ["owner_user_id"],
+                ["users.id"],
+                name=op.f("fk_octoprint_key_requests_owner_user_id_users"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_octoprint_key_requests")),
+        )
+        with op.batch_alter_table("octoprint_key_requests", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_octoprint_key_requests_owner_user_id"),
+                ["owner_user_id"],
+                unique=False,
+            )
+
+        op.create_table(
+            "slicer_print_requests",
+            sa.Column("upload_job_id", sa.String(length=64), nullable=False),
+            sa.Column("user_id", sa.Integer(), nullable=False),
+            sa.Column("api_key_id", sa.Integer(), nullable=False),
+            sa.Column("printer_id", sa.Integer(), nullable=False),
+            sa.Column("ingestion_key", sa.String(length=64), nullable=False),
+            sa.Column("plate_index", sa.Integer(), nullable=True),
+            sa.Column("state", sa.Text(), nullable=False),
+            sa.Column("refusal_code", sa.String(length=128), nullable=True),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.Column("settled_at", sa.DateTime(), nullable=True),
+            sa.CheckConstraint(
+                "(state = 'refused') = (refusal_code IS NOT NULL)",
+                name=op.f("ck_slicer_print_requests_refusal_coded"),
+            ),
+            sa.CheckConstraint(
+                "(state = 'waiting') = (settled_at IS NULL)",
+                name=op.f("ck_slicer_print_requests_settled_dated"),
+            ),
+            sa.CheckConstraint(
+                "state IN ('waiting', 'queued', 'refused')",
+                name=op.f("ck_slicer_print_requests_state_values"),
+            ),
+            sa.CheckConstraint(
+                "plate_index IS NULL OR plate_index > 0",
+                name=op.f("ck_slicer_print_requests_positive_plate"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["api_key_id"],
+                ["api_keys.id"],
+                name=op.f("fk_slicer_print_requests_api_key_id_api_keys"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["printer_id"],
+                ["printers.id"],
+                name=op.f("fk_slicer_print_requests_printer_id_printers"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["upload_job_id"],
+                ["jobs.id"],
+                name=op.f("fk_slicer_print_requests_upload_job_id_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["user_id"],
+                ["users.id"],
+                name=op.f("fk_slicer_print_requests_user_id_users"),
+            ),
+            sa.PrimaryKeyConstraint(
+                "upload_job_id", name=op.f("pk_slicer_print_requests")
+            ),
+        )
+        with op.batch_alter_table("slicer_print_requests", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_slicer_print_requests_api_key_id"),
+                ["api_key_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                batch_op.f("ix_slicer_print_requests_printer_id"),
+                ["printer_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                batch_op.f("ix_slicer_print_requests_user_id"),
+                ["user_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                "ix_slicer_print_requests_waiting",
+                ["created_at", "upload_job_id"],
+                unique=False,
+                sqlite_where=sa.text("state = 'waiting'"),
+                postgresql_where=sa.text("state = 'waiting'"),
+            )
+
+        op.create_table(
+            "multipart_exports",
+            sa.Column("id", sa.String(length=64), nullable=False),
+            sa.Column("owner_user_id", sa.Integer(), nullable=False),
+            sa.Column("multipart_model_id", sa.Integer(), nullable=False),
+            sa.Column("job_id", sa.String(), nullable=True),
+            sa.Column("name", sa.String(length=255), nullable=False),
+            sa.Column("request_json", sa.Text(), nullable=False),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.Column("expires_at", sa.DateTime(), nullable=False),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["jobs.id"],
+                name=op.f("fk_multipart_exports_job_id_jobs"),
+                ondelete="SET NULL",
+            ),
+            sa.ForeignKeyConstraint(
+                ["multipart_model_id"],
+                ["multipart_models.id"],
+                name=op.f("fk_multipart_exports_multipart_model_id_multipart_models"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["owner_user_id"],
+                ["users.id"],
+                name=op.f("fk_multipart_exports_owner_user_id_users"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_multipart_exports")),
+        )
+        with op.batch_alter_table("multipart_exports", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_multipart_exports_expires_at"),
+                ["expires_at"],
+                unique=False,
+            )
+            batch_op.create_index(
+                batch_op.f("ix_multipart_exports_job_id"), ["job_id"], unique=False
+            )
+            batch_op.create_index(
+                batch_op.f("ix_multipart_exports_multipart_model_id"),
+                ["multipart_model_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                "ix_multipart_exports_owner_created",
+                ["owner_user_id", "created_at"],
+                unique=False,
+            )
+
+        op.create_table(
+            "print_requests",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("share_link_id", sa.Integer(), nullable=False),
+            sa.Column("model_id", sa.Integer(), nullable=True),
+            sa.Column("model_name", sa.String(length=255), nullable=False),
+            sa.Column("token_hash", sa.String(length=64), nullable=False),
+            sa.Column("requester_name", sa.String(length=80), nullable=False),
+            sa.Column("contact", sa.String(length=200), nullable=True),
+            sa.Column("quantity", sa.Integer(), nullable=False),
+            sa.Column("material_wish", sa.String(length=200), nullable=True),
+            sa.Column("message", sa.String(length=1000), nullable=True),
+            sa.Column("state", sa.Text(), nullable=False),
+            sa.Column("decline_message", sa.String(length=500), nullable=True),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.Column("accepted_at", sa.DateTime(), nullable=True),
+            sa.Column("closed_at", sa.DateTime(), nullable=True),
+            sa.CheckConstraint(
+                "(state IN ('ready', 'declined')) = (closed_at IS NOT NULL)",
+                name=op.f("ck_print_requests_closed_has_date"),
+            ),
+            sa.CheckConstraint(
+                "decline_message IS NULL OR state = 'declined'",
+                name=op.f("ck_print_requests_decline_message_state"),
+            ),
+            sa.CheckConstraint(
+                "state IN ('received', 'accepted', 'ready', 'declined')",
+                name=op.f("ck_print_requests_state_values"),
+            ),
+            sa.CheckConstraint(
+                "quantity BETWEEN 1 AND 100",
+                name=op.f("ck_print_requests_quantity_range"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["model_id"],
+                ["models.id"],
+                name=op.f("fk_print_requests_model_id_models"),
+                ondelete="SET NULL",
+            ),
+            sa.ForeignKeyConstraint(
+                ["share_link_id"],
+                ["share_links.id"],
+                name=op.f("fk_print_requests_share_link_id_share_links"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_print_requests")),
+        )
+        with op.batch_alter_table("print_requests", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_print_requests_closed_at"), ["closed_at"], unique=False
+            )
+            batch_op.create_index(
+                "ix_print_requests_link_state", ["share_link_id", "state"], unique=False
+            )
+            batch_op.create_index(
+                batch_op.f("ix_print_requests_model_id"), ["model_id"], unique=False
+            )
+            batch_op.create_index(
+                "ix_print_requests_state_id", ["state", "id"], unique=False
+            )
+            batch_op.create_index(
+                batch_op.f("ix_print_requests_token_hash"), ["token_hash"], unique=True
+            )
+
+        op.create_table(
+            "print_request_jobs",
+            sa.Column("print_job_id", sa.Integer(), nullable=False),
+            sa.Column("request_id", sa.Integer(), nullable=False),
+            sa.ForeignKeyConstraint(
+                ["print_job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_request_jobs_print_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["request_id"],
+                ["print_requests.id"],
+                name=op.f("fk_print_request_jobs_request_id_print_requests"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("print_job_id", name=op.f("pk_print_request_jobs")),
+        )
+        with op.batch_alter_table("print_request_jobs", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_print_request_jobs_request_id"),
+                ["request_id"],
+                unique=False,
+            )
+
+        with op.batch_alter_table(
+            "derivative_group_regenerations", schema=None
+        ) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_derivative_group_regenerations_definition_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_derivative_group_regenerations_definition_values"),
+                "definition IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table("jobs", schema=None) as batch_op:
+            batch_op.drop_constraint(batch_op.f("ck_jobs_kind_values"), type_="check")
+            batch_op.create_check_constraint(
+                batch_op.f("ck_jobs_kind_values"),
+                "kind IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_deliveries_event_type_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_deliveries_event_type_values"),
+                "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'printer_offline', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration', 'print_request_received')",
+            )
+
+        with op.batch_alter_table("print_jobs", schema=None) as batch_op:
+            batch_op.add_column(sa.Column("start_mode", sa.Text(), nullable=True))
+            batch_op.add_column(
+                sa.Column("scheduled_start_at", sa.DateTime(), nullable=True)
+            )
+            batch_op.add_column(
+                sa.Column("latest_start_at", sa.DateTime(), nullable=True)
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_cheapest_has_latest_start"),
+                "(start_mode IS NOT NULL AND start_mode = 'cheapest') = (latest_start_at IS NOT NULL)",
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_before_restore_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_before_restore_values"),
+                "hold_reason_before_restore IN ('feed_assignment_required', 'feed_slot_empty', 'feed_material_changed', 'feed_color_changed', 'feed_unit_missing', 'feed_state_unknown', 'feed_mapping_unsupported', 'start_window_missed')",
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_values"), type_="check"
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_values"),
+                "hold_reason IN ('feed_assignment_required', 'feed_slot_empty', 'feed_material_changed', 'feed_color_changed', 'feed_unit_missing', 'feed_state_unknown', 'feed_mapping_unsupported', 'restored_from_backup', 'start_window_missed')",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_start_before_latest"),
+                "latest_start_at IS NULL OR latest_start_at >= scheduled_start_at",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_start_mode_has_time"),
+                "(start_mode IS NULL) = (scheduled_start_at IS NULL)",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_start_mode_values"),
+                "start_mode IN ('at_time', 'cheapest')",
+            )
+            batch_op.create_index(
+                "ix_print_jobs_scheduled_start",
+                ["scheduled_start_at"],
+                unique=False,
+                sqlite_where=sa.text(
+                    "state = 'QUEUED' AND scheduled_start_at IS NOT NULL"
+                ),
+                postgresql_where=sa.text(
+                    "state = 'QUEUED' AND scheduled_start_at IS NOT NULL"
+                ),
+            )
+
+        with op.batch_alter_table("reconcile_cursors", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_reconcile_cursors_source_values"), type_="check"
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_reconcile_cursors_source_values"),
+                "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table("share_links", schema=None) as batch_op:
+            batch_op.add_column(sa.Column("collection_id", sa.Integer(), nullable=True))
+            batch_op.add_column(
+                sa.Column(
+                    "include_descendants",
+                    sa.Boolean(),
+                    server_default=sa.text("false"),
+                    nullable=False,
+                )
+            )
+            batch_op.add_column(
+                sa.Column(
+                    "allow_requests",
+                    sa.Boolean(),
+                    server_default=sa.text("false"),
+                    nullable=False,
+                )
+            )
+            batch_op.alter_column("model_id", existing_type=sa.INTEGER(), nullable=True)
+            batch_op.create_check_constraint(
+                batch_op.f("ck_share_links_collection_options"),
+                "collection_id IS NOT NULL OR NOT (include_descendants OR allow_requests)",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_share_links_model_options"),
+                "model_id IS NOT NULL OR (design_version_id IS NULL AND selected_file_ids_json IS NULL)",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_share_links_one_target"),
+                "(model_id IS NULL) <> (collection_id IS NULL)",
+            )
+            batch_op.create_index(
+                batch_op.f("ix_share_links_collection_id"),
+                ["collection_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                "ix_share_links_requests_owner",
+                ["allow_requests", "created_by"],
+                unique=False,
+            )
+            batch_op.create_foreign_key(
+                batch_op.f("fk_share_links_collection_id_collections"),
+                "collections",
+                ["collection_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+
+
+def downgrade() -> None:
+    """Downgrade schema."""
+    op.execute(
+        "UPDATE print_jobs SET hold_reason = 'feed_state_unknown' "
+        "WHERE hold_reason = 'start_window_missed' "
+        "OR (state = 'QUEUED' AND start_mode IS NOT NULL AND hold_reason IS NULL)"
+    )
+    op.execute(
+        "UPDATE print_jobs SET hold_reason_before_restore = 'feed_state_unknown' "
+        "WHERE hold_reason_before_restore = 'start_window_missed'"
+    )
+    op.execute("DELETE FROM share_links WHERE collection_id IS NOT NULL")
+    op.execute(
+        "DELETE FROM reconcile_cursors "
+        "WHERE source IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+    )
+    op.execute(
+        "DELETE FROM notification_deliveries "
+        "WHERE event_type IN ('print_request_received')"
+    )
+    op.execute(
+        "DELETE FROM jobs "
+        "WHERE kind IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+    )
+    op.execute(
+        "DELETE FROM derivative_group_regenerations "
+        "WHERE definition IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+    )
+    with _preserve_sqlite_triggers():
+        with op.batch_alter_table("share_links", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("fk_share_links_collection_id_collections"),
+                type_="foreignkey",
+            )
+            batch_op.drop_index("ix_share_links_requests_owner")
+            batch_op.drop_index(batch_op.f("ix_share_links_collection_id"))
+            batch_op.drop_constraint(
+                batch_op.f("ck_share_links_one_target"), type_="check"
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_share_links_model_options"), type_="check"
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_share_links_collection_options"), type_="check"
+            )
+            batch_op.alter_column(
+                "model_id", existing_type=sa.INTEGER(), nullable=False
+            )
+            batch_op.drop_column("allow_requests")
+            batch_op.drop_column("include_descendants")
+            batch_op.drop_column("collection_id")
+
+        with op.batch_alter_table("reconcile_cursors", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_reconcile_cursors_source_values"), type_="check"
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_reconcile_cursors_source_values"),
+                "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.backfill', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table("print_jobs", schema=None) as batch_op:
+            batch_op.drop_index(
+                "ix_print_jobs_scheduled_start",
+                sqlite_where=sa.text(
+                    "state = 'QUEUED' AND scheduled_start_at IS NOT NULL"
+                ),
+                postgresql_where=sa.text(
+                    "state = 'QUEUED' AND scheduled_start_at IS NOT NULL"
+                ),
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_start_mode_values"), type_="check"
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_start_mode_has_time"), type_="check"
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_start_before_latest"), type_="check"
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_values"), type_="check"
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_values"),
+                "hold_reason IN ('feed_assignment_required', 'feed_slot_empty', 'feed_material_changed', 'feed_color_changed', 'feed_unit_missing', 'feed_state_unknown', 'feed_mapping_unsupported', 'restored_from_backup')",
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_before_restore_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_before_restore_values"),
+                "hold_reason_before_restore IN ('feed_assignment_required', 'feed_slot_empty', 'feed_material_changed', 'feed_color_changed', 'feed_unit_missing', 'feed_state_unknown', 'feed_mapping_unsupported')",
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_cheapest_has_latest_start"), type_="check"
+            )
+            batch_op.drop_column("latest_start_at")
+            batch_op.drop_column("scheduled_start_at")
+            batch_op.drop_column("start_mode")
+
+        with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_deliveries_event_type_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_deliveries_event_type_values"),
+                "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'printer_offline', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration')",
+            )
+
+        with op.batch_alter_table("jobs", schema=None) as batch_op:
+            batch_op.drop_constraint(batch_op.f("ck_jobs_kind_values"), type_="check")
+            batch_op.create_check_constraint(
+                batch_op.f("ck_jobs_kind_values"),
+                "kind IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.backfill', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table(
+            "derivative_group_regenerations", schema=None
+        ) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_derivative_group_regenerations_definition_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_derivative_group_regenerations_definition_values"),
+                "definition IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.backfill', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table("print_request_jobs", schema=None) as batch_op:
+            batch_op.drop_index(batch_op.f("ix_print_request_jobs_request_id"))
+
+        op.drop_table("print_request_jobs")
+        with op.batch_alter_table("print_requests", schema=None) as batch_op:
+            batch_op.drop_index(batch_op.f("ix_print_requests_token_hash"))
+            batch_op.drop_index("ix_print_requests_state_id")
+            batch_op.drop_index(batch_op.f("ix_print_requests_model_id"))
+            batch_op.drop_index("ix_print_requests_link_state")
+            batch_op.drop_index(batch_op.f("ix_print_requests_closed_at"))
+
+        op.drop_table("print_requests")
+        with op.batch_alter_table("multipart_exports", schema=None) as batch_op:
+            batch_op.drop_index("ix_multipart_exports_owner_created")
+            batch_op.drop_index(batch_op.f("ix_multipart_exports_multipart_model_id"))
+            batch_op.drop_index(batch_op.f("ix_multipart_exports_job_id"))
+            batch_op.drop_index(batch_op.f("ix_multipart_exports_expires_at"))
+
+        op.drop_table("multipart_exports")
+        with op.batch_alter_table("slicer_print_requests", schema=None) as batch_op:
+            batch_op.drop_index(
+                "ix_slicer_print_requests_waiting",
+                sqlite_where=sa.text("state = 'waiting'"),
+                postgresql_where=sa.text("state = 'waiting'"),
+            )
+            batch_op.drop_index(batch_op.f("ix_slicer_print_requests_user_id"))
+            batch_op.drop_index(batch_op.f("ix_slicer_print_requests_printer_id"))
+            batch_op.drop_index(batch_op.f("ix_slicer_print_requests_api_key_id"))
+
+        op.drop_table("slicer_print_requests")
+        with op.batch_alter_table("octoprint_key_requests", schema=None) as batch_op:
+            batch_op.drop_index(batch_op.f("ix_octoprint_key_requests_owner_user_id"))
+
+        op.drop_table("octoprint_key_requests")
+        op.drop_table("printer_discovery_settings")
+        op.drop_table("printer_discovery_ranges")
+        op.drop_table("printer_discovery_detectors")
+        with op.batch_alter_table("discovered_printers", schema=None) as batch_op:
+            batch_op.drop_index("uq_discovered_printers_provider_identity")
+
+        op.drop_table("discovered_printers")

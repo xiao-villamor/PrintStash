@@ -13,7 +13,7 @@ from app.modules.identity.auth import create_api_key
 from tests.factories import build_user
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
-BEFORE = "94ffa9c727f3"
+BEFORE = "af7786d70197"
 AFTER = "abe3b1e0eac2"
 
 

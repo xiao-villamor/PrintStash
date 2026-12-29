@@ -12,38 +12,22 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Check, Copy, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import { onAuthChange } from "@/lib/auth-store";
 import { userMessage } from "@/lib/errors";
 import { useModelShares } from "@/lib/queries/share";
 import { getSessionVersion } from "@/lib/session-transport";
-import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import type { FileRead, ShareLinkRead } from "@/types";
 import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { FormField } from "@/components/ui/form-field";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { NewShareLink, ShareLinkAccess } from "@/components/share-link";
+import { copyReached, shareUrl } from "@/lib/share-link";
 import { ChoiceField } from "./choice-field";
 import { Localized } from "@/components/ui/localized";
-
-function shareUrl(path: string): string {
-  // Server-side rendering has no origin to prefix; the relative path is still usable.
-  if (!("window" in globalThis)) return path;
-  return `${window.location.origin}${path}`;
-}
-
-/** Whether the share link reached the clipboard; the dialog reports either outcome. */
-function copyReached(text: string): Promise<boolean> {
-  return copyText(text).then(
-    () => true,
-    () => false,
-  );
-}
 
 type ShareDialogProps = {
   modelId: number;
@@ -184,7 +168,7 @@ function ShareForm({
         </p>
         <div className="space-y-5">
           <div className="space-y-4">
-            <LinkAccess
+            <ShareLinkAccess
               expiresInDays={expiresInDays}
               expiresError={expiresError}
               onExpiryChange={(days) => {
@@ -204,62 +188,11 @@ function ShareForm({
               />
             )}
           </div>
-          {newLink && <NewShareLink key={newLink.id} lastToken={newLink.url} current={current} />}
+          {newLink && <NewShareLink key={newLink.id} url={newLink.url} current={current} />}
           <ActiveLinks list={list} doRevoke={doRevoke} />
         </div>
       </Modal>
     </Localized>
-  );
-}
-
-function LinkAccess({
-  expiresInDays,
-  expiresError,
-  onExpiryChange,
-  allowDownload,
-  onDownloadChange,
-}: {
-  expiresInDays: number;
-  expiresError: string | null;
-  onExpiryChange: (days: number) => void;
-  allowDownload: boolean;
-  onDownloadChange: (value: boolean) => void;
-}) {
-  return (
-    <>
-      <h3 className="text-sm font-semibold">{uiText("Link access")}</h3>
-      <div className="space-y-4">
-        <FormField
-          label={uiText("Expires (days)")}
-          htmlFor="share-expires-days"
-          error={expiresError}
-          errorId="share-expires-days-error"
-        >
-          <Input
-            id="share-expires-days"
-            type="number"
-            min={1}
-            max={365}
-            value={expiresInDays}
-            onChange={(e) => onExpiryChange(Number(e.target.value))}
-            aria-invalid={expiresError ? true : undefined}
-            aria-describedby={expiresError ? "share-expires-days-error" : undefined}
-            className="w-40"
-          />
-        </FormField>
-        <div className="flex items-center justify-between gap-4">
-          <span className="text-field font-medium text-foreground">
-            {uiText("Allow file download")}
-          </span>
-          <Switch
-            checked={allowDownload}
-            onChange={onDownloadChange}
-            label={uiText("Allow file download")}
-            stateLabels={{ on: uiText("On"), off: uiText("Off") }}
-          />
-        </div>
-      </div>
-    </>
   );
 }
 
@@ -337,50 +270,6 @@ function SharedRevisions({
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function NewShareLink({ lastToken, current }: { lastToken: string; current: () => boolean }) {
-  const [copied, setCopied] = useState(false);
-
-  async function copyLast() {
-    const reached = await copyReached(lastToken);
-    if (!current()) return;
-    if (!reached) {
-      toast.error(uiText("Copy failed. Select the text and copy it manually."));
-      return;
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }
-
-  return (
-    <div className="rounded-md border border-border bg-muted/30 p-3">
-      <p className="font-mono text-3xs uppercase tracking-wider text-on-surface-variant mb-1">
-        {uiText("New link (copy it now)")}
-      </p>
-      <div className="flex items-center gap-2">
-        <Input
-          readOnly
-          value={lastToken}
-          aria-label={uiText("New link (copy it now)")}
-          className="flex-1 font-mono text-2xs"
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          aria-label={uiText("Copy link")}
-          onClick={copyLast}
-        >
-          {copied ? (
-            <Check className="h-4 w-4 text-success" aria-hidden />
-          ) : (
-            <Copy className="h-4 w-4" aria-hidden />
-          )}
-        </Button>
-      </div>
     </div>
   );
 }

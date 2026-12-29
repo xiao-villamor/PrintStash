@@ -9,7 +9,7 @@ from alembic import command
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
 BEFORE = "39a518949a92"
-AFTER = "94ffa9c727f3"
+AFTER = "af7786d70197"
 ADD_JOB = text("""
     INSERT INTO jobs (id, kind, subject_key, priority, state, status_json,
         execution_epoch, attempts, resubmits, created_at, updated_at)

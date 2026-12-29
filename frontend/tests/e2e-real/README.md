@@ -112,6 +112,8 @@ alone cannot expose vault administration controls.
 
 `library-filters.spec.ts` filters a real uploaded Model through file-type, printed-status and calendar dropdowns, restores the range after reload, and clears a print-history date to recover the result.
 
+`library-ready.spec.ts` loads filament on an emulated printer, finds the matching sliced Model through **Ready to print**, and sends the print from its card.
+
 Library navigation covers desktop grid and phone list reading positions through
 detail, Back and Forward with 101 Models spanning several pages. Automatic
 refresh traverses the virtual gallery to its last Model, changes the real browse
@@ -394,6 +396,10 @@ destination, single upload and exact bytes on the Moonraker emulator without
 starting a print. A separate case checks that cancellation creates no job
 or remote file.
 
+`collection-sharing.spec.ts` shares a Collection, asks for two copies from a browser
+without an account, accepts them into the print queue and marks them ready. A second
+case revokes the link while the visitor is on the page.
+
 Dropdown placement covers Statistics customization at phone width, an open-menu
 resize, a short viewport, and member Model actions. Checkbox choices survive a
 reload; Escape returns focus to the Model action trigger.
@@ -581,6 +587,10 @@ sends no further setup probe.
 The default Klipper dashboard scenario in `fleet.spec.ts` homes and jogs an axis,
 applies an override, then preheats, feeds filament, and cools down. It verifies
 the reported position, speed, and extrusion availability from real emulator telemetry.
+
+- `scheduled-start.spec.ts`: queue a print for a chosen time, read its start on the
+  queue after reload, then send it with Start now. A second print takes the
+  cheapest hour of a tariff and moves when a new revision changes that hour.
 
 `printer-sections.spec.ts` exercises the combined per-printer materials and maintenance
 workspace on the Moonraker emulator, persists routing and notes, and verifies

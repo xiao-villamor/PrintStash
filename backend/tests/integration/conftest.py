@@ -39,11 +39,13 @@ from tests.factories.protocols import (
     MakeCapture,
     MakeCaptureSlot,
     MakeCollection,
+    MakeCollectionShareLink,
     MakeCover,
     MakeCoverLease,
     MakeDerivative,
     MakeDerivativeGroupRegeneration,
     MakeDerivativeRegeneration,
+    MakeDiscoveredPrinter,
     MakeDocument,
     MakeEmbeddingSpace,
     MakeExternalLibrary,
@@ -68,6 +70,7 @@ from tests.factories.protocols import (
     MakeMultipartModelStar,
     MakeMultipartPart,
     MakeNotificationDelivery,
+    MakeOctoPrintKeyRequest,
     MakeOwnedStorageObject,
     MakePassageVector,
     MakePrinter,
@@ -76,6 +79,8 @@ from tests.factories.protocols import (
     MakePrinterMaintenanceWindow,
     MakePrinterProfile,
     MakePrintJob,
+    MakePrintRequest,
+    MakePrintRequestJob,
     MakeProvenanceSource,
     MakeSearchDependency,
     MakeSearchExpansion,
@@ -266,6 +271,18 @@ def tag_file(db_session: Session) -> TagFile:
 def make_printer(db_session: Session) -> MakePrinter:
     """A configured, ready printer. Name the provider and its credentials follow."""
     return _bound(factories.build_printer, db_session)
+
+
+@pytest.fixture
+def make_discovered_printer(db_session: Session) -> MakeDiscoveredPrinter:
+    """A printer found on the network that nobody has added."""
+    return _bound(factories.build_discovered_printer, db_session)
+
+
+@pytest.fixture
+def make_octoprint_key_request(db_session: Session) -> MakeOctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for while adding a printer."""
+    return _bound(factories.build_octoprint_key_request, db_session)
 
 
 @pytest.fixture
@@ -483,6 +500,22 @@ def make_share_link(db_session: Session) -> MakeShareLink:
 
 
 @pytest.fixture
+def make_collection_share_link(db_session: Session) -> MakeCollectionShareLink:
+    """A public Collection link. Give the user whose view it shows."""
+    return _bound(factories.build_collection_share_link, db_session)
+
+
+@pytest.fixture
+def make_print_request(db_session: Session) -> MakePrintRequest:
+    return _bound(factories.build_print_request, db_session)
+
+
+@pytest.fixture
+def make_print_request_job(db_session: Session) -> MakePrintRequestJob:
+    return _bound(factories.build_print_request_job, db_session)
+
+
+@pytest.fixture
 def make_printer_profile(db_session: Session) -> MakePrinterProfile:
     return _bound(factories.build_printer_profile, db_session)
 
@@ -565,8 +598,12 @@ __all__ = [
     "MakeStoragePublicationLocator",
     "MakePrintJob",
     "MakePrinter",
+    "MakeDiscoveredPrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
+    "MakeCollectionShareLink",
+    "MakePrintRequest",
+    "MakePrintRequestJob",
     "MakeShareLink",
     "MakeSystemConfig",
     "MakeStorageConnection",

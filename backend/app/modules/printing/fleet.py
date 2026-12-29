@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from printstash_core.gcode import declared_print_artifact_format
-from printstash_core.printers import PrintArtifactFormat
+from printstash_core.printers import PrintArtifactFormat, ProviderCapabilities
 from sqlalchemy import ColumnElement, NotNullable, and_, case, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -38,7 +38,6 @@ from app.db.models import (
     PrintBatch,
     Printer,
     PrinterDispatchLease,
-    PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterMaterialSlot,
     PrinterProvider,
@@ -72,6 +71,7 @@ from app.modules.printing import (
     production_attempts,
     restored_jobs,
     spool_reservations,
+    start_schedule,
 )
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
@@ -87,14 +87,11 @@ from app.modules.printing.printer_provider import (
 from app.modules.printing.production_costing import finish_job_cost
 from app.schemas.fleet import (
     BatchCreate,
-    MaintenanceLogCreate,
-    MaintenanceLogUpdate,
-    MaintenanceWindowCreate,
-    MaintenanceWindowUpdate,
     PrinterRoutingUpdate,
     QueueJobCreate,
     QueueJobUpdate,
 )
+from app.schemas.print_start import StartAsap, StartRequest
 
 
 class FleetError(Exception):
@@ -291,6 +288,25 @@ def _active_maintenance(session: Session, printer_id: int) -> bool:
     return printer_id in active_maintenance_ids(session, (printer_id,), utcnow())
 
 
+def _waits_only_for_its_bed(printer: Printer, snapshot: RoutingSnapshot | None) -> bool:
+    return (
+        snapshot is not None
+        and printer.id in snapshot.pending_release_ids
+        and printer.id not in snapshot.dispatching_printer_ids
+        and printer.id not in snapshot.active_maintenance_ids
+        and not printer.drain_mode
+        and printer.status == PrinterStatus.READY
+    )
+
+
+def _not_ready_reason(
+    printers: Iterable[Printer], snapshot: RoutingSnapshot | None, otherwise: str
+) -> str:
+    if any(_waits_only_for_its_bed(printer, snapshot) for printer in printers):
+        return start_schedule.BED_NOT_RELEASED
+    return otherwise
+
+
 def _idle(session: Session, printer: Printer, snapshot: RoutingSnapshot | None) -> bool:
     if printer.drain_mode or printer.status != PrinterStatus.READY:
         return False
@@ -307,6 +323,41 @@ def _idle(session: Session, printer: Printer, snapshot: RoutingSnapshot | None) 
         and printer_id not in snapshot.active_maintenance_ids
         and printer_id not in snapshot.pending_release_ids
     )
+
+
+def _can_take_work(
+    session: Session,
+    printer: Printer,
+    capabilities: ProviderCapabilities | None,
+    snapshot: RoutingSnapshot | None,
+) -> bool:
+    return (
+        capabilities is not None
+        and can_schedule_printer(effective_capabilities(printer, capabilities))
+        and _idle(session, printer, snapshot)
+    )
+
+
+def printers_ready_for_work(
+    session: Session,
+    printer_ids: Collection[int],
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+) -> list[Printer]:
+    """Which of ``printer_ids`` would accept a start now, the default one first."""
+    snapshot = build_routing_snapshot(session)
+    ready = [
+        printer
+        for printer in snapshot.printers
+        if printer.id in printer_ids
+        and _can_take_work(
+            session,
+            printer,
+            routing_capabilities(capabilities, printer.provider),
+            snapshot,
+        )
+    ]
+    return sorted(ready, key=lambda printer: not printer.is_default)
 
 
 def effective_physical_slots(
@@ -531,12 +582,7 @@ def choose_printer(
         ).accepts_format(artifact_format)
 
     def ready(printer: Printer) -> bool:
-        caps = support[printer.provider]
-        return (
-            caps is not None
-            and can_schedule_printer(effective_capabilities(printer, caps))
-            and _idle(session, printer, snapshot)
-        )
+        return _can_take_work(session, printer, support[printer.provider], snapshot)
 
     def feed_reason(printer: Printer) -> str | None:
         if (
@@ -586,7 +632,9 @@ def choose_printer(
             and _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
         ):
             return printer, materials.CONFIRMATION_REQUIRED
-        return printer, None if available else "printer_unavailable"
+        if available:
+            return printer, None
+        return printer, _not_ready_reason([printer], snapshot, "printer_unavailable")
     if strategy == RoutingStrategy.DEFAULT:
         printer = next((row for row in printers if row.is_default), None)
         if printer is None:
@@ -598,14 +646,16 @@ def choose_printer(
             and compatibility_policy == CompatibilityPolicy.SAFE
         ):
             return None, "no_material_compatible_printer"
-        return (
-            printer,
-            feed_reason(printer) if ready(printer) else "default_printer_unavailable",
+        if ready(printer):
+            return printer, feed_reason(printer)
+        return printer, _not_ready_reason(
+            [printer], snapshot, "default_printer_unavailable"
         )
 
     eligible = [row for row in printers if ready(row)]
     if not eligible:
-        return None, "no_eligible_printer"
+        usable = [row for row in printers if support[row.provider] and accepts(row)]
+        return None, _not_ready_reason(usable, snapshot, "no_eligible_printer")
     eligible = [row for row in eligible if accepts(row)]
     if not eligible:
         return None, "no_format_compatible_printer"
@@ -654,6 +704,8 @@ def _queue_request_identity(
         omit.add("feed_assignment")
     if payload.spool_selection_target is None:
         omit.add("spool_selection_target")
+    if isinstance(payload.start, StartAsap):
+        omit.add("start")
     return key, sha256(payload.model_dump_json(exclude=omit).encode()).hexdigest()
 
 
@@ -829,6 +881,38 @@ def _require_bound_manual_confirmation(
         raise FleetError(exc.code) from exc
 
 
+def _check_feeds(
+    session: Session,
+    printer: Printer | None,
+    artifact_id: int,
+    plate_index: int | None,
+    payload: QueueJobCreate,
+) -> None:
+    try:
+        feed_assignments.validate(
+            session,
+            printer,
+            artifact_id,
+            plate_index,
+            payload.feed_assignment,
+            payload.strategy,
+        )
+    except OperationError as exc:
+        raise FleetError(exc.code) from exc
+
+
+def _start_target(
+    payload: QueueJobCreate | BatchCreate, plate_index: int | None
+) -> start_schedule.StartTarget:
+    return start_schedule.StartTarget(
+        payload.file_id,
+        plate_index,
+        payload.strategy,
+        payload.printer_id,
+        payload.target_group,
+    )
+
+
 def _queue_tail(session: Session) -> int:
     position = session.exec(
         select(func.max(col(PrintJob.queue_position))).where(
@@ -908,17 +992,13 @@ def enqueue_job(
             payload.compatibility_policy,
             payload.compatibility_confirmation,
         )
-    try:
-        feed_assignments.validate(
-            session,
-            printer,
-            int(artifact.id),
-            plate_index,
-            payload.feed_assignment,
-            payload.strategy,
-        )
-    except OperationError as exc:
-        raise FleetError(exc.code) from exc
+    _check_feeds(session, printer, int(artifact.id), plate_index, payload)
+    start = start_schedule.plan(
+        session,
+        payload.start,
+        _start_target(payload, plate_index),
+        capabilities=capabilities,
+    )
     position = _queue_tail(session)
     override = confirmation is not None or (
         selection is None
@@ -954,6 +1034,7 @@ def enqueue_job(
         created_at=utcnow(),
         updated_at=utcnow(),
     )
+    start_schedule.apply(job, start)
     session.add(job)
     try:
         session.flush()
@@ -1030,6 +1111,12 @@ def create_batch(
         raise FleetError("file_not_gcode")
     plate_index = _plate_to_queue(
         session, current_user, artifact, payload, stock or plate
+    )
+    start = start_schedule.plan(
+        session,
+        payload.start,
+        _start_target(payload, plate_index),
+        capabilities=capabilities,
     )
     now = utcnow()
     batch = PrintBatch(
@@ -1133,6 +1220,7 @@ def create_batch(
             created_at=now,
             updated_at=now,
         )
+        start_schedule.apply(job, start)
         session.add(job)
         try:
             session.flush()
@@ -1196,7 +1284,7 @@ def operator_decision(
         raise FleetError("operator_decision_not_pending")
     if job.printer_id is None:
         raise FleetError("printer_not_found")
-    printer = _printer_or_error(session, job.printer_id)
+    printer = require_printer(session, job.printer_id)
     now = utcnow()
     if action == "release":
         job.operator_gate_state = OperatorGateState.RELEASED
@@ -1225,6 +1313,7 @@ def _lock_queue_mutation(
     job_id: int,
     *,
     include_lane: bool,
+    include_batch: bool = False,
     destination_priority: JobPriority | None = None,
 ) -> tuple[PrintJob, list[PrintJob]]:
     begin_write(session, immediate=True)
@@ -1238,6 +1327,15 @@ def _lock_queue_mutation(
             and_(
                 col(PrintJob.state) == PrintJobState.QUEUED,
                 col(PrintJob.priority) == (destination_priority or job.priority),
+                live(PrintJob),
+            ),
+        )
+    if include_batch and job.batch_id is not None:
+        scope = or_(
+            scope,
+            and_(
+                col(PrintJob.batch_id) == job.batch_id,
+                col(PrintJob.state) == PrintJobState.QUEUED,
                 live(PrintJob),
             ),
         )
@@ -1284,6 +1382,7 @@ def update_queue_job(
         session,
         job_id,
         include_lane=payload.queue_position is not None,
+        include_batch=payload.start is not None,
         destination_priority=payload.priority,
     )
     if (
@@ -1416,12 +1515,53 @@ def update_queue_job(
     ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
         feed_assignments.replace(session, job, [], current_user.id)
         feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
+    if payload.start is not None:
+        _reschedule_batch(
+            session, job, locked, payload.start, current_user, capabilities
+        )
+    elif original_route != (job.routing_strategy, job.printer_id, job.target_group):
+        start_schedule.replan(session, job, capabilities=capabilities)
+    start_schedule.quiet_until_start(job)
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)
     session.commit()
     session.refresh(job)
     return job
+
+
+def _reschedule_batch(
+    session: Session,
+    job: PrintJob,
+    locked: Iterable[PrintJob],
+    request: StartRequest,
+    current_user: User,
+    capabilities: CapabilityLookup,
+) -> None:
+    """One start time covers every copy still waiting, wherever each is headed."""
+    copies = [
+        row
+        for row in locked
+        if row.id == job.id
+        or (job.batch_id is not None and row.batch_id == job.batch_id)
+    ]
+    plans: dict[start_schedule.StartTarget, start_schedule.StartPlan | None] = {}
+    for row in copies:
+        if row.id != job.id and not current_user.is_superuser:
+            if row.printer_id is None:
+                raise FleetError("queue_job_not_found")
+            printer_rbac.require_printer_role(
+                session, current_user, row.printer_id, PrinterRole.PRINT
+            )
+        target = start_schedule.StartTarget.of(row)
+        if target not in plans:
+            plans[target] = start_schedule.plan(
+                session, request, target, capabilities=capabilities
+            )
+        start_schedule.apply(row, plans[target])
+        row.updated_by = current_user.id
+        row.updated_at = utcnow()
+        session.add(row)
 
 
 def _locked_queue_lane(rows: list[PrintJob], job: PrintJob) -> list[PrintJob]:
@@ -1627,6 +1767,7 @@ def retry_queue_job(
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked
+    start_schedule.apply(job, None)
     job.operator_gate_state = OperatorGateState.NOT_REQUIRED
     job.state = PrintJobState.QUEUED
     job.error = None
@@ -1684,6 +1825,11 @@ def update_routing(
     printer.updated_at = utcnow()
     session.add(printer)
     try:
+        session.flush()
+        if payload.is_default:
+            start_schedule.replan_for_printer(
+                session, printer_id, capabilities=capabilities
+            )
         session.commit()
     except IntegrityError as exc:
         session.rollback()
@@ -1692,184 +1838,8 @@ def update_routing(
     return printer
 
 
-def _printer_or_error(session: Session, printer_id: int) -> Printer:
+def require_printer(session: Session, printer_id: int) -> Printer:
     printer = session.get(Printer, printer_id)
     if printer is None or printer.deleted_at is not None:
         raise FleetError("printer_not_found")
     return printer
-
-
-def create_maintenance_window(
-    session: Session,
-    printer_id: int,
-    payload: MaintenanceWindowCreate,
-    current_user: User,
-) -> PrinterMaintenanceWindow:
-    row = add_maintenance_window(session, printer_id, payload, current_user)
-    session.commit()
-    session.refresh(row)
-    return row
-
-
-def add_maintenance_window(
-    session: Session,
-    printer_id: int,
-    payload: MaintenanceWindowCreate,
-    current_user: User,
-) -> PrinterMaintenanceWindow:
-    _printer_or_error(session, printer_id)
-    row = PrinterMaintenanceWindow(
-        printer_id=printer_id,
-        starts_at=payload.starts_at,
-        ends_at=payload.ends_at,
-        reason=payload.reason,
-        created_by=current_user.id,
-        updated_by=current_user.id,
-    )
-    session.add(row)
-    return row
-
-
-def list_maintenance_windows(
-    session: Session, printer_id: int
-) -> list[PrinterMaintenanceWindow]:
-    _printer_or_error(session, printer_id)
-    return list(
-        session.exec(
-            select(PrinterMaintenanceWindow)
-            .where(
-                PrinterMaintenanceWindow.printer_id == printer_id,
-                live(PrinterMaintenanceWindow),
-            )
-            .order_by(
-                col(PrinterMaintenanceWindow.starts_at),
-                col(PrinterMaintenanceWindow.id),
-            )
-        ).all()
-    )
-
-
-def update_maintenance_window(
-    session: Session,
-    printer_id: int,
-    window_id: int,
-    payload: MaintenanceWindowUpdate,
-    current_user: User,
-) -> PrinterMaintenanceWindow:
-    row = session.get(PrinterMaintenanceWindow, window_id)
-    if row is None or row.printer_id != printer_id or row.deleted_at is not None:
-        raise FleetError("maintenance_window_not_found")
-    starts_at = payload.starts_at or ensure_utc(row.starts_at)
-    ends_at = payload.ends_at or ensure_utc(row.ends_at)
-    if ends_at <= starts_at:
-        raise FleetError("maintenance_window_invalid")
-    row.starts_at = starts_at
-    row.ends_at = ends_at
-    if "reason" in payload.model_fields_set:
-        row.reason = payload.reason
-    row.updated_by = current_user.id
-    row.updated_at = utcnow()
-    session.add(row)
-    session.commit()
-    session.refresh(row)
-    return row
-
-
-def delete_maintenance_window(
-    session: Session, printer_id: int, window_id: int, current_user: User
-) -> None:
-    row = session.get(PrinterMaintenanceWindow, window_id)
-    if row is None or row.printer_id != printer_id or row.deleted_at is not None:
-        raise FleetError("maintenance_window_not_found")
-    row.deleted_at = utcnow()
-    row.deleted_by = current_user.id
-    row.updated_by = current_user.id
-    row.updated_at = utcnow()
-    session.add(row)
-    session.commit()
-
-
-def create_maintenance_log(
-    session: Session,
-    printer_id: int,
-    payload: MaintenanceLogCreate,
-    current_user: User,
-) -> PrinterMaintenanceLog:
-    _printer_or_error(session, printer_id)
-    row = PrinterMaintenanceLog(
-        printer_id=printer_id,
-        performed_at=payload.performed_at or utcnow(),
-        category=payload.category.strip(),
-        note=payload.note.strip(),
-        counter_value=payload.counter_value,
-        counter_unit=payload.counter_unit,
-        created_by=current_user.id,
-        updated_by=current_user.id,
-    )
-    session.add(row)
-    session.commit()
-    session.refresh(row)
-    return row
-
-
-def list_maintenance_log(
-    session: Session, printer_id: int
-) -> list[PrinterMaintenanceLog]:
-    _printer_or_error(session, printer_id)
-    return list(
-        session.exec(
-            select(PrinterMaintenanceLog)
-            .where(
-                PrinterMaintenanceLog.printer_id == printer_id,
-                live(PrinterMaintenanceLog),
-            )
-            .order_by(
-                col(PrinterMaintenanceLog.performed_at).desc(),
-                col(PrinterMaintenanceLog.id).desc(),
-            )
-        ).all()
-    )
-
-
-def update_maintenance_log(
-    session: Session,
-    printer_id: int,
-    log_id: int,
-    payload: MaintenanceLogUpdate,
-    current_user: User,
-) -> PrinterMaintenanceLog:
-    row = session.get(PrinterMaintenanceLog, log_id)
-    if row is None or row.printer_id != printer_id or row.deleted_at is not None:
-        raise FleetError("maintenance_log_not_found")
-    for field in (
-        "performed_at",
-        "category",
-        "note",
-        "counter_value",
-        "counter_unit",
-    ):
-        if field in payload.model_fields_set:
-            value = getattr(payload, field)
-            if isinstance(value, str):
-                value = value.strip()
-            setattr(row, field, value)
-    row.updated_by = current_user.id
-    row.updated_at = utcnow()
-    session.add(row)
-    session.commit()
-    session.refresh(row)
-    return row
-
-
-def delete_maintenance_log(
-    session: Session, printer_id: int, log_id: int, current_user: User
-) -> None:
-    row = session.get(PrinterMaintenanceLog, log_id)
-    if row is None or row.printer_id != printer_id or row.deleted_at is not None:
-        raise FleetError("maintenance_log_not_found")
-    row.deleted_at = utcnow()
-    row.deleted_by = current_user.id
-    row.updated_by = current_user.id
-    row.updated_at = utcnow()
-    session.add(row)
-    session.commit()

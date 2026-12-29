@@ -10,19 +10,22 @@ in every test; no lookup leaves the process.
 from __future__ import annotations
 
 import socket
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from printstash_core.printers import ProviderError
 
 from app.db.models import PrinterProvider
-from app.modules.printing import printer_address
+from app.modules.printing import local_names, printer_address
+from app.modules.printing.discovery import network
 from app.modules.printing.printer_address import (
     AddressFailure,
     check_printer_address,
     printer_hostname,
 )
 from tests.factories import printer_config
+from tests.fakes.discovery_network import FakeNetwork
 
 
 @pytest.fixture
@@ -45,6 +48,47 @@ def unresolvable(monkeypatch: pytest.MonkeyPatch) -> None:
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
     monkeypatch.setattr(printer_address, "_system_resolve", resolve)
+
+
+@pytest.fixture
+def lan() -> Iterator[FakeNetwork]:
+    lan = FakeNetwork(names={"mk4.local": "192.168.1.50"})
+    network.bind(lan)
+    yield lan
+    network.bind(None)
+
+
+class TestLocalNames:
+    def test_asks_once_for_a_while(self, lan: FakeNetwork) -> None:
+        answers = {local_names.find(name) for name in ("mk4.local", "MK4.local.")}
+
+        assert answers == {"192.168.1.50"}
+        assert lan.asked == ["mk4.local"]
+
+    @pytest.mark.parametrize(
+        ("name", "after", "questions"),
+        [
+            pytest.param("mk4.local", 59, 1, id="found, reused"),
+            pytest.param("mk4.local", 61, 2, id="found, too old"),
+            pytest.param("off.local", 14, 1, id="missing, reused"),
+            pytest.param("off.local", 16, 2, id="missing, too old"),
+        ],
+    )
+    def test_asks_again_later(
+        self,
+        lan: FakeNetwork,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        after: int,
+        questions: int,
+    ) -> None:
+        now = 1000.0
+        monkeypatch.setattr(local_names, "monotonic", lambda: now)
+        local_names.find(name)
+        now += after
+        local_names.find(name)
+
+        assert len(lan.asked) == questions
 
 
 class TestPrinterHostname:
@@ -143,6 +187,16 @@ class TestCheckPrinterAddress:
         await check_printer_address(printer)
 
         assert lookups == ["voron.lan"]
+
+    @pytest.mark.asyncio
+    async def test_accepts_a_local_name_the_network_answers(
+        self, unresolvable: None, lan: FakeNetwork
+    ) -> None:
+        printer = printer_config(moonraker_url="http://mk4.local:7125")
+
+        await check_printer_address(printer)
+
+        assert lan.asked == ["mk4.local"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("host", ["mk4.local", "MK4.LOCAL", "mk4.local."])

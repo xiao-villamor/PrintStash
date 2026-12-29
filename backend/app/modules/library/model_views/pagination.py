@@ -33,7 +33,7 @@ from .filters import filtered_with_rank
 from .projections import hydrate_list_rows, lazy_model_tags
 
 
-def _job_sort_stats():
+def _success_rate():
     completed = func.sum(
         case((col(PrintJob.state) == PrintJobState.COMPLETED, 1), else_=0)
     )
@@ -48,10 +48,14 @@ def _job_sort_stats():
             else_=0,
         )
     )
+    return cast(completed, Float) / func.nullif(decided, 0)
+
+
+def _job_sort_stats():
     return (
         sa_select(
             col(PrintJob.model_id).label("model_id"),
-            (cast(completed, Float) / func.nullif(decided, 0)).label("success_rate"),
+            _success_rate().label("success_rate"),
             func.max(PrintJob.finished_at).label("last_printed_at"),
             func.avg(PrintJob.actual_duration_s).label("average_duration_s"),
             func.sum(PrintJob.cost).label("total_cost"),
@@ -122,7 +126,55 @@ def _sort_value_and_statement(stmt, sort: ModelSort, rank=None):
     raise ValueError(f"unsupported_model_sort:{sort}")
 
 
-def _encode_model_cursor(
+def narrowed_sort_value(sort: ModelSort, rank=None):
+    """The same order, for a statement that already keeps few Models.
+
+    Each value is looked up for the rows that are left, where joining a summary
+    of every G-code or print Job would read the whole catalog again.
+    """
+
+    def of_jobs(value):
+        return (
+            sa_select(value)
+            .where(live(PrintJob), col(PrintJob.model_id) == col(Model.id))
+            .correlate(Model)
+            .scalar_subquery()
+        )
+
+    def of_latest_gcode(value):
+        return (
+            sa_select(value)
+            .join(File, col(File.id) == col(Metadata.file_id))
+            .where(
+                col(File.model_id) == col(Model.id),
+                col(File.file_type) == FileType.GCODE,
+                live(File),
+            )
+            .order_by(col(File.uploaded_at).desc(), col(File.id).desc())
+            .limit(1)
+            .correlate(Model)
+            .scalar_subquery()
+        )
+
+    match sort:
+        case ModelSort.FILAMENT_ASC:
+            return of_latest_gcode(col(Metadata.filament_weight_g))
+        case ModelSort.DURATION_ASC:
+            return func.coalesce(
+                of_jobs(func.avg(PrintJob.actual_duration_s)),
+                of_latest_gcode(col(Metadata.estimated_time_s)),
+            )
+        case ModelSort.SUCCESS_DESC:
+            return of_jobs(_success_rate())
+        case ModelSort.PRINTED_DESC:
+            return of_jobs(func.max(PrintJob.finished_at))
+        case ModelSort.COST_ASC:
+            return of_jobs(func.sum(PrintJob.cost))
+        case _:
+            return _sort_value_and_statement(sa_select(Model), sort, rank)[1]
+
+
+def encode_model_cursor(
     sort: ModelSort,
     value: object,
     model_id: int,
@@ -145,7 +197,7 @@ def _encode_model_cursor(
     return base64.urlsafe_b64encode(payload).decode().rstrip("=")
 
 
-def _decode_model_cursor(
+def decode_model_cursor(
     cursor: str, sort: ModelSort, filter_key: str
 ) -> tuple[object, int, int]:
     try:
@@ -186,7 +238,7 @@ def _model_filter_key(filters: ModelFilters, user: User) -> str:
     return hashlib.sha256(payload).hexdigest()[:16]
 
 
-def _apply_model_cursor(
+def apply_model_cursor(
     stmt,
     expression,
     sort: ModelSort,
@@ -242,7 +294,7 @@ def page_items(
     elif rank is None and sort == ModelSort.RELEVANCE:
         sort = ModelSort.DATE_DESC
     filter_key = _model_filter_key(filters, user)
-    decoded_cursor = _decode_model_cursor(cursor, sort, filter_key) if cursor else None
+    decoded_cursor = decode_model_cursor(cursor, sort, filter_key) if cursor else None
     if decoded_cursor is None:
         total = int(
             session.exec(
@@ -254,7 +306,7 @@ def page_items(
     else:
         total = decoded_cursor[2]
     stmt, sort_value = _sort_value_and_statement(filtered, sort, rank)
-    stmt = _apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
+    stmt = apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
     raw_rows = _page_rows(session, stmt, sort_value, limit)
     has_more = len(raw_rows) > limit
     page_rows = raw_rows[:limit]
@@ -262,7 +314,7 @@ def page_items(
     next_cursor = None
     if has_more and page_rows:
         last_model, last_value = page_rows[-1]
-        next_cursor = _encode_model_cursor(
+        next_cursor = encode_model_cursor(
             sort, last_value, last_model.id, total, filter_key
         )
     return ModelPageRead(
@@ -288,5 +340,5 @@ def ordered_ids(
             raise ValueError("model_projection_limit")
         filtered = filtered.where(col(Model.id).in_(ids))
     statement, expression = _sort_value_and_statement(filtered, sort, rank)
-    statement = _apply_model_cursor(statement, expression, sort, None)
+    statement = apply_model_cursor(statement, expression, sort, None)
     return list(session.exec(statement.with_only_columns(Model.id).limit(limit)).all())

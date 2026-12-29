@@ -12,7 +12,9 @@ automatically: the printer may already be printing it).
 
 A drain that finds nothing it can route (every printer busy) parks the source
 briefly instead of resubmitting itself; new work being queued, or a printer
-losing the job it was running, wakes it immediately.
+losing the job it was running, wakes it immediately. A print with an earliest
+start is invisible to the drain until then; the source reports that moment as
+its next due time, so the wake survives a restart.
 """
 
 from __future__ import annotations
@@ -20,9 +22,10 @@ from __future__ import annotations
 import time
 from datetime import datetime
 
+from sqlalchemy import or_
 from sqlmodel import Session, col, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     JobKind,
     LaneName,
@@ -31,6 +34,8 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.scopes import live
+from app.db.session import get_session_factory
+from app.modules.printing import start_schedule
 from app.modules.printing.dispatch_leases import stranded_attempts
 from app.modules.printing.spool_reservations import held_jobs
 from app.modules.work.async_steps import run_async
@@ -94,13 +99,18 @@ class DispatchSource:
             col(PrintJob.id).not_in(held_jobs()),
             col(PrintJob.dispatch_claimed_at).is_(None),
             col(PrintJob.hold_reason).is_(None),
+            start_schedule.due(now),
             live(PrintJob),
         )
         stranded = stranded_attempts(now).limit(1)
         parked = idle_window(session, JobKind.PRINTING_DISPATCH)
         if parked is not None and now < parked[1]:
-            # Parked: only work queued since the drain gave up can wake it.
-            queued = queued.where(PrintJob.created_at > parked[0])
+            queued = queued.where(
+                or_(
+                    col(PrintJob.created_at) > parked[0],
+                    col(PrintJob.scheduled_start_at) > parked[0],
+                )
+            )
         if (
             session.exec(queued.limit(1)).first() is None
             and session.exec(stranded).first() is None
@@ -110,7 +120,13 @@ class DispatchSource:
 
     def next_due(self, session: Session, *, now: datetime) -> datetime | None:
         parked = idle_window(session, JobKind.PRINTING_DISPATCH)
-        return parked[1] if parked is not None and now < parked[1] else None
+        moments = [start_schedule.next_start(session, now)]
+        if parked is not None and now < parked[1]:
+            moments.append(parked[1])
+        return min(
+            (ensure_utc(moment) for moment in moments if moment is not None),
+            default=None,
+        )
 
 
 def _drain(ctx: JobContext) -> None:
@@ -127,6 +143,8 @@ def _drain(ctx: JobContext) -> None:
 
     mark = idle_mark(JobKind.PRINTING_DISPATCH)
     stranded = reconcile_stranded_dispatches()
+    with get_session_factory().scoped_session() as session:
+        start_schedule.hold_missed(session, utcnow())
     slice_ends = time.monotonic() + SLICE_SECONDS
     dispatched = run_async(
         drain_dispatch_queue(provider_builder(), budget_seconds=SLICE_SECONDS)
@@ -158,7 +176,6 @@ def scheduler_snapshot() -> dict[str, object]:
     import json
 
     from app.db.models import Job, ReconcileCursor
-    from app.db.session import get_session_factory
     from app.modules.work import bound
 
     with get_session_factory().scoped_session() as session:

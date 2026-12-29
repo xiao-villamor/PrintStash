@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import type { GalleryDropTarget } from "@/components/model-gallery-drag";
-import { ArrowRight, Folder, Image, Pencil, RotateCw } from "lucide-react";
+import { ArrowRight, Folder, Image, Pencil, RotateCw, Share2, type LucideIcon } from "lucide-react";
 import { LibraryCardSelection } from "@/components/library-card-selection";
 import { CollectionCoverArtwork } from "@/components/collection-cover-artwork";
 import { CollectionCardRename } from "@/components/collection-card-editor";
@@ -16,6 +16,23 @@ import { uiText } from "@/lib/locale";
 import type { ModelDrag } from "@/lib/model-dnd";
 import { useModelDropTarget } from "@/lib/use-model-drop-target";
 import type { CollectionRead } from "@/types";
+
+function CollectionMenuItem({
+  icon: Icon,
+  label,
+  onSelect,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onSelect: () => void;
+}) {
+  return (
+    <button type="button" role="menuitem" className="library-card-menu-item" onClick={onSelect}>
+      <Icon className="size-4 text-muted-foreground" aria-hidden />
+      {label}
+    </button>
+  );
+}
 
 export function CollectionOverviewCard({
   collection,
@@ -33,6 +50,7 @@ export function CollectionOverviewCard({
   previewSource,
   onRename,
   onEditCover,
+  onShare,
   onRegenerateThumbnails,
   renaming = false,
   onRenameEnd,
@@ -53,6 +71,7 @@ export function CollectionOverviewCard({
   previewSource?: CollectionPreviewSource;
   onRename?: () => void;
   onEditCover?: () => void;
+  onShare?: () => void;
   onRegenerateThumbnails?: () => void;
   renaming?: boolean;
   onRenameEnd?: (saved: boolean) => void;
@@ -62,7 +81,7 @@ export function CollectionOverviewCard({
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const hasActions =
-    !selectable && !renaming && !!(onRename || onEditCover || onRegenerateThumbnails);
+    !selectable && !renaming && !!(onRename || onEditCover || onShare || onRegenerateThumbnails);
   const wasRenaming = useRef(false);
   useLayoutEffect(() => {
     if (wasRenaming.current && !renaming) opener.current?.focus();
@@ -226,7 +245,12 @@ export function CollectionOverviewCard({
       )}
     </div>
   );
-  if (!onRename && !onEditCover && !onRegenerateThumbnails) return card;
+  function act(action: () => void) {
+    setMenuOpen(false);
+    opener.current?.focus();
+    action();
+  }
+  if (!onRename && !onEditCover && !onShare && !onRegenerateThumbnails) return card;
   return (
     <DropdownMenu
       open={hasActions && menuOpen}
@@ -240,49 +264,28 @@ export function CollectionOverviewCard({
       contentClassName="w-56 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
     >
       {onRename && (
-        <button
-          type="button"
-          role="menuitem"
-          className="library-card-menu-item"
-          onClick={() => {
-            setMenuOpen(false);
-            opener.current?.focus();
-            onRename();
-          }}
-        >
-          <Pencil className="size-4 text-muted-foreground" aria-hidden />
-          {uiText("Rename")}
-        </button>
+        <CollectionMenuItem icon={Pencil} label={uiText("Rename")} onSelect={() => act(onRename)} />
       )}
       {onEditCover && (
-        <button
-          type="button"
-          role="menuitem"
-          className="library-card-menu-item"
-          onClick={() => {
-            setMenuOpen(false);
-            opener.current?.focus();
-            onEditCover();
-          }}
-        >
-          <Image className="size-4 text-muted-foreground" aria-hidden />
-          {uiText("modelCover.edit")}
-        </button>
+        <CollectionMenuItem
+          icon={Image}
+          label={uiText("modelCover.edit")}
+          onSelect={() => act(onEditCover)}
+        />
+      )}
+      {onShare && (
+        <CollectionMenuItem
+          icon={Share2}
+          label={uiText("sharing.shareCollection")}
+          onSelect={() => act(onShare)}
+        />
       )}
       {onRegenerateThumbnails && (
-        <button
-          type="button"
-          role="menuitem"
-          className="library-card-menu-item"
-          onClick={() => {
-            setMenuOpen(false);
-            opener.current?.focus();
-            onRegenerateThumbnails();
-          }}
-        >
-          <RotateCw className="size-4 text-muted-foreground" aria-hidden />
-          {uiText("collection.regenerateThumbnails")}
-        </button>
+        <CollectionMenuItem
+          icon={RotateCw}
+          label={uiText("collection.regenerateThumbnails")}
+          onSelect={() => act(onRegenerateThumbnails)}
+        />
       )}
     </DropdownMenu>
   );

@@ -96,6 +96,24 @@ class TestCreateSavedView:
 
         assert [row["id"] for row in listed] == [created["id"]]
 
+    def test_remembers_a_ready_to_print_view(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers("prints-tonight")
+        ready = {"printer_id": 4, "within_s": 10_800}
+
+        created = _create(client, headers, "Tonight", ready=ready).json()
+
+        read = client.get(f"/api/v1/saved-views/{created['id']}", headers=headers)
+        assert read.json()["filters"]["ready"] == ready
+
+    def test_an_ordinary_view_is_not_ready_to_print(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        created = _create(client, user_headers("everything"), "All", q="mount").json()
+
+        assert created["filters"]["ready"] is None
+
     def test_rejects_a_duplicate_name_for_the_same_user(
         self, client: TestClient, user_headers: UserHeaders
     ) -> None:

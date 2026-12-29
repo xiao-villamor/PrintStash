@@ -54,6 +54,7 @@ from app.schemas.materials import (
 
 _DEFAULT_TOOL_KEY = "tool0"
 _DEFAULT_TOOL_LABEL = "Tool 0"
+NOZZLE_TOLERANCE_MM = 0.01
 CONFIRMATION_REQUIRED = "material_mismatch_confirmation_required"
 
 
@@ -701,6 +702,33 @@ def require_compatibility_confirmation(
     return None
 
 
+def physical_slots(state: PrinterMaterialStateRead) -> list[MaterialSlotRead]:
+    """The feeds a report or a person vouches for right now."""
+    return [
+        row
+        for row in state.slots
+        if not row.stale and row.source not in _DISPLAY_ONLY_SOURCES
+    ]
+
+
+def feeds_are_complete(state: PrinterMaterialStateRead) -> bool:
+    """Whether a material no feed names is known to be missing."""
+    slots = physical_slots(state)
+    return bool(slots) and all(
+        row.state == MaterialSlotState.EMPTY
+        or (row.state == MaterialSlotState.LOADED and bool(row.material_type))
+        for row in slots
+    )
+
+
+def known_nozzles(state: PrinterMaterialStateRead) -> frozenset[float]:
+    return frozenset(
+        row.nozzle_diameter_mm
+        for row in state.tools
+        if not row.stale and row.nozzle_diameter_mm is not None
+    )
+
+
 def compatibility_for_material_state(
     requirements: Sequence[ArtifactMaterialRequirement | FilePlateMaterialRequirement],
     nozzle: float | None,
@@ -714,23 +742,11 @@ def compatibility_for_material_state(
     if not required_types and nozzle is None:
         return CompatibilityResult("unknown", ("job_material_unknown",))
 
-    physical_slots = [
-        row
-        for row in state.slots
-        if not row.stale and row.source not in _DISPLAY_ONLY_SOURCES
-    ]
-    loaded = [row for row in physical_slots if row.state == MaterialSlotState.LOADED]
-    explicit_slots = [
-        row for row in physical_slots if row.state != MaterialSlotState.UNKNOWN
-    ]
-    has_unknown_slot = any(
-        row.state == MaterialSlotState.UNKNOWN for row in physical_slots
-    )
-    incomplete_loaded = [row for row in loaded if not row.material_type]
-    tools = [row for row in state.tools if not row.stale]
-    if not explicit_slots and not any(
-        row.nozzle_diameter_mm is not None for row in tools
-    ):
+    slots = physical_slots(state)
+    loaded = [row for row in slots if row.state == MaterialSlotState.LOADED]
+    explicit_slots = [row for row in slots if row.state != MaterialSlotState.UNKNOWN]
+    nozzles = known_nozzles(state)
+    if not explicit_slots and not nozzles:
         return CompatibilityResult("unknown", ("printer_material_unknown",))
 
     feed_fit = fit_requirements(
@@ -747,23 +763,18 @@ def compatibility_for_material_state(
     )
     missing = list(feed_fit.short_types)
     reasons: list[str] = []
-    if missing and explicit_slots and not has_unknown_slot and not incomplete_loaded:
+    if missing and feeds_are_complete(state):
         reasons.append("material_type_mismatch")
     elif missing:
         reasons.append("printer_material_incomplete")
     elif feed_fit.fit == FeedFit.UNMAPPED:
         reasons.append("tool_feed_mapping_unknown")
     if nozzle is not None:
-        known_nozzles = [
-            row.nozzle_diameter_mm
-            for row in tools
-            if row.nozzle_diameter_mm is not None
-        ]
-        if known_nozzles and not any(
-            abs(value - nozzle) <= 0.01 for value in known_nozzles
+        if nozzles and not any(
+            abs(value - nozzle) <= NOZZLE_TOLERANCE_MM for value in nozzles
         ):
             reasons.append("nozzle_diameter_mismatch")
-        elif not known_nozzles:
+        elif not nozzles:
             reasons.append("printer_nozzle_unknown")
 
     color_advisories = list(feed_fit.color_advisories)

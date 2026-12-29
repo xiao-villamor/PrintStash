@@ -1121,6 +1121,54 @@ describe("syncImportJobs", () => {
     expect(tc.taskDetail(tc.listTasks()[0])).toBe(expected);
   });
 
+  it("names an export after its set when another tab started it", async () => {
+    const running = aJob({
+      job_id: "export-1",
+      kind: "library.multipart_export",
+      state: "running",
+      stage: "inspecting",
+      current_item: "Lunar rover",
+    });
+    listJobs.mockResolvedValueOnce([running]).mockResolvedValue([
+      {
+        ...running,
+        state: "completed",
+        completion: "complete",
+        result: { export_id: "abc", filename: "Lunar rover.3mf", size_bytes: 2048, left_out: [] },
+      },
+    ]);
+
+    await tc.syncImportJobs();
+    await tc.syncImportJobs();
+
+    const [task] = tc.listTasks();
+    expect(task).toMatchObject({
+      title: "Export Lunar rover",
+      multipartExport: { id: "abc", filename: "Lunar rover.3mf", sizeBytes: 2048, leftOut: [] },
+    });
+    expect(tc.taskDetail(task)).toBe("Ready to download");
+    expect(tc.taskForJob("export-1")).toBe(task);
+  });
+
+  it("offers no file for an export whose result holds none", async () => {
+    listJobs.mockResolvedValue([
+      aJob({
+        job_id: "export-1",
+        kind: "library.multipart_export",
+        state: "failed",
+        error: "multipart_export_nothing_fits",
+        result: null,
+      }),
+    ]);
+    tc.followJob("export-1", tc.multipartExportTitle("Lunar rover"));
+
+    await tc.syncImportJobs();
+
+    const [task] = tc.listTasks();
+    expect(task.multipartExport).toBeUndefined();
+    expect(tc.taskDetail(task)).toBe("No selected part fits this bed.");
+  });
+
   it("describes the scheduled backup publication destination", async () => {
     listJobs.mockResolvedValue([
       aJob({

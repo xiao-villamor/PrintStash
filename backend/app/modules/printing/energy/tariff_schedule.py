@@ -1,7 +1,6 @@
 """Resolve a printer's start-time tariff and admit immutable schedule revisions."""
 
-from datetime import datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfoNotFoundError
 
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
@@ -12,17 +11,13 @@ from app.db.models import Printer, User
 from app.db.models.energy_tariffs import EnergyTariff, TariffKind
 from app.db.scopes import live
 from app.db.transactions import read_snapshot, rollback_on_failure
+from app.modules.printing import start_schedule
 from app.modules.printing.energy.connections import require_admin
-from app.modules.printing.energy.tariffs import (
-    CalendarTariff,
-    DateException,
-    RateBand,
-    TariffRevision,
-)
+from app.modules.printing.energy.tariff_revisions import calendar_for, revision_at
+from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.schemas.energy_tariffs import (
     CalendarRead,
     CalendarWrite,
-    DayBands,
     DisableRead,
     TariffCalendar,
     TariffRead,
@@ -46,47 +41,6 @@ def _latest(session: Session, printer_id: int) -> EnergyTariff | None:
         .order_by(col(EnergyTariff.version).desc())
         .limit(1)
     ).first()
-
-
-def revision_at(
-    session: Session, printer_id: int, start: datetime
-) -> EnergyTariff | None:
-    """Choose the newest admitted revision effective at this physical start.
-
-    A newer revision supersedes all previously scheduled revisions effective
-    at or after it, including on an explicit return to the frozen fixed rate.
-    """
-    return session.exec(
-        select(EnergyTariff)
-        .where(
-            col(EnergyTariff.printer_id) == printer_id,
-            col(EnergyTariff.effective_at) <= ensure_utc(start).replace(tzinfo=None),
-        )
-        .order_by(col(EnergyTariff.version).desc())
-        .limit(1)
-    ).first()
-
-
-def calendar_for(row: EnergyTariff, config: TariffCalendar) -> CalendarTariff:
-    def bands(day: DayBands) -> tuple[RateBand, ...]:
-        return tuple(
-            RateBand(item.start_minute, item.end_minute, item.rate_per_kwh)
-            for item in day
-        )
-
-    # Revisions are selected once at start. The next revision is a rule for
-    # another attempt's start, so it does not end this attempt's tariff.
-    return CalendarTariff(
-        TariffRevision(
-            row.version,
-            config.currency,
-            row.effective_at,
-            f"printer-tariff/{row.version}",
-        ),
-        ZoneInfo(config.zone),
-        tuple(bands(day) for day in config.weekdays),
-        tuple(DateException(item.day, bands(item.bands)) for item in config.exceptions),
-    )
 
 
 def _project(row: EnergyTariff) -> TariffRead:
@@ -190,5 +144,8 @@ def append(
 
         result = _project(row)
         session.add(row)
+        session.flush()
+        if start_schedule.replan_for_printer(session, printer_id):
+            wake_dispatch_after_commit(session)
         session.commit()
         return result

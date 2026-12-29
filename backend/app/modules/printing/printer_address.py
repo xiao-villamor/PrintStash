@@ -4,8 +4,9 @@ A printer that cannot be found by name fails every later check with a generic
 transport error, which reads like a firewall or a powered-off printer. The
 common cause in a container is narrower: names ending in ``.local`` are
 resolved with multicast DNS, which does not cross Docker's bridge network, so
-they never resolve there. Diagnostics run this check first so the operator sees
-that reason, and the fix (use the printer's IP address), instead.
+they never resolve there. On the local network :mod:`.local_names` finds them.
+Diagnostics run this check first so the operator sees that reason, and the fix
+(use the printer's IP address), instead.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from enum import StrEnum
 from urllib.parse import urlsplit
 
 from printstash_core.printers import ProviderError
+from printstash_core.printers.dialing import dial_host_async, is_local_name
 
 from app.db.models import Printer, PrinterProvider
 
@@ -60,6 +62,17 @@ def printer_hostname(printer: Printer) -> str:
     return hostname
 
 
+def printer_port(printer: Printer) -> int | None:
+    """Return the port of a configured URL, or ``None`` for a bare host."""
+
+    address = urlsplit(str(getattr(printer, _ADDRESS_FIELD[printer.provider]) or ""))
+    if address.scheme == "https":
+        return address.port or 443
+    if address.scheme in ("http", "ws"):
+        return address.port or 80
+    return None
+
+
 async def _system_resolve(host: str) -> object:
     return await asyncio.get_running_loop().getaddrinfo(
         host, None, type=socket.SOCK_STREAM
@@ -75,12 +88,14 @@ async def check_printer_address(printer: Printer) -> None:
         return
     except ValueError:
         pass
+    if await dial_host_async(host) != host:
+        return
     try:
         await _system_resolve(host)
     except (socket.gaierror, UnicodeError) as exc:
         failure = (
             AddressFailure.MDNS_HOST_UNRESOLVED
-            if host.lower().rstrip(".").endswith(".local")
+            if is_local_name(host)
             else AddressFailure.HOST_UNRESOLVED
         )
         raise ProviderError(host, code=failure.value) from exc

@@ -10,8 +10,8 @@
  * live status for nothing.
  */
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
-import type { FleetSummary, PrinterSnapshot, PrinterStatus } from "@/types";
-import { aPrinter } from "../../src/test-support/factories";
+import type { FleetSummary, PrinterRead, PrinterSnapshot, PrinterStatus } from "@/types";
+import { aFlashforgePrinter, aPrinter } from "../../src/test-support/factories";
 
 import { collectPageProblems, useMockApi } from "./_setup";
 import { collapseNavigationSidebar } from "../e2e-real/util";
@@ -73,6 +73,99 @@ async function serveRoutedFarm(page: Page) {
     });
   });
   return farm;
+}
+
+type FleetRow = FleetSummary["printers"][number];
+
+function aFleetRow(printer: PrinterRead, override?: Partial<FleetRow>): FleetRow {
+  return {
+    printer_id: printer.id,
+    name: printer.name,
+    status: printer.status,
+    group: printer.group,
+    progress: null,
+    loaded_slots: [],
+    loaded_material_slots: [],
+    nozzle_diameter_mm: null,
+    telemetry: { nozzle_c: 22, bed_c: 22, part_fan_speed: 0 },
+    current_job_id: null,
+    current_job_name: null,
+    current_priority: null,
+    next_job_id: null,
+    next_job_name: null,
+    next_priority: null,
+    drain_mode: false,
+    maintenance: false,
+    pending_operator_release: false,
+    ...override,
+  };
+}
+
+const FEEDS = ["PLA", "PETG", "TPU"].map((material, index) => ({
+  slot_key: `ams0-tray${index}`,
+  label: `AMS tray ${index + 1}`,
+  material_type: material,
+  material_brand: null,
+  spool_filament_id: null,
+  color_hex: "#2F5D50",
+  spool_id: null,
+  spool_name: null,
+  remain_percent: 60,
+}));
+
+async function serveMixedFleet(page: Page, supplied = true) {
+  const queued = aPrinter({ id: 1, name: "Queued feeder", group: "Lab", status: "printing" });
+  const feeder = aPrinter({ id: 2, name: "Idle feeder", group: "Lab" });
+  const monitor = aFlashforgePrinter({ id: 3, name: "Monitor", group: "Lab", status: "printing" });
+  const offline = aPrinter({
+    id: 4,
+    name: "Offline printer with a workshop label that needs several lines",
+    group: "Lab",
+    status: "offline",
+    last_error: "Connection refused",
+  });
+  const printers = [queued, feeder, monitor, offline];
+  const reported: Partial<FleetRow> = {
+    loaded_material_slots: FEEDS,
+    nozzle_diameter_mm: 0.4,
+    power: {
+      connection_name: "Home Assistant",
+      health: "connected",
+      watts: 120,
+      observed_at: "2026-01-01T00:00:00Z",
+    },
+  };
+  const supplies = supplied ? reported : {};
+  const job = { current_job_id: 7, current_job_name: "planter.gcode", progress: 0.4 };
+  const summary: FleetSummary = {
+    total_printers: printers.length,
+    queued_jobs: 1,
+    active_jobs: 2,
+    draining_printers: 0,
+    maintenance_printers: 0,
+    attention_jobs: 0,
+    printers: [
+      aFleetRow(queued, { ...supplies, ...job, next_job_id: 8, next_job_name: "lid.gcode" }),
+      aFleetRow(feeder, supplies),
+      aFleetRow(monitor, job),
+      aFleetRow(offline, { telemetry: null }),
+    ],
+  };
+  await page.route("**/api/v1/printers", (route) => route.fulfill({ json: printers }));
+  await page.route("**/api/v1/fleet/summary", (route) => route.fulfill({ json: summary }));
+  await page.route("**/api/v1/printer-camera-access", (route) =>
+    route.fulfill({ json: [queued.id, offline.id] }),
+  );
+}
+
+function fleetCard(page: Page, name: string) {
+  return page.getByRole("article").filter({ has: page.getByRole("link", { name, exact: true }) });
+}
+
+async function boxOf(target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The measured element was not rendered");
+  return { ...box, right: box.x + box.width, bottom: box.y + box.height };
 }
 
 /** The border the map draws around a machine that is printing. */
@@ -813,6 +906,142 @@ test.describe("printer routes", () => {
     expect(await attention.evaluate((element) => getComputedStyle(element).color)).not.toBe(
       await ready.evaluate((element) => getComputedStyle(element).color),
     );
+  });
+
+  test("keeps the fleet counts on one line", async ({ page }) => {
+    await serveMixedFleet(page);
+    await page.goto("/printers");
+    await collapseNavigationSidebar(page);
+    const counts = page.getByRole("region", { name: "Fleet summary" });
+    const cells = counts.getByRole("button", {
+      name: /(Ready|Active jobs|Queued jobs|Needs attention)$/,
+    });
+    await expect(cells).toHaveCount(4);
+
+    const layout = await cells.evaluateAll((elements) =>
+      elements.map((element) => ({
+        digits: element.children[0].getBoundingClientRect().top,
+        label: element.children[1].getBoundingClientRect().top,
+        rule: getComputedStyle(element).borderTopWidth,
+      })),
+    );
+
+    expect(new Set(layout.map((cell) => JSON.stringify(cell))).size).toBe(1);
+    expect(layout[0].rule).toBe("0px");
+  });
+
+  test("divides the fleet counts into two rows in a narrow panel", async ({ page }) => {
+    await serveMixedFleet(page);
+    await page.goto("/printers");
+    await collapseNavigationSidebar(page);
+    const counts = page.getByRole("region", { name: "Fleet summary" });
+
+    await counts.evaluate((element) => {
+      element.style.width = "24rem";
+    });
+
+    const cells = counts.getByRole("button", {
+      name: /(Ready|Active jobs|Queued jobs|Needs attention)$/,
+    });
+    await expect
+      .poll(() =>
+        cells.evaluateAll((elements) =>
+          elements.map((element) => {
+            const style = getComputedStyle(element);
+            return `${style.borderTopWidth} ${style.borderLeftWidth}`;
+          }),
+        ),
+      )
+      .toEqual(["0px 0px", "0px 1px", "1px 0px", "1px 1px"]);
+  });
+
+  for (const layout of [
+    { name: "ungrouped", grouped: "false" },
+    { name: "grouped", grouped: "true" },
+  ]) {
+    test(`leaves no gap in ${layout.name} cards without filament readings`, async ({
+      page,
+    }, testInfo) => {
+      await serveMixedFleet(page);
+      await page.addInitScript(
+        (grouped) => localStorage.setItem("printstash.fleet.group-printers", grouped),
+        layout.grouped,
+      );
+      await page.goto("/printers");
+      await collapseNavigationSidebar(page);
+      const card = fleetCard(page, "Monitor");
+      const notice = card.getByText("No material slots reported.", { exact: true });
+      await expect(notice).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`fleet-${layout.name}.png`) });
+
+      const frame = await boxOf(card);
+      const filler = await boxOf(notice);
+      const tallestContent = await boxOf(
+        page.getByText("Connection issue: Connection refused", { exact: true }),
+      );
+
+      expect(frame.height).toBe((await boxOf(fleetCard(page, "Queued feeder"))).height);
+      expect(frame.bottom - filler.bottom).toBeLessThanOrEqual(16);
+      expect(filler.y - tallestContent.bottom).toBeLessThanOrEqual(64);
+    });
+  }
+
+  test("lines up the filament area across a row of cards", async ({ page }) => {
+    await serveMixedFleet(page);
+    await page.goto("/printers");
+    await collapseNavigationSidebar(page);
+    const areas = page.getByRole("article").getByRole("region", { name: "Filaments" });
+    await expect(areas).toHaveCount(4);
+
+    const tops = await areas.evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().top),
+    );
+
+    expect(tops).toEqual(tops.map(() => tops[0]));
+  });
+
+  test("ends every card at its content when no printer reports supplies", async ({
+    page,
+  }, testInfo) => {
+    await serveMixedFleet(page, false);
+    await page.goto("/printers");
+    await collapseNavigationSidebar(page);
+    const offline = fleetCard(
+      page,
+      "Offline printer with a workshop label that needs several lines",
+    );
+    const issue = offline.getByText("Connection issue: Connection refused", { exact: true });
+    await expect(issue).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("fleet-without-supplies.png") });
+
+    const frame = await boxOf(offline);
+
+    expect(frame.bottom - (await boxOf(issue)).bottom).toBeLessThanOrEqual(18);
+    expect((await boxOf(fleetCard(page, "Monitor"))).height).toBe(frame.height);
+    await expect(page.getByText("No material slots reported.")).toHaveCount(0);
+  });
+
+  test("keeps the printer status in the top right corner of every card", async ({ page }) => {
+    await serveMixedFleet(page);
+    await page.goto("/printers");
+    await collapseNavigationSidebar(page);
+    await expect(page.getByRole("button", { name: /^View camera for/ })).toHaveCount(2);
+
+    const corners = await Promise.all(
+      [
+        ["Queued feeder", "printing"],
+        ["Idle feeder", "ready"],
+        ["Monitor", "printing"],
+        ["Offline printer with a workshop label that needs several lines", "offline"],
+      ].map(async ([name, status]) => {
+        const card = fleetCard(page, name);
+        const frame = await boxOf(card);
+        const badge = await boxOf(card.getByText(status, { exact: true }).locator(".."));
+        return { top: badge.y - frame.y, right: frame.right - badge.right };
+      }),
+    );
+
+    expect(corners).toEqual(corners.map(() => ({ top: 17, right: 17 })));
   });
 
   test("fleet cards contain telemetry when a job has a long filename", async ({ page }) => {

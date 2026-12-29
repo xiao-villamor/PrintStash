@@ -18,15 +18,19 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from printstash_core.printers.discovery import DiscoveryMethod
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
+    DiscoveredPrinter,
     File,
     MaterialSource,
     NotificationChannel,
     NotificationDelivery,
     NotificationEventType,
+    OctoPrintKeyRequest,
     Printer,
     PrinterFile,
     PrinterMaintenanceLog,
@@ -37,6 +41,7 @@ from app.db.models import (
     PrinterTool,
     PrintJob,
     PrintJobState,
+    User,
 )
 from tests.factories._support import nth, reject_aliases, save
 
@@ -144,14 +149,74 @@ def build_printer(
     """
     reject_aliases(overrides, {"deleted_at": "trashed"} if trashed else {})
     if trashed:
-        from app.core.time import utcnow
-
         overrides.setdefault(
             "deleted_at", trashed if isinstance(trashed, datetime) else utcnow()
         )
     return save(
         session,
         printer_config(name, provider=provider, status=status, **overrides),
+    )
+
+
+def build_discovered_printer(
+    session: Session,
+    host: str = "192.168.1.40",
+    *,
+    provider: PrinterProvider = PrinterProvider.MOONRAKER,
+    dismissed: bool = False,
+    **overrides: Any,
+) -> DiscoveredPrinter:
+    """A printer seen on the network and not added.
+
+    `dismissed` hides it the way the panel does; it stays listed as hidden.
+    """
+    reject_aliases(overrides, {"dismissed_at": "dismissed"})
+    port = overrides.setdefault("port", 7125)
+    overrides.setdefault("method", DiscoveryMethod.NETWORK_PROBE)
+    overrides.setdefault("identity", f"{host}:{port}")
+    overrides.setdefault("address", f"http://{host}:{port}")
+    now = utcnow()
+    overrides.setdefault("first_seen_at", now)
+    overrides.setdefault("last_seen_at", now)
+    return save(
+        session,
+        DiscoveredPrinter(
+            provider=provider,
+            host=host,
+            dismissed_at=now if dismissed else None,
+            **overrides,
+        ),
+    )
+
+
+def build_octoprint_key_request(
+    session: Session,
+    owner: User,
+    address: str = "http://192.168.1.41:5000",
+    *,
+    allowed: bool = False,
+    expired: bool = False,
+    **overrides: Any,
+) -> OctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for in Add printer.
+
+    `allowed` is the state after Allow was pressed there: the key has arrived.
+    """
+    reject_aliases(overrides, {"api_key": "allowed", "expires_at": "expired"})
+    index = nth("octoprint_key_request")
+    now = utcnow()
+    overrides.setdefault("id", f"key-request-{index}")
+    overrides.setdefault("app_token", f"app-token-{index}")
+    overrides.setdefault("answered_at", now)
+    return save(
+        session,
+        OctoPrintKeyRequest(
+            owner_user_id=owner.id,
+            address=address,
+            api_key=f"granted-key-{index}" if allowed else None,
+            expires_at=now + timedelta(minutes=-1 if expired else 5),
+            **overrides,
+        ),
     )
 
 
@@ -335,8 +400,6 @@ def build_printer_maintenance_window(
     session: Session, printer: Printer, **overrides: Any
 ) -> PrinterMaintenanceWindow:
     """A maintenance window owned by one printer."""
-    from app.core.time import utcnow
-
     overrides.setdefault("starts_at", utcnow())
     overrides.setdefault("ends_at", overrides["starts_at"] + timedelta(hours=1))
     return save(session, PrinterMaintenanceWindow(printer_id=printer.id, **overrides))
@@ -373,7 +436,6 @@ def build_notification_delivery(
 def record_observation(
     session: Session, printer: Printer, snapshot: dict, *, active=None, received=None
 ) -> None:
-    from app.core.time import utcnow
     from app.modules.printing.observations import record
 
     assert printer.id is not None

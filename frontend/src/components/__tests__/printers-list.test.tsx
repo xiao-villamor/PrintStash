@@ -27,6 +27,7 @@ import {
   aFlashforgePrinter,
   aRaise3DPrinter,
   aPrintJob,
+  aPrinterDiscovery,
   anUltiMakerPrinter,
   anEditingBase,
   printerAccess,
@@ -138,6 +139,7 @@ function renderPrintersPage(
   }
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
   client.setQueryData(cameraKeys.fleet, []);
+  client.setQueryData(["printer-discovery"], aPrinterDiscovery({ network_mode: "off" }));
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
   client.setQueryData(
     queryKeys.fleetSpoolLevels,
@@ -235,9 +237,11 @@ beforeEach(() => {
         ? EMPTY_FLEET_SUMMARY
         : url.includes("/energy-binding")
           ? null
-          : url.includes("/energy/connections")
-            ? { items: [], next_cursor: null }
-            : [makePrinter()];
+          : url.includes("/printer-discovery")
+            ? aPrinterDiscovery({ network_mode: "off" })
+            : url.includes("/energy/connections")
+              ? { items: [], next_cursor: null }
+              : [makePrinter()];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -307,7 +311,7 @@ describe("PrinterSetupForm", () => {
   it("explains that .local names may not resolve from the container", async () => {
     await openForm();
     expect(screen.getByLabelText("Moonraker URL")).toHaveAccessibleDescription(
-      "Use the printer's IP address. Names ending in .local usually can't be resolved from the PrintStash container.",
+      "Use the printer's IP address. A name ending in .local works only when PrintStash runs directly on your network.",
     );
   });
 
@@ -754,8 +758,10 @@ describe("PrinterSetupForm", () => {
     await userEvent.type(screen.getByLabelText("API key"), "secret-key");
     await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
 
-    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
-    const payload: PrinterCreate = JSON.parse(requestsWithMethod("POST")[0]!.body);
+    const added = () =>
+      requestsWithMethod("POST").filter(({ url }) => url.startsWith("/api/v1/printers"));
+    await waitFor(() => expect(added()).toHaveLength(1));
+    const payload: PrinterCreate = JSON.parse(added()[0]!.body);
     expect(payload).toMatchObject({
       provider: "octoprint",
       octoprint_url: "http://octopi.local",
@@ -959,6 +965,47 @@ describe("PrinterCard", () => {
     expect(within(estimated).getByRole("meter")).toHaveAttribute("aria-valuenow", "62");
     const unknown = screen.getByRole("button", { name: /AMS 0 tray 1/ });
     expect(within(unknown).queryByRole("meter")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      neighbour: "filament",
+      supplies: { loaded_material_slots: [tracked] },
+    },
+    {
+      neighbour: "only a nozzle",
+      supplies: { nozzle_diameter_mm: 0.4 },
+    },
+  ])("says a printer reports no filament beside one that reports $neighbour", ({ supplies }) => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow(supplies), cardRow({ printer_id: 2 })],
+      },
+    });
+
+    const card = screen
+      .getAllByRole("article")
+      .find((article) => within(article).queryByRole("link", { name: "Monitor" }));
+    expect(within(card!).getByText("No material slots reported.")).toBeVisible();
+    expect(screen.getAllByText("No material slots reported.")).toHaveLength(1);
+  });
+
+  it.each([
+    { fleet: "reports only nozzles", first: { nozzle_diameter_mm: 0.4 } },
+    { fleet: "reports nothing", first: {} },
+  ])("omits the filament notice when every printer $fleet", ({ first }) => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow(first), cardRow({ ...first, printer_id: 2 })],
+      },
+    });
+
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.queryByText("No material slots reported.")).not.toBeInTheDocument();
   });
 
   it("opens a feed's details with a link to change its spool", async () => {

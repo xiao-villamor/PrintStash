@@ -6,6 +6,12 @@ import { Plug } from "lucide-react";
 import { useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { FilamentSpool } from "@/components/ui/filament-spool";
+import {
+  loadedFeeds,
+  type FleetLoadedSlot,
+  type FleetPrinterRow,
+} from "@/components/fleet-supplies";
 import {
   isLowSpool,
   spoolDisplayColor,
@@ -17,11 +23,7 @@ import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
-import type { FleetPrinterPower, FleetSpoolLevel, FleetSummary } from "@/types";
-
-export type FleetLoadedSlot = NonNullable<
-  FleetSummary["printers"][number]["loaded_material_slots"]
->[number];
+import type { FleetPrinterPower, FleetSpoolLevel } from "@/types";
 
 /** Spoolman knows the amount; a printer report (an AMS tray) is the fallback. */
 function slotFill(slot: FleetLoadedSlot, level: FleetSpoolLevel | undefined) {
@@ -148,7 +150,7 @@ function SupplyHeading({ children, detail }: { children: string; detail?: string
   );
 }
 
-export function FleetFeeds({
+function FleetFeeds({
   printerId,
   slots,
   levels,
@@ -161,19 +163,30 @@ export function FleetFeeds({
   detail?: string | null;
 }) {
   return (
-    <section aria-label={uiText("Filaments")} className="space-y-1.5">
+    <section
+      aria-label={uiText("Filaments")}
+      className={`flex flex-col gap-1.5 ${slots.length === 0 ? "flex-1" : ""}`}
+    >
       <SupplyHeading detail={detail}>{uiText("Filaments")}</SupplyHeading>
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
-        {slots.map((slot, index) => (
-          <FeedTile
-            key={slot.slot_key}
-            printerId={printerId}
-            index={index}
-            slot={slot}
-            level={levels.get(slot.slot_key)}
-          />
-        ))}
-      </ul>
+      {slots.length === 0 && (
+        <p className="flex flex-1 items-center justify-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <FilamentSpool aria-hidden className="size-4 shrink-0" />
+          {uiText("No material slots reported.")}
+        </p>
+      )}
+      {slots.length > 0 && (
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
+          {slots.map((slot, index) => (
+            <FeedTile
+              key={slot.slot_key}
+              printerId={printerId}
+              index={index}
+              slot={slot}
+              level={levels.get(slot.slot_key)}
+            />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -192,7 +205,7 @@ const OUTLET_HEALTH = {
   retired: "energy.health.retired",
 } as const satisfies Record<FleetPrinterPower["health"], string>;
 
-export function FleetPower({ power }: { power: FleetPrinterPower }) {
+function FleetPower({ power }: { power: FleetPrinterPower }) {
   const healthy = HEALTHY_OUTLET.has(power.health);
   return (
     <section aria-label={uiText("Power")} className="space-y-1.5">
@@ -220,5 +233,33 @@ export function FleetPower({ power }: { power: FleetPrinterPower }) {
         )}
       </div>
     </section>
+  );
+}
+
+export function FleetSupplies({
+  row,
+  levels,
+  showEmptyFeeds,
+}: {
+  row: FleetPrinterRow;
+  showEmptyFeeds: boolean;
+  levels: ReadonlyMap<string, FleetSpoolLevel>;
+}) {
+  const slots = loadedFeeds(row);
+  const nozzle =
+    row.nozzle_diameter_mm != null
+      ? uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })
+      : null;
+  return (
+    <div
+      className={`flex flex-col gap-2.5 border-t border-border px-4 py-3 ${showEmptyFeeds ? "flex-1" : ""}`}
+    >
+      {showEmptyFeeds || slots.length > 0 ? (
+        <FleetFeeds printerId={row.printer_id} slots={slots} levels={levels} detail={nozzle} />
+      ) : (
+        nozzle && <p className="font-mono text-2xs text-muted-foreground">{nozzle}</p>
+      )}
+      {row.power && <FleetPower power={row.power} />}
+    </div>
   );
 }

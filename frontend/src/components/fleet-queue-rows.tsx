@@ -6,6 +6,7 @@ import { Localized } from "@/components/ui/localized";
 import { Printer3D } from "@/components/ui/printer-3d";
 import type { updateFleetJob } from "@/lib/api";
 import { useUiLocale } from "@/lib/i18n";
+import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";
 import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import type { visibleQueue } from "@/lib/queue-lanes";
@@ -19,6 +20,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   printerNames,
   busy,
   releaseAction,
+  startAction,
   stockAction,
   mutate,
   updateJob,
@@ -31,6 +33,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   printerNames: Map<number, string>;
   busy: number | null;
   releaseAction: (job: PrintJobRead) => React.ReactNode;
+  startAction: (job: PrintJobRead) => React.ReactNode;
   stockAction: (job: PrintJobRead) => React.ReactNode;
   mutate: (jobId: number, action: () => ReturnType<typeof updateFleetJob>) => Promise<boolean>;
   updateJob: typeof updateFleetJob;
@@ -50,13 +53,17 @@ export const WaitingJobs = memo(function WaitingJobs({
       jobs={queue.jobs}
       printerNames={printerNames}
       busy={busy}
+      batchAction={startAction}
       actions={(job, index) => {
         const laneIndex = queue.indices[index];
         const laneSize = queue.sizes[job.priority ?? "normal"];
         const name = { value1: job.display_name };
         return (
           <>
-            <div className="flex basis-full justify-end empty:hidden">{releaseAction(job)}</div>
+            <div className="queue-register-decisions">
+              {releaseAction(job)}
+              {job.batch_id == null && startAction(job)}
+            </div>
             {stockAction(job)}
             <Button
               variant="ghost"
@@ -101,6 +108,33 @@ export const WaitingJobs = memo(function WaitingJobs({
   );
 });
 
+/** Drops the schedule. On a batch it starts every waiting copy, as the server does. */
+export function StartNowButton({
+  job,
+  disabled,
+  onClick,
+}: {
+  job: PrintJobRead;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      aria-label={
+        job.batch_id == null
+          ? uiText("fleet.start.nowNamed", { name: job.display_name })
+          : uiText("fleet.start.nowBatch", { id: job.batch_id })
+      }
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {uiText("fleet.start.now")}
+    </Button>
+  );
+}
+
 export function QueueSection({
   title,
   emptyState,
@@ -109,6 +143,7 @@ export function QueueSection({
   printerNames,
   busy,
   actions,
+  batchAction,
   focusRow,
 }: {
   title: string;
@@ -118,6 +153,7 @@ export function QueueSection({
   printerNames: Map<number, string>;
   busy: number | null;
   actions?: (job: PrintJobRead, index: number) => React.ReactNode;
+  batchAction?: (firstWaiting: PrintJobRead) => React.ReactNode;
   focusRow?: (element: HTMLDivElement | null) => void;
 }) {
   useUiLocale();
@@ -187,6 +223,9 @@ export function QueueSection({
           <i />
           {knownUiText(job.state)}
         </strong>
+        {job.state === "queued" && upcomingStart(job.scheduled_start_at) && (
+          <small>{upcomingStart(job.scheduled_start_at)}</small>
+        )}
         {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
         {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
         {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
@@ -206,7 +245,9 @@ export function QueueSection({
       </div>
       <div
         className={
-          job.stock_held || job.hold_reason === RESTORED_FROM_BACKUP
+          job.stock_held ||
+          job.hold_reason === RESTORED_FROM_BACKUP ||
+          (job.batch_id == null && waitsForStart(job))
             ? "queue-register-actions flex-wrap"
             : "queue-register-actions"
         }
@@ -242,12 +283,15 @@ export function QueueSection({
               row(entries[0].job, entries[0].index)
             ) : (
               <section key={key} className="border-b border-border last:border-b-0">
-                <h4 className="bg-muted/30 px-4 py-3 text-sm font-semibold text-foreground">
-                  {uiText("Batch #{value1} · {value2} copies", {
-                    value1: String(entries[0].job.batch_id ?? ""),
-                    value2: String(entries.length ?? ""),
-                  })}
-                </h4>
+                <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-1.5">
+                  <h4 className="text-sm font-semibold text-foreground">
+                    {uiText("Batch #{value1} · {value2} copies", {
+                      value1: String(entries[0].job.batch_id ?? ""),
+                      value2: String(entries.length ?? ""),
+                    })}
+                  </h4>
+                  {batchAction?.(entries[0].job)}
+                </div>
                 {entries.map(({ job, index }) => row(job, index))}
               </section>
             ),

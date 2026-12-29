@@ -13,6 +13,7 @@ import {
   Inbox,
   Library,
   ListOrdered,
+  Play,
   Printer,
   TriangleAlert,
   Weight,
@@ -30,6 +31,7 @@ import {
 } from "./library";
 import { ContinueWidget, RecentModelsWidget } from "./models";
 import { PrintersWidget } from "./printers";
+import { ReadyToPrintWidget } from "./ready";
 import { ClockWidget, SystemLoadWidget } from "./system";
 import { UtilizationWidget } from "./utilization";
 import {
@@ -116,6 +118,14 @@ export const WIDGETS = {
     topic: "printing",
     admin: false,
     Component: PrintersWidget,
+  },
+  ready_to_print: {
+    title: "workshop.widget.ready_to_print",
+    description: "workshop.about.ready_to_print",
+    icon: Play,
+    topic: "printing",
+    admin: false,
+    Component: ReadyToPrintWidget,
   },
   attention: {
     title: "workshop.widget.attention",

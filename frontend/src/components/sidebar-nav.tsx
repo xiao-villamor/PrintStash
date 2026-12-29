@@ -7,6 +7,7 @@ import {
   Inbox,
   Keyboard,
   LogIn,
+  MessageSquareText,
   Search,
   FileSliders,
   Trash2,
@@ -31,6 +32,7 @@ import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useNavigationShell, useWorkspaceTrigger } from "@/lib/navigation-shell";
 import { useInboxCount } from "@/lib/queries/inbox";
+import { usePrintRequestSummary } from "@/lib/queries/print-request-summary";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
@@ -39,6 +41,7 @@ type RailDestination =
   | "library"
   | "search"
   | "inbox"
+  | "requests"
   | "printers"
   | "materials"
   | "profiles"
@@ -57,6 +60,13 @@ const mainItems: NavItem[] = [
   { id: "search", href: "/search", labelKey: "Search", icon: Search },
   { id: "inbox", href: "/inbox", labelKey: "nav.inbox", icon: Inbox },
 ];
+
+const requestsItem: NavItem = {
+  id: "requests",
+  href: "/requests",
+  labelKey: "requests.title",
+  icon: MessageSquareText,
+};
 
 const utilityItems: NavItem[] = [
   { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
@@ -92,6 +102,11 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
   const savedViewsOpen = savedViewsMenu !== null;
   const inbox = useInboxCount(pathname !== "/home" && user !== null && startup.canLoad("inbox"));
   const pendingCount = user && pathname !== "/home" ? (inbox.data ?? 0) : 0;
+  const requests = usePrintRequestSummary(user !== null && startup.canLoad("inbox"));
+  const badges = new Map<RailDestination, number>([
+    ["inbox", pendingCount],
+    ["requests", user ? (requests.data?.open ?? 0) : 0],
+  ]);
   const homeHref = useWorkshopLibraryReturn();
   const libraryHref = useExplicitLibraryHref();
   const [accountOpen, setAccountOpen] = useState(false);
@@ -122,6 +137,8 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
       case "inbox":
         if (pane?.open && pane.mode === "pending") return true;
         return pathname.startsWith("/inbox");
+      case "requests":
+        return pathname.startsWith("/requests");
       case "printers":
         return pathname.startsWith("/printers");
       case "materials":
@@ -146,6 +163,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
     const href = item.id === "library" ? libraryHref : item.href;
     const label = t(item.labelKey);
     const active = isActive(item.id);
+    const count = badges.get(item.id) ?? 0;
     return (
       <a
         key={item.id}
@@ -206,9 +224,9 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
       >
         <item.icon className="h-5 w-5" strokeWidth={1.6} aria-hidden />
         <span className="sr-only">{label}</span>
-        {item.id === "inbox" && pendingCount > 0 && (
+        {count > 0 && (
           <span className="absolute right-[3px] top-[3px] min-w-[18px] rounded-full bg-secondary px-1 text-center font-mono text-2xs font-semibold leading-[18px] text-secondary-foreground">
-            {pendingCount}
+            {count > 99 ? "99+" : count}
           </span>
         )}
       </a>
@@ -230,6 +248,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
         </Link>
         <div className="flex grow flex-col items-center gap-1">
           {mainItems.map(itemLink)}
+          {user && requests.data?.visible && itemLink(requestsItem)}
           <div ref={attachSavedViews}>
             {!savedViewsAvailable && (
               <button

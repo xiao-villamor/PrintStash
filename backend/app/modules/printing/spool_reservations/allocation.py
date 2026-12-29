@@ -414,6 +414,73 @@ def legacy_active(session: Session, target: str) -> set[int]:
     )
 
 
+@dataclass(frozen=True)
+class AttemptHolds:
+    """What unsettled attempts still claim from each spool of one inventory."""
+
+    grams: dict[int, Decimal]
+    uncertain: set[int]
+    involved: set[int]
+
+
+def attempt_holds(
+    session: Session, target: str, *, exclude_attempt: int | None = None
+) -> AttemptHolds:
+    grams: dict[int, Decimal] = defaultdict(Decimal)
+    uncertain = legacy_active(session, target)
+    involved = set(uncertain)
+    for attempt, receipt in attempt_rows(session, target):
+        if (
+            exclude_attempt is not None and attempt.id == exclude_attempt
+        ) or receipt_accounted(receipt, attempt):
+            continue
+        for key, demand in attempt.demands_g.items():
+            spool_id = int(key)
+            involved.add(spool_id)
+            if demand is not None:
+                grams[spool_id] += Decimal(demand)
+            if attempt.state != StockAttemptState.CLAIMED or demand is None:
+                uncertain.add(spool_id)
+    return AttemptHolds(grams, uncertain, involved)
+
+
+@dataclass(frozen=True)
+class CommittedStock:
+    """Grams a new print cannot count on, without contacting the inventory.
+
+    ``uncertain`` spools carry a claim whose size or outcome is not known, so
+    no amount can be promised from them.
+    """
+
+    grams: dict[int, Decimal]
+    uncertain: frozenset[int]
+    margin: Decimal
+
+    def free(self, spool_id: int, remaining: Decimal) -> Decimal | None:
+        if spool_id in self.uncertain:
+            return None
+        return max(_ZERO, remaining - self.grams.get(spool_id, _ZERO) - self.margin)
+
+
+def committed_stock(session: Session, target: str, margin: Decimal) -> CommittedStock:
+    """Every queued plan counts, whether or not its reservation was granted."""
+    holds = attempt_holds(session, target)
+    grams, uncertain = holds.grams, holds.uncertain
+    candidates = [plan.candidate for plan in queue_plans(session, target)]
+    evidence = load_evidence(session, candidates)
+    for candidate in candidates:
+        plate = evidence.get((candidate.file_id, candidate.plate_index))
+        demand = resolve_demand(plate, candidate.plan) if plate else None
+        planned = {entry.spool.spool_id for entry in candidate.plan}
+        if not isinstance(demand, PlateDemand):
+            uncertain |= planned
+            continue
+        for spool_id, needed in demand.grams.items():
+            grams[spool_id] += needed
+        uncertain |= planned - demand.grams.keys()
+    return CommittedStock(grams, frozenset(uncertain), margin)
+
+
 @dataclass
 class Allocation:
     observation: StockObservation
@@ -445,21 +512,7 @@ class Allocation:
             )
         )
         target = observation.selection_target
-        pending: dict[int, Decimal] = defaultdict(Decimal)
-        uncertain = legacy_active(session, target)
-        involved = set(uncertain)
-        for attempt, receipt in attempt_rows(session, target):
-            if (
-                exclude_attempt is not None and attempt.id == exclude_attempt
-            ) or receipt_accounted(receipt, attempt):
-                continue
-            for key, grams in attempt.demands_g.items():
-                spool_id = int(key)
-                involved.add(spool_id)
-                if grams is not None:
-                    pending[spool_id] += Decimal(grams)
-                if attempt.state != StockAttemptState.CLAIMED or grams is None:
-                    uncertain.add(spool_id)
+        holds = attempt_holds(session, target, exclude_attempt=exclude_attempt)
         stale = set(
             session.exec(
                 select(SpoolReservationFence.spool_id).where(
@@ -471,11 +524,11 @@ class Allocation:
         return cls(
             observation,
             Decimal(row.margin_g),
-            pending,
-            uncertain,
+            holds.grams,
+            holds.uncertain,
             stale,
             current,
-            involved,
+            holds.involved,
         )
 
     def balance(self, spool_id: int) -> StockBalance:

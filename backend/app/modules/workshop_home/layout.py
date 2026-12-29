@@ -44,6 +44,7 @@ class HomeWidget(StrEnum):
     SPOOLS = "spools"
     CLOCK = "clock"
     SYSTEM_LOAD = "system_load"
+    READY_TO_PRINT = "ready_to_print"
 
 
 # The server answers these reads for administrators only.
@@ -84,6 +85,7 @@ MIN_SIZE: dict[HomeWidget, _Size] = {
     HomeWidget.SPOOLS: _Size(3, 3),
     HomeWidget.CLOCK: _Size(2, 2),
     HomeWidget.SYSTEM_LOAD: _Size(3, 3),
+    HomeWidget.READY_TO_PRINT: _Size(3, 3),
 }
 
 

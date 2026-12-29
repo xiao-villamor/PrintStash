@@ -1,5 +1,13 @@
 import { startTransition, type ReactNode } from "react";
-import { Check, FolderTree, ListChecks, MoreHorizontal, Plus, ScanSearch } from "lucide-react";
+import {
+  Check,
+  FolderTree,
+  ListChecks,
+  MoreHorizontal,
+  Plus,
+  ScanSearch,
+  Share2,
+} from "lucide-react";
 import { LibraryFilterControl } from "@/components/library-filter-control";
 import { LibraryStatusFilters } from "@/components/library-status-filters";
 import { Button } from "@/components/ui/button";
@@ -126,15 +134,31 @@ export function LibraryMoreActions({
   menu: { setOpen },
   canCreate,
   onNewMultipart,
+  onShare,
 }: {
   address: LibraryAddress;
   menu: ToolbarMenu;
   canCreate: boolean;
   onNewMultipart: () => void;
+  onShare?: () => void;
 }) {
   const { t } = useI18n();
   return (
     <>
+      {onShare && (
+        <Button
+          variant="ghost"
+          role="menuitem"
+          className="w-full justify-start"
+          onClick={() => {
+            setOpen(false);
+            onShare();
+          }}
+        >
+          <Share2 className="h-4 w-4" aria-hidden />
+          {uiText("sharing.shareCollection")}
+        </Button>
+      )}
       <Button variant="ghost" role="menuitem" className="w-full justify-start" asChild>
         <Link href="/library/similar" onClick={() => setOpen(false)}>
           <ScanSearch className="h-4 w-4" aria-hidden />

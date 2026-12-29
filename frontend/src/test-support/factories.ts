@@ -7,7 +7,9 @@ import type { TrashedCollectionRead, TrashedModelRead, TrashedMultipartModelRead
 import type { VolumeMeasurement } from "@/types/models";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
+import type { DiscoveredPrinter, PrinterDiscovery } from "@/lib/api/printer-discovery";
 import type { LibrarySelectionPage } from "@/types/library-browse";
+import type { PrintableModel, PrintablePage } from "@/types/printable";
 /**
  * Builders for API-shaped objects — the frontend's arrange step.
  *
@@ -224,6 +226,44 @@ function monitoringPrinter(connection: Partial<PrinterRead>): PrinterRead {
     }),
     ...connection,
   });
+}
+
+export function aDiscoveredPrinter(override?: Partial<DiscoveredPrinter>): DiscoveredPrinter {
+  return {
+    id: 1,
+    provider: "moonraker",
+    variant: null,
+    method: "network_probe",
+    host: "192.168.1.50",
+    address: "http://192.168.1.50:7125",
+    name: "voron",
+    model: null,
+    serial: null,
+    first_seen_at: "2026-12-01T10:00:00Z",
+    last_seen_at: "2026-12-01T10:00:00Z",
+    dismissed: false,
+    ...override,
+  };
+}
+
+export function aPrinterDiscovery(override?: Partial<PrinterDiscovery>): PrinterDiscovery {
+  return {
+    network_mode: "local",
+    own_range: "192.168.1.0/24",
+    suggested_range: null,
+    settings: {
+      background_enabled: true,
+      cadence: "hourly",
+      probe_mode: "on_demand",
+      ranges: [],
+    },
+    detectors: [
+      { method: "mdns", outcome: "ran", reason: null, finished_at: "2026-12-01T10:00:00Z" },
+    ],
+    active_job_id: null,
+    printers: [],
+    ...override,
+  };
 }
 
 export function aCrealityPrinter(override?: Partial<PrinterRead>): PrinterRead {
@@ -444,6 +484,40 @@ export function aModelListItem(override?: Partial<ModelListItem>): ModelListItem
     print_summary: null,
     starred: false,
     similarity: { open_candidates: 0, confirmed: 0 },
+    ...override,
+  };
+}
+
+/** A Model a free printer can start now, with every fact recorded. */
+export function aPrintableModel(override?: Partial<PrintableModel>): PrintableModel {
+  return {
+    model: aModelListItem({ effective_role: "edit", gcode_file_count: 1 }),
+    printer_id: 1,
+    printer_name: "Voron",
+    file_id: 7,
+    filename: "bracket.gcode",
+    revision_number: 2,
+    revision_label: null,
+    choice: "recommended",
+    plate_index: null,
+    estimated_time_s: 5400,
+    filament_g: 34,
+    sliced_for: "Voron 2.4",
+    reasons: [],
+    ...override,
+  };
+}
+
+/** The last answer of a printable read; an empty one says why. */
+export function aPrintablePage(
+  items: PrintableModel[] = [],
+  override?: Partial<PrintablePage>,
+): PrintablePage {
+  return {
+    items,
+    next_cursor: null,
+    nothing: items.length === 0 ? "no_match" : null,
+    filament_amounts: "available",
     ...override,
   };
 }

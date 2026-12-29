@@ -258,12 +258,22 @@ from .media import (
     DerivativeRegeneration as DerivativeRegeneration,
 )
 from .media import MeshFingerprintContinuation as MeshFingerprintContinuation
+from .multipart_exports import MultipartExport as MultipartExport
 from .notifications import (
     NotificationChannel as NotificationChannel,
 )
 from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
+from .octoprint_keys import OctoPrintKeyRequest as OctoPrintKeyRequest
+from .printer_discovery import DetectorOutcome as DetectorOutcome
+from .printer_discovery import DetectorReason as DetectorReason
+from .printer_discovery import DiscoveredPrinter as DiscoveredPrinter
+from .printer_discovery import DiscoveryCadence as DiscoveryCadence
+from .printer_discovery import DiscoveryDetector as DiscoveryDetector
+from .printer_discovery import DiscoveryRange as DiscoveryRange
+from .printer_discovery import DiscoverySettings as DiscoverySettings
+from .printer_discovery import ProbeMode as ProbeMode
 from .printing import (
     FilamentProfile as FilamentProfile,
 )
@@ -354,6 +364,9 @@ from .search import SearchReconciliationState as SearchReconciliationState
 from .search_expansion import SearchExpansion as SearchExpansion
 from .search_expansion import SearchExpansionTerm as SearchExpansionTerm
 from .search_preferences import UserSearchPreferences as UserSearchPreferences
+from .sharing import PrintRequest as PrintRequest
+from .sharing import PrintRequestJob as PrintRequestJob
+from .sharing import PrintRequestState as PrintRequestState
 from .shipments import Shipment as Shipment
 from .shipments import ShipmentClaim as ShipmentClaim
 from .shipments import ShipmentCommand as ShipmentCommand
@@ -558,6 +571,8 @@ from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (
     RoutingStrategy as RoutingStrategy,
 )
+from .types import ScheduleHoldReason as ScheduleHoldReason
+from .types import StartMode as StartMode
 from .types import (
     StorageConnectionPurpose as StorageConnectionPurpose,
 )

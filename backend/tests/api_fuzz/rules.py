@@ -65,8 +65,11 @@ PUBLIC_OPERATIONS = frozenset(
         "GET /api/v1/auth/oidc/login",
         "GET /api/v1/auth/providers",
         "GET /api/v1/health",
+        "GET /api/v1/print-request-status/{token}",
         "GET /api/v1/setup/status",
         "GET /api/v1/share/{token}",
+        "GET /api/v1/shared-collections/{token}",
+        "GET /api/v1/shared-collections/{token}/models",
         "GET /api/v1/storage/providers",
     }
 )

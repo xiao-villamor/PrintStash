@@ -33,7 +33,7 @@ from app.modules.printing.energy import ErrorCode, attribution
 from app.modules.printing.energy.bindings import require_printer
 from app.modules.printing.energy.connections import require_admin
 from app.modules.printing.energy.observations import binding_from_row, reading_from_row
-from app.modules.printing.energy.tariff_schedule import calendar_for, revision_at
+from app.modules.printing.energy.tariff_revisions import calendar_for, revision_at
 from app.modules.printing.energy.tariffs import calendar_rates
 from app.modules.printing.expenses.money import Money
 from app.schemas.energy_alerts import (

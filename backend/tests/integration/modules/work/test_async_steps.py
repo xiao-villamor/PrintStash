@@ -50,6 +50,22 @@ class TestRunAsync:
         assert async_steps.run_async(where()) == "printstash-job-loop"
 
 
+class TestStartAsync:
+    def test_leaves_the_calling_thread_free(self) -> None:
+        release = threading.Event()
+
+        async def answer() -> int:
+            while not release.is_set():
+                await asyncio.sleep(0.01)
+            return 42
+
+        running = async_steps.start_async(answer())
+        assert not running.done()
+        release.set()
+
+        assert running.result(timeout=5) == 42
+
+
 class TestStop:
     def test_a_stopped_loop_is_replaced_by_the_next_step(self) -> None:
         async def which() -> asyncio.AbstractEventLoop:

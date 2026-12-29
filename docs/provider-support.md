@@ -85,6 +85,24 @@ you added the printer. Other older jobs require a separate history import.
   The countdown uses estimated total seconds and elapsed seconds. An explicit
   stopped job counts as cancelled. The printer does not give the cause.
 
+## Finding printers on the network
+
+[Printer discovery](printer-discovery.md) looks for printers in four ways. Tests
+run against emulators, and no detector has been checked against a physical
+printer yet.
+
+| Detector | Finds | Evidence it accepts | Networking |
+| --- | --- | --- | --- |
+| Bambu Lab announcements (beta) | Bambu Lab printers | The SSDP `NOTIFY` a printer repeats on UDP `2021` and `1990`, when its `Location` is the address that sent it | Host, `macvlan` or `ipvlan` |
+| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
+| Elegoo broadcast (beta) | Centauri Carbon and Carbon 2 | Answers to one broadcast on UDP `3000` and `52700` | Host, `macvlan` or `ipvlan` |
+| Address search | Moonraker, OctoPrint, PrusaLink, UltiMaker, stock Creality, Centauri Carbon and Carbon 2 | A known answer to a read without credentials on TCP `80`, `5000`, `7125` and `9999`, and UDP `3000` and `52700` | Any |
+
+Duet, Flashforge and Raise3D have no answer that identifies them without a login,
+so add them by hand. So is PrusaLink on a Raspberry Pi, whose login prompt does
+not name the program. A stock Creality printer that also runs Moonraker is offered
+as Moonraker.
+
 ## Native LAN queues (beta)
 
 Enable dispatch only for a trusted printer on an isolated LAN. Anyone with

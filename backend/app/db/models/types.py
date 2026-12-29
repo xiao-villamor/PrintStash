@@ -110,6 +110,19 @@ class RestoreHoldReason(StrEnum):
     RESTORED = "restored_from_backup"
 
 
+class StartMode(StrEnum):
+    """When a queued print may start; no mode means as soon as possible."""
+
+    AT_TIME = "at_time"
+    CHEAPEST = "cheapest"
+
+
+class ScheduleHoldReason(StrEnum):
+    """The latest start a person accepted passed before the print could start."""
+
+    WINDOW_MISSED = "start_window_missed"
+
+
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
 
@@ -316,6 +329,8 @@ class JobKind(StrEnum):
     INGESTION_URL_SELECTION = "ingestion.url_selection"
     INGESTION_SAMPLES = "ingestion.samples"
     INGESTION_SCRATCH_CLEANUP = "ingestion.scratch_cleanup"
+    LIBRARY_EXPORT_CLEANUP = "library.export_cleanup"
+    LIBRARY_MULTIPART_EXPORT = "library.multipart_export"
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
@@ -325,6 +340,7 @@ class JobKind(StrEnum):
     PRINTING_SETTLE = "printing.settle"
     PRINTING_SLICER_QUEUE = "printing.slicer_queue"
     PRINTING_BACKFILL = "printing.backfill"
+    PRINTING_DISCOVER = "printing.discover"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
@@ -332,6 +348,7 @@ class JobKind(StrEnum):
     SEARCH_INDEX = "search.index"
     SEARCH_PROJECT = "search.project"
     SEARCH_REPAIR = "search.repair"
+    SHARING_REQUEST_RETENTION = "sharing.request_retention"
     SIMILARITY_ANALYZE = "similarity.analyze"
     SIMILARITY_VERIFY = "similarity.verify"
     SOURCES_SCAN = "sources.scan"
@@ -492,6 +509,7 @@ class NotificationEventType(str, Enum):
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
     ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
+    PRINT_REQUEST_RECEIVED = "print_request_received"
 
 
 class NotificationTarget(str, Enum):

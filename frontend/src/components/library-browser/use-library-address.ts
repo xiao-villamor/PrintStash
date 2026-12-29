@@ -10,11 +10,13 @@ import {
   readLibraryFilters,
   writeLibraryFilters,
 } from "@/features/library/filters";
+import { writeReadyFilter } from "@/features/library/ready-filter";
 import { readLibraryLocation, type LibraryViewMode } from "@/features/library/url";
 import { readVaultView, rememberVaultView } from "@/lib/last-collection";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { historyKeys } from "@/lib/search-filters";
 import type { ModelSort, SavedViewRead } from "@/types";
+import type { ReadyFilter } from "@/types/ready-filter";
 import type { LibraryReader } from "./use-library-reader";
 
 const LIBRARY_SORT_KEY = "ps-vault-sort";
@@ -73,6 +75,7 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
   );
 
   const query = searchParams.get("q") ?? "";
+  const ready = filters.ready ?? null;
   return {
     searchParams,
     params,
@@ -89,8 +92,10 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
     sort: location.sort,
     section: location.section,
     scope: searchParams.get("scope"),
-    narrowed: narrowsLibrary(baseFilters),
+    ready,
+    narrowed: ready !== null || narrowsLibrary(baseFilters),
     hasActiveFilters:
+      ready !== null ||
       filters.favorites ||
       filters.tag.length > 0 ||
       filters.printer_id !== null ||
@@ -148,6 +153,12 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
       rewrite((next) => {
         next.set("v", "models");
         next.set("type", view);
+      });
+    },
+    setReady(next: ReadyFilter | null) {
+      rewrite((params) => {
+        writeReadyFilter(params, next);
+        if (next) params.set("v", "models");
       });
     },
     toggleFavorites() {

@@ -72,7 +72,7 @@ export interface ReservationAssessment {
   rolls: ReservationRoll[];
 }
 
-export interface ReservationPreviewInput extends QueueJobCreate {
+export interface ReservationPreviewInput extends Omit<QueueJobCreate, "start"> {
   mode: "send" | "queue";
   quantity?: number;
 }

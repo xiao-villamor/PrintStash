@@ -1,9 +1,10 @@
 /** Queue creation retains real revision/target context through permission, compatibility and session edges. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetAddJobDialog } from "@/components/fleet-add-job";
+import { localMinute, startTime } from "@/features/printers/start-schedule";
 import {
   aCardRevision,
   aModel,
@@ -190,6 +191,87 @@ describe("Fleet Add to queue", () => {
       compatibility_policy: "safe",
     });
     expect(JSON.parse(command?.body ?? "{}")).not.toHaveProperty("printer_id");
+  });
+
+  describe("a scheduled start", () => {
+    const queued = (app: ReturnType<typeof setup>) =>
+      JSON.parse(
+        app.requestsWithMethod("POST").find(({ url }) => url.endsWith("/fleet/queue"))?.body ??
+          "{}",
+      );
+    const inHours = (hours: number) => localMinute(new Date(Date.now() + hours * 3_600_000));
+
+    it("queues a print for a chosen time", async () => {
+      const app = setup();
+      await selectRevision();
+      await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
+      const at = inHours(8);
+      fireEvent.change(screen.getByLabelText("Start at"), { target: { value: at } });
+      expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
+        `Start${startTime(new Date(at))}`,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+      expect(queued(app).start).toEqual({ mode: "at_time", at: new Date(at).toISOString() });
+    });
+
+    it("queues a print for the cheapest start before a latest time", async () => {
+      const app = setup({
+        "GET /api/v1/fleet/cheapest-start": json({
+          status: "available",
+          start_at: new Date(Date.now() + 3_600_000).toISOString(),
+          saving_percent: 40,
+          saving_amount: null,
+          currency: "EUR",
+        }),
+      });
+      await selectRevision();
+      const cheapest = screen.getByRole("radio", { name: "When electricity is cheapest" });
+      await waitFor(() => expect(cheapest).toBeEnabled());
+      await userEvent.click(cheapest);
+      const latest = inHours(30);
+      fireEvent.change(screen.getByLabelText("Start no later than"), {
+        target: { value: latest },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+      expect(queued(app).start).toEqual({
+        mode: "cheapest",
+        latest_start_at: new Date(latest).toISOString(),
+      });
+    });
+
+    it("leaves the start out of a print that starts as soon as possible", async () => {
+      const app = setup();
+      await selectRevision();
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+      expect(queued(app)).not.toHaveProperty("start");
+    });
+
+    it("will not queue a print for a past time", async () => {
+      setup();
+      await selectRevision();
+      await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
+      fireEvent.change(screen.getByLabelText("Start at"), {
+        target: { value: "2020-01-01T00:00" },
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Choose a time in the future.");
+      expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    });
+
+    it("words a start the server refused", async () => {
+      setup({ "POST /api/v1/fleet/queue": json({ detail: "start_time_past" }, 409) });
+      await selectRevision();
+      await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Choose a time in the future.");
+    });
   });
 
   it("keeps the detail printer as the manual destination even with another default", async () => {

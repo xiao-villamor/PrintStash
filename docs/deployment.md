@@ -376,6 +376,7 @@ These defaults apply when the setting is omitted.
 | --- | --- | --- |
 | `VAULT_SETUP_MODE` | `disabled` in the API; `trusted_network` in Compose | How an unconfigured installation gets its first administrator. `trusted_network`: browser registration from the local network. `environment`: created at startup from `VAULT_SETUP_ADMIN_*`; the browser cannot register. `disabled`: no first-run path; use it for an internet-facing installation once set up. Contradicting combinations (credentials without `environment`, or `environment` without valid credentials) keep setup closed and the setup page names the variables to fix. |
 | `VAULT_SETUP_ALLOWED_HOSTS` | Empty | Extra comma-separated hostnames allowed for initial registration. Localhost, private addresses, `.local`, `.localhost`, and `.home.arpa` are already allowed. Tailscale names (`*.ts.net`) and `100.x` addresses must be listed here. |
+| `VAULT_PRINTER_DISCOVERY_NETWORK` | `auto` | How [printer discovery](printer-discovery.md) sees the network. `auto` looks at the interfaces. `local` and `bridge` correct a wrong guess. `off` stops looking for printers. |
 | `VAULT_NATIVE_PRINTER_QUEUES` | Unset | Opt in individual [LAN printers](provider-support.md#native-lan-queues-beta) to queue dispatch. Treat the JSON object as a secret when using UltiMaker pairing. |
 | `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for shared deployments. Inspect projection status in `/api/v1/health/details`. DuckDB publishes its x86-64 builds for x86-64-v3 CPUs (Haswell or newer); the amd64 image also carries a build for older CPUs and selects it at startup. A from-source install on an older CPU pauses analytics with the reason `unsupported_cpu`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
 | `VAULT_ANALYTICS_TELEMETRY_ENABLED` | `true` in basic Compose, `false` elsewhere | Record printer telemetry into the DuckDB projection. An administrator can override it in first-run setup (**Save printer readings**) or under **Settings → Maintenance → Printer readings**. |
@@ -452,6 +453,7 @@ within the user's role and collection permissions. See
 | `VAULT_LOG_LEVEL` | `INFO` | API logging level. |
 | `VAULT_SLOW_REQUEST_MS` | `1000` | Log a warning for requests at or above this duration in milliseconds. Response `Server-Timing` reports total and SQL time plus SQL statement count; pair it with `X-Request-ID` when diagnosing latency. |
 | `VAULT_BACKUP_RETENTION_DAYS` | `30` | Local backup retention in days. |
+| `VAULT_PRINT_REQUEST_RETENTION_DAYS` | `90` | Days a declined or finished [print request](sharing.md#personal-data) is kept. From 1 to 3650. |
 | `VAULT_RESTART_ENABLED` | `true` in Compose | Enables supervised restart from Settings; the app default outside Compose is `false`. |
 
 Storage paths all default under the `/data` volume; see
@@ -611,8 +613,9 @@ If a printer shows as offline, open it and run **Diagnostics**:
 
 - **Use the printer's IP address**, for example `http://192.168.1.50:7125`.
   Names ending in `.local` (`mk4.local`, `octopi.local`) are resolved with
-  multicast DNS, which does not reach the container, so they usually fail. The
-  **Printer address** check names this case. Give the printer a fixed address
+  multicast DNS, which does not cross Docker's bridge. They work with
+  [host networking](#printer-discovery-and-host-networking) or without Docker.
+  The **Printer address** check names this case. Give the printer a fixed address
   with a DHCP reservation in your router so the IP does not change.
 - **Turn on the printer's local network access.** Bambu printers need LAN-only
   mode, plus developer mode on recent firmware; Elegoo Centauri Carbon 2 needs
@@ -625,6 +628,33 @@ If a printer shows as offline, open it and run **Diagnostics**:
 - **Check for a subnet clash.** Docker's networks use `172.17.0.0/16` and nearby
   ranges by default. If your LAN uses the same range, set `default-address-pools`
   in Docker's `daemon.json` to a range your LAN does not use.
+
+### Printer discovery and host networking
+
+PrintStash can [find printers on your network](printer-discovery.md). Docker's
+default bridge network hides the announcements printers send, so there it finds
+them by asking each address of a range you allow. This needs no change to your
+deployment.
+
+To hear announcements and reach printers by their `.local` names, run the
+container on the host's network. This works
+on Linux with the one-container `docker-compose.yml`:
+
+1. Under `services.printstash`, add `network_mode: host` and remove the `ports`
+   block.
+2. Run `docker compose up -d`.
+3. Open PrintStash on port `3000`. `PRINTSTASH_HTTP_PORT` no longer applies.
+
+Host networking removes the network isolation between the container and the
+host. Ports `3000`, `8000` and `1984` must be free on the host. Only `3000`
+listens beyond the host itself.
+
+Keep the bridge and allow a range when you use Docker Desktop or
+`docker-compose.advanced.yml`. The services of the advanced file reach each other
+through their own network, which a container on the host network leaves.
+
+A container on a `macvlan` or `ipvlan` network sits on your LAN and hears
+announcements as well.
 
 ## Advanced deployment: every setting, PostgreSQL and S3
 

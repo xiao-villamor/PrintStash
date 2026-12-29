@@ -21,7 +21,7 @@ from app.db.models.production_attempts import (
 )
 from app.modules.printing.energy import attribution as engine
 from app.modules.printing.energy.observations import binding_from_row, reading_from_row
-from app.modules.printing.energy.tariff_schedule import calendar_for, revision_at
+from app.modules.printing.energy.tariff_revisions import calendar_for, revision_at
 from app.modules.printing.energy.tariffs import price_energy
 from app.modules.printing.energy.units import MAX_VALUE, round_units
 from app.schemas.attempt_receipts import EnergySummary

@@ -244,6 +244,24 @@ describe("MultipartModelDetailPage", () => {
   });
 
   it.each(["admin", "view"] as const)(
+    "opens the 3MF export of the set with %s access",
+    async (effective_role) => {
+      const user = userEvent.setup();
+      renderApp(<MultipartModelDetailPage />, {
+        at: "/multipart-models/7",
+        routePath: "/multipart-models/:id",
+        routes: {
+          "GET /api/v1/multipart-models/7": json(aMultipart({ effective_role })),
+          "GET /api/v1/multipart-models/7/export": json({ parts: [], unavailable_parts: 0 }),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Export 3MF" }));
+
+      expect(await screen.findByText("This set has no parts to export.")).toBeVisible();
+    },
+  );
+
+  it.each(["admin", "view"] as const)(
     "offers contextual build history with %s access",
     async (effective_role) => {
       renderApp(<MultipartModelDetailPage />, {

@@ -1484,6 +1484,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (url.pathname === "/api/v1/print-requests/summary") {
+    sendJson(res, { visible: false, open: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/inbox/count") {
     sendJson(res, state.inboxCaptured && !state.inboxImported ? 1 : 0);
     return;
@@ -2219,6 +2223,23 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     drainRequest(req, () => {
       fleetJobState = "failed";
       sendJson(res, fleetJob());
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/printer-discovery" && req.method === "GET") {
+    sendJson(res, {
+      network_mode: "off",
+      own_range: null,
+      suggested_range: null,
+      settings: {
+        background_enabled: true,
+        cadence: "hourly",
+        probe_mode: "on_demand",
+        ranges: [],
+      },
+      detectors: [],
+      active_job_id: null,
+      printers: [],
     });
     return;
   }

@@ -8,6 +8,7 @@ from typing import Any, Self
 import httpx
 
 from ..filament import total_slicer_grams
+from .dialing import http_client
 from .models import (
     CHAMBER_SENSOR,
     FlashForgeConfig,
@@ -241,7 +242,7 @@ class FlashForgeClient(PollingMonitor):
         check_code: str,
         timeout: float = 15.0,
         transport: httpx.AsyncBaseTransport | None = None,
-        http_client_factory: HttpClientFactory = httpx.AsyncClient,
+        http_client_factory: HttpClientFactory = http_client,
     ) -> None:
         self.config = FlashForgeConfig(base_url, serial, check_code)
         self._timeout = timeout
@@ -255,7 +256,7 @@ class FlashForgeClient(PollingMonitor):
         *,
         timeout: float = 15.0,
         transport: httpx.AsyncBaseTransport | None = None,
-        http_client_factory: HttpClientFactory = httpx.AsyncClient,
+        http_client_factory: HttpClientFactory = http_client,
     ) -> Self:
         return cls(
             config.base_url,

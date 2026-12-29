@@ -30,6 +30,7 @@ LIBRARY_READS = [
     pytest.param(
         "/api/v1/models/browse", {"limit": 10, "view": "grouped"}, id="grouped-browse"
     ),
+    pytest.param("/api/v1/models/browse/printable", {"limit": 10}, id="printable"),
     pytest.param(
         "/api/v1/models/browse/selection", {"limit": 10}, id="browse-selection"
     ),
