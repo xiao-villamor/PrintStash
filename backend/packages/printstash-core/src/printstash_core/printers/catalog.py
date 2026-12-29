@@ -89,6 +89,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
             provider_id=ProviderId.MOONRAKER,
             capabilities=_capabilities(
                 *Capability,
+                controls=(PrinterControl.SKIP_OBJECT,),
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),
             ),
             config_fields=(

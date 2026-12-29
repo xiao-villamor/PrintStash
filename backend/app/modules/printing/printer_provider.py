@@ -35,6 +35,7 @@ from printstash_core.printers import (
     PrinterClient,
     PrinterConfig,
     PrinterSnapshot,
+    PrintObjects,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
@@ -488,6 +489,14 @@ class MoonrakerProvider(_HistoryProvider[MoonrakerClient]):
     async def measure_bed(self) -> dict[str, JsonValue]:
         with self._operation("run_gcode"):
             return await self.client.measure_bed()
+
+    async def print_objects(self) -> PrintObjects:
+        with self._operation("query_status"):
+            return await self.client.print_objects()
+
+    async def skip_object(self, name: str, filename: str) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.skip_object(name, filename)
 
     async def home(self, axes: tuple[MotionAxis, ...]) -> dict[str, JsonValue]:
         with self._operation("run_gcode"):

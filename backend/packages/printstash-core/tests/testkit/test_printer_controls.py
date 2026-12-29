@@ -8,6 +8,7 @@ invent one.
 from __future__ import annotations
 
 from hashlib import sha256
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -40,6 +41,14 @@ def _received(printer: TestClient) -> list[tuple[str, str]]:
 def _history(printer: TestClient) -> list[tuple[str, float]]:
     jobs = printer.get("/server/history/list").json()["result"]["jobs"]
     return [(job["status"], round(job["total_duration"])) for job in jobs]
+
+
+def _status(printer: TestClient) -> dict[str, Any]:
+    return printer.get("/printer/objects/query").json()["result"]["status"]
+
+
+def _objects(printer: TestClient) -> dict[str, Any]:
+    return _status(printer)["exclude_object"]
 
 
 class TestReceipts:
@@ -260,3 +269,47 @@ class TestPage:
 
         assert names == sorted(status)
         assert "extruder" in names
+
+
+class TestObjects:
+    def test_announces_the_objects_of_a_print(self, printer: TestClient) -> None:
+        printer.post("/emulator/objects", json=["Clip 1", "Clip 2"])
+        before = _objects(printer)
+        _start(printer)
+        printer.post('/printer/gcode/script?script=EXCLUDE_OBJECT NAME="clip 1"')
+
+        assert before["objects"] == []
+        assert [entry["name"] for entry in _objects(printer)["objects"]] == [
+            "CLIP 1",
+            "CLIP 2",
+        ]
+        assert _objects(printer)["excluded_objects"] == ["CLIP 1"]
+        assert _objects(printer)["current_object"] == "CLIP 2"
+
+    def test_forgets_what_was_skipped_when_the_next_print_starts(
+        self, printer: TestClient
+    ) -> None:
+        printer.post("/emulator/objects", json=["A", "B"])
+        _start(printer)
+        printer.post("/printer/gcode/script?script=EXCLUDE_OBJECT NAME=A")
+        printer.post("/emulator/finish")
+        _start(printer)
+
+        assert _objects(printer)["excluded_objects"] == []
+
+    def test_can_answer_a_skip_that_it_does_not_carry_out(
+        self, printer: TestClient
+    ) -> None:
+        printer.post("/emulator/objects?ignore_skips=true", json=["A", "B"])
+        _start(printer)
+        reply = printer.post("/printer/gcode/script?script=EXCLUDE_OBJECT NAME=A")
+
+        assert reply.json() == {"result": "ok"}
+        assert _objects(printer)["excluded_objects"] == []
+
+    def test_has_no_objects_unless_asked(self, printer: TestClient) -> None:
+        _start(printer)
+        reply = printer.post("/printer/gcode/script?script=EXCLUDE_OBJECT NAME=A")
+
+        assert reply.status_code == 400
+        assert "exclude_object" not in _status(printer)

@@ -53,6 +53,9 @@ STATUS = Record(
         "heater_generic chamber": _HEATER,
         "fan": Record({"speed": _FRACTION}),
         "gcode_move": Record({"speed_factor": Number(0, 20)}),
+        "print_objects": Record(
+            {"count": Number(0, 10_000), "skipped": Number(0, 10_000)}
+        ),
         "bambu_storage": Record({"card_present": Flag()}),
         "device": Record(
             {

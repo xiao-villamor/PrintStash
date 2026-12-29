@@ -2034,6 +2034,39 @@ class TestSubscribe:
         assert received[1]["print_stats"]["state"] == "complete"
 
     @pytest.mark.asyncio
+    async def test_counts_the_objects_across_the_changes_it_receives(self) -> None:
+        stop = asyncio.Event()
+        parts = [{"name": "A", "polygon": [[0, 0]]}, {"name": "B"}]
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(1, {"exclude_object": {"objects": parts}}),
+                json.dumps(
+                    {
+                        "method": "notify_status_update",
+                        "params": [{"exclude_object": {"excluded_objects": ["A"]}}, 1],
+                    }
+                ),
+            ]
+        )
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None), websocket_connector=_connector(websocket)
+        )
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+            if len(received) == 2:
+                stop.set()
+
+        await client.subscribe(on_status, stop_event=stop)
+        await client.aclose()
+
+        assert received == [
+            {"print_objects": {"count": 2, "skipped": 0}},
+            {"print_objects": {"count": 2, "skipped": 1}},
+        ]
+
+    @pytest.mark.asyncio
     async def test_subscribes_to_every_object_it_polls(self) -> None:
         stop = asyncio.Event()
         websocket = _FakeWebSocket([_subscribe_result(1, {"print_stats": {}})])

@@ -33,3 +33,19 @@ Deletion waits for an idle printer. PrintStash cannot tell which file a print is
 ## Believe the size, not the goodbye
 
 Some models close a data connection without the TLS goodbye, or confirm a complete upload late or never. Treating that as a failure would upload the file again. The size of the file on the printer decides. PrintStash does not fall back to an unencrypted data connection for models that may prefer one, because it would send the project across the network in clear text.
+
+## Share the contract, not the protocol
+
+A provider declares the [controls](../../backend/packages/printstash-core/src/printstash_core/printers/contracts.py) that its printers have, and a small protocol says what the client of each one does. The routes and the screens ask for the control, never for the brand. A test fails when a client declares a control it lacks, or has one it does not declare. A control is added with its first use, so the list holds no plans.
+
+Each printer keeps its own proof. The rule is the same for all: read the printer, decide on that reading, send once, and believe only what the printer shows.
+
+## Skip an object only while one remains
+
+Klipper's `exclude_object` takes any name, even one that the print does not have, and cannot take a skip back. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker_objects.py) therefore reads the print before each command. It refuses a name that this print does not announce, and a request made while another file was printing. A pause is not a reason to refuse: people pause the print to look at the part that failed.
+
+The last object left is refused too. Skipping it would leave the printer moving to the end over a print of nothing. Cancelling is what the person means, and it has its own button.
+
+Only the list of skipped objects proves the skip. A skip whose answer was lost succeeds when that list shows it. One that Klipper accepted and does not show is an unknown outcome.
+
+The names and outlines can be large, and PrintStash stores the status on every change. The status therefore holds two counts. The names are read from the printer when a person opens the list.

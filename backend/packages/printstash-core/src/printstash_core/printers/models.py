@@ -86,6 +86,7 @@ class PrinterControl(StrEnum):
 
     LIGHT = "light"
     SPEED_PROFILE = "speed_profile"
+    SKIP_OBJECT = "skip_object"
 
 
 class PrinterLight(StrEnum):
@@ -100,6 +101,31 @@ class SpeedProfile(StrEnum):
     LUDICROUS = "ludicrous"
 
 
+@dataclass(frozen=True)
+class PrintObject:
+    """One of the parts that a print announces, by the printer's own name."""
+
+    name: str
+    center: tuple[float, float] | None
+    skipped: bool
+    printing: bool
+
+
+@dataclass(frozen=True)
+class PrintObjects:
+    """The parts of the print that is on the printer now."""
+
+    filename: str
+    objects: tuple[PrintObject, ...]
+
+    def named(self, name: str) -> PrintObject | None:
+        return next((entry for entry in self.objects if entry.name == name), None)
+
+    @property
+    def left(self) -> int:
+        return sum(not entry.skipped for entry in self.objects)
+
+
 class MachineControlConflict(StrEnum):
     NOT_READY = "printer_not_ready"
     BUSY = "printer_not_idle"
@@ -110,6 +136,10 @@ class MachineControlConflict(StrEnum):
     FAN_UNAVAILABLE = "part_cooling_fan_unavailable"
     BED_AXES_NOT_HOMED = "bed_measurement_axes_not_homed"
     BED_MEASUREMENT_UNSUPPORTED = "bed_measurement_unsupported"
+    NOT_PRINTING = "printer_not_printing"
+    PRINT_CHANGED = "print_changed"
+    OBJECT_NOT_FOUND = "print_object_not_found"
+    LAST_OBJECT = "print_object_last"
 
 
 class MachineControlError(RuntimeError):

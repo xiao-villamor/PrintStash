@@ -17,6 +17,7 @@ from .models import (
     PrinterControl,
     PrinterLight,
     PrinterSnapshot,
+    PrintObjects,
     ProviderCapabilities,
     ProviderId,
     SpeedProfile,
@@ -138,10 +139,20 @@ class SpeedProfileClient(Protocol):
     async def set_speed_profile(self, profile: SpeedProfile) -> Mapping[str, Any]: ...
 
 
+@runtime_checkable
+class ObjectSkipClient(Protocol):
+    """A printer that can leave out one object of its print, for good."""
+
+    async def print_objects(self) -> PrintObjects: ...
+
+    async def skip_object(self, name: str, filename: str) -> Mapping[str, Any]: ...
+
+
 CONTROL_CLIENTS: Mapping[PrinterControl, type] = MappingProxyType(
     {
         PrinterControl.LIGHT: LightClient,
         PrinterControl.SPEED_PROFILE: SpeedProfileClient,
+        PrinterControl.SKIP_OBJECT: ObjectSkipClient,
     }
 )
 """What the client of a printer that declares a control has to implement."""

@@ -21,7 +21,8 @@ export const SHARED_PRINTER_CONTRACT = {
   ],
   "controls": [
     "light",
-    "speed_profile"
+    "speed_profile",
+    "skip_object"
   ],
   "printArtifactFormats": [
     "gcode_text",
@@ -47,7 +48,9 @@ export const SHARED_PRINTER_CONTRACT = {
         "material_state",
         "print_history"
       ],
-      "controls": [],
+      "controls": [
+        "skip_object"
+      ],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
