@@ -23,6 +23,10 @@ if TYPE_CHECKING:
     from .contracts import PrintHistoryClient
 
 
+HISTORY_UNANSWERED = "provider_history_unanswered"
+"""A connected printer, free to answer, stayed silent when asked for its history."""
+
+
 class RunOutcome(StrEnum):
     """How a finished run ended, as far as the printer can tell."""
 

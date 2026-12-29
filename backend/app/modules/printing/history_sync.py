@@ -15,6 +15,10 @@ history do not appear in Statistics at once; the per-Model import still
 reaches older runs on request. A printer whose clock runs ahead dates its runs
 in the future: once they are all read, the next read starts at the newest run
 that is not, or every print after the clock is corrected would stay hidden.
+
+Some firmware of a provider that keeps a history never answers the request for
+it. A printer that has never answered offers none, which is no failure, and is
+read again after :data:`UNOFFERED_INTERVAL`. One that has answered is failing.
 """
 
 from __future__ import annotations
@@ -23,13 +27,14 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from printstash_core.printers import (
+    HISTORY_UNANSWERED,
     Capability,
     HistoryCursor,
     PrintHistoryClient,
     ProviderError,
     ProviderRun,
 )
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -56,6 +61,7 @@ from app.modules.work.submission import nudge_after_commit
 logger = get_logger(__name__)
 
 RESYNC_INTERVAL = timedelta(hours=1)
+UNOFFERED_INTERVAL = timedelta(days=1)
 PAGE_SIZE = job_import.HISTORY_PAGE_SIZE
 # Pages read in one Job; a longer backlog continues in the next one.
 MAX_PAGES = 10
@@ -64,6 +70,7 @@ _SUBJECT_PREFIX = "printer/"
 # The provider refused to read history now (a Centauri Carbon while it
 # prints). The next request or the resync interval tries again.
 _DEFERRED_CODES = frozenset({"provider_busy"})
+_NO_HISTORY = "history_unsupported"
 
 
 def history_providers() -> frozenset[PrinterProvider]:
@@ -121,7 +128,7 @@ class HistorySyncSource:
     """Printers due a history read: requested since the last read, or stale."""
 
     def _due(self, now: datetime):
-        stale = now - RESYNC_INTERVAL
+        attempted_at = col(PrinterHistorySync.attempted_at)
         return (
             select(col(PrinterHistorySync.printer_id))
             .join(Printer, col(Printer.id) == PrinterHistorySync.printer_id)
@@ -130,10 +137,15 @@ class HistorySyncSource:
                 col(Printer.provider).in_(sorted(history_providers())),
                 Printer.status != PrinterStatus.OFFLINE,
                 or_(
-                    col(PrinterHistorySync.attempted_at).is_(None),
-                    col(PrinterHistorySync.requested_at)
-                    > col(PrinterHistorySync.attempted_at),
-                    col(PrinterHistorySync.attempted_at) <= stale,
+                    attempted_at.is_(None),
+                    col(PrinterHistorySync.requested_at) > attempted_at,
+                    and_(
+                        attempted_at <= now - RESYNC_INTERVAL,
+                        col(PrinterHistorySync.last_error).is_distinct_from(
+                            _NO_HISTORY
+                        ),
+                    ),
+                    attempted_at <= now - UNOFFERED_INTERVAL,
                 ),
             )
         )
@@ -154,18 +166,29 @@ class HistorySyncSource:
         ]
 
     def next_due(self, session: Session, *, now: datetime) -> datetime | None:
-        oldest = session.exec(
-            select(func.min(PrinterHistorySync.attempted_at))
+        oldest = func.min(PrinterHistorySync.attempted_at)
+        last_error = col(PrinterHistorySync.last_error)
+        offered, unoffered = session.exec(
+            select(
+                oldest.filter(last_error.is_distinct_from(_NO_HISTORY)),
+                oldest.filter(last_error == _NO_HISTORY),
+            )
             .join(Printer, col(Printer.id) == PrinterHistorySync.printer_id)
             .where(
                 live(Printer), col(Printer.provider).in_(sorted(history_providers()))
             )
         ).one()
-        if oldest is None:
-            return None
         # Stored timestamps are naive UTC; the reconciler's clock is aware.
-        due = ensure_utc(oldest) + RESYNC_INTERVAL
-        return due if due > ensure_utc(now) else None
+        dues = [
+            ensure_utc(attempted_at) + interval
+            for attempted_at, interval in (
+                (offered, RESYNC_INTERVAL),
+                (unoffered, UNOFFERED_INTERVAL),
+            )
+            if attempted_at is not None
+        ]
+        due = min(dues, default=None)
+        return due if due is not None and due > ensure_utc(now) else None
 
 
 @dataclass(frozen=True)
@@ -291,8 +314,9 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
         if printer is None or printer.deleted_at is not None or sync is None:
             return SyncReport(error="printer_gone")
         if printer.provider not in history_providers():
-            return SyncReport(error="history_unsupported")
+            return SyncReport(error=_NO_HISTORY)
         position = _position(session, sync, printer)
+        answered = sync.synced_at is not None or sync.cursor is not None
         watched = (
             job_import.watched_ultimaker_ids(session, printer_id)
             if printer.provider is PrinterProvider.ULTIMAKER
@@ -308,7 +332,7 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
                 report=SyncReport(error=exc.code),
             )
     if not isinstance(client, PrintHistoryClient):
-        return SyncReport(error="history_unsupported")
+        return SyncReport(error=_NO_HISTORY)
 
     read = imported = updated = 0
     total: int | None = None
@@ -321,6 +345,7 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
         recovery_left = MAX_RECOVERY_RUNS
         while pages_left:
             page = run_async(scan.read(client, limit=PAGE_SIZE))
+            answered = True
             total = page.total_runs if page.total_runs is not None else total
             runs: tuple[ProviderRun, ...] = page.runs
             if not runs:
@@ -372,6 +397,8 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
         # read again by the next request or the resync interval, never in a
         # tight loop.
         code = exc.code if isinstance(exc, ProviderError) else "history_read_failed"
+        if code == HISTORY_UNANSWERED and not answered:
+            code = _NO_HISTORY
         if not isinstance(exc, ProviderError):
             logger.exception("printer %s history read failed", printer_id)
         return _finish(
@@ -405,6 +432,6 @@ def run_step(ctx: JobContext, build_client) -> None:
     ctx.update(result=report.as_result())
     if report.error is not None and report.error not in _DEFERRED_CODES | {
         "printer_gone",
-        "history_unsupported",
+        _NO_HISTORY,
     }:
         ctx.finish(JobOutcome.FAILED, error=report.error)

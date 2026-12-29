@@ -88,6 +88,18 @@ class _FailsEverySecondRead(_History):
         return page
 
 
+class _AnswersOnce(_History):
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        page = await super().print_history(since=since, limit=limit)
+        if len(self.asked) > 1:
+            raise _silence()
+        return page
+
+
+def _silence() -> ProviderError:
+    return ProviderError("no answer", code="provider_history_unanswered")
+
+
 def _requested(session: Session, printer: Printer) -> PrinterHistorySync:
     assert history_sync.request(session, printer)
     session.commit()
@@ -167,6 +179,54 @@ class TestRequests:
         assert SOURCE.next_due(db_session, now=now) == due
         assert SOURCE.next_due(db_session, now=due) is None
         assert len(_pending(db_session, now=due)) == 1
+
+    def test_a_printer_without_a_history_is_asked_again_a_day_later(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History(error=_silence()))
+        attempted = db_session.get_one(PrinterHistorySync, printer.id).attempted_at
+        assert attempted is not None
+
+        now = attempted.replace(tzinfo=UTC)
+        due = now + timedelta(days=1)
+        assert SOURCE.next_due(db_session, now=now) == due
+        assert _pending(db_session, now=due - timedelta(seconds=1)) == []
+        assert len(_pending(db_session, now=due)) == 1
+
+    def test_a_printer_without_a_history_does_not_delay_the_others(
+        self, db_session, printer
+    ) -> None:
+        quiet = build_printer(db_session, name="K1C")
+        _requested(db_session, quiet)
+        _sync(db_session, quiet, _History(error=_silence()))
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History())
+        attempted = db_session.get_one(PrinterHistorySync, printer.id).attempted_at
+        silent = db_session.get_one(PrinterHistorySync, quiet.id)
+        silent.requested_at = silent.attempted_at = attempted - timedelta(hours=2)
+        db_session.add(silent)
+        db_session.commit()
+
+        now = attempted.replace(tzinfo=UTC)
+        due = now + history_sync.RESYNC_INTERVAL
+        assert SOURCE.next_due(db_session, now=now) == due
+        (item,) = _pending(db_session, now=due)
+        assert item.subject_key == history_sync.subject_key(printer.id)
+
+    def test_a_printer_without_a_history_is_asked_when_requested(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History(error=_silence()))
+
+        _requested(db_session, printer)
+        assert len(_pending(db_session)) == 1
+        run = _run(printer.created_at + timedelta(hours=1))
+        report = _sync(db_session, printer, _History(runs=[run]))
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert (report.imported, sync.last_error) == (1, None)
 
     def test_no_room_in_the_lane_reports_nothing(self, db_session, printer) -> None:
         _requested(db_session, printer)
@@ -461,6 +521,53 @@ class TestSync:
         # Not read again until a new request or the interval.
         assert _pending(db_session) == []
 
+    def test_silence_from_the_first_read_means_no_history(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+
+        report = _sync(db_session, printer, _History(error=_silence()))
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert report.error == sync.last_error == "history_unsupported"
+        assert sync.attempted_at is not None
+        assert (sync.synced_at, sync.cursor) == (None, None)
+
+    def test_silence_after_an_answer_is_an_error(self, db_session, printer) -> None:
+        run = _run(printer.created_at + timedelta(hours=1))
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History(runs=[run]))
+        before = db_session.get_one(PrinterHistorySync, printer.id)
+        read_at, cursor = before.synced_at, before.cursor
+
+        report = _sync(db_session, printer, _History(error=_silence()))
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert report.error == sync.last_error == "provider_history_unanswered"
+        assert (sync.synced_at, sync.cursor) == (read_at, cursor)
+
+    def test_silence_after_the_first_page_is_an_error(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        start = printer.created_at + timedelta(hours=1)
+        _requested(db_session, printer)
+        history = _AnswersOnce(
+            runs=[
+                replace(_run(start + timedelta(hours=hour)), run_id=f"{hour}")
+                for hour in range(2)
+            ]
+        )
+
+        reports = [_sync(db_session, printer, history) for _ in range(2)]
+
+        assert [report.error for report in reports] == [
+            "provider_history_unanswered",
+            "provider_history_unanswered",
+        ]
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert (sync.synced_at, sync.cursor) == (None, start)
+
     def test_an_unexpected_failure_is_recorded_not_raised(
         self, db_session, printer
     ) -> None:
@@ -507,6 +614,37 @@ class TestStep:
 
         assert ctx.outcome is None
         assert ctx.fields["result"]["error"] == "provider_busy"
+
+    def test_a_printer_without_a_history_does_not_fail_the_job(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        ctx: Any = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(
+            ctx,
+            lambda _printer: _History(error=_silence()),
+        )
+
+        assert ctx.outcome is None
+        assert ctx.fields["result"]["error"] == "history_unsupported"
+
+    @pytest.mark.parametrize(
+        "code",
+        ["provider_timeout", "provider_transport_error", "provider_invalid_response"],
+    )
+    def test_a_first_read_that_breaks_fails_the_job(
+        self, db_session, printer, code
+    ) -> None:
+        _requested(db_session, printer)
+        ctx: Any = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(
+            ctx,
+            lambda _printer: _History(error=ProviderError("broken", code=code)),
+        )
+
+        assert (ctx.outcome, ctx.fields["error"]) == (JobOutcome.FAILED, code)
 
     def test_an_unreachable_printer_fails_the_job(self, db_session, printer) -> None:
         _requested(db_session, printer)

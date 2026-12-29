@@ -531,7 +531,7 @@ class TestCrealityHistory:
             with pytest.raises(ProviderError) as error:
                 await impatient.print_history(since=None, limit=10)
 
-        assert error.value.code == "provider_timeout"
+        assert error.value.code == "provider_history_unanswered"
         assert device.history_requests == 1
 
     async def test_asks_nothing_during_a_print(self):
