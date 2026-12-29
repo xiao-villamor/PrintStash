@@ -287,6 +287,7 @@ class PrinterHub:
         self._runs = RunMemory()
         self._unsettled_idle: set[int] = set()
         self._last_seen_running: dict[int, datetime] = {}
+        self._unsettled_gaps: dict[int, prusalink_endings.FirstReport] = {}
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._ending: dict[int, asyncio.Task] = {}
@@ -383,6 +384,7 @@ class PrinterHub:
             self._runs.last_writes.pop(printer_id, None)
             self._unsettled_idle.discard(printer_id)
             self._last_seen_running.pop(printer_id, None)
+            self._unsettled_gaps.pop(printer_id, None)
             self._history_requested.discard(printer_id)
             self._message_logs.pop(printer_id, None)
             capture_tasks = [
@@ -720,22 +722,33 @@ class PrinterHub:
         is_first_report: bool,
         active: bool,
     ) -> str:
-        """Add to ``facts`` what tells whose end this is, and return its state."""
+        """Add to ``facts`` what tells whose end this is, and return its state.
+
+        A gap stays unsettled until a report about it is written. The end of a watched
+        print opens one too, in case that write fails: the printer repeats the end.
+        """
         snap = self.snapshots[printer_id]
         if prusalink_endings.has_error_without_job(snap):
             state = "error"
             facts["_error_without_job"] = True
+        report = prusalink_endings.FirstReport(
+            received_at, self._last_seen_running.get(printer_id)
+        )
         if is_first_report:
-            facts["_first_report"] = prusalink_endings.FirstReport(
-                received_at, self._last_seen_running.get(printer_id)
-            )
+            self._unsettled_gaps[printer_id] = report
+        is_nameless = not snap.get("print_stats", {}).get("filename")
+        if not is_nameless or state in NO_ACTIVE_JOB_STATES:
+            self._unsettled_gaps.pop(printer_id, None)
+        elif (gap := self._unsettled_gaps.get(printer_id)) is not None:
+            facts["_first_report"] = gap
         if active:
             self._last_seen_running[printer_id] = received_at
-        is_nameless = not snap.get("print_stats", {}).get("filename")
         if is_nameless and state in prusalink_endings.ENDED_STATES:
             observed = self.live_print_observations.get(printer_id)
             if observed is None or observed.job_id is None:
                 self._runs.last_writes.pop(printer_id, None)
+            else:
+                self._unsettled_gaps[printer_id] = report
         return state
 
     async def _handle_status(
@@ -1211,6 +1224,7 @@ class PrinterHub:
                 writeback, printer_id, ms_state, filename, progress, print_stats
             )
             self._job_sync_breakers.pop(printer_id, None)
+            self._unsettled_gaps.pop(printer_id, None)
             self._runs.last_writes[printer_id] = SyncWrite(
                 filename or "", ms_state, now, finish_photos.printed_out(print_stats)
             )

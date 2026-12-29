@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
-from app.db.models import PrintJob
+from app.db.models import PrintJob, PrintJobState
 from app.db.scopes import live
 from app.modules.printing.run_matching import OBSERVED_ACTIVE_JOB_STATES
 
@@ -25,7 +25,7 @@ TOO_SHORT_FOR_ANOTHER_PRINT = timedelta(minutes=5)
 
 @dataclass(frozen=True)
 class FirstReport:
-    """The first report of a connection, and what was known before it."""
+    """The first report after PrintStash lost sight of a print, and what it knew."""
 
     received_at: datetime
     last_seen_running: datetime | None
@@ -49,12 +49,18 @@ def has_error_without_job(snapshot: dict[str, dict[str, object]]) -> bool:
 def job_ended_in_gap(
     session: Session, printer_id: int, first: FirstReport
 ) -> PrintJob | None:
-    """The open job this end belongs to, or None when it could be another print's."""
+    """The open job this end belongs to, or None when it could be another print's.
+
+    One that was started and not seen printing yet can be the one that ended. A gap
+    of less than no time means that the clock was set back.
+    """
     open_jobs = session.exec(
         select(PrintJob)
         .where(
             PrintJob.printer_id == printer_id,
-            col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES),
+            col(PrintJob.state).in_(
+                (PrintJobState.STARTED, *OBSERVED_ACTIVE_JOB_STATES)
+            ),
             col(PrintJob.finished_at).is_(None),
             live(PrintJob),
         )
@@ -63,10 +69,12 @@ def job_ended_in_gap(
     if len(open_jobs) != 1:
         return None
     [job] = open_jobs
+    if job.state not in OBSERVED_ACTIVE_JOB_STATES:
+        return None
     last_heard = max(
         ensure_utc(seen)
         for seen in (job.updated_at, first.last_seen_running)
         if seen is not None
     )
     gap = ensure_utc(first.received_at) - last_heard
-    return job if gap < TOO_SHORT_FOR_ANOTHER_PRINT else None
+    return job if abs(gap) < TOO_SHORT_FOR_ANOTHER_PRINT else None
