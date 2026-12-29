@@ -12,6 +12,7 @@ from typing import Any, Never, Self
 
 import httpx
 
+from .history import LastRun
 from .models import (
     ProviderError,
     Raise3DConfig,
@@ -225,6 +226,7 @@ class Raise3DClient(PollingMonitor):
         self._session: _Session | None = None
         self._lock = asyncio.Lock()
         self._run: tuple[str | None, str | None] | None = None
+        self._shows_finished_job = False
 
     @classmethod
     def from_config(
@@ -288,6 +290,15 @@ class Raise3DClient(PollingMonitor):
             await self._login(transport, raise3d_address(config.base_url), config)
         ).token
 
+    async def last_run(self) -> LastRun:
+        """The newest run, without a state while its view keeps a new job out."""
+        shown = (await self.query_snapshot()).print
+        return LastRun(
+            state=None if self._shows_finished_job else shown.state,
+            filename=shown.filename,
+            run_id=shown.run_id,
+        )
+
     async def running_status(
         self, transport: httpx.AsyncBaseTransport, token: str
     ) -> object:
@@ -338,6 +349,7 @@ class Raise3DClient(PollingMonitor):
     ) -> dict[str, Any]:
         params = {"token": session.token}
         machine = await self._get(transport, origin, _Endpoint.STATUS, params)
+        self._shows_finished_job = machine.get("running_status") == "completed"
         job = await self._get(transport, origin, _Endpoint.JOB, params)
         basic = await self._get(transport, origin, _Endpoint.BASIC, params)
         left = await self._get(transport, origin, _Endpoint.LEFT, params)
