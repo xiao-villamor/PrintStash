@@ -33,6 +33,8 @@ from app.db.models import (
     JobKind,
     LaneName,
     LibrarySourceKind,
+    MaterialPresenceBasis,
+    MaterialSource,
     NotificationFailure,
     NotificationTarget,
 )
@@ -86,6 +88,8 @@ class TestUnions:
             FaultCause,
             MaintenanceTask,
             NozzleSide,
+            MaterialSource,
+            MaterialPresenceBasis,
         ],
         ids=str,
     )

@@ -550,6 +550,9 @@ from .types import (
     LibrarySourceKind as LibrarySourceKind,
 )
 from .types import (
+    MaterialPresenceBasis as MaterialPresenceBasis,
+)
+from .types import (
     MaterialSlotState as MaterialSlotState,
 )
 from .types import (

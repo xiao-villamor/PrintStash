@@ -75,6 +75,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
+from .mock_material_stations import StationScene
 from .mock_moonraker_profiles import MoonrakerProfile, tool_reading
 from .print_sim import PrintSim
 from .printer_faults import ReportFault, ReportFeed, StartReply
@@ -120,6 +121,7 @@ class MockState:
         controls: bool = False,
         profile: MoonrakerProfile | None = None,
         objects: Sequence[str] | None = None,
+        station: StationScene | None = None,
     ) -> None:
         self._skipped = 0.0
         self.objects = None if objects is None else list(objects)
@@ -159,6 +161,13 @@ class MockState:
             "includes/disposable.cfg": b"# Disposable emulator configuration\r\n\r\n",
             "includes/read-only.conf": b"# Read-only emulator configuration\n",
         }
+        self.station: dict[str, dict[str, Any]] = {}
+        self.lane_data: dict[str, dict[str, Any]] | None = None
+        self.lane_reads = 0
+        if station is not None:
+            self.station = station.objects()
+            self.lane_data = station.lane_data()
+            self.config_files |= station.config_files()
         self.config_read_only = False
         self.config_read_only_files = {"includes/read-only.conf"}
         self.config_save_unconfirmed = False
@@ -535,6 +544,7 @@ class MockState:
                 "state": "ready" if self.ready else "shutdown",
                 "state_message": "Printer is ready" if self.ready else "Emergency stop",
             },
+            **self.station,
         }
         if objects is None:
             return status
@@ -652,6 +662,7 @@ def create_app(
     controls: bool = False,
     profile: str | None = None,
     objects: Sequence[str] | None = None,
+    station: str | None = None,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -672,6 +683,7 @@ def create_app(
         controls=controls,
         profile=MoonrakerProfile(profile) if profile is not None else None,
         objects=objects,
+        station=StationScene(station) if station is not None else None,
     )
     app = FastAPI()
 
@@ -729,16 +741,21 @@ def create_app(
         )
 
     @app.get("/server/database/item")
-    async def database_item(namespace: str, key: str) -> JSONResponse:
-        if (
-            namespace != "moonraker"
-            or key != "instance_id"
-            or state.moonraker_instance_id is None
-        ):
+    async def database_item(namespace: str, key: str | None = None) -> JSONResponse:
+        """One item, or the whole namespace without a key; 404 for an unwritten one."""
+        written: dict[str, dict[str, Any] | None] = {
+            "moonraker": {"instance_id": state.moonraker_instance_id}
+            if state.moonraker_instance_id is not None
+            else None,
+            "lane_data": state.lane_data,
+        }
+        if namespace == "lane_data":
+            state.lane_reads += 1
+        items = written.get(namespace)
+        if items is None or (key is not None and key not in items):
             return not_found()
-        return ok(
-            {"namespace": namespace, "key": key, "value": state.moonraker_instance_id}
-        )
+        value = items if key is None else items[key]
+        return ok({"namespace": namespace, "key": key, "value": value})
 
     @app.get("/server/config")
     async def server_config() -> JSONResponse:
@@ -1194,6 +1211,11 @@ def main() -> None:
     parser.add_argument("--print-seconds", type=float, default=5.0)
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--profile", choices=list(MoonrakerProfile))
+    parser.add_argument(
+        "--station",
+        choices=list(StationScene),
+        help="The material station the printer has, with what its slots hold.",
+    )
     parser.add_argument("--no-native-spoolman", action="store_true")
     parser.add_argument(
         "--no-history",
@@ -1287,6 +1309,7 @@ def main() -> None:
             spool_grams=args.spool_grams or (1000.0,),
             controls=args.controls,
             profile=args.profile,
+            station=args.station,
         )
         if args.camera:
             from .mock_camera import add_camera

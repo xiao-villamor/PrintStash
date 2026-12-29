@@ -321,14 +321,26 @@ Bambu `.3mf` files, and refuses them.
   manual feed. It supplies no material, color or automatic spool selection.
   The material-state API exposes this number as `external_spool_id` and
   reports the physical state as `unknown`, including for older observations.
-- Moonraker on a QIDI printer with one QIDI Box reports whether each of the
-  four Box slots holds a spool. The Box must be online, otherwise its slots
-  read as unknown. When FilaMan records a spool number for a loaded slot in
-  `save_variables` (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that
-  number as an unverified reference: FilaMan may use a different inventory. The API
-  reports it as `external_spool_id`. A Box slot reports no material or color.
-  It plays no part in compatibility checks, routing or spool selection, and
-  it is not mapped to a slicer tool. Other Box layouts report no slots.
+- Moonraker on a QIDI printer reports the slots of up to four QIDI Boxes. A slot
+  reads as loaded or empty when the Box and its filament switch agree, and as
+  unknown when they differ or the Box is offline. A loaded slot shows the
+  material, brand and color saved on the printer. Older firmware saves numbers,
+  which PrintStash looks up in the printer's own filament list
+  (`officiall_filas_list.cfg`); without that list they stay unknown. The external
+  spool appears with what was entered on the printer and an unknown state. When
+  FilaMan records a spool number for a slot of the first Box in `save_variables`
+  (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that number as an
+  unverified reference: FilaMan may use a different inventory. The API reports it
+  as `external_spool_id`.
+- Moonraker on a printer with Happy Hare reports each gate, with its material,
+  brand and color. An Anycubic ACE under Rinkhals publishes the same report and
+  appears the same way, as a **Multi-material unit**. A gate reads as unknown
+  when Happy Hare doesn't know its state. The report doesn't say whether a sensor
+  or a person set it. The spool number appears, unverified, only when Happy Hare
+  uses Spoolman.
+- Moonraker on a Snapmaker U1 reports the spool of each toolhead, with its
+  material, brand and color. A toolhead that no sensor confirms and that has no
+  official tag shows **No sensor reading**.
 - Moonraker on a Creality K2 with a CFS reports the slots of each connected
   unit as **CFS 1** to **CFS 4**, slots A to D. A slot reads as loaded when
   the CFS reports an RFID tag or an untagged spool. It then shows the material
@@ -345,6 +357,32 @@ Bambu `.3mf` files, and refuses them.
   can start such a file. PrintStash does not keep the CFS serial number or RFID
   data, and does not show the external spool holder. This reader and the refusal
   follow a K2 capture and have not yet been tried on a live printer.
+- Moonraker on any other Klipper printer shows the lanes that AFC or a community
+  firmware writes to Moonraker's `lane_data`, as **Filament lanes**. The list
+  records what was entered, not what a sensor sees, so every lane reads as
+  unknown beside its material, brand, color and spool number. AFC lists a lane
+  once for each virtual tool; lanes with the same spool number appear once.
+  PrintStash reads the list when it connects and after a lane changes, and at
+  most once a minute during a print. It shows no new lanes when two programs
+  write different data for the same lane.
+- Flashforge AD5X, Creator 5 and Creator 5 Pro report the slots of their
+  **Material station**, with the material and color entered at the printer or in
+  the slicer. A slot is loaded or empty when the printer says so, and unknown
+  when it says nothing. The answer doesn't say whether a sensor saw the
+  filament. The slot the printer names as current reads **In use**. A printer
+  that reports no connected station, such as an Adventurer 5M, shows no slots.
+  The slots play no part in compatibility checks, routing or spool selection.
+  An answer PrintStash cannot read leaves the last slots marked as stale.
+  Field meanings come from
+  [Flashforge's slicer source](https://github.com/FlashForge/Orca-Flashforge/blob/c45cc8216c184574c36873314ae7caea67c7a1ad/src/slic3r/GUI/FlashForge/FlashNetwork.h#L397-L418)
+  and the [published recordings](#flashforge). This reader has not been tried on
+  a printer.
+- The slots of a QIDI Box, a Happy Hare or ACE unit, a Snapmaker U1 and written
+  lanes play no part in compatibility checks, routing or spool selection, and
+  aren't mapped to a slicer tool. A report PrintStash cannot read leaves the
+  last slots marked as stale. PrintStash reads up to 64 slots and changes
+  nothing on the printer. These readers follow the published interfaces and
+  have not been tried on a printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 **Prepare print** lists the filaments the print needs beside the slots of the
@@ -358,7 +396,7 @@ mark which filaments it uses lists every filament set up in the slicer.
 | No message | A slot holds the material, or the printer reports no slots. |
 | Different color | A slot holds the material, but every report of it names another color. |
 | Not found | At least one slot names its material and none matches, or every slot is empty. |
-| Not confirmed | No slot names its material, as with a QIDI Box, or the report is out of date. |
+| Not confirmed | No slot names its material, or the report is out of date. |
 
 The list follows the printer while the dialog is open. It is a reading aid: it
 doesn't choose a slot, change the print or stop it. The compatibility check
@@ -1543,6 +1581,7 @@ start that way. Those answers are synthetic.
 | Trace | Evidence |
 | --- | --- |
 | `5m`, `5m-pro`, `creator5-pro-example` | Synthetic demonstrations of the local status format |
+| `ad5x-station`, `creator5-station` | Synthetic material stations. The `ad5x-station` sequence loads four slots, then leaves one empty and one undescribed, then disconnects the station. The shape follows the [AD5X](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [Creator 5](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) recordings |
 | `5m-start`, `5m-pro-ready` | Reconstructed [start observation](https://github.com/KeganHollern/waybar-flashforge/blob/26dfc4aa025d9e2033014e99d83132d9828d7208/README.md#L48-L59) and partial [Pro idle response](https://github.com/nvs161023/tridi-project/blob/788e1629c58b60e8e6f0defbfcf11f33c07c563f/PROJECT.md#L8623-L8637) |
 | `ad5x`, `ad5x-finish` | [Running job](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [paired printing and completion readings](https://github.com/tombanbury-cyber/hass_flashforge/blob/c8b4abed9b0059bd05f42b745342a4d7e8560c99/tests/http_response.py#L132-L268) with the same estimated weight |
 | `creator5-printing`, `creator5` | Separate [printing](https://github.com/fisromildojr/favo3d_vigia/blob/977fa18ac3aa23975bdb5a7bc2d0d185d0d95a9d/tests/captures/creator5_api.json) and [completed](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) samples with four toolheads |

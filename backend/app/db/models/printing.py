@@ -36,6 +36,7 @@ from .types import (
     FeedChangeKind,
     FeedHoldReason,
     JobPriority,
+    MaterialPresenceBasis,
     MaterialSlotState,
     MaterialSource,
     OperatorGateState,
@@ -325,6 +326,7 @@ class PrinterMaterialSlot(SQLModel, table=True):
             name="uq_printer_material_slot_source_key",
         ),
         enum_check("source", MaterialSource),
+        enum_check("presence_basis", MaterialPresenceBasis),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -345,6 +347,12 @@ class PrinterMaterialSlot(SQLModel, table=True):
         default=MaterialSource.MANUAL,
         sa_column=Column(
             EnumText(MaterialSource), nullable=False, server_default="manual"
+        ),
+    )
+    presence_basis: MaterialPresenceBasis = Field(
+        default=MaterialPresenceBasis.UNKNOWN,
+        sa_column=Column(
+            EnumText(MaterialPresenceBasis), nullable=False, server_default="unknown"
         ),
     )
     # Reported by the printer or Spoolman as free text; display only.

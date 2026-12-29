@@ -334,6 +334,7 @@ class TestReplaceManualState:
         # The source is what decides whether a provider reading may shadow this
         # answer later, so it is part of the write rather than a display field.
         assert state.slots[0].source == MaterialSource.MANUAL
+        assert state.slots[0].presence_basis == "declared"
 
     def test_refuses_two_slots_with_the_same_key(
         self, db_session: Session, printer: Printer, operator: User

@@ -474,6 +474,19 @@ class MaterialSource(str, Enum):
     MOONRAKER_SPOOLMAN = "moonraker_spoolman"
     QIDI_BOX = "qidi_box"
     CREALITY_CFS = "creality_cfs"
+    SNAPMAKER_U1 = "snapmaker_u1"
+    HAPPY_HARE = "happy_hare"
+    MOONRAKER_LANES = "moonraker_lanes"
+    FLASHFORGE_STATION = "flashforge_station"
+
+
+class MaterialPresenceBasis(str, Enum):
+    """What makes a slot count as loaded or empty."""
+
+    SENSOR = "sensor"
+    TAG = "tag"
+    DECLARED = "declared"
+    UNKNOWN = "unknown"
 
 
 class JobPriority(str, Enum):

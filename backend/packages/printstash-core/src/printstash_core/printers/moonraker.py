@@ -21,9 +21,9 @@ from websockets.exceptions import WebSocketException
 
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
-from .creality_cfs import CREALITY_CFS_OBJECTS, creality_cfs_report
 from .dialing import http_client, printer_websocket
 from .history import HistoryPage, LastRun, ProviderRun
+from .material_stations import STATION_STATUS_KEY, StationTracker
 from .models import (
     CHAMBER_HEATER,
     CHAMBER_SENSOR,
@@ -45,6 +45,7 @@ from .models import (
     TuningControl,
     telemetry_counter,
 )
+from .moonraker_lanes import LANE_NAMESPACE, LanePace
 from .moonraker_objects import (
     EXCLUDE_OBJECT_OBJECTS,
     PRINT_OBJECTS_QUERY,
@@ -70,7 +71,7 @@ from .moonraker_spoolman import (
     spoolman_component,
 )
 from .moonraker_variants import VariantStatus, has_spoolman, start_may_have_begun
-from .qidi_box import QIDI_BOX_OBJECTS
+from .qidi_box import QIDI_FILAMENTS_PATH, QidiFilaments, parse_qidi_filaments
 
 
 class MoonrakerError(RuntimeError):
@@ -174,9 +175,6 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "fan": ["speed"],  # Optional Klipper object; absent hardware returns no speed.
     "idle_timeout": ["state"],
     "webhooks": ["state", "state_message"],
-    # Optional QIDI Box objects; Klipper omits objects a printer lacks.
-    **QIDI_BOX_OBJECTS,
-    **CREALITY_CFS_OBJECTS,
     **EXCLUDE_OBJECT_OBJECTS,
 }
 
@@ -193,6 +191,8 @@ _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
 _LAST_RUN_TIMEOUT = 4.5
 _PRINT_COMMAND_TIMEOUT = 120.0
+_STATION_READ_TIMEOUT = 5.0
+_LANE_READ_TIMEOUT = 2.0
 _IDLE_PING_S = 60.0
 _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
@@ -428,7 +428,7 @@ class MoonrakerClient:
             status_result.get("status"), dict
         ):
             live_status = variant.normalize(
-                _without_cfs_identity(ObjectCounts().reduce(status_result["status"]))
+                ObjectCounts().reduce(status_result["status"])
             )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
@@ -1085,6 +1085,52 @@ class MoonrakerClient:
     async def printer_objects(self) -> dict[str, Any]:
         return await self._request("GET", "/printer/objects/list")
 
+    async def listed_objects(self) -> list[str] | None:
+        """The names of the printer's Klipper objects, or None when unavailable."""
+        try:
+            data = await self._request(
+                "GET", "/printer/objects/list", timeout=_STATION_READ_TIMEOUT
+            )
+        except MoonrakerError:
+            return None
+        result = data.get("result")
+        objects = result.get("objects") if isinstance(result, Mapping) else None
+        if not isinstance(objects, list):
+            return None
+        return [name for name in objects if isinstance(name, str)]
+
+    async def qidi_filaments(self) -> QidiFilaments | None:
+        """What the numbers saved for a QIDI Box slot stand for, if it says."""
+        try:
+            data = await self._request(
+                "GET", QIDI_FILAMENTS_PATH, timeout=_STATION_READ_TIMEOUT
+            )
+        except MoonrakerError:
+            return None
+        text = data.get("raw")
+        return parse_qidi_filaments(text) if isinstance(text, str) else None
+
+    async def lane_data(self) -> object | None:
+        """The ``lane_data`` namespace as written, or None when nobody wrote it.
+
+        A live subscription waits for this reading, so it gives up early.
+        """
+        try:
+            data = await self._request(
+                "GET",
+                "/server/database/item",
+                params={"namespace": LANE_NAMESPACE},
+                timeout=_LANE_READ_TIMEOUT,
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            return None
+        result = data.get("result")
+        if not isinstance(result, Mapping) or "value" not in result:
+            raise _InvalidResponse("invalid Moonraker database response")
+        return result["value"]
+
     async def temperature_store(self) -> dict[str, Any]:
         return await self._request("GET", "/server/temperature_store")
 
@@ -1176,19 +1222,10 @@ class MoonrakerClient:
         stop_event: asyncio.Event | None = None,
     ) -> None:
         async def convert(status: dict[str, Any]) -> None:
+            status.pop(STATION_STATUS_KEY, None)
             await on_snapshot(PrinterSnapshot.from_legacy_payload(status))
 
         await self.subscribe(convert, stop_event=stop_event)
-
-
-def _without_cfs_identity(status: Mapping[str, Any]) -> dict[str, Any]:
-    """Replace the raw CFS object with its report, so no serial or RFID record leaves."""
-    shared = dict(status)
-    if "box" in shared:
-        report = creality_cfs_report(shared.pop("box"))
-        if report:
-            shared["box"] = report
-    return shared
 
 
 class _StatusSubscription:
@@ -1214,19 +1251,32 @@ class _StatusSubscription:
         self._runs = RunTracker()
         self._variant = VariantStatus(client.config.variant)
         self._objects = ObjectCounts()
+        self._station = StationTracker()
+        self._lane_pace = LanePace()
         self._outage: tuple[str, float] | None = None
 
     async def request(self) -> None:
         self._outage = None
         self._variant = VariantStatus(self._client.config.variant)
         self._objects = ObjectCounts()
+        self._station.announce(await self._client.listed_objects())
+        if self._station.may_have_qidi_box:
+            self._station.qidi_filaments = await self._client.qidi_filaments()
+        self._lane_pace = LanePace()
+        if self._station.reads_lanes:
+            await self._read_lanes()
         self._request_id = next(self._request_ids)
         await self._websocket.send(
             json.dumps(
                 {
                     "jsonrpc": "2.0",
                     "method": "printer.objects.subscribe",
-                    "params": {"objects": self._variant.objects(SUBSCRIPTIONS)},
+                    "params": {
+                        "objects": {
+                            **self._variant.objects(SUBSCRIPTIONS),
+                            **self._station.objects,
+                        }
+                    },
                     "id": self._request_id,
                 }
             )
@@ -1284,9 +1334,25 @@ class _StatusSubscription:
             self._runs.observe_history_job(await self._client.latest_history_job())
         await self._report(status)
 
+    async def _read_lanes(self) -> None:
+        try:
+            understood = self._station.hear_lanes(await self._client.lane_data())
+        except MoonrakerError:
+            self._station.lose_lanes()
+            understood = False
+        self._lane_pace.read(asyncio.get_running_loop().time(), understood=understood)
+
     async def _report(self, status: Mapping[str, Any]) -> None:
         shared = self._objects.reduce(status)
-        await self._on_status(_subscription_status(shared, self._runs, self._variant))
+        now = asyncio.get_running_loop().time()
+        self._lane_pace.observe(status, now)
+        if self._station.reads_lanes and self._lane_pace.due(now):
+            await self._read_lanes()
+        await self._on_status(
+            _subscription_status(
+                self._station.absorb(shared), self._runs, self._variant
+            )
+        )
 
     def _begin_outage(self, reason: str) -> None:
         if self._outage is None:
@@ -1300,7 +1366,7 @@ def _subscription_status(
     frame: Mapping[str, Any], runs: RunTracker, variant: VariantStatus
 ) -> dict[str, Any]:
     """Attach a changed run identity to the status delta it belongs to."""
-    status = variant.normalize(_without_cfs_identity(frame))
+    status = variant.normalize(dict(frame))
     run = runs.changed()
     if run is None:
         return status

@@ -89,6 +89,16 @@ def declare_feeds(
     )
 
 
+_STATIONS = [
+    (MaterialSource.QIDI_BOX, "qidi_box:0:1"),
+    (MaterialSource.CREALITY_CFS, "creality_cfs:1:A"),
+    (MaterialSource.SNAPMAKER_U1, "snapmaker_u1:0:1"),
+    (MaterialSource.HAPPY_HARE, "happy_hare:0:0"),
+    (MaterialSource.MOONRAKER_LANES, "moonraker_lanes:0:0"),
+    (MaterialSource.FLASHFORGE_STATION, "flashforge_station:0:1"),
+]
+
+
 class TestCompatibilityForPrinter:
     def test_compatibility_leaves_an_unconfigured_printer_unknown(
         self, db_session: Session, printer: Printer, pla_artifact: File
@@ -282,11 +292,12 @@ class TestCompatibilityForPrinter:
             ("printer_material_unknown",),
         )
 
+    @pytest.mark.parametrize(("source", "slot_key"), _STATIONS)
     @pytest.mark.parametrize("reported", ["PLA", "ABS"])
     @pytest.mark.parametrize(
         ("loaded", "verdict"), [("PLA", "compatible"), ("ABS", "mismatch")]
     )
-    def test_cfs_material_leaves_the_operators_feed_decisive(
+    def test_station_material_leaves_the_operators_feed_decisive(
         self,
         db_session: Session,
         printer: Printer,
@@ -295,13 +306,15 @@ class TestCompatibilityForPrinter:
         loaded: str,
         verdict: str,
         reported: str,
+        source: MaterialSource,
+        slot_key: str,
     ) -> None:
         load_manual_state(db_session, printer, operator, material=loaded)
         build_material_slot(
             db_session,
             printer,
-            source=MaterialSource.CREALITY_CFS,
-            slot_key="creality_cfs:1:A",
+            source=source,
+            slot_key=slot_key,
             material_type=reported,
         )
 
@@ -311,19 +324,22 @@ class TestCompatibilityForPrinter:
 
         assert result.verdict == verdict
 
+    @pytest.mark.parametrize(("source", "slot_key"), _STATIONS)
     @pytest.mark.parametrize("reported", ["PLA", "ABS"])
-    def test_cfs_material_alone_neither_confirms_nor_blocks_a_print(
+    def test_station_material_alone_neither_confirms_nor_blocks_a_print(
         self,
         db_session: Session,
         printer: Printer,
         pla_artifact: File,
         reported: str,
+        source: MaterialSource,
+        slot_key: str,
     ) -> None:
         build_material_slot(
             db_session,
             printer,
-            source=MaterialSource.CREALITY_CFS,
-            slot_key="creality_cfs:1:A",
+            source=source,
+            slot_key=slot_key,
             material_type=reported,
         )
 

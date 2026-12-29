@@ -25,6 +25,7 @@ function slot(key: string, label: string, override: Partial<MaterialSlotRead> = 
     label,
     tool_key: null,
     state: "loaded",
+    presence_basis: "unknown",
     source: "bambu_ams",
     confidence: "provider_reported",
     material_type: "PLA",
