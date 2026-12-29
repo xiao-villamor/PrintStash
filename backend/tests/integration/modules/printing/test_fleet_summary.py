@@ -70,6 +70,7 @@ def _reported_row(
     filename: str = "live.gcode",
     progress: object = None,
     remaining_minutes: object = None,
+    stats: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """The card of *printer* while it reports that it is printing *filename*."""
     assert printer.id is not None
@@ -78,6 +79,7 @@ def _reported_row(
             "state": "printing",
             "filename": filename,
             "remaining_minutes": remaining_minutes,
+            **(stats or {}),
         },
         "virtual_sdcard": {"progress": progress},
     }
@@ -87,6 +89,66 @@ def _reported_row(
         ),
         printer,
     )
+
+
+class TestCurrentPrintName:
+    """X1, P2 and H2 name the plate inside the project, not the print."""
+
+    STATS = {
+        "external_subtask_id": "1501",
+        "external_task_id": "77",
+        "external_display_name": "My vase",
+    }
+
+    def test_shows_the_job_with_the_ids_the_printer_reports(
+        self, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        printer.status = PrinterStatus.PRINTING
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            remote_filename=f"queue__vault-f{artifact.id}-0123456789ab.gcode.3mf",
+            external_subtask_id="1501",
+        )
+
+        row = _reported_row(
+            db_session, printer, filename="plate_1.gcode", stats=self.STATS
+        )
+
+        assert row["current_job_id"] == job.id
+        assert row["current_job_name"] == artifact.original_filename + ".3mf"
+
+    def test_shows_the_print_name_without_a_job(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        printer.status = PrinterStatus.PRINTING
+
+        row = _reported_row(
+            db_session, printer, filename="plate_1.gcode", stats=self.STATS
+        )
+
+        assert row["current_job_name"] == "My vase"
+
+    def test_does_not_name_a_job_with_other_ids(
+        self, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        printer.status = PrinterStatus.PRINTING
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            remote_filename=f"queue__vault-f{artifact.id}-0123456789ab.gcode.3mf",
+            external_subtask_id="1400",
+        )
+
+        row = _reported_row(
+            db_session, printer, filename="plate_1.gcode", stats=self.STATS
+        )
+
+        assert row["current_job_name"] == "My vase"
 
 
 class TestFleetSummaryScope:

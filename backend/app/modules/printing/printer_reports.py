@@ -8,7 +8,7 @@ the database; it says what a report establishes and what it leaves open.
 from __future__ import annotations
 
 import math
-from collections.abc import Buffer
+from collections.abc import Buffer, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Dict, SupportsFloat, SupportsIndex
@@ -300,7 +300,7 @@ def live_run_key(stats: dict[str, object]) -> tuple[object, ...]:
 
 
 def bambu_identity(
-    values: dict[str, object] | PrintJob | ProductionAttempt,
+    values: Mapping[str, object] | PrintJob | ProductionAttempt,
 ) -> dict[str, str]:
     """Return non-empty Bambu identity fields without erasing their types."""
 
@@ -308,7 +308,7 @@ def bambu_identity(
     for field in BAMBU_ID_FIELDS:
         value = (
             values.get(field)
-            if isinstance(values, dict)
+            if isinstance(values, Mapping)
             else getattr(values, field, None)
         )
         text = reported_text(value)
