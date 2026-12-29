@@ -1211,7 +1211,7 @@ class TestPrintCommands:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("command", _PRINT_COMMANDS)
-    async def test_waits_for_a_macro_that_heats_and_purges(self, command: str) -> None:
+    async def test_waits_for_a_macro_that_purges_before_it_answers(self, command: str) -> None:
         sent: list[str] = []
         client = _client(_slow_macro(70, sent))
         try:
