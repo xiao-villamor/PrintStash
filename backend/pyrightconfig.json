@@ -188,6 +188,7 @@
     "app/modules/printing/dispatch_readiness.py",
     "app/modules/printing/elegoo_centauri.py",
     "app/modules/printing/energy",
+    "app/modules/printing/estimated_consumption.py",
     "app/modules/printing/expenses",
     "app/modules/printing/external_artifacts.py",
     "app/modules/printing/failure_categories.py",

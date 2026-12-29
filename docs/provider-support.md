@@ -30,7 +30,8 @@ unchanged.
 
 The [Statistics guide](statistics.md#printer-telemetry-history) explains the
 charts. A print can count toward outcomes and time even if its filament or
-cost is unknown. A slicer estimate alone never authorizes a spool deduction.
+cost is unknown. A slicer estimate pays for a
+spool only on [Bambu Lab printers](#bambu-lab-printers), which measure nothing.
 
 ## Read-only LAN integrations
 
@@ -425,9 +426,10 @@ its consumption write-back is off. This is the default.
    The setting enables checks for each eligible print. It cannot force a
    deduction on a printer where ownership is unclear.
 
-PrintStash only sends a deduction for a completed print it dispatched with
-one selected spool and positive measured usage. An estimate from the slicer
-is insufficient. A queued copy or a file uploaded without a start request
+Bambu Lab printers follow [their own rules](#bambu-lab-printers). On any other
+printer, PrintStash only sends a deduction for a completed print it dispatched
+with one selected spool and positive measured usage. An estimate from the
+slicer is insufficient. A queued copy or a file uploaded without a start request
 cannot authorize a deduction when a printer runs a file with the same name.
 PrintStash must observe the start and end of the same run on an uninterrupted
 Moonraker connection and confirm that the native Spoolman component is absent.
@@ -463,6 +465,32 @@ PrintStash tells the job's own print from an earlier print of the same file. See
 Turning off write-back prevents new deductions. An operation already recorded
 as in flight may still reach the original Spoolman server, even after you change
 the connection. Check its receipt before adjusting that spool.
+
+### Bambu Lab printers
+
+A Bambu Lab printer does not report the filament a print used. With write-back
+on, PrintStash deducts the weight the slicer planned instead, once per spool.
+The receipt says **estimated**. This follows the documented reports and has not
+been tried on a real printer.
+
+It covers prints that PrintStash sent, whose start the printer confirmed, with
+every filament assigned to a spool of the current inventory. A print sent from
+Bambu Studio, or with an unknown weight, deducts nothing.
+
+- A finished print deducts the full planned weight of each spool.
+- A stopped or failed print deducts what its toolpath feeds up to the last layer
+  the printer reported. When the toolpath has no layer marks, it deducts the
+  same part of each spool as the progress of the print.
+- A print that stopped without reporting progress or a layer deducts nothing.
+  Settle it in [Review accounting](#account-for-a-finished-print).
+
+If the AMS switches to a backup spool by itself, the whole weight still goes to
+the spool you chose. Correct both spools in Spoolman. The same goes for any
+estimate you want to change after Spoolman confirmed it.
+
+If Spoolman does not answer before the request, PrintStash tries again for a
+short time and then leaves the receipt for review. You can retry it from the
+background work list. A request whose reply was lost is never repeated.
 
 ### Choose the source inventory
 

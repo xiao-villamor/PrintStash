@@ -24,9 +24,11 @@ from .accounting import (
     accounting_resolved,
     open_attempt,
     read_accounting,
+    settle_estimates,
     stage_accounting_review,
     stage_no_start,
     stage_terminal,
+    unsettled_demands,
 )
 from .allocation import (
     Allocation,
@@ -108,6 +110,8 @@ __all__ = [
     "resolve_demand",
     "stage_accounting_change",
     "set_compatibility_confirmation",
+    "settle_estimates",
+    "unsettled_demands",
     "stage_accounting_review",
     "stage_admission",
     "stage_batch_admission",

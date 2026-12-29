@@ -97,6 +97,7 @@ describe("SettingsPanel", () => {
       printer_name: "Workshop",
       spool_id: 45,
       grams: 2.98,
+      basis: "measured",
       state: "needs_review",
       reason: "dispatch_outcome_unknown",
       effect: "possible",
@@ -371,6 +372,17 @@ describe("SettingsPanel", () => {
       expect(await dialog.findByText(/Spoolman may have applied the deduction/)).toBeVisible();
       expect(dialog.getByText(/original Spoolman connection could differ/)).toBeVisible();
       expect(dialog.getByRole("button", { name: "Record resolution" })).toBeDisabled();
+    });
+
+    it.each([
+      ["measured", /Spool #45 · 2.98\s?g measured/],
+      ["estimated", /Spool #45 · 2.98\s?g estimated/],
+    ])("labels a weight that is %s", async (basis, label) => {
+      renderConsumption({
+        [`GET ${listPath}`]: json({ items: [{ ...receipt, basis }], next_cursor: null }),
+      });
+
+      expect(await screen.findByText(label)).toBeVisible();
     });
 
     it("distinguishes a hold from a possible deduction", async () => {

@@ -16,6 +16,7 @@
 - **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
 - **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
 - **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
+- **Bambu filament in Spoolman.** A print you send to a Bambu Lab printer deducts the slicer's weight from each spool you chose, and a stopped print deducts only what it used. If consumption write-back is already on, this starts with the update. Not tested on a printer. [How it is worked out](docs/provider-support.md#bambu-lab-printers)
 - **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)

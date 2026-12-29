@@ -19,6 +19,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import Printer, PrinterProvider, User
 from app.db.session import get_session
 from app.modules.printing import (
+    estimated_consumption,
     spool_consumption,
     spool_consumption_admin,
     spoolman_editing,
@@ -75,6 +76,10 @@ async def inspect_ownership(
         return _ownership(printer_id, "disabled", Reason.INTEGRATION_DISABLED, utcnow())
     if not config.spoolman_base_url:
         return _ownership(printer_id, "unknown", Reason.NOT_CONFIGURED, utcnow())
+    if printer.provider in estimated_consumption.ESTIMATING_PROVIDERS:
+        if not config.spoolman_write_enabled:
+            return _ownership(printer_id, "disabled", Reason.WRITE_DISABLED, utcnow())
+        return _ownership(printer_id, "printstash", Reason.SLICER_ESTIMATE, utcnow())
     if printer.provider is not PrinterProvider.MOONRAKER:
         return _ownership(printer_id, "unknown", Reason.PROVIDER_UNSUPPORTED, utcnow())
     write_enabled = config.spoolman_write_enabled

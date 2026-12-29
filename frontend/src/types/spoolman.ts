@@ -62,6 +62,7 @@ type SpoolmanOwnershipReason =
   | "integration_disabled"
   | "write_disabled"
   | "component_absent"
+  | "slicer_estimate"
   | "native_active"
   | "native_pending"
   | "not_configured"
@@ -85,7 +86,7 @@ export interface SpoolmanOwnership {
 }
 
 export type SpoolmanConsumptionReason =
-  | Exclude<SpoolmanOwnershipReason, "component_absent">
+  | Exclude<SpoolmanOwnershipReason, "component_absent" | "slicer_estimate">
   | "native_target_unverified"
   | "spool_mismatch"
   | "attempt_unverified"
@@ -110,6 +111,8 @@ export interface SpoolmanConsumptionReceipt extends EditingBase {
   printer_name: string;
   spool_id: number;
   grams: number;
+  /** The printer measured the grams, or they come from the slicer. */
+  basis: "measured" | "estimated";
   state: "applied" | "needs_review" | "reconciled";
   reason: SpoolmanConsumptionReason;
   effect: "none" | "possible" | "confirmed" | "native_tracking";

@@ -14,6 +14,7 @@ const consumptionReasons = {
   integration_disabled: "spoolman.reason.integrationDisabled",
   write_disabled: "spoolman.reason.writeDisabled",
   component_absent: "spoolman.reason.componentAbsent",
+  slicer_estimate: "spoolman.reason.slicerEstimate",
   native_active: "spoolman.reason.nativeActive",
   native_pending: "spoolman.reason.nativePending",
   not_configured: "spoolman.reason.notConfigured",

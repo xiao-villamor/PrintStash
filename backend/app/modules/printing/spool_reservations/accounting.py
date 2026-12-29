@@ -1,5 +1,7 @@
 """Durable commitment transitions around possible physical use."""
 
+from decimal import Decimal
+
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -13,6 +15,7 @@ from app.db.models import (
 )
 from app.db.models.production_attempts import TERMINAL
 from app.db.models.spool_consumption import (
+    SpoolConsumptionBasis,
     SpoolConsumptionResolution,
     SpoolConsumptionState,
 )
@@ -214,6 +217,90 @@ def stage_terminal(
     invalidate_spools(session, target, tuple(map(int, attempt.demands_g)))
 
 
+def unsettled_demands(
+    session: Session, production_attempt_id: int
+) -> dict[int, Decimal]:
+    """The planned grams of each spool of a finished print nobody accounted for.
+
+    Empty when one of them is unknown, because then the print needs a person.
+    """
+    attempt = session.exec(
+        select(SpoolReservationAttempt).where(
+            SpoolReservationAttempt.production_attempt_id == production_attempt_id,
+            SpoolReservationAttempt.state == StockAttemptState.TERMINAL,
+            col(SpoolReservationAttempt.receipt_id).is_(None),
+        )
+    ).one_or_none()
+    if attempt is None:
+        return {}
+    known = {
+        int(spool_id): Decimal(grams)
+        for spool_id, grams in attempt.demands_g.items()
+        if grams is not None and Decimal(grams) > 0
+    }
+    return known if len(known) == len(attempt.demands_g) else {}
+
+
+def _open_estimates(
+    session: Session, production_attempt_id: int
+) -> list[SpoolConsumptionReceipt]:
+    return list(
+        session.exec(
+            select(SpoolConsumptionReceipt)
+            .where(
+                SpoolConsumptionReceipt.production_attempt_id == production_attempt_id,
+                SpoolConsumptionReceipt.basis == SpoolConsumptionBasis.ESTIMATED,
+                SpoolConsumptionReceipt.state == SpoolConsumptionState.NEEDS_REVIEW,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+def settle_estimates(session: Session, production_attempt_id: int) -> None:
+    """Release a print's stock once no estimate of it is left open."""
+    lock_stock(session)
+    attempt = session.exec(
+        select(SpoolReservationAttempt)
+        .where(
+            SpoolReservationAttempt.production_attempt_id == production_attempt_id,
+            SpoolReservationAttempt.state == StockAttemptState.TERMINAL,
+        )
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if attempt is None or _open_estimates(session, production_attempt_id):
+        return
+    attempt.state = StockAttemptState.SETTLED
+    attempt.version += 1
+    session.add(attempt)
+    invalidate_spools(
+        session, attempt.selection_target, tuple(map(int, attempt.demands_g))
+    )
+
+
+def _close_estimates(
+    session: Session,
+    actor: StockActor,
+    attempt: SpoolReservationAttempt,
+    resolutions: dict[int, SpoolConsumptionResolution],
+) -> None:
+    """A review of the whole print also answers for its open estimates."""
+    if attempt.production_attempt_id is None:
+        return
+    now = utcnow().replace(tzinfo=None)
+    for receipt in _open_estimates(session, attempt.production_attempt_id):
+        if receipt.flight_until is not None and receipt.flight_until > now:
+            raise OperationError(
+                "stock_accounting_not_reviewable", kind=ErrorKind.CONFLICT
+            )
+        receipt.state = SpoolConsumptionState.RECONCILED
+        receipt.resolution = resolutions[receipt.spool_id]
+        receipt.resolved_at = now
+        receipt.resolved_by = actor.user_id
+        receipt.edit_version += 1
+
+
 def read_accounting(session: Session, actor: StockActor) -> tuple[StockAccounting, ...]:
     require_actor(session, actor)
     edit, config = spoolman_editing.read(session)
@@ -263,6 +350,7 @@ def stage_accounting_review(
         raise OperationError(
             "stock_accounting_incomplete", kind=ErrorKind.UNPROCESSABLE
         )
+    _close_estimates(session, actor, attempt, resolutions)
     attempt.state = StockAttemptState.SETTLED
     attempt.version += 1
     attempt.reviewed_by = actor.user_id

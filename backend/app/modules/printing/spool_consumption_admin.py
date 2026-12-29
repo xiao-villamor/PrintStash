@@ -108,6 +108,7 @@ def _read(
         printer_name=receipt.printer_name,
         spool_id=receipt.spool_id,
         grams=receipt.grams,
+        basis=receipt.basis,
         state=receipt.state.value,
         reason=receipt.reason,
         effect=effect,
@@ -246,6 +247,9 @@ def reconcile(
     receipt.resolved_at = ensure_utc(now).replace(tzinfo=None)
     receipt.resolved_by = actor.id
     receipt.edit_version += 1
+    if receipt.production_attempt_id is not None:
+        session.flush()
+        spool_reservations.settle_estimates(session, receipt.production_attempt_id)
     result = _read(receipt, edit, now, spoolman_editing.inventory_target(edit, config))
     session.commit()
     return result

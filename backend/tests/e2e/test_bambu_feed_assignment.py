@@ -509,3 +509,61 @@ class TestManagedBambuFeedMapping:
         attempt = e2e_db.exec(select(SpoolReservationAttempt)).one()
         assert attempt.demands_g.keys() == {"1"}
         assert Decimal(attempt.demands_g["1"]) == Decimal(60)
+
+
+class TestManagedBambuConsumption:
+    @pytest.mark.asyncio
+    async def test_a_finished_print_charges_each_spool_its_sliced_weight(
+        self, api, superuser_headers, e2e_db, managed_bambu_mapping, monkeypatch
+    ):
+        import httpx
+
+        from app.modules.administration import runtime_config
+        from app.modules.printing import spoolman
+        from tests.e2e._jobs import settle
+
+        job_id, printer_id, provider, _, wires = managed_bambu_mapping
+        runtime_config.set_spoolman_write_enabled(e2e_db, True)
+        assert await dispatch_next(lambda _: provider) == job_id
+        balances = {1: 40.0, 2: 40.0}
+
+        def inventory(request):
+            spool_id = int(request.url.path.split("/spool/")[1].split("/")[0])
+            if request.method == "PUT":
+                balances[spool_id] -= json.loads(request.content)["use_weight"]
+            return httpx.Response(200, json={"id": spool_id})
+
+        transport = httpx.MockTransport(inventory)
+        charging = httpx.AsyncClient(transport=transport)
+        monkeypatch.setattr(spoolman, "get_http_client", lambda: charging)
+        (start,) = [
+            body["print"]
+            for wire in wires
+            for body in wire.published
+            if "print" in body
+        ]
+        history = f"/api/v1/printers/{printer_id}/jobs"
+        jobs = await api.get(history, headers=superuser_headers)
+        (sent,) = [row for row in jobs.json() if row["id"] == job_id]
+        hub = PrinterHub()
+        report = wires[0].pushall_report["print"]
+        report.update(
+            gcode_file=sent["remote_filename"], subtask_id=start["subtask_id"]
+        )
+
+        for state, percent in (("RUNNING", 40), ("FINISH", 100)):
+            report.update(gcode_state=state, mc_percent=percent)
+            status = await provider.query_status()
+            await hub._handle_status(printer_id, status["result"]["status"])
+        settle()
+
+        assert balances == {1: 10.0, 2: 10.0}
+        receipts = await api.get(
+            "/api/v1/spoolman/consumption-receipts?status=all",
+            headers=superuser_headers,
+        )
+        assert receipts.status_code == 200, receipts.text
+        assert sorted(
+            (row["spool_id"], row["grams"], row["basis"], row["state"])
+            for row in receipts.json()["items"]
+        ) == [(1, 30.0, "estimated", "applied"), (2, 30.0, "estimated", "applied")]

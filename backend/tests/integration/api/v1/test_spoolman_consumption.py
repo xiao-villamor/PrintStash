@@ -557,6 +557,37 @@ class TestInspectOwnership:
         assert response.json()["reason"] == "provider_unsupported"
         assert provider_wire.requests == []
 
+    @pytest.mark.parametrize(
+        ("writes", "owner", "reason"),
+        [
+            (True, "printstash", "slicer_estimate"),
+            (False, "disabled", "write_disabled"),
+        ],
+    )
+    def test_reports_a_printer_that_measures_nothing(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        integration_enabled,
+        make_printer,
+        provider_wire,
+        writes,
+        owner,
+        reason,
+    ) -> None:
+        runtime_config.set_spoolman_write_enabled(db_session, writes)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+
+        response = client.get(
+            f"/api/v1/spoolman/printers/{printer.id}/ownership", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["owner"] == owner
+        assert response.json()["reason"] == reason
+        assert provider_wire.requests == []
+
     def test_reports_spoolman_without_an_address(
         self, client, auth_headers, db_session, selected_printer, provider_wire
     ) -> None:

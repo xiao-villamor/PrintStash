@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from app.db.models.spool_consumption import (
+    SpoolConsumptionBasis,
     SpoolConsumptionReason,
     SpoolConsumptionResolution,
 )
@@ -17,6 +18,7 @@ class SpoolOwnershipReason(StrEnum):
     INTEGRATION_DISABLED = "integration_disabled"
     WRITE_DISABLED = "write_disabled"
     COMPONENT_ABSENT = "component_absent"
+    SLICER_ESTIMATE = "slicer_estimate"
     NATIVE_ACTIVE = "native_active"
     NATIVE_PENDING = "native_pending"
     NOT_CONFIGURED = "not_configured"
@@ -47,6 +49,7 @@ class SpoolConsumptionRead(EditingBase):
     printer_name: str
     spool_id: int
     grams: float
+    basis: SpoolConsumptionBasis
     state: Literal["applied", "needs_review", "reconciled"]
     reason: SpoolConsumptionReason
     effect: Literal["none", "possible", "confirmed", "native_tracking"]

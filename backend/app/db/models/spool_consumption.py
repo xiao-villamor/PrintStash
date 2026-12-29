@@ -3,7 +3,15 @@
 from enum import StrEnum
 
 from pydantic import NaiveDatetime
-from sqlalchemy import BigInteger, CheckConstraint, Column, Index, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    CheckConstraint,
+    Column,
+    Index,
+    UniqueConstraint,
+    text,
+)
 from sqlmodel import Field
 
 from app.core.time import utcnow
@@ -50,15 +58,38 @@ class SpoolConsumptionResolution(StrEnum):
     NO_ADJUSTMENT_NEEDED = "no_adjustment_needed"
 
 
+class SpoolConsumptionBasis(StrEnum):
+    """What the grams of a receipt come from."""
+
+    MEASURED = "measured"
+    """The length the printer reported for the run. One receipt covers the print."""
+    ESTIMATED = "estimated"
+    """The slicer's weight, for a printer that measures nothing. One per spool."""
+
+
 class SpoolConsumptionReceipt(SQLModel, table=True):
     __tablename__ = "spool_consumption_receipts"
     __table_args__ = (
         enum_check("state", SpoolConsumptionState),
         enum_check("reason", SpoolConsumptionReason),
         enum_check("resolution", SpoolConsumptionResolution),
-        UniqueConstraint("print_job_ref", name="uq_spool_consumption_job"),
+        enum_check("basis", SpoolConsumptionBasis),
+        Index(
+            "uq_spool_consumption_measured_job",
+            "print_job_ref",
+            unique=True,
+            sqlite_where=text("basis = 'measured'"),
+            postgresql_where=text("basis = 'measured'"),
+        ),
+        UniqueConstraint(
+            "production_attempt_id", "spool_id", name="uq_spool_consumption_estimate"
+        ),
         UniqueConstraint("physical_key", name="uq_spool_consumption_physical_key"),
         CheckConstraint("spool_id > 0", name="spool_positive"),
+        CheckConstraint(
+            "stopped_layer IS NULL OR (stopped_layer > 0 AND basis = 'estimated')",
+            name="stopped_layer",
+        ),
         CheckConstraint("grams IS NULL OR grams > 0", name="grams_positive"),
         CheckConstraint(
             "(observed_diameter_mm IS NULL AND observed_density_g_cm3 IS NULL)"
@@ -98,6 +129,24 @@ class SpoolConsumptionReceipt(SQLModel, table=True):
         default=None, foreign_key="print_jobs.id", ondelete="SET NULL"
     )
     print_job_id: int
+    basis: SpoolConsumptionBasis = Field(
+        default=SpoolConsumptionBasis.MEASURED,
+        sa_column=Column(
+            EnumText(SpoolConsumptionBasis),
+            nullable=False,
+            server_default=SpoolConsumptionBasis.MEASURED.value,
+        ),
+    )
+    # The execution an estimate belongs to. A retry reuses the job, not this.
+    production_attempt_id: int | None = Field(
+        default=None, foreign_key="production_attempts.id", ondelete="SET NULL"
+    )
+    # A print that stopped early: its last layer, and the planned grams of each
+    # filament this spool feeds, from which the grams are worked out again.
+    stopped_layer: int | None = None
+    planned_tools_g: dict[str, float] | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
     printer_id: int
     printer_name: str = Field(max_length=128)
     spool_id: int

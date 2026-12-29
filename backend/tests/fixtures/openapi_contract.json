@@ -18720,6 +18720,7 @@
           "printing.backfill",
           "printing.discover",
           "printing.finish_photo",
+          "printing.spool_estimate",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -45530,6 +45531,15 @@
         "title": "SpeedProfile",
         "type": "string"
       },
+      "SpoolConsumptionBasis": {
+        "description": "What the grams of a receipt come from.",
+        "enum": [
+          "measured",
+          "estimated"
+        ],
+        "title": "SpoolConsumptionBasis",
+        "type": "string"
+      },
       "SpoolConsumptionPage": {
         "properties": {
           "items": {
@@ -45560,6 +45570,9 @@
       },
       "SpoolConsumptionRead": {
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/SpoolConsumptionBasis"
+          },
           "can_reconcile": {
             "title": "Can Reconcile",
             "type": "boolean"
@@ -45673,6 +45686,7 @@
           "printer_name",
           "spool_id",
           "grams",
+          "basis",
           "state",
           "reason",
           "effect",
@@ -45794,6 +45808,7 @@
           "integration_disabled",
           "write_disabled",
           "component_absent",
+          "slicer_estimate",
           "native_active",
           "native_pending",
           "not_configured",

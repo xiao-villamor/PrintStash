@@ -45,6 +45,11 @@ const effectInstructions = {
   confirmed: "spoolman.review.confirmed",
 } satisfies Record<SpoolmanConsumptionReceipt["effect"], MessageKey>;
 
+const receiptAmounts = {
+  measured: "spoolman.review.spool",
+  estimated: "spoolman.review.estimatedSpool",
+} satisfies Record<SpoolmanConsumptionReceipt["basis"], MessageKey>;
+
 const receiptStateLabels = {
   applied: "spoolman.review.applied",
   needs_review: "spoolman.review.pending",
@@ -67,7 +72,7 @@ function ReceiptFacts({ receipt }: { receipt: SpoolmanConsumptionReceipt }) {
         })}
       </p>
       <p className="text-xs text-muted-foreground">
-        {uiText("spoolman.review.spool", {
+        {uiText(receiptAmounts[receipt.basis], {
           spool: formatNumber(receipt.spool_id, { useGrouping: false }),
           grams: formatNumber(receipt.grams, {
             style: "unit",

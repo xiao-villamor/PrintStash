@@ -44,6 +44,7 @@ from app.modules.analytics.jobs import nudge_projection
 from app.modules.notifications import notifications
 from app.modules.printing import (
     dispatch_leases,
+    estimated_consumption,
     failure_categories,
     feed_assignments,
     finish_photos,
@@ -734,6 +735,7 @@ def _apply_report(
     new_state = _JOB_STATES.get(report.state, job.state)
     if new_state in _FINISHED_JOB_STATES:
         dispatch_leases.lock_stock_settlement(session, [job])
+    reached = estimated_consumption.RunPosition.of(job)
     changed = _fill_reported_fields(job, print_stats)
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
@@ -784,6 +786,7 @@ def _apply_report(
             just_finished=just_finished,
             receipt_id=consumption.receipt_id if consumption else None,
             watched_live=watched_live,
+            reached=reached.furthest(estimated_consumption.RunPosition.of(job)),
         )
         session.commit()
         if just_finished:
@@ -1016,13 +1019,14 @@ def _record_change(
     just_finished: bool,
     receipt_id: int | None,
     watched_live: bool,
+    reached: estimated_consumption.RunPosition,
 ) -> None:
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()
     if new_state == PrintJobState.FAILED:
         job.error = reported_text(print_stats.get("message"))
     session.add(job)
-    production_attempts.record(
+    production = production_attempts.record(
         session,
         job,
         observed=True,
@@ -1032,6 +1036,7 @@ def _record_change(
     )
     if not just_finished:
         return
+    estimated_consumption.stage(session, job, printer, production, reached)
     if printer is not None:
         history_sync.request(session, printer)
     event_type = _TERMINAL_EVENT.get(new_state)
