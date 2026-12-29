@@ -14,11 +14,12 @@ import {
   PrintStageLine,
   useObservedText,
 } from "@/features/printers/observed";
+import { SkipObject, SkippedObjects } from "@/features/printers/objects";
 import { finiteReading } from "@/features/printers/telemetry";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
-import { knownUiText, uiText } from "@/lib/locale";
+import { knownUiText, uiMessage, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -227,6 +228,7 @@ export function PrinterCurrentWork({
             </p>
           )}
           {activeState && <PrintStageLine snapshot={telemetry.snapshot} />}
+          {activeState && <SkippedObjects snapshot={telemetry.snapshot} />}
           {finished && (
             <p className="break-words text-xs text-muted-foreground">
               {uiText("Last job")} · {lastTitle} · {knownUiText(finished.state)}
@@ -234,6 +236,16 @@ export function PrinterCurrentWork({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <SkipObject
+            printer={printer}
+            snapshot={telemetry.snapshot}
+            printing={activeState !== null}
+            disabled={!availability.connected || commands.busy}
+            sending={commands.pending === "skip-object"}
+            run={(command, report) =>
+              void commands.run("skip-object", command, uiMessage("Tuning command sent"), report)
+            }
+          />
           {activeState ? (
             <PrintControls
               capabilities={capabilities}

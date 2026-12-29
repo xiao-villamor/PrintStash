@@ -1,0 +1,17 @@
+{
+  "action": "跳过对象",
+  "counted": "已跳过 {count} 个对象中的 {skipped} 个",
+  "title": "跳过一个对象",
+  "hint": "打印机不再完成此对象，并继续打印其他对象。",
+  "loading": "正在从打印机读取对象…",
+  "empty": "打印机未列出此次打印的对象。",
+  "legend": "此次打印的对象",
+  "position": "X {x} · Y {y} mm",
+  "printing": "正在打印",
+  "skipped": "已跳过",
+  "last": "只剩一个对象。要停止它，请取消打印。",
+  "choose": "跳过…",
+  "confirmTitle": "跳过“{name}”？",
+  "confirmBody": "打印机将不再打印此对象。此操作无法撤销。",
+  "confirm": "跳过对象"
+}

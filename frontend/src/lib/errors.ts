@@ -234,6 +234,11 @@ const ERROR_MESSAGES = {
   bambu_printing: "bambu_printing",
   bambu_light_not_reported: "bambu_light_not_reported",
   bambu_file_deletion_unknown: "bambu_file_deletion_unknown",
+  printer_not_printing: "printer_not_printing",
+  print_changed: "print_changed",
+  print_object_not_found: "print_object_not_found",
+  print_object_last: "print_object_last",
+  printer_command_outcome_unknown: "printer_command_outcome_unknown",
   start_option_unsupported: "start_option_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_busy:

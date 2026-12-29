@@ -1,0 +1,17 @@
+{
+  "action": "Objekt überspringen",
+  "counted": "{skipped} von {count} Objekten übersprungen",
+  "title": "Ein Objekt überspringen",
+  "hint": "Der Drucker lässt dieses Objekt unfertig und macht mit den anderen weiter.",
+  "loading": "Objekte werden vom Drucker gelesen…",
+  "empty": "Der Drucker nennt keine Objekte für diesen Druck.",
+  "legend": "Objekte dieses Drucks",
+  "position": "X {x} · Y {y} mm",
+  "printing": "Wird gedruckt",
+  "skipped": "Übersprungen",
+  "last": "Es ist nur noch ein Objekt übrig. Brich den Druck ab, um es zu stoppen.",
+  "choose": "Überspringen…",
+  "confirmTitle": "„{name}“ überspringen?",
+  "confirmBody": "Der Drucker macht mit diesem Objekt nicht weiter. Das lässt sich nicht rückgängig machen.",
+  "confirm": "Objekt überspringen"
+}

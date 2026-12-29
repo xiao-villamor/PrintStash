@@ -876,6 +876,10 @@ Current behavior:
 - upload Vault G-code to Moonraker
 - optionally start a just-uploaded file
 - pause, resume, and cancel active prints
+- skip one object of a print that runs or is paused, for Control operators. It
+  needs `[exclude_object]` in the Klipper configuration and a file whose slicer
+  labels its objects. Skipping cannot be undone. The last object left cannot be
+  skipped: cancel the print instead. Not tried on a printer
 - sync remote G-code file inventory
 - start an already-present remote G-code file
 - import matching print-history entries into a model's print history

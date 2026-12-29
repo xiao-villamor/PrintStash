@@ -1,0 +1,17 @@
+{
+  "action": "Omitir objeto",
+  "counted": "{skipped} de {count} objetos omitidos",
+  "title": "Omitir un objeto",
+  "hint": "La impresora deja este objeto sin terminar y sigue con los demás.",
+  "loading": "Leyendo los objetos de la impresora…",
+  "empty": "La impresora no muestra objetos en esta impresión.",
+  "legend": "Objetos de esta impresión",
+  "position": "X {x} · Y {y} mm",
+  "printing": "Imprimiéndose",
+  "skipped": "Omitido",
+  "last": "Solo queda un objeto. Para detenerlo, cancela la impresión.",
+  "choose": "Omitir…",
+  "confirmTitle": "¿Omitir «{name}»?",
+  "confirmBody": "La impresora no seguirá con este objeto. No se puede deshacer.",
+  "confirm": "Omitir objeto"
+}

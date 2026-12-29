@@ -488,6 +488,19 @@ export type PrinterDeviceFacts = {
   speed_profile?: SpeedProfile;
 };
 
+/** One object of a print, under the name that the printer gives it. */
+export interface PrintObject {
+  name: string;
+  center: readonly [number, number] | null;
+  skipped: boolean;
+  printing: boolean;
+}
+
+export interface PrintObjects {
+  filename: string;
+  objects: readonly PrintObject[];
+}
+
 export interface PrinterSnapshot {
   print_stats?: {
     state?: string;
@@ -503,6 +516,7 @@ export interface PrinterSnapshot {
     message?: string;
     stage?: PrintStage | null;
   };
+  print_objects?: { count: number; skipped: number };
   faults?: { active: readonly PrinterFault[] };
   material_units?: { units: readonly MaterialUnitCondition[] };
   device?: PrinterDeviceFacts;

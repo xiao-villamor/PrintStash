@@ -1,9 +1,13 @@
-import type { PrinterLight, SpeedProfile } from "@/types/printers";
-import { jsonHeaders, requestApi } from "./request";
+import type { PrinterLight, PrintObjects, SpeedProfile } from "@/types/printers";
+import { jsonHeaders, requestApi, type GetJsonOptions } from "./request";
 
 type Control =
   | { path: "light"; body: { light: PrinterLight; on: boolean } }
-  | { path: "speed-profile"; body: { profile: SpeedProfile } };
+  | { path: "speed-profile"; body: { profile: SpeedProfile } }
+  | { path: "objects/skip"; body: SkippedObject };
+
+/** An object and the print in which the person saw it. */
+export type SkippedObject = { name: string; filename: string };
 
 function command(id: number, { path, body }: Control): Promise<void> {
   return requestApi(`/api/v1/printers/${id}/${path}`, {
@@ -19,4 +23,12 @@ export function setPrinterLight(id: number, light: PrinterLight, on: boolean): P
 
 export function setPrinterSpeedProfile(id: number, profile: SpeedProfile): Promise<void> {
   return command(id, { path: "speed-profile", body: { profile } });
+}
+
+export function getPrintObjects(id: number, options?: GetJsonOptions): Promise<PrintObjects> {
+  return requestApi(`/api/v1/printers/${id}/objects`, { signal: options?.signal });
+}
+
+export function skipPrintObject(id: number, { name, filename }: SkippedObject): Promise<void> {
+  return command(id, { path: "objects/skip", body: { name, filename } });
 }

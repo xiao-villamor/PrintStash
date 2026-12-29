@@ -2786,6 +2786,24 @@ describe("PrinterDetailPage", () => {
       expect(job.queryByText("Leveling the bed")).not.toBeInTheDocument();
     });
 
+    it("offers to skip an object once the print has several", async () => {
+      const printer = aPrinter({ id: 4, provider: "moonraker" });
+      renderPrinter({
+        printer: {
+          ...printer,
+          capabilities: { ...printer.capabilities, controls: ["skip_object"] },
+        },
+      });
+      await pushSnapshot({
+        print_stats: { state: "printing" },
+        print_objects: { count: 3, skipped: 0 },
+      });
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(await job.findByRole("button", { name: "Skip object" })).toBeEnabled();
+      await pushUpdate({ print_objects: { count: 3, skipped: 1 } });
+      expect(job.getByText("1 of 3 objects skipped")).toBeVisible();
+    });
+
     it("holds the print controls while Developer Mode is off", async () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
       await pushSnapshot({ print_stats: { state: "printing" }, device: { developer_mode: "off" } });
