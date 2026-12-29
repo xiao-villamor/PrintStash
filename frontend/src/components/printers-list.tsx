@@ -39,7 +39,6 @@ import {
   PrinterRead,
   type FleetPrinterTelemetry,
   type FleetSpoolLevel,
-  type FleetSummary,
   type PrinterCreate,
   type PrinterStatus,
 } from "@/types";
@@ -85,7 +84,8 @@ import {
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { formatNumber } from "@/lib/format";
-import { FleetFeeds, FleetPower, type FleetLoadedSlot } from "@/components/fleet-card-supplies";
+import { FleetSupplies } from "@/components/fleet-card-supplies";
+import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
 import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
@@ -306,11 +306,15 @@ export function PrintersPage() {
   }
 
   function renderCards(list: PrinterRead[]) {
-    return list.map((printer) => (
+    const rows = list.map((printer) => fleetRows.get(printer.id));
+    const anyFeeds = rows.some((row) => loadedFeeds(row).length > 0);
+    const anySupplies = rows.some(hasSupplies);
+    return list.map((printer, index) => (
       <FleetPrinterCard
         key={printer.id}
         printer={printer}
-        row={fleetRows.get(printer.id)}
+        row={rows[index]}
+        showEmptyFeeds={anyFeeds || (anySupplies && !hasSupplies(rows[index]))}
         levels={spoolLevels.get(printer.id) ?? NO_LEVELS}
         artworkPreference={artworkPreference}
         grouped={grouped}
@@ -439,7 +443,7 @@ export function PrintersPage() {
                 aria-label={uiText("Fleet summary")}
                 className="@container/fleet flex flex-wrap items-center justify-between gap-3"
               >
-                <div className="grid w-full grid-cols-2 overflow-hidden rounded-lg border border-border bg-card @md/fleet:flex @md/fleet:w-auto [&>*]:border-border [&>*:nth-child(even)]:border-l [&>*:nth-child(n+3)]:border-t @md/fleet:[&>*]:border-t-0 @md/fleet:[&>*]:border-l @md/fleet:[&>*:first-child]:border-l-0">
+                <div className="grid w-full grid-cols-2 overflow-hidden rounded-lg border border-border bg-card @md/fleet:flex @md/fleet:w-auto [&>*]:border-border @max-md/fleet:[&>*:nth-child(even)]:border-l @max-md/fleet:[&>*:nth-child(n+3)]:border-t @md/fleet:[&>*:not(:first-child)]:border-l">
                   <FleetMetric
                     label={uiText("Ready")}
                     tone="ready"
@@ -679,8 +683,6 @@ function FleetCameraDialog({ printer, onClose }: { printer: PrinterRead; onClose
   );
 }
 
-type FleetPrinterRow = FleetSummary["printers"][number];
-
 function isPrinterStatus(value: string | undefined): value is PrinterStatus {
   return value !== undefined && Object.hasOwn(STATUS_PRIORITY, value);
 }
@@ -762,6 +764,7 @@ function FleetMetric({
 function FleetPrinterCard({
   printer,
   row,
+  showEmptyFeeds,
   levels,
   artworkPreference,
   grouped,
@@ -772,6 +775,7 @@ function FleetPrinterCard({
 }: {
   printer: PrinterRead;
   row: FleetPrinterRow | undefined;
+  showEmptyFeeds: boolean;
   levels: ReadonlyMap<string, FleetSpoolLevel>;
   artworkPreference: PrinterArtworkPreference;
   grouped: boolean;
@@ -788,25 +792,7 @@ function FleetPrinterCard({
   const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
   const hold = routingHold(printer, row);
   const progress = row?.progress == null ? null : row.progress * 100;
-  // Older servers publish only the display label for each loaded slot.
-  const loadedSlots =
-    row?.loaded_material_slots ??
-    row?.loaded_slots.map((label, index): FleetLoadedSlot => ({
-      slot_key: String(index),
-      label,
-      material_type: null,
-      material_brand: null,
-      spool_filament_id: null,
-      color_hex: null,
-      spool_id: null,
-      spool_name: null,
-      remain_percent: null,
-    })) ??
-    [];
-  const nozzle =
-    row?.nozzle_diameter_mm != null
-      ? uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })
-      : null;
+  const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedFeeds(row).length === 0;
   const model = printer.model_name || printer.detected_model;
   const Heading = grouped ? "h3" : "h2";
   const artworkUrl = printerArtwork(artworkPreference === "model" ? model : null).imageUrl;
@@ -825,7 +811,9 @@ function FleetPrinterCard({
       align="start"
       anchorPoint={menuPoint}
       returnFocusRef={menuOpener}
-      className={grouped ? "w-104 max-w-full shrink-0" : "h-full min-w-0"}
+      className={
+        grouped ? "w-104 max-w-full shrink-0" : "row-span-2 grid min-w-0 grid-rows-subgrid gap-y-0"
+      }
       aria-label={uiText("Printer actions")}
       contentClassName="w-60 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       trigger={
@@ -843,16 +831,18 @@ function FleetPrinterCard({
               openMenu(null, event.currentTarget);
             }
           }}
-          className="group @container/printer-card relative flex h-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground hover:border-border-strong motion-safe:transition-transform duration-fast ease-out motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.99]"
+          className={`group relative min-w-0 overflow-hidden rounded-lg border border-border bg-card text-card-foreground hover:border-border-strong motion-safe:transition-transform duration-fast ease-out motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.99] ${grouped ? "flex h-full flex-col" : "row-span-2 grid grid-rows-subgrid gap-y-0"}`}
         >
-          <div className="flex flex-1 items-stretch">
+          <div
+            className={`@container/printer-card flex items-stretch only:row-span-2 ${emptyFeeds ? "" : "flex-1"}`}
+          >
             {artworkPreference !== "off" && (
               <PrinterCardArtwork key={artworkUrl} url={artworkUrl} model={model} />
             )}
             <div className="grid min-w-0 flex-1 grid-cols-1 content-start gap-3 px-4 py-4 text-xs">
-              <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
-                <div className="min-w-0 grow basis-40">
-                  <Heading className="wrap-anywhere text-lg font-semibold leading-tight tracking-tight">
+              <div className="grid min-w-0 gap-y-1">
+                <div className="flex min-w-0 items-start justify-between gap-3">
+                  <Heading className="min-w-0 wrap-anywhere text-lg font-semibold leading-tight tracking-tight">
                     <Link
                       href={`/printers/${printer.id}`}
                       title={printer.name}
@@ -865,7 +855,12 @@ function FleetPrinterCard({
                       />
                     </Link>
                   </Heading>
-                  <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">
+                  <div className="flex max-w-1/2 shrink-0">
+                    <PrinterStatusBadge status={status} />
+                  </div>
+                </div>
+                <div className="flex min-w-0 items-start justify-between gap-3">
+                  <p className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
                     {providerLabel(printer)}
                     {monitoring && (
                       <>
@@ -876,13 +871,11 @@ function FleetPrinterCard({
                     )}
                     {!grouped && printer.group ? ` · ${printer.group}` : ""}
                   </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
                   {onCamera && (
                     <Button
                       variant="outline"
                       size="xs"
-                      className="relative z-20"
+                      className="relative z-20 shrink-0"
                       aria-label={uiText("View camera for {value1}", { value1: printer.name })}
                       onClick={onCamera}
                     >
@@ -890,7 +883,6 @@ function FleetPrinterCard({
                       {uiText("Camera")}
                     </Button>
                   )}
-                  <PrinterStatusBadge status={status} />
                 </div>
               </div>
               <div className="@container/printer-details">
@@ -950,20 +942,8 @@ function FleetPrinterCard({
               )}
             </div>
           </div>
-          {row && (row.nozzle_diameter_mm !== null || loadedSlots.length > 0 || row.power) && (
-            <div className="space-y-2.5 border-t border-border px-4 py-3">
-              {loadedSlots.length > 0 ? (
-                <FleetFeeds
-                  printerId={printer.id}
-                  slots={loadedSlots}
-                  levels={levels}
-                  detail={nozzle}
-                />
-              ) : (
-                nozzle && <p className="font-mono text-2xs text-muted-foreground">{nozzle}</p>
-              )}
-              {row.power && <FleetPower power={row.power} />}
-            </div>
+          {row && (emptyFeeds || hasSupplies(row)) && (
+            <FleetSupplies row={row} levels={levels} showEmptyFeeds={emptyFeeds} />
           )}
         </article>
       }
