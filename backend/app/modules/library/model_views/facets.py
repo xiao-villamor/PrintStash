@@ -104,6 +104,7 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
         .join(filtered, filtered.c.id == PrintJob.model_id)
         .where(*print_job_predicates(filters))
         .cte("facet_jobs")
+        .prefix_with("MATERIALIZED")
     )
 
     def grouped_branch(facet: str, value, model_id, *, where=()):
