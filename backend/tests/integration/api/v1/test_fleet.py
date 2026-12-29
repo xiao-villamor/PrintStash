@@ -66,7 +66,12 @@ from app.db.models import (
 )
 from app.db.models.energy import Quantity
 from app.modules.identity.auth import create_access_token
-from app.modules.printing import dispatch_leases, fleet, printer_jobs
+from app.modules.printing import (
+    dispatch_leases,
+    fleet,
+    maintenance,
+    printer_jobs,
+)
 from app.modules.printing.observations import LivePrintObservation
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import PrinterProviderClient
@@ -3188,6 +3193,7 @@ class TestFleet:
                 "next_start_at": None,
                 "drain_mode": True,
                 "maintenance": True,
+                "failure_suspected": False,
                 "pending_operator_release": False,
             }
         ]
@@ -3266,7 +3272,7 @@ class TestFleet:
         def _raise(*_args, **_kwargs):
             raise fleet.FleetError("printer_not_found")
 
-        monkeypatch.setattr(fleet, "list_maintenance_windows", _raise)
+        monkeypatch.setattr(maintenance, "list_maintenance_windows", _raise)
         resp = client.get(
             f"/api/v1/fleet/printers/{printer.id}/maintenance-windows",
             headers=auth_headers,
@@ -3274,7 +3280,7 @@ class TestFleet:
         assert resp.status_code == 404
         assert resp.json()["detail"] == "printer_not_found"
 
-        monkeypatch.setattr(fleet, "create_maintenance_window", _raise)
+        monkeypatch.setattr(maintenance, "create_maintenance_window", _raise)
         resp = client.post(
             f"/api/v1/fleet/printers/{printer.id}/maintenance-windows",
             headers=auth_headers,
@@ -3286,14 +3292,14 @@ class TestFleet:
         assert resp.status_code == 404
         assert resp.json()["detail"] == "printer_not_found"
 
-        monkeypatch.setattr(fleet, "list_maintenance_log", _raise)
+        monkeypatch.setattr(maintenance, "list_maintenance_log", _raise)
         resp = client.get(
             f"/api/v1/fleet/printers/{printer.id}/maintenance-log", headers=auth_headers
         )
         assert resp.status_code == 404
         assert resp.json()["detail"] == "printer_not_found"
 
-        monkeypatch.setattr(fleet, "create_maintenance_log", _raise)
+        monkeypatch.setattr(maintenance, "create_maintenance_log", _raise)
         resp = client.post(
             f"/api/v1/fleet/printers/{printer.id}/maintenance-log",
             headers=auth_headers,

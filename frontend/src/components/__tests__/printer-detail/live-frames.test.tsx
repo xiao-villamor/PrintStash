@@ -17,6 +17,7 @@ import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrinterDetailPage } from "@/components/printer-detail";
+import type { PrinterFailureAlerts } from "@/lib/api/failure-alerts";
 import { setEventSocketFactory } from "@/lib/events";
 import { aPrinter } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
@@ -87,6 +88,13 @@ async function openPrinting(tab?: string) {
       routes: {
         "GET /api/v1/printers/4": json(printer),
         "GET /api/v1/printers/4/cameras": json({ detail: "camera_permission_denied" }, 403),
+        "GET /api/v1/printers/4/failure-alerts": json({
+          enabled: false,
+          sensitivity: "normal",
+          status: "off",
+          checked_at: null,
+          alert: null,
+        } satisfies PrinterFailureAlerts),
         "GET /api/v1/printers/4/jobs": json([]),
         "GET /api/v1/printers/4/files": json([]),
         "GET /api/v1/printers/4/console": json([]),

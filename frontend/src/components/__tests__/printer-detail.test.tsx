@@ -42,6 +42,7 @@ import { printerArtwork } from "@/lib/orca-printer-images";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import type { CameraCatalog } from "@/lib/api/printer-cameras";
+import type { PrinterFailureAlerts } from "@/lib/api/failure-alerts";
 import type { MoonrakerConfigRead, PrinterRead, PrinterSnapshot } from "@/types";
 
 /**
@@ -95,6 +96,14 @@ const PRINTING = { print_stats: { state: "printing", print_duration: 60, total_d
 
 const EMPTY_HEATER_HISTORY = { sample_interval_ms: 1000, extruder: [], heater_bed: [] };
 
+const NOT_WATCHED = {
+  enabled: false,
+  sensitivity: "normal",
+  status: "off",
+  checked_at: null,
+  alert: null,
+} satisfies PrinterFailureAlerts;
+
 const cameraAccessDenied = () => json({ detail: "camera_permission_denied" }, 403);
 
 const REPORTED_CONFIG = {
@@ -134,6 +143,7 @@ function renderPrinter(options: RenderAppOptions & { printer?: PrinterRead } = {
     routes: {
       "GET /api/v1/printers/4": json(printer),
       "GET /api/v1/printers/4/cameras": cameraAccessDenied,
+      "GET /api/v1/printers/4/failure-alerts": json(NOT_WATCHED),
       "GET /api/v1/printers/4/jobs": json([]),
       "GET /api/v1/printers/4/files": json([]),
       "GET /api/v1/printers/4/status": json({ state: "ready" }),
@@ -3430,6 +3440,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
         routes: {
           "GET /api/v1/printers/4": json(printer),
           "GET /api/v1/printers/4/cameras": cameraAccessDenied,
+          "GET /api/v1/printers/4/failure-alerts": json(NOT_WATCHED),
           "GET /api/v1/printers/4/jobs": json([]),
           "GET /api/v1/printers/4/files": json([]),
           "GET /api/v1/printers/4/diagnostics": json(aPrinterDiagnostics()),
@@ -3588,6 +3599,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
           return pending.promise;
         },
         "GET /api/v1/printers/5": json(aPrinter({ id: 5, name: "Current machine" })),
+        "GET /api/v1/printers/5/failure-alerts": json(NOT_WATCHED),
         "GET /api/v1/printers/5/jobs": json([]),
         "GET /api/v1/printers/5/files": json([
           aPrinterFile({ printer_id: 5, remote_filename: "current.gcode" }),
@@ -3633,6 +3645,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
     renderApp(<PrinterDetailPage printerId={4} />, {
       routes: {
         "GET /api/v1/printers/4/cameras": cameraAccessDenied,
+        "GET /api/v1/printers/4/failure-alerts": json(NOT_WATCHED),
         "GET /api/v1/printers/4": () =>
           ++reads === 1
             ? json({ detail: "temporarily_unavailable" }, 503)
@@ -3769,6 +3782,7 @@ describe("PrinterDetailPage state lifetimes", () => {
     const previous = FakeSocket.latest;
     app.route({
       "GET /api/v1/printers/8": json(NEXT_PRINTER),
+      "GET /api/v1/printers/8/failure-alerts": json(NOT_WATCHED),
       "GET /api/v1/printers/8/cameras": cameraAccessDenied,
       "GET /api/v1/printers/8/jobs": json([]),
       "GET /api/v1/printers/8/files": json([aPrinterFile({ id: 81, printer_id: 8 })]),

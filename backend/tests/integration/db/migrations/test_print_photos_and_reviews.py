@@ -23,7 +23,7 @@ from tests.factories.analytics import build_statistics_vault
 from tests.factories.migration_rows import orm_writable
 
 _PREVIOUS = "39a518949a92"
-_REVISION = "3ace9ea792ed"
+_REVISION = "af7786d70197"
 _NEW_TABLES = {
     "automatic_promotions",
     "print_photo_requests",

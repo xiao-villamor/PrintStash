@@ -109,6 +109,7 @@ const JOB_LABELS = {
   "printing.slicer_queue": "slicer.jobLabel",
   "printing.energy_retention": "energy.retentionLabel",
   "printing.discover": "printerDiscovery.section",
+  "printing.failure_watch": "failureAlerts.title",
   "search.caption": "Captions",
   "search.caption_queue": "Caption queue",
   "search.expand": "Search expansion",

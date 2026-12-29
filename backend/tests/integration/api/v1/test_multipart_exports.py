@@ -350,6 +350,10 @@ class TestExportAccess:
         assert response.status_code == 501
         assert _error(response) == "multipart_export_unavailable"
 
+    @pytest.mark.usefixtures("without_native_3mf")
+    def test_asks_for_a_user_before_it_says_so(self, client, a_set):
+        assert client.get(a_set.url).status_code == 401
+
 
 @pytest.mark.usefixtures("native_3mf")
 class TestPlanExport:

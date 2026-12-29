@@ -69,6 +69,12 @@ from tests.factories.capture import (
     capture_source,
     manifest_for_source,
 )
+from tests.factories.failure_alerts import (
+    build_failure_alert,
+    build_failure_detector,
+    build_failure_settings,
+    build_failure_watch,
+)
 from tests.factories.identity import (
     PASSWORD,
     bearer,
@@ -241,6 +247,10 @@ from tests.factories.vault_migrations import (
 )
 
 __all__ = [
+    "build_failure_alert",
+    "build_failure_detector",
+    "build_failure_settings",
+    "build_failure_watch",
     "build_vault_generation",
     "build_vault_migration",
     "build_vault_migration_object",

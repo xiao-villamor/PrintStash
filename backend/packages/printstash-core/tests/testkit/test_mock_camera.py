@@ -133,9 +133,7 @@ class TestPicture:
         assert state["file"] == "part.gcode"
         assert 0 < early < _filament(printer) / 2
 
-    def test_keeps_the_part_until_the_bed_is_cleared(
-        self, printer: TestClient
-    ) -> None:
+    def test_keeps_the_part_until_the_bed_is_cleared(self, printer: TestClient) -> None:
         _control(printer, start=TOWER, progress=0.6, color=ORANGE)
         printer.post("/printer/print/cancel")
         assert _filament(printer) > 100

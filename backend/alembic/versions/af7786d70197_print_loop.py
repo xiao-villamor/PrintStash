@@ -1,9 +1,11 @@
-"""Store what the print loop needs: discovery, slicer jobs, start times and requests.
+"""Store what the print loop needs: discovery, slicer jobs, start times, photos and requests.
 
 New tables hold discovered printers, OctoPrint key requests, prints asked for by a
-slicer, print requests and 3MF exports of a Multipart Model. ``print_jobs`` gains
-its start time and ``share_links`` can point at a collection. Existing rows keep
-their meaning: jobs start as soon as possible and links still open one model.
+slicer, print requests, 3MF exports, print photos, what a person said about a print
+and failure alerts. ``print_jobs`` gains its start time and ``share_links`` can point
+at a collection. Existing rows keep their meaning: jobs start as soon as possible,
+links still open one model and notification channels keep sending text only.
+Printers photograph a print that ends when they have a camera.
 
 A downgrade removes what the previous release cannot read: the new kinds of Job,
 their cursors and notifications, and the links that open a collection. A print that
@@ -12,7 +14,7 @@ which the previous release holds as well.
 
 Revision ID: af7786d70197
 Revises: 39a518949a92
-Create Date: 2026-12-28 16:46:42.476919
+Create Date: 2026-12-28 17:30:52.024600
 
 """
 
@@ -22,6 +24,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 
 from alembic import op
+from app.db import analytics_review_capture_v1
 
 # revision identifiers, used by Alembic.
 revision: str = "af7786d70197"
@@ -151,6 +154,49 @@ def upgrade() -> None:
             sa.PrimaryKeyConstraint("id", name=op.f("pk_printer_discovery_settings")),
         )
         op.create_table(
+            "automatic_promotions",
+            sa.Column("file_id", sa.Integer(), nullable=False),
+            sa.Column("previous_status", sa.Text(), nullable=True),
+            sa.CheckConstraint(
+                "previous_status IN ('known_good', 'needs_test', 'failed', 'archived')",
+                name=op.f("ck_automatic_promotions_previous_status_values"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["file_id"],
+                ["files.id"],
+                name=op.f("fk_automatic_promotions_file_id_files"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("file_id", name=op.f("pk_automatic_promotions")),
+        )
+        op.create_table(
+            "failure_detector",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("url", sa.String(length=512), nullable=False),
+            sa.Column("access_token", sa.Text(), nullable=True),
+            sa.Column("photo_base_url", sa.String(length=512), nullable=False),
+            sa.Column("problem", sa.Text(), nullable=True),
+            sa.Column("checked_at", sa.DateTime(), nullable=True),
+            sa.Column("updated_at", sa.DateTime(), nullable=False),
+            sa.Column("updated_by", sa.Integer(), nullable=True),
+            sa.CheckConstraint(
+                "problem IN ('address_not_allowed', 'unreachable', 'timeout', 'unauthorized', 'photo_unreachable', 'unexpected_answer')",
+                name=op.f("ck_failure_detector_problem_values"),
+            ),
+            sa.CheckConstraint("id = 1", name=op.f("ck_failure_detector_single_row")),
+            sa.CheckConstraint(
+                "problem IS NULL OR checked_at IS NOT NULL",
+                name=op.f("ck_failure_detector_problem_was_checked"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["updated_by"],
+                ["users.id"],
+                name=op.f("fk_failure_detector_updated_by_users"),
+                ondelete="SET NULL",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_failure_detector")),
+        )
+        op.create_table(
             "octoprint_key_requests",
             sa.Column("id", sa.String(length=64), nullable=False),
             sa.Column("owner_user_id", sa.Integer(), nullable=False),
@@ -174,6 +220,33 @@ def upgrade() -> None:
                 unique=False,
             )
 
+        op.create_table(
+            "printer_failure_settings",
+            sa.Column("printer_id", sa.Integer(), nullable=False),
+            sa.Column("enabled", sa.Boolean(), nullable=False),
+            sa.Column("sensitivity", sa.Text(), nullable=False),
+            sa.Column("updated_at", sa.DateTime(), nullable=False),
+            sa.Column("updated_by", sa.Integer(), nullable=True),
+            sa.CheckConstraint(
+                "sensitivity IN ('low', 'normal', 'high')",
+                name=op.f("ck_printer_failure_settings_sensitivity_values"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["printer_id"],
+                ["printers.id"],
+                name=op.f("fk_printer_failure_settings_printer_id_printers"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["updated_by"],
+                ["users.id"],
+                name=op.f("fk_printer_failure_settings_updated_by_users"),
+                ondelete="SET NULL",
+            ),
+            sa.PrimaryKeyConstraint(
+                "printer_id", name=op.f("pk_printer_failure_settings")
+            ),
+        )
         op.create_table(
             "slicer_print_requests",
             sa.Column("upload_job_id", sa.String(length=64), nullable=False),
@@ -303,6 +376,122 @@ def upgrade() -> None:
             )
 
         op.create_table(
+            "print_failure_watches",
+            sa.Column("job_id", sa.Integer(), nullable=False),
+            sa.Column("printer_id", sa.Integer(), nullable=False),
+            sa.Column("due_at", sa.DateTime(), nullable=False),
+            sa.Column("observed_at", sa.DateTime(), nullable=True),
+            sa.Column("watched_s", sa.Float(), nullable=False),
+            sa.Column("recent", sa.Float(), nullable=False),
+            sa.Column("baseline", sa.Float(), nullable=False),
+            sa.Column("dismissals", sa.Integer(), nullable=False),
+            sa.Column("problem", sa.Text(), nullable=True),
+            sa.Column("failures", sa.Integer(), nullable=False),
+            sa.CheckConstraint(
+                "problem IN ('no_camera', 'camera_unavailable', 'detector_unavailable')",
+                name=op.f("ck_print_failure_watches_problem_values"),
+            ),
+            sa.CheckConstraint(
+                "(problem IS NULL) = (failures = 0)",
+                name=op.f("ck_print_failure_watches_problem_counted"),
+            ),
+            sa.CheckConstraint(
+                "dismissals >= 0 AND failures >= 0",
+                name=op.f("ck_print_failure_watches_counts"),
+            ),
+            sa.CheckConstraint(
+                "watched_s >= 0 AND recent BETWEEN 0 AND 1 AND baseline BETWEEN 0 AND 1",
+                name=op.f("ck_print_failure_watches_evidence_range"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_failure_watches_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["printer_id"],
+                ["printers.id"],
+                name=op.f("fk_print_failure_watches_printer_id_printers"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("job_id", name=op.f("pk_print_failure_watches")),
+        )
+        with op.batch_alter_table("print_failure_watches", schema=None) as batch_op:
+            batch_op.create_index(
+                "ix_print_failure_watches_due", ["due_at", "job_id"], unique=False
+            )
+            batch_op.create_index(
+                batch_op.f("ix_print_failure_watches_printer_id"),
+                ["printer_id"],
+                unique=False,
+            )
+
+        op.create_table(
+            "print_photo_requests",
+            sa.Column("job_id", sa.Integer(), nullable=False),
+            sa.Column("finished_at", sa.DateTime(), nullable=False),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_photo_requests_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("job_id", name=op.f("pk_print_photo_requests")),
+        )
+        with op.batch_alter_table("print_photo_requests", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_print_photo_requests_finished_at"),
+                ["finished_at"],
+                unique=False,
+            )
+
+        op.create_table(
+            "print_photos",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("job_id", sa.Integer(), nullable=False),
+            sa.Column("kind", sa.Text(), nullable=False),
+            sa.Column("captured_at", sa.DateTime(), nullable=False),
+            sa.Column("filename", sa.String(length=64), nullable=False),
+            sa.Column("content_type", sa.Text(), nullable=False),
+            sa.Column("size_bytes", sa.Integer(), nullable=False),
+            sa.Column("sha256", sa.String(length=64), nullable=False),
+            sa.Column("width", sa.Integer(), nullable=False),
+            sa.Column("height", sa.Integer(), nullable=False),
+            sa.CheckConstraint(
+                "content_type IN ('image/jpeg', 'image/png')",
+                name=op.f("ck_print_photos_content_type_values"),
+            ),
+            sa.CheckConstraint(
+                "kind IN ('finish', 'alert')", name=op.f("ck_print_photos_kind_values")
+            ),
+            sa.CheckConstraint(
+                "size_bytes > 0 AND width > 0 AND height > 0",
+                name=op.f("ck_print_photos_photo_size_positive"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_photos_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_print_photos")),
+        )
+        with op.batch_alter_table("print_photos", schema=None) as batch_op:
+            batch_op.create_index(
+                "ix_print_photos_job_captured",
+                ["job_id", "captured_at", "id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                "uq_print_photos_finish",
+                ["job_id"],
+                unique=True,
+                sqlite_where=sa.text("kind = 'finish'"),
+                postgresql_where=sa.text("kind = 'finish'"),
+            )
+
+        op.create_table(
             "print_requests",
             sa.Column("id", sa.Integer(), nullable=False),
             sa.Column("share_link_id", sa.Integer(), nullable=False),
@@ -367,6 +556,118 @@ def upgrade() -> None:
             )
 
         op.create_table(
+            "print_reviews",
+            sa.Column("job_id", sa.Integer(), nullable=False),
+            sa.Column("verdict", sa.Text(), nullable=False),
+            sa.Column("failure_category", sa.Text(), nullable=True),
+            sa.Column("reviewed_by", sa.Integer(), nullable=True),
+            sa.Column("reviewed_at", sa.DateTime(), nullable=False),
+            sa.CheckConstraint(
+                "failure_category IN ('adhesion', 'spaghetti', 'clog', 'layer_shift', 'filament_runout', 'power_loss', 'firmware_error', 'user_cancelled', 'unknown')",
+                name=op.f("ck_print_reviews_failure_category_values"),
+            ),
+            sa.CheckConstraint(
+                "verdict = 'bad' OR failure_category IS NULL",
+                name=op.f("ck_print_reviews_review_reason_bad"),
+            ),
+            sa.CheckConstraint(
+                "verdict IN ('good', 'bad')",
+                name=op.f("ck_print_reviews_verdict_values"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_reviews_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["reviewed_by"],
+                ["users.id"],
+                name=op.f("fk_print_reviews_reviewed_by_users"),
+                ondelete="SET NULL",
+            ),
+            sa.PrimaryKeyConstraint("job_id", name=op.f("pk_print_reviews")),
+        )
+        with op.batch_alter_table("print_reviews", schema=None) as batch_op:
+            batch_op.create_index(
+                "ix_print_reviews_bad",
+                ["job_id"],
+                unique=False,
+                sqlite_where=sa.text("verdict = 'bad'"),
+                postgresql_where=sa.text("verdict = 'bad'"),
+            )
+
+        op.create_table(
+            "print_failure_alerts",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("job_id", sa.Integer(), nullable=False),
+            sa.Column("printer_id", sa.Integer(), nullable=False),
+            sa.Column("photo_id", sa.Integer(), nullable=True),
+            sa.Column("raised_at", sa.DateTime(), nullable=False),
+            sa.Column("state", sa.Text(), nullable=False),
+            sa.Column("closed_at", sa.DateTime(), nullable=True),
+            sa.Column("dismissed_by", sa.Integer(), nullable=True),
+            sa.CheckConstraint(
+                "(state = 'open') = (closed_at IS NULL)",
+                name=op.f("ck_print_failure_alerts_closed_once"),
+            ),
+            sa.CheckConstraint(
+                "state = 'dismissed' OR dismissed_by IS NULL",
+                name=op.f("ck_print_failure_alerts_dismissed_by_person"),
+            ),
+            sa.CheckConstraint(
+                "state IN ('open', 'dismissed', 'ended')",
+                name=op.f("ck_print_failure_alerts_state_values"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["dismissed_by"],
+                ["users.id"],
+                name=op.f("fk_print_failure_alerts_dismissed_by_users"),
+                ondelete="SET NULL",
+            ),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_failure_alerts_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["photo_id"],
+                ["print_photos.id"],
+                name=op.f("fk_print_failure_alerts_photo_id_print_photos"),
+                ondelete="SET NULL",
+            ),
+            sa.ForeignKeyConstraint(
+                ["printer_id"],
+                ["printers.id"],
+                name=op.f("fk_print_failure_alerts_printer_id_printers"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_print_failure_alerts")),
+        )
+        with op.batch_alter_table("print_failure_alerts", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_print_failure_alerts_job_id"), ["job_id"], unique=False
+            )
+            batch_op.create_index(
+                batch_op.f("ix_print_failure_alerts_photo_id"),
+                ["photo_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                batch_op.f("ix_print_failure_alerts_printer_id"),
+                ["printer_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                "uq_print_failure_alerts_open",
+                ["job_id"],
+                unique=True,
+                sqlite_where=sa.text("state = 'open'"),
+                postgresql_where=sa.text("state = 'open'"),
+            )
+
+        op.create_table(
             "print_request_jobs",
             sa.Column("print_job_id", sa.Integer(), nullable=False),
             sa.Column("request_id", sa.Integer(), nullable=False),
@@ -400,14 +701,21 @@ def upgrade() -> None:
             )
             batch_op.create_check_constraint(
                 batch_op.f("ck_derivative_group_regenerations_definition_values"),
-                "definition IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+                "definition IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.failure_watch', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'printing.finish_photo', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
             )
 
         with op.batch_alter_table("jobs", schema=None) as batch_op:
             batch_op.drop_constraint(batch_op.f("ck_jobs_kind_values"), type_="check")
             batch_op.create_check_constraint(
                 batch_op.f("ck_jobs_kind_values"),
-                "kind IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+                "kind IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.failure_watch', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'printing.finish_photo', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+            )
+
+        with op.batch_alter_table("notification_channels", schema=None) as batch_op:
+            batch_op.add_column(
+                sa.Column(
+                    "include_photo", sa.Boolean(), server_default="0", nullable=False
+                )
             )
 
         with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
@@ -417,7 +725,7 @@ def upgrade() -> None:
             )
             batch_op.create_check_constraint(
                 batch_op.f("ck_notification_deliveries_event_type_values"),
-                "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'printer_offline', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration', 'print_request_received')",
+                "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'print_failure_suspected', 'printer_offline', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration', 'print_request_received')",
             )
 
         with op.batch_alter_table("print_jobs", schema=None) as batch_op:
@@ -471,13 +779,20 @@ def upgrade() -> None:
                 ),
             )
 
+        with op.batch_alter_table("printers", schema=None) as batch_op:
+            batch_op.add_column(
+                sa.Column(
+                    "photo_on_finish", sa.Boolean(), server_default="1", nullable=False
+                )
+            )
+
         with op.batch_alter_table("reconcile_cursors", schema=None) as batch_op:
             batch_op.drop_constraint(
                 batch_op.f("ck_reconcile_cursors_source_values"), type_="check"
             )
             batch_op.create_check_constraint(
                 batch_op.f("ck_reconcile_cursors_source_values"),
-                "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+                "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.failure_watch', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'printing.finish_photo', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
             )
 
         with op.batch_alter_table("share_links", schema=None) as batch_op:
@@ -486,7 +801,7 @@ def upgrade() -> None:
                 sa.Column(
                     "include_descendants",
                     sa.Boolean(),
-                    server_default=sa.text("false"),
+                    server_default=sa.text("(false)"),
                     nullable=False,
                 )
             )
@@ -494,7 +809,7 @@ def upgrade() -> None:
                 sa.Column(
                     "allow_requests",
                     sa.Boolean(),
-                    server_default=sa.text("false"),
+                    server_default=sa.text("(false)"),
                     nullable=False,
                 )
             )
@@ -528,10 +843,12 @@ def upgrade() -> None:
                 ["id"],
                 ondelete="CASCADE",
             )
+    analytics_review_capture_v1.install(op.get_bind())
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    analytics_review_capture_v1.uninstall(op.get_bind())
     op.execute(
         "UPDATE print_jobs SET hold_reason = 'feed_state_unknown' "
         "WHERE hold_reason = 'start_window_missed' "
@@ -544,19 +861,19 @@ def downgrade() -> None:
     op.execute("DELETE FROM share_links WHERE collection_id IS NOT NULL")
     op.execute(
         "DELETE FROM reconcile_cursors "
-        "WHERE source IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+        "WHERE source IN ('library.export_cleanup', 'library.multipart_export', 'printing.failure_watch', 'printing.slicer_queue', 'printing.discover', 'printing.finish_photo', 'sharing.request_retention')"
     )
     op.execute(
         "DELETE FROM notification_deliveries "
-        "WHERE event_type IN ('print_request_received')"
+        "WHERE event_type IN ('print_failure_suspected', 'print_request_received')"
     )
     op.execute(
         "DELETE FROM jobs "
-        "WHERE kind IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+        "WHERE kind IN ('library.export_cleanup', 'library.multipart_export', 'printing.failure_watch', 'printing.slicer_queue', 'printing.discover', 'printing.finish_photo', 'sharing.request_retention')"
     )
     op.execute(
         "DELETE FROM derivative_group_regenerations "
-        "WHERE definition IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+        "WHERE definition IN ('library.export_cleanup', 'library.multipart_export', 'printing.failure_watch', 'printing.slicer_queue', 'printing.discover', 'printing.finish_photo', 'sharing.request_retention')"
     )
     with _preserve_sqlite_triggers():
         with op.batch_alter_table("share_links", schema=None) as batch_op:
@@ -590,6 +907,9 @@ def downgrade() -> None:
                 batch_op.f("ck_reconcile_cursors_source_values"),
                 "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.backfill', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
             )
+
+        with op.batch_alter_table("printers", schema=None) as batch_op:
+            batch_op.drop_column("photo_on_finish")
 
         with op.batch_alter_table("print_jobs", schema=None) as batch_op:
             batch_op.drop_index(
@@ -642,6 +962,9 @@ def downgrade() -> None:
                 "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'printer_offline', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration')",
             )
 
+        with op.batch_alter_table("notification_channels", schema=None) as batch_op:
+            batch_op.drop_column("include_photo")
+
         with op.batch_alter_table("jobs", schema=None) as batch_op:
             batch_op.drop_constraint(batch_op.f("ck_jobs_kind_values"), type_="check")
             batch_op.create_check_constraint(
@@ -665,6 +988,25 @@ def downgrade() -> None:
             batch_op.drop_index(batch_op.f("ix_print_request_jobs_request_id"))
 
         op.drop_table("print_request_jobs")
+        with op.batch_alter_table("print_failure_alerts", schema=None) as batch_op:
+            batch_op.drop_index(
+                "uq_print_failure_alerts_open",
+                sqlite_where=sa.text("state = 'open'"),
+                postgresql_where=sa.text("state = 'open'"),
+            )
+            batch_op.drop_index(batch_op.f("ix_print_failure_alerts_printer_id"))
+            batch_op.drop_index(batch_op.f("ix_print_failure_alerts_photo_id"))
+            batch_op.drop_index(batch_op.f("ix_print_failure_alerts_job_id"))
+
+        op.drop_table("print_failure_alerts")
+        with op.batch_alter_table("print_reviews", schema=None) as batch_op:
+            batch_op.drop_index(
+                "ix_print_reviews_bad",
+                sqlite_where=sa.text("verdict = 'bad'"),
+                postgresql_where=sa.text("verdict = 'bad'"),
+            )
+
+        op.drop_table("print_reviews")
         with op.batch_alter_table("print_requests", schema=None) as batch_op:
             batch_op.drop_index(batch_op.f("ix_print_requests_token_hash"))
             batch_op.drop_index("ix_print_requests_state_id")
@@ -673,6 +1015,24 @@ def downgrade() -> None:
             batch_op.drop_index(batch_op.f("ix_print_requests_closed_at"))
 
         op.drop_table("print_requests")
+        with op.batch_alter_table("print_photos", schema=None) as batch_op:
+            batch_op.drop_index(
+                "uq_print_photos_finish",
+                sqlite_where=sa.text("kind = 'finish'"),
+                postgresql_where=sa.text("kind = 'finish'"),
+            )
+            batch_op.drop_index("ix_print_photos_job_captured")
+
+        op.drop_table("print_photos")
+        with op.batch_alter_table("print_photo_requests", schema=None) as batch_op:
+            batch_op.drop_index(batch_op.f("ix_print_photo_requests_finished_at"))
+
+        op.drop_table("print_photo_requests")
+        with op.batch_alter_table("print_failure_watches", schema=None) as batch_op:
+            batch_op.drop_index(batch_op.f("ix_print_failure_watches_printer_id"))
+            batch_op.drop_index("ix_print_failure_watches_due")
+
+        op.drop_table("print_failure_watches")
         with op.batch_alter_table("multipart_exports", schema=None) as batch_op:
             batch_op.drop_index("ix_multipart_exports_owner_created")
             batch_op.drop_index(batch_op.f("ix_multipart_exports_multipart_model_id"))
@@ -691,10 +1051,13 @@ def downgrade() -> None:
             batch_op.drop_index(batch_op.f("ix_slicer_print_requests_api_key_id"))
 
         op.drop_table("slicer_print_requests")
+        op.drop_table("printer_failure_settings")
         with op.batch_alter_table("octoprint_key_requests", schema=None) as batch_op:
             batch_op.drop_index(batch_op.f("ix_octoprint_key_requests_owner_user_id"))
 
         op.drop_table("octoprint_key_requests")
+        op.drop_table("failure_detector")
+        op.drop_table("automatic_promotions")
         op.drop_table("printer_discovery_settings")
         op.drop_table("printer_discovery_ranges")
         op.drop_table("printer_discovery_detectors")

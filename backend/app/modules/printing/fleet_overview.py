@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import cast
 
-from sqlalchemy import ColumnElement, and_, case, false, func, or_, true
+from sqlalchemy import CTE, ColumnElement, and_, case, false, func, or_, true
 from sqlalchemy import select as sql_select
 from sqlalchemy.orm import QueryableAttribute, lazyload, load_only
 from sqlmodel import Session, col, select
@@ -18,6 +18,7 @@ from app.db.models import (
     PrinterPermission,
     PrinterRole,
     PrinterStatus,
+    PrintFailureAlert,
     PrintJob,
     PrintJobState,
     User,
@@ -32,6 +33,7 @@ from app.modules.identity.printer_rbac import role_allows
 from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.media.thumbnail_urls import thumb_url
 from app.modules.printing import start_schedule
+from app.modules.printing.failure_alerts.alerts import open_alerts
 from app.modules.printing.observations import LivePrintObservation, active_prints
 from app.modules.printing.queue_page import queue_order
 from app.schemas.fleet import (
@@ -54,11 +56,12 @@ _BLOCKED_QUEUE = and_(
     ),
 )
 _ATTENTION_ORDER = {
-    FleetAttentionKind.DISPATCH_OUTCOME_UNKNOWN: 0,
-    FleetAttentionKind.ERROR: 1,
-    FleetAttentionKind.PAUSED: 2,
-    FleetAttentionKind.PENDING_RELEASE: 3,
-    FleetAttentionKind.BLOCKED: 4,
+    FleetAttentionKind.FAILURE_SUSPECTED: 0,
+    FleetAttentionKind.DISPATCH_OUTCOME_UNKNOWN: 1,
+    FleetAttentionKind.ERROR: 2,
+    FleetAttentionKind.PAUSED: 3,
+    FleetAttentionKind.PENDING_RELEASE: 4,
+    FleetAttentionKind.BLOCKED: 5,
 }
 
 
@@ -209,6 +212,27 @@ def focused_job(
     return job if model is not None and model.id == job.model_id else None
 
 
+def _suspected_failures(
+    session: Session, printers: CTE
+) -> list[tuple[PrintFailureAlert, PrintJob, str]]:
+    found = open_alerts(session)
+    if not found:
+        return []
+    names = {
+        printer_id: name
+        for printer_id, name in session.execute(
+            sql_select(printers.c.id, printers.c.name).where(
+                printers.c.id.in_([alert.printer_id for alert, _ in found])
+            )
+        )
+    }
+    return [
+        (alert, job, names[alert.printer_id])
+        for alert, job in found
+        if alert.printer_id in names
+    ][:_LIMIT]
+
+
 def read_overview(
     session: Session,
     user: User,
@@ -239,6 +263,7 @@ def read_overview(
         )
         .limit(_LIMIT)
     ).all()
+    suspected = _suspected_failures(session, printers)
     statement, kind = _attention_jobs(user)
     incident_jobs = session.execute(
         statement.where(col(PrintJob.id).in_(_attention_candidates()))
@@ -286,7 +311,12 @@ def read_overview(
     models = _authorized_job_models(
         session,
         user,
-        [*(row[0] for row in incident_jobs), *current.values(), *upcoming.values()],
+        [
+            *(job for _, job, _ in suspected),
+            *(row[0] for row in incident_jobs),
+            *current.values(),
+            *upcoming.values(),
+        ],
     )
 
     attention = [
@@ -298,6 +328,15 @@ def read_overview(
         )
         for row in incident_printers
     ]
+    attention.extend(
+        FleetAttentionRead(
+            kind=FleetAttentionKind.FAILURE_SUSPECTED,
+            updated_at=alert.raised_at,
+            printer=FleetOverviewPrinter(id=alert.printer_id, name=name),
+            job=_job(job, models, now),
+        )
+        for alert, job, name in suspected
+    )
     attention.extend(
         FleetAttentionRead(
             kind=FleetAttentionKind(reason),

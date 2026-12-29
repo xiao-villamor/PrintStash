@@ -57,6 +57,7 @@ class LostCredentialKind(StrEnum):
     PRINTER = "printer"
     CAMERA = "camera"
     ENERGY_METER = "energy_meter"
+    FAILURE_DETECTOR = "failure_detector"
     STORAGE_CONNECTION = "storage_connection"
     STORAGE_MIGRATION = "storage_migration"
     NOTIFICATION_CHANNEL = "notification_channel"

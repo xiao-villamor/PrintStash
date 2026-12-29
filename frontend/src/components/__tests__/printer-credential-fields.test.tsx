@@ -33,7 +33,7 @@ function renderBambu(compact: boolean) {
 }
 
 describe("PrinterCredentialFields for Bambu", () => {
-  it("says where the serial and the access code are", () => {
+  it("says where to read what it asks for", () => {
     renderBambu(false);
     expect(screen.getByLabelText("Printer serial")).toHaveAccessibleDescription(
       "Shown in the device information on the printer.",

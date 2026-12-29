@@ -8,6 +8,7 @@ export type NotificationEvent =
   | "print_failed"
   | "print_cancelled"
   | "print_request_received"
+  | "print_failure_suspected"
   | "printer_offline"
   | "storage_regression"
   | "storage_recovery"

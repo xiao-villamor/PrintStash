@@ -1,5 +1,5 @@
 import { ListOrdered, Pause, Play, Square } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 import { CommandReceipt } from "@/components/printer-controls";
 import { PrinterProgress } from "@/components/printer-progress";
@@ -164,6 +164,7 @@ export function PrinterCurrentWork({
   availability,
   tabs,
   onAddJob,
+  notice,
 }: {
   printer: PrinterRead;
   telemetry: PrinterTelemetry;
@@ -172,6 +173,7 @@ export function PrinterCurrentWork({
   availability: ReturnType<typeof printerControlAvailability>;
   tabs: PrinterTabs;
   onAddJob: () => void;
+  notice?: ReactNode;
 }) {
   const { access, capabilities, provider } = printer;
   const bambu = provider === "bambu_lan";
@@ -251,6 +253,7 @@ export function PrinterCurrentWork({
       )}
       <CommandReceipt receipt={commands.receipts.job} pending={commands.pending === "job"} />
       {activeState && <PrintProgress provider={provider} snapshot={telemetry.snapshot} />}
+      {notice}
       <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
         <p className="min-w-0 break-words text-xs text-muted-foreground">
           {next

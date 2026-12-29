@@ -57,6 +57,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.printing.discovery import jobs as discovery_jobs
     from app.modules.printing.energy import jobs as energy_jobs
     from app.modules.printing.expenses import jobs as settlement_jobs
+    from app.modules.printing.failure_alerts import jobs as failure_alert_jobs
     from app.modules.sharing import jobs as sharing_jobs
     from app.modules.sources import external_library
     from app.modules.storage import jobs as storage_jobs
@@ -100,6 +101,7 @@ def definitions() -> list[JobDefinition]:
         settlement_jobs.definition(),
         *energy_jobs.definitions(),
         *discovery_jobs.definitions(),
+        failure_alert_jobs.definition(),
         attempt_backfill.definition(),
         finish_photos.definition(),
         *identity_jobs.definitions(),

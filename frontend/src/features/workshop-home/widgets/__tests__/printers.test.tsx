@@ -31,6 +31,7 @@ function printer(id: number, over: Partial<Row> = {}): Row {
     drain_mode: false,
     maintenance: false,
     pending_operator_release: false,
+    failure_suspected: false,
     ...over,
   };
 }

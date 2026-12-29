@@ -96,7 +96,7 @@ class _DialingBackend(AsyncNetworkBackend):
 
 
 def _dialing(transport: httpx.AsyncHTTPTransport) -> httpx.AsyncHTTPTransport:
-    pool: Any = transport._pool
+    pool: Any = transport._pool  # pyright: ignore[reportPrivateUsage]
     pool._network_backend = _DialingBackend(pool._network_backend)
     return transport
 
@@ -108,10 +108,11 @@ def http_transport(**options: Any) -> httpx.AsyncHTTPTransport:
 def http_client(**options: Any) -> httpx.AsyncClient:
     """Build a client for a printer. A transport passed in is used as it is."""
     client = httpx.AsyncClient(**options)
-    if isinstance(client._transport, httpx.AsyncHTTPTransport) and (
-        options.get("transport") is None
+    transport = client._transport  # pyright: ignore[reportPrivateUsage]
+    if options.get("transport") is None and isinstance(
+        transport, httpx.AsyncHTTPTransport
     ):
-        _dialing(client._transport)
+        _dialing(transport)
     return client
 
 

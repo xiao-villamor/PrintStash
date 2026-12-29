@@ -367,6 +367,7 @@ describe("FleetQueuePanel", () => {
       drain_mode: false,
       maintenance: false,
       pending_operator_release: false,
+      failure_suspected: false,
     };
     renderQueuePanel({
       printers: [first, second, aFlashforgePrinter({ id: 3 })],
@@ -390,6 +391,7 @@ describe("FleetQueuePanel", () => {
             current_job_name: null,
             next_job_name: null,
             pending_operator_release: true,
+            failure_suspected: false,
           },
         ],
       }),
@@ -444,6 +446,7 @@ describe("FleetQueuePanel", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: false,
+            failure_suspected: false,
           },
         ],
       }),
