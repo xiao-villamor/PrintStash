@@ -44,6 +44,7 @@ from app.api.v1 import (
     print_requests,
     print_reviews,
     printer_cameras,
+    printer_card,
     printer_config_files,
     printer_diagnostics,
     printer_discovery,
@@ -123,6 +124,7 @@ api_router.include_router(cost_lots.router)
 api_router.include_router(cost_reports.router)
 api_router.include_router(attempt_receipts.router)
 api_router.include_router(printer_diagnostics.router)
+api_router.include_router(printer_card.router)
 api_router.include_router(printers.router)
 api_router.include_router(printer_config_files.router)
 api_router.include_router(printer_inspection.router)

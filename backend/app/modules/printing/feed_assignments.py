@@ -26,6 +26,7 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.media.sliced_gcode import plate_requirements
+from app.modules.printing import start_options
 from app.modules.printing.materials import read_material_state
 from app.schemas.feed_assignments import FeedSelection
 
@@ -186,6 +187,7 @@ def project_feeds(session: Session, job: PrintJob) -> ProjectFeeds:
             )
             for row in selections
         ),
+        options=start_options.chosen_for(session, job.id),
     )
 
 

@@ -4,6 +4,7 @@ from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
 from printstash_core.printers.bambu_families import StartBlock
+from printstash_core.printers.bambu_start_options import StartOption
 from printstash_core.printers.catalog import SETUP_OPTIONS
 from printstash_core.printers.creality_lan import creality_address
 from printstash_core.printers.monitoring import monitor_address
@@ -35,6 +36,7 @@ from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
+from app.schemas.start_options import StartOptions
 
 
 def validate_remote_filename_value(value: Optional[str]) -> Optional[str]:
@@ -361,6 +363,7 @@ class PrinterRead(EditingBase):
     detected_model: Optional[str] = None
     capabilities: PrinterCapabilities
     start_block: StartBlock | None = None
+    start_options: list[StartOption] = Field(default_factory=list)
     access: PrinterAccess
     notes: Optional[str] = None
     group: Optional[str] = None
@@ -396,6 +399,7 @@ class SendToPrinter(SpoolPlanRequest):
 
     model_config = ConfigDict(extra="forbid")
 
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     start_print: bool = False
@@ -414,6 +418,7 @@ class StartPrinterFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     remote_filename: str = Field(min_length=1, max_length=512)
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: Optional[int] = Field(default=None, gt=0)
 
     @field_validator("remote_filename")
