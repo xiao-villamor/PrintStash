@@ -5,7 +5,7 @@ import { PrinterConsole } from "@/components/printer-console";
 import { MachineIdentity, MachineMaterials } from "@/components/printer-machine";
 import { PartCoolingFan } from "@/components/printer-telemetry";
 import { MachineControls } from "@/features/printers/bambu";
-import { ThisPrinter } from "@/features/printers/observed";
+import { PrinterMaintenance, ThisPrinter } from "@/features/printers/observed";
 import { finiteReading } from "@/features/printers/telemetry";
 import type { PrinterRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -83,6 +83,7 @@ export function PrinterStatusRail({
           <PartCoolingFan speed={snapshot.fan?.speed} />
         </div>
       )}
+      <PrinterMaintenance snapshot={snapshot} />
       <ThisPrinter printer={printer} snapshot={snapshot} />
     </aside>
   );

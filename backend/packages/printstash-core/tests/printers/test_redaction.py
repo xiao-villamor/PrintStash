@@ -206,6 +206,46 @@ class TestPrinterMessages:
             2,
         )
 
+    def test_a_bambu_report_keeps_the_numbers_of_each_nozzle(self):
+        warm, impossible = 220 << 16 | 218, 3221225994
+        extruder = {
+            "state": 0x12112,
+            "info": [{"id": 0, "temp": impossible}, {"id": 1, "temp": warm, "sn": "x"}],
+        }
+
+        found = redact(
+            BAMBU_MESSAGE, {"print": {"device": {"extruder": extruder}}}, SECRETS
+        )
+
+        assert found.value == {
+            "print": {
+                "device": {
+                    "extruder": {
+                        "state": 0x112,
+                        "info": [{"id": 0}, {"id": 1, "temp": warm}],
+                    }
+                }
+            }
+        }
+
+    def test_a_status_keeps_both_nozzles_beside_its_maintenance(self):
+        status = {
+            "temperature_sensor nozzle T1": {
+                "side": "left",
+                "temperature": 218,
+                "target": 220,
+            },
+            "toolhead": {"extruder": "extruder1"},
+            "faults": {
+                "active": [],
+                "maintenance": [
+                    {"code": "0501_0400_0003_0007", "task": "clean_air_filter"}
+                ],
+            },
+        }
+
+        assert redact(STATUS, status, SECRETS).value == status
+
     def test_the_firmware_answer_keeps_versions_without_the_serials_beside_them(self):
         modules = [
             {"name": "ota", "sw_ver": "01.09.01.00", "sn": SERIAL},

@@ -471,6 +471,29 @@ export type PrinterFault = {
   cause: FaultCause | null;
 };
 
+export type MaintenanceTask =
+  | "clean_carbon_rods"
+  | "lubricate_lead_screws"
+  | "lubricate_linear_rods"
+  | "lubricate_rails"
+  | "clean_hotend_changer"
+  | "check_hotend_latch"
+  | "clean_air_filter"
+  | "clean_laser"
+  | "replace_air_filter";
+
+/** Upkeep the printer asks for until a person confirms it there. It is not a fault. */
+export type PrinterUpkeep = { code: string; task: MaintenanceTask };
+
+export type NozzleSide = "left" | "right";
+
+/** One nozzle of a printer with several. Null is a value the printer did not report. */
+export type NozzleReading = {
+  side?: NozzleSide | null;
+  temperature?: number | null;
+  target?: number | null;
+};
+
 export type AmsModel =
   | "ams"
   | "ams_lite"
@@ -529,7 +552,7 @@ export interface PrinterSnapshot {
     stage?: PrintStage | null;
   };
   print_objects?: { count: number; skipped: number };
-  faults?: { active: readonly PrinterFault[] };
+  faults?: { active: readonly PrinterFault[]; maintenance: readonly PrinterUpkeep[] };
   material_units?: { units: readonly MaterialUnitCondition[] };
   device?: PrinterDeviceFacts;
   virtual_sdcard?: {
@@ -554,7 +577,7 @@ export interface PrinterSnapshot {
     homed_axes?: string;
     axis_minimum?: number[];
     axis_maximum?: number[];
-    extruder?: string;
+    extruder?: string | null;
   };
   idle_timeout?: { state?: string };
   webhooks?: { state?: string; state_message?: string };
@@ -562,6 +585,7 @@ export interface PrinterSnapshot {
   // Moonraker, Bambu and OctoPrint), so the snapshot stays open — but open to
   // JSON, not to `any`.
   [key: string]: ProviderJsonValue;
+  [key: `temperature_sensor nozzle T${number}`]: NozzleReading | undefined;
 }
 
 export interface PrinterStatusResponse {
