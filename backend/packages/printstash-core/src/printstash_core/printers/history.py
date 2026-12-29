@@ -116,8 +116,8 @@ class ProviderRun:
     # The spools each inventory provider tracked, at most one entry each.
     spools: tuple[RunSpools, ...] = ()
     energy_fields: tuple[RunEnergyField, ...] = ()
-    # The printer stopped recording here, and the print may have gone on.
     cut_short: bool = False
+    """The printer stopped recording here, and the print may have gone on."""
 
     def without_end(self) -> Self:
         """The run without the facts that only its end could settle."""
