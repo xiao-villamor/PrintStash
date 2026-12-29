@@ -260,6 +260,7 @@ def start(
     stale window.
     """
     global _runtime
+    from app.modules.printing.history_sync import mark_all_unread
     from app.modules.work import events
     from app.modules.work.jobs import jobs
 
@@ -277,6 +278,7 @@ def start(
         role=settings.process_role,
         lanes=list(catalog.lanes) if lanes is None else lanes,
     )
+    mark_all_unread()
     engine.launch(listen_lanes=lanes)
     if sole_api:
         retired = executors.retire_predecessors()

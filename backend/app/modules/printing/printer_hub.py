@@ -526,6 +526,7 @@ class PrinterHub:
                     raise ProviderError(
                         "provider_invalid_response", code="provider_invalid_response"
                     )
+                await self._wait_for_history(printer_id)
                 if initial_status:
                     await self._handle_status(
                         printer_id,
@@ -576,6 +577,19 @@ class PrinterHub:
                     if not keep_live_run:
                         self._clear_live_print(printer_id)
                         self._runs.last_writes.pop(printer_id, None)
+
+    async def _wait_for_history(self, printer_id: int) -> None:
+        """Keep the queue off the bed before the status can say ready.
+
+        The read itself is requested once the live run is known, so that both
+        do not record the same print.
+        """
+        if printer_id in self._history_requested or not begin_mutating_operation():
+            return
+        try:
+            await asyncio.to_thread(history_sync.mark_unread, printer_id)
+        finally:
+            end_mutating_operation()
 
     async def _request_history_after_connect(self, printer_id: int) -> None:
         """Ask for a history read once per connection.

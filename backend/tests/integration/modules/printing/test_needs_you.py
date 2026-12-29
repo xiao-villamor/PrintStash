@@ -10,7 +10,14 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from printstash_core.printers import PrintCommandFailure, PrintStage, ProviderError
+from printstash_core.printers import (
+    HistoryPage,
+    PrintCommandFailure,
+    PrintStage,
+    ProviderError,
+    ProviderRun,
+    RunOutcome,
+)
 from printstash_core.printers.bambu_controls import ControlRefusal, refuse
 from printstash_core.printers.faults import FaultCause
 from printstash_core.printers.native_queue import NativeQueue
@@ -33,10 +40,12 @@ from app.db.models import (
     ScheduleHoldReason,
     StartMode,
 )
+from app.db.stored_ids import stored_id
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.printing import (
     fleet,
     fleet_overview,
+    history_sync,
     needs_you,
     printer_jobs,
     start_schedule,
@@ -478,6 +487,47 @@ class TestReleaseBed:
             build_print_job(db_session, artifact, printer=printer, **waiting)
 
         hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert notices() == expected
+
+    @pytest.mark.parametrize(
+        ("waiting", "expected"),
+        [
+            pytest.param({}, [{"need": "release_bed", "waiting": 1}], id="waiting"),
+            pytest.param(
+                {"hold_reason": ScheduleHoldReason.WINDOW_MISSED}, [], id="on-hold"
+            ),
+            pytest.param(None, [], id="nothing-queued"),
+        ],
+    )
+    def test_a_part_that_history_tells_of_follows_the_same_rule_once(
+        self, db_session, artifact, notices, monkeypatch, waiting, expected
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        printer = build_printer(
+            db_session, operator_release_required=True, created_at=utcnow() - 9 * HOUR
+        )
+        if waiting is not None:
+            build_print_job(db_session, artifact, printer=printer, **waiting)
+        runs = [
+            ProviderRun(
+                filename="away.gcode",
+                started_at=utcnow() - hours * HOUR,
+                finished_at=utcnow() - (hours - 1) * HOUR,
+                outcome=RunOutcome.COMPLETED,
+                status="completed",
+            )
+            for hours in (4, 2)
+        ]
+
+        class History:
+            async def print_history(self, *, since, limit) -> HistoryPage:
+                after = [run for run in runs if run.started_at > since]
+                return HistoryPage(tuple(after[:limit]), complete=len(after) <= limit)
+
+        for _ in range(2):
+            history_sync.mark_unread(stored_id(printer))
+            history_sync.sync_printer(stored_id(printer), lambda _printer: History())
 
         assert notices() == expected
 

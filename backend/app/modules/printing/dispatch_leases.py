@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from printstash_core.printers import LastRun
 from printstash_core.printers.models import ProviderError, StartRefusal
-from sqlalchemy import and_, case, delete, inspect, literal, or_, update
+from sqlalchemy import and_, case, delete, func, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
@@ -30,7 +30,10 @@ from app.db.models import (
     StockReason,
     User,
 )
-from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
+from app.db.models.printing import (
+    ACTIVE_PRINT_STATE_PREDICATE,
+    PENDING_RELEASE_PREDICATE,
+)
 from app.db.models.production_attempts import TERMINAL
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
@@ -58,6 +61,13 @@ The longest wait in a published recording is three and a half minutes.
 INTERRUPTED_BEFORE_START = "dispatch_interrupted_before_start"
 REVISION_UNAVAILABLE = "revision_unavailable"
 _ON_THE_BED = (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
+_STARTED_AT_THE_PRINTER = ("external", "printer_history")
+_RELEASES_LOOKED_AT = 100
+"""How many of the printer's last prints are searched for a release.
+
+It bounds the read on a long history. A release given after an unseen run belongs
+to one of the last prints before it.
+"""
 
 
 @dataclass(frozen=True)
@@ -730,7 +740,7 @@ def _queue_would_print_next(printer: Printer) -> bool:
     )
 
 
-def hold_bed(job: PrintJob, printer: Printer | None, *, seen_running: bool) -> None:
+def hold_bed(job: PrintJob, printer: Printer | None, *, part_left: bool) -> None:
     """Keep the next print off a bed that an ended one may still occupy.
 
     Every path that ends a managed print which reached the printer calls this,
@@ -739,10 +749,11 @@ def hold_bed(job: PrintJob, printer: Printer | None, *, seen_running: bool) -> N
     does a print that vanished, as after a power cut. A bed the operator already
     answered for is not asked about again when history later explains the print.
 
-    A print started at the printer leaves a part too. It holds the bed only if
-    PrintStash saw it running (``seen_running``), because history can bring
-    prints whose bed was cleared long ago, and only where the queue would start
-    the next one. A run that replaced it shows that somebody cleared the bed.
+    A print started at the printer leaves a part too. It holds the bed only where
+    the queue would start the next one, and only with evidence that its part may
+    still be there (``part_left``): PrintStash saw it running, or
+    ``hold_bed_of_last_run`` found nothing that cleared the bed since. A run that
+    replaced it shows that somebody cleared the bed.
     """
     if (
         job.state in TERMINAL
@@ -752,9 +763,7 @@ def hold_bed(job: PrintJob, printer: Printer | None, *, seen_running: bool) -> N
             printer.operator_release_required
             or printer.provider in MONITORING_PROVIDERS
         )
-        and (
-            job.source == "vault" or (seen_running and _queue_would_print_next(printer))
-        )
+        and (job.source == "vault" or (part_left and _queue_would_print_next(printer)))
     ):
         job.operator_gate_state = OperatorGateState.PENDING
 
@@ -770,28 +779,131 @@ def bed_used_since(session: Session, job: PrintJob) -> bool:
     """
     if job.started_at is None:
         return False
+    return _another_print_reached_the_bed(
+        session,
+        job,
+        job.started_at,
+        PrintJob.source == "vault",
+        col(PrintJob.started_at) > job.started_at,
+    )
+
+
+def _another_print_reached_the_bed(
+    session: Session, job: PrintJob, since: datetime, *which: ColumnElement[bool] | bool
+) -> bool:
     ran = or_(
         col(PrintJob.state) == PrintJobState.COMPLETED,
         col(PrintJob.error) == PROVIDER_JOB_DISAPPEARED,
         col(PrintJob.provider_started_at).is_not(None),
         col(PrintJob.operator_gate_state) != OperatorGateState.NOT_REQUIRED,
     )
-    later = (
+    others = (
         select(PrintJob.id)
         .where(
             PrintJob.printer_id == job.printer_id,
-            PrintJob.source == "vault",
             col(PrintJob.id) != job.id,
-            col(PrintJob.started_at) > job.started_at,
+            *which,
             live(PrintJob),
         )
         .limit(1)
     )
-    ended = later.where(col(PrintJob.finished_at) > job.started_at, ran)
-    running = later.where(
+    ended = others.where(col(PrintJob.finished_at) > since, ran)
+    running = others.where(
         ACTIVE_PRINT_STATE_PREDICATE, col(PrintJob.state).in_(_ON_THE_BED)
     )
     return any(session.exec(query).first() is not None for query in (ended, running))
+
+
+@dataclass(frozen=True)
+class LastRunOnBed:
+    """The newest run a read of the printer's history brought, on its clock.
+
+    ``read_before`` is when PrintStash last read that history to its end, on its
+    own clock. The run was not there yet, so it ended after that.
+    """
+
+    started_at: datetime
+    finished_at: datetime | None
+    read_before: datetime | None
+
+    def later_than(self, moment: datetime) -> datetime:
+        """The earliest time on PrintStash's clock that is surely after ``moment``.
+
+        A slow printer clock dates the run too early, and what came before it
+        would then look later.
+        """
+        return max(moment, self.read_before or moment)
+
+
+def hold_bed_of_last_run(
+    session: Session, printer: Printer, job: PrintJob | None, run: LastRunOnBed
+) -> bool:
+    """Hold the bed for the last run in the printer's history, if nobody saw it end.
+
+    PrintStash learns of such a run after it ended, so only what happened since
+    can tell whether its part is still there. A print that began after it, or a
+    release given after it ended, shows that the bed was cleared. Without either,
+    the next queued print waits. Every older run was cleared away for this one, so
+    a hold that an earlier read left on one is withdrawn.
+
+    ``job`` is the record of the run, or None when no job shows it any more. A
+    print PrintStash sent follows ``hold_bed`` alone, and one that a person logged
+    has been seen by that person. Returns whether the bed is held from now on.
+    """
+    if not printer.operator_release_required:
+        return False
+    older = select(PrintJob).where(
+        PrintJob.printer_id == printer.id,
+        PENDING_RELEASE_PREDICATE,
+        col(PrintJob.source).in_(_STARTED_AT_THE_PRINTER),
+        func.coalesce(PrintJob.provider_started_at, PrintJob.started_at)
+        < run.started_at,
+        live(PrintJob),
+    )
+    for replaced in session.exec(older.with_for_update()).all():
+        if job is None or replaced.id != job.id:
+            replaced.operator_gate_state = OperatorGateState.NOT_REQUIRED
+            replaced.updated_at = utcnow()
+            session.add(replaced)
+    if (
+        job is None
+        or job.source not in _STARTED_AT_THE_PRINTER
+        or job.operator_gate_state is not OperatorGateState.NOT_REQUIRED
+        or _cleared_since(session, job, run)
+    ):
+        return False
+    hold_bed(job, printer, part_left=True)
+    session.add(job)
+    return job.operator_gate_state is OperatorGateState.PENDING
+
+
+def _cleared_since(session: Session, job: PrintJob, run: LastRunOnBed) -> bool:
+    began_later = or_(
+        col(PrintJob.provider_started_at) > run.started_at,
+        and_(
+            col(PrintJob.provider_started_at).is_(None),
+            col(PrintJob.started_at) > run.later_than(run.started_at),
+        ),
+    )
+    if _another_print_reached_the_bed(session, job, run.started_at, began_later):
+        return True
+    recent = (
+        select(PrintJob.operator_gate_state, PrintJob.operator_decided_at)
+        .where(
+            PrintJob.printer_id == job.printer_id,
+            col(PrintJob.finished_at).is_not(None),
+            live(PrintJob),
+        )
+        .order_by(col(PrintJob.finished_at).desc())
+        .limit(_RELEASES_LOOKED_AT)
+        .subquery()
+    )
+    ended = run.finished_at or run.started_at
+    released = select(recent.c.operator_decided_at).where(
+        recent.c.operator_gate_state == OperatorGateState.RELEASED,
+        recent.c.operator_decided_at > run.later_than(ended),
+    )
+    return session.exec(released.limit(1)).first() is not None
 
 
 def release_for_purge(session: Session, scope: ColumnElement[bool]) -> bool:

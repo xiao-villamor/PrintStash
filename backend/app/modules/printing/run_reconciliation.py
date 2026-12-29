@@ -754,7 +754,7 @@ def _stage_disappeared_jobs(
             end_observed=False,
             terminal_usage=True,
         )
-        dispatch_leases.hold_bed(job, printer, seen_running=not superseded)
+        dispatch_leases.hold_bed(job, printer, part_left=not superseded)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)
@@ -1084,7 +1084,7 @@ def _settle_finished_run(
     dispatch_leases.hold_bed(
         job,
         session.get(Printer, job.printer_id),
-        seen_running=job.started_at is not None,
+        part_left=job.started_at is not None,
     )
     needs_you.bed_occupied(session, job)
     return staged

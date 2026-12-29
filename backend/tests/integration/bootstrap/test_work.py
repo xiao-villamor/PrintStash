@@ -28,11 +28,14 @@ from app.db.models import (
     JobKind,
     JobState,
     LaneName,
+    PrinterStatus,
     ReconcileCursor,
     WorkExecutor,
     WorkLaneOverride,
     WorkPriority,
 )
+from app.db.stored_ids import stored_id
+from app.modules.printing import fleet
 from app.modules.work import catalog as catalog_module
 from app.modules.work import executors, fences
 from app.modules.work.catalog import WorkCatalog
@@ -44,6 +47,7 @@ from app.modules.work.contracts import (
     PassSubmission,
 )
 from app.modules.work.jobs import jobs
+from tests.factories import build_history_sync, build_printer
 
 POSTGRES = "postgresql://printstash:secret@db/printstash"
 # Every test binds the inline engine through this seam; these tests need the
@@ -315,6 +319,32 @@ class TestStart:
         work_bootstrap.start(engine=work_engine, catalog=work_catalog)
         try:
             assert executors.executor_id() in seen_at_launch[0]
+        finally:
+            work_bootstrap.stop()
+
+    def test_a_status_from_before_the_stop_starts_no_print(
+        self, work_engine, work_catalog, db_session: Session, monkeypatch
+    ) -> None:
+        """The printer may have printed since, and the engine works at launch."""
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, operator_release_required=True
+        )
+        build_history_sync(db_session, printer)
+        ready_at_launch: list[bool] = []
+        launch = work_engine.launch
+
+        def observed(*, listen_lanes):
+            db_session.expire_all()
+            ready_at_launch.append(
+                bool(fleet.printers_ready_for_work(db_session, [stored_id(printer)]))
+            )
+            launch(listen_lanes=listen_lanes)
+
+        monkeypatch.setattr(work_engine, "launch", observed)
+
+        work_bootstrap.start(engine=work_engine, catalog=work_catalog)
+        try:
+            assert ready_at_launch == [False]
         finally:
             work_bootstrap.stop()
 
