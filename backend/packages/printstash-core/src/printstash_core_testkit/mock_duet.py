@@ -10,6 +10,8 @@ https://github.com/Duet3D/DuetSoftwareFramework/blob/7ad51f2c58c0e12537bd7ccac22
 It takes a file and M32, M25, M24, M0, M112 and M999. A code answers with text once
 it is done, whether it worked or not, and M0 needs a paused print:
 https://forum.duet3d.com/post/365451 and https://forum.duet3d.com/post/216319
+``macro_seconds`` is how long a pause, resume or cancel macro runs, and
+``late_result_seconds`` lets the status go on showing it after the answer to M0.
 """
 
 from __future__ import annotations
@@ -41,7 +43,6 @@ Scenario = Literal[
     "aborted",
     "halted",
 ]
-_MACRO_S = 0.05
 
 
 def _idle() -> dict[str, Any]:
@@ -128,6 +129,8 @@ class DuetDevice:
     files: dict[str, bytes] = field(default_factory=dict)
     codes: list[str] = field(default_factory=list)
     filename: str = "0:/gcodes/cube.gcode"
+    macro_seconds: float = 0.05
+    late_result_seconds: float = 0
 
     def set_state(self, status: Scenario) -> None:
         self.model = _model(status, self.filename)
@@ -142,7 +145,7 @@ class DuetDevice:
 
     async def _macro(self, during: Scenario, after: Scenario, reply: str) -> str:
         self.set_state(during)
-        await asyncio.sleep(_MACRO_S)
+        await asyncio.sleep(self.macro_seconds)
         self.set_state(after)
         return reply
 
@@ -170,7 +173,13 @@ class DuetDevice:
             case "M24", _:
                 return "Error: M24: no file is selected"
             case "M0", "paused":
-                return await self._macro("cancelling", "cancelled", "")
+                if not self.late_result_seconds:
+                    return await self._macro("cancelling", "cancelled", "")
+                await self._macro("cancelling", "cancelling", "")
+                asyncio.get_running_loop().call_later(
+                    self.late_result_seconds, self.set_state, "cancelled"
+                )
+                return ""
             case "M0", _:
                 return "Error: M0: Pause the print first" if printing else ""
             case "M112", _:

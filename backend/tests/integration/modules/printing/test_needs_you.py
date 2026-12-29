@@ -12,8 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 from printstash_core.printers import PrintCommandFailure, PrintStage, ProviderError
 from printstash_core.printers.bambu_controls import ControlRefusal, refuse
+from printstash_core.printers.native_queue import NativeQueue
+from pydantic import SecretStr
 from sqlmodel import Session, col, select
 
+from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import (
     FeedHoldReason,
@@ -314,6 +317,65 @@ class TestPaused:
         hub._sync_active_job_db(voron.id, "paused", FILE, 0.4, {"message": "83886223"})
 
         assert notices() == [{"need": "paused", "cause": None}]
+
+
+class TestCancelThatPausesFirst:
+    """A Duet only cancels a paused print, so its cancel shows a pause on the way."""
+
+    @pytest.fixture
+    def printer(self, db_session: Session, monkeypatch) -> Printer:
+        url = "http://duet.local"
+        duet = build_printer(db_session, provider=PrinterProvider.DUET, duet_url=url)
+        monkeypatch.setitem(
+            settings.frozen.native_printer_queues,
+            f"duet:{duet.id}:{url}",
+            SecretStr("enabled"),
+        )
+        return duet
+
+    @pytest.fixture
+    def cancel(self, client, auth_headers, printer, running, report, monkeypatch):
+        def pressed(failure: ProviderError | None = None, *, pauses: bool = True):
+            async def answer(_queue) -> None:
+                if pauses:
+                    report("paused")
+                if failure is not None:
+                    raise failure
+
+            monkeypatch.setattr(NativeQueue, "cancel", answer)
+            return client.post(
+                f"/api/v1/printers/{printer.id}/cancel", headers=auth_headers
+            )
+
+        return pressed
+
+    def test_its_pause_is_silent(self, cancel, notices) -> None:
+        assert cancel().status_code == 200
+
+        assert notices() == []
+
+    def test_its_pause_is_silent_when_the_cancel_fails(self, cancel, notices) -> None:
+        failure = ProviderError("late", code=PrintCommandFailure.UNCONFIRMED)
+
+        assert cancel(failure).status_code == 502
+
+        assert notices() == []
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            pytest.param(None, id="cancelled"),
+            pytest.param(
+                ProviderError("no", code="provider_command_rejected"), id="refused"
+            ),
+        ],
+    )
+    def test_a_pause_nobody_saw_silences_no_later_one(
+        self, client, printer, cancel, failure
+    ) -> None:
+        cancel(failure, pauses=False)
+
+        assert client.app.state.printer_hub.last_pause_asked(printer.id) is None
 
 
 class TestReleaseBed:

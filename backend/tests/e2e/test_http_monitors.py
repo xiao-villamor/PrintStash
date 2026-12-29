@@ -271,6 +271,44 @@ class TestHttpMonitors:
             server.stop()
 
     @pytest.mark.asyncio
+    async def test_a_finished_view_on_raisetouch_receives_no_file(
+        self, api, superuser_headers, e2e_db, monkeypatch
+    ):
+        emulator, device = mock_raise3d.create_app(allow_writes=True)
+        device.status = "completed"
+        server = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                provider=PrinterProvider.RAISE3D,
+                raise3d_url=server.base_url,
+                raise3d_password=device.password,
+            )
+            monkeypatch.setitem(
+                settings.frozen.native_printer_queues,
+                f"raise3d:{printer.id}:{server.base_url}",
+                SecretStr("enabled"),
+            )
+            revision = a_gcode_artifact(e2e_db, "native")
+            get_backend().write_bytes(content.gcode(), revision.path)
+            queued = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={"file_id": revision.id, "printer_id": printer.id},
+            )
+            assert queued.status_code == 201, queued.text
+
+            assert await dispatch_next(build_provider_registry()) is None
+            assert (device.uploaded, device.starts) == (b"", 0)
+
+            device.status = "idle"
+            job_id = queued.json()["id"]
+            assert await dispatch_next(build_provider_registry()) == job_id
+            assert (device.uploaded, device.starts) == (content.gcode(), 1)
+        finally:
+            server.stop()
+
+    @pytest.mark.asyncio
     async def test_dispatches_paired_ultimaker(
         self, api, superuser_headers, e2e_db, monkeypatch
     ):

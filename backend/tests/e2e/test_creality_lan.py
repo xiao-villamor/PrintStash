@@ -152,6 +152,40 @@ class TestCrealityLan:
         assert device.dropped == 0
         assert device.commands == 0
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["k2-pro"], indirect=True)
+    async def test_a_cancel_before_the_job_id_leaves_one_print(
+        self, api, superuser_headers, monkeypatch, monitor
+    ):
+        device, printer_id = monitor
+        printer = await read(api, superuser_headers, f"printers/{printer_id}")
+        monkeypatch.setitem(
+            settings.frozen.native_printer_queues,
+            f"creality_lan:{printer_id}:{printer['creality_url']}",
+            SecretStr("enabled"),
+        )
+        while device.frames[device.position].get("state") != 1:
+            assert device.advance()
+        first = await observed_job(api, superuser_headers, printer_id, "printing")
+        assert first["provider_job_id"] is None
+
+        cancelling = asyncio.create_task(
+            api.post(f"/api/v1/printers/{printer_id}/cancel", headers=superuser_headers)
+        )
+        async with asyncio.timeout(10):
+            while not device.controls:
+                await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)
+        device.frames.insert(device.position + 1, {"printId": "124"})
+        assert device.advance()
+        await asyncio.sleep(1)
+        while device.advance():
+            pass
+
+        assert (await cancelling).status_code == 200
+        cancelled = await observed_job(api, superuser_headers, printer_id, "cancelled")
+        assert cancelled["id"] == first["id"]
+
 
 class TestQueuedStart:
     @pytest.fixture

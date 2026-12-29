@@ -929,10 +929,11 @@ async def _printer_control(
     active_ids = session.exec(select(col(PrintJob.id)).where(*active)).all()
     if expected_job_id is not None and list(active_ids) != [expected_job_id]:
         raise HTTPException(status_code=409, detail="active_print_changed")
+    pausing = {"pause", "cancel"} if p.provider is PrinterProvider.DUET else {"pause"}
     session.rollback()
     hub = get_hub(request)
     asked_before = hub.last_pause_asked(printer_id)
-    if action == "pause":
+    if action in pausing:
         hub.pause_asked(printer_id)
     elif action == "resume":
         hub.forget_pause(printer_id)
@@ -941,13 +942,15 @@ async def _printer_control(
     except ProviderError as exc:
         if exc.code == PrintCommandFailure.IN_PROGRESS:
             hub.restore_pause(printer_id, asked_before)
-        elif action == "pause" and was_refused(exc.code):
+        elif action in pausing and was_refused(exc.code):
             hub.forget_pause(printer_id)
         raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     except Exception as exc:
         logger.error("printer control failed action=%s printer=%s", action, printer_id)
         raise HTTPException(status_code=502, detail="provider_error") from exc
     if action == "cancel":
+        if action in pausing:
+            hub.forget_pause(printer_id)
         now = utcnow()
         begin_write(session, immediate=True)
         stmt = (

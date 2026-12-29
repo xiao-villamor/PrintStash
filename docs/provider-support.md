@@ -77,7 +77,8 @@ you added the printer. Other older jobs require a separate history import.
   counters omitted by the firmware. Print progress can fall after reaching
   100%. The printer's final state decides the outcome. Pausing, resuming and
   stopping each show a state of their own first, for up to 75 seconds on the
-  recorded printers. A command counts as taken once that state shows.
+  recorded printers. A pause or resume counts as taken once that state shows. A
+  cancel is confirmed when the printer has stopped.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
   A print stays under way while the board cancels it or runs its closing macro,
