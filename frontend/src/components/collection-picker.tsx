@@ -96,7 +96,7 @@ export function CollectionPicker({
             >
               <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{noneLabel}</span>
-              {selectedPath === "" && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              {selectedPath === "" && <Check className="h-4 w-4 shrink-0" aria-hidden />}
             </button>
           )}
           {options.map((collection) => (
@@ -123,7 +123,7 @@ export function CollectionPicker({
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 ({collection.model_count})
               </span>
-              <span className="h-3.5 w-3.5 shrink-0" aria-hidden>
+              <span className="h-4 w-4 shrink-0" aria-hidden>
                 {selectedPath === collection.path && <Check className="h-full w-full" />}
               </span>
             </button>

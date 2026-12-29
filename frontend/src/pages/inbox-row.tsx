@@ -153,7 +153,7 @@ function ImportActions({
                 });
             }}
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            <RefreshCw className="h-4 w-4" aria-hidden />
             {t("inbox.retry")}
           </Button>
         )}
@@ -184,7 +184,7 @@ function ImportActions({
             loading={deleting}
             onClick={() => onDelete(item)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+            <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden />
           </Button>
         )}
       </div>

@@ -184,7 +184,7 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
                   </small>
                 )}
               </span>
-              {isSelected(option.value) && <Check size={15} className="shrink-0" aria-hidden />}
+              {isSelected(option.value) && <Check size={16} className="shrink-0" aria-hidden />}
             </button>
           ))}
         </div>
@@ -204,7 +204,7 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
               }}
             >
               {other.label}
-              {other.selected && <Check size={15} aria-hidden />}
+              {other.selected && <Check className="size-4" aria-hidden />}
             </button>
           </div>
         )}

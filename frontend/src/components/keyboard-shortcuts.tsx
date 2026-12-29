@@ -274,7 +274,7 @@ export function KeyboardShortcuts() {
       <div className="keyboard-help-grid min-h-0 overflow-y-auto px-6 pb-6 pt-2">
         {groups.map(({ titleKey, noteKey, rows }) => (
           <section key={titleKey} className="min-w-0">
-            <h3 className="mb-1.5 pt-4 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <h3 className="mb-1.5 pt-4 text-xs font-medium text-muted-foreground">
               {uiText(titleKey)}
             </h3>
             {noteKey && <p className="mb-1.5 text-xs text-muted-foreground">{uiText(noteKey)}</p>}

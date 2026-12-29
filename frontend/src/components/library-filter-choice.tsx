@@ -22,7 +22,7 @@ export function LibraryFilterChoice({
       />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {count != null && (
-        <span className="min-w-[18px] rounded bg-muted px-1 py-0.5 text-center text-2xs font-medium text-muted-foreground">
+        <span className="min-w-[18px] rounded bg-muted px-1 py-0.5 text-center text-xs font-medium text-muted-foreground">
           {count}
         </span>
       )}

@@ -238,7 +238,7 @@ function CategoryRow({
       <span
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-sm ${active ? "bg-accent text-accent-foreground" : "bg-muted text-muted-foreground"}`}
       >
-        <Icon className="h-3.5 w-3.5" aria-hidden />
+        <Icon className="h-4 w-4" aria-hidden />
       </span>
       <span className="shrink-0">{group.label}</span>
       <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
@@ -247,12 +247,12 @@ function CategoryRow({
       {active > 1 && (
         <span
           aria-hidden
-          className="shrink-0 rounded-sm bg-accent px-1 text-2xs tabular-nums text-accent-foreground"
+          className="shrink-0 rounded-sm bg-accent px-1 text-xs tabular-nums text-accent-foreground"
         >
           {active}
         </span>
       )}
-      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
     </button>
   );
 }
@@ -267,7 +267,7 @@ function QuickFilterRow({
   const label = (
     <>
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-        <Icon className="h-3.5 w-3.5" aria-hidden />
+        <Icon className="h-4 w-4" aria-hidden />
       </span>
       <span className={FILTER_LAYOUT.quickLabel}>{group.label}</span>
     </>

@@ -59,8 +59,10 @@ import {
   FolderOpen,
   FolderPlus,
   FolderTree,
+  Layers,
   ListTree,
   LoaderCircle,
+  Plus,
   ChevronsUp,
   Search,
   Trash2,
@@ -262,7 +264,7 @@ function MultipartLeaf({
         title={uiText("{value1} · Multipart set", { value1: String(multipart.name) })}
         data-outliner-entry={`/multipart-models/${multipart.id}`}
       >
-        <MultipartSet className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+        <MultipartSet className="h-4 w-4 flex-shrink-0 text-primary" />
         <span className="truncate">{multipart.name}</span>
       </div>
     </Localized>
@@ -400,7 +402,7 @@ function TreeLoadError({
       role="alert"
       className="flex min-w-0 items-start gap-1.5 px-1 py-1.5 text-xs leading-4 text-muted-foreground"
     >
-      <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-destructive" />
+      <CircleAlert aria-hidden className="mt-px size-4 shrink-0 text-destructive" />
       {/* Retry follows the cause as words do, so a long cause wraps without a gap. */}
       <p className="min-w-0 flex-1">
         {message}{" "}
@@ -688,11 +690,11 @@ function CollectionTreeRow({
       >
         {confirming ? (
           <div className="my-0.5 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5">
-            <p className="text-2xs font-medium text-destructive truncate mb-0.5">
+            <p className="text-xs font-medium text-destructive truncate mb-0.5">
               {uiText("Delete “{value1}”?", { value1: String(node.name ?? "") })}
             </p>
             {hasContent && (
-              <p className="text-3xs text-muted-foreground mb-1.5 leading-snug">
+              <p className="text-xs text-muted-foreground mb-1.5 leading-snug">
                 {descCount > 0 && (
                   <span>{uiText("counts.subcollections", { count: descCount })}</span>
                 )}
@@ -702,7 +704,7 @@ function CollectionTreeRow({
                 )}
               </p>
             )}
-            <p className="text-3xs text-muted-foreground mb-1.5 leading-snug">
+            <p className="text-xs text-muted-foreground mb-1.5 leading-snug">
               {hasContent
                 ? uiText(
                     "Folders can be restored from Trash. Their models and documents restore separately, to the Library root.",
@@ -713,7 +715,7 @@ function CollectionTreeRow({
               <button
                 type="button"
                 onClick={() => setConfirming(false)}
-                className="flex-1 rounded px-1.5 py-0.5 text-3xs font-medium bg-muted hover:bg-muted/70 text-muted-foreground transition-colors"
+                className="flex-1 rounded px-1.5 py-0.5 text-xs font-medium bg-muted hover:bg-muted/70 text-muted-foreground transition-colors"
               >
                 {uiText("Cancel")}
               </button>
@@ -723,7 +725,7 @@ function CollectionTreeRow({
                   onDelete?.(node.id, hasContent);
                   setConfirming(false);
                 }}
-                className="flex-1 rounded px-1.5 py-0.5 text-3xs font-medium bg-destructive-action text-destructive-action-foreground hover:bg-destructive-action-hover transition-colors"
+                className="flex-1 rounded px-1.5 py-0.5 text-xs font-medium bg-destructive-action text-destructive-action-foreground hover:bg-destructive-action-hover transition-colors"
               >
                 {uiText("Delete")}
               </button>
@@ -804,7 +806,7 @@ function CollectionTreeRow({
                 title={uiText("Delete collection")}
                 aria-label={uiText("Delete collection")}
               >
-                <Trash2 aria-hidden className="size-3.5" />
+                <Trash2 aria-hidden className="size-4" />
               </button>
             )}
             <TreeCount value={node.subtree_entry_count} stale={stale} />
@@ -1348,7 +1350,7 @@ export function FilterSidebarContent({
         >
           {!collectionsOnly && (
             <section>
-              <h3 className="mb-2 pl-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              <h3 className="mb-2 pl-2 text-xs font-medium text-muted-foreground">
                 {t("libraryView.title")}
               </h3>
               <div className="space-y-0.5">
@@ -1375,27 +1377,13 @@ export function FilterSidebarContent({
           <section>
             {!collectionsOnly && (
               <div className="flex items-center justify-between mb-2 pl-2 pr-1">
-                <h3 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  {t("Library")}
-                </h3>
+                <h3 className="text-xs font-medium text-muted-foreground">{t("Library")}</h3>
                 <button
                   onClick={onCreateCollection}
                   className="p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded transition-colors"
                   title={t("Create Collection")}
                 >
-                  <svg
-                    className="w-3.5 h-3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      d="M12 4v16m8-8H4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2.5"
-                    />
-                  </svg>
+                  <Plus className="h-4 w-4" aria-hidden />
                 </button>
               </div>
             )}
@@ -1470,7 +1458,7 @@ export function FilterSidebarContent({
               {/* Printer */}
               {canViewPrinters && (
                 <section>
-                  <h3 className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 pl-2">
+                  <h3 className="text-xs font-medium text-muted-foreground mb-2 pl-2">
                     {t("Printer")}
                   </h3>
                   <div className="space-y-0.5">
@@ -1485,19 +1473,7 @@ export function FilterSidebarContent({
                           : "text-foreground hover:bg-muted"
                       }`}
                     >
-                      <svg
-                        className="h-4 w-4 mr-2 text-primary"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2"
-                        />
-                      </svg>
+                      <Layers className="mr-2 h-4 w-4 text-primary" aria-hidden />
                       {t("Any location")}
                     </button>
                     <div className="space-y-0.5">
@@ -1516,25 +1492,13 @@ export function FilterSidebarContent({
                         <ChevronRight
                           className={`h-4 w-4 mr-1 text-muted-foreground transition-transform ${printerExpanded ? "rotate-90" : ""}`}
                         />
-                        <svg
-                          className="h-4 w-4 mr-2 text-primary"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth="2"
-                          />
-                        </svg>
+                        <Printer3D className="mr-2 h-4 w-4 text-primary" aria-hidden />
                         <span className="font-medium">{t("On a printer")}</span>
                       </button>
                       {printerExpanded && (
                         <div className="ml-4 border-l border-border">
                           {printers.length === 0 ? (
-                            <p className="pl-4 py-1 text-2xs text-muted-foreground font-mono">
+                            <p className="pl-4 py-1 text-xs text-muted-foreground">
                               {t("No printers configured")}
                             </p>
                           ) : (
@@ -1558,7 +1522,7 @@ export function FilterSidebarContent({
                                   {printer.name}
                                 </span>
                                 <span
-                                  className={`text-3xs font-medium ${statusTextColor(printer.status)}`}
+                                  className={`text-xs font-medium ${statusTextColor(printer.status)}`}
                                 >
                                   {statusLabel(printer.status)}
                                 </span>
@@ -1592,7 +1556,7 @@ export function FilterSidebarContent({
               {/* Tags */}
               {tags.length > 0 && (
                 <section>
-                  <h3 className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 pl-2">
+                  <h3 className="text-xs font-medium text-muted-foreground mb-2 pl-2">
                     {t("Tags")}
                   </h3>
                   <div className="relative mb-2">
@@ -1605,7 +1569,7 @@ export function FilterSidebarContent({
                         setTagFilter(e.target.value);
                         setShowAllTags(false);
                       }}
-                      className="pl-7 pr-2 font-mono"
+                      className="pl-7 pr-2"
                     />
                     {tagFilter && (
                       <button
@@ -1618,7 +1582,7 @@ export function FilterSidebarContent({
                     )}
                   </div>
                   {filteredTags.length === 0 ? (
-                    <p className="text-3xs text-muted-foreground font-mono px-1 py-2">
+                    <p className="text-xs text-muted-foreground px-1 py-2">
                       {t("No matching tags.")}
                     </p>
                   ) : (
@@ -1630,7 +1594,7 @@ export function FilterSidebarContent({
                             type="button"
                             key={t.id}
                             onClick={() => toggleTag(t.slug)}
-                            className={`flex items-center gap-1 px-2 py-1 rounded font-mono text-2xs tracking-wider border transition-colors ${
+                            className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border transition-colors ${
                               active
                                 ? "border-primary bg-accent text-accent-foreground"
                                 : "border-border text-muted-foreground hover:border-border hover:bg-muted"
@@ -1650,7 +1614,7 @@ export function FilterSidebarContent({
                     <button
                       type="button"
                       onClick={() => setShowAllTags(!showAllTags)}
-                      className="mt-2 w-full text-center font-mono text-3xs text-muted-foreground hover:text-foreground transition-colors py-1"
+                      className="mt-2 w-full text-center text-xs text-muted-foreground hover:text-foreground transition-colors py-1"
                     >
                       {showAllTags
                         ? t("Show fewer")
@@ -1836,7 +1800,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             ref={header}
             className="flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-2"
           >
-            <h2 className="shrink-0 whitespace-nowrap font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
+            <h2 className="shrink-0 whitespace-nowrap text-xs font-medium text-muted-foreground">
               {uiText("Library")}
             </h2>
             <div className="flex shrink-0 items-center">
@@ -1847,7 +1811,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
                 aria-label={uiText("New collection")}
                 onClick={props.onCreateCollection}
               >
-                <FolderPlus className="h-4 w-4" strokeWidth={1.6} />
+                <FolderPlus className="h-4 w-4" />
               </Button>
               <Button
                 variant="ghost"
@@ -1861,9 +1825,9 @@ export function FilterSidebar(props: FilterSidebarProps) {
                 onClick={() => setTreeModelsVisible(!treeModelsVisible)}
               >
                 {treeModelsVisible ? (
-                  <FolderTree className="h-4 w-4" strokeWidth={1.6} />
+                  <FolderTree className="h-4 w-4" />
                 ) : (
-                  <ListTree className="h-4 w-4" strokeWidth={1.6} />
+                  <ListTree className="h-4 w-4" />
                 )}
               </Button>
               <CollapseSetsToggle view={props.libraryView} onChange={props.onLibraryViewChange} />
@@ -1874,7 +1838,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
                 aria-label={uiText("Collapse")}
                 onClick={() => setCollapseVersion((version) => version + 1)}
               >
-                <ChevronsUp className="h-4 w-4" strokeWidth={1.6} />
+                <ChevronsUp className="h-4 w-4" />
               </Button>
             </div>
           </div>
@@ -1886,7 +1850,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
         >
           <div className="relative">
             <span className="absolute inset-y-0 left-0 pl-2 flex items-center text-muted-foreground">
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-4 w-4" />
             </span>
             <Input
               data-tree-filter
@@ -1945,7 +1909,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             aria-label={uiText("nav.quickAccess")}
             className="shrink-0 border-t border-border bg-sidebar p-2"
           >
-            <h3 className="mb-1 px-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <h3 className="mb-1 px-2 text-xs font-medium text-muted-foreground">
               {uiText("nav.quickAccess")}
             </h3>
             <div className="space-y-0.5">

@@ -30,15 +30,7 @@ import {
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
 import { createPortal } from "react-dom";
-import {
-  ListOrdered,
-  GitFork,
-  Network,
-  Table2,
-  Wrench,
-  RefreshCw,
-  PackageSearch,
-} from "lucide-react";
+import { Network, Table2, Wrench, RefreshCw, PackageSearch } from "lucide-react";
 
 import {
   checkFleetCompatibility,
@@ -379,7 +371,7 @@ export function FleetQueuePanel({
           title={label}
           onClick={(event) => openStockReview(event.currentTarget, job.id)}
         >
-          <PackageSearch className="h-3.5 w-3.5" aria-hidden />
+          <PackageSearch className="h-4 w-4" aria-hidden />
         </Button>
       );
     },
@@ -1063,10 +1055,7 @@ export function FleetQueuePanel({
             {farmRows.length > 0 && (
               <section className="routing-map-shell" aria-label={uiText("Farm routing")}>
                 <header className="routing-map-title">
-                  <h2 className="routing-map-heading">
-                    <GitFork size={20} />
-                    {uiText("Farm routing")}
-                  </h2>
+                  <h2 className="routing-map-heading">{uiText("Farm routing")}</h2>
                   <div className="routing-map-actions">
                     <Button
                       size="sm"
@@ -1110,7 +1099,6 @@ export function FleetQueuePanel({
             <div className="queue-register">
               <div className="fleet-filter-row queue-register-toolbar">
                 <h2 ref={queueHeading} tabIndex={-1} className="scroll-mt-3">
-                  <ListOrdered size={19} />
                   {uiText("Print queue")}
                 </h2>
                 <div

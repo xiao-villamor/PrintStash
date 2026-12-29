@@ -96,13 +96,13 @@ export function SetupReview({
             {files && (
               <div className="space-y-0.5">
                 <dt className="text-muted-foreground">{t("setup.files")}</dt>
-                <dd className="wrap-anywhere font-mono text-xs">{files}</dd>
+                <dd className="wrap-anywhere text-xs">{files}</dd>
               </div>
             )}
             {previews && (
               <div className="space-y-0.5">
                 <dt className="text-muted-foreground">{t("setup.previews")}</dt>
-                <dd className="wrap-anywhere font-mono text-xs">{previews}</dd>
+                <dd className="wrap-anywhere text-xs">{previews}</dd>
               </div>
             )}
           </dl>

@@ -1,4 +1,4 @@
-import { CircleAlert, ExternalLink, Info, Wrench } from "lucide-react";
+import { CircleAlert, ArrowUpRight, Info, Wrench } from "lucide-react";
 
 import type { PrinterFault, PrinterSnapshot } from "@/types/printers";
 import { useObservedText, type ObservedText } from "./text";
@@ -33,7 +33,7 @@ function CodeLink({ code, page, t }: { code: string; page: string; t: ObservedTe
       className="inline-flex items-center gap-1 font-mono underline underline-offset-2 hover:text-foreground"
     >
       {code}
-      <ExternalLink className="size-3" aria-hidden="true" />
+      <ArrowUpRight className="size-3" aria-hidden="true" />
     </a>
   );
 }

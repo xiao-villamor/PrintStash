@@ -92,7 +92,7 @@ import { FleetSupplies } from "@/components/fleet-card-supplies";
 import { FleetMetrics } from "@/components/fleet-metrics";
 import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
 import {
-  ArrowUpRight,
+  ChevronRight,
   Camera,
   Check,
   Fan,
@@ -470,9 +470,9 @@ export function PrintersPage() {
                     className="aria-pressed:bg-accent aria-pressed:text-accent-foreground dark:aria-pressed:bg-surface-bright"
                   >
                     {grouped ? (
-                      <Check className="h-3.5 w-3.5" aria-hidden />
+                      <Check className="h-4 w-4" aria-hidden />
                     ) : (
-                      <Layers className="h-3.5 w-3.5" aria-hidden />
+                      <Layers className="h-4 w-4" aria-hidden />
                     )}
                     {uiText("Group printers")}
                   </Button>
@@ -791,7 +791,7 @@ function FleetPrinterCard({
                       className="after:absolute after:inset-0 after:z-10 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
                     >
                       {printer.name}
-                      <ArrowUpRight
+                      <ChevronRight
                         className="ml-1 inline size-4 align-text-top text-muted-foreground"
                         aria-hidden="true"
                       />
@@ -874,7 +874,7 @@ function FleetPrinterCard({
         className={itemClass}
         onClick={() => setMenuOpen(false)}
       >
-        <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
+        <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
         {uiText("Open page")}
       </Link>
       {printer.access.can_admin && (
@@ -1205,9 +1205,7 @@ function PrinterModelPicker({
               {groups.length ? (
                 groups.map(([brand, brandModels]) => (
                   <section key={brand} aria-label={brand}>
-                    <h3 className="px-2 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {brand}
-                    </h3>
+                    <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{brand}</h3>
                     <ul className="space-y-0.5">
                       {brandModels.map((model) => (
                         <li key={model}>

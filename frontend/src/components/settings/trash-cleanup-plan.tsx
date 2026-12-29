@@ -154,7 +154,7 @@ function PlanActions({ plan: gcPlan, cleanup }: { plan: CleanupPlan; cleanup: Tr
           disabled={cleanup.held || cleanup.digest !== gcPlan.digest}
           onClick={cleanup.approve}
         >
-          <ShieldCheck className="h-3.5 w-3.5" />
+          <ShieldCheck className="h-4 w-4" />
           {uiText("Verify backup and quarantine")}
         </button>
       )}
@@ -165,7 +165,7 @@ function PlanActions({ plan: gcPlan, cleanup }: { plan: CleanupPlan; cleanup: Tr
           disabled={cleanup.held || !gcPlan.quarantine_until || !cleanup.recovered}
           onClick={cleanup.finalize}
         >
-          <Eraser className="h-3.5 w-3.5" />
+          <Eraser className="h-4 w-4" />
           {uiText("Reverify and finalize")}
         </button>
       )}

@@ -32,7 +32,7 @@ const NewVersionDialog = lazy(() =>
   import("./new-version-dialog").then((m) => ({ default: m.NewVersionDialog })),
 );
 
-const spinner = <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />;
+const spinner = <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />;
 
 function InactiveVersionNote({
   selected,

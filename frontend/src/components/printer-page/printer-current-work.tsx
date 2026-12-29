@@ -57,7 +57,7 @@ function ControlButton({
       onClick={onClick}
       disabled={disabled}
     >
-      <Icon className="size-3.5" aria-hidden="true" />
+      <Icon className="size-4" aria-hidden="true" />
       {label}
     </Button>
   );
@@ -317,7 +317,7 @@ export function PrinterCurrentWork({
               href="/printers?tab=queue"
               className={buttonVariants({ variant: "outline", size: "xs" })}
             >
-              <ListOrdered className="size-3.5" aria-hidden="true" />
+              <ListOrdered className="size-4" aria-hidden="true" />
               {uiText("View queue")}
             </Link>
           )}

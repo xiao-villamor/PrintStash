@@ -363,6 +363,25 @@
   body {
     @apply bg-background text-foreground antialiased;
   }
+  /* Three weights carry the hierarchy: 400, 500 and 600. The browser's own
+     bold is 700, so the elements that would pull it in name theirs. */
+  b,
+  strong {
+    font-weight: 600;
+  }
+  th {
+    font-weight: 500;
+  }
+  /* One line for every icon: 12, 16 and 20px glyphs keep the stroke of the
+     16px one instead of scaling it with the drawing. */
+  .lucide {
+    width: 1rem;
+    height: 1rem;
+    stroke-width: 1.333px;
+  }
+  .lucide * {
+    vector-effect: non-scaling-stroke;
+  }
 
   :where(
     input:not(
@@ -410,8 +429,8 @@
     select:not([multiple]):not([size])::picker-icon {
       content: "";
       flex: none;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       margin-left: auto;
       background-color: var(--muted-foreground);
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
@@ -476,8 +495,8 @@
     select:not([multiple]):not([size]) option::checkmark {
       content: "";
       order: 1;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       margin-left: auto;
       background-color: currentColor;
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
@@ -486,7 +505,7 @@
 
     select:not([multiple]):not([size]) optgroup {
       padding: 6px 10px 2px;
-      font: 500 11px var(--font-mono);
+      font: 500 12px var(--font-sans);
       color: var(--muted-foreground);
     }
   }
@@ -710,8 +729,8 @@
 }
 
 .printstash-toaster [data-close-button] svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .printstash-toaster [data-sonner-toast][data-styled="true"] [data-close-button]:focus-visible {

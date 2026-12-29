@@ -28,7 +28,7 @@
 
 .printer-desk-heading h2 {
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-desk-heading > span,
@@ -79,7 +79,7 @@
   overflow-wrap: anywhere;
   text-align: right;
   font-size: 0.75rem;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 @container page (min-width: 1024px) {

@@ -53,7 +53,7 @@ export function MissingList({ codes, compact }: { codes: string[]; compact?: boo
         <li key={label} className="flex items-start gap-2">
           <CircleAlert
             aria-hidden
-            className={cn("shrink-0 text-warning", compact ? "mt-px size-3.5" : "mt-0.5 size-4")}
+            className={cn("shrink-0 text-warning", compact ? "mt-px size-4" : "mt-0.5 size-4")}
           />
           <span className="min-w-0">{label}</span>
         </li>

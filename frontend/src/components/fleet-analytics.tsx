@@ -299,7 +299,7 @@ export function UtilizationHeatmap({
             }}
             className={cn(
               "flex w-full items-center justify-center rounded-sm font-mono tabular-nums focus-visible:ring-2 focus-visible:ring-ring @max-[52rem]/heatmap:min-h-11",
-              wide && "@max-[20rem]/heatmap:text-2xs @max-[20rem]/heatmap:tracking-tighter",
+              wide && "@max-[20rem]/heatmap:text-xs @max-[20rem]/heatmap:tracking-tighter",
               fill ? "h-full min-h-7" : "h-7",
               active && "ring-2 ring-ring",
               cell.rate === null && "bg-muted/60",

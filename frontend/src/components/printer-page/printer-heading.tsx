@@ -27,7 +27,7 @@ function EmergencyStop({ emergency }: { emergency: PrinterCommands["emergency"] 
         pending={false}
       />
       <Button size="sm" variant="danger" disabled={emergency.sending} onClick={emergency.ask}>
-        <OctagonAlert className="size-3.5" aria-hidden="true" />
+        <OctagonAlert className="size-4" aria-hidden="true" />
         {uiText("Emergency stop")}
       </Button>
     </div>

@@ -143,7 +143,7 @@ const compareBackLabel = {
   settings: "Back to print settings",
 } as const;
 
-const ViewerFallback = <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />;
+const ViewerFallback = <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />;
 
 // The resizable sidebar publishes its width as a custom property so the
 // `md:[width:var(--detail-sidebar-width)]` class can pick it up on desktop only.
@@ -872,8 +872,8 @@ function ModelDetailPresentation({
                         aria-hidden
                         className={
                           model.starred
-                            ? "size-4.5 fill-primary text-primary"
-                            : "size-4.5 text-muted-foreground"
+                            ? "size-4 fill-primary text-primary"
+                            : "size-4 text-muted-foreground"
                         }
                       />
                     </Button>
@@ -1119,7 +1119,7 @@ function ModelDetailPresentation({
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-2 text-on-surface-variant">
-                    <FileText className="h-20 w-20 opacity-20" />
+                    <FileText className="h-5 w-5 opacity-20" />
                     {sourceFiles.some((file) => file.file_type === "dxf") && (
                       <span>
                         {uiText(

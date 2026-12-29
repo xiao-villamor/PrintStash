@@ -19,7 +19,7 @@ export function EmptyState({ icon: Icon, title, description, action, className }
         className,
       )}
     >
-      {Icon && <Icon className="h-12 w-12 opacity-30" aria-hidden />}
+      {Icon && <Icon className="h-5 w-5 opacity-30" aria-hidden />}
       <p className="mt-3 text-lg font-medium text-foreground">{title}</p>
       {description && <p className="mt-1 text-sm">{description}</p>}
       {action && <div className="mt-4">{action}</div>}

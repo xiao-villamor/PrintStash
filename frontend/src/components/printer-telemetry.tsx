@@ -12,6 +12,7 @@ import { uiText } from "@/lib/locale";
 import type { PrinterSnapshot } from "@/types";
 
 import { PrinterProgress } from "@/components/printer-progress";
+import { MissingReading } from "@/components/ui/missing-reading";
 
 const degrees = (value: number) => `${formatNumber(value, { maximumFractionDigits: 1 })} °C`;
 
@@ -99,7 +100,11 @@ export function HeaterChart({
                 </button>
               </dt>
               <dd className="font-mono text-lg font-semibold leading-tight tabular-nums">
-                {current === null ? uiText("Unavailable") : degrees(current)}
+                {current === null ? (
+                  <MissingReading>{uiText("Unavailable")}</MissingReading>
+                ) : (
+                  degrees(current)
+                )}
               </dd>
               {target !== null && (
                 <dd className="text-xs text-muted-foreground">
@@ -111,7 +116,7 @@ export function HeaterChart({
             <div id={id} role="group" aria-label={entry.label} className="printer-heater-plot h-16">
               <div
                 aria-hidden="true"
-                className="flex flex-col justify-between text-end font-mono text-2xs text-muted-foreground"
+                className="flex flex-col justify-between text-end font-mono text-xs text-muted-foreground"
               >
                 {ticks.map((tick) => (
                   <span key={tick}>{degrees(tick)}</span>
@@ -175,7 +180,7 @@ export function HeaterChart({
       })}
       <div aria-hidden="true" className="printer-heater-lane">
         <div className="printer-heater-plot sm:col-start-2">
-          <div className="col-start-2 flex justify-between px-0.5 font-mono text-2xs text-muted-foreground">
+          <div className="col-start-2 flex justify-between px-0.5 font-mono text-xs text-muted-foreground">
             <span>
               {uiText("{value1} ago", { value1: formatDuration(Math.ceil(span / 1000)) })}
             </span>
@@ -209,9 +214,11 @@ export function PartCoolingFan({
   const percent = value !== null && value >= 0 && value <= 1 ? value * 100 : null;
   const reading = (
     <span className="font-mono text-sm font-medium tabular-nums">
-      {percent === null
-        ? uiText("Unavailable")
-        : `${formatNumber(percent, { maximumFractionDigits: compact ? 1 : 0 })}%`}
+      {percent === null ? (
+        <MissingReading>{uiText("Unavailable")}</MissingReading>
+      ) : (
+        `${formatNumber(percent, { maximumFractionDigits: compact ? 1 : 0 })}%`
+      )}
     </span>
   );
   const rotor = (

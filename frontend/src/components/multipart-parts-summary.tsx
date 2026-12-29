@@ -57,7 +57,7 @@ export function MultipartPartsSummary({
                 aria-label={t("multipart.removePickedModel", { name: model.name })}
                 onClick={() => onRemove(model.id)}
               >
-                <X className="h-3.5 w-3.5" aria-hidden />
+                <X className="h-4 w-4" aria-hidden />
               </Button>
             </li>
           ))}

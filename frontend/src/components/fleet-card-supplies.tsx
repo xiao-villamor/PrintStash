@@ -12,6 +12,7 @@ import {
   type FleetLoadedSlot,
   type FleetPrinterRow,
 } from "@/components/fleet-supplies";
+import { MissingReading } from "@/components/ui/missing-reading";
 import {
   isLowSpool,
   spoolDisplayColor,
@@ -79,7 +80,7 @@ function FeedTile({
           >
             <span
               aria-hidden
-              className="flex size-4 items-center justify-center rounded-full font-mono text-2xs font-semibold leading-none ring-1 ring-border-strong"
+              className="flex size-4 items-center justify-center rounded-full font-mono text-xs font-semibold leading-none ring-1 ring-border-strong"
               style={color ? { backgroundColor: color.hex, color: badgeInk(color.hex) } : undefined}
             >
               {index + 1}
@@ -87,7 +88,7 @@ function FeedTile({
             <span className="max-w-full truncate text-xs font-semibold">
               {slot.material_type ?? uiText("Unknown")}
             </span>
-            <span className="max-w-full truncate text-2xs text-muted-foreground">{name}</span>
+            <span className="max-w-full truncate text-xs text-muted-foreground">{name}</span>
             {percent !== null ? (
               <SpoolFillMeter percent={percent} className="mt-0.5 w-full" />
             ) : (
@@ -124,7 +125,7 @@ function FeedTile({
                 percent !== null ? formatPercent(Math.round(percent)) : null,
               ]
                 .filter(Boolean)
-                .join(" · ") || uiText("Unknown")}
+                .join(" · ") || <MissingReading>{uiText("Unknown")}</MissingReading>}
             </dd>
           </dl>
           {percent !== null && <SpoolFillMeter percent={percent} />}
@@ -143,8 +144,8 @@ function FeedTile({
 
 function SupplyHeading({ children, detail }: { children: string; detail?: string | null }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 font-mono text-2xs text-muted-foreground">
-      <h3 className="uppercase tracking-wide">{children}</h3>
+    <div className="flex items-baseline justify-between gap-2 text-xs font-medium text-muted-foreground">
+      <h3>{children}</h3>
       {detail && <span className="truncate">{detail}</span>}
     </div>
   );
@@ -227,7 +228,7 @@ function FleetPower({ power }: { power: FleetPrinterPower }) {
             })}
           </span>
         ) : (
-          <span className="shrink-0 text-2xs text-muted-foreground">
+          <span className="shrink-0 text-xs text-muted-foreground">
             {uiText("No recent reading")}
           </span>
         )}
@@ -257,7 +258,7 @@ export function FleetSupplies({
       {showEmptyFeeds || slots.length > 0 ? (
         <FleetFeeds printerId={row.printer_id} slots={slots} levels={levels} detail={nozzle} />
       ) : (
-        nozzle && <p className="font-mono text-2xs text-muted-foreground">{nozzle}</p>
+        nozzle && <p className="text-xs font-medium text-muted-foreground">{nozzle}</p>
       )}
       {row.power && <FleetPower power={row.power} />}
     </div>

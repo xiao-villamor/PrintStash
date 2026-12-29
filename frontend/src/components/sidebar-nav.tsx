@@ -222,10 +222,10 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
           router.push(href);
         }}
       >
-        <item.icon className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+        <item.icon className="h-5 w-5" aria-hidden />
         <span className="sr-only">{label}</span>
         {count > 0 && (
-          <span className="absolute right-[3px] top-[3px] min-w-[18px] rounded-full bg-secondary px-1 text-center font-mono text-2xs font-semibold leading-[18px] text-secondary-foreground">
+          <span className="absolute right-[3px] top-[3px] min-w-[18px] rounded-full bg-secondary px-1 text-center font-mono text-xs font-semibold leading-[18px] text-secondary-foreground">
             {count > 99 ? "99+" : count}
           </span>
         )}
@@ -271,7 +271,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
                   }
                 }}
               >
-                <Bookmark className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+                <Bookmark className="h-5 w-5" aria-hidden />
               </button>
             )}
           </div>
@@ -285,7 +285,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
             className={`${railClass(false)} max-xl:hidden pointer-coarse:hidden`}
             onClick={openKeyboardShortcuts}
           >
-            <Keyboard className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+            <Keyboard className="h-5 w-5" aria-hidden />
           </button>
           {user ? (
             <DropdownMenu
@@ -330,7 +330,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
               aria-label={t("nav.signIn")}
               className={railClass(false)}
             >
-              <LogIn className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+              <LogIn className="h-5 w-5" aria-hidden />
             </Link>
           )}
         </div>

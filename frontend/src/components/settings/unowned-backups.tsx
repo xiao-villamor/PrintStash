@@ -87,7 +87,7 @@ function S3Candidates({ archives }: { archives: BackupArchives }) {
                 })}
               </p>
             )}
-            <p className="mt-1 truncate font-mono text-2xs text-muted-foreground">
+            <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
               {t("settings.backupSha256", {
                 digest: `${candidate.archive_sha256?.slice(0, 16) ?? uiText("unavailable")}…`,
               })}
@@ -137,7 +137,7 @@ function RemoteCandidates({ archives }: { archives: BackupArchives }) {
                 value4: String(candidate.app_version ?? ""),
               })}
             </p>
-            <p className="mt-1 truncate font-mono text-2xs text-muted-foreground">
+            <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
               {t("settings.backupSha256", {
                 digest: `${candidate.archive_sha256?.slice(0, 16) ?? uiText("unavailable")}…`,
               })}

@@ -185,7 +185,7 @@ export function FleetReservationOverview({
           >
             <ChevronRight
               className={balancesOpen ? "rotate-90" : undefined}
-              size={14}
+              size={16}
               aria-hidden
             />
             {uiText("fleet.reservations.spoolBalances")}

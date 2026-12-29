@@ -536,7 +536,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
                                     ? t("setup.files")
                                     : t("setup.previews")}
                                 </dt>
-                                <dd className="font-mono text-xs leading-5 text-foreground">
+                                <dd className="text-xs leading-5 text-foreground">
                                   {formatBytes(item.free_bytes)} {t("setup.availableSpace")}
                                 </dd>
                               </div>

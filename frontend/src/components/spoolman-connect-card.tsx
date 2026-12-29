@@ -438,7 +438,7 @@ export function SpoolmanConnectCard({
                       {uiText("Write consumption back to Spoolman")}
                       <span
                         id={formId + "-write-back-help"}
-                        className="block text-2xs text-muted-foreground"
+                        className="block text-xs text-muted-foreground"
                       >
                         {uiText("spoolman.write.help")}
                         {!status.base_url && ` ${uiText("spoolman.write.requiresSaved")}`}
@@ -492,7 +492,7 @@ export function SpoolmanConnectCard({
               {error && <p className="text-xs text-destructive">{error}</p>}
               {notice && !error && (
                 <p className="flex items-center gap-1.5 text-xs text-foreground">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-4 w-4" />
                   {notice}
                 </p>
               )}

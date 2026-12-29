@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { FileBox, GitBranch, Layers3, ShieldCheck, Star } from "lucide-react";
+import { FileBox, GitBranch, ShieldCheck, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { inputClasses } from "@/components/ui/input";
@@ -110,7 +110,7 @@ export function QueueRoutingField({
             onChange={() => onChange(strategy)}
           >
             <span className="flex items-center gap-1.5">
-              <Icon size={15} className="shrink-0" aria-hidden />
+              <Icon className="size-4 shrink-0" aria-hidden />
               {label}
             </span>
           </RadioOption>
@@ -145,18 +145,15 @@ export function QueueDispatchDetails({
 }) {
   return (
     <aside className="queue-ticket" aria-label={uiText("Dispatch details")}>
-      <h3>
-        <Layers3 size={17} aria-hidden />
-        {uiText("Dispatch details")}
-      </h3>
+      <h3>{uiText("Dispatch details")}</h3>
       <div className="queue-ticket-route">
-        <FileBox size={15} aria-hidden />
+        <FileBox className="size-4" aria-hidden />
         <div>
           <small>{uiText("Revision")}</small>
           <b>{model ?? uiText("Select a saved Revision")}</b>
           {revision && <small>{revision}</small>}
         </div>
-        <Printer3D size={15} aria-hidden />
+        <Printer3D className="size-4" aria-hidden />
         <div>
           <small>{uiText("Destination")}</small>
           <b>{destination}</b>
@@ -188,7 +185,7 @@ export function QueueDispatchDetails({
         )}
       </dl>
       <p>
-        <ShieldCheck size={16} aria-hidden />
+        <ShieldCheck className="size-4" aria-hidden />
         {policy === "safe" ? uiText("Require compatible material") : uiText("Allow mismatch")}
       </p>
       {children}

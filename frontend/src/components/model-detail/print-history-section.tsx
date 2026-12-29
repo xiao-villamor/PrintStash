@@ -649,9 +649,9 @@ export function PrintHistorySection({
                         className="flex items-center gap-2 text-xs"
                       >
                         {r.imported ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
+                          <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
                         ) : (
-                          <XCircle className="h-3.5 w-3.5 text-on-surface-variant shrink-0" />
+                          <XCircle className="h-4 w-4 text-on-surface-variant shrink-0" />
                         )}
                         <span
                           className={r.imported ? "text-on-surface" : "text-on-surface-variant"}
@@ -747,7 +747,7 @@ export function PrintHistorySection({
                           : ""}
                       </p>
                       {job.source === "external" && (
-                        <p className="text-xs uppercase tracking-wider text-muted-foreground">
+                        <p className="text-xs font-medium text-muted-foreground">
                           {knownUiText(job.artifact_evidence)}
                         </p>
                       )}

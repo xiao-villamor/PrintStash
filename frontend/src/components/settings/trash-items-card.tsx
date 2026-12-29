@@ -77,7 +77,7 @@ function TrashSelectionBar({ trash }: { trash: TrashItems }) {
             disabled={busy !== null}
             className={BTN_SECONDARY}
           >
-            <RotateCcw className="size-3.5" aria-hidden="true" />
+            <RotateCcw className="size-4" aria-hidden="true" />
             {uiText("Restore selected")}
           </button>
           <button
@@ -86,7 +86,7 @@ function TrashSelectionBar({ trash }: { trash: TrashItems }) {
             disabled={busy !== null}
             className={BTN_DANGER}
           >
-            <Trash2 className="size-3.5" aria-hidden="true" />
+            <Trash2 className="size-4" aria-hidden="true" />
             {uiText("Delete selected")}
           </button>
         </span>
@@ -154,7 +154,7 @@ function TrashItem({ item, trash }: { item: TrashRow; trash: TrashItems }) {
           disabled={busy !== null}
           className={BTN_SECONDARY}
         >
-          <RotateCcw className="size-3.5" aria-hidden="true" />
+          <RotateCcw className="size-4" aria-hidden="true" />
           {uiText("Restore")}
         </button>
         <button
@@ -163,7 +163,7 @@ function TrashItem({ item, trash }: { item: TrashRow; trash: TrashItems }) {
           disabled={busy !== null}
           className={BTN_DANGER}
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
+          <Trash2 className="size-4" aria-hidden="true" />
           {uiText("Delete")}
         </button>
       </div>

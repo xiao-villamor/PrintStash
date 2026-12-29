@@ -69,7 +69,7 @@ function CollectionStrip({
             {expanded
               ? uiText("Show fewer")
               : uiText("library.collectionsHidden", { count: Math.max(hidden, 1) })}
-            <ChevronDown aria-hidden className={`h-3.5 w-3.5 ${expanded ? "rotate-180" : ""}`} />
+            <ChevronDown aria-hidden className={`h-4 w-4 ${expanded ? "rotate-180" : ""}`} />
           </Button>
         </div>
       )}

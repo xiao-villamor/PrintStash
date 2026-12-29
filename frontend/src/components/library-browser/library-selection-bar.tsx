@@ -26,7 +26,7 @@ export function LibrarySelectionBar({
   return (
     <div className="sticky top-0 z-20 h-0">
       <div className="absolute inset-x-0 top-0 flex min-h-14 flex-wrap items-center gap-3 border-b border-border bg-muted px-4 py-2 text-xs sm:px-6">
-        <span className="font-mono text-muted-foreground">
+        <span className="text-muted-foreground">
           {uiText("{value1} selected", { value1: String(selection.count) })}
         </span>
         {offersItems && (

@@ -160,7 +160,7 @@ export function MachineMaterials({
           {banks.map(({ bank, unit, name, slots: positions }) => (
             <section key={bank} aria-label={name} className="space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <h3 className="font-mono text-xs font-medium text-muted-foreground">{name}</h3>
+                <h3 className="text-xs font-medium text-muted-foreground">{name}</h3>
                 {snapshot && <AmsCondition snapshot={snapshot} unit={unit} />}
               </div>
               <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

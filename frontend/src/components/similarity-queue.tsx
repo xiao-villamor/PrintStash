@@ -64,7 +64,7 @@ function ModelLabel({ model }: { model: SimilarityModel }) {
         {image ? (
           <img src={image} alt="" className="h-full w-full object-contain" />
         ) : (
-          <Box className="h-6 w-6 text-muted-foreground" aria-hidden />
+          <Box className="h-5 w-5 text-muted-foreground" aria-hidden />
         )}
       </span>
       <span className="min-w-0 break-words text-sm font-medium">{model.name}</span>
@@ -160,9 +160,7 @@ function SimilarityEmptyState({
     <div className="space-y-2 p-4">
       <p className="text-sm font-medium text-on-surface">{props.title}</p>
       {props.description && (
-        <p className="font-mono text-xs leading-relaxed text-on-surface-variant">
-          {props.description}
-        </p>
+        <p className="text-xs leading-relaxed text-on-surface-variant">{props.description}</p>
       )}
       {props.action}
     </div>
@@ -587,7 +585,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             <p
               className={cn(
                 "text-xs text-muted-foreground",
-                modelDetail ? "font-mono leading-relaxed text-on-surface-variant" : "mt-1",
+                modelDetail ? "leading-relaxed text-on-surface-variant" : "mt-1",
               )}
             >
               {t("similarity.reviewHelp")}

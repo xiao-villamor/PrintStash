@@ -255,7 +255,7 @@ export function LibrarySearch({
           {desktop && !value && !showAi && !showCamera && (
             <kbd
               aria-hidden
-              className="pointer-events-none mr-1 rounded-md border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground"
+              className="pointer-events-none mr-1 rounded-md border border-border bg-muted px-1 font-mono text-xs text-muted-foreground"
             >
               /
             </kbd>
@@ -338,7 +338,7 @@ export function LibrarySearch({
                     onClick={() => changeScope(key)}
                     className={`flex h-8 min-w-0 items-center justify-center gap-1.5 px-2 text-xs transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${pressed ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden />
                     <span className="truncate">{label}</span>
                   </button>
                 );
@@ -364,7 +364,7 @@ export function LibrarySearch({
           )}
           {!aiReady && (
             <div className="mt-3 flex items-start gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <div className="min-w-0 flex-1">
                 <p role="status">
                   {t(
@@ -400,14 +400,12 @@ export function LibrarySearch({
           )}
           <div className="mt-4 min-h-0 flex-1 overflow-y-auto border-t border-border pt-3 pb-3">
             <div className="mb-1 flex h-7 items-center justify-between px-1">
-              <h3 className="font-mono text-3xs uppercase tracking-wider text-muted-foreground">
-                {t("Recent searches")}
-              </h3>
+              <h3 className="text-xs font-medium text-muted-foreground">{t("Recent searches")}</h3>
               {recent.length > 0 && onRecentClear && (
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="px-1.5 text-2xs"
+                  className="px-1.5 text-xs"
                   onClick={onRecentClear}
                 >
                   {t("Clear")}
@@ -428,7 +426,7 @@ export function LibrarySearch({
                         onSearchCommit?.(query);
                       }}
                     >
-                      <History className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <History className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="truncate">{query}</span>
                     </Button>
                     {onRecentRemove && (
@@ -439,7 +437,7 @@ export function LibrarySearch({
                         aria-label={t("search.removeRecent", { value1: query })}
                         onClick={() => onRecentRemove(query)}
                       >
-                        <X className="h-3.5 w-3.5" aria-hidden />
+                        <X className="h-4 w-4" aria-hidden />
                       </Button>
                     )}
                   </li>

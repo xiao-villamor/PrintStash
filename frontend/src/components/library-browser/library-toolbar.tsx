@@ -232,7 +232,7 @@ export function CollectionOverviewToolbar({
               aria-label={uiText("Select")}
               onClick={selection.active ? selection.clear : selection.start}
             >
-              <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <ListChecks className="h-4 w-4 shrink-0" aria-hidden />
               <span className="library-toolbar-label">{uiText("Select")}</span>
             </Button>
           </div>
@@ -329,7 +329,7 @@ export function LibraryToolbar({
                 onClick={() => address.setParam("scope", scope.includesSubfolders ? "here" : "all")}
                 className="aria-pressed:bg-accent aria-pressed:text-accent-foreground dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
               >
-                <ScopeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <ScopeIcon className="h-4 w-4 shrink-0" aria-hidden />
                 <span className="library-toolbar-label">{uiText("Include subfolders")}</span>
               </Button>
             )}

@@ -2,7 +2,6 @@ import { RefreshCw, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { FilamentSpool } from "@/components/ui/filament-spool";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -99,7 +98,7 @@ function SpoolRow({ spool }: { spool: SpoolRead }) {
           <span className="@min-[56rem]/page:ms-auto mt-1.5 flex max-w-36 items-center gap-2">
             <SpoolFillMeter percent={fill} className="min-w-0 flex-1" />
             <span
-              className={`w-9 shrink-0 text-end font-mono text-2xs tabular-nums ${
+              className={`w-9 shrink-0 text-end font-mono text-xs tabular-nums ${
                 isLowSpool(fill) ? "font-medium text-warning" : "text-muted-foreground"
               }`}
             >
@@ -155,9 +154,6 @@ function Catalog({
   return (
     <Card role="region" aria-labelledby={titleId} className="overflow-hidden">
       <div className="flex items-center gap-3 border-b px-4 py-4 sm:px-5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
-          <FilamentSpool aria-hidden className="size-4" />
-        </span>
         <div className="min-h-9">
           <h2 id={titleId} className="text-sm font-semibold">
             {t("materials.inventory")}

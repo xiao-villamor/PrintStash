@@ -151,7 +151,7 @@ function RangePicker({
                 }
                 onClick={() => onChange(value.filter((item) => item !== row))}
               >
-                <X aria-hidden size={16} />
+                <X aria-hidden className="size-4" />
               </Button>
             </div>
             {physical && (

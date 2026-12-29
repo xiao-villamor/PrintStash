@@ -222,9 +222,9 @@ function PrintableFooter({
             }
           >
             {preparing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             ) : (
-              <Printer3D className="h-3.5 w-3.5" aria-hidden />
+              <Printer3D className="h-4 w-4" aria-hidden />
             )}
             {t("Print")}
           </Button>

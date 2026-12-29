@@ -5,7 +5,7 @@ import { useCollectionsPane } from "@/lib/collections-pane-context";
 import {
   BarChart3,
   Compass,
-  ExternalLink,
+  ArrowUpRight,
   Layers,
   LogOut,
   MessageSquareText,
@@ -131,8 +131,7 @@ export function WorkspaceMenu({
         )}
       >
         <item.icon
-          className={cn("shrink-0", tile ? "size-5.5" : "size-4 text-muted-foreground")}
-          strokeWidth={tile ? (active ? 2 : 1.75) : 1.6}
+          className={cn("shrink-0", tile ? "size-5" : "size-4 text-muted-foreground")}
           aria-hidden
         />
         <span className={tile ? "text-balance" : "flex-1"}>{item.text}</span>
@@ -256,7 +255,7 @@ export function WorkspaceMenu({
           onClick={onNavigate}
           className="flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <ExternalLink className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+          <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
           <span className="flex-1">{uiText("Docs")}</span>
           {!mobile && (
             <small className="text-xs text-muted-foreground">{uiText("printstash.org")}</small>
@@ -270,7 +269,7 @@ export function WorkspaceMenu({
         onClick={onLogout}
         className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <LogOut className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+        <LogOut className="h-4 w-4 text-muted-foreground" aria-hidden />
         {t("nav.logOut")}
       </button>
     </div>

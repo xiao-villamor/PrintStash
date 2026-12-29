@@ -36,7 +36,7 @@ function BedMeshReadout({ mesh }: { mesh: Extract<BedMesh, { state: "active" }> 
       <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
         <div>
           <dt className="text-muted-foreground">{uiText("Active profile")}</dt>
-          <dd className="font-mono">{mesh.profile_name ?? uiText("Unnamed")}</dd>
+          <dd>{mesh.profile_name ?? uiText("Unnamed")}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">{uiText("X extent")}</dt>
@@ -230,7 +230,7 @@ export function PrinterBedSurface({
             disabled={isFetching || measuring}
             onClick={() => void refresh()}
           >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <RefreshCw className="size-4" aria-hidden="true" />
             {uiText("Refresh bed mesh")}
           </Button>
           {permitted && (
@@ -240,7 +240,7 @@ export function PrinterBedSurface({
               disabled={!canMeasure}
               onClick={() => setConfirmation({ printerId, session })}
             >
-              <Ruler className="size-3.5" aria-hidden="true" />
+              <Ruler className="size-4" aria-hidden="true" />
               {uiText("Measure bed")}
             </Button>
           )}

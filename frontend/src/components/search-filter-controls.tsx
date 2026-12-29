@@ -140,7 +140,7 @@ export function SearchFilterControls({
               setAddOpen(true);
             }}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+            <SlidersHorizontal className="h-4 w-4" aria-hidden />
             {uiText("Filters")}
           </Button>
           <label className="flex items-center gap-2 text-xs">

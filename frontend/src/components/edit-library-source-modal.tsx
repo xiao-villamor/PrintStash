@@ -89,7 +89,7 @@ export function EditLibrarySourceModal({
               onChange={(event) => setFolder(event.target.value)}
               aria-label={uiText("Mounted folder path")}
             />
-            <span className="text-2xs">
+            <span className="text-xs">
               {uiText("A new folder has to be verified again before it is scanned.")}
             </span>
           </label>
@@ -100,7 +100,7 @@ export function EditLibrarySourceModal({
               <p className="rounded border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-foreground break-all">
                 {location}
               </p>
-              <span className="text-2xs">
+              <span className="text-xs">
                 {uiText(
                   "The connection's bucket and base folder are set in Settings → Remote storage.",
                 )}{" "}
@@ -117,7 +117,7 @@ export function EditLibrarySourceModal({
                 onChange={(event) => setPath(event.target.value)}
                 aria-label={uiText("Source path within connection")}
               />
-              <span className="text-2xs">
+              <span className="text-xs">
                 {uiText(
                   "A source that already indexed files cannot change folder: remove it (your files stay untouched) and add it again.",
                 )}
@@ -149,7 +149,7 @@ export function EditLibrarySourceModal({
             <option value="list">{uiText("List archives for download")}</option>
             <option value="index">{uiText("Index models inside archives")}</option>
           </select>
-          <span className="text-2xs">
+          <span className="text-xs">
             {archives === "index"
               ? uiText(
                   "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.",

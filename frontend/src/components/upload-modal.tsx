@@ -589,7 +589,7 @@ export function UploadModal({
         </div>
 
         {!auth.isAuthenticated && (
-          <div className="mx-6 mt-4 rounded border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning font-mono">
+          <div className="mx-6 mt-4 rounded border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
             {uiText("Sign in before uploading.")}{" "}
             <a href="/login" className="underline">
               {uiText("Open login")}
@@ -636,7 +636,7 @@ export function UploadModal({
                     htmlFor="setup-upload-file"
                     className="flex min-h-32 cursor-action flex-col items-center justify-center gap-3 rounded-md border border-dashed border-outline-variant bg-surface-container-low p-5 text-center hover:bg-surface-container focus-within:ring-2 focus-within:ring-ring"
                   >
-                    <Upload className="h-6 w-6 text-muted-foreground" aria-hidden />
+                    <Upload className="h-5 w-5 text-muted-foreground" aria-hidden />
                     <span className="max-w-full break-all text-sm font-medium">
                       {meshFile?.name || gcodeFile?.name || t("setup.chooseFileAction")}
                     </span>
@@ -854,7 +854,7 @@ export function UploadModal({
                               (user?.is_superuser ? uiText("None") : uiText("Choose collection"))}
                           </span>
                           <ChevronDown
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
                             aria-hidden
                           />
                         </button>
@@ -1019,7 +1019,7 @@ export function UploadModal({
                             }}
                             className="field-option"
                           >
-                            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                            <Plus className="h-4 w-4 shrink-0" aria-hidden />
                             <span className="truncate">
                               {uiText('Create "{value1}"', { value1: tagInput.trim() })}
                             </span>
@@ -1194,7 +1194,7 @@ function FileSlot({
               <span className="min-w-0 flex-1 wrap-anywhere text-left text-xs font-medium">
                 {file.name}
               </span>
-              <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {formatBytes(file.size)}
               </span>
               <button
@@ -1206,7 +1206,7 @@ function FileSlot({
                 aria-label={uiText("Remove {value1}", { value1: label })}
                 className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           ) : (
@@ -1226,7 +1226,7 @@ function FileSlot({
                   {uiText("choose a file")}
                 </button>
               </p>
-              <p className="text-2xs text-muted-foreground">{placeholder}</p>
+              <p className="text-xs text-muted-foreground">{placeholder}</p>
             </>
           )}
         </div>
@@ -1372,7 +1372,7 @@ export function BulkFiles({
           </button>
         </div>
         {!compact && (
-          <p className="text-2xs text-muted-foreground">{bulkAccept.replaceAll(",", " ")}</p>
+          <p className="text-xs text-muted-foreground">{bulkAccept.replaceAll(",", " ")}</p>
         )}
       </div>
       {!archive && (
@@ -1405,7 +1405,7 @@ export function BulkFiles({
         >
           <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-xs">{archive.name}</span>
-          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">
             {formatBytes(archive.size)}
           </span>
           <Button
@@ -1415,7 +1415,7 @@ export function BulkFiles({
             onClick={onRemoveArchive}
             aria-label={uiText("Remove {value1}", { value1: archive.name })}
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
       )}
@@ -1444,7 +1444,7 @@ export function BulkFiles({
                   {it.relPath && <span className="text-on-surface-variant/60">{it.relPath}/</span>}
                   {it.file.name}
                 </span>
-                <span className="font-mono text-3xs text-on-surface-variant flex-shrink-0">
+                <span className="font-mono text-xs text-on-surface-variant flex-shrink-0">
                   {formatBytes(it.file.size)}
                 </span>
                 <button
@@ -1453,7 +1453,7 @@ export function BulkFiles({
                   aria-label={uiText("Remove {value1}", { value1: String(it.file.name) })}
                   className="h-5 w-5 rounded hover:bg-surface-container flex items-center justify-center text-on-surface-variant flex-shrink-0"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             ))}

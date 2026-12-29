@@ -114,7 +114,7 @@ function HistoryPagination({
       >
         {uiText("Previous page")}
       </Button>
-      <span className="font-mono text-xs text-muted-foreground" aria-live="polite">
+      <span className="text-xs text-muted-foreground" aria-live="polite">
         {uiText("Page {page}", { page: formatNumber(offset / PRINT_HISTORY_PAGE_SIZE + 1) })}
       </span>
       <Button

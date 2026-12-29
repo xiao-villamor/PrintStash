@@ -208,7 +208,7 @@ export function AddGcodeRevisionModal({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="wrap-anywhere text-sm font-medium text-foreground">{file.name}</p>
-                  <p className="mt-0.5 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+                  <p className="mt-0.5 text-xs font-medium text-muted-foreground">
                     {uiText("{value1} · G-code", { value1: String(formatBytes(file.size) ?? "") })}
                   </p>
                 </div>

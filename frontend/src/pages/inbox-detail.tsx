@@ -13,7 +13,7 @@ import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { getErrorMessage, userMessage } from "@/lib/errors";
 import { useMemo, useState } from "react";
-import { ArrowLeft, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, RefreshCw, Trash2 } from "lucide-react";
 import { useParams } from "@tanstack/react-router";
 
 import { Badge } from "@/components/ui/badge";
@@ -411,7 +411,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
             {sourceUrl && (
               <Button variant="outline" size="sm" asChild>
                 <a href={sourceUrl} target="_blank" rel="noreferrer">
-                  <ExternalLink className="h-4 w-4" aria-hidden />
+                  <ArrowUpRight className="h-4 w-4" aria-hidden />
                   {uiText("Open source")}
                 </a>
               </Button>
@@ -457,7 +457,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
               title={t("inbox.delete")}
               onClick={() => setConfirmDeleteId(inboxId)}
             >
-              <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
+              <Trash2 className="h-4 w-4 text-muted-foreground" />
             </Button>
           </div>
         </div>
@@ -537,8 +537,11 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                               <ProfileFacts profile={item.manifest.profiles[file.id]} />
                             )}
                         </div>
-                        <span className="text-xs uppercase text-muted-foreground @max-[24rem]/files:col-start-2">
-                          {[file.file_type, file.size === null ? null : formatBytes(file.size)]
+                        <span className="text-xs font-medium text-muted-foreground @max-[24rem]/files:col-start-2">
+                          {[
+                            file.file_type.toUpperCase(),
+                            file.size === null ? null : formatBytes(file.size),
+                          ]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>

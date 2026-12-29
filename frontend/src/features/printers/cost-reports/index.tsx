@@ -85,7 +85,7 @@ function Export({ cut }: { cut: ReportCut }) {
         loading={pending}
         onClick={() => void download()}
       >
-        <Download size={16} aria-hidden="true" />
+        <Download className="size-4" aria-hidden="true" />
         {t("export")}
       </Button>
       {error !== null && <ReportError error={error} fallback="exportFailed" />}
@@ -207,7 +207,7 @@ function Results({
             loading={query.isFetching}
             onClick={refresh}
           >
-            <RefreshCw size={16} aria-hidden="true" />
+            <RefreshCw className="size-4" aria-hidden="true" />
           </Button>
           <Export key={JSON.stringify(cut)} cut={cut} />
         </div>

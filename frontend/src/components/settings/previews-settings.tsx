@@ -207,7 +207,7 @@ function PreviewImagesCard({
             disabled={!user?.is_superuser || previewBusy !== null}
             className={BTN_SECONDARY}
           >
-            {previewBusy === "rebuild" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {previewBusy === "rebuild" && <Loader2 className="h-4 w-4 animate-spin" />}
             {uiText("Recreate all images")}
           </button>
         </>

@@ -18,7 +18,7 @@ export function CollectionCoverArtwork({
   className: string;
 }) {
   const count = image ? 1 : (models?.length ?? (pending ? 4 : 0));
-  const folder = <Folder className={`${compact ? "size-5" : "size-8"} text-muted-foreground`} />;
+  const folder = <Folder className={`size-5 text-muted-foreground`} />;
   return (
     <div
       data-library-preview={state}
@@ -48,7 +48,7 @@ export function CollectionCoverArtwork({
             className={`flex min-h-0 min-w-0 items-center justify-center overflow-hidden ${count === 3 && index === 0 ? "row-span-2" : ""}`}
             imageClassName="h-full w-full object-contain"
             placeholder={
-              <Box className={`${compact ? "size-3" : "size-6"} text-muted-foreground`} />
+              <Box className={`${compact ? "size-3" : "size-5"} text-muted-foreground`} />
             }
           />
         ))

@@ -143,7 +143,7 @@ function HeaderPicker<T extends string | number | null>({
           onClick={() => setOpen((shown) => !shown)}
         >
           {current}
-          <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+          <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
         </Button>
       }
     >
@@ -583,7 +583,7 @@ export function DashboardPanelCard({
                   aria-label={uiText("dashboards.editPanel", { title })}
                   onClick={onEdit}
                 >
-                  <Pencil aria-hidden className="size-3.5" />
+                  <Pencil aria-hidden className="size-4" />
                 </Button>
               )}
             </>

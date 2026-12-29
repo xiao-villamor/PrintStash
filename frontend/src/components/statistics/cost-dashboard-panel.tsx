@@ -483,7 +483,7 @@ function ReportResults({ panel, access }: { panel: CostReportPanel; access: Allo
             loading={query.isFetching}
             onClick={refresh}
           >
-            <RefreshCw aria-hidden className="size-3.5" />
+            <RefreshCw aria-hidden className="size-4" />
           </Button>
         </div>
       </div>

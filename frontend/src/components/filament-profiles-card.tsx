@@ -236,12 +236,11 @@ function printerDirty(profile: PrinterProfileRead, edit: PrinterEdit): boolean {
 
 function RowStatus({ state }: { state?: "saving" | "saved" }) {
   useUiLocale();
-  if (state === "saving")
-    return <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />;
+  if (state === "saving") return <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />;
   if (state === "saved")
     return (
       <span role="status" aria-label={uiText("Saved")}>
-        <Check className="h-3.5 w-3.5 text-success" aria-hidden />
+        <Check className="h-4 w-4 text-success" aria-hidden />
       </span>
     );
   return null;
@@ -417,15 +416,15 @@ function ProfileRow({
             }}
           >
             {editing ? (
-              <X className="size-3.5" aria-hidden />
+              <X className="size-4" aria-hidden />
             ) : (
-              <Pencil className="size-3.5" aria-hidden />
+              <Pencil className="size-4" aria-hidden />
             )}
             {uiText(editing ? "profiles.closeEditorLabel" : "Edit")}
           </Button>
           {onDelete && (
             <Button variant="danger" size="sm" onClick={onDelete} aria-label={deleteLabel}>
-              <Trash2 className="size-3.5" aria-hidden />
+              <Trash2 className="size-4" aria-hidden />
               {uiText("Delete")}
             </Button>
           )}
@@ -1128,7 +1127,7 @@ export function FilamentProfilesCard() {
           loading={syncing}
           disabled={!auth.isAuthenticated || activeDenied || !spoolmanEnabled}
         >
-          {!syncing && <RefreshCw className="h-3.5 w-3.5" />}
+          {!syncing && <RefreshCw className="h-4 w-4" />}
           {translateUiText(locale, "Sync Spoolman")}
         </Button>
       )}

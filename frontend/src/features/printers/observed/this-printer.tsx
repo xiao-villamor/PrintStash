@@ -25,7 +25,7 @@ function Fact({ label, value, copy }: { label: string; value: string; copy?: Obs
             aria-label={copy("device.copy", { label })}
             onClick={() => void copyValue(value)}
           >
-            <Copy className="size-3.5" aria-hidden="true" />
+            <Copy className="size-4" aria-hidden="true" />
           </Button>
         )}
       </dd>

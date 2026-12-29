@@ -78,7 +78,7 @@ function SourceFile({ file, locale }: { file: SourceFileCapture; locale: string 
             {uiText("profiles.fileProcess")}
             <ChevronDown
               aria-hidden
-              className={`h-3.5 w-3.5 transition-transform duration-press ${open ? "rotate-180" : ""}`}
+              className={`h-4 w-4 transition-transform duration-press ${open ? "rotate-180" : ""}`}
             />
           </Button>
         )}
@@ -130,7 +130,7 @@ function Variant({
           {uiText(expanded ? "profiles.hideSettings" : "profiles.viewSettings")}
           <ChevronDown
             aria-hidden
-            className={`h-3.5 w-3.5 transition-transform duration-press ${expanded ? "rotate-180" : ""}`}
+            className={`h-4 w-4 transition-transform duration-press ${expanded ? "rotate-180" : ""}`}
           />
         </Button>
       </div>
@@ -163,7 +163,7 @@ function Variant({
           </dl>
           <SettingsTable settings={variant.settings} />
           <p className="text-xs text-muted-foreground">{uiText("profiles.valuesHelp")}</p>
-          <h5 className="pt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h5 className="pt-2 text-xs font-medium text-muted-foreground">
             {uiText("profiles.sourceFiles")}
           </h5>
           <ul className="space-y-2">

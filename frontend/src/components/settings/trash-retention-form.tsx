@@ -89,7 +89,7 @@ export function TrashRetentionForm({ preferences }: { preferences: VaultPreferen
             uiText("Saving")
           ) : (
             <>
-              <Save className="size-3.5" aria-hidden="true" />
+              <Save className="size-4" aria-hidden="true" />
               {uiText("Save retention")}
             </>
           )}

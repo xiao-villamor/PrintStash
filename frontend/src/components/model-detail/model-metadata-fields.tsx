@@ -101,7 +101,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                       {editor.collectionLabel || uiText("None")}
                     </span>
                     <ChevronDown
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
                   </span>

@@ -2,7 +2,7 @@ import { ReadFailure } from "@/components/read-failure";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
-import { ChevronLeft, ExternalLink, Image } from "lucide-react";
+import { ChevronLeft, ArrowUpRight, Image } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -109,7 +109,7 @@ function SourceRow({
             className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
           >
             <span className="min-w-0">{link}</span>
-            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+            <ArrowUpRight className="size-4 shrink-0" aria-hidden />
           </a>
         ) : (
           field?.effective_value || notSupplied
@@ -342,7 +342,7 @@ function SourceCover({
             alt={`${t("source.cover")} - ${source.provider}`}
           />
         ) : (
-          <Image className="h-6 w-6 text-muted-foreground" aria-hidden />
+          <Image className="h-5 w-5 text-muted-foreground" aria-hidden />
         )}
       </div>
       <div className="min-w-0 flex-1 space-y-2">
@@ -600,7 +600,7 @@ function SourceTabContent({
                                 ? ` · ${creatorField.effective_value}`
                                 : ""}
                             </span>
-                            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                            <ArrowUpRight className="size-4 shrink-0" aria-hidden />
                             <span className="sr-only">{uiText("Opens in a new tab")}</span>
                           </a>
                         ) : (
@@ -631,7 +631,7 @@ function SourceTabContent({
                           className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
                         >
                           {uiText("source.licenseTerms", { site })}
-                          <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                          <ArrowUpRight className="size-4 shrink-0" aria-hidden />
                           <span className="sr-only">{uiText("Opens in a new tab")}</span>
                         </a>
                       )}

@@ -589,10 +589,6 @@
     box-shadow: none;
     border: 0;
   }
-  .model-detail-actions > button svg {
-    width: 18px;
-    height: 18px;
-  }
   .model-detail-layout {
     padding-top: 4px;
   }

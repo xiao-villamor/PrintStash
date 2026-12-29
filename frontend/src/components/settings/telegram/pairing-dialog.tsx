@@ -1,4 +1,4 @@
-import { CheckCircle2, ExternalLink } from "lucide-react";
+import { CheckCircle2, ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { WaitingStatus } from "@/components/settings/waiting-status";
 import { QrCode } from "@/components/settings/telegram/qr-code";
@@ -54,7 +54,7 @@ export function TelegramPairingDialog({
             <Button asChild>
               <a href={view.url} target="_blank" rel="noopener noreferrer">
                 {text("open")}
-                <ExternalLink className="size-4" aria-hidden />
+                <ArrowUpRight className="size-4" aria-hidden />
               </a>
             </Button>
             <WaitingStatus expiresAt={view.expiresAt}>{text("waiting")}</WaitingStatus>
@@ -75,7 +75,7 @@ export function TelegramPairingDialog({
       case "linked":
         return (
           <Outcome>
-            <CheckCircle2 className="size-8 text-success" aria-hidden />
+            <CheckCircle2 className="size-5 text-success" aria-hidden />
             <p role="status">{text(`linked.${kind}`)}</p>
           </Outcome>
         );

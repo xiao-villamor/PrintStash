@@ -37,7 +37,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/link";
-import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
+import { ArrowUpRight, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 
 import {
@@ -1043,28 +1043,24 @@ export function SendToButtons({
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3">
-                <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                <span className="text-xs font-medium text-muted-foreground">
                   {uiText("Printer status")}
                 </span>
                 <div className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1">
                   {printersLoading ? (
                     <>
                       <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {uiText("Checking…")}
-                      </span>
+                      <span className="text-xs text-muted-foreground">{uiText("Checking…")}</span>
                     </>
                   ) : printers.length === 0 ? (
                     <>
                       <WifiOff className="h-3 w-3 text-muted-foreground" />
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {uiText("No printers")}
-                      </span>
+                      <span className="text-xs text-muted-foreground">{uiText("No printers")}</span>
                     </>
                   ) : selectedPrinters.length > 0 && onlineCount > 0 ? (
                     <>
                       <span className="h-2 w-2 rounded-full bg-success" />
-                      <span className="font-mono text-xs font-bold tracking-wider text-success">
+                      <span className="text-xs font-semibold text-success">
                         {uiText("{value1}/{value2} online", {
                           value1: String(onlineCount ?? ""),
                           value2: String(selectedPrinters.length ?? ""),
@@ -1074,7 +1070,7 @@ export function SendToButtons({
                   ) : (
                     <>
                       <WifiOff className="h-3 w-3 text-warning" />
-                      <span className="font-mono text-xs capitalize text-warning">
+                      <span className="text-xs capitalize text-warning">
                         {uiText("No selected printer online")}
                       </span>
                     </>
@@ -1083,7 +1079,7 @@ export function SendToButtons({
               </div>
             )}
             {displayError && !showSend && (
-              <div className="rounded border border-error/30 bg-error-container/20 p-2 text-2xs text-error font-mono break-words">
+              <div className="rounded border border-error/30 bg-error-container/20 p-2 text-xs text-error break-words">
                 {displayError}
               </div>
             )}
@@ -1096,11 +1092,11 @@ export function SendToButtons({
               <div className="space-y-2 rounded border border-outline-variant bg-surface-container-lowest p-3">
                 <div className="flex items-center gap-2">
                   <WifiOff className="h-4 w-4 text-on-surface-variant" />
-                  <span className="font-mono text-xs uppercase tracking-wider text-on-surface">
+                  <span className="text-xs font-medium text-on-surface">
                     {uiText("No printers configured")}
                   </span>
                 </div>
-                <p className="font-mono text-2xs text-on-surface-variant leading-relaxed">
+                <p className="text-xs text-on-surface-variant leading-relaxed">
                   {uiText("Connect a supported printer to send files directly from the Vault.")}
                 </p>
                 <Button asChild size="sm" className="mt-1 w-full">
@@ -1734,7 +1730,7 @@ export function SendToButtons({
                                 title={uiText("Opens in a new tab")}
                               >
                                 {uiText("Manage printers")}
-                                <ExternalLink aria-hidden="true" className="size-3.5" />
+                                <ArrowUpRight aria-hidden="true" className="size-4" />
                               </Link>
                             </Button>
                           )}

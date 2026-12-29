@@ -74,9 +74,6 @@ export function DocumentBrowser({
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4 sm:px-5">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted/70 text-muted-foreground">
-              <FileText className="h-4 w-4" aria-hidden />
-            </span>
             <div>
               <h2 id={headingId} className="text-sm font-semibold">
                 {uiText("Documents")}
@@ -123,7 +120,7 @@ export function DocumentBrowser({
           </div>
         ) : docs.length === 0 ? (
           <div className="flex flex-col items-start gap-1 px-5 py-6 text-muted-foreground">
-            <FileText className="w-8 h-8 mb-2 opacity-40" />
+            <FileText className="w-5 h-5 mb-2 opacity-40" />
             <p className="text-sm">{uiText("No documents here yet.")}</p>
             {canCreate && (
               <p className="text-xs mt-1">

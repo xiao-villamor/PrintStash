@@ -1,7 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import type { GalleryDropTarget } from "@/components/model-gallery-drag";
-import { ArrowRight, Folder, Image, Pencil, RotateCw, Share2, type LucideIcon } from "lucide-react";
+import {
+  ChevronRight,
+  Folder,
+  Image,
+  Pencil,
+  RefreshCw,
+  Share2,
+  type LucideIcon,
+} from "lucide-react";
 import { LibraryCardSelection } from "@/components/library-card-selection";
 import { CollectionCoverArtwork } from "@/components/collection-cover-artwork";
 import { CollectionCardRename } from "@/components/collection-card-editor";
@@ -189,10 +197,7 @@ export function CollectionOverviewCard({
             <div
               className={`collection-card-name flex min-w-0 items-start gap-1.5 text-sm font-semibold leading-5 text-foreground ${compact ? "" : "min-h-10"}`}
             >
-              <Folder
-                className={`shrink-0 text-muted-foreground ${compact ? "mt-0.5 size-4" : "mt-0.5 h-3.5 w-3.5"}`}
-                aria-hidden
-              />
+              <Folder className={`shrink-0 text-muted-foreground ${"mt-0.5 size-4"}`} aria-hidden />
               {renaming && onRenameEnd ? (
                 <CollectionCardRename collection={collection} onEnd={onRenameEnd} />
               ) : (
@@ -208,7 +213,7 @@ export function CollectionOverviewCard({
             </p>
           </div>
           {!compact && !renaming && (
-            <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </div>
       </div>
@@ -240,7 +245,7 @@ export function CollectionOverviewCard({
           title={uiText("library.collectionOverview.previewError")}
           onClick={retry}
         >
-          <RotateCw className="h-3.5 w-3.5" aria-hidden />
+          <RefreshCw className="h-4 w-4" aria-hidden />
         </Button>
       )}
     </div>
@@ -282,7 +287,7 @@ export function CollectionOverviewCard({
       )}
       {onRegenerateThumbnails && (
         <CollectionMenuItem
-          icon={RotateCw}
+          icon={RefreshCw}
           label={uiText("collection.regenerateThumbnails")}
           onSelect={() => act(onRegenerateThumbnails)}
         />

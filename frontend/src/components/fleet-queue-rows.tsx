@@ -72,7 +72,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id || laneIndex === 0}
               onClick={() => move(job, laneIndex)}
             >
-              <ArrowUp className="h-3.5 w-3.5" />
+              <ArrowUp className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -81,7 +81,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id || laneIndex === laneSize - 1}
               onClick={() => move(job, laneIndex + 2)}
             >
-              <ArrowDown className="h-3.5 w-3.5" />
+              <ArrowDown className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -90,7 +90,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id}
               onClick={() => onEdit(job)}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -99,7 +99,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id}
               onClick={() => onDelete(job)}
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
             </Button>
           </>
         );
@@ -175,7 +175,7 @@ export function QueueSection({
     >
       <div className="queue-register-name">
         <span className="queue-file-mark">
-          <FileBox size={17} />
+          <FileBox className="size-4" />
         </span>
         <div>
           <strong title={job.display_name}>
@@ -194,7 +194,7 @@ export function QueueSection({
         </div>
       </div>
       <div className="queue-register-destination">
-        <Printer3D size={15} />
+        <Printer3D className="size-4" />
         <div>
           <strong>
             {job.printer_id
@@ -274,7 +274,7 @@ export function QueueSection({
             </div>
           ) : (
             <div className="queue-register-empty">
-              <Layers3 size={22} />
+              <Layers3 className="size-5" />
               <strong>{emptyState}</strong>
               {emptyAction}
             </div>

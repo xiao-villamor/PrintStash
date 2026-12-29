@@ -17,12 +17,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
-  font-weight: 650;
-}
-.queue-register-toolbar h2 svg,
-.queue-ticket h3 svg {
-  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
 }
 .queue-register-toolbar .farm-queue-scopes {
   margin-right: auto;
@@ -49,7 +45,7 @@
 }
 .queue-register-columns {
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--muted-foreground);
   background: var(--muted);
 }
@@ -59,7 +55,7 @@
 }
 .queue-register-row strong,
 .queue-register-empty strong {
-  font-weight: 580;
+  font-weight: 600;
   font-size: 14px;
 }
 .queue-register-row small {
@@ -182,9 +178,8 @@
   flex: 1 1 11rem;
 }
 .queue-register-empty > svg {
-  width: 36px;
-  height: 36px;
-  padding: 7px;
+  box-sizing: content-box;
+  padding: 8px;
 }
 .queue-register-empty button {
   margin-left: auto;

@@ -67,9 +67,7 @@ export function MobileFilterDrawer({ open, onClose, ...filterProps }: MobileFilt
       className="bottom-(--shell-bottom-nav-height) flex w-64 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-sidebar"
     >
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
-        <h3 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {uiText("Library")}
-        </h3>
+        <h3 className="text-xs font-medium text-muted-foreground">{uiText("Library")}</h3>
         <div className="flex items-center gap-1">
           <CollapseSetsToggle
             view={filterProps.libraryView}

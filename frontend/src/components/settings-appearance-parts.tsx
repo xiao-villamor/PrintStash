@@ -97,7 +97,7 @@ export function ThemeTiles({
                 {selected && <span className="size-2 rounded-full bg-primary" />}
               </span>
               <Icon
-                className="hidden size-3.5 shrink-0 text-muted-foreground @min-[24rem]/themes:block"
+                className="hidden size-4 shrink-0 text-muted-foreground @min-[24rem]/themes:block"
                 aria-hidden
               />
               {label}
@@ -146,7 +146,7 @@ export function CardMetricsEditor({
           className="library-card-thumbnail"
         />
         {showPreviewLabel && (
-          <span className="absolute bottom-1.5 left-1.5 rounded-md border border-input bg-card px-1.5 py-1 text-2xs text-card-foreground shadow-md">
+          <span className="absolute bottom-1.5 left-1.5 rounded-md border border-input bg-card px-1.5 py-1 text-xs text-card-foreground shadow-md">
             {uiText("modelPreview.cover")}
           </span>
         )}

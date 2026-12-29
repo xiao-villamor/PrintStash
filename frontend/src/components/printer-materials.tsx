@@ -32,6 +32,7 @@ import {
   SlotObservationTime,
 } from "@/components/printer-material-observation";
 import { MachineMaterials } from "@/components/printer-machine";
+import { MissingReading } from "@/components/ui/missing-reading";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const selectClassName = inputClasses;
@@ -752,7 +753,7 @@ function MaterialEditor({
                       }
                     />
                     <span className="font-mono text-xs">
-                      {draft.color_hex ?? uiText("Unknown")}
+                      {draft.color_hex ?? <MissingReading>{uiText("Unknown")}</MissingReading>}
                     </span>
                   </div>
                 </label>

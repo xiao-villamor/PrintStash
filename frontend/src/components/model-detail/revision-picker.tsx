@@ -47,7 +47,7 @@ export function RevisionPicker({
             onClick={() => setOpen((value) => !value)}
           >
             {revisionName(selected)} · {revisionStatusLabel(selected.revision_status)}
-            <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+            <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
           </Button>
         }
       >
@@ -74,7 +74,7 @@ export function RevisionPicker({
                 {file.is_recommended ? ` · ${uiText("Recommended")}` : ""}
               </span>
             </span>
-            {file.id === selected.id && <Check className="size-3.5 shrink-0" aria-hidden />}
+            {file.id === selected.id && <Check className="size-4 shrink-0" aria-hidden />}
           </button>
         ))}
       </DropdownMenu>

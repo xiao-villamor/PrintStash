@@ -2,10 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
-  ArrowRight,
+  ChevronRight,
   Box,
   Check,
-  ChevronRight,
   Clock3,
   Eye,
   FolderOpen,
@@ -277,7 +276,7 @@ export default function GettingStartedPage() {
                                 <span className="min-w-0 flex-1 break-words text-sm font-medium">
                                   {model.name}
                                 </span>
-                                <ArrowRight
+                                <ChevronRight
                                   className="h-4 w-4 shrink-0 text-muted-foreground"
                                   aria-hidden
                                 />
@@ -287,7 +286,7 @@ export default function GettingStartedPage() {
                         </ul>
                         <Button className="h-11 w-full" onClick={() => finish("/")}>
                           {t("setup.library")}
-                          <ArrowRight className="h-4 w-4" aria-hidden />
+                          <ChevronRight className="h-4 w-4" aria-hidden />
                         </Button>
                         <div className="flex flex-wrap gap-2">
                           <Button

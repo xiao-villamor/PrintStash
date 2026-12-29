@@ -290,9 +290,9 @@ export function PrinterControls({
                 }
               >
                 {distance > 0 ? (
-                  <ArrowDownToLine className="size-3.5" aria-hidden="true" />
+                  <ArrowDownToLine className="size-4" aria-hidden="true" />
                 ) : (
-                  <ArrowUpFromLine className="size-3.5" aria-hidden="true" />
+                  <ArrowUpFromLine className="size-4" aria-hidden="true" />
                 )}
                 {uiText(label)} {millimetres(Math.abs(distance))}
               </Button>

@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, History, RefreshCw } from "lucide-react";
+import { ArrowLeft, ChevronRight, CheckCircle2, Clock3, History, RefreshCw } from "lucide-react";
 import { MultipartSet } from "@/components/ui/multipart-set";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -283,10 +283,7 @@ function BuildList() {
         )}
         <section aria-label={t("build.history")}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 p-3">
-            <div className="flex items-center gap-2 px-1">
-              <History className="h-4 w-4 text-muted-foreground" aria-hidden />
-              <h2 className="text-sm font-semibold">{t("build.history")}</h2>
-            </div>
+            <h2 className="text-sm font-semibold px-1">{t("build.history")}</h2>
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
@@ -360,7 +357,7 @@ function BuildList() {
                             : "build.inProgress",
                       )}
                     </span>
-                    <ArrowRight
+                    <ChevronRight
                       className="hidden h-4 w-4 shrink-0 text-muted-foreground @min-[36rem]/page:block"
                       aria-hidden
                     />
@@ -585,7 +582,7 @@ function BuildPart({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 className="wrap-anywhere text-lg font-semibold">{part.name}</h2>
-        <p className="font-mono">{t("build.missing", { count: String(part.missing_units) })}</p>
+        <p>{t("build.missing", { count: String(part.missing_units) })}</p>
       </div>
       <dl className="grid grid-cols-2 gap-4 text-sm wrap-anywhere @min-[34rem]/part:grid-cols-4">
         {(

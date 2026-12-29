@@ -1065,9 +1065,7 @@ function AdminLibrarySourcesPanel({
                             }
                           >
                             <p>{binding.description}</p>
-                            {lib.binding_reason && (
-                              <p className="font-mono">{lib.binding_reason}</p>
-                            )}
+                            {lib.binding_reason && <p>{lib.binding_reason}</p>}
                           </SettingsNotice>
                         )}
                         {pending !== null && (
@@ -1218,7 +1216,7 @@ function AdminLibrarySourcesPanel({
                           className={BTN_SECONDARY}
                         >
                           {busyId === lib.id && (
-                            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                            <RefreshCw className="h-4 w-4 animate-spin" aria-hidden />
                           )}
                           {busyId === lib.id ? uiText("Scanning") : uiText("Scan now")}
                         </button>
@@ -1302,7 +1300,7 @@ function AdminLibrarySourcesPanel({
                     onClick={handleCreate}
                     className={cn(BTN_PRIMARY, "h-9")}
                   >
-                    <Plus className="h-3.5 w-3.5" />
+                    <Plus className="h-4 w-4" />
                     {busyId === "create" ? uiText("Adding") : uiText("Add source")}
                   </button>
                 </>

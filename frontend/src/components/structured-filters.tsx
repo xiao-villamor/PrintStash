@@ -140,13 +140,7 @@ export function StructuredFilters({
       <section>
         <div className={inline ? "sr-only" : "mb-2 flex items-center justify-between pl-2 pr-1"}>
           <div className="flex items-center gap-2">
-            <h3
-              className={
-                inline
-                  ? "sr-only"
-                  : "text-xs font-bold uppercase tracking-wider text-muted-foreground"
-              }
-            >
+            <h3 className={inline ? "sr-only" : "text-xs font-medium text-muted-foreground"}>
               {uiText("Model filters")}
             </h3>
             {!inline && loading && <Spinner size="sm" label={uiText("Loading filter values…")} />}
@@ -155,7 +149,7 @@ export function StructuredFilters({
             <button
               type="button"
               onClick={clearAll}
-              className="flex items-center gap-1 text-3xs text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               <X className="h-3 w-3" />
               {uiText(" Clear ")}
@@ -359,7 +353,7 @@ export function StructuredFilters({
               {loading ? (
                 <Spinner size="sm" label={uiText("Loading filter values…")} />
               ) : (
-                <span className="h-3.5 w-3.5 shrink-0" />
+                <span className="h-4 w-4 shrink-0" />
               )}
               <span aria-hidden="true">{uiText("Loading filter values…")}</span>
             </div>

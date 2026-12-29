@@ -115,7 +115,7 @@ export function SavedRevisionPicker({
               className="self-start"
               onClick={() => setBrowsedModel(null)}
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-4 w-4" />
               {uiText("Models")}
             </Button>
             <h3 className="my-3 break-words text-sm font-semibold">
@@ -227,7 +227,7 @@ export function SavedRevisionPicker({
                     className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   >
                     <span className="min-w-0 break-words">{model.name}</span>
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 -rotate-90 text-muted-foreground" />
+                    <ChevronDown className="h-4 w-4 shrink-0 -rotate-90 text-muted-foreground" />
                   </button>
                 ))
               ) : (

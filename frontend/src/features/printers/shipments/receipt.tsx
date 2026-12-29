@@ -120,12 +120,12 @@ function Allocation({ value }: { value: ShipmentAllocation }) {
               <span className="text-muted-foreground">{text("manufacturing")}</span>
               <Reading size="md" shown={money(manufacturing)} />
             </div>
-            <Plus aria-hidden size={18} className="mt-6 text-muted-foreground" />
+            <Plus aria-hidden size={16} className="mt-6 text-muted-foreground" />
             <div className="grid gap-1">
               <span className="text-muted-foreground">{text("expenses")}</span>
               <Reading size="md" shown={money(total - manufacturing)} />
             </div>
-            <Equal aria-hidden size={18} className="mt-6 text-muted-foreground" />
+            <Equal aria-hidden size={16} className="mt-6 text-muted-foreground" />
           </>
         )}
         <div className="grid gap-1">

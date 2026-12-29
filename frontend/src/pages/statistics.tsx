@@ -610,7 +610,7 @@ function StatsContent({
         {panels}
         <Card className="animate-panel-in">
           <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-            <BarChart3 className="h-8 w-8 text-muted-foreground" />
+            <BarChart3 className="h-5 w-5 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
               {translateUiText(locale, "No completed prints in this period.")}
             </p>
@@ -884,7 +884,7 @@ export default function StatisticsPage() {
                     aria-expanded={customizeOpen}
                     onClick={() => setCustomizeOpen((open) => !open)}
                   >
-                    <Settings2 className="h-3.5 w-3.5" />
+                    <Settings2 className="h-4 w-4" />
                     {translateUiText(locale, "Customize")}
                   </Button>
                 }

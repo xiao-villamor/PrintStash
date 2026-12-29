@@ -26,7 +26,6 @@ import {
   FileText,
   Trash2,
 } from "lucide-react";
-import { MultipartSet } from "@/components/ui/multipart-set";
 
 import { Chip } from "@/components/ui/chip";
 import { Modal } from "@/components/ui/modal";
@@ -531,9 +530,6 @@ function MultipartOverview({
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted/70 text-muted-foreground">
-                <MultipartSet className="h-4 w-4" aria-hidden />
-              </span>
               <div>
                 <h2 id="multipart-overview-parts" className="text-sm font-semibold">
                   {t("multipart.partsHeading")}
@@ -1710,7 +1706,7 @@ function MultipartDetail({ id }: { id: number }) {
                 </div>
                 {model.guides.length === 0 ? (
                   <div className="rounded-md border border-dashed border-border p-5 text-center">
-                    <FileText className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden />
+                    <FileText className="mx-auto h-5 w-5 text-muted-foreground" aria-hidden />
                     <p className="mt-2 text-sm font-medium">{t("multipart.noGuides")}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {t("multipart.guideFormats")}
@@ -1727,8 +1723,8 @@ function MultipartDetail({ id }: { id: number }) {
                         >
                           {guide.name}
                         </Link>
-                        <span className="text-xs uppercase text-muted-foreground">
-                          {guide.kind}
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {guide.kind.toUpperCase()}
                         </span>
                         {canEdit && (
                           <Button

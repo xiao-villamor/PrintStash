@@ -216,9 +216,9 @@ function HistoryViewToggle({
           )}
         >
           {option === "graph" ? (
-            <GitBranch className="size-3.5" aria-hidden />
+            <GitBranch className="size-4" aria-hidden />
           ) : (
-            <List className="size-3.5" aria-hidden />
+            <List className="size-4" aria-hidden />
           )}
           {uiText(option === "graph" ? "designVersions.graph" : "designVersions.list")}
         </Button>

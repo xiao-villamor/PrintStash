@@ -390,7 +390,7 @@ function SearchSidebar() {
   usePersisted("local", key, JSON.stringify(recent));
   return (
     <aside aria-label={uiText("Search panel")} className="flex h-full w-full shrink-0 flex-col">
-      <h2 className="flex h-12 shrink-0 items-center px-4 font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
+      <h2 className="flex h-12 shrink-0 items-center px-4 text-xs font-medium text-muted-foreground">
         {uiText("Search")}
       </h2>
       <LibrarySearch

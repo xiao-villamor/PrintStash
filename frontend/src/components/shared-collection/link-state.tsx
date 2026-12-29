@@ -11,7 +11,7 @@ export function SharedLinkLoading() {
       aria-label={uiText("Loading…")}
       className="flex min-h-screen items-center justify-center bg-background"
     >
-      <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden />
+      <Loader2 className="size-5 animate-spin text-muted-foreground" aria-hidden />
     </div>
   );
 }

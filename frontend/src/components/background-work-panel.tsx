@@ -640,7 +640,7 @@ function BackgroundWorkView({
                     >
                       <span className="text-sm font-medium">{executor.hostname}</span>
                       <Badge variant="outline">{executor.role}</Badge>
-                      <span className="text-2xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {uiText("v{value1}", { value1: executor.app_version })}
                       </span>
                       {executor.stale ? (
@@ -670,7 +670,7 @@ function BackgroundWorkView({
                           <span className="text-sm font-medium">
                             {uiText(JOB_LABELS[definition.name])}
                           </span>
-                          <span className="text-2xs text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             {uiText(LANE_LABELS[definition.lane])}
                           </span>
                           {definition.failed > 0 && (
@@ -722,7 +722,7 @@ function BackgroundWorkView({
                             <span className="block text-sm font-medium">
                               {derivativeLabel(kind)}
                             </span>
-                            <span className="text-2xs text-muted-foreground">{kind}</span>
+                            <span className="text-xs text-muted-foreground">{kind}</span>
                           </span>
                           <div className="flex flex-wrap gap-2">
                             <Button

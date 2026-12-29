@@ -637,7 +637,7 @@ export function StorageConfigCard({
                 }}
                 onValueChange={editField}
               />
-              <p className="text-3xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {uiText(
                   "Provider changes require an application restart. Storage risk acknowledgement remains environment-only.",
                 )}

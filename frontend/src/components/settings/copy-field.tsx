@@ -35,7 +35,7 @@ function CopyValue({
         {value}
       </code>
       <Button variant="outline" size="sm" aria-label={copyLabel} onClick={copy}>
-        <Copy className="size-3.5" aria-hidden />
+        <Copy className="size-4" aria-hidden />
         {copied ? uiText("Copied") : uiText("Copy")}
       </Button>
       <span role="status" className="sr-only">

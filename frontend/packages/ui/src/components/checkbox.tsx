@@ -36,7 +36,7 @@ export const Checkbox = forwardRef<
         className,
       )}
     >
-      {checked && <Check size={14} strokeWidth={2.5} aria-hidden />}
+      {checked && <Check className="size-4" aria-hidden />}
     </button>
   );
 });

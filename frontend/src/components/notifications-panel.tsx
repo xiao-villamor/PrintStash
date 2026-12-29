@@ -1037,7 +1037,7 @@ function ChannelForm({
                   <p role="status">{uiText("Loading printer choices…")}</p>
                 ) : null}
                 {!printersError && printers?.length === 0 && (
-                  <span className="text-2xs text-muted-foreground italic">
+                  <span className="text-xs text-muted-foreground italic">
                     {uiText("No printers configured.")}
                   </span>
                 )}
