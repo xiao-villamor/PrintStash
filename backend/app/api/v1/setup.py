@@ -139,7 +139,7 @@ def get_status(
         failure_model=(
             SetupFailureModel(
                 size_bytes=failure_model.current().size,
-                source_url=failure_model.current().url,
+                source_url=failure_model.current().page,
             )
             if failure_model.available()
             else None

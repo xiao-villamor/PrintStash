@@ -13,7 +13,7 @@ import pytest
 
 from app.modules.printing.failure_alerts.model import worker
 from app.modules.printing.failure_alerts.model.worker import (
-    Model,
+    LoadedModel,
     distinct_confidences,
     serve,
 )
@@ -50,10 +50,10 @@ class TestDistinctConfidences:
 
 class TestServe:
     @pytest.fixture
-    def model(self, tmp_path: Path) -> Model:
+    def model(self, tmp_path: Path) -> LoadedModel:
         path = tmp_path / "tiny.onnx"
         path.write_bytes(model_bytes())
-        return Model(path)
+        return LoadedModel(path)
 
     def test_leaves_when_no_photo_arrives(self, model, monkeypatch) -> None:
         monkeypatch.setattr(worker, "IDLE_SECONDS", 0.05)

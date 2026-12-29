@@ -18,6 +18,7 @@ from app.db.models import (
 from app.db.models.failure_alerts import DetectorKind, FailureSensitivity
 from app.modules.printing import cameras
 from app.modules.printing.failure_alerts.model import release
+from tests.factories.failure_alerts import build_failure_detector
 from tests.fixtures.failure_model import failure_model as _failure_model  # noqa: F401
 
 DETECTOR = "/api/v1/failure-detector"
@@ -137,6 +138,19 @@ class TestInstallFailureModel:
         )
 
         assert state()["model"]["installation"]["problem"] == "interrupted"
+
+    def test_is_not_installing_once_it_is_in_use(
+        self, make_job, state, monkeypatch, db_session
+    ) -> None:
+        monkeypatch.setattr(release, "available", lambda: True)
+        build_failure_detector(db_session, kind=DetectorKind.MODEL)
+        make_job(
+            kind=JobKind.PRINTING_FAILURE_MODEL,
+            state=JobState.RUNNING,
+            subject="failure-model",
+        )
+
+        assert state()["model"]["installation"] is None
 
     def test_a_cancelled_download_changes_nothing(
         self, client, auth_headers, failure_model, work_engine, state

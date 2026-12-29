@@ -1,10 +1,12 @@
 import { queryOptions, skipToken, useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { cancelJob } from "@/lib/api/jobs";
 import {
   dismissFailureAlert,
   failureAlertPhotoPath,
   getFailureDetector,
   getPrinterFailureAlerts,
+  installFailureModel,
   removeFailureDetector,
   saveFailureDetector,
   savePrinterFailureAlerts,
@@ -20,6 +22,7 @@ const DETECTOR_KEY = ["failure-detector"] as const;
 const printerKey = (printer: number) => ["printers", printer, "failure-alerts"] as const;
 
 const WATCHED_REFRESH = 15_000;
+const INSTALLING_REFRESH = 1_000;
 
 function mayWatch(alerts: PrinterFailureAlerts | undefined) {
   return alerts !== undefined && alerts.status !== "off" && alerts.status !== "not_configured";
@@ -31,6 +34,8 @@ export function failureDetectorOptions() {
     queryFn: ({ signal }) => getFailureDetector(signal),
     staleTime: 0,
     retry: false,
+    refetchInterval: ({ state }) =>
+      state.data?.model?.installation?.state === "installing" ? INSTALLING_REFRESH : false,
   });
 }
 
@@ -79,6 +84,20 @@ export function useFailureDetectorCommands() {
         void printersChanged();
         await client.invalidateQueries({ queryKey: DETECTOR_KEY });
       },
+    }),
+  };
+}
+
+export function useFailureModelCommands() {
+  const client = useQueryClient();
+  return {
+    install: useMutation({
+      mutationFn: installFailureModel,
+      onSuccess: (state) => client.setQueryData(DETECTOR_KEY, state),
+    }),
+    cancel: useMutation({
+      mutationFn: (job: string) => cancelJob(job),
+      onSettled: () => client.invalidateQueries({ queryKey: DETECTOR_KEY }),
     }),
   };
 }

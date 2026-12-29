@@ -111,6 +111,7 @@ const JOB_LABELS = {
   "printing.energy_retention": "energy.retentionLabel",
   "printing.discover": "printerDiscovery.section",
   "printing.failure_watch": "failureAlerts.title",
+  "printing.failure_model": "failureAlerts.modelJob",
   "search.caption": "Captions",
   "search.caption_queue": "Caption queue",
   "search.expand": "Search expansion",

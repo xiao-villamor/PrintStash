@@ -4,6 +4,7 @@ import { formatBytes } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { previewLookLabel, previewViewLabel } from "@/lib/preview-appearance";
 import { telemetryIntervalCopy } from "@/lib/telemetry-interval-copy";
+import type { SetupStep } from "@/components/setup-frame";
 import type { PreviewAppearance, PreviewMode, SetupTelemetrySampling } from "@/types/config";
 
 function ReviewSection({
@@ -42,6 +43,7 @@ export function SetupReview({
   appearance,
   previewMode,
   telemetry,
+  watchPrints,
   busy,
   onEdit,
 }: {
@@ -54,8 +56,10 @@ export function SetupReview({
   appearance: PreviewAppearance;
   previewMode: PreviewMode;
   telemetry: SetupTelemetrySampling;
+  /** Undefined when this installation has no detection model to offer. */
+  watchPrints: boolean | undefined;
   busy: boolean;
-  onEdit: (step: 1 | 2 | 3 | 4) => void;
+  onEdit: (step: Exclude<SetupStep, "review">) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -64,7 +68,7 @@ export function SetupReview({
         title={t("setup.stepAccount")}
         editLabel={t("setup.editAccount")}
         disabled={busy}
-        onEdit={() => onEdit(1)}
+        onEdit={() => onEdit("account")}
       >
         <dl className="grid gap-3 sm:grid-cols-2">
           <div className="min-w-0 space-y-0.5">
@@ -81,7 +85,7 @@ export function SetupReview({
         title={t("setup.stepStorage")}
         editLabel={t("setup.editStorage")}
         disabled={busy}
-        onEdit={() => onEdit(2)}
+        onEdit={() => onEdit("storage")}
       >
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <p className="font-medium">{provider}</p>
@@ -112,7 +116,7 @@ export function SetupReview({
         title={t("setup.stepAppearance")}
         editLabel={t("setup.editAppearance")}
         disabled={busy}
-        onEdit={() => onEdit(3)}
+        onEdit={() => onEdit("appearance")}
       >
         <dl className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-0.5">
@@ -133,7 +137,7 @@ export function SetupReview({
         title={t("setup.stepTelemetry")}
         editLabel={t("setup.editTelemetry")}
         disabled={busy}
-        onEdit={() => onEdit(4)}
+        onEdit={() => onEdit("telemetry")}
       >
         <dl className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-0.5 sm:col-span-2">
@@ -148,6 +152,19 @@ export function SetupReview({
           )}
         </dl>
       </ReviewSection>
+      {watchPrints !== undefined && (
+        <ReviewSection
+          title={t("failureAlerts.title")}
+          editLabel={t("setup.editFailures")}
+          disabled={busy}
+          onEdit={() => onEdit("failures")}
+        >
+          <dl className="space-y-0.5">
+            <dt className="text-muted-foreground">{t("failureAlerts.watch")}</dt>
+            <dd className="font-medium">{t(watchPrints ? "On" : "Off")}</dd>
+          </dl>
+        </ReviewSection>
+      )}
     </div>
   );
 }

@@ -115,5 +115,6 @@ def failure_model_host() -> FailureModelHost:
         size=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
         url=RELEASE_URL,
+        page="https://github.com/TheSpaghettiDetective/obico-server/releases",
     )
     return FailureModelHost(release, content)

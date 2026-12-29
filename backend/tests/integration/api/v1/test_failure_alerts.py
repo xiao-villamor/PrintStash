@@ -92,7 +92,7 @@ class TestReadFailureDetector:
             "detector": None,
             "model": {
                 "size_bytes": 202_223_918,
-                "source_url": release.RELEASE.url,
+                "source_url": release.RELEASE.page,
                 "installation": None,
             },
             "public_url": "https://prints.example.test",

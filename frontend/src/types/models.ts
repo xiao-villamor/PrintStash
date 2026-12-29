@@ -647,6 +647,7 @@ export type JobKind =
   | "printing.energy_retention"
   | "printing.discover"
   | "printing.failure_watch"
+  | "printing.failure_model"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"

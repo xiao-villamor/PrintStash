@@ -19,6 +19,7 @@ class ModelRelease:
     size: int
     sha256: str
     url: str
+    page: str
 
     @property
     def path(self) -> Path:
@@ -39,6 +40,10 @@ RELEASE = ModelRelease(
     url=(
         "https://github.com/TheSpaghettiDetective/obico-server/releases/download/"
         "ml-models-2026-11-23/model-weights-5a6b1be1fa.onnx"
+    ),
+    page=(
+        "https://github.com/TheSpaghettiDetective/obico-server/releases/tag/"
+        "ml-models-2026-11-23"
     ),
 )
 

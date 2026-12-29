@@ -205,6 +205,7 @@
     "app/modules/inference/batches.py",
     "app/modules/inference/chat.py",
     "app/modules/inference/configuration.py",
+    "app/modules/inference/dedicated.py",
     "app/modules/inference/endpoint.py",
     "app/modules/inference/environment.py",
     "app/modules/inference/http_runtime.py",

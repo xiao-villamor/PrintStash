@@ -46,7 +46,9 @@ def read_detector(session: Session) -> FailureDetectorState:
     row = session.get(FailureDetector, FAILURE_DETECTOR_ID)
     return FailureDetectorState(
         detector=_read(row) if row is not None else None,
-        model=requests.read(session),
+        model=requests.read(
+            session, in_use=row is not None and row.kind is DetectorKind.MODEL
+        ),
         public_url=settings.public_url.strip() or None,
     )
 

@@ -302,7 +302,7 @@ class TestSetupWatchPrints:
 
         assert status["failure_model"] == {
             "size_bytes": 202_223_918,
-            "source_url": failure_model.RELEASE.url,
+            "source_url": failure_model.RELEASE.page,
         }
 
     def test_does_not_offer_what_cannot_run(

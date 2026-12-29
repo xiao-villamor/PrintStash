@@ -60,12 +60,13 @@ def _installation(session: Session) -> ModelInstalling | ModelInstallFailed | No
     return None
 
 
-def read(session: Session) -> FailureModelRead | None:
+def read(session: Session, *, in_use: bool) -> FailureModelRead | None:
+    """A model in use is installed, even while its Job is still closing."""
     if not release.available():
         return None
     model = release.current()
     return FailureModelRead(
         size_bytes=model.size,
-        source_url=model.url,
-        installation=_installation(session),
+        source_url=model.page,
+        installation=None if in_use else _installation(session),
     )

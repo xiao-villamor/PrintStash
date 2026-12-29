@@ -52,7 +52,7 @@ def distinct_confidences(boxes: np.ndarray, confidences: np.ndarray) -> list[flo
     return found
 
 
-class Model:
+class LoadedModel:
     def __init__(self, path: Path) -> None:
         self._session = open_session(path)
         entry = self._session.get_inputs()[0]
@@ -69,7 +69,7 @@ class Model:
         )
 
 
-def _answer(model: Model, data: bytes) -> dict[str, object]:
+def _answer(model: LoadedModel, data: bytes) -> dict[str, object]:
     try:
         photo = Image.open(BytesIO(data))
         photo.load()
@@ -88,7 +88,7 @@ def _read(source: BinaryIO, size: int) -> bytes | None:
     return bytes(data)
 
 
-def serve(source: BinaryIO, answers: BinaryIO, model: Model) -> None:
+def serve(source: BinaryIO, answers: BinaryIO, model: LoadedModel) -> None:
     while select.select([source], [], [], IDLE_SECONDS)[0]:
         header = _read(source, HEADER.size)
         if header is None:
@@ -106,7 +106,7 @@ def main() -> None:
         os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0) as photos,
     ):
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        serve(photos, answers, Model(Path(sys.argv[1])))
+        serve(photos, answers, LoadedModel(Path(sys.argv[1])))
 
 
 if __name__ == "__main__":
