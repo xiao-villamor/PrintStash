@@ -10,6 +10,7 @@
 - **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
 - **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
 - **Layers below zero.** The G-code preview dropped a layer printed below the bed's zero, and the layer slider then never reached the top of the print.
+- **Browser extension.** Choosing a theme no longer pushes the popup's header out of view and leaves a blank area below. The same happened in the page panel.
 
 ## 0.18.0
 
