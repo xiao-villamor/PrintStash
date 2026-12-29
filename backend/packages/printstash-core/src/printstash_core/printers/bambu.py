@@ -763,6 +763,8 @@ class BambuClient:
         status: dict[str, Any] = {}
         print_stats: dict[str, Any] = dict(self._stage.follow(print_report))
         error = print_report.get("print_error")
+        if shown.over_at_once:
+            self._run_ending.next_run()
         run_state = self._run_ending.follow(
             print_report.get("gcode_state"), error, now=time.monotonic()
         )
@@ -782,6 +784,10 @@ class BambuClient:
             print_stats["external_artifact_path"] = shown.artifact_path
         if not shown.seen_to_begin:
             print_stats["run_first_seen_over"] = True
+        if shown.over_at_once and not gcode_file:
+            print_stats["external_gcode_file"] = None
+        if shown.first_layer is not None:
+            print_stats["run_first_layer"] = shown.first_layer
         if "mc_remaining_time" in print_report or full_status:
             print_stats["remaining_minutes"] = telemetry_counter(
                 print_report.get("mc_remaining_time")

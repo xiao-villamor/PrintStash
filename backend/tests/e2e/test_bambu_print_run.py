@@ -151,6 +151,36 @@ class TestBambuPrint:
         await workshop.shows({job: "completed"})
 
     @pytest.mark.asyncio
+    async def test_a_print_resumed_after_a_power_cut_stays_one_job(
+        self, workshop, cube
+    ):
+        job = await workshop.print(cube)
+        workshop.run.prepare()
+        await workshop.shows({job: "printing"})
+        workshop.run.run()
+        workshop.run.print_layers(50)
+        workshop.run.pause()
+        await workshop.shows({job: "paused"})
+
+        [live] = [wire for wire in workshop.wires if wire.listening]
+        live.drop()
+        workshop.run.power_cycle()
+        await workshop.shows({job: "failed"})
+        await workshop.reconnected()
+        workshop.run.go_on_after_power_cut(20)
+        await workshop.shows({job: "printing"})
+        workshop.run.finish()
+
+        await workshop.shows({job: "completed"})
+
+    @pytest.mark.asyncio
+    async def test_a_start_given_up_at_rest_is_shown_as_failed(self, workshop, cube):
+        job = await workshop.print(cube)
+        workshop.run.refuse_at_rest()
+
+        await workshop.shows({job: "failed"})
+
+    @pytest.mark.asyncio
     async def test_a_print_that_ends_while_the_connection_is_lost_is_completed(
         self, workshop, cube
     ):

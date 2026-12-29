@@ -27,6 +27,7 @@ from functools import cached_property
 from itertools import takewhile
 from typing import Any
 
+from printstash_core.printers.models import telemetry_counter
 from sqlalchemy import ColumnElement, and_, or_
 from sqlmodel import col
 
@@ -46,6 +47,7 @@ from app.modules.printing.printer_reports import (
     ReportedRun,
     bambu_identity,
     reported_duration,
+    reported_text,
 )
 from app.modules.printing.start_evidence import (
     RunAge,
@@ -94,6 +96,14 @@ def newest_first(jobs: Iterable[PrintJob]) -> list[PrintJob]:
     return sorted(jobs, key=lambda job: (job.created_at, job.id), reverse=True)
 
 
+def _printed_for(progress: float, remaining_minutes: object) -> timedelta | None:
+    """How long the shown part of a print takes, by the printer's own estimate."""
+    remaining = telemetry_counter(remaining_minutes)
+    if not remaining or not 0 < progress < 1:
+        return None
+    return timedelta(minutes=remaining) * (progress / (1 - progress))
+
+
 @dataclass(frozen=True)
 class RunReport:
     """What one provider report says about the run on a printer.
@@ -101,6 +111,8 @@ class RunReport:
     ``run`` drops the provider's run ID when the report carries typed Bambu
     identities, which then decide alone. ``pending_start`` names the command
     this connection provisionally tied to the run before its identity arrived.
+    ``first_layer`` is the first layer of a run this connection saw begin, 0
+    until it prints one. ``watched_job_id`` is the job it was printing until now.
     """
 
     printer_id: int
@@ -117,6 +129,11 @@ class RunReport:
     pending_terminal: bool
     resume_active: bool
     first_seen_over: bool
+    display_name: str | None
+    layer: int | None
+    first_layer: int | None
+    printed_for: timedelta | None
+    watched_job_id: int | None
 
     @classmethod
     def from_print_stats(
@@ -128,6 +145,8 @@ class RunReport:
         state: str,
         filename: str,
         observed_at: datetime,
+        progress: float = 0.0,
+        watched_job_id: int | None = None,
     ) -> RunReport:
         identity = bambu_identity(print_stats)
         run = ReportedRun.from_print_stats(print_stats)
@@ -147,6 +166,11 @@ class RunReport:
             pending_terminal=print_stats.get("_moonraker_pending_terminal") is True,
             resume_active=print_stats.get("_moonraker_resume_active") is True,
             first_seen_over=print_stats.get("run_first_seen_over") is True,
+            display_name=reported_text(print_stats.get("external_display_name")),
+            layer=telemetry_counter(print_stats.get("external_current_layer")),
+            first_layer=telemetry_counter(print_stats.get("run_first_layer")),
+            printed_for=_printed_for(progress, print_stats.get("remaining_minutes")),
+            watched_job_id=watched_job_id,
         )
 
     @property

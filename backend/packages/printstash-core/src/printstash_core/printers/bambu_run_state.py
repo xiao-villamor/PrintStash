@@ -84,6 +84,11 @@ class RunEnding:
             self._told_at = None
             return "failed"
 
+    def next_run(self) -> None:
+        """Forget the last run's cancellation when the next one never began."""
+        with self._lock:
+            self._cancelled = self._found = False
+
     def held_for(self, now: float) -> float | None:
         """Seconds until a held failure is told, or None when none is held."""
         with self._lock:

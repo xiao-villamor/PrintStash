@@ -21,6 +21,7 @@ CANCELLED = 0x0300400C
 START_FAILED = 0x05004008
 UNREADABLE_FILE = 0x05004003
 NOT_SIGNED = 0x05024007
+UNRELATED = 0x0700400A
 
 
 class Reporting(Enum):
@@ -150,6 +151,18 @@ class BambuRun:
         self._job = job
         self.change(gcode_state="PREPARE", gcode_file=self._file(job))
 
+    def start_without_ids(self, job: SentJob) -> None:
+        """A print chosen on the screen, whose IDs come some reports later."""
+        self._job = job
+        self.change(
+            gcode_state="PREPARE",
+            gcode_file=self._file(job),
+            **{**job.names(), **SentJob(job.name).names()},
+        )
+
+    def name_ids(self) -> None:
+        self.change(**self._job.names())
+
     def run(self) -> None:
         self.change(gcode_state="RUNNING", mc_percent=0, layer_num=0, stg_cur=0)
         self.change(total_layer_num=self._job.layers)
@@ -161,7 +174,9 @@ class BambuRun:
 
     def print_layers(self, percent: int) -> None:
         self.change(
-            mc_percent=percent, layer_num=max(1, self._job.layers * percent // 100)
+            mc_percent=percent,
+            layer_num=max(1, self._job.layers * percent // 100),
+            mc_remaining_time=self._job.layers * (100 - percent) // 100,
         )
 
     def clear_code(self) -> None:
@@ -201,6 +216,28 @@ class BambuRun:
     def refuse_start(self) -> None:
         """Give up before printing: FINISH with the reason in a code."""
         self.change(gcode_state="FINISH", print_error=START_FAILED)
+
+    def refuse_at_rest(self, code: int = START_FAILED) -> None:
+        """Give up on an accepted job without leaving the last one's state."""
+        self.change(print_error=code)
+
+    def go_on_after_power_cut(
+        self, layer: int, *, keeps_ids: bool = True, state: str = "RUNNING"
+    ) -> None:
+        """Take up the interrupted print where it was, under its file's name.
+
+        A recording shows the new name. None shows whether the IDs survive.
+        """
+        job = SentJob(self._job.file, self._job.run_id if keeps_ids else "0")
+        self.change(
+            gcode_state=state,
+            gcode_file=self._file(self._job),
+            mc_percent=100 * layer // self._job.layers,
+            layer_num=layer,
+            total_layer_num=self._job.layers,
+            mc_remaining_time=self._job.layers - layer,
+            **job.names(),
+        )
 
     def power_cycle(self) -> None:
         """Come back from a power cut with nothing left of the last job."""
