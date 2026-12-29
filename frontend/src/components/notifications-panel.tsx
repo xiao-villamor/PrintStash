@@ -222,10 +222,10 @@ interface StatusBadge {
   tone: "danger" | "warning" | undefined;
 }
 
-function statusBadge(status: string | null): StatusBadge {
-  if (status === "sent") return { text: "Delivered", tone: undefined };
+function statusBadge(status: string | null, text: TargetText): StatusBadge {
+  if (status === "sent") return { text: text("status.sent"), tone: undefined };
   if (status === "failed") return { text: uiText("Failed"), tone: "danger" };
-  if (status === "pending") return { text: "Pending", tone: "warning" };
+  if (status === "pending") return { text: text("status.pending"), tone: "warning" };
   return { text: "—", tone: undefined };
 }
 
@@ -638,7 +638,7 @@ export function NotificationsPanel({
                 </SettingsEmptyRow>
               )}
               {channels.map((ch) => {
-                const badge = statusBadge(ch.last_status);
+                const badge = statusBadge(ch.last_status, text);
                 return (
                   <div key={ch.id} className="settings-list-row">
                     <div className="min-w-0">
@@ -836,7 +836,7 @@ export function NotificationsPanel({
             )}
             <div className="divide-y divide-border">
               {deliveries.map((d) => {
-                const badge = statusBadge(d.status);
+                const badge = statusBadge(d.status, text);
                 return (
                   <div key={d.id} className="settings-list-row text-sm">
                     <span className="text-muted-foreground wrap-anywhere">

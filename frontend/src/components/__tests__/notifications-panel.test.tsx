@@ -290,6 +290,12 @@ describe("NotificationsPanel", () => {
       );
     });
 
+    it("says in the reader's language that a message was delivered", async () => {
+      renderPanel({}, true, "zh-CN");
+
+      expect(await screen.findAllByText("已送达")).not.toHaveLength(0);
+    });
+
     it("names the channel type in the reader's language", async () => {
       renderPanel(
         {

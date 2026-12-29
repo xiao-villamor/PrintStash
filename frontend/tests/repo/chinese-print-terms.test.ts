@@ -12,7 +12,7 @@ const BUILD_PLATE = new Set(["Build plate grid", "viewer.showBed", "viewer.hideB
 
 function entries(): [string, string][] {
   return CATALOGS.flatMap((path) => {
-    const catalog: Record<string, string | object> = JSON.parse(readFileSync(path, "utf8"));
+    const catalog: object = JSON.parse(readFileSync(path, "utf8"));
     return Object.entries(catalog).map(([key, value]): [string, string] => [
       key,
       JSON.stringify(value),

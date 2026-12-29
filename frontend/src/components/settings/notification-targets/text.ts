@@ -8,7 +8,7 @@ const loaders = import.meta.glob<Record<TargetMessage, string>>("./messages/*.js
   import: "default",
 });
 
-/** What the notification settings say about Bark and the group robots. */
+/** What the notification settings say about Bark, the group robots and a delivery. */
 export function useTargetText(): TargetText | null {
   return useFeatureText("notification-targets", loaders);
 }

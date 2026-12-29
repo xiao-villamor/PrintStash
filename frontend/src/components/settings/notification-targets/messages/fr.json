@@ -11,5 +11,7 @@
   "robot_url.hint": "Ajoutez un robot personnalisé au groupe et collez l’adresse qu’il vous donne.",
   "robot_secret.hint": "À remplir si le robot vérifie les signatures. S’il filtre par mot-clé, utilisez PrintStash comme mot-clé.",
   "photo.none": "PrintStash ne peut pas envoyer de photos à {target} : ce canal n’envoie que du texte.",
-  "photo.after_text": "{target} affiche la photo dans un second message."
+  "photo.after_text": "{target} affiche la photo dans un second message.",
+  "status.sent": "Envoyée",
+  "status.pending": "En attente"
 }
