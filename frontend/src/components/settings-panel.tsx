@@ -29,6 +29,7 @@ import { BackgroundWorkPanel } from "@/components/background-work-panel";
 import { ExternalLibrariesPanel } from "@/components/external-libraries-panel";
 import { MaintenancePanel } from "@/components/maintenance-panel";
 import { NotificationsPanel } from "@/components/notifications-panel";
+import { TelegramCard } from "@/components/settings/telegram/telegram-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import {
   SettingsNav,
@@ -415,6 +416,7 @@ function SettingsSections() {
 
             {activeSection === "notifications" && (
               <div className="space-y-6">
+                <TelegramCard canEdit={superuser} />
                 <NotificationsPanel canEdit={superuser} />
               </div>
             )}

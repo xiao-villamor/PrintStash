@@ -1,0 +1,22 @@
+{
+  "title": "Sauvegarde restaurée. Saisissez à nouveau ces éléments",
+  "description": "Vos fichiers et votre Bibliothèque sont de retour. La sauvegarde n’a pas apporté d’identifiants utilisables par ce serveur pour les éléments ci-dessous. Notez cette liste : vous devrez vous reconnecter en continuant.",
+  "storageDescription": "Votre Bibliothèque est de retour, mais ses fichiers resteront inaccessibles tant que vous n’aurez pas saisi à nouveau les identifiants de leur stockage. La sauvegarde n’a pas apporté d’identifiants utilisables par ce serveur pour les éléments ci-dessous. Notez cette liste : vous devrez vous reconnecter en continuant.",
+  "named": "{kind} : {name}",
+  "continue": "Continuer",
+  "kind.storage": "Stockage de vos fichiers",
+  "kind.sign_in_provider": "Secret client de l’authentification unique",
+  "kind.backup_storage": "Bucket de sauvegarde",
+  "kind.spoolman": "Clé API Spoolman",
+  "kind.printer": "Imprimante",
+  "kind.camera": "Caméra, à ajouter à nouveau",
+  "kind.energy_meter": "Connexion au compteur d’énergie",
+  "kind.failure_detector": "Jeton du détecteur d’échecs",
+  "kind.storage_connection": "Stockage distant",
+  "kind.storage_migration": "Déplacement de stockage inachevé, à relancer",
+  "kind.notification_channel": "Canal de notification, désactivé",
+  "kind.telegram_bot": "Bot Telegram",
+  "kind.model_site": "Compte de site de modèles",
+  "kind.ai_endpoint": "Service d’IA, s’il utilisait une clé",
+  "kind.import": "Importation depuis un site avec connexion"
+}

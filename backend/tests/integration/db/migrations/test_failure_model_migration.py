@@ -14,7 +14,7 @@ from alembic import command
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
 REVISION = "1428600f535f"
-PREVIOUS = "39130261b4b6"
+PREVIOUS = "02738ada5b1c"
 SERVER = (
     "INSERT INTO failure_detector (id, url, photo_base_url, updated_at) VALUES "
     "(1, 'http://obico-ml:3333', 'http://printstash:3000', CURRENT_TIMESTAMP)"

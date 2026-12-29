@@ -1,0 +1,22 @@
+{
+  "title": "Backup wiederhergestellt. Gib Folgendes neu ein",
+  "description": "Deine Dateien und deine Bibliothek sind wieder da. Das Backup hat für die folgenden Einträge keine Zugangsdaten mitgebracht, die dieser Server verwenden kann. Notiere dir die Liste: Wenn du fortfährst, meldest du dich neu an.",
+  "storageDescription": "Deine Bibliothek ist wieder da, aber ihre Dateien lassen sich erst öffnen, wenn du die Zugangsdaten ihres Speichers neu eingibst. Das Backup hat für die folgenden Einträge keine Zugangsdaten mitgebracht, die dieser Server verwenden kann. Notiere dir die Liste: Wenn du fortfährst, meldest du dich neu an.",
+  "named": "{kind}: {name}",
+  "continue": "Weiter",
+  "kind.storage": "Speicher für deine Dateien",
+  "kind.sign_in_provider": "Client-Secret für Single Sign-on",
+  "kind.backup_storage": "Backup-Bucket",
+  "kind.spoolman": "Spoolman-API-Schlüssel",
+  "kind.printer": "Drucker",
+  "kind.camera": "Kamera, neu hinzuzufügen",
+  "kind.energy_meter": "Verbindung zum Energiezähler",
+  "kind.failure_detector": "Token des Fehlerdetektors",
+  "kind.storage_connection": "Remote-Speicher",
+  "kind.storage_migration": "Unvollendeter Speicherumzug, neu zu starten",
+  "kind.notification_channel": "Benachrichtigungskanal, ausgeschaltet",
+  "kind.telegram_bot": "Telegram-Bot",
+  "kind.model_site": "Konto bei Modellseite",
+  "kind.ai_endpoint": "KI-Dienst, falls er einen Schlüssel verwendete",
+  "kind.import": "Import von einer Seite mit Anmeldung"
+}

@@ -212,6 +212,14 @@ export const ELSEWHERE = {
     "linkPrintRequestJobs",
   ),
   shipments: of("materials", "previewShipment", "writeShipment"),
+  telegram: of(
+    "settings",
+    "saveTelegramBot",
+    "removeTelegramBot",
+    "disconnectTelegram",
+    "chooseTelegramLanguage",
+    "createTelegramPairing",
+  ),
   "spool-reservations": of(
     "materials",
     "previewReservation",

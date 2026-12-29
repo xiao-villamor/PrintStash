@@ -511,6 +511,7 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
     previous_search = bind_search()
     printer_provider_registry = build_provider_registry()
     app.state.printer_provider_registry = printer_provider_registry
+    from app.bootstrap.telegram import build_reader
     from app.modules.printing.jobs import bind_provider_builder
     from app.runtime.realtime import build_event_bus
 
@@ -536,6 +537,9 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
     )
     warmup = start_model_warmup()
     await hub.start_all()
+    telegram = build_reader(app)
+    app.state.telegram_reader = telegram
+    telegram.start()
     # Real-time folder watching is best-effort: never let it block startup.
     try:
         await watcher.start_all()
@@ -555,6 +559,7 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
         restore_search(previous_search)
         bind_materializer(None)
         logger.info("shutting down printer hub")
+        await telegram.stop()
         await watcher.stop_all()
         await hub.stop_all()
         if warmup is not None:

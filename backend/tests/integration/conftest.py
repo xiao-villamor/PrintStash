@@ -113,6 +113,10 @@ from tests.factories.protocols import (
     MakeStoragePublicationLocator,
     MakeSubjectCaption,
     MakeSystemConfig,
+    MakeTelegramBot,
+    MakeTelegramButton,
+    MakeTelegramChat,
+    MakeTelegramPairing,
     MakeUser,
     MakeUserSearchPreferences,
     MakeVaultGeneration,
@@ -668,6 +672,10 @@ __all__ = [
     "MakeFailureDetector",
     "MakeFailureSettings",
     "MakeFailureWatch",
+    "MakeTelegramBot",
+    "MakeTelegramButton",
+    "MakeTelegramChat",
+    "MakeTelegramPairing",
     "MakePrinterCamera",
     "MakePrinter",
     "MakePrinterDispatchGrant",
@@ -730,6 +738,10 @@ __all__ = [
     "make_failure_detector",
     "make_failure_settings",
     "make_failure_watch",
+    "make_telegram_bot",
+    "make_telegram_button",
+    "make_telegram_chat",
+    "make_telegram_pairing",
     "make_print_job",
     "make_print_photo",
     "make_printer_camera",
@@ -977,6 +989,30 @@ def make_printer_maintenance_log(db_session: Session) -> MakePrinterMaintenanceL
 @pytest.fixture
 def make_notification_delivery(db_session: Session) -> MakeNotificationDelivery:
     return _bound(factories.build_notification_delivery, db_session)
+
+
+@pytest.fixture
+def make_telegram_bot(db_session: Session) -> MakeTelegramBot:
+    """The vault's Telegram bot."""
+    return _bound(factories.build_telegram_bot, db_session)
+
+
+@pytest.fixture
+def make_telegram_chat(db_session: Session) -> MakeTelegramChat:
+    """A linked chat with its channel: somebody's private one, or a group."""
+    return _bound(factories.build_telegram_chat, db_session)
+
+
+@pytest.fixture
+def make_telegram_button(db_session: Session) -> MakeTelegramButton:
+    """A button on a message of the bot."""
+    return _bound(factories.build_telegram_button, db_session)
+
+
+@pytest.fixture
+def make_telegram_pairing(db_session: Session) -> MakeTelegramPairing:
+    """An unused invitation to link a chat."""
+    return _bound(factories.build_telegram_pairing, db_session)
 
 
 def _drop_planner_statistics(session: Session) -> None:

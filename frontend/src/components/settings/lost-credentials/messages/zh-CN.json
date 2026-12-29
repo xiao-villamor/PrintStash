@@ -1,0 +1,22 @@
+{
+  "title": "备份已恢复。请重新输入以下内容",
+  "description": "您的文件和资料库已恢复。对于以下项目，备份没有带来此服务器可以使用的凭据。请记下这些内容：继续后您需要重新登录。",
+  "storageDescription": "您的资料库已恢复，但在您重新输入文件存储的凭据之前，无法打开其中的文件。对于以下项目，备份没有带来此服务器可以使用的凭据。请记下这些内容：继续后您需要重新登录。",
+  "named": "{kind}：{name}",
+  "continue": "继续",
+  "kind.storage": "文件存储",
+  "kind.sign_in_provider": "单点登录客户端密钥",
+  "kind.backup_storage": "备份存储桶",
+  "kind.spoolman": "Spoolman API 密钥",
+  "kind.printer": "打印机",
+  "kind.camera": "摄像头（需重新添加）",
+  "kind.energy_meter": "电能计连接",
+  "kind.failure_detector": "失败检测服务器令牌",
+  "kind.storage_connection": "远程存储",
+  "kind.storage_migration": "未完成的存储迁移（需重新开始）",
+  "kind.notification_channel": "通知渠道（已关闭）",
+  "kind.telegram_bot": "Telegram 机器人",
+  "kind.model_site": "模型网站账号",
+  "kind.ai_endpoint": "AI 服务（如果使用了密钥）",
+  "kind.import": "来自需登录网站的导入"
+}

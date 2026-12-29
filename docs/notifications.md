@@ -2,13 +2,15 @@
 
 Turn notifications on under **Settings → Notifications**, then choose **Add
 channel**. **Send a test notification** says whether the receiver took the
-message. Only administrators manage channels.
+message. Only administrators manage channels. Everybody can connect their own
+Telegram once there is a bot.
 
 | Channel | What you paste | Photo of the print |
 | --- | --- | --- |
 | Webhook | The address that receives the JSON, and an optional signing secret | A description of it, never the image |
 | Discord | The webhook URL of the Discord channel | In the message |
-| Telegram | The bot token and the chat ID | In the message |
+| Telegram bot | The bot token, once. People connect with a QR code | In the message, with buttons |
+| Telegram, text only | A bot token and a chat ID | In the message |
 | ntfy | The topic, and optionally your server and token | In the message |
 | Bark | The device key, and optionally your server | No |
 | WeCom group robot | The robot's webhook address | In a second message |
@@ -19,12 +21,77 @@ Bark and the Feishu and DingTalk robots show an image only from a public web
 address or from an app registered with the service. PrintStash never puts your
 photos on a public address, so these channels send text.
 
-Messages are in English. Set `VAULT_PUBLIC_URL` to the address where you open
+Messages are in English, except those of the Telegram bot, which speaks the
+language each person uses in PrintStash. Set `VAULT_PUBLIC_URL` to the address where you open
 PrintStash to get a link to the print in each one.
 
 When a Bambu Lab printer pauses because of an error, the message has the
 error's code, and its cause in words when PrintStash knows it. Webhooks receive
 the code as `fault_code`.
+
+## Telegram bot
+
+An administrator sets it up once:
+
+1. In Telegram, open **@BotFather**, send `/newbot` and choose a name.
+2. Paste the token it gives into **Settings → Notifications → Telegram**.
+
+Then each person presses **Connect my Telegram** and scans the code with their
+phone. Administrators can also connect a group.
+
+A private chat gets news only about the printers that person can see, with a photo
+if they can also see the camera. The buttons depend on the print:
+
+| When | Buttons |
+| --- | --- |
+| A print ends | Came out well, Came out badly, Print again |
+| A print fails or is cancelled | Print again, See camera |
+| A print may be failing | Pause, Not a failure, Cancel print, See camera |
+| A print is paused | Resume, Cancel print, See camera |
+| The bed waits for the next print | Bed is empty, next |
+
+Each button does what that person may do in PrintStash and nothing more. Resume,
+Cancel print, Bed is empty and Print again ask first. In a group, each member
+acts with their own connected Telegram.
+
+In a private chat, five keys stay under the messages. The word a key sends
+disappears and each answer takes the place of the last one, so the chat keeps its
+notices and what you looked at last:
+
+| Key | What it shows |
+| --- | --- |
+| Printers | The cameras of up to six printers and what each one does, those that need you first. Press a name to open it. With one printer, its photo, progress and buttons |
+| Camera | A photo of each printer, up to ten, and a key for each one |
+| Queue | The prints that wait |
+| History | Your ended prints, six at a time. Press one to see its photo, say how it came out or print it again |
+| Statistics | A chart of your prints, printers, Models, filament, failures or costs, for 7 days, 30 days, a year or all time |
+
+Statistics and Camera change the keys to their topics or printers. **Back**
+returns to the five and takes the last answer out of the chat.
+
+Write a printer's name, or how it starts, to open that printer. If several fit,
+the bot asks which one. While something prints, the last list or printer you opened
+updates itself every minute for an hour. A slow camera does not hold the answer:
+the photo appears a moment later.
+
+In a group, write the commands instead, such as `/status` or `/status Voron`.
+Telegram offers them in the language of each phone. With several bots in the group,
+add the name of yours, as in `/status@your_bot`, or Telegram may give the command to
+another one. In a group with topics, the bot answers in the topic you wrote in.
+
+Connecting a chat or a group again keeps the events, printers and photos you chose
+for it.
+
+A private chat uses the language you choose in PrintStash and changes with it.
+Groups use the language of the administrator who set up the bot.
+
+PrintStash asks Telegram for messages, so it needs no public address and no open
+port, only a connection to `api.telegram.org`. A bot serves one program: do not
+share its token with another PrintStash or another tool. If a button was pressed
+while PrintStash was off, nothing happens later, and you can press it again.
+
+Messages and photos pass through Telegram, whose bot chats are not end-to-end
+encrypted.
 
 ## Bark
 
@@ -68,4 +135,6 @@ The messages follow the public documentation of
 [WeCom](https://developer.work.weixin.qq.com/document/path/91770),
 [Feishu](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot) and
 [DingTalk](https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages).
-They were tested against emulated endpoints, not yet against the services.
+They were tested against emulated endpoints, not yet against the services. The
+Telegram bot follows the [Bot API](https://core.telegram.org/bots/api) and was
+tested with a real bot and emulated printers.

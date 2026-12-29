@@ -5,8 +5,8 @@ model as the detector, because the previous release cannot run it, together with
 the Jobs that installed it. The downloaded file stays where it is.
 
 Revision ID: 1428600f535f
-Revises: 39130261b4b6
-Create Date: 2026-12-29 13:12:33.551837
+Revises: 02738ada5b1c
+Create Date: 2026-12-29 14:43:26.451023
 
 """
 
@@ -18,7 +18,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "1428600f535f"
-down_revision: Union[str, Sequence[str], None] = "39130261b4b6"
+down_revision: Union[str, Sequence[str], None] = "02738ada5b1c"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

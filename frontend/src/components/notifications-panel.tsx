@@ -44,9 +44,11 @@ import { FormField } from "@/components/ui/form-field";
 import { useFormValidation } from "@/lib/form-validation";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import {
+  channelForm,
   parseNotificationTarget,
   targetChoices,
   targetForm,
+  type TargetForm,
 } from "@/components/settings/notification-targets/targets";
 import { useTargetText, type TargetText } from "@/components/settings/notification-targets/text";
 import { notificationFailureMessage, notificationFailureTitle } from "@/lib/notification-failures";
@@ -195,7 +197,7 @@ function channelChanges(
   const originalScope = base.printer_ids?.length ? base.printer_ids : null;
   if (JSON.stringify(draft.printerIds) !== JSON.stringify(originalScope))
     changes.printer_ids = draft.printerIds;
-  const { fields } = targetForm(draft.target, text);
+  const { fields } = channelForm(base, text);
   const config = Object.fromEntries(
     Object.entries(draft.config).filter(
       ([key, value]) =>
@@ -206,6 +208,10 @@ function channelChanges(
   );
   if (Object.keys(config).length) changes.config = config;
   return changes;
+}
+
+function draftForm(draft: DraftState, text: TargetText): TargetForm {
+  return draft.base === null ? targetForm(draft.target, text) : channelForm(draft.base, text);
 }
 
 function emptyDraft(): DraftState {
@@ -522,7 +528,12 @@ export function NotificationsPanel({
     }
   }
 
-  if (!canEdit) return <p>{uiText("Only an administrator can manage notification channels.")}</p>;
+  if (!canEdit)
+    return (
+      <p className="text-sm text-muted-foreground">
+        {uiText("Only an administrator can manage notification channels.")}
+      </p>
+    );
   const settingsFailure = settingsQuery.error && (
     <div role="alert">
       <p>{uiText("Notification settings could not be loaded.")}</p>
@@ -644,7 +655,7 @@ export function NotificationsPanel({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="settings-list-title wrap-anywhere">{ch.name}</span>
-                        <Badge variant="secondary">{targetForm(ch.target, text).label}</Badge>
+                        <Badge variant="secondary">{channelForm(ch, text).label}</Badge>
                         {!ch.enabled &&
                           (ch.consecutive_failures > 0 ? (
                             <span
@@ -891,7 +902,7 @@ function ChannelForm({
 }) {
   useUiLocale();
   const validation = useFormValidation();
-  const { fields } = targetForm(draft.target, text);
+  const { label, fields } = draftForm(draft, text);
   const scoped = draft.printerIds !== null;
 
   return (
@@ -933,11 +944,15 @@ function ChannelForm({
                 }}
                 className={`${INPUT} disabled:opacity-60`}
               >
-                {targetChoices(text).map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
+                {draft.base === null ? (
+                  targetChoices(text).map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))
+                ) : (
+                  <option value={draft.target}>{label}</option>
+                )}
               </select>
             </div>
           </div>
@@ -1076,7 +1091,7 @@ function ChannelPhoto({
   text: TargetText;
 }) {
   const noteId = useId();
-  const { label, photo } = targetForm(draft.target, text);
+  const { label, photo } = draftForm(draft, text);
   return (
     <div className="flex items-center justify-between gap-3 text-sm text-foreground">
       <span>
@@ -1100,7 +1115,7 @@ function ChannelPhoto({
 }
 
 function ChannelSnapshot({ channel, text }: { channel: NotificationChannel; text: TargetText }) {
-  const { label, fields, photo } = targetForm(channel.target, text);
+  const { label, fields, photo } = channelForm(channel, text);
   return (
     <div className="space-y-1 rounded border border-border p-3">
       <p>

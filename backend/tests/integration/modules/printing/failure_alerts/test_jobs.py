@@ -105,7 +105,8 @@ class TestAlert:
         (alert,) = alerts_of(printing)
         (delivery,) = db_session.exec(select(NotificationDelivery))
         assert delivery.event_type == "print_failure_suspected"
-        assert json.loads(delivery.context_json)["photo_id"] == alert.photo_id
+        context = json.loads(delivery.context_json)
+        assert (context["alert_id"], context["photo_id"]) == (alert.id, alert.photo_id)
 
     def test_a_channel_that_did_not_choose_the_event_gets_nothing(
         self,
