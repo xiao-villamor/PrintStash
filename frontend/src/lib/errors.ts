@@ -230,6 +230,7 @@ const ERROR_MESSAGES = {
   bambu_command_outcome_unknown: "bambu_command_outcome_unknown",
   printer_command_in_progress: "printer_command_in_progress",
   printer_command_unconfirmed: "printer_command_unconfirmed",
+  printer_file_not_visible: "printer_file_not_visible",
   bambu_state_unknown: "bambu_state_unknown",
   bambu_developer_mode_off: "bambu_developer_mode_off",
   bambu_not_printing: "bambu_not_printing",

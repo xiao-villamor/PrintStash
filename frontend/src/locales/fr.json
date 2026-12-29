@@ -6,6 +6,7 @@
   "bambu_command_outcome_unknown": "L’imprimante n’a pas confirmé la commande. Vérifiez l’imprimante avant de réessayer.",
   "printer_command_in_progress": "L’imprimante exécute encore une autre commande. Attendez qu’elle se termine.",
   "printer_command_unconfirmed": "L’imprimante n’a pas confirmé la commande à temps. Regardez l’imprimante avant de la renvoyer.",
+  "printer_file_not_visible": "L’imprimante ne voit pas encore ce fichier, donc rien n’a été lancé. Réessayez dans un instant.",
   "bambu_state_unknown": "L’imprimante n’a pas indiqué son état, rien n’a donc été envoyé. Réessayez dans un instant.",
   "bambu_developer_mode_off": "Developer Mode est désactivé sur l’imprimante : PrintStash peut seulement l’observer.",
   "bambu_not_printing": "L’imprimante n’imprime pas, rien n’a donc été envoyé.",

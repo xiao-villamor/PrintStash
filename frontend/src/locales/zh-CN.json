@@ -6,6 +6,7 @@
   "bambu_command_outcome_unknown": "打印机未确认该命令。请先查看打印机，再重试。",
   "printer_command_in_progress": "打印机仍在执行另一条命令。请等待其完成。",
   "printer_command_unconfirmed": "打印机未及时确认该命令。请先查看打印机，再重新发送。",
+  "printer_file_not_visible": "打印机尚未识别到此文件，因此没有开始打印。请稍后重试。",
   "bambu_state_unknown": "打印机尚未报告状态，因此未发送任何命令。请稍后重试。",
   "bambu_developer_mode_off": "打印机未开启开发者模式，因此 PrintStash 只能查看。",
   "bambu_not_printing": "打印机未在打印，因此未发送任何命令。",
