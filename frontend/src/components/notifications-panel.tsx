@@ -90,6 +90,12 @@ const EVENTS: { value: NotificationEvent; label: string }[] = [
     },
   },
   {
+    value: "printer_needs_you",
+    get label() {
+      return uiText("notifications.needsYou");
+    },
+  },
+  {
     value: "printer_offline",
     get label() {
       return uiText("Printer offline");

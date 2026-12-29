@@ -41,7 +41,7 @@ class SlicerIdentity:
 
     @property
     def may_ask_to_print(self) -> bool:
-        return self.key.access is ApiKeyAccess.ACCOUNT
+        return self.key.access.queues_prints
 
 
 def presented_credential(request: Request) -> SlicerCredential:

@@ -39,6 +39,7 @@ describe("PrinterSpoolmanOwnership", () => {
   it.each([
     ["native", "native_pending", /Moonraker tracking · Moonraker reports pending usage/],
     ["printstash", "component_absent", /Eligible for PrintStash write-back/],
+    ["printstash", "slicer_estimate", /PrintStash deducts the slicer’s weight/],
     ["disabled", "write_disabled", /PrintStash write-back is off/],
     ["unknown", "provider_timeout", /Ownership unknown · The printer did not answer in time/],
   ] satisfies readonly [SpoolmanOwnership["owner"], SpoolmanOwnership["reason"], RegExp][])(

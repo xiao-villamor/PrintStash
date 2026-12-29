@@ -8,7 +8,8 @@ import { statisticsKeys } from "@/lib/queries/statistics";
 import { withSessionRequest } from "@/lib/session-transport";
 import type { PrintReviewWrite } from "@/types";
 
-async function reviewChanged(client: QueryClient, modelId: number | null): Promise<void> {
+/** Refresh every view that shows how a print came out. */
+export async function reviewChanged(client: QueryClient, modelId: number | null): Promise<void> {
   if (modelId === null)
     void client.invalidateQueries({
       queryKey: queryKeys.models,

@@ -344,6 +344,9 @@ from .printing import (
     PrintJobFeedAssignment as PrintJobFeedAssignment,
 )
 from .printing import (
+    PrintJobFeedChange as PrintJobFeedChange,
+)
+from .printing import (
     PrintJobSpool as PrintJobSpool,
 )
 from .printing import (
@@ -496,6 +499,7 @@ from .types import (
 from .types import (
     FailureCategory as FailureCategory,
 )
+from .types import FeedChangeKind as FeedChangeKind
 from .types import FeedHoldReason as FeedHoldReason
 from .types import (
     FileRevisionStatus as FileRevisionStatus,

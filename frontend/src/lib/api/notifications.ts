@@ -1,11 +1,13 @@
 import type { EditingBase } from "@/types/editing";
 import { editHeaders, requireEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import { getJson, requestApi, jsonHeaders, type GetJsonOptions } from "@/lib/api/request";
+import type { AlertReach } from "@/types/notifications";
 import type {
   NotificationChannel,
   NotificationChannelCreate,
   NotificationChannelUpdate,
   NotificationDelivery,
+  NotificationEvent,
   NotificationsSettings,
   NotificationSwitch,
   NotificationTestResult,
@@ -15,6 +17,17 @@ export function getNotificationsSettings(
   options: GetJsonOptions = {},
 ): Promise<NotificationsSettings> {
   return getJson<NotificationsSettings>("/api/v1/notifications", { ...options });
+}
+
+/** Anyone may ask; the answer names no channel. */
+export function getAlertReach(
+  event: NotificationEvent,
+  printer: number | null,
+  options: GetJsonOptions = {},
+): Promise<{ reach: AlertReach }> {
+  const search = new URLSearchParams({ event });
+  if (printer !== null) search.set("printer_id", String(printer));
+  return getJson<{ reach: AlertReach }>(`/api/v1/notifications/reach?${search}`, { ...options });
 }
 
 export async function setNotificationsEnabled(

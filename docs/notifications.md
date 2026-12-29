@@ -28,8 +28,8 @@ Open the Bark app on the iPhone and copy its test address. In
 `https://api.day.app/<key>/…` the device key is the part after the server. Leave
 **Server URL** empty for Bark's own server, or enter yours.
 
-A failed print, a suspected failure and an offline printer are sent as
-time-sensitive, so iOS can show them during a Focus.
+A failed print, a suspected failure, an offline printer and a printer that needs
+you are sent as time-sensitive, so iOS can show them during a Focus.
 
 ## Group robots
 

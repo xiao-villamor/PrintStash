@@ -1,6 +1,5 @@
 import { lazy, Suspense } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { modelPrinterFilesOptions } from "@/features/library/model-detail";
+import { useSentFiles } from "@/components/model-detail/use-sent-files";
 import type { FileRead, ModelListItem } from "@/types";
 
 const SendToButtons = lazy(() =>
@@ -27,23 +26,14 @@ export function CardSendTo({
   revisions: FileRead[];
   onClose: () => void;
 }) {
-  const printerFiles = useQuery(modelPrinterFilesOptions(model.id));
+  const sentFiles = useSentFiles(model.id);
   return (
     <div className="hidden">
       <Suspense fallback={null}>
         <SendToButtons
           modelName={model.name}
           gcodeFiles={revisions}
-          printerFiles={printerFiles.data ?? []}
-          printerFilesUnavailable={
-            printerFiles.isError
-              ? {
-                  error: printerFiles.error,
-                  retry: () => void printerFiles.refetch(),
-                  retrying: printerFiles.isFetching,
-                }
-              : undefined
-          }
+          {...sentFiles}
           open
           onOpenChange={(open) => !open && onClose()}
           preselectFileId={fileId}

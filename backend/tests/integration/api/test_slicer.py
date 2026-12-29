@@ -41,7 +41,8 @@ from tests.integration.api.v1._ingest_assertions import drain_work
 LIBRARY = "/slicer"
 GCODE = b"; printing object bracket.stl id:0 copy 0\nG28\nG1 X10 Y10 E1\n"
 SOURCELESS = b"G28\nG1 X10 Y10 E1\n"
-UPLOAD_KEYS = [ApiKeyAccess.LIBRARY_UPLOAD, ApiKeyAccess.LIBRARY_WRITE]
+LIBRARY_KEYS = [ApiKeyAccess.LIBRARY_UPLOAD, ApiKeyAccess.LIBRARY_WRITE]
+PRINT_KEYS = [ApiKeyAccess.SLICER_PRINT, ApiKeyAccess.ACCOUNT]
 READ_KEYS = [ApiKeyAccess.LIBRARY_READ, ApiKeyAccess.LIBRARY_EDIT]
 
 
@@ -137,7 +138,7 @@ class TestAccess:
 
         assert response.status_code == 200, response.text
 
-    @pytest.mark.parametrize("access", UPLOAD_KEYS)
+    @pytest.mark.parametrize("access", [*LIBRARY_KEYS, ApiKeyAccess.SLICER_PRINT])
     def test_accepts_a_key_that_can_upload(
         self, client, owner, make_api_key, access
     ) -> None:
@@ -169,7 +170,7 @@ class TestAccess:
         assert_shown(response, 401, "does not accept this API key")
         assert db_session.exec(select(IngestRequest)).all() == []
 
-    @pytest.mark.parametrize("access", [ApiKeyAccess.ACCOUNT, *UPLOAD_KEYS])
+    @pytest.mark.parametrize("access", [*PRINT_KEYS, *LIBRARY_KEYS])
     def test_refuses_the_key_of_an_inactive_user(
         self, client, make_user, make_api_key, access
     ) -> None:
@@ -653,7 +654,22 @@ class TestUploadAndPrint:
         assert db_session.exec(select(SlicerPrintRequest)).all() == []
         assert self._queued(db_session) == []
 
-    @pytest.mark.parametrize("access", UPLOAD_KEYS)
+    @pytest.mark.parametrize("access", PRINT_KEYS)
+    def test_a_key_that_can_print_records_the_print(
+        self, client, db_session, printing_member, make_api_key, access
+    ) -> None:
+        member, printer = printing_member
+        _, key = make_api_key(member, access=access)
+
+        response = upload(
+            client, key, address=printer_address(printer), path="Parts", print="true"
+        )
+
+        assert response.status_code == 201, response.text
+        wanted = db_session.exec(select(SlicerPrintRequest)).one()
+        assert wanted.printer_id == printer.id
+
+    @pytest.mark.parametrize("access", LIBRARY_KEYS)
     def test_a_library_key_cannot_print(
         self, client, db_session, owner, make_api_key, make_printer, access
     ) -> None:
@@ -663,7 +679,7 @@ class TestUploadAndPrint:
             client, key, address=printer_address(make_printer()), print="true"
         )
 
-        assert_shown(response, 422, "NOT queued. Printing needs an account key")
+        assert_shown(response, 422, "NOT queued. Printing needs a key")
         drain_work()
         assert only_revision(db_session) is not None
         assert self._queued(db_session) == []

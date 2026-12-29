@@ -56,7 +56,12 @@ export function unsavedPrinterSettings(printer: PrinterRead, draft: PrinterSetti
 }
 
 export type UnsavedPrinterSettings = ReturnType<typeof unsavedPrinterSettings>;
-export type PrinterSettingsSectionId = keyof UnsavedPrinterSettings | "slicer";
+/** Cards after the form that save each change at once, so they hold no unsaved edit. */
+export type PrinterSettingsCompanionId = "cameras" | "failureAlerts";
+export type PrinterSettingsSectionId =
+  | keyof UnsavedPrinterSettings
+  | PrinterSettingsCompanionId
+  | "slicer";
 
 function connectionUpdate(
   printer: PrinterRead,

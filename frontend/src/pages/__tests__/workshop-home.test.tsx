@@ -662,7 +662,7 @@ describe("Workshop Home", () => {
       }),
     });
     const setup = await screen.findByRole("region", { name: "Set up your workshop" });
-    expect(setup).toHaveTextContent("1 of 5 done");
+    expect(setup).toHaveTextContent("1 of 6 done");
     for (const [name, href] of [
       ["Add models", "/getting-started"],
       ["Add printer", "/printers"],
@@ -682,6 +682,52 @@ describe("Workshop Home", () => {
     expect(localStorage.getItem(ADMIN_GUIDE)).toBe("true");
   });
 
+  it("turns on nightly backups from the checklist", async () => {
+    showGuides();
+    const config = aVaultConfig({ automatic_backups_enabled: false });
+    const { requestsWithMethod } = renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/config": json(config),
+        "GET /api/v1/admin/users": json([aUser({ id: 1 })]),
+        "PUT /api/v1/config": json({
+          ...config,
+          automatic_backups_enabled: true,
+          edit_version: config.edit_version + 1,
+        }),
+      }),
+    });
+    const setup = await screen.findByRole("region", { name: "Set up your workshop" });
+
+    within(setup).getByRole("button", { name: "Turn on" }).click();
+
+    await waitFor(() =>
+      expect(within(setup).getByText("Back up every night")).toHaveClass("line-through"),
+    );
+    expect(JSON.parse(requestsWithMethod("PUT")[0]!.body)).toEqual({
+      automatic_backups_enabled: true,
+    });
+  });
+
+  it("sends backups that never stay on this computer to their settings", async () => {
+    showGuides();
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/config": json(aVaultConfig({ automatic_local_backup_enabled: false })),
+        "GET /api/v1/admin/users": json([aUser({ id: 1 })]),
+      }),
+    });
+    const setup = await screen.findByRole("region", { name: "Set up your workshop" });
+
+    expect(within(setup).getByRole("link", { name: "Turn on" })).toHaveAttribute(
+      "href",
+      "/settings?section=backups",
+    );
+  });
+
   it("leaves out a setup step whose read failed", async () => {
     showGuides();
     renderApp(<WorkshopHome />, {
@@ -693,7 +739,7 @@ describe("Workshop Home", () => {
       }),
     });
     const setup = await screen.findByRole("region", { name: "Set up your workshop" });
-    expect(setup).toHaveTextContent("1 of 4 done");
+    expect(setup).toHaveTextContent("1 of 5 done");
     expect(within(setup).queryByText("Add your filaments")).not.toBeInTheDocument();
     expect(within(setup).getByRole("link", { name: "Invite" })).toHaveAttribute(
       "href",
@@ -724,6 +770,7 @@ describe("Workshop Home", () => {
       at: "/home",
       auth: adminSession({ verified: true }),
       routes: routes({
+        "GET /api/v1/config": json(aVaultConfig({ automatic_backups_enabled: true })),
         "GET /api/v1/fleet/overview": json({ ...fleet, has_printers: true }),
         "GET /api/v1/filament-profiles": json([{ id: 1, name: "PLA" }]),
         "GET /api/v1/admin/users": json([aUser({ id: 1 }), aUser({ id: 2 })]),

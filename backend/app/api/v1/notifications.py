@@ -1,4 +1,4 @@
-"""Notification channel management — superuser-only CRUD + test send.
+"""Notification channel management: superuser-only CRUD and test send.
 
 Channels carry secret-bearing config (webhook URLs, bot tokens); reads mask
 those values and updates preserve a stored secret when it is re-sent blank,
@@ -7,17 +7,24 @@ mirroring the S3/MakerWorld secret handling in :mod:`app.api.v1.config`.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
-from app.core.security import require_superuser
-from app.db.models import NotificationFailure, NotificationTarget, User
+from app.core.security import require_superuser, require_user
+from app.db.models import (
+    NotificationEventType,
+    NotificationFailure,
+    NotificationTarget,
+    PrinterRole,
+    User,
+)
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
+from app.modules.identity.printer_rbac import require_printer_role
 from app.modules.notifications import editing, notifications
 from app.schemas.editing import EditingBase, EditPrecondition
 
@@ -79,6 +86,31 @@ class ChannelRead(EditingBase):
 
 class NotificationSettingsRead(NotificationsSettings):
     channels: List[ChannelRead]
+
+
+class AlertReachRead(BaseModel):
+    reach: notifications.AlertReach
+
+
+@router.get(
+    "/reach",
+    summary="Whether a channel sends an event",
+    description=(
+        "Any user may ask, so a person who turns an alert on learns whether it "
+        "leaves PrintStash. The answer names no channel. Asking about a printer "
+        "needs access to it."
+    ),
+    response_model=AlertReachRead,
+)
+def read_alert_reach(
+    event: NotificationEventType,
+    printer_id: Annotated[int | None, Query(gt=0)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> AlertReachRead:
+    if printer_id is not None:
+        require_printer_role(session, current_user, printer_id, PrinterRole.VIEW)
+    return AlertReachRead(reach=notifications.alert_reach(session, event, printer_id))
 
 
 # --------------------------------------------------------------------------- #

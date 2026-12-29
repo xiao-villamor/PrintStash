@@ -335,6 +335,11 @@ for published builds.
   them. Keep your install on a trusted network.
 - Delivery is at-least-once: a retried or recovered send can arrive more than
   once, so receivers should de-duplicate on the `Idempotency-Key` header.
+- **Printer needs you** is sent when a print pauses without anybody pressing
+  Pause, when a bed waits to be released while another print is queued for that
+  printer, and when PrintStash puts a queued print on hold. Only Bambu Lab printers
+  say why they paused. On other printers, pausing on the printer's own screen also
+  sends it, and so can a Pause pressed in PrintStash when several API processes run.
 - Message formatting is fixed (no per-channel templates), and there is no
   separate "printer back online" event.
 - A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see
@@ -487,11 +492,16 @@ for published builds.
 - Bambu AMS state depends on the fields exposed by the installed firmware.
   Moonraker's active Spoolman spool is tracked configuration, not physical
   detection. Other providers require manual feed state.
-- Automatic Spoolman write-back needs a live, identified Moonraker run.
+- On Bambu Lab printers, Spoolman write-back deducts
+  [the slicer's weight](provider-support.md#bambu-lab-printers), not a measurement. When the AMS
+  changes to a backup tray, you have to say which spool was in it. This was
+  tested on an emulator only.
+- On other printers, automatic write-back needs a live, identified Moonraker run.
   Reconnects, incomplete controller information or a lost response may require
   [manual reconciliation](provider-support.md#review-a-consumption-record).
 - Color differences are advisory. PrintStash does not slice files, purchase
-  material, or account for consumption across multiple spools in one print.
+  material, or account for consumption across multiple spools in one print,
+  except on Bambu Lab printers.
 - A multi-material G-code needs a distinct loaded feed per material it uses.
   On a printer whose feeds share one tool (a Bambu AMS) any feed will do, so
   two PLA requirements need two PLA feeds in the compatibility preview.

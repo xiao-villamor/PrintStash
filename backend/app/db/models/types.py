@@ -94,6 +94,17 @@ class PrintJobState(str, Enum):
     FAILED = "failed"
 
 
+class FeedChangeKind(StrEnum):
+    """What a print drawing from a new tray means."""
+
+    FIRST = "first"
+    """The tray the printer picked for a print nobody chose a tray for."""
+    TAKEOVER = "takeover"
+    """It took over from a tray of this print."""
+    UNEXPLAINED = "unexplained"
+    """It feeds this print, and nothing says which filament."""
+
+
 class FeedHoldReason(StrEnum):
     REQUIRED = "feed_assignment_required"
     SLOT_EMPTY = "feed_slot_empty"
@@ -362,6 +373,7 @@ class JobKind(StrEnum):
     PRINTING_BACKFILL = "printing.backfill"
     PRINTING_DISCOVER = "printing.discover"
     PRINTING_FINISH_PHOTO = "printing.finish_photo"
+    PRINTING_SPOOL_ESTIMATE = "printing.spool_estimate"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
@@ -488,6 +500,12 @@ class ApiKeyAccess(StrEnum):
     LIBRARY_UPLOAD = "library_upload"
     LIBRARY_EDIT = "library_edit"
     LIBRARY_WRITE = "library_write"
+    SLICER_PRINT = "slicer_print"
+    """Reads the library, uploads, and queues those uploads on its user's printers."""
+
+    @property
+    def queues_prints(self) -> bool:
+        return self in (ApiKeyAccess.ACCOUNT, ApiKeyAccess.SLICER_PRINT)
 
 
 class CollectionRole(str, Enum):
@@ -517,6 +535,7 @@ class NotificationEventType(str, Enum):
     PRINT_CANCELLED = "print_cancelled"
     PRINT_FAILURE_SUSPECTED = "print_failure_suspected"
     PRINTER_OFFLINE = "printer_offline"
+    PRINTER_NEEDS_YOU = "printer_needs_you"
     STORAGE_REGRESSION = "storage_regression"
     STORAGE_RECOVERY = "storage_recovery"
     STORAGE_AUDIT_FAILED = "storage_audit_failed"

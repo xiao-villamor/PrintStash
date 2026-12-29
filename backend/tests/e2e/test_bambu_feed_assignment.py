@@ -509,3 +509,119 @@ class TestManagedBambuFeedMapping:
         attempt = e2e_db.exec(select(SpoolReservationAttempt)).one()
         assert attempt.demands_g.keys() == {"1"}
         assert Decimal(attempt.demands_g["1"]) == Decimal(60)
+
+
+class TestManagedBambuConsumption:
+    @pytest_asyncio.fixture
+    async def running(
+        self, api, superuser_headers, e2e_db, managed_bambu_mapping, monkeypatch
+    ):
+        """A started print, what the inventory holds, and the printer's next report."""
+        import httpx
+
+        from app.modules.administration import runtime_config
+        from app.modules.printing import printer_hub, spoolman
+
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
+        job_id, printer_id, provider, _, wires = managed_bambu_mapping
+        runtime_config.set_spoolman_write_enabled(e2e_db, True)
+        assert await dispatch_next(lambda _: provider) == job_id
+        balances = {1: 40.0, 2: 40.0, 3: 40.0}
+
+        def inventory(request):
+            spool_id = int(request.url.path.split("/spool/")[1].split("/")[0])
+            if request.method == "PUT":
+                balances[spool_id] -= json.loads(request.content)["use_weight"]
+            return httpx.Response(200, json={"id": spool_id})
+
+        charging = httpx.AsyncClient(transport=httpx.MockTransport(inventory))
+        monkeypatch.setattr(spoolman, "get_http_client", lambda: charging)
+        (start,) = [
+            body["print"]
+            for wire in wires
+            for body in wire.published
+            if "print" in body
+        ]
+        history = f"/api/v1/printers/{printer_id}/jobs"
+        jobs = await api.get(history, headers=superuser_headers)
+        (sent,) = [row for row in jobs.json() if row["id"] == job_id]
+        hub = PrinterHub()
+        report = wires[0].pushall_report["print"]
+        report.update(
+            gcode_file=sent["remote_filename"], subtask_id=start["subtask_id"]
+        )
+
+        async def says(state, percent, *, trays=None, **ams):
+            report.update(gcode_state=state, mc_percent=percent, layer_num=1)
+            report["ams"].update(ams)
+            if trays is not None:
+                report["ams"]["ams"][0]["tray"] = trays
+            status = await provider.query_status()
+            await hub._handle_status(printer_id, status["result"]["status"])
+
+        yield balances, says
+        await charging.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_finished_print_charges_each_spool_its_sliced_weight(
+        self, api, superuser_headers, running
+    ):
+        from tests.e2e._jobs import settle
+
+        balances, says = running
+
+        await says("RUNNING", 40)
+        await says("FINISH", 100)
+        settle()
+
+        assert balances == {1: 10.0, 2: 10.0, 3: 40.0}
+        receipts = await api.get(
+            "/api/v1/spoolman/consumption-receipts?status=all",
+            headers=superuser_headers,
+        )
+        assert receipts.status_code == 200, receipts.text
+        assert sorted(
+            (row["spool_id"], row["grams"], row["basis"], row["state"])
+            for row in receipts.json()["items"]
+        ) == [(1, 30.0, "estimated", "applied"), (2, 30.0, "estimated", "applied")]
+
+    @pytest.mark.asyncio
+    async def test_a_backup_tray_is_charged_once_its_spool_is_named(
+        self, api, superuser_headers, e2e_db, running
+    ):
+        from app.modules.printing import spoolman_editing
+        from tests.e2e._jobs import settle
+
+        balances, says = running
+        red = {"tray_type": "PLA", "tray_color": "FF0000FF"}
+        after = [{"id": "0", "tray_type": ""}, {"id": "1", **red}, {"id": "2", **red}]
+
+        await says("RUNNING", 20, tray_now="0")
+        await says("RUNNING", 50, tray_now="2", trays=after)
+        await says("FINISH", 100)
+        settle()
+
+        assert balances == {1: 25.0, 2: 10.0, 3: 40.0}
+        receipts = await api.get(
+            "/api/v1/spoolman/consumption-receipts", headers=superuser_headers
+        )
+        (unknown,) = receipts.json()["items"]
+        assert (unknown["spool_id"], unknown["feed_key"], unknown["grams"]) == (
+            None,
+            "ams:0:2",
+            15.0,
+        )
+
+        path = f"/api/v1/spoolman/consumption-receipts/{unknown['id']}"
+        current = await api.get(path, headers=superuser_headers)
+        target = spoolman_editing.inventory_target(*spoolman_editing.read(e2e_db))
+        e2e_db.rollback()
+        named = await api.post(
+            f"{path}/spool",
+            headers={**superuser_headers, "If-Match": current.headers["ETag"]},
+            json={"spool_id": 3, "spool_selection_target": target},
+        )
+        assert named.status_code == 200, named.text
+        settle()
+
+        assert balances == {1: 25.0, 2: 10.0, 3: 25.0}

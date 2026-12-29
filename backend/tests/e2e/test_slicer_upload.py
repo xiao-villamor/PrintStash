@@ -148,7 +148,7 @@ async def workshop(api, superuser_headers) -> Workshop:
     key = await api.post(
         "/api/v1/auth/api-keys",
         headers=superuser_headers,
-        json={"name": "Slicer", "access": "account"},
+        json={"name": "Slicer", "access": "slicer_print"},
     )
     assert key.is_success, key.text
     return Workshop(api, superuser_headers, model["id"], key.json()["api_key"])

@@ -36,6 +36,7 @@ import { AuthProvider } from "@/lib/auth-provider";
 import { getSessionVersion } from "@/lib/session-transport";
 import { workKeys } from "@/features/work/queries";
 import {
+  aSpool,
   aTrashedCollection,
   aTrashedMultipartModel,
   aWorkOverview,
@@ -96,7 +97,9 @@ describe("SettingsPanel", () => {
       printer_id: 7,
       printer_name: "Workshop",
       spool_id: 45,
+      feed_key: null,
       grams: 2.98,
+      basis: "measured",
       state: "needs_review",
       reason: "dispatch_outcome_unknown",
       effect: "possible",
@@ -373,6 +376,17 @@ describe("SettingsPanel", () => {
       expect(dialog.getByRole("button", { name: "Record resolution" })).toBeDisabled();
     });
 
+    it.each([
+      ["measured", /Spool #45 · 2.98\s?g measured/],
+      ["estimated", /Spool #45 · 2.98\s?g estimated/],
+    ])("labels a weight that is %s", async (basis, label) => {
+      renderConsumption({
+        [`GET ${listPath}`]: json({ items: [{ ...receipt, basis }], next_cursor: null }),
+      });
+
+      expect(await screen.findByText(label)).toBeVisible();
+    });
+
     it("distinguishes a hold from a possible deduction", async () => {
       renderConsumption({
         [`GET ${detailPath}`]: json({ ...receipt, effect: "none", reason: "provider_timeout" }),
@@ -547,6 +561,138 @@ describe("SettingsPanel", () => {
       expect(writes.map(({ body }) => JSON.parse(body))).toEqual([
         { resolution: "already_accounted" },
       ]);
+    });
+
+    describe("a tray nobody chose a spool for", () => {
+      const spoolPath = `${detailPath}/spool`;
+      const unknown = {
+        ...receipt,
+        spool_id: null,
+        feed_key: "ams:0:2",
+        basis: "estimated",
+        reason: "spool_not_chosen",
+        effect: "none",
+      };
+      const writing = {
+        ...disabled,
+        enabled: true,
+        base_url: "http://spoolman.invalid",
+        write_enabled: true,
+        connected: true,
+      };
+      const spools = [
+        aSpool({ id: 7, filament_name: "Red PLA", selection_target: "home" }),
+        aSpool({ id: 8, filament_name: "Old PLA", selection_target: null }),
+      ];
+
+      function renderUnknown(routes: RouteTable = {}) {
+        return renderConsumption({
+          "GET /api/v1/spoolman": json(writing),
+          [`GET ${listPath}`]: json({ items: [unknown], next_cursor: null }),
+          [`GET ${detailPath}`]: json(unknown),
+          "GET /api/v1/spoolman/spools": json(spools),
+          ...routes,
+        });
+      }
+
+      async function chooseSpool(name: RegExp) {
+        const dialog = await openReceipt();
+        const picker = await dialog.findByRole("button", { name: /Spool in the tray/ });
+        await waitFor(() => expect(picker).toBeEnabled());
+        await userEvent.click(picker);
+        await userEvent.click(await screen.findByRole("option", { name }));
+        return dialog;
+      }
+
+      it("names the tray in the list", async () => {
+        renderUnknown();
+
+        expect(await screen.findByText(/AMS A3 · 2.98 g estimated/)).toBeVisible();
+      });
+
+      it("deducts from the spool a person names", async () => {
+        const app = renderUnknown({
+          [`POST ${spoolPath}`]: json({
+            ...unknown,
+            spool_id: 7,
+            reason: "interrupted_before_dispatch",
+            edit_version: 3,
+          }),
+        });
+        const dialog = await chooseSpool(/Red PLA/);
+        await userEvent.click(dialog.getByRole("button", { name: "Deduct" }));
+
+        const sent = await screen.findByText("PrintStash is deducting the filament from spool #7.");
+        expect(sent).toHaveFocus();
+        const [write] = app.requestsWithMethod("POST").filter(({ url }) => url === spoolPath);
+        expect(JSON.parse(write.body)).toEqual({ spool_id: 7, spool_selection_target: "home" });
+      });
+
+      it("deducts nothing before a spool is named", async () => {
+        renderUnknown();
+        const dialog = await openReceipt();
+
+        expect(await dialog.findByRole("button", { name: "Deduct" })).toBeDisabled();
+      });
+
+      it.each([
+        [{ enabled: false }, "Spoolman integration is off."],
+        [{ write_enabled: false }, "Consumption write-back is off."],
+      ])("says why it cannot deduct with %o", async (settings, reason) => {
+        renderUnknown({ "GET /api/v1/spoolman": json({ ...writing, ...settings }) });
+        const dialog = await openReceipt();
+
+        expect(await dialog.findByText(reason)).toBeVisible();
+        expect(dialog.getByRole("button", { name: /Spool in the tray/ })).toBeDisabled();
+      });
+
+      it("can be settled without a deduction", async () => {
+        const app = renderUnknown({
+          [`POST ${reconcilePath}`]: json({
+            ...unknown,
+            state: "reconciled",
+            can_reconcile: false,
+            resolution: "already_accounted",
+            edit_version: 3,
+          }),
+        });
+        await recordAlreadyAccounted();
+
+        await screen.findByText("Resolution recorded: Already accounted for");
+        expect(app.requestsWithMethod("POST").some(({ url }) => url === spoolPath)).toBe(false);
+      });
+
+      it("never sends a second deduction after a lost answer", async () => {
+        const app = renderUnknown({ [`POST ${spoolPath}`]: json({ detail: "unavailable" }, 503) });
+        const dialog = await chooseSpool(/Red PLA/);
+        await userEvent.click(dialog.getByRole("button", { name: "Deduct" }));
+        app.route({
+          [`GET ${detailPath}`]: json({
+            ...unknown,
+            spool_id: 7,
+            state: "applied",
+            reason: "applied",
+            effect: "confirmed",
+            can_reconcile: false,
+            edit_version: 5,
+          }),
+        });
+
+        await userEvent.click(await dialog.findByRole("button", { name: "Check latest receipt" }));
+
+        expect(await dialog.findByText(/Spool #7/)).toBeVisible();
+        expect(dialog.queryByRole("button", { name: "Deduct" })).toBeNull();
+      });
+
+      it("offers another try when the spools cannot be read", async () => {
+        renderUnknown({
+          "GET /api/v1/spoolman/spools": json({ detail: "spoolman_unreachable" }, 502),
+        });
+        const dialog = await openReceipt();
+
+        expect(await dialog.findByRole("button", { name: "Retry" })).toBeVisible();
+        expect(dialog.getByRole("button", { name: "Deduct" })).toBeDisabled();
+      });
     });
 
     it("hides consumption receipt queries from a shared account", async () => {

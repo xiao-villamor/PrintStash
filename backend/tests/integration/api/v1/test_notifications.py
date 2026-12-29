@@ -24,7 +24,13 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.core.url_safety import PinnedTarget
-from app.db.models import LibraryRevision, NotificationChannel, NotificationTarget
+from app.db.models import (
+    LibraryRevision,
+    NotificationChannel,
+    NotificationTarget,
+    PrinterRole,
+)
+from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.notifications.notifications import _REQUIRED_CONFIG_FIELDS
 from tests.integration.conftest import UserHeaders
 
@@ -1004,3 +1010,70 @@ class TestNotificationEditing:
 
         assert result.status_code == 200, result.text
         assert result.json()["enabled"] is not row["enabled"]
+
+
+class TestAlertReach:
+    @pytest.fixture
+    def reach(self, client, make_printer, make_user, headers_for, grant_printer_role):
+        """What a person who may only watch the printer is told."""
+        viewer = make_user("viewer")
+        printer = make_printer()
+        grant_printer_role(viewer, printer, PrinterRole.VIEW)
+
+        def ask() -> str:
+            response = client.get(
+                "/api/v1/notifications/reach",
+                params={"event": "print_failure_suspected", "printer_id": printer.id},
+                headers=headers_for(viewer),
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["reach"]
+
+        return ask
+
+    @pytest.mark.parametrize(
+        ("channel", "expected"),
+        [
+            pytest.param(None, "no_channel", id="none"),
+            pytest.param(
+                {"events": ["print_failure_suspected"]}, "sent", id="subscribed"
+            ),
+            pytest.param({"events": ["print_failed"]}, "not_chosen", id="other-event"),
+            pytest.param(
+                {"events": ["print_failure_suspected"], "enabled": False},
+                "no_channel",
+                id="switched-off",
+            ),
+            pytest.param(
+                {"events": ["print_failure_suspected"], "printer_ids_json": "[999]"},
+                "no_channel",
+                id="another-printer",
+            ),
+        ],
+    )
+    def test_answers_as_delivery_would(
+        self, db_session, make_notification_channel, reach, channel, expected
+    ) -> None:
+        set_notifications_enabled(db_session, True)
+        if channel is not None:
+            make_notification_channel(**channel)
+
+        assert reach() == expected
+
+    def test_nothing_leaves_while_notifications_are_off(
+        self, make_notification_channel, reach
+    ) -> None:
+        make_notification_channel(events=["print_failure_suspected"])
+
+        assert reach() == "no_channel"
+
+    def test_a_printer_without_access_is_refused(
+        self, client: TestClient, make_printer, user_headers
+    ) -> None:
+        response = client.get(
+            "/api/v1/notifications/reach",
+            params={"event": "print_failed", "printer_id": make_printer().id},
+            headers=user_headers("stranger"),
+        )
+
+        assert response.status_code == 403

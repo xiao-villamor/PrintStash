@@ -7,12 +7,14 @@ import { useFieldError } from "@/lib/form-validation";
 import { useUiLocale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { PrinterSettingsSectionId } from "./printer-settings-draft";
+import "./printer-settings.css";
 
 /** A group of settings: a card on the printer's page, a plain block inside a dialog. */
 export function PrinterSettingsSection({
   compact,
   columns,
   id,
+  label,
   title,
   description,
   action,
@@ -21,6 +23,7 @@ export function PrinterSettingsSection({
   compact: boolean;
   columns?: boolean;
   id: PrinterSettingsSectionId;
+  label?: string;
   title: string;
   description?: string;
   action?: ReactNode;
@@ -28,7 +31,7 @@ export function PrinterSettingsSection({
 }) {
   if (!compact) {
     return (
-      <section id={`printer-settings-${id}`} className="printer-settings-card">
+      <section id={`printer-settings-${id}`} aria-label={label} className="printer-settings-card">
         <header>
           <div className="min-w-0">
             <h2 className="text-base font-semibold">{title}</h2>
@@ -54,7 +57,7 @@ export function PrinterSettingsSection({
 
 interface SettingToggleProps {
   title: string;
-  description: string;
+  description?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
@@ -63,21 +66,28 @@ interface SettingToggleProps {
 function SwitchToggle({ title, description, checked, onChange, disabled }: SettingToggleProps) {
   const descriptionId = useId();
   return (
-    <div className="flex items-start gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0">
+    <div
+      className={cn(
+        "flex gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0",
+        description ? "items-start" : "items-center",
+      )}
+    >
       <Switch
         checked={checked}
         onChange={onChange}
         label={title}
-        descriptionId={descriptionId}
+        descriptionId={description && descriptionId}
         stateLabels={null}
         disabled={disabled}
-        className="mt-0.5"
+        className={description && "mt-0.5"}
       />
       <div className="min-w-0">
         <div className="text-sm font-medium text-foreground">{title}</div>
-        <p id={descriptionId} className="mt-0.5 max-w-prose text-xs text-muted-foreground">
-          {description}
-        </p>
+        {description && (
+          <p id={descriptionId} className="mt-0.5 max-w-prose text-xs text-muted-foreground">
+            {description}
+          </p>
+        )}
       </div>
     </div>
   );

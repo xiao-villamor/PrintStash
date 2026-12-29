@@ -49,6 +49,7 @@ from app.modules.printing import (
     fleet_overview,
     fleet_summary,
     job_names,
+    job_outcomes,
     maintenance,
     materials,
     observations,
@@ -86,6 +87,7 @@ from app.schemas.fleet import (
 )
 from app.schemas.materials import CompatibilityRead, CompatibilityRequest
 from app.schemas.print_options import PrintCostBasis, PrintOptionsRead
+from app.schemas.print_reviews import PrintReviewFields
 from app.schemas.print_spools import PrintJobSpoolsRead
 from app.schemas.print_start import CheapestStartRead, StartInstant
 from app.schemas.printers import PrintJobRead
@@ -124,6 +126,9 @@ def _print_job_read(session: Session, job: PrintJob, reader: User) -> PrintJobRe
         if job.plate_index is not None
         else [],
         stock_held=job.id in _stock_held_jobs(session, [job]),
+        review=job_outcomes.reviews_with_release(session, reader, [job]).get(
+            stored_id(job)
+        ),
     )
 
 
@@ -133,10 +138,13 @@ def _job_item(
     selections: list[PrintJobFeedAssignment] | None = None,
     *,
     stock_held: bool = False,
+    review: PrintReviewFields | None = None,
 ) -> PrintJobRead:
     return PrintJobRead(
         display_name=job_names.display_name(job, file),
         stock_held=stock_held,
+        review=review["review"] if review is not None else None,
+        can_review=review is not None and review["can_review"],
         feed_assignment=[
             FeedAssignmentRead(**row.model_dump()) for row in selections or []
         ],
@@ -342,12 +350,14 @@ def get_queue(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     held = _stock_held_jobs(session, rows)
+    reviews = job_outcomes.reviews_with_release(session, current_user, rows)
     return [
         _job_item(
             job,
             files.get(job.file_id),
             assignments.get(stored_id(job)),
             stock_held=job.id in held,
+            review=reviews.get(stored_id(job)),
         )
         for job in rows
     ]

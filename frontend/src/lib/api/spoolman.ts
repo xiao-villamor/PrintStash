@@ -132,3 +132,21 @@ export async function reconcileSpoolmanConsumption(
     throw new Error("Unexpected Spoolman consumption acknowledgement");
   return receipt;
 }
+
+/** Say which spool was in a tray nobody chose. PrintStash then deducts its part. */
+export async function chooseSpoolmanReceiptSpool(
+  id: number,
+  spool: { id: number; selection_target: string },
+  { base, signal }: { base: EditingBase; signal?: AbortSignal },
+): Promise<SpoolmanConsumptionReceipt> {
+  const receipt = await requestApi<SpoolmanConsumptionReceipt>(`${consumptionPath}/${id}/spool`, {
+    method: "POST",
+    headers: { ...jsonHeaders(), ...editHeaders("spoolman-consumption", id, base) },
+    body: JSON.stringify({ spool_id: spool.id, spool_selection_target: spool.selection_target }),
+    signal,
+  });
+  requireEditingReceipt(receipt, base);
+  if (receipt.id !== id || receipt.spool_id !== spool.id)
+    throw new Error("Unexpected Spoolman consumption acknowledgement");
+  return receipt;
+}

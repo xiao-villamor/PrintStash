@@ -18,6 +18,7 @@ from app.core.security import require_superuser
 from app.core.time import utcnow
 from app.db.models import LibraryRevision, Printer, PrinterProvider, User
 from app.db.models.spool_consumption import (
+    SpoolConsumptionBasis,
     SpoolConsumptionReason,
     SpoolConsumptionReceipt,
     SpoolConsumptionResolution,
@@ -25,6 +26,7 @@ from app.db.models.spool_consumption import (
 )
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
+from app.modules.printing import spoolman_editing
 from app.schemas.editing import EditPrecondition
 from tests.factories.ops import build_spool_consumption_receipt
 from tests.factories.protocols import MakePrinter
@@ -395,6 +397,94 @@ class TestReconcileReceipt:
         assert provider_wire.requests == []
 
 
+class TestChooseReceiptSpool:
+    @pytest.fixture
+    def unknown(self, db_session, make_receipt) -> SpoolConsumptionReceipt:
+        """An estimate for a tray whose spool nobody has named."""
+        runtime_config.set_spoolman_config(db_session, base_url=_SPOOLMAN)
+        runtime_config.set_spoolman_enabled(db_session, True)
+        runtime_config.set_spoolman_write_enabled(db_session, True)
+        return make_receipt(
+            spool_id=None,
+            feed_key="ams:0:2",
+            basis=SpoolConsumptionBasis.ESTIMATED,
+            reason=SpoolConsumptionReason.SPOOL_NOT_CHOSEN,
+        )
+
+    @pytest.fixture
+    def answer(self, db_session) -> dict[str, object]:
+        target = spoolman_editing.inventory_target(*spoolman_editing.read(db_session))
+        return {"spool_id": 7, "spool_selection_target": target}
+
+    def test_shows_the_tray_until_its_spool_is_named(
+        self, client, auth_headers, unknown
+    ) -> None:
+        receipt = client.get(_path(unknown), headers=auth_headers).json()
+
+        assert (receipt["spool_id"], receipt["feed_key"], receipt["reason"]) == (
+            None,
+            "ams:0:2",
+            "spool_not_chosen",
+        )
+
+    def test_records_the_named_spool(
+        self, client, auth_headers, unknown, answer
+    ) -> None:
+        path = _path(unknown)
+        headers = _current_headers(client, path, auth_headers)
+
+        response = client.post(f"{path}/spool", headers=headers, json=answer)
+
+        assert response.status_code == 200, response.text
+        saved = response.json()
+        assert (saved["spool_id"], saved["feed_key"], saved["reason"]) == (
+            7,
+            "ams:0:2",
+            "interrupted_before_dispatch",
+        )
+        assert response.headers["ETag"] != headers["If-Match"]
+
+    def test_refuses_a_second_answer(
+        self, client, auth_headers, unknown, answer
+    ) -> None:
+        path = _path(unknown)
+        headers = _current_headers(client, path, auth_headers)
+        client.post(f"{path}/spool", headers=headers, json=answer)
+
+        stale = client.post(f"{path}/spool", headers=headers, json=answer)
+        current = client.post(
+            f"{path}/spool",
+            headers=_current_headers(client, path, auth_headers),
+            json=answer,
+        )
+
+        assert (stale.status_code, current.status_code) == (412, 409)
+        assert current.json()["detail"] == "spoolman_receipt_spool_known"
+
+    def test_requires_an_administrator(
+        self, client, user_headers, unknown, answer
+    ) -> None:
+        response = client.post(
+            f"{_path(unknown)}/spool", headers=user_headers(), json=answer
+        )
+
+        assert response.status_code == 403
+
+    def test_can_be_closed_without_naming_a_spool(
+        self, client, auth_headers, unknown
+    ) -> None:
+        path = _path(unknown)
+
+        response = client.post(
+            f"{path}/reconcile",
+            headers=_current_headers(client, path, auth_headers),
+            json={"resolution": "already_accounted"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["spool_id"] is None
+
+
 class TestInspectOwnership:
     @pytest.fixture
     def change_during_probe(
@@ -555,6 +645,37 @@ class TestInspectOwnership:
         assert response.status_code == 200, response.text
         assert response.json()["owner"] == "unknown"
         assert response.json()["reason"] == "provider_unsupported"
+        assert provider_wire.requests == []
+
+    @pytest.mark.parametrize(
+        ("writes", "owner", "reason"),
+        [
+            (True, "printstash", "slicer_estimate"),
+            (False, "disabled", "write_disabled"),
+        ],
+    )
+    def test_reports_a_printer_that_measures_nothing(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        integration_enabled,
+        make_printer,
+        provider_wire,
+        writes,
+        owner,
+        reason,
+    ) -> None:
+        runtime_config.set_spoolman_write_enabled(db_session, writes)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+
+        response = client.get(
+            f"/api/v1/spoolman/printers/{printer.id}/ownership", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["owner"] == owner
+        assert response.json()["reason"] == reason
         assert provider_wire.requests == []
 
     def test_reports_spoolman_without_an_address(

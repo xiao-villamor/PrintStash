@@ -10,16 +10,21 @@ import { MeasureBar } from "@/components/statistics/measure-bar";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { Link } from "@/lib/link";
+import { useVaultConfigCommand } from "@/lib/queries/settings-config";
+import { getSessionVersion } from "@/lib/session-transport";
+import { toast } from "@/lib/toast";
+import type { VaultConfigRead } from "@/types";
 import { useHomeDismissal } from "./dismissal";
 import { Panel } from "./panel";
 import { useWorkshopSetupReads } from "./reads";
 
 const actionStyle = buttonVariants({ variant: "outline", size: "sm" });
 
-type SetupStep = "models" | "printer" | "filament" | "print" | "people";
+type SetupStep = "models" | "printer" | "backups" | "filament" | "print" | "people";
 const SETUP_ORDER = [
   "models",
   "printer",
+  "backups",
   "filament",
   "print",
   "people",
@@ -37,6 +42,12 @@ const SETUP_STEPS = {
     help: "workshop.setup.printerHelp",
     action: "workshop.setup.printerAction",
     href: "/printers",
+  },
+  backups: {
+    title: "workshop.setup.backups",
+    help: "workshop.setup.backupsHelp",
+    action: "workshop.setup.backupsAction",
+    href: "/settings?section=backups",
   },
   filament: {
     title: "workshop.setup.filament",
@@ -94,6 +105,27 @@ function GuideRow({
   );
 }
 
+function StartBackups({ config }: { config: VaultConfigRead }) {
+  const { t } = useI18n();
+  const command = useVaultConfigCommand();
+  async function start() {
+    try {
+      await command.mutateAsync({
+        session: getSessionVersion(),
+        base: config,
+        payload: { automatic_backups_enabled: true },
+      });
+    } catch (error) {
+      toast.error(error);
+    }
+  }
+  return (
+    <Button size="sm" variant="outline" loading={command.isPending} onClick={() => void start()}>
+      {t("workshop.setup.backupsAction")}
+    </Button>
+  );
+}
+
 /**
  * Each step reads as done only from a successful read; a step whose read
  * failed stays off the list rather than claiming either answer.
@@ -110,13 +142,16 @@ export function SetupChecklist({
   const { user } = useAuth();
   const { dismissed, dismiss } = useHomeDismissal("setup", user?.id);
   const show = !!user?.is_superuser && !dismissed;
-  const { filaments, users, printed } = useWorkshopSetupReads(show);
+  const { filaments, users, printed, config } = useWorkshopSetupReads(show);
   if (!show) return null;
-  const pending = [filaments, users, printed].some((read) => read.isPending && !read.isError);
+  const pending = [filaments, users, printed, config].some(
+    (read) => read.isPending && !read.isError,
+  );
   if (pending || hasModels === undefined || hasPrinters === undefined) return null;
   const done = {
     models: hasModels,
     printer: hasPrinters,
+    backups: config.isError ? null : (config.data?.automatic_backups_enabled ?? null),
     filament: filaments.isError ? null : (filaments.data?.length ?? 0) > 0,
     print: printed.isError
       ? null
@@ -167,11 +202,14 @@ export function SetupChecklist({
                 )
               }
               action={
-                !complete && (
+                !complete &&
+                (step === "backups" && config.data?.automatic_local_backup_enabled ? (
+                  <StartBackups config={config.data} />
+                ) : (
                   <Link href={copy.href} className={actionStyle}>
                     {t(copy.action)}
                   </Link>
-                )
+                ))
               }
             />
           );

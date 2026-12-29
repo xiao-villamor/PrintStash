@@ -24,7 +24,11 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.printing.feed_fit import normalise
 from app.modules.printing.materials import NOZZLE_TOLERANCE_MM
-from app.modules.printing.print_readiness import NOT_PRINTABLE, ReadyPrinter
+from app.modules.printing.print_readiness import (
+    NOT_PRINTABLE,
+    ReadyPrinter,
+    shortest,
+)
 from app.modules.printing.printer_names import machine_key
 
 
@@ -53,6 +57,7 @@ class _Setup:
     materials: frozenset[str]
     feeds_complete: bool
     nozzles: frozenset[float]
+    free_for_s: int | None
 
 
 def read_spellings(session: Session) -> Spellings:
@@ -81,6 +86,7 @@ def _setups(printers: Iterable[ReadyPrinter]) -> list[_Setup]:
                 frozenset(feed.material for feed in printer.feeds),
                 printer.feeds_complete,
                 printer.nozzles,
+                printer.free_for_s,
             )
             for printer in printers
         )
@@ -217,7 +223,10 @@ def _any_setup(
     return _versions(
         or_(
             false(),
-            *(rule(setup, spellings, within_s) for setup in _setups(printers)),
+            *(
+                rule(setup, spellings, shortest(within_s, setup.free_for_s))
+                for setup in _setups(printers)
+            ),
         )
     )
 

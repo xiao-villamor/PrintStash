@@ -9,6 +9,7 @@ notification either all land or none do.
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -43,10 +44,13 @@ from app.modules.analytics.jobs import nudge_projection
 from app.modules.notifications import notifications
 from app.modules.printing import (
     dispatch_leases,
+    estimated_consumption,
     failure_categories,
     feed_assignments,
+    feed_changes,
     finish_photos,
     history_sync,
+    needs_you,
     print_results,
     production_attempts,
     production_costing,
@@ -83,6 +87,7 @@ from .unattributed import ensure_unattributed_artifact
 logger = get_logger("app.modules.printing.printer_hub")
 
 _JOBS_READ_AT_ONCE = 50
+PAUSE_TAKES_EFFECT_S = 120.0
 
 _JOB_STATES = {
     "printing": PrintJobState.PRINTING,
@@ -135,6 +140,12 @@ class RunMemory:
 
     active_jobs: dict[int, tuple[str, int]] = field(default_factory=dict)
     last_writes: dict[int, SyncWrite] = field(default_factory=dict)
+    pauses_asked: dict[int, float] = field(default_factory=dict)
+
+    def take_asked_pause(self, printer_id: int) -> bool:
+        """Whether the pause just seen was pressed in PrintStash. It answers once."""
+        asked = self.pauses_asked.pop(printer_id, None)
+        return asked is not None and time.monotonic() - asked < PAUSE_TAKES_EFFECT_S
 
     def watched_job_id(self, printer_id: int) -> int | None:
         """The job last recorded as printing or paused under its own filename."""
@@ -320,6 +331,8 @@ def _reconcile_report(
         pending_start=pending_start,
         watched_live=watched_live,
         printed_out=memory.just_printed_out(report.printer_id, print_stats),
+        pause_asked=report.state == "paused"
+        and memory.take_asked_pause(report.printer_id),
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -717,17 +730,23 @@ def _apply_report(
     pending_start: PendingStart | None,
     watched_live: bool,
     printed_out: bool,
+    pause_asked: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
     if new_state in _FINISHED_JOB_STATES:
         dispatch_leases.lock_stock_settlement(session, [job])
+    reached = feed_changes.RunPosition.of(job)
     changed = _fill_reported_fields(job, print_stats)
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
     changed |= capture is not None
+    was_printing = job.state is PrintJobState.PRINTING
     changed |= _enter_state(session, job, new_state, printer, print_stats)
+    if was_printing and new_state is PrintJobState.PAUSED:
+        needs_you.paused(session, job, print_stats, asked=pause_asked)
     changed |= _advance_progress(job, new_state, progress)
+    changed |= feed_changes.observe(session, job, print_stats)
     just_finished = new_state in _FINISHED_JOB_STATES and job.finished_at is None
     if just_finished:
         changed = True
@@ -769,6 +788,7 @@ def _apply_report(
             just_finished=just_finished,
             receipt_id=consumption.receipt_id if consumption else None,
             watched_live=watched_live,
+            reached=reached.furthest(feed_changes.RunPosition.of(job)),
         )
         session.commit()
         if just_finished:
@@ -987,6 +1007,7 @@ def _settle_finished_run(
             session, job, reported_slicer_g=reported_slicer_g
         )
     dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
+    needs_you.bed_occupied(session, job)
     return staged
 
 
@@ -1000,13 +1021,14 @@ def _record_change(
     just_finished: bool,
     receipt_id: int | None,
     watched_live: bool,
+    reached: feed_changes.RunPosition,
 ) -> None:
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()
     if new_state == PrintJobState.FAILED:
         job.error = reported_text(print_stats.get("message"))
     session.add(job)
-    production_attempts.record(
+    production = production_attempts.record(
         session,
         job,
         observed=True,
@@ -1016,6 +1038,7 @@ def _record_change(
     )
     if not just_finished:
         return
+    estimated_consumption.stage(session, job, printer, production, reached)
     if printer is not None:
         history_sync.request(session, printer)
     event_type = _TERMINAL_EVENT.get(new_state)

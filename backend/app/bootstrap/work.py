@@ -54,6 +54,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.notifications import notifications
     from app.modules.printing import (
         attempt_backfill,
+        estimated_consumption,
         finish_photos,
         print_photos,
         slicer_queue,
@@ -109,6 +110,7 @@ def definitions() -> list[JobDefinition]:
         failure_alert_jobs.definition(),
         attempt_backfill.definition(),
         finish_photos.definition(),
+        estimated_consumption.definition(),
         *identity_jobs.definitions(),
         *sharing_jobs.definitions(),
     ]

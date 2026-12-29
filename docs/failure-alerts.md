@@ -62,7 +62,8 @@ more often.
 
 To hear about it outside PrintStash, select **Print may be failing** in a
 channel under **Settings → Notifications**. Existing channels do not send it
-until you select it.
+until you select it. The line below the switch says whether a channel sends it, and
+an administrator can add it to a channel there.
 
 ## What happens during a print
 

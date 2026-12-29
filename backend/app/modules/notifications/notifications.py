@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from enum import StrEnum
 from typing import Any, Dict, List, Optional, TypedDict
 from urllib.parse import urlsplit
 
@@ -197,6 +198,36 @@ def _channel_subscribes(
         if scoped:
             return printer_id in scoped
     return True
+
+
+class AlertReach(StrEnum):
+    """Whether anybody hears about an event outside PrintStash."""
+
+    SENT = "sent"
+    NOT_CHOSEN = "not_chosen"
+    NO_CHANNEL = "no_channel"
+
+
+def alert_reach(
+    session: Session, event_type: NotificationEventType, printer_id: int | None
+) -> AlertReach:
+    """What happens to this event now, by the rules that send it."""
+    if not notifications_enabled(session):
+        return AlertReach.NO_CHANNEL
+    channels = [
+        channel
+        for channel in session.exec(
+            select(NotificationChannel).where(
+                col(NotificationChannel.enabled).is_(True)
+            )
+        )
+        if _channel_subscribes(
+            channel, event_type, printer_id, explicitly_subscribed=True
+        )
+    ]
+    if any(_channel_subscribes(row, event_type, printer_id) for row in channels):
+        return AlertReach.SENT
+    return AlertReach.NOT_CHOSEN if channels else AlertReach.NO_CHANNEL
 
 
 def subscribed_insight_channels(session: Session, kind: InsightKind) -> set[int]:

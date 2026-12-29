@@ -7,6 +7,7 @@ export const API_KEY_ACCESS = [
   "library_upload",
   "library_edit",
   "library_write",
+  "slicer_print",
   "account",
 ] as const satisfies readonly ApiKeyAccess[];
 
@@ -22,6 +23,8 @@ export function apiKeyAccessLabel(access: ApiKeyAccess): string {
       return uiText("Read and edit");
     case "library_write":
       return uiText("Read, upload and edit");
+    case "slicer_print":
+      return uiText("Slicer printing");
   }
 }
 
@@ -37,6 +40,8 @@ export function apiKeyAccessDetail(access: ApiKeyAccess): string {
       return uiText("Also change Models, without adding files");
     case "library_write":
       return uiText("All library work");
+    case "slicer_print":
+      return uiText("Read, upload, and queue prints from a slicer");
   }
 }
 

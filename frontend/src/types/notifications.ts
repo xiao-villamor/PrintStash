@@ -17,6 +17,7 @@ export type NotificationEvent =
   | "print_cancelled"
   | "print_request_received"
   | "print_failure_suspected"
+  | "printer_needs_you"
   | "printer_offline"
   | "storage_regression"
   | "storage_recovery"
@@ -25,6 +26,9 @@ export type NotificationEvent =
   | "storage_audit_overdue"
   | "storage_repair_failed"
   | "vault_migration";
+
+/** Whether a channel sends an event, leaves it out, or none could send it. */
+export type AlertReach = "sent" | "not_chosen" | "no_channel";
 
 export interface NotificationChannel extends EditingBase {
   id: number;

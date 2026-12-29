@@ -1,6 +1,7 @@
-import { memo, useCallback } from "react";
+import { memo, useCallback, useMemo } from "react";
 
 import { PrinterSettings } from "@/components/printer-settings/printer-settings";
+import type { PrinterSettingsCompanion } from "@/components/printer-settings/printer-settings-nav";
 import { CameraSettings } from "@/features/printers/cameras";
 import { PrinterFailureAlertSettings } from "@/features/printers/failure-alerts";
 import type { PrinterRead } from "@/types";
@@ -24,29 +25,52 @@ export function PrinterSettingsTab({
 }) {
   const openDiagnostics = useCallback(() => open("diagnostics"), [open]);
   const openMaintenance = useCallback(() => open("maintenance"), [open]);
-  return (
-    <>
-      {keepsSettings && printer.access.can_admin && (
-        <div hidden={active !== "settings"}>
-          <RetainedPrinterSettings
-            printer={printer}
-            canEdit={printer.access.can_admin}
-            key={printer.id}
-            onDiagnostics={openDiagnostics}
-            onMaintenance={openMaintenance}
-          />
-        </div>
-      )}
-      {active === "settings" && catalog && canManage && (
-        <div id="camera-settings" className="max-w-4xl">
-          <CameraSettings printer={printer.id} provider={printer.provider} catalog={catalog} />
-        </div>
-      )}
-      {active === "settings" && printer.access.can_admin && (
+  const { id, provider } = printer;
+  const isAdmin = printer.access.can_admin;
+  const isOpen = active === "settings";
+  const cameraCatalog = isOpen && canManage ? catalog : undefined;
+  const companions = useMemo<PrinterSettingsCompanion[]>(
+    () => [
+      ...(cameraCatalog
+        ? [
+            {
+              id: "cameras" as const,
+              content: <CameraSettings printer={id} provider={provider} catalog={cameraCatalog} />,
+            },
+          ]
+        : []),
+      ...(isOpen && isAdmin
+        ? [
+            {
+              id: "failureAlerts" as const,
+              content: <PrinterFailureAlertSettings printer={id} />,
+            },
+          ]
+        : []),
+    ],
+    [cameraCatalog, id, isAdmin, isOpen, provider],
+  );
+  if (!isAdmin) {
+    return (
+      cameraCatalog && (
         <div className="max-w-4xl">
-          <PrinterFailureAlertSettings printer={printer.id} />
+          <CameraSettings printer={id} provider={provider} catalog={cameraCatalog} />
         </div>
-      )}
-    </>
+      )
+    );
+  }
+  return (
+    keepsSettings && (
+      <div hidden={!isOpen}>
+        <RetainedPrinterSettings
+          printer={printer}
+          canEdit
+          key={id}
+          onDiagnostics={openDiagnostics}
+          onMaintenance={openMaintenance}
+          companions={companions}
+        />
+      </div>
+    )
   );
 }

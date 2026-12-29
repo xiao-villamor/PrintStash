@@ -11,8 +11,8 @@ Get the address and the key in **Settings → API & assistants → Send from you
 | `https://your-printstash/slicer/printers/7` | Saves the file. With "Upload and print", also adds it to that printer's queue. |
 
 A key with **Read and upload** access can save files. "Upload and print" needs a
-**Full account** key whose user may print on that printer. Anyone holding a full
-account key can do what you can do, so keep it on computers you trust.
+**Slicer printing** key whose user may print on that printer. That key can also read
+the library, but it cannot change Models, printers or settings.
 
 ## OrcaSlicer
 

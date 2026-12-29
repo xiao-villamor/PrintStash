@@ -53,6 +53,7 @@ from app.modules.printing import (
     feed_assignments,
     fleet,
     materials,
+    needs_you,
     printer_refusals,
     production_attempts,
     production_costing,
@@ -67,6 +68,7 @@ from app.modules.printing.dispatch_readiness import (
     require_ready_to_send,
     require_ready_to_start,
 )
+from app.modules.printing.kept_printers import KeptPrinters
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     record_upload,
@@ -662,6 +664,7 @@ def _claim_next_sync(
             if row.id is not None
         }
 
+        kept = KeptPrinters.read(session, claimed_at, candidates, artifacts.values())
         resolved: list[tuple[PrintJob, Printer | None, str | None]] = []
         selected_printer_ids: set[int] = set()
         for row in candidates:
@@ -674,7 +677,7 @@ def _claim_next_sync(
                     session,
                     row.routing_strategy,
                     requested_printer_id,
-                    snapshot=routing,
+                    snapshot=kept.routing_for(row, routing),
                     capabilities=capabilities,
                     file_id=row.file_id,
                     plate_index=row.plate_index,
@@ -821,6 +824,14 @@ def _claim_next_sync(
                     updated_at=bindparam("updated_at"),
                 ),
                 sorted(pending_updates, key=lambda row: cast(int, row["job_id"])),
+            )
+            needs_you.held(
+                session,
+                [
+                    cast(int, row["job_id"])
+                    for row in pending_updates
+                    if row["hold_reason"]
+                ],
             )
         if candidate is None:
             session.commit()
@@ -1335,6 +1346,8 @@ def _return_to_queue(
         if not changed:
             return None
         dispatch_leases.release_unstarted(session, job, confirmed=True)
+        if hold is not None:
+            needs_you.held(session, [job.id])
         session.commit()
         return printer_id
 

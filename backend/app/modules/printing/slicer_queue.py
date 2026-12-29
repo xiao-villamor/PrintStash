@@ -14,7 +14,6 @@ from app.core.time import ensure_utc
 from app.db.models import (
     ACTIVE_JOB_STATES,
     ApiKey,
-    ApiKeyAccess,
     ArtifactDerivative,
     CollectionRole,
     DerivativeKind,
@@ -177,7 +176,7 @@ def _requester(session: Session, wanted: SlicerPrintRequest) -> User:
         or user.deleted_at is not None
         or key is None
         or key.user_id != wanted.user_id
-        or key.access != ApiKeyAccess.ACCOUNT
+        or not key.access.queues_prints
         or not api_key_is_active(key)
     ):
         raise PrintRefused(SlicerPrintRefusal.KEY_NOT_ALLOWED)

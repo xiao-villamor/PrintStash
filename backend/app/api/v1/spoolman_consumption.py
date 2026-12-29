@@ -19,6 +19,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import Printer, PrinterProvider, User
 from app.db.session import get_session
 from app.modules.printing import (
+    estimated_consumption,
     spool_consumption,
     spool_consumption_admin,
     spoolman_editing,
@@ -29,6 +30,7 @@ from app.schemas.spool_consumption import (
     SpoolConsumptionPage,
     SpoolConsumptionRead,
     SpoolConsumptionReconcile,
+    SpoolConsumptionSpool,
     SpoolOwnershipRead,
 )
 from app.schemas.spool_consumption import (
@@ -75,6 +77,10 @@ async def inspect_ownership(
         return _ownership(printer_id, "disabled", Reason.INTEGRATION_DISABLED, utcnow())
     if not config.spoolman_base_url:
         return _ownership(printer_id, "unknown", Reason.NOT_CONFIGURED, utcnow())
+    if printer.provider in estimated_consumption.ESTIMATING_PROVIDERS:
+        if not config.spoolman_write_enabled:
+            return _ownership(printer_id, "disabled", Reason.WRITE_DISABLED, utcnow())
+        return _ownership(printer_id, "printstash", Reason.SLICER_ESTIMATE, utcnow())
     if printer.provider is not PrinterProvider.MOONRAKER:
         return _ownership(printer_id, "unknown", Reason.PROVIDER_UNSUPPORTED, utcnow())
     write_enabled = config.spoolman_write_enabled
@@ -169,6 +175,27 @@ def reconcile_receipt(
         receipt_id,
         precondition,
         body.resolution,
+    )
+    response.headers["ETag"] = spool_consumption_admin.receipt_etag(receipt)
+    return receipt
+
+
+@router.post("/consumption-receipts/{receipt_id}/spool")
+def choose_receipt_spool(
+    receipt_id: int,
+    body: SpoolConsumptionSpool,
+    response: Response,
+    session: Session = Depends(get_session),
+    actor: User = Depends(require_superuser),
+    precondition: EditPrecondition = Depends(edit_precondition),
+) -> SpoolConsumptionRead:
+    receipt = spool_consumption_admin.choose_spool(
+        session,
+        actor,
+        receipt_id,
+        precondition,
+        body.spool_id,
+        body.spool_selection_target,
     )
     response.headers["ETag"] = spool_consumption_admin.receipt_etag(receipt)
     return receipt

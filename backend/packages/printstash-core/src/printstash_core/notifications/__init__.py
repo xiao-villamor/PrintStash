@@ -5,6 +5,7 @@ from .contracts import (
     NotificationEventType,
     NotificationTarget,
     OutboundRequest,
+    PrinterNeed,
     RenderError,
 )
 from .photos import NotificationPhoto, attach_photo, photo_message, takes_photo
@@ -29,6 +30,7 @@ __all__ = [
     "NotificationPhoto",
     "NotificationTarget",
     "OutboundRequest",
+    "PrinterNeed",
     "RENDERERS",
     "Refusal",
     "RenderError",

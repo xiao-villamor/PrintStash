@@ -34,7 +34,7 @@ from app.db.scopes import trashed
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.analytics.outbox import record_cost_changes
-from app.modules.printing import spool_receipts, spool_reservations
+from app.modules.printing import feed_changes, spool_receipts, spool_reservations
 from app.modules.printing.energy import sampling
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
@@ -451,6 +451,7 @@ def retire_for_retry(session: Session, job: PrintJob) -> None:
             col(PrintJobSpool.role) == PrintSpoolRole.REPORTED,
         )
     )
+    feed_changes.forget(session, job.id)
     session.exec(
         update(PrintJobFeedAssignment)
         .where(col(PrintJobFeedAssignment.job_id) == job.id)

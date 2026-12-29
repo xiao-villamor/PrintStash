@@ -116,6 +116,7 @@ class TestNotificationEventType:
             "print_cancelled",
             "print_failure_suspected",
             "printer_offline",
+            "printer_needs_you",
             "storage_regression",
             "storage_recovery",
             "storage_audit_failed",
@@ -126,6 +127,38 @@ class TestNotificationEventType:
             "analytics_insight",
             "print_request_received",
         }
+
+    @pytest.mark.parametrize(
+        ("details", "lines"),
+        [
+            pytest.param(
+                {"need": "paused", "cause": "the filament ran out"},
+                ["What it needs: Print paused (the filament ran out)"],
+                id="paused-with-a-cause",
+            ),
+            pytest.param(
+                {"need": "paused", "cause": None},
+                ["What it needs: Print paused"],
+                id="paused",
+            ),
+            pytest.param(
+                {"need": "release_bed", "waiting": 2},
+                ["What it needs: Clear the bed and release it", "Prints waiting: 2"],
+                id="bed",
+            ),
+            pytest.param(
+                {"need": "print_held"},
+                ["What it needs: A queued print is on hold"],
+                id="held",
+            ),
+        ],
+    )
+    def test_a_waiting_printer_says_first_what_it_needs(
+        self, details: dict[str, Any], lines: list[str]
+    ) -> None:
+        context = {"event": "printer_needs_you", "printer_name": "P1S", **details}
+        assert event_label(context) == "Printer needs you"
+        assert summary_lines(context) == [*lines, "Printer: P1S"]
 
     def test_insight_summary_points_to_the_statistics_panel(self) -> None:
         context = {"event": "analytics_insight", "printer_name": "Private label"}
@@ -606,6 +639,11 @@ class TestRenderBark:
         self, event: str, level: str
     ) -> None:
         assert self._payload(event=event)["level"] == level
+
+    def test_breaks_through_a_focus_mode_for_a_printer_that_needs_someone(self) -> None:
+        payload = self._payload(event="printer_needs_you", need="release_bed")
+
+        assert payload["level"] == "timeSensitive"
 
     def test_carries_no_link_without_a_web_address(self) -> None:
         assert "url" not in self._payload(model_url="javascript:alert(1)")

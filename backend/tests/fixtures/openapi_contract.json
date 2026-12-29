@@ -267,6 +267,28 @@
         "title": "AdvertisedCamera",
         "type": "object"
       },
+      "AlertReach": {
+        "description": "Whether anybody hears about an event outside PrintStash.",
+        "enum": [
+          "sent",
+          "not_chosen",
+          "no_channel"
+        ],
+        "title": "AlertReach",
+        "type": "string"
+      },
+      "AlertReachRead": {
+        "properties": {
+          "reach": {
+            "$ref": "#/components/schemas/AlertReach"
+          }
+        },
+        "required": [
+          "reach"
+        ],
+        "title": "AlertReachRead",
+        "type": "object"
+      },
       "AlertsRead": {
         "properties": {
           "episodes": {
@@ -318,7 +340,8 @@
           "library_read",
           "library_upload",
           "library_edit",
-          "library_write"
+          "library_write",
+          "slicer_print"
         ],
         "title": "ApiKeyAccess",
         "type": "string"
@@ -18697,6 +18720,7 @@
           "printing.backfill",
           "printing.discover",
           "printing.finish_photo",
+          "printing.spool_estimate",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -27933,6 +27957,28 @@
           "no_match"
         ],
         "title": "NothingPrintable",
+        "type": "string"
+      },
+      "NotificationEventType": {
+        "description": "Lifecycle events users can subscribe to.\n\n``print_cancelled`` is split from ``print_failed`` so a user-initiated\ncancellation can be muted without silencing genuine print failures.",
+        "enum": [
+          "print_completed",
+          "print_failed",
+          "print_cancelled",
+          "print_failure_suspected",
+          "printer_offline",
+          "printer_needs_you",
+          "storage_regression",
+          "storage_recovery",
+          "storage_audit_failed",
+          "storage_audit_cancelled",
+          "storage_audit_overdue",
+          "storage_repair_failed",
+          "analytics_insight",
+          "vault_migration",
+          "print_request_received"
+        ],
+        "title": "NotificationEventType",
         "type": "string"
       },
       "NotificationFailure": {
@@ -45485,6 +45531,15 @@
         "title": "SpeedProfile",
         "type": "string"
       },
+      "SpoolConsumptionBasis": {
+        "description": "What the grams of a receipt come from.",
+        "enum": [
+          "measured",
+          "estimated"
+        ],
+        "title": "SpoolConsumptionBasis",
+        "type": "string"
+      },
       "SpoolConsumptionPage": {
         "properties": {
           "items": {
@@ -45515,6 +45570,9 @@
       },
       "SpoolConsumptionRead": {
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/SpoolConsumptionBasis"
+          },
           "can_reconcile": {
             "title": "Can Reconcile",
             "type": "boolean"
@@ -45538,6 +45596,17 @@
             ],
             "title": "Effect",
             "type": "string"
+          },
+          "feed_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Key"
           },
           "finished_at": {
             "format": "date-time",
@@ -45602,8 +45671,15 @@
             "title": "Resolved At"
           },
           "spool_id": {
-            "title": "Spool Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Id"
           },
           "state": {
             "enum": [
@@ -45627,7 +45703,9 @@
           "printer_id",
           "printer_name",
           "spool_id",
+          "feed_key",
           "grams",
+          "basis",
           "state",
           "reason",
           "effect",
@@ -45663,6 +45741,7 @@
           "spool_selection_target_changed",
           "attempt_unverified",
           "attempt_identity_collision",
+          "spool_not_chosen",
           "interrupted_before_dispatch",
           "dispatch_outcome_unknown",
           "applied"
@@ -45691,6 +45770,29 @@
         ],
         "title": "SpoolConsumptionResolution",
         "type": "string"
+      },
+      "SpoolConsumptionSpool": {
+        "additionalProperties": false,
+        "description": "The spool that was in a tray nobody chose for the print.",
+        "properties": {
+          "spool_id": {
+            "minimum": 1.0,
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_selection_target": {
+            "maxLength": 70,
+            "minLength": 1,
+            "title": "Spool Selection Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spool_id",
+          "spool_selection_target"
+        ],
+        "title": "SpoolConsumptionSpool",
+        "type": "object"
       },
       "SpoolOwnershipRead": {
         "properties": {
@@ -45749,6 +45851,7 @@
           "integration_disabled",
           "write_disabled",
           "component_absent",
+          "slicer_estimate",
           "native_active",
           "native_pending",
           "not_configured",
@@ -78168,6 +78271,70 @@
         ]
       }
     },
+    "/api/v1/notifications/reach": {
+      "get": {
+        "description": "Any user may ask, so a person who turns an alert on learns whether it leaves PrintStash. The answer names no channel. Asking about a printer needs access to it.",
+        "operationId": "read_alert_reach_api_v1_notifications_reach_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "event",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationEventType"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertReachRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Whether a channel sends an event",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/v1/octoprint-key-requests": {
       "post": {
         "operationId": "ask_for_key_api_v1_octoprint_key_requests_post",
@@ -90290,6 +90457,99 @@
           }
         ],
         "summary": "Reconcile Receipt",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/consumption-receipts/{receipt_id}/spool": {
+      "post": {
+        "operationId": "choose_receipt_spool_api_v1_spoolman_consumption_receipts__receipt_id__spool_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolConsumptionSpool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolConsumptionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Choose Receipt Spool",
         "tags": [
           "spoolman"
         ]

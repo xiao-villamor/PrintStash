@@ -7,6 +7,7 @@ import pytest
 from printstash_core.printers.bambu_feeds import (
     FeedAssignment,
     ProjectFeeds,
+    active_feed,
     feed_address,
     hex_bits,
     project_feed_payload,
@@ -139,3 +140,36 @@ class TestAssignmentChecks:
             "use_ams": True,
         }
         assert replaced == {}
+
+
+class TestActiveFeed:
+    @pytest.mark.parametrize(
+        ("tray_now", "feed"),
+        [
+            ("0", "ams:0:0"),
+            ("3", "ams:0:3"),
+            ("6", "ams:1:2"),
+            (15, "ams:3:3"),
+            ("254", "external"),
+        ],
+    )
+    def test_names_the_feed_the_printer_draws_from(
+        self, tray_now: object, feed: str
+    ) -> None:
+        assert active_feed({"ams": {"tray_now": tray_now}}) == feed
+
+    @pytest.mark.parametrize(
+        "report",
+        [
+            {},
+            {"ams": None},
+            {"ams": {}},
+            {"ams": {"tray_now": "255"}},
+            {"ams": {"tray_now": "16"}},
+            {"ams": {"tray_now": "128"}},
+            {"ams": {"tray_now": "-1"}},
+            {"ams": {"tray_now": "none"}},
+        ],
+    )
+    def test_names_no_feed_it_cannot_place(self, report: dict[str, Any]) -> None:
+        assert active_feed(report) is None

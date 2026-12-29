@@ -47,10 +47,12 @@ from .bambu_families import family_capabilities, family_of, start_block
 from .bambu_faults import FaultReader
 from .bambu_feeds import (
     ProjectFeeds,
+    active_feed,
     ams_units,
     firmware_choice,
     hex_bits,
     project_feed_payload,
+    supported_printer,
     tray_state,
 )
 from .bambu_run_state import RunEnding, cancelled_at_the_printer
@@ -815,6 +817,8 @@ class BambuClient:
             count = telemetry_counter(print_report.get(source))
             if count is not None:
                 print_stats[target] = count
+        if supported_printer(self.serial) and (feed := active_feed(print_report)):
+            print_stats["active_feed"] = feed
         nozzle_diameter = telemetry_diameter(print_report.get("nozzle_diameter"))
         if nozzle_diameter is not None:
             print_stats["external_nozzle_diameter"] = nozzle_diameter

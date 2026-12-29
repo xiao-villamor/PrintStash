@@ -26,7 +26,7 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.printing.start_evidence import observe_last_run, run_shown_by
 
-_REFUSED_BY_THE_PRINTER = "provider_command_rejected"
+REFUSED_BY_THE_PRINTER = "provider_command_rejected"
 _PRINTER_UNAVAILABLE = ("printer_unavailable", "default_printer_unavailable")
 
 
@@ -88,7 +88,7 @@ def proves_no_start(code: str) -> bool:
     return (
         code
         in {
-            _REFUSED_BY_THE_PRINTER,
+            REFUSED_BY_THE_PRINTER,
             "provider_storage_changed",
             START_OPTION_UNSUPPORTED,
         }

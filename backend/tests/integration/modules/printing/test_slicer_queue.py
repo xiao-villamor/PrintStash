@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.db.models import (
     ApiKey,
+    ApiKeyAccess,
     ArtifactDerivative,
     CollectionRole,
     DerivativeKind,
@@ -68,7 +69,9 @@ class Requested:
         self.permission = grant_printer_role(
             session, self.user, self.printer, PrinterRole.PRINT
         )
-        self.key, self.secret = build_api_key(session, self.user)
+        self.key, self.secret = build_api_key(
+            session, self.user, access=ApiKeyAccess.SLICER_PRINT
+        )
 
     def send(self, content: bytes = GCODE, **fields: str) -> str:
         response = self.client.post(

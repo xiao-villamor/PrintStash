@@ -4,11 +4,29 @@ from collections.abc import Collection
 
 from sqlmodel import Session
 
-from app.db.models import PrinterRole, PrintJob, User
+from app.db.models import OperatorGateState, PrinterRole, PrintJob, User
 from app.db.stored_ids import stored_id
 from app.modules.identity import printer_rbac
 from app.modules.printing import cameras, print_photos, print_reviews
 from app.schemas.print_reviews import PrintReviewFields
+
+
+def reviews_with_release(
+    session: Session, user: User, jobs: Collection[PrintJob]
+) -> dict[int, PrintReviewFields]:
+    """The verdicts of the prints whose bed waits for a release.
+
+    A queue asks how a print came out only there, so the rest are left out.
+    """
+    jobs = [job for job in jobs if job.operator_gate_state is OperatorGateState.PENDING]
+    reviews = print_reviews.for_jobs(session, {stored_id(j): j.state for j in jobs})
+    if not any(review["can_review"] for review in reviews.values()):
+        return reviews
+    printers = printer_rbac.accessible_printer_ids(session, user, PrinterRole.PRINT)
+    for job in jobs:
+        if job.printer_id not in printers:
+            reviews[stored_id(job)]["can_review"] = False
+    return reviews
 
 
 class JobOutcomeFields(PrintReviewFields):

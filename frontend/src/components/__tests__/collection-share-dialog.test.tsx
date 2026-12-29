@@ -64,6 +64,16 @@ describe("CollectionShareDialog", () => {
     });
   });
 
+  it("says where a print request will be noticed once requests are allowed", async () => {
+    renderDialog([], {
+      "GET /api/v1/notifications/reach?event=print_request_received": json({ reach: "sent" }),
+    });
+    const line = /also goes to your notification channels/;
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: /Allow print requests/ }));
+    expect(await screen.findByText(line)).toBeVisible();
+  });
+
   it("refuses an expiry outside a year", async () => {
     const { requestsWithMethod } = renderDialog();
     const days = screen.getByLabelText("Expires (days)");

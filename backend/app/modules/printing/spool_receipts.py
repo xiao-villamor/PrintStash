@@ -9,13 +9,16 @@ from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
 from app.db.models import PrintJob, SpoolConsumptionReceipt
+from app.db.models.spool_consumption import SpoolConsumptionBasis as Basis
 from app.db.models.spool_consumption import SpoolConsumptionState as State
 
 
 def for_job(session: Session, job_id: int) -> SpoolConsumptionReceipt | None:
+    """The receipt of what the printer measured. A print has at most one."""
     return session.exec(
         select(SpoolConsumptionReceipt).where(
-            col(SpoolConsumptionReceipt.print_job_ref) == job_id
+            col(SpoolConsumptionReceipt.print_job_ref) == job_id,
+            SpoolConsumptionReceipt.basis == Basis.MEASURED,
         )
     ).one_or_none()
 
@@ -40,10 +43,12 @@ def current_finalized_id(session: Session, job: PrintJob) -> int | None:
 
 
 def retire_for_retry(session: Session, job_id: int) -> None:
-    receipt = for_job(session, job_id)
-    if receipt is None:
-        return
-    if receipt.state is State.OBSERVING:
-        session.delete(receipt)
-    else:
-        receipt.print_job_ref = None
+    for receipt in session.exec(
+        select(SpoolConsumptionReceipt).where(
+            col(SpoolConsumptionReceipt.print_job_ref) == job_id
+        )
+    ).all():
+        if receipt.state is State.OBSERVING:
+            session.delete(receipt)
+        else:
+            receipt.print_job_ref = None

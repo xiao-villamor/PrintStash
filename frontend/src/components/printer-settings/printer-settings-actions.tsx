@@ -15,11 +15,13 @@ function savingState({ saving, dirty, discarded, saved }: PrinterSettingsForm) {
 /** Save and discard: in the bar under the form, or in the footer of the dialog around it. */
 export function PrinterSettingsActions({
   form,
+  formId,
   modalActions,
   onCancel,
   onRemove,
 }: {
   form: PrinterSettingsForm;
+  formId: string;
   modalActions: PrinterSettingsModalActions | undefined;
   onCancel: (() => void) | undefined;
   onRemove: (() => void) | undefined;
@@ -45,12 +47,7 @@ export function PrinterSettingsActions({
       >
         {uiText(form.compact ? "Cancel" : "Discard changes")}
       </Button>
-      <Button
-        type="submit"
-        form={modalActions?.formId}
-        loading={form.saving}
-        disabled={!form.canSave}
-      >
+      <Button type="submit" form={formId} loading={form.saving} disabled={!form.canSave}>
         {uiText("Save changes")}
       </Button>
     </>

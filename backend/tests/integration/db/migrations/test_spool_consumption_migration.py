@@ -141,7 +141,12 @@ class TestSpoolConsumptionMigration:
                             ).scalar_one()
                             is None
                         )
-                        assert session.exec(select(SpoolConsumptionReceipt)).all() == []
+                        assert (
+                            session.execute(
+                                text("SELECT COUNT(*) FROM spool_consumption_receipts")
+                            ).scalar_one()
+                            == 0
+                        )
                         before = session.execute(
                             select(SystemConfig.spoolman_target_version)
                         ).scalar_one()

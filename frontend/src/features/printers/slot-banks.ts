@@ -18,6 +18,13 @@ export function amsTrayName(unit: string, position: string): string {
   return AMS_LETTERS.includes(name) ? `${name}${Number(position) + 1}` : `${name}-${position}`;
 }
 
+/** The name of a feed by its key, for a person who looks for it on the printer. */
+export function feedLabel(key: string): string {
+  if (key === "external") return uiText("External spool");
+  const ams = /^ams:(\d+):(\d+)$/.exec(key);
+  return ams ? `AMS ${amsTrayName(ams[1], ams[2])}` : key;
+}
+
 interface BankPosition {
   bank: string;
   unit: string;

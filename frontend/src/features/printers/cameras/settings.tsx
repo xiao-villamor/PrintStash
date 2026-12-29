@@ -3,7 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { SettingsSwitch } from "@/components/settings-card";
+import {
+  PrinterSettingsSection,
+  PrinterSettingToggle,
+} from "@/components/printer-settings/printer-settings-layout";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { FormField } from "@/components/ui/form-field";
@@ -30,6 +33,7 @@ import {
   type PrinterCamera,
 } from "@/lib/api/printer-cameras";
 import { userMessage } from "@/lib/errors";
+import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { cameraKeys, refreshCameras } from "./queries";
 import { CameraFrameView } from "./viewer";
@@ -58,6 +62,7 @@ export function CameraSettings({
   provider?: string;
   catalog: CameraCatalog;
 }) {
+  useUiLocale();
   const client = useQueryClient();
   const [editor, setEditor] = useState<PrinterCamera | "new" | null>(null);
   const [removing, setRemoving] = useState<PrinterCamera | null>(null);
@@ -94,19 +99,21 @@ export function CameraSettings({
   }
 
   return (
-    <section
-      aria-label={uiText("Camera settings")}
-      className="space-y-4 rounded-md border border-border bg-card p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">{uiText("Cameras")}</h2>
-        {catalog.can_configure_source && catalog.sources_enabled && (
-          <Button size="sm" onClick={() => setEditor("new")}>
+    <PrinterSettingsSection
+      compact={false}
+      id="cameras"
+      label={uiText("Camera settings")}
+      title={uiText("Cameras")}
+      action={
+        catalog.can_configure_source &&
+        catalog.sources_enabled && (
+          <Button size="xs" variant="outline" onClick={() => setEditor("new")}>
             <Plus className="size-4" aria-hidden />
             {uiText("Add camera")}
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
       {!catalog.sources_enabled && (
         <p className="text-sm text-muted-foreground">
           {uiText("Camera sources are disabled on this installation.")}
@@ -120,7 +127,7 @@ export function CameraSettings({
       {catalog.cameras.length === 0 ? (
         <p className="text-sm text-muted-foreground">{uiText("No cameras configured")}</p>
       ) : (
-        <ul className="divide-y divide-border border-y border-border">
+        <ul className="-my-3 divide-y divide-border">
           {catalog.cameras.map((camera) => (
             <li key={camera.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="flex min-w-0 items-center gap-3">
@@ -151,15 +158,13 @@ export function CameraSettings({
         </ul>
       )}
       {catalog.cameras.length > 0 && (
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span>{uiText("Photo when a print ends")}</span>
-          <SettingsSwitch
-            label={uiText("Photo when a print ends")}
-            checked={catalog.photo_on_finish}
-            disabled={busy}
-            onChange={(enabled) => void photographFinish(enabled)}
-          />
-        </div>
+        <PrinterSettingToggle
+          compact={false}
+          title={uiText("Photo when a print ends")}
+          checked={catalog.photo_on_finish}
+          disabled={busy}
+          onChange={(enabled) => void photographFinish(enabled)}
+        />
       )}
       {editor && (
         <CameraEditor
@@ -182,7 +187,7 @@ export function CameraSettings({
           onConfirm={() => void remove()}
         />
       )}
-    </section>
+    </PrinterSettingsSection>
   );
 }
 

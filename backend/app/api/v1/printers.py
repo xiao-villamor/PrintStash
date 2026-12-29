@@ -109,7 +109,11 @@ from app.modules.printing.printer_provider import (
     detect_printer_model,
     get_provider_client,
 )
-from app.modules.printing.printer_refusals import failure_status, start_block_of
+from app.modules.printing.printer_refusals import (
+    failure_status,
+    start_block_of,
+    was_refused,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
@@ -919,12 +923,16 @@ async def _printer_control(
         ).all()
         if list(active_ids) != [expected_job_id]:
             raise HTTPException(status_code=409, detail="active_print_changed")
+    if action == "pause":
+        get_hub(request).pause_asked(printer_id)
+    elif action == "resume":
+        get_hub(request).forget_pause(printer_id)
     try:
         await getattr(client, action)()
     except ProviderError as exc:
-        raise HTTPException(
-            status_code=failure_status(exc.code), detail=exc.code
-        ) from exc
+        if action == "pause" and was_refused(exc.code):
+            get_hub(request).forget_pause(printer_id)
+        raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     except Exception as exc:
         logger.error("printer control failed action=%s printer=%s", action, printer_id)
         raise HTTPException(status_code=502, detail="provider_error") from exc
