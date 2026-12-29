@@ -48,6 +48,7 @@ from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.external_artifacts import capture_external_artifact
 from app.modules.printing.material_reports import record_material_report
+from app.modules.printing.message_log import LoggedMessage, MessageLog, secrets_of
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
@@ -296,6 +297,7 @@ class PrinterHub:
         self._job_sync_db_locks: Dict[int, threading.Lock] = {}
         self._capture_tasks: Dict[tuple[int, int], asyncio.Task] = {}
         self._history_requested: set[int] = set()
+        self._message_logs: dict[int, MessageLog] = {}
 
     @staticmethod
     def _channel(printer_id: int) -> str:
@@ -309,6 +311,11 @@ class PrinterHub:
                 await ws({"type": "snapshot", "printer_id": printer_id, "data": snap})
             except Exception:  # noqa: BLE001 — best-effort initial send; drop on failure
                 pass
+
+    def messages(self, printer_id: int) -> list[LoggedMessage] | None:
+        """What this process heard, or None when another one listens."""
+        log = self._message_logs.get(printer_id)
+        return None if log is None else log.entries()
 
     def _initial_snapshot(self, printer_id: int) -> dict | None:
         with self._session_factory.scoped_session() as session:
@@ -351,6 +358,7 @@ class PrinterHub:
             self._runs.last_writes.pop(printer_id, None)
             self._unsettled_idle.discard(printer_id)
             self._history_requested.discard(printer_id)
+            self._message_logs.pop(printer_id, None)
             capture_tasks = [
                 self._capture_tasks.pop(key)
                 for key in list(self._capture_tasks)
@@ -447,6 +455,8 @@ class PrinterHub:
                 printer_version = printer.edit_version
                 printer_epoch = printer.edit_epoch
                 self._subscriptions[printer_id] = (printer_version, printer_epoch)
+                log = self._message_logs.setdefault(printer_id, MessageLog())
+                log.protect(secrets_of(printer))
                 try:
                     if self._provider_builder is None:
                         raise RuntimeError(
@@ -454,6 +464,7 @@ class PrinterHub:
                         )
                     client = self._provider_builder(printer)
                 except ProviderError as exc:
+                    log.problem(exc)
                     self._clear_live_print(printer_id)
                     self._runs.last_writes.pop(printer_id, None)
                     await self._mark_status(
@@ -471,6 +482,7 @@ class PrinterHub:
                 )
                 for field in (*MOONRAKER_MEASUREMENTS, "run_id", "run_started_at"):
                     previous_stats.pop(field, None)
+            hears_messages = log.listen_to(client)
             connection = object()
             self._status_connections[printer_id] = connection
 
@@ -484,7 +496,11 @@ class PrinterHub:
                 source_provider: PrinterProvider = provider,
                 source_version: int = printer_version,
                 source_epoch: str = printer_epoch,
+                messages: MessageLog = log,
+                logged: bool = hears_messages,
             ) -> None:
+                if not logged:
+                    messages.status(status)
                 await self._handle_status(
                     printer_id,
                     status,
@@ -515,6 +531,7 @@ class PrinterHub:
                     )
                 await self._request_history_after_connect(printer_id)
             except Exception as exc:  # noqa: BLE001 - provider-specific failures
+                log.problem(exc)
                 await self._provider_offline(printer_id, str(exc))
                 logger.warning(
                     "printer worker[%s] initial status query failed: %s",
@@ -540,6 +557,7 @@ class PrinterHub:
                 logger.exception(
                     "printer worker[%s] subscribe crash: %s", printer_id, exc
                 )
+                log.problem(exc)
                 await self._provider_offline(printer_id, str(exc))
                 await asyncio.sleep(reconnect_delay)
                 reconnect_delay = min(reconnect_delay * 2, 30.0)

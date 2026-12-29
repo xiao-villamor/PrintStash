@@ -77,8 +77,18 @@ class FakeMqttClient:
         pushall_report: dict[str, Any] | bytes | None = None,
         pushall_reports: Sequence[dict[str, Any]] = (),
         acknowledge_only: bool = False,
+        firmware: str = "01.09.01.00",
     ) -> None:
         self.sim = sim
+        self.version_report = {
+            "info": {
+                "command": "get_version",
+                "module": [
+                    {"name": "ota", "sw_ver": firmware, "sn": "01P00A000000001"},
+                    {"name": "ams/0", "sw_ver": "00.00.06.49", "sn": "00600A000000001"},
+                ],
+            }
+        }
         self.expected_access_code = expected_access_code
         self.reject_commands = reject_commands
         self.pushall_report = pushall_report
@@ -134,7 +144,9 @@ class FakeMqttClient:
         self.published_topics.append(topic)
         self.published.append(body)
         reports: list[dict[str, Any] | bytes]
-        if "pushing" in body:
+        if "info" in body:
+            reports = [self.version_report]
+        elif "pushing" in body:
             reports = list(self.pushall_reports) or [
                 self.pushall_report or _status_report(self.sim)
             ]
