@@ -413,6 +413,40 @@ class TestCreateChannel:
 
 
 class TestUpdateChannel:
+    @pytest.mark.parametrize(
+        ("target", "config", "secret"),
+        [
+            (NotificationTarget.BARK, {"device_key": "k"}, "device_key"),
+            (NotificationTarget.NTFY, {"topic": "prints", "token": "t"}, "token"),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    @pytest.mark.parametrize(
+        ("typed", "status"),
+        [pytest.param("", 400, id="kept"), pytest.param("new", 200, id="typed-again")],
+    )
+    def test_never_sends_a_kept_key_to_another_server(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        target: NotificationTarget,
+        config: dict[str, str],
+        secret: str,
+        typed: str,
+        status: int,
+    ) -> None:
+        channel = _create(
+            client, auth_headers, target=target.value, config=config
+        ).json()
+
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel['id']}",
+            headers=auth_headers,
+            json={"config": {"server_url": "https://elsewhere.test", secret: typed}},
+        )
+
+        assert response.status_code == status, response.text
+
     def test_stops_sending_photos(
         self, client: TestClient, auth_headers: dict[str, str], channel_id: int
     ) -> None:

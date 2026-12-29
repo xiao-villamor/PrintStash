@@ -324,31 +324,6 @@ class TestDownloadCardFile:
         assert reply.headers["content-length"] == "6"
 
     @pytest.mark.usefixtures("threaded_hub_db")
-    def test_holds_no_database_connection_while_the_card_answers(
-        self, client, auth_headers, printer, emulated, monkeypatch
-    ):
-        sessions, idle = [], []
-        find = printer_card.get_or_404
-        read = BambuClient.open_file
-
-        def remember(session, *args):
-            sessions.append(session)
-            return find(session, *args)
-
-        async def observe(bambu, *args):
-            idle.append(not sessions[-1].in_transaction())
-            return await read(bambu, *args)
-
-        monkeypatch.setattr(printer_card, "get_or_404", remember)
-        monkeypatch.setattr(BambuClient, "open_file", observe)
-        reply = client.get(
-            f"/api/v1/printers/{printer.id}/card/timelapse/content",
-            params={"name": VIDEO},
-            headers=auth_headers,
-        )
-
-        assert (reply.status_code, idle) == (200, [True])
-
     def test_answers_404_for_an_absent_file(
         self, client, auth_headers, printer, emulated
     ):
@@ -407,3 +382,64 @@ class TestDeletePrinterFile:
         assert "cache/part.gcode.3mf" in emulated.card.files
         db_session.refresh(printer)
         assert printer.last_error is None
+
+
+class TestDatabaseConnection:
+    @pytest.mark.parametrize(
+        ("method", "path", "body", "asked"),
+        [
+            pytest.param("POST", "light", {"on": True}, "set_light", id="light"),
+            pytest.param(
+                "POST", "speed-profile", {"profile": "sport"}, "set_speed", id="speed"
+            ),
+            pytest.param("GET", "card/timelapse", None, "list_folder", id="list"),
+            pytest.param(
+                "DELETE",
+                f"card/timelapse?name={VIDEO}",
+                None,
+                "delete_from_folder",
+                id="delete",
+            ),
+            pytest.param(
+                "GET",
+                f"card/timelapse/content?name={VIDEO}",
+                None,
+                "open_file",
+                id="download",
+            ),
+        ],
+    )
+    def test_holds_no_database_connection_while_the_printer_answers(
+        self,
+        client,
+        auth_headers,
+        printer,
+        emulated,
+        monkeypatch,
+        method,
+        path,
+        body,
+        asked,
+    ):
+        sessions, idle = [], []
+        find = printer_card.get_or_404
+        ask = getattr(BambuClient, asked)
+
+        def remember(session, *args):
+            sessions.append(session)
+            return find(session, *args)
+
+        async def observe(bambu, *args, **kwargs):
+            idle.append(not sessions[-1].in_transaction())
+            return await ask(bambu, *args, **kwargs)
+
+        monkeypatch.setattr(printer_card, "get_or_404", remember)
+        monkeypatch.setattr(BambuClient, asked, observe)
+        client.request(
+            method,
+            f"/api/v1/printers/{printer.id}/{path}",
+            json=body,
+            headers={**auth_headers, "If-Match": "stale"},
+        )
+
+        assert idle == [True]

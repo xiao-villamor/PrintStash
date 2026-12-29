@@ -16,7 +16,7 @@
 - **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
 - **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
 - **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
-- **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. AMS trays are named A1 to D4.
+- **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
@@ -24,7 +24,7 @@
 
 ### Fixed
 
-- **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed.
+- **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.

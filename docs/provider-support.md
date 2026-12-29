@@ -912,16 +912,16 @@ yet, so this table says what PrintStash does, not what a printer was seen doing.
 
 | Model | Serial starts with | Start a print | File address in the start | Feed assignment | Built-in camera |
 | --- | --- | --- | --- | --- | --- |
-| X1 Carbon | 00M | Yes | `file:///sdcard/cache/` | Standard AMS | go2rtc |
-| X1 | 00W | Yes | `file:///sdcard/cache/` | Standard AMS | go2rtc |
-| X1E | 03W | Yes | `file:///sdcard/cache/` | Standard AMS | go2rtc |
-| P1P | 01S | Yes | `file:///sdcard/cache/` | Standard AMS | Bambu chamber |
-| P1S | 01P | Yes | `file:///sdcard/cache/` | Standard AMS | Bambu chamber |
-| A1 mini | 030 | Yes | `file:///sdcard/cache/` | AMS lite | Bambu chamber |
-| A1 | 039 | Yes | `file:///sdcard/cache/` | AMS lite | Bambu chamber |
+| X1 Carbon | 00M | Yes | `file:///sdcard/cache/` | Yes | go2rtc |
+| X1 | 00W | Yes | `file:///sdcard/cache/` | Yes | go2rtc |
+| X1E | 03W | Yes | `file:///sdcard/cache/` | Yes | go2rtc |
+| P1P | 01S | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| P1S | 01P | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| A1 mini | 030 | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| A1 | 039 | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
 | A2L | 26A | Yes | `file:///sdcard/cache/` | No | Bambu chamber |
-| P2S | 22E | Yes | `ftp:///cache/` | AMS 2 Pro | go2rtc |
-| H2S | 093 | Yes | `ftp:///cache/` | AMS 2 Pro | go2rtc |
+| P2S | 22E | Yes | `ftp:///cache/` | Yes | go2rtc |
+| H2S | 093 | Yes | `ftp:///cache/` | Yes | go2rtc |
 | H2D | 094 | No, several nozzles | | No | go2rtc |
 | H2D Pro | 239 | No, several nozzles | | No | go2rtc |
 | H2C | 31B | No, several nozzles | | No | go2rtc |
@@ -979,8 +979,8 @@ printer the first time you use each one.
 | List and download prints and videos | **Files → Memory card** | At any time | Implemented, not tested on a printer |
 | Delete a file | **Files** | While the printer is idle | Implemented, not tested on a printer |
 
-Before each command or deletion PrintStash asks the printer for a new report on
-the same connection. Without a report, or with a state it does not know, it sends
+Before each command or deletion PrintStash asks the printer for a new report. A
+command follows on the same connection, a deletion over FTPS. Without a report, or with a state it does not know, it sends
 nothing and says so. It also sends nothing when the printer already shows what
 you asked for. Each command is sent once. If the printer does not confirm it,
 the outcome is unknown: look at the printer before you try again.

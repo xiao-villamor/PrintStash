@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -982,6 +983,17 @@ def create_channel(
     return channel
 
 
+def _refuse_kept_secret_elsewhere(
+    saved: Mapping[str, object], wanted: Mapping[str, object], secrets: set[str]
+) -> None:
+    """A stored key belongs to its server: another one needs it typed again."""
+    if (saved.get("server_url") or "") == (wanted.get("server_url") or ""):
+        return
+    for key in sorted(secrets):
+        if saved.get(key) and saved.get(key) == wanted.get(key):
+            raise NotificationConfigError(f"enter '{key}' again for the new server")
+
+
 def update_channel(
     session: Session,
     channel: NotificationChannel,
@@ -1021,6 +1033,7 @@ def update_channel(
             if key in secrets and (value is None or value == "" or value == "********"):
                 continue
             merged[key] = value
+        _refuse_kept_secret_elsewhere(existing, merged, secrets)
     else:
         try:
             merged = json.loads(channel.config_json or "{}")

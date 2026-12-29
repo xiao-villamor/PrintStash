@@ -45,6 +45,7 @@ from tests.factories import (
 )
 from tests.factories.library_scale import build_library_at_scale
 from tests.factories.print_history_scale import build_print_history_at_scale
+from tests.factories.print_reviews import build_print_review
 from tests.fakes.sqlite_work import sqlite_work
 
 COMPLETED = PrintJobState.COMPLETED
@@ -54,13 +55,26 @@ QUEUED = PrintJobState.QUEUED
 AUGUST = datetime(2026, 8, 10)
 JULY = datetime(2026, 7, 10)
 
+PRINTED = {
+    "completed",
+    "failed",
+    "cancelled",
+    "mixed",
+    "twice",
+    "queued",
+    "private",
+    "came-out-bad",
+}
+
 FILTERED = [
     pytest.param(
         {"print_outcome": [COMPLETED]},
         {"completed", "mixed", "twice", "private"},
         id="completed",
     ),
-    pytest.param({"print_outcome": [FAILED]}, {"failed", "mixed"}, id="failed"),
+    pytest.param(
+        {"print_outcome": [FAILED]}, {"failed", "mixed", "came-out-bad"}, id="failed"
+    ),
     pytest.param({"print_outcome": [CANCELLED]}, {"cancelled"}, id="cancelled"),
     pytest.param({"print_outcome": [QUEUED]}, {"queued"}, id="queued"),
     pytest.param(
@@ -68,22 +82,30 @@ FILTERED = [
     ),
     pytest.param(
         {"print_outcome": [COMPLETED, FAILED]},
-        {"completed", "failed", "mixed", "twice", "private"},
+        {"completed", "failed", "mixed", "twice", "private", "came-out-bad"},
         id="two-outcomes",
     ),
     pytest.param(
         {"print_outcome": [COMPLETED, FAILED, CANCELLED]},
-        {"completed", "failed", "cancelled", "mixed", "twice", "private"},
+        {
+            "completed",
+            "failed",
+            "cancelled",
+            "mixed",
+            "twice",
+            "private",
+            "came-out-bad",
+        },
         id="every-ending",
     ),
     pytest.param(
         {"print_outcome": list(PrintJobState)},
-        {"completed", "failed", "cancelled", "mixed", "twice", "queued", "private"},
+        PRINTED,
         id="every-state",
     ),
     pytest.param(
         {"print_outcome": [FAILED], "printed": True},
-        {"failed", "mixed"},
+        {"failed", "mixed", "came-out-bad"},
         id="printed-with-an-outcome",
     ),
     pytest.param(
@@ -103,7 +125,7 @@ FILTERED = [
     ),
     pytest.param(
         {"printed": True},
-        {"completed", "failed", "cancelled", "mixed", "twice", "queued", "private"},
+        PRINTED,
         id="printed",
     ),
     pytest.param(
@@ -139,6 +161,17 @@ def workshop(db_session: Session, shared: Collection) -> None:
     printed("job-trashed", (COMPLETED, {"deleted_at": utcnow()}))
     printed("job-absorbed", (FAILED, {"dedupe_absorbed_at": utcnow()}))
     printed("never")
+    disliked = build_model(db_session, "came-out-bad", collection=shared)
+    build_print_review(
+        db_session,
+        build_print_job(
+            db_session,
+            build_file(db_session, disliked),
+            state=COMPLETED,
+            finished_at=AUGUST,
+            actual_duration_s=60,
+        ),
+    )
     printed("private", (COMPLETED, {}), collection=private)
     printed("model-trashed", (COMPLETED, {}), (FAILED, {}), trashed=True)
     unattributed = db_session.exec(
@@ -179,6 +212,21 @@ class TestPrintOutcomeFilter:
         names = _names(db_session, reader, ModelFilters(**filters))
 
         assert names == sorted(expected - {"private"})
+
+
+class TestPrintOutcomeFacet:
+    def test_counts_a_print_marked_bad_as_failed(
+        self, db_session: Session, workshop: None
+    ) -> None:
+        admin = build_user(db_session, superuser=True)
+
+        counted = facets.facets(db_session, admin, ModelFilters()).print_outcome
+
+        assert {item.value: item.count for item in counted} == {
+            "completed": 4,
+            "failed": 3,
+            "cancelled": 1,
+        }
 
 
 def _browse(session: Session, user: User) -> int:

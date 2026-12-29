@@ -23,6 +23,7 @@ from .bambu_answers import (
     IDLE_STATES,
     Doubt,
     rejected_command,
+    require_unsigned_commands,
     settle_unanswered_start,
 )
 from .bambu_certificates import BAMBU_CA_CERTIFICATES
@@ -37,6 +38,7 @@ from .bambu_controls import (
 )
 from .bambu_device import (
     SpeedProfile,
+    developer_mode,
     reported_device,
     reported_firmware,
     version_request,
@@ -424,6 +426,11 @@ class BambuClient:
         occupied = cls._STATE_TO_MOONRAKER.get(state) in {"printing", "paused"}
         refusal = StartRefusal.BUSY if occupied else StartRefusal.NOT_READY
         raise ProviderError(refusal.value, code=refusal.value)
+
+    @classmethod
+    def _require_startable(cls, report: dict[str, Any]) -> None:
+        cls._require_idle(report)
+        require_unsigned_commands(developer_mode(report))
 
     async def _send_command(
         self,
@@ -1148,7 +1155,7 @@ class BambuClient:
             raise ProviderError("artifact_format_not_supported")
 
         def gate(report: dict[str, Any]) -> bool:
-            self._require_idle(report)
+            self._require_startable(report)
             if before_publish is not None:
                 before_publish()
             return True
@@ -1201,7 +1208,7 @@ class BambuClient:
         rfid_start: dict[str, dict[str, Any]] = {}
 
         def gate(report: dict[str, Any]) -> bool:
-            self._require_idle(report)
+            self._require_startable(report)
             slots = {
                 slot["slot_key"]: slot for slot in self._normalize_ams_slots(report)
             }

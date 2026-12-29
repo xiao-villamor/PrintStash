@@ -34,6 +34,7 @@ from app.db.scopes import live
 from app.modules.derivatives.sliced_reads import plate_metadata_for
 from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import (
+    feed_assignments,
     fleet,
     kept_printers,
     materials,
@@ -92,6 +93,8 @@ class ReadyPrinter:
     nozzles: frozenset[float]
     free_for_s: int | None
     """How long until a print scheduled on this printer needs it."""
+    one_filament: bool = False
+    """Whether PrintStash can start only prints of one filament here."""
 
 
 @dataclass(frozen=True)
@@ -210,12 +213,15 @@ def ready_printers(
                 Decimal(str(level.remaining_weight)),
             )
     committed = _committed(session) if remaining else None
+    states = materials.read_material_states(
+        session, [printer.id for printer in free if printer.id is not None]
+    )
     result = []
     for printer in free:
         assert printer.id is not None
         provider = routing_capabilities(capabilities, printer.provider)
         assert provider is not None
-        state = materials.read_material_state(session, printer.id)
+        state = states[printer.id]
         own = machines[printer.id]
         result.append(
             ReadyPrinter(
@@ -231,6 +237,7 @@ def ready_printers(
                 feeds_complete=materials.feeds_are_complete(state),
                 nozzles=materials.known_nozzles(state),
                 free_for_s=free_for.get(printer.id),
+                one_filament=feed_assignments.starts_one_filament_only(printer, state),
             )
         )
     return result
@@ -331,6 +338,8 @@ def assess(
     if artifact_format not in printer.formats:
         return None
     within_s = shortest(within_s, printer.free_for_s)
+    if printer.one_filament and len(toolpath.needs) > 1:
+        return None
     machine = machine_key(toolpath.printer_model or "")
     if machine in printer.other_machines:
         return None

@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from printstash_core.printers import ProviderError
 
+from app.api.v1 import printer_diagnostics
 from app.db.models import PrinterProvider, PrinterRole
 from app.modules.printing import connection_checks, observations
 from app.modules.printing.printer_provider import BambuLanProvider, MoonrakerProvider
@@ -92,6 +93,28 @@ class TestDiagnostics:
                 "developer_mode",
             ],
         )
+
+    @pytest.mark.parametrize("what", ["diagnostics", "diagnostic-report"])
+    def test_holds_no_database_connection_while_the_printer_answers(
+        self, ask, bambu, bambu_says, ports, monkeypatch, what
+    ):
+        sessions, idle = [], []
+        find = printer_diagnostics.get_or_404
+
+        def remember(session, *args):
+            sessions.append(session)
+            return find(session, *args)
+
+        async def answer(*_):
+            idle.append(not sessions[-1].in_transaction())
+            return _reply()
+
+        monkeypatch.setattr(printer_diagnostics, "get_or_404", remember)
+        bambu_says.side_effect = answer
+
+        assert ask(bambu, what).status_code == 200
+        assert idle
+        assert all(idle)
 
     def test_a_silent_printer_with_its_port_closed_says_so_first(
         self, ask, bambu, bambu_says, ports
