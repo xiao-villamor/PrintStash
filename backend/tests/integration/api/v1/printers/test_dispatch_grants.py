@@ -10,7 +10,7 @@ stays visible instead of making the switch look broken.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -57,7 +57,7 @@ def _registry(answer: Answer, while_asked: Callable[[], None]) -> Any:
             return json.dumps(answer)
 
     @asynccontextmanager
-    async def connect(*_args: object, **_options: object) -> AsyncIterator[Socket]:
+    async def connect(*_args: object, **_options: object) -> AsyncGenerator[Socket]:
         yield Socket()
 
     class AnsweringFlashforge(FlashForgeProvider):
