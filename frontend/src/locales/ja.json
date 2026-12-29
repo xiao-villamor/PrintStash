@@ -526,6 +526,7 @@
   "Plate {plate}": "プレート {plate}",
   "printer_unavailable": "プリンターがジョブを受け付けるのを待っています",
   "bed_release_required": "ベッドの解放を待っています",
+  "kept_for_scheduled_print": "待機中: このプリンターには別の印刷が予約されています",
   "printer_not_ready": "プリンターの準備を待っています",
   "printer_did_not_answer": "プリンターの応答を待っています",
   "default_printer_unavailable": "既定のプリンターを待っています",

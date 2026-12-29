@@ -537,6 +537,7 @@
   "Plate {plate}": "Druckplatte {plate}",
   "printer_unavailable": "Wartet, bis der Drucker Aufträge annimmt",
   "bed_release_required": "Wartet, bis jemand das Druckbett freigibt",
+  "kept_for_scheduled_print": "Wartet: Auf diesem Drucker ist ein anderer Druck geplant",
   "printer_not_ready": "Wartet, bis der Drucker bereit ist",
   "printer_did_not_answer": "Wartet auf eine Antwort des Druckers",
   "default_printer_unavailable": "Wartet auf den Standarddrucker",

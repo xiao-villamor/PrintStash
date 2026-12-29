@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import datetime
 from hashlib import sha256
@@ -116,6 +116,7 @@ class RoutingSnapshot:
     requirements_by_file: dict[int, tuple[ArtifactMaterialRequirement, ...]]
     nozzle_by_file: dict[int, float | None]
     dispatching_printer_ids: frozenset[int] = frozenset()
+    kept_ids: frozenset[int] = frozenset()
     requirements_by_plate: dict[tuple[int, int], list[FilePlateMaterialRequirement]] = (
         dataclass_field(default_factory=dict)
     )
@@ -301,10 +302,20 @@ def _waits_only_for_its_bed(printer: Printer, snapshot: RoutingSnapshot | None) 
 
 
 def _not_ready_reason(
-    printers: Iterable[Printer], snapshot: RoutingSnapshot | None, otherwise: str
+    session: Session,
+    printers: Iterable[Printer],
+    snapshot: RoutingSnapshot | None,
+    otherwise: str,
 ) -> str:
+    printers = tuple(printers)
     if any(_waits_only_for_its_bed(printer, snapshot) for printer in printers):
         return start_schedule.BED_NOT_RELEASED
+    if snapshot is not None and any(
+        printer.id in snapshot.kept_ids
+        and _idle(session, printer, replace(snapshot, kept_ids=frozenset()))
+        for printer in printers
+    ):
+        return start_schedule.KEPT_FOR_SCHEDULED_PRINT
     return otherwise
 
 
@@ -323,6 +334,7 @@ def _idle(session: Session, printer: Printer, snapshot: RoutingSnapshot | None) 
         printer_id not in snapshot.dispatching_printer_ids
         and printer_id not in snapshot.active_maintenance_ids
         and printer_id not in snapshot.pending_release_ids
+        and printer_id not in snapshot.kept_ids
     )
 
 
@@ -636,7 +648,7 @@ def choose_printer(
         if available:
             return printer, None
         return printer, _not_ready_reason(
-            [printer], snapshot, printer_refusals.waiting_reason(printer)
+            session, [printer], snapshot, printer_refusals.waiting_reason(printer)
         )
     if strategy == RoutingStrategy.DEFAULT:
         printer = next((row for row in printers if row.is_default), None)
@@ -652,13 +664,13 @@ def choose_printer(
         if ready(printer):
             return printer, feed_reason(printer)
         return printer, _not_ready_reason(
-            [printer], snapshot, "default_printer_unavailable"
+            session, [printer], snapshot, "default_printer_unavailable"
         )
 
     eligible = [row for row in printers if ready(row)]
     if not eligible:
         usable = [row for row in printers if support[row.provider] and accepts(row)]
-        return None, _not_ready_reason(usable, snapshot, "no_eligible_printer")
+        return None, _not_ready_reason(session, usable, snapshot, "no_eligible_printer")
     eligible = [row for row in eligible if accepts(row)]
     if not eligible:
         return None, "no_format_compatible_printer"

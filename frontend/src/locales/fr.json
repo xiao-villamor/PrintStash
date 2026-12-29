@@ -537,6 +537,7 @@
   "Plate {plate}": "Plateau {plate}",
   "printer_unavailable": "En attente que l’imprimante accepte la tâche",
   "bed_release_required": "En attente de la libération du plateau",
+  "kept_for_scheduled_print": "En attente : une autre impression est programmée sur cette imprimante",
   "printer_not_ready": "En attente que l’imprimante soit prête",
   "printer_did_not_answer": "En attente d’une réponse de l’imprimante",
   "default_printer_unavailable": "En attente de l’imprimante par défaut",

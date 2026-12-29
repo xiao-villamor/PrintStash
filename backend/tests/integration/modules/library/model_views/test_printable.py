@@ -31,6 +31,7 @@ from app.db.models import (
     PrinterRole,
     PrinterStatus,
     PrintJobState,
+    StartMode,
 )
 from app.modules.library.model_views import printable
 from app.modules.printing import (
@@ -208,6 +209,26 @@ class TestReadyModels:
         build_printable(db_session, build_model(db_session, "Part"), seconds=seconds)
 
         assert names(ask(ready_within_s=3600)) == expected
+
+    @pytest.mark.parametrize(
+        ("hours", "offered"), [(3, ["Bracket"]), (1, []), (-1, [])]
+    )
+    def test_keeps_prints_that_end_before_a_scheduled_one(
+        self, ask, db_session: Session, hours: int, offered: list[str]
+    ):
+        printer = build_free_printer(db_session)
+        file = build_printable(
+            db_session, build_model(db_session, "Bracket"), seconds=7200
+        )
+        build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            start_mode=StartMode.AT_TIME,
+            scheduled_start_at=utcnow().replace(tzinfo=None) + timedelta(hours=hours),
+        )
+
+        assert names(ask()) == offered
 
     def test_only_the_active_design_version_counts(self, ask, db_session: Session):
         build_free_printer(db_session)

@@ -67,6 +67,7 @@ from app.modules.printing.dispatch_readiness import (
     require_ready_to_send,
     require_ready_to_start,
 )
+from app.modules.printing.kept_printers import KeptPrinters
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     record_upload,
@@ -662,6 +663,7 @@ def _claim_next_sync(
             if row.id is not None
         }
 
+        kept = KeptPrinters.read(session, claimed_at, candidates, artifacts.values())
         resolved: list[tuple[PrintJob, Printer | None, str | None]] = []
         selected_printer_ids: set[int] = set()
         for row in candidates:
@@ -674,7 +676,7 @@ def _claim_next_sync(
                     session,
                     row.routing_strategy,
                     requested_printer_id,
-                    snapshot=routing,
+                    snapshot=kept.routing_for(row, routing),
                     capabilities=capabilities,
                     file_id=row.file_id,
                     plate_index=row.plate_index,

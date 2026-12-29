@@ -17,6 +17,7 @@ from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import PrintArtifactFormat
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     File,
@@ -32,7 +33,13 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.derivatives.sliced_reads import plate_metadata_for
 from app.modules.media.sliced_gcode import is_container
-from app.modules.printing import fleet, materials, spool_reservations, spoolman_editing
+from app.modules.printing import (
+    fleet,
+    kept_printers,
+    materials,
+    spool_reservations,
+    spoolman_editing,
+)
 from app.modules.printing.feed_fit import normalise
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_names import machine_key, machine_keys
@@ -83,6 +90,8 @@ class ReadyPrinter:
     feeds_complete: bool
     """Whether a material that is not listed is known to be missing."""
     nozzles: frozenset[float]
+    free_for_s: int | None
+    """How long until a print scheduled on this printer needs it."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +125,10 @@ class Match:
 
 
 _CHOICE_ORDER = {choice: order for order, choice in enumerate(RevisionChoice)}
+
+
+def shortest(*limits: int | None) -> int | None:
+    return min((limit for limit in limits if limit is not None), default=None)
 
 
 def _grams(value: float | None) -> Decimal | None:
@@ -164,9 +177,18 @@ def ready_printers(
     capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> list[ReadyPrinter]:
     """The printers of ``printer_ids`` that could start something this moment."""
-    free = fleet.printers_ready_for_work(
-        session, printer_ids, capabilities=capabilities
-    )
+    now = utcnow().replace(tzinfo=None)
+    free_for = {
+        printer_id: int((start - now).total_seconds())
+        for printer_id, start in kept_printers.starts(session, now).items()
+    }
+    free = [
+        printer
+        for printer in fleet.printers_ready_for_work(
+            session, printer_ids, capabilities=capabilities
+        )
+        if free_for.get(printer.id or 0, 1) > 0
+    ]
     if not free:
         return []
     machines = {
@@ -208,6 +230,7 @@ def ready_printers(
                 feeds=_feeds(state, remaining[printer.id], committed),
                 feeds_complete=materials.feeds_are_complete(state),
                 nozzles=materials.known_nozzles(state),
+                free_for_s=free_for.get(printer.id),
             )
         )
     return result
@@ -307,6 +330,7 @@ def assess(
     """What must be checked before starting here, or None when it cannot start."""
     if artifact_format not in printer.formats:
         return None
+    within_s = shortest(within_s, printer.free_for_s)
     machine = machine_key(toolpath.printer_model or "")
     if machine in printer.other_machines:
         return None

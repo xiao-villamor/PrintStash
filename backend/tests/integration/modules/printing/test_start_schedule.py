@@ -3,8 +3,7 @@
 Nobody may be at the printer when a scheduled print starts, so the time is a
 promise in both directions: the dispatcher cannot see the job before it, and a
 job whose latest cheap start has passed waits for a decision instead of printing
-at a price nobody chose. A job that waits for its time never holds up the jobs
-behind it.
+at a price nobody chose.
 """
 
 from __future__ import annotations
@@ -326,7 +325,7 @@ class TestClaim:
             two_hour_print,
             printer=printer,
             queue_position=1,
-            **scheduled(utcnow().replace(tzinfo=None) + HOUR),
+            **scheduled(utcnow().replace(tzinfo=None) + 3 * HOUR),
         )
         behind = build_print_job(
             db_session, two_hour_print, printer=printer, queue_position=2

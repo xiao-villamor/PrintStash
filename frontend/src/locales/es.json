@@ -537,6 +537,7 @@
   "Plate {plate}": "Placa {plate}",
   "printer_unavailable": "Esperando a que la impresora acepte trabajos",
   "bed_release_required": "Esperando a que alguien libere la cama",
+  "kept_for_scheduled_print": "En espera: hay otra impresión programada en esta impresora",
   "printer_not_ready": "Esperando a que la impresora esté lista",
   "printer_did_not_answer": "Esperando a que la impresora responda",
   "default_printer_unavailable": "Esperando a la impresora predeterminada",
