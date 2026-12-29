@@ -32,6 +32,7 @@ from .bambu_feeds import (
     project_feed_payload,
     tray_state,
 )
+from .bambu_run_state import RunEnding, cancelled_at_the_printer
 from .catalog import PROVIDER_DEFINITIONS
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import dial_host, dial_host_async
@@ -272,6 +273,7 @@ class BambuClient:
         self._request_topic = f"device/{self.serial}/request"
         self._report_topic = f"device/{self.serial}/report"
         self._material_slots: dict[str, dict[str, Any]] = {}
+        self._run_ending = RunEnding()
 
     def _next_sequence_id(self) -> str:
         if self._sequence_id_factory is not None:
@@ -856,9 +858,10 @@ class BambuClient:
         print_report = report.get("print", {})
         status: dict[str, Any] = {}
         print_stats: dict[str, Any] = {}
-        if print_report.get("gcode_state") not in (None, ""):
-            raw_state = str(print_report["gcode_state"]).lower()
-            print_stats["state"] = self._STATE_TO_MOONRAKER.get(raw_state, raw_state)
+        error = print_report.get("print_error")
+        run_state = self._run_ending.follow(print_report.get("gcode_state"), error)
+        if run_state is not None:
+            print_stats["state"] = self._STATE_TO_MOONRAKER.get(run_state, run_state)
         gcode_file = print_report.get("gcode_file")
         filename = (
             Path(str(gcode_file).replace("\\", "/")).name
@@ -888,7 +891,9 @@ class BambuClient:
         if chamber is not None:
             status[CHAMBER_SENSOR] = {"temperature": chamber}
         if "print_error" in print_report:
-            print_stats["message"] = print_report.get("print_error") or ""
+            print_stats["message"] = (
+                "" if cancelled_at_the_printer(error) else error or ""
+            )
         if print_stats:
             status["print_stats"] = print_stats
         percent = print_report.get("mc_percent")
