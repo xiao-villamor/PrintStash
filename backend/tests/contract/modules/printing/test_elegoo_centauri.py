@@ -578,6 +578,38 @@ class TestControl:
         )
 
     @pytest.mark.asyncio
+    async def test_a_connection_the_printer_stopped_answering_is_not_lent_again(
+        self, follow: Follow, short_replies: None
+    ) -> None:
+        followed = await follow(CARBON_2)
+        followed.broker.forget_clients()
+        followed.broker.push({"extruder": {"temperature": 187}})
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.pause()
+        assert error.value.code == "printer_command_unconfirmed"
+
+        followed.broker.push({"extruder": {"temperature": 188}})
+        await followed.client.pause()
+
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    async def test_a_connection_that_answers_something_else_is_still_lent(
+        self, follow: Follow, short_replies: None
+    ) -> None:
+        followed = await follow(CARBON_2, StartFault.SILENCE)
+        pausing = asyncio.create_task(followed.client.pause())
+        await followed.receives("pause")
+        await followed.client.query_status()
+        with pytest.raises(ElegooCentauriError):
+            await pausing
+
+        await followed.client.resume()
+
+        assert followed.printer.controls == ["pause", "resume"]
+        assert followed.printer.clients.ever == 1
+
+    @pytest.mark.asyncio
     @BOTH
     async def test_a_connection_lost_before_the_command_gives_way_to_a_new_one(
         self, follow: Follow, model: str

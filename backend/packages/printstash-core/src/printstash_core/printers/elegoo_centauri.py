@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Never, Protocol, cast
 
 from pycentauri.cc2 import CC2Printer
-from pycentauri.client import PrinterError
+from pycentauri.client import PrinterError, RequestTimeoutError
 from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
@@ -456,15 +456,23 @@ class _Carbon2Printer(CC2Printer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._heard = Heard()
+        self._answers = 0
+        self._silent_after: int | None = None
 
     @property
     def usable(self) -> bool:
         """Whether the printer serves this client now.
 
         The MQTT client reconnects by itself, and each time the printer has to
-        accept it again.
+        accept it again. A printer that forgot this client answers nothing, and
+        yet what it tells the others is heard here.
         """
-        return not self._closed and self._admitted and self._heard.recently
+        return (
+            not self._closed
+            and self._admitted
+            and self._heard.recently
+            and self._silent_after != self._answers
+        )
 
     def borrowed(self, *, enable_control: bool) -> _BorrowedCarbon2:
         return _BorrowedCarbon2(self, enable_control=enable_control)
@@ -487,6 +495,7 @@ class _Carbon2Printer(CC2Printer):
 
     def _resolve_request(self, req_id: int, result: dict[str, Any]) -> None:
         self._heard.now()
+        self._answers += 1
         super()._resolve_request(req_id, result)
 
     def _fill_total_layer(self, payload: dict[str, Any]) -> None:
@@ -576,7 +585,12 @@ class _BorrowedCarbon2(_Carbon2Printer):
         self._lender = lender
 
     async def _cc2_request(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return await self._lender._cc2_request(*args, **kwargs)
+        before = self._lender._answers
+        try:
+            return await self._lender._cc2_request(*args, **kwargs)
+        except RequestTimeoutError:
+            self._lender._silent_after = before
+            raise
 
 
 class _CentauriConnection(Protocol):
