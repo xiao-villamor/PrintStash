@@ -224,7 +224,10 @@ PrintStash does not offer the action.
 A Flashforge printer can accept a start and not carry it out. If it does not show
 the file printing in time, the outcome is uncertain: check the printer, then
 resolve the job. The 15 seconds have not been measured on a printer. A model that
-reports leveling as another state may need longer.
+reports leveling as another state may need longer. The only
+[recording](https://github.com/danm1989/spoolio-orcaslicer/issues/25#issuecomment-7911577626)
+found of a Flashforge preparing a print, a Creator 5 Pro on firmware 2.0.0, shows
+it as printing with the whole file name while it still heats.
 
 On a stock Creality printer, PrintStash reads the file list (up to 16 MiB) before
 the start. A busy printer, a missing file, a longer list or a printer that stops
@@ -1533,6 +1536,21 @@ Any other unexpected acknowledgement leaves the outcome uncertain. Check the
 printer before using **Resolve print outcome** in the queue’s **Recent**
 view. An idle printer may already have finished the print.
 
+A Carbon that levels the bed first can take about eight minutes before it names
+the file it prints. PrintStash shows it as printing and keeps the job it sent.
+
+The Carbon 2 ends a failed and a cancelled print with the same step.
+PrintStash reads the state of the print itself to record the first as failed.
+While the Carbon 2 changes filament during a print, the print stays shown as
+printing. Loading or unloading filament from the printer's menu keeps queued
+prints waiting until it ends.
+
+Both models accept few connections at once: a Carbon refuses the sixth, and
+owners report between two and four for a Carbon 2. The Elegoo app, the slicer and
+other tools count too. When the printer has no room, PrintStash reports a
+connection error and sends nothing. Close another client, or restart the printer
+if the error stays. None of this has been tried on a printer by this project.
+
 Both models keep a task history. PrintStash reads it only while the printer is
 not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
 task's ID tells a reprint apart from the previous run.
@@ -1571,12 +1589,30 @@ measurements, replaces identifying data and uses synthetic names, times and
 credentials. A replay verifies the client against those inputs. Physical
 validation is tracked [separately](#hardware-validation-log).
 
+### Elegoo Centauri
+
+`backend/tests/fakes/mock_centauri.py` simulates both models for the tests. The
+messages have the shape of the recordings below, with invented values. No capture
+is stored.
+
+| Behaviour | Evidence |
+| --- | --- |
+| Carbon status and attributes, and a printer at rest that keeps the last code without a file or task | [Read-only capture](https://github.com/TigerTag-Project/TigerTag-Studio-Manager/issues/41), firmware 1.4.49 |
+| Carbon start with bed levelling, without a file name for minutes | Two owners' observations, firmware [1.4.46](https://github.com/bjan/pycentauri/issues/2) and [1.4.49](https://github.com/bjan/pycentauri/issues/2#issuecomment-5377365248) |
+| Carbon refuses a sixth connection with HTTP 500 | [Owner's report](https://github.com/elegooofficial/CentauriCarbon/issues/30), firmware 1.4.49 |
+| Carbon 2 messages at the end of a completed print | [Capture of one print](https://github.com/spooler-v2/spooler-v2/pull/66), firmware 02.01.01.13. The failed ending is built from the same report's description of the firmware |
+| Carbon 2 registration, its refusal and the states of a print | [Protocol notes](https://github.com/danielcherubini/elegoo-homeassistant/blob/5db6c8a2c0f06f33afc750cee1b870a49e95c91a/docs/CC2_PROTOCOL.md) |
+| Carbon 2 stays in its printing state while a Canvas swaps filament | [Owner's notes](https://github.com/runnane/elegoo-web/blob/8b80bbd07d3a903eece133dade1712eb7036edab/.github/lessons-learned.md), firmware 01.03.01.89 |
+
 ### Flashforge
 
 Run `printstash_core_testkit.mock_flashforge` with `--trace`. For a sequence,
 advance one reading with `POST /emulator/advance`. With
 `--start prints`, `ignores` or `refuses` it also takes uploads and answers a
-start that way. Those answers are synthetic.
+start that way. It refuses a start while it prints, and pauses, continues and
+cancels through the states in the
+[documented list](https://github.com/Parallel-7/flashforge-api-docs/wiki/State-Machines/885702f513425c7be378cdb3820e19b639051295).
+Those answers are synthetic.
 
 | Trace | Evidence |
 | --- | --- |
