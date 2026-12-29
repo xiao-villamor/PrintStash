@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import type { VaultPreferences } from "@/components/settings/use-vault-preferences";
 import { captureEditingBase } from "@/lib/api/editing";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { useI18n } from "@/lib/i18n";
 import {
   storageConnectionsOptions,
@@ -14,6 +13,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { StorageConnection } from "@/types";
 import type { EditingBase } from "@/types/editing";
+import { useSessionChange } from "@/lib/use-session-change";
 
 export type BackupDestinations = ReturnType<typeof useBackupDestinations>;
 
@@ -39,7 +39,7 @@ function useConnectionDrafts(shown: boolean) {
         .filter((connection) => connection.purpose === "backup" || connection.purpose === "both")
         .map((connection) => ({ ...connection, ...backupConnectionDrafts[connection.id]?.changes }))
     : [];
-  useEffect(() => onAuthChange(() => setBackupConnectionDrafts({})), []);
+  useSessionChange(() => setBackupConnectionDrafts({}));
 
   const changed = (backupConnectionRead.data ?? []).some((connection) => {
     const changes = backupConnectionDrafts[connection.id]?.changes;

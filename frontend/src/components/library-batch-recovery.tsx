@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link } from "@/lib/link";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -6,6 +6,7 @@ import { uiText } from "@/lib/locale";
 import { userMessage } from "@/lib/errors";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { LibraryBatchOutcome } from "@/features/library/batch-edits";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /** An interrupted command is a receipt to review, never a new remote cache. */
 export function LibraryBatchRecovery({
@@ -24,13 +25,7 @@ export function LibraryBatchRecovery({
   const [undo, setUndo] = useState<LibraryBatchOutcome | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
 
   async function undoConfirmed() {
     if (pending || undo || error || !receipt.undo) return;
@@ -38,14 +33,14 @@ export function LibraryBatchRecovery({
     setPending(true);
     try {
       const outcome = await receipt.undo();
-      if (!alive.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       setUndo(outcome);
       onChanged();
     } catch (cause) {
-      if (!alive.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       setError(userMessage(cause));
     } finally {
-      if (alive.current && session === getSessionVersion()) setPending(false);
+      if (lifecycle.isCurrent(session)) setPending(false);
     }
   }
 

@@ -27,9 +27,9 @@ from app.db.models import (
     JobKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.inbox import access, stored_data
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.library import taxonomy
 from app.modules.work import service as work_service
 from app.modules.work.jobs import safe_item

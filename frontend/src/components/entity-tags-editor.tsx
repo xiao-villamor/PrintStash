@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { getSessionVersion } from "@/lib/session-transport";
 import { onAuthChange } from "@/lib/auth-store";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /** The owner binds these commands to the authorized snapshot the user reviews. */
 export interface TagsReview {
@@ -53,21 +54,20 @@ export function EntityTagsEditor({
   const [denied, setDenied] = useState(false);
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const request = useRef<AbortController | null>(null);
   const pending = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  useEffect(
+    () => () => {
       request.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
   useEffect(() => {
     if (!open || currentSession !== session) request.current?.abort();
   }, [open, currentSession, session]);
   const isCurrent = (controller: AbortController) =>
-    mounted.current && !controller.signal.aborted && open && session === getSessionVersion();
+    lifecycle.isLive() && !controller.signal.aborted && open && session === getSessionVersion();
 
   function close() {
     if (pending.current) return;

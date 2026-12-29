@@ -44,6 +44,7 @@ from app.db.models import (
     VaultAuditRunState,
     VaultAuditSeverity,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
@@ -51,7 +52,6 @@ from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.administration.vault_audit_results import finding_details
 from app.modules.backups.backup.contracts import BackupOwnershipVerification
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot

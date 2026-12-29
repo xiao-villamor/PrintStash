@@ -6,13 +6,12 @@ import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import type { EditingBase } from "@/types/editing";
 import { useSpoolmanStatus } from "@/lib/queries";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -22,6 +21,7 @@ import { spoolmanFailureMessage } from "@/lib/spoolman-failures";
 import type { SpoolmanStatus } from "@/types";
 import { Localized } from "@/components/ui/localized";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const INPUT_CLASS = SETTINGS_FIELD;
 
@@ -66,29 +66,26 @@ export function SpoolmanConnectCard({
     savedUrl: string;
     revised?: SpoolmanStatus;
   } | null>(null);
-  const live = useRef(true);
   const connectionForm = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    live.current = true;
-    const retire = () => {
-      setBaseUrl("");
-      setApiKey("");
-      setDraftBase(null);
-      setHydratedFrom(undefined);
-      setReview({ phase: "idle" });
-      setFailedToggle(null);
-      setWriteConsent(null);
-      setError("");
-      setNotice("");
-      setBusy(false);
-    };
-    const release = onAuthChange(retire);
-    if (!canEdit || denied) retire();
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, [canEdit, denied]);
+  const retire = () => {
+    setBaseUrl("");
+    setApiKey("");
+    setDraftBase(null);
+    setHydratedFrom(undefined);
+    setReview({ phase: "idle" });
+    setFailedToggle(null);
+    setWriteConsent(null);
+    setError("");
+    setNotice("");
+    setBusy(false);
+  };
+  const lifecycle = useCommandLifecycle({ onSessionChange: retire });
+  const locked = !canEdit || denied;
+  const [wasLocked, setWasLocked] = useState(false);
+  if (locked !== wasLocked) {
+    setWasLocked(locked);
+    if (locked) retire();
+  }
   if (status && status !== hydratedFrom) {
     setHydratedFrom(status);
     if (!draftBase) {
@@ -104,7 +101,7 @@ export function SpoolmanConnectCard({
   const beginDraft = () => {
     if (status && !draftBase) setDraftBase(captureEditingBase(status));
   };
-  const current = (session: number) => live.current && session === getSessionVersion();
+  const current = (session: number) => lifecycle.isCurrent(session);
   async function mutate(
     body: Parameters<typeof commands.save>[0],
     ok?: string,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import type { CaptionPatch } from "@/types/captions";
 import type { SearchSubjectType } from "@/types/search";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export function SubjectCaption({ type, id }: { type: SearchSubjectType; id: number }) {
   const { user } = useAuth();
@@ -29,13 +30,7 @@ function CaptionContent({
 }) {
   const { t } = useI18n();
   const fieldId = useId();
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   const query = useQuery(subjectCaptionOptions(userId, type, id));
   // Draft/review versions are explicit user intent, not a second remote snapshot owner.
   const [draft, setDraft] = useState<{ text: string; baseVersion: string | null } | null>(null);
@@ -63,7 +58,7 @@ function CaptionContent({
   async function reviewLatest() {
     const session = getSessionVersion();
     const result = await query.refetch();
-    if (!live.current || session !== getSessionVersion() || result.isError || !result.data) return;
+    if (!lifecycle.isCurrent(session) || result.isError || !result.data) return;
     setReview({
       text: result.data.text,
       version: result.data.version_token,

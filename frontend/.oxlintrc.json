@@ -32,6 +32,9 @@
     "anti-slop/no-chained-type-assertions": "error",
     "anti-slop/no-conditional-empty-object-spread": "error",
     "anti-slop/no-effect-derived-state": "error",
+    "anti-slop/no-effect-parent-notice": "error",
+    "anti-slop/no-effect-session-listener": "error",
+    "anti-slop/no-effect-store-copy": "error",
     "anti-slop/no-known-value-widening": "error",
     "anti-slop/no-module-mocking": "error",
     "anti-slop/no-object-parameters": "error",
@@ -53,6 +56,23 @@
     ]
   },
   "overrides": [
+    {
+      "files": ["src/components/stl-viewer.tsx", "**/__tests__/**"],
+      "rules": {
+        "anti-slop/no-effect-parent-notice": "off"
+      }
+    },
+    {
+      "files": [
+        "src/lib/use-session-change.ts",
+        "src/lib/use-command-lifecycle.ts",
+        "src/lib/auth-provider.tsx",
+        "src/components/printer-page/use-printer-connection.ts"
+      ],
+      "rules": {
+        "anti-slop/no-effect-session-listener": "off"
+      }
+    },
     {
       "files": ["src/routes/**"],
       "rules": {

@@ -45,6 +45,7 @@ from app.db.models import (
     JobKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session, get_session_factory
 from app.modules.ingestion import importer, staging_leases
 from app.modules.ingestion.inbox import (
@@ -57,7 +58,6 @@ from app.modules.ingestion.inbox import (
     stored_data,
     views,
 )
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage import storage
 from app.modules.work import nudge
 from app.schemas.inbox import (

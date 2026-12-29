@@ -117,6 +117,8 @@ READERS = {
         (
             "frontend/vite.config.ts",
             "frontend/playwright.mesh.config.ts",
+            "frontend/scripts/capture.ts",
+            "frontend/scripts/motion-audit/*",
             "frontend/tests/browser/*",
             "frontend/tests/browser-fixtures/*",
             "frontend/scripts/viewer-representation-pilot*",

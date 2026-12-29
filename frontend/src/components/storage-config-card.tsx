@@ -6,7 +6,7 @@ import { knownUiText, uiText, type MessageKey } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { providerFormError } from "@/lib/storage-provider-form";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions, useVaultConfigCommand } from "@/lib/queries/settings-config";
@@ -18,7 +18,6 @@ import {
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import { getSessionVersion } from "@/lib/session-transport";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,6 +44,8 @@ import {
   StorageProviderSummary,
   type ProviderValues,
 } from "@/components/storage-provider-picker";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 type StorageFormFailure =
@@ -88,9 +89,8 @@ export function StorageConfigCard({
   const { t } = useI18n();
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
-  const mounted = useRef(true);
   const enabled = !retired && !!user?.is_superuser;
-  const current = () => mounted.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   const configuration = useQuery({ ...vaultConfigOptions(), enabled, retry: false });
   const catalogue = useQuery({ ...storageProvidersOptions(), enabled });
   const readError = configuration.error ?? catalogue.error;
@@ -100,10 +100,7 @@ export function StorageConfigCard({
   const loading = enabled && (configuration.isPending || catalogue.isPending);
   const [draft, setDraft] = useState<StorageDraft | null>(null);
   const [review, setReview] = useState<StorageReview>({ phase: "idle" });
-  const draftRef = useRef(draft);
-  useLayoutEffect(() => {
-    draftRef.current = draft;
-  }, [draft]);
+  const draftRef = useLatest(draft);
   const providerId =
     draft?.providerId ??
     (cfg?.storage_provider || (cfg?.storage_backend === "s3" ? "s3" : "local"));
@@ -129,21 +126,16 @@ export function StorageConfigCard({
   const enrolling = enrollmentCommand.pending;
   const configCommand = useVaultConfigCommand();
   const canEdit = enabled && !!cfg && !readError;
-  useEffect(() => {
-    mounted.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
       setDraft(null);
       setReview({ phase: "idle" });
       setEnrollment(null);
       setSaveState("idle");
       setFailure(null);
-    });
-    return () => {
-      mounted.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
   function editField(name: string, value: ProviderValues[string]) {
     if (!cfg) return;
     setDraft((previous) => ({

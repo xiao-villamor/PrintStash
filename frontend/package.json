@@ -50,6 +50,7 @@
     "i18n:add": "node scripts/scaffold-locale.mjs",
     "i18n:check": "vitest run tests/repo/i18n-coverage.test.ts tests/repo/locale-authoring.test.ts tests/repo/localization-assets.test.ts src/lib/__tests__/locale.test.ts",
     "media:readme": "node scripts/generate-readme-media.mjs",
+    "capture": "node scripts/capture.ts",
     "mutate": "node scripts/mutate.ts",
     "lint:fix": "oxlint --fix --deny-warnings",
     "lint:effects": "oxlint -c scripts/oxlint-effects.json src tests packages",

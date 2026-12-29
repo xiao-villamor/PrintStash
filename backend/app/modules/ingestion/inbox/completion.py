@@ -26,9 +26,9 @@ from app.db.models import (
     InboxItemState,
     ModelProvenanceSource,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import SessionFactory
 from app.modules.ingestion.inbox import capture_slots, disposal, stored_data
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.library import source_covers
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import abandon_publication

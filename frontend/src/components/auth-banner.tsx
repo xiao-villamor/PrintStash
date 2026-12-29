@@ -6,8 +6,9 @@ import { useUiLocale } from "@/lib/i18n";
 import { useEffect, useState, useRef } from "react";
 import { Link } from "@/lib/link";
 import { AlertTriangle, X } from "lucide-react";
-import { isLoggedIn, onAuthChange, onUnauthorized } from "@/lib/auth";
+import { isLoggedIn, onUnauthorized } from "@/lib/auth";
 import { toast } from "@/lib/toast";
+import { useSessionChange } from "@/lib/use-session-change";
 
 type AuthPromptReason = "missing" | "rejected" | "expired";
 
@@ -29,13 +30,10 @@ export function AuthBanner() {
   const [reason, setReason] = useState<AuthPromptReason>("missing");
   const firstFire = useRef(true);
 
+  useSessionChange(() => {
+    if (isLoggedIn()) setShow(false);
+  });
   useEffect(() => {
-    function update() {
-      if (show && isLoggedIn()) {
-        setShow(false);
-      }
-    }
-    const offAuth = onAuthChange(update);
     const offUnauth = onUnauthorized(() => {
       const r = isLoggedIn() ? "expired" : "missing";
       setReason(r);
@@ -46,11 +44,8 @@ export function AuthBanner() {
       }
       firstFire.current = false;
     });
-    return () => {
-      offAuth();
-      offUnauth();
-    };
-  }, [show]);
+    return offUnauth;
+  }, []);
 
   if (!show) return null;
 

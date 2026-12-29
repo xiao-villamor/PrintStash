@@ -1,14 +1,15 @@
 /** Migration reads and receipts share one owner; backend state gates authorize every command. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import * as api from "@/lib/api/vault-migration";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { backupCatalogKeys } from "./settings-backup-catalog";
 import type { BackupMeta } from "@/lib/api/backup";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 export const migrationKeys = {
   all: ["vault-migrations"] as const,
@@ -87,37 +88,24 @@ export type MigrationCommand =
 export function useMigrationCommand() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
+  const admin = useLatest(!!user?.is_superuser);
   const [session] = useState(getSessionVersion);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current?.abort();
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setPending(false);
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, []);
+    },
+  });
   async function execute(command: MigrationCommand): Promise<api.VaultMigrationRun | null> {
     requireSessionVersion(session);
-    if (!live.current || active.current)
+    if (!lifecycle.isLive() || lifecycle.isBusy())
       throw new DOMException("Migration command unavailable", "AbortError");
-    const controller = new AbortController();
-    active.current = controller;
+    const controller = lifecycle.begin();
     setPending(true);
     function assertCurrent() {
       requireSessionVersion(session);
       controller.signal.throwIfAborted();
-      if (!live.current) throw new DOMException("Migration view disposed", "AbortError");
+      if (!lifecycle.isLive()) throw new DOMException("Migration view disposed", "AbortError");
       if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");
     }
     function assertReviewed() {
@@ -271,7 +259,7 @@ export function useMigrationCommand() {
         command.kind !== "preflight" &&
         command.kind !== "download" &&
         command.kind !== "refresh" &&
-        live.current &&
+        lifecycle.isLive() &&
         !controller.signal.aborted &&
         session === getSessionVersion()
       ) {
@@ -292,9 +280,8 @@ export function useMigrationCommand() {
       }
       throw error;
     } finally {
-      if (active.current === controller) {
-        active.current = null;
-        if (live.current && session === getSessionVersion()) setPending(false);
+      if (lifecycle.end(controller)) {
+        if (lifecycle.isCurrent(session)) setPending(false);
       }
     }
   }

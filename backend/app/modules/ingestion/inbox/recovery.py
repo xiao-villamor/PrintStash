@@ -12,10 +12,10 @@ from sqlmodel import Session, col, select
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import InboxItem, InboxItemState
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.inbox import capture_slots, completion
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.library import source_covers
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import (

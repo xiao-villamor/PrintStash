@@ -36,6 +36,7 @@ from app.db.models import (
     InboxSourceKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.modules.ingestion import importer, staging_leases
 from app.modules.ingestion.inbox import (
     access,
@@ -45,7 +46,6 @@ from app.modules.ingestion.inbox import (
     stored_data,
     views,
 )
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work.jobs import safe_item
 from app.schemas.inbox import (

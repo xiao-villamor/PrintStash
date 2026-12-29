@@ -35,10 +35,10 @@ from app.db.models import (
     InboxSourceKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session_factory
 from app.modules.ingestion import import_resolvers, importer, staging_leases
 from app.modules.ingestion.inbox import access, capture_sources, disposal
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage import storage
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.modules.work.jobs import safe_item

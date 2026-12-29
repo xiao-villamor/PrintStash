@@ -18,6 +18,7 @@ from sqlmodel import Session, col, select
 from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import CaptureUploadSlot, InboxItem, InboxItemState, StagingLease
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.ingestion import (
     import_resolvers,
@@ -26,7 +27,6 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion.inbox import capture_sources, review
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage import storage
 from app.modules.storage.storage_paths import unlink_managed_file
 from app.modules.work.jobs import safe_error, safe_item

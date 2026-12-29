@@ -22,10 +22,10 @@ from app.db.models import (
     InboxSourceKind,
     StagingLease,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_cleanup, staging_leases
 from app.modules.ingestion.inbox import capture_slots
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage.storage_paths import unlink_managed_file
 
 

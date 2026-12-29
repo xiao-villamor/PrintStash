@@ -24,7 +24,8 @@ import {
   guideLocationsOptions,
   usePrepareGuideStorage,
 } from "@/features/setup/guide";
-import { listTasks, subscribeTasks, taskDetail, type TaskItem } from "@/lib/task-center";
+import { taskDetail } from "@/lib/task-center";
+import { useTasks } from "@/lib/use-tasks";
 import { readStartupPage, type StartupPage } from "@/features/workshop-home/entry";
 import { StartupSetting } from "@/features/workshop-home/startup-setting";
 import { SetupFolder } from "@/components/setup-folder";
@@ -89,7 +90,8 @@ export default function GettingStartedPage() {
   const catalogBusy = catalog.isFetching;
   const { refetch } = catalog;
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [task, setTask] = useState<TaskItem | undefined>();
+  const tasks = useTasks();
+  const task = taskId === null ? undefined : tasks.find((item) => item.id === taskId);
   const refresh = useCallback(async () => {
     const result = await refetch();
     return result.isError ? null : (result.data?.total ?? null);
@@ -119,12 +121,6 @@ export default function GettingStartedPage() {
     }
     void prepare().then(handlePrepared, handleUnprepared);
   }, [loading, userId, isAdmin, router, prepare, handlePrepared, handleUnprepared]);
-  useEffect(() => {
-    if (!taskId) return;
-    const update = () => setTask(listTasks().find((item) => item.id === taskId));
-    update();
-    return subscribeTasks(update);
-  }, [taskId]);
   useEffect(() => {
     heading.current?.focus();
   }, [folder]);

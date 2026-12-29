@@ -10,6 +10,7 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import CaptureUploadSlot, InboxItem, InboxItemState, JobKind
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session_factory
 from app.modules.ingestion import scratch_windows
 from app.modules.ingestion.inbox import (
@@ -18,7 +19,6 @@ from app.modules.ingestion.inbox import (
     resolution,
     stored_data,
 )
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.work.jobs import safe_error
 
 

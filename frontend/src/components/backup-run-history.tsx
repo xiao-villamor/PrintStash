@@ -1,24 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { formatDateTime } from "@/components/settings/settings-format";
 import { Button } from "@/components/ui/button";
 import { backupRunsOptions, useBackupDestinationRetry } from "@/lib/queries/settings-backup-runs";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { parseApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 /** What each backup run did at every destination, with a retry for a copy that failed. */
 export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
   const { t } = useI18n();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
-  const live = useRef(true);
+  const admin = useLatest(!!user?.is_superuser);
   const [retired, setRetired] = useState(false);
   const history = useQuery({ ...backupRunsOptions(), enabled: !!user?.is_superuser && !retired });
   const command = useBackupDestinationRetry();
@@ -27,18 +24,11 @@ export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
   const runs = user?.is_superuser && !denied && !retired ? (history.data ?? []) : [];
   const loading = !!user?.is_superuser && history.isPending;
   const failed = history.isError || !user?.is_superuser;
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => setRetired(true));
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle({ onSessionChange: () => setRetired(true) });
   async function retry(id: string) {
     const session = getSessionVersion();
     function current() {
-      return live.current && admin.current && !retired && session === getSessionVersion();
+      return lifecycle.isLive() && admin.current && !retired && session === getSessionVersion();
     }
     try {
       await command.retry({ session, destinationId: id, taskTitle: t("settings.backupRetryTask") });

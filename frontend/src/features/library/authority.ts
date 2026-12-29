@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   focusManager,
   useQuery,
@@ -12,6 +12,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { subscribeEvents } from "@/lib/events";
 import { subscribeImportJobCompletions } from "@/lib/task-center";
 import type { LibraryAuthority, LibraryBrowsePage } from "@/types/library-browse";
+import { useLatest } from "@/lib/use-latest";
 import { libraryBrowseKeys } from "./browse";
 
 // Server tokens are opaque. Only client provenance has an ordering: a lookup
@@ -244,10 +245,7 @@ export function useLibraryAuthority(
   const [hasPresentation, setHasPresentation] = useState(active && eventsReady);
   if (active && eventsReady && !hasPresentation) setHasPresentation(true);
   const connectEvents = enabled && hasPresentation && sessionVersion === mountedSession;
-  const activePresentation = useRef(active);
-  useLayoutEffect(() => {
-    activePresentation.current = active;
-  }, [active]);
+  const activePresentation = useLatest(active);
   useEffect(() => {
     if (!connectEvents) return;
     // Keep the session transport while the next page is loading. Reopening it
@@ -308,7 +306,7 @@ export function useLibraryAuthority(
       stopCompletions();
       unsubscribe();
     };
-  }, [client, connectEvents, refetch, sessionVersion]);
+  }, [activePresentation, client, connectEvents, refetch, sessionVersion]);
 
   const observation = query.data;
   const current =

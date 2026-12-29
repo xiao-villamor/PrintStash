@@ -6,7 +6,7 @@ import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { Loader2, Send, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -39,7 +39,6 @@ import {
   useNotificationCommands,
 } from "@/lib/queries/settings-notifications";
 import { getSessionVersion } from "@/lib/session-transport";
-import { onAuthChange } from "@/lib/auth-store";
 import { FieldErrors } from "@/components/ui/field-errors";
 import { FormField } from "@/components/ui/form-field";
 import { useFormValidation } from "@/lib/form-validation";
@@ -48,6 +47,7 @@ import { notificationFailureMessage, notificationFailureTitle } from "@/lib/noti
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import type { NotificationsSettings, NotificationChannelUpdate } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const INPUT = SETTINGS_FIELD;
 const LABEL = "mb-1 block text-sm font-medium";
@@ -375,22 +375,16 @@ export function NotificationsPanel({
     retry: false,
   });
   const commands = useNotificationCommands(canEdit, deps);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setDraft(null);
       setBusy(null);
       setChannelReview({ phase: "idle" });
       setSwitchReview(null);
       setError(null);
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
-  const current = (session: number) => live.current && session === getSessionVersion();
+    },
+  });
+  const current = (session: number) => lifecycle.isCurrent(session);
 
   const reviewedChannel =
     channelReview.phase === "ready"

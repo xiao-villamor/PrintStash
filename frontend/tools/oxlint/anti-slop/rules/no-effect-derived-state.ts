@@ -1,6 +1,16 @@
 import { defineRule } from "@oxlint/plugins";
 
-import type { ESTree, Reference, Scope, SourceCode, Variable } from "@oxlint/plugins";
+import type { ESTree, Reference, SourceCode, Variable } from "@oxlint/plugins";
+
+import {
+	enclosingFunction,
+	isFunctionNode,
+	isGlobal,
+	localStateSetter,
+	reactExportName,
+	resolveVariable,
+} from "../shared/react.ts";
+import type { FunctionNode, Identifier, StateSetter } from "../shared/react.ts";
 
 type Node = ESTree.Node;
 
@@ -26,13 +36,9 @@ type Node = ESTree.Node;
 // compiler skips a whole component that carries a hook-rule suppression; this
 // rule keeps the exact tier enforced there.
 
-const REACT_MODULE = "react";
 const GLOBAL_CONSTANTS = new Set(["undefined", "NaN", "Infinity"]);
 const DEPENDENCY_HOOKS = new Set(["useCallback", "useEffect", "useLayoutEffect", "useMemo"]);
 
-type FunctionNode = ESTree.ArrowFunctionExpression | ESTree.Function;
-type Identifier = Extract<Node, { type: "Identifier" }>;
-type StateSetter = { variable: Variable; declarator: ESTree.VariableDeclarator };
 type SetterCall = { setter: StateSetter; call: ESTree.CallExpression };
 type EffectScan = {
 	host: FunctionNode;
@@ -41,99 +47,6 @@ type EffectScan = {
 	guarded: boolean;
 };
 type ReadPath = { root: Variable; segments: string[] };
-
-function resolveVariable(sourceCode: SourceCode, identifier: Identifier): Variable | null {
-	let scope: Scope | null = sourceCode.getScope(identifier);
-	while (scope !== null) {
-		const variable = scope.set.get(identifier.name);
-		if (variable !== undefined) return variable;
-		scope = scope.upper;
-	}
-	return null;
-}
-
-// Oxlint can leave browser globals unresolved when no environment declares them.
-function isGlobal(sourceCode: SourceCode, identifier: Identifier): boolean {
-	const variable = resolveVariable(sourceCode, identifier);
-	return variable === null || variable.defs.length === 0;
-}
-
-function reactImportKind(
-	sourceCode: SourceCode,
-	identifier: ESTree.IdentifierReference,
-): { kind: "named"; name: string } | { kind: "namespace" } | null {
-	const variable = resolveVariable(sourceCode, identifier);
-	if (variable === null || variable.defs.length !== 1) return null;
-	const [definition] = variable.defs;
-	if (definition.type !== "ImportBinding") return null;
-	if (definition.parent?.type !== "ImportDeclaration") return null;
-	if (definition.parent.source.value !== REACT_MODULE) return null;
-	const specifier = definition.node;
-	if (specifier.type === "ImportSpecifier") {
-		const imported = specifier.imported;
-		return { kind: "named", name: imported.type === "Identifier" ? imported.name : imported.value };
-	}
-	if (
-		specifier.type === "ImportNamespaceSpecifier" ||
-		specifier.type === "ImportDefaultSpecifier"
-	) {
-		return { kind: "namespace" };
-	}
-	return null;
-}
-
-/** Names the React export a call target resolves to, through aliases and the namespace. */
-function reactExportName(sourceCode: SourceCode, callee: ESTree.Expression): string | null {
-	if (callee.type === "Identifier") {
-		const imported = reactImportKind(sourceCode, callee);
-		return imported?.kind === "named" ? imported.name : null;
-	}
-	if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier") return null;
-	if (reactImportKind(sourceCode, callee.object)?.kind !== "namespace") return null;
-	const property = callee.property;
-	if (!callee.computed) return property.type === "Identifier" ? property.name : null;
-	return property.type === "Literal" && typeof property.value === "string" ? property.value : null;
-}
-
-function isFunctionNode(node: Node): node is FunctionNode {
-	return (
-		node.type === "ArrowFunctionExpression" ||
-		node.type === "FunctionDeclaration" ||
-		node.type === "FunctionExpression"
-	);
-}
-
-function enclosingFunction(node: Node): FunctionNode | null {
-	let current: Node | null = node.parent;
-	while (current !== null) {
-		if (isFunctionNode(current)) return current;
-		current = current.parent;
-	}
-	return null;
-}
-
-/** Resolves a callee to the setter of a `[value, setValue] = useState(...)` declared in `host`. */
-function localStateSetter(
-	sourceCode: SourceCode,
-	callee: ESTree.Expression,
-	host: FunctionNode,
-): StateSetter | null {
-	if (callee.type !== "Identifier") return null;
-	const variable = resolveVariable(sourceCode, callee);
-	if (variable === null || variable.defs.length !== 1) return null;
-	const [definition] = variable.defs;
-	if (definition.type !== "Variable") return null;
-	const declarator = definition.node;
-	if (declarator.type !== "VariableDeclarator") return null;
-	if (declarator.id.type !== "ArrayPattern" || declarator.id.elements[1] !== definition.name) {
-		return null;
-	}
-	const init = declarator.init;
-	if (init?.type !== "CallExpression" || reactExportName(sourceCode, init.callee) !== "useState") {
-		return null;
-	}
-	return enclosingFunction(declarator) === host ? { variable, declarator } : null;
-}
 
 function isHookDependencyList(sourceCode: SourceCode, node: Node): boolean {
 	const call = node.parent;

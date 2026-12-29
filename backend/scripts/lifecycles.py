@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.db.models import ArtifactUploadSession, InboxItem, PrintJob
 from app.modules.ingestion.artifact_uploads.state import ARTIFACT_UPLOAD
-from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.modules.printing.job_lifecycle import PRINT_JOB
 
 GUIDE = Path(__file__).parents[2] / "docs" / "lifecycles.md"

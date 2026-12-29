@@ -23,6 +23,7 @@ import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import type { EditingBase } from "@/types/editing";
 import type { ModelProvenancePatch, ModelProvenanceRead, ModelRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export const sourceApi = {
   getProvenance: getModelProvenance,
@@ -78,7 +79,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const working = useRef(false);
   const reviewRequest = useRef<AbortController | null>(null);
   const [state, setState] = useState<EditingState>({ phase: "idle" });
@@ -87,17 +88,13 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   const [editDenied, setEditDenied] = useState(false);
   const active = session === currentSession;
   const query = useQuery({ ...provenanceOptions(id, api.getProvenance), enabled: active });
-  const isCurrent = useCallback(
-    () => mounted.current && session === getSessionVersion(),
-    [session],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  const isCurrent = useCallback(() => lifecycle.isCurrent(session), [lifecycle, session]);
+  useEffect(
+    () => () => {
       reviewRequest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
 
   const observedSourceEpoch = query.data?.edit_epoch ?? null;
   const observedModelEpoch =
