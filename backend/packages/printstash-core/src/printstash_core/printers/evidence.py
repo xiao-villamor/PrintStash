@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal, get_args
 
 from .catalog import PROVIDER_DEFINITIONS, SETUP_OPTIONS
 from .models import Capability, ProviderId
@@ -33,14 +34,15 @@ class Machine:
     lan_queue: bool = False
 
 
-ACTIONS = (
+TrackedAction = Literal[
     Capability.LIVE_STATUS,
     Capability.UPLOAD,
     Capability.START,
     Capability.PAUSE,
     Capability.RESUME,
     Capability.CANCEL,
-)
+]
+ACTIONS: tuple[TrackedAction, ...] = get_args(TrackedAction)
 
 LAN_QUEUE_PROVIDERS = frozenset(
     {

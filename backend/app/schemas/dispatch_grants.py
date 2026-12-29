@@ -1,16 +1,9 @@
 """Permission to send to one printer, and what has been tried on its machines."""
 
 from enum import StrEnum
-from typing import Annotated
 
-from printstash_core.printers import Capability
-from printstash_core.printers.evidence import ACTIONS, EvidenceLevel
-from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
-
-TrackedAction = Annotated[
-    Capability,
-    WithJsonSchema({"type": "string", "enum": [action.value for action in ACTIONS]}),
-]
+from printstash_core.printers.evidence import EvidenceLevel, TrackedAction
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DispatchGrantState(StrEnum):

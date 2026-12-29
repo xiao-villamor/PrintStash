@@ -116,6 +116,7 @@
               "resume",
               "cancel"
             ],
+            "title": "Action",
             "type": "string"
           },
           "level": {
@@ -5673,6 +5674,28 @@
         "title": "CandidateSelection",
         "type": "object"
       },
+      "Capability": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/Operation"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason"
+          }
+        },
+        "required": [
+          "operation",
+          "available",
+          "reason"
+        ],
+        "title": "Capability",
+        "type": "object"
+      },
       "CaptionPatch": {
         "additionalProperties": false,
         "properties": {
@@ -8914,7 +8937,7 @@
           },
           "capabilities": {
             "items": {
-              "$ref": "#/components/schemas/app__runtime__compute__contracts__Capability"
+              "$ref": "#/components/schemas/Capability"
             },
             "title": "Capabilities",
             "type": "array"
@@ -51142,51 +51165,6 @@
           "backfill"
         ],
         "title": "WorkPriority",
-        "type": "string"
-      },
-      "app__runtime__compute__contracts__Capability": {
-        "additionalProperties": false,
-        "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "operation": {
-            "$ref": "#/components/schemas/Operation"
-          },
-          "reason": {
-            "$ref": "#/components/schemas/Reason"
-          }
-        },
-        "required": [
-          "operation",
-          "available",
-          "reason"
-        ],
-        "title": "Capability",
-        "type": "object"
-      },
-      "printstash_core__printers__models__Capability": {
-        "description": "Provider action vocabulary shared by all transports.",
-        "enum": [
-          "start",
-          "pause",
-          "resume",
-          "cancel",
-          "live_status",
-          "upload",
-          "list_files",
-          "send_gcode",
-          "measured_consumption",
-          "delete_file",
-          "emergency_stop",
-          "server_info",
-          "server_config",
-          "printer_config",
-          "material_state",
-          "print_history"
-        ],
-        "title": "Capability",
         "type": "string"
       }
     },
