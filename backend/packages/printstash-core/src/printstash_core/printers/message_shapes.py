@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from .bambu_ams import AmsModel
 from .bambu_device import DeveloperMode, SpeedProfile, firmware_version, signal_dbm
-from .bambu_faults import FaultCause, FaultPart, FaultSeverity, code_word, fault_code
+from .bambu_faults import (
+    FaultCause,
+    FaultPart,
+    FaultSeverity,
+    MaintenanceTask,
+    code_word,
+    fault_code,
+)
+from .bambu_nozzles import NozzleSide, nozzle_state, packed_degrees
 from .models import CHAMBER_SENSOR
 from .print_stage import PrintStage
 from .redaction import Every, Flag, Number, OneOf, Reads, Record
@@ -25,6 +33,9 @@ _MATERIAL = OneOf(
     *("HIPS", "EVA", "PE", "PHA", ""),
 )
 _HEATER = Record({"temperature": _DEGREES, "target": _DEGREES, "power": _FRACTION})
+_NOZZLE = Record(
+    {"side": OneOf(*NozzleSide), "temperature": _DEGREES, "target": _DEGREES}
+)
 
 STATUS = Record(
     {
@@ -48,6 +59,9 @@ STATUS = Record(
         "virtual_sdcard": Record({"progress": _FRACTION, "is_active": Flag()}),
         "webhooks": Record({"state": OneOf("ready", "startup", "shutdown", "error")}),
         "extruder": _HEATER,
+        "temperature_sensor nozzle T0": _NOZZLE,
+        "temperature_sensor nozzle T1": _NOZZLE,
+        "toolhead": Record({"extruder": OneOf("extruder", "extruder1")}),
         "heater_bed": _HEATER,
         CHAMBER_SENSOR: _HEATER,
         "heater_generic chamber": _HEATER,
@@ -75,7 +89,16 @@ STATUS = Record(
                         }
                     ),
                     20,
-                )
+                ),
+                "maintenance": Every(
+                    Record(
+                        {
+                            "code": Reads(fault_code),
+                            "task": OneOf(*MaintenanceTask),
+                        }
+                    ),
+                    len(MaintenanceTask),
+                ),
             }
         ),
         "material_units": Record(
@@ -157,6 +180,24 @@ BAMBU_MESSAGE = Record(
                     }
                 ),
                 "vt_tray": _TRAY,
+                "device": Record(
+                    {
+                        "extruder": Record(
+                            {
+                                "state": Reads(nozzle_state),
+                                "info": Every(
+                                    Record(
+                                        {
+                                            "id": Number(0, 15),
+                                            "temp": Reads(packed_degrees),
+                                        }
+                                    ),
+                                    15,
+                                ),
+                            }
+                        )
+                    }
+                ),
             }
         ),
         "info": Record(

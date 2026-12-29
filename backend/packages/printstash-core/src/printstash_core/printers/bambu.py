@@ -62,6 +62,7 @@ from .bambu_feeds import (
     supported_printer,
     tray_state,
 )
+from .bambu_nozzles import NozzleReader
 from .bambu_run_state import (
     FAILURE_GRACE_S,
     RunEnding,
@@ -202,6 +203,7 @@ class BambuClient:
         self._stage = StageReader()
         self._faults = FaultReader()
         self._ams = AmsReader()
+        self._nozzles = NozzleReader()
         self._message_observer: MessageObserver | None = None
 
     def observe_messages(self, observer: MessageObserver) -> None:
@@ -855,6 +857,7 @@ class BambuClient:
         status |= self._faults.follow(print_report)
         status |= reported_device(print_report)
         status |= self._ams.follow(print_report, complete=full_status)
+        status |= self._nozzles.follow(print_report, complete=full_status)
         if isinstance(print_report, dict) and (
             "ams" in print_report or "vt_tray" in print_report
         ):

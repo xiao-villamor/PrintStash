@@ -17,7 +17,13 @@ import pytest
 from printstash_core.printers import PrintStage
 from printstash_core.printers.bambu_ams import AmsModel
 from printstash_core.printers.bambu_device import SpeedProfile
-from printstash_core.printers.bambu_faults import FaultCause, FaultPart, FaultSeverity
+from printstash_core.printers.bambu_faults import (
+    FaultCause,
+    FaultPart,
+    FaultSeverity,
+    MaintenanceTask,
+)
+from printstash_core.printers.bambu_nozzles import NozzleSide
 from printstash_core.printers.bambu_start_options import StartOption
 from printstash_core.printers.bambu_storage import CardFolder
 
@@ -71,7 +77,17 @@ class TestUnions:
         }
 
     @pytest.mark.parametrize(
-        "enum", [PrintStage, AmsModel, FaultSeverity, FaultPart, FaultCause], ids=str
+        "enum",
+        [
+            PrintStage,
+            AmsModel,
+            FaultSeverity,
+            FaultPart,
+            FaultCause,
+            MaintenanceTask,
+            NozzleSide,
+        ],
+        ids=str,
     )
     def test_lists_exactly_what_a_printer_reports(self, enum: type[Enum]) -> None:
         assert _union(enum.__name__, PRINTERS_TS) == {member.value for member in enum}
@@ -91,6 +107,14 @@ class TestUnions:
         assert advice == {
             f"remedy.{problem.value}" for problem in ConnectionProblem
         } | {"remedy.bambu_access_code"}
+
+    def test_every_maintenance_task_has_its_words(self) -> None:
+        words = {
+            key for key in json.loads(OBSERVED.read_text()) if "maintenance." in key
+        }
+        assert words == {f"maintenance.{task.value}" for task in MaintenanceTask} | {
+            "maintenance.title"
+        }
 
     def test_reads_only_literal_members(self, tmp_path: Path) -> None:
         source = tmp_path / "types.ts"

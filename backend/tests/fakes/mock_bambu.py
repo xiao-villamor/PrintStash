@@ -38,13 +38,18 @@ class FakePanel:
 
     ``None`` is a value the firmware does not report. ``functions`` is the
     printer's ``fun`` field, which carries Developer Mode. ``feeds`` holds the
-    connected AMS units.
+    connected AMS units. ``nozzles`` is the reading and target of each nozzle,
+    from the right one, on a printer with several. ``health`` lists the active
+    health messages by their two numbers.
     """
 
     light: bool | None = None
     speed_level: int | None = None
     functions: str | None = None
     feeds: list[dict[str, Any]] = field(default_factory=list)
+    nozzles: list[tuple[int, int]] = field(default_factory=list)
+    active_nozzle: int = 0
+    health: list[tuple[int, int]] = field(default_factory=list)
 
     def report(self) -> dict[str, Any]:
         shown: dict[str, Any] = {"ams": {"ams": self.feeds}}
@@ -55,7 +60,23 @@ class FakePanel:
             shown["spd_lvl"] = self.speed_level
         if self.functions is not None:
             shown["fun"] = self.functions
+        if self.nozzles:
+            shown |= self._nozzle_report()
+        shown["hms"] = [{"attr": part, "code": code} for part, code in self.health]
         return shown
+
+    def _nozzle_report(self) -> dict[str, Any]:
+        reading, target = self.nozzles[self.active_nozzle]
+        info = [
+            {"id": index, "temp": wanted << 16 | degrees}
+            for index, (degrees, wanted) in enumerate(self.nozzles)
+        ]
+        state = self.active_nozzle << 4 | len(self.nozzles)
+        return {
+            "nozzle_temper": reading,
+            "nozzle_target_temper": target,
+            "device": {"extruder": {"info": info, "state": state}},
+        }
 
 
 def _tray(index: int) -> dict[str, Any]:

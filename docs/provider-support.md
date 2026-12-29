@@ -164,6 +164,18 @@ is about and its code, with a link to Bambu Lab's page. A fact the printer does 
 **Not reported**. This follows the messages others have documented and has not
 been tried on a real Bambu printer.
 
+On a model with two nozzles, **Temperatures** shows the reading and the target
+of each, left and right, and which one is active when the printer reports it. A
+missing reading shows **Unavailable**. The curve and the telemetry history follow
+the active nozzle only. Other printers that report several tools, such as the
+Snapmaker U1, show each of their nozzles in the same place.
+
+Requests for upkeep, such as lubricating the lead screws or changing the air
+filter, are listed under **Maintenance**, apart from the faults. They stay until
+someone confirms them on the printer. PrintStash moves a message there only when
+Bambu publishes its code as a notification that asks for upkeep. Any other code
+stays a fault. Neither has been tried on a printer.
+
 The notice for a paused print names the cause the printer gives with its stage.
 Without one, the notice carries the code of the active print error, and its
 cause when Bambu publishes what the code means.
