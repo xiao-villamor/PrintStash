@@ -70,6 +70,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
+from .mock_material_stations import StationScene
 from .mock_moonraker_profiles import MoonrakerProfile, tool_reading
 from .print_sim import PrintSim
 from .printer_faults import ReportFault, ReportFeed, StartReply
@@ -112,6 +113,7 @@ class MockState:
         spool_grams: Sequence[float] = (1000.0,),
         controls: bool = False,
         profile: MoonrakerProfile | None = None,
+        station: StationScene | None = None,
     ) -> None:
         self._skipped = 0.0
         self.sim = PrintSim(
@@ -145,6 +147,10 @@ class MockState:
             "includes/disposable.cfg": b"# Disposable emulator configuration\r\n\r\n",
             "includes/read-only.conf": b"# Read-only emulator configuration\n",
         }
+        self.station: dict[str, dict[str, Any]] = {}
+        if station is not None:
+            self.station = station.objects()
+            self.config_files |= station.config_files()
         self.config_read_only = False
         self.config_read_only_files = {"includes/read-only.conf"}
         self.config_save_unconfirmed = False
@@ -487,6 +493,7 @@ class MockState:
                 "state": "ready" if self.ready else "shutdown",
                 "state_message": "Printer is ready" if self.ready else "Emergency stop",
             },
+            **self.station,
         }
         if objects is None:
             return status
@@ -596,6 +603,7 @@ def create_app(
     spool_grams: Sequence[float] = (1000.0,),
     controls: bool = False,
     profile: str | None = None,
+    station: str | None = None,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -614,6 +622,7 @@ def create_app(
         spool_grams=spool_grams,
         controls=controls,
         profile=MoonrakerProfile(profile) if profile is not None else None,
+        station=StationScene(station) if station is not None else None,
     )
     app = FastAPI()
 
@@ -1128,6 +1137,11 @@ def main() -> None:
     parser.add_argument("--print-seconds", type=float, default=5.0)
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--profile", choices=list(MoonrakerProfile))
+    parser.add_argument(
+        "--station",
+        choices=list(StationScene),
+        help="The material station the printer has, with what its slots hold.",
+    )
     parser.add_argument("--no-native-spoolman", action="store_true")
     parser.add_argument(
         "--no-history",
@@ -1214,6 +1228,7 @@ def main() -> None:
             spool_grams=args.spool_grams or (1000.0,),
             controls=args.controls,
             profile=args.profile,
+            station=args.station,
         )
         if args.camera:
             from .mock_camera import add_camera

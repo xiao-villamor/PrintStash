@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from printstash_core.printers.material_stations import STATION_STATUS_KEY
 from printstash_core.printers.models import (
     CHAMBER_HEATER,
     CHAMBER_SENSOR,
@@ -82,6 +83,8 @@ class _Printer:
                 "start_time": 1_700_000_000,
             }
             return httpx.Response(200, json={"result": {"jobs": [job]}})
+        if request.url.path == "/printer/objects/list":
+            return httpx.Response(200, json={"result": {"objects": ["print_stats"]}})
         assert request.url.path == "/printer/objects/query"
         return httpx.Response(200, json={"result": {"status": self.polls.pop(0)}})
 
@@ -102,6 +105,7 @@ async def _receive(client: MoonrakerClient, count: int) -> list[Status]:
     frames: list[Status] = []
 
     async def collect(status: Status) -> None:
+        status.pop(STATION_STATUS_KEY, None)
         frames.append(status)
         if len(frames) == count:
             stop.set()
@@ -157,6 +161,7 @@ class TestQueryStatus:
         assert [url.path for url in printer.requests] == [
             "/printer/objects/query",
             "/server/spoolman/spool_id",
+            "/printer/objects/list",
         ]
         assert dict(printer.requests[0].params) == {
             key: ",".join(fields or []) for key, fields in expected.items()
@@ -250,7 +255,7 @@ class TestQueryStatus:
                 "print_stats": {"state": "printing", "filename": "cube.gcode"},
                 "toolhead": {"extruder": "extruder2"},
                 "extruder2": {"temperature": 217},
-                "box": {"T1": {"state": "disconnect", "sn": "synthetic"}},
+                "exclude_object": {"objects": []},
             }
         )
 
@@ -261,7 +266,7 @@ class TestQueryStatus:
         assert status["extruder"]["temperature"] == 217
         assert status["print_stats"]["run_id"] == "00000A"
         assert status["material_slots"][0]["external_spool_id"] == 42
-        assert status["box"] == {"T1": []}
+        assert status["exclude_object"] == {"objects": []}
         assert [url.path for url in printer.requests] == [
             "/printer/objects/query",
             "/server/spoolman/spool_id",
@@ -415,6 +420,7 @@ class TestSubscribeStatus:
         frames: list[Status] = []
 
         async def collect(status: Status) -> None:
+            status.pop(STATION_STATUS_KEY, None)
             frames.append(status)
             if len(frames) == 1:
                 polled = await client.query_snapshot()
@@ -445,6 +451,7 @@ class TestSubscribeStatus:
         frames: list[Status] = []
 
         async def collect(status: Status) -> None:
+            status.pop(STATION_STATUS_KEY, None)
             frames.append(status)
             if len(frames) == 2:
                 stop.set()
@@ -475,6 +482,7 @@ class TestSubscribeStatus:
         frames: list[Status] = []
 
         async def collect(status: Status) -> None:
+            status.pop(STATION_STATUS_KEY, None)
             frames.append(status)
             if len(frames) == 2:
                 stop.set()
