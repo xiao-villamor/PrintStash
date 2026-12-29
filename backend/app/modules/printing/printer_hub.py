@@ -713,7 +713,7 @@ class PrinterHub:
         reported_stats = changes.get("print_stats", {})
         facts = _reconciliation_facts(print_stats, status, client)
         print_stats.pop("external_artifact_path", None)
-        ms_state, vault_status = derive_printer_status(snap)
+        ms_state, vault_status = derive_printer_status(snap, provider)
         if ms_state not in NO_ACTIVE_JOB_STATES:
             self._unsettled_idle.discard(printer_id)
         elif names_job_state(changes, snap):
@@ -1066,7 +1066,7 @@ class PrinterHub:
             )
             try:
                 await asyncio.to_thread(
-                    self._mark_status_db, printer_id, status, error, interval
+                    self._mark_status_db, printer_id, status, error, interval, now
                 )
             except Exception:
                 logger.exception(
@@ -1081,10 +1081,14 @@ class PrinterHub:
         status: PrinterStatus,
         error: str | None,
         interval: Interval | None = None,
+        asked_at: float | None = None,
     ) -> None:
         with self._session_factory.session() as session:
             p = spool_consumption.lock_printer(session, printer_id)
             if p is None or p.deleted_at is not None:
+                return
+            newest = self._last_status_write.get(printer_id)
+            if asked_at is not None and newest is not None and newest[2] > asked_at:
                 return
             prev_status = p.status
             now = utcnow()

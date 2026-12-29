@@ -17,7 +17,7 @@ from printstash_core.printers.models import telemetry_number
 from sqlalchemy import ColumnElement, true
 from sqlmodel import col
 
-from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
+from app.db.models import PrinterProvider, PrinterStatus, PrintJob, ProductionAttempt
 
 CLOCK_TOLERANCE = timedelta(seconds=15)
 """How far a printer's clock may differ from this server's.
@@ -62,8 +62,17 @@ TERMINAL_REPORT_STATES = frozenset(
 )
 
 
+def _is_only_the_last_result(snapshot: dict[str, dict[str, object]]) -> bool:
+    """Whether a Bambu printer shows a failed print and no fault that is still there.
+
+    It keeps FAILED until the next print and accepts that one. Without a list of
+    faults nothing says that the cause is gone.
+    """
+    return snapshot.get("faults", {}).get("active") == []
+
+
 def derive_printer_status(
-    snapshot: dict[str, dict[str, object]],
+    snapshot: dict[str, dict[str, object]], provider: PrinterProvider | None = None
 ) -> tuple[str, PrinterStatus]:
     """Derive coarse printer status from snapshot data.
 
@@ -73,6 +82,12 @@ def derive_printer_status(
     """
     print_state = str(snapshot.get("print_stats", {}).get("state") or "").lower()
     klipper = str(snapshot.get("webhooks", {}).get("state") or "").lower()
+    if (
+        provider is PrinterProvider.BAMBU_LAN
+        and print_state == "error"
+        and _is_only_the_last_result(snapshot)
+    ):
+        return print_state, PrinterStatus.READY
     if print_state and klipper not in _KLIPPER_NOT_READY:
         return print_state, _STATE_MAP.get(print_state, PrinterStatus.UNKNOWN)
     return print_state or klipper, _WEBHOOK_STATE_MAP.get(

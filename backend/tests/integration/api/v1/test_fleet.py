@@ -218,6 +218,49 @@ class TestCreateQueueJobRouting:
         assert queued.json()["printer_id"] == second.id
         assert queued.json()["blocked_reason"] == "default_printer_unavailable"
 
+    @pytest.mark.parametrize("strategy", ["manual", "default", "least_busy"])
+    def test_names_the_error_that_keeps_a_job_waiting(
+        self, client, auth_headers, db_session, make_printer, strategy
+    ):
+        printer = make_printer(status=PrinterStatus.ERROR, is_default=True)
+        artifact = a_gcode_artifact(db_session, "Waits for a person")
+
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": artifact.id,
+                "strategy": strategy,
+                **({"printer_id": printer.id} if strategy == "manual" else {}),
+            },
+        )
+
+        assert queued.status_code == 201
+        assert queued.json()["blocked_reason"] == "printer_reports_error"
+
+    @pytest.mark.parametrize(
+        ("drained", "other"),
+        [
+            pytest.param(True, None, id="also-drained"),
+            pytest.param(False, PrinterStatus.PRINTING, id="another-printer-works"),
+        ],
+    )
+    def test_an_error_is_not_named_when_it_is_not_what_blocks(
+        self, client, auth_headers, db_session, make_printer, drained, other
+    ):
+        make_printer(status=PrinterStatus.ERROR, drain_mode=drained)
+        if other is not None:
+            make_printer(status=other)
+        artifact = a_gcode_artifact(db_session, "Waits for something else")
+
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={"file_id": artifact.id, "strategy": "least_busy"},
+        )
+
+        assert queued.json()["blocked_reason"] == "no_eligible_printer"
+
     def test_blocks_routing_onto_a_printer_inside_a_maintenance_window(
         self,
         client: TestClient,

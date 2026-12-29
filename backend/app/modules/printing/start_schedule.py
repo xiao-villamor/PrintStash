@@ -68,6 +68,7 @@ MAX_AT_TIME = timedelta(days=366)
 MAX_CHEAPEST = timedelta(days=14)
 BED_NOT_RELEASED = "bed_release_required"
 KEPT_FOR_SCHEDULED_PRINT = "kept_for_scheduled_print"
+PRINTER_REPORTS_ERROR = "printer_reports_error"
 _REVISION_MARGIN = timedelta(minutes=1)
 WAITS_FOR_A_PRINTER = frozenset(
     {
@@ -76,6 +77,7 @@ WAITS_FOR_A_PRINTER = frozenset(
         "no_eligible_printer",
         BED_NOT_RELEASED,
         KEPT_FOR_SCHEDULED_PRINT,
+        PRINTER_REPORTS_ERROR,
     }
 )
 
