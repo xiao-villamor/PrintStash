@@ -1,8 +1,14 @@
 """Stock Creality WebSocket emulator with deterministic, step-by-step replay.
 
-Without a file listing it accepts no command. ``files`` lets it answer a listing
-request and a start, ``cfs`` connects a filament station, and
-``heartbeat_seconds`` closes a connection whose last heartbeat got no answer.
+Every message goes to every connected client, as the firmware does: one client's
+file listing reaches a monitor that never asked for it. No command gets a reply of
+its own. A start shows in the status a moment later. Pause, resume and stop show a
+transitional state at once, and the state they lead to when the test advances.
+
+``files`` lets it list and start a file, ``unindexed`` hides them from that many
+listings, ``cfs`` connects a filament station, ``heartbeat_seconds`` closes a
+connection whose last heartbeat got no answer, and ``drops_hurried_starts`` loses a
+start whose connection closes right behind it.
 """
 
 from __future__ import annotations
@@ -17,6 +23,10 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from .printer_traces import CREALITY_TRACES
 
+_ROOT_THAT_CLOSES = "/usr/data/"
+_HURRIED_S = 0.1
+_START_STEP_S = 0.05
+
 
 @dataclass
 class CrealityDevice:
@@ -24,12 +34,17 @@ class CrealityDevice:
     position: int = 0
     commands: int = 0
     connections: int = 0
+    connected: int = 0
     files: list[str] | None = None
+    unindexed: int = 0
     cfs: bool = False
     heartbeat_seconds: float | None = None
     heartbeats_answered: int = 0
     dropped: int = 0
+    drops_hurried_starts: bool = False
     starts: list[str] = field(default_factory=list)
+    controls: list[str] = field(default_factory=list)
+    broadcasts: list[dict[str, object]] = field(default_factory=list)
 
     def advance(self) -> bool:
         if self.position >= len(self.frames) - 1:
@@ -57,28 +72,86 @@ class CrealityDevice:
             report["cfsConnect"] = 1
         return report
 
-    def answer(self, message: str) -> dict[str, object] | None:
-        """The reply to one command, or None for a command it does not take."""
-        if self.files is None:
-            return None
-        params = json.loads(message)["params"]
-        if params.get("reqGcodeFile"):
-            return {"retGcodeFileInfo2": [{"path": path} for path in self.files]}
-        path = str(params.get("opGcodeFile", "")).removeprefix("printprt:")
-        if path not in self.files:
-            return None
-        self.starts.append(path)
-        self.frames = [
-            *self.frames[: self.position + 1],
-            {"state": 1, "printFileName": path, "printId": "900"},
-        ]
+    def _then(self, *frames: dict[str, object]) -> None:
+        self.frames = [*self.frames[: self.position + 1], *frames]
         self.position += 1
-        return {"opGcodeFile": "ok"}
+
+    def _control(self, params: dict[str, object]) -> bool:
+        state = self.greeting(self.position).get("state")
+        if "stop" in params and state in (1, 5, 6, 8):
+            self._then(
+                {"state": 7},
+                {"targetNozzleTemp": 0, "targetBedTemp0": 0},
+                {"state": 4},
+            )
+            self.controls.append("stop")
+        elif params.get("pause") == 1 and state == 1:
+            self._then({"state": 6}, {"state": 5})
+            self.controls.append("pause")
+        elif params.get("pause") == 0 and state == 5:
+            self._then({"state": 8}, {"state": 1})
+            self.controls.append("resume")
+        else:
+            return False
+        return True
+
+    def list_files(self) -> None:
+        shown = [] if self.unindexed else self.files or []
+        self.unindexed = max(self.unindexed - 1, 0)
+        self.broadcasts.append(
+            {
+                "retGcodeFileInfo2": [
+                    {
+                        "type": 8,
+                        "name": path.rpartition("/")[2],
+                        "path": path,
+                        "file_size": 4096,
+                        "timeCost": 600,
+                    }
+                    for path in shown
+                ]
+            }
+        )
+
+    async def begin(self, path: str) -> None:
+        self.starts.append(path)
+        self._then(
+            {"state": 9},
+            {"printStartTime": 1700000900, "printFileName": path},
+            {"printId": "900"},
+            {"state": 1},
+        )
+        for _ in range(3):
+            await asyncio.sleep(_START_STEP_S)
+            self.advance()
+
+    def take(self, message: str) -> str | None:
+        """Act on one command, and return the path of a start it asks for."""
+        command = json.loads(message)
+        params = command["params"]
+        if self.files is not None and params.get("reqGcodeFile"):
+            self.list_files()
+            return None
+        path = str(params.get("opGcodeFile", "")).removeprefix("printprt:")
+        if path in (self.files or ()):
+            return path
+        if not self._control(params):
+            self.commands += 1
+        return None
+
+
+async def _left_at_once(socket: WebSocket) -> bool:
+    try:
+        async with asyncio.timeout(_HURRIED_S):
+            return (await socket.receive())["type"] == "websocket.disconnect"
+    except TimeoutError:
+        return False
 
 
 def create_app(trace: str = "finish") -> tuple[FastAPI, CrealityDevice]:
     app = FastAPI()
     device = CrealityDevice(CREALITY_TRACES[trace])
+    prints: set[asyncio.Task[None]] = set()
 
     @app.get("/health")
     async def health() -> dict[str, object]:
@@ -92,46 +165,62 @@ def create_app(trace: str = "finish") -> tuple[FastAPI, CrealityDevice]:
     async def status(socket: WebSocket) -> None:
         await socket.accept()
         device.connections += 1
-        sent = device.position
-        answered = True
-        next_heartbeat = asyncio.get_running_loop().time()
+        device.connected += 1
         try:
-            if trace == "hi":
-                await socket.send_json({"connectionCount": 1})
-            await socket.send_json(device.greeting(sent))
-            while True:
-                while sent < device.position:
-                    sent += 1
-                    await socket.send_json(device.frames[sent])
-                now = asyncio.get_running_loop().time()
-                if device.heartbeat_seconds is not None and now >= next_heartbeat:
-                    if not answered:
-                        device.dropped += 1
-                        await socket.close(code=1001)
-                        return
-                    await socket.send_json({"ModeCode": "heart_beat"})
-                    answered = False
-                    next_heartbeat = now + device.heartbeat_seconds
-                try:
-                    async with asyncio.timeout(0.05):
-                        message = await socket.receive()
-                except TimeoutError:
-                    continue
-                if message["type"] == "websocket.disconnect":
-                    return
-                text = message.get("text")
-                if text == "ok":
-                    answered = True
-                    device.heartbeats_answered += 1
-                    continue
-                if text and (reply := device.answer(text)) is not None:
-                    await socket.send_json(reply)
-                    continue
-                device.commands += 1
-                await socket.close(code=1008)
-                return
+            await serve(socket)
         except WebSocketDisconnect:
             return
+        finally:
+            device.connected -= 1
+            device.broadcasts.append({"connectionCount": device.connected})
+
+    async def serve(socket: WebSocket) -> None:
+        sent = device.position
+        heard = len(device.broadcasts)
+        device.broadcasts.append({"connectionCount": device.connected})
+        answered = True
+        next_heartbeat = asyncio.get_running_loop().time()
+        if trace == "hi":
+            await socket.send_json({"connectionCount": 1})
+        await socket.send_json(device.greeting(sent))
+        while True:
+            while heard < len(device.broadcasts):
+                heard += 1
+                await socket.send_json(device.broadcasts[heard - 1])
+            while sent < device.position:
+                sent += 1
+                await socket.send_json(device.frames[sent])
+            now = asyncio.get_running_loop().time()
+            if device.heartbeat_seconds is not None and now >= next_heartbeat:
+                if not answered:
+                    device.dropped += 1
+                    await socket.close(code=1001)
+                    return
+                await socket.send_json({"ModeCode": "heart_beat"})
+                answered = False
+                next_heartbeat = now + device.heartbeat_seconds
+            try:
+                async with asyncio.timeout(0.05):
+                    message = await socket.receive()
+            except TimeoutError:
+                continue
+            if message["type"] == "websocket.disconnect":
+                return
+            text = message.get("text")
+            if text == "ok":
+                answered = True
+                device.heartbeats_answered += 1
+                continue
+            if text is None or (path := device.take(text)) is None:
+                continue
+            if device.drops_hurried_starts and await _left_at_once(socket):
+                return
+            job = asyncio.create_task(device.begin(path))
+            prints.add(job)
+            job.add_done_callback(prints.discard)
+            if path.startswith(_ROOT_THAT_CLOSES):
+                await socket.close(code=1000)
+                return
 
     return app, device
 

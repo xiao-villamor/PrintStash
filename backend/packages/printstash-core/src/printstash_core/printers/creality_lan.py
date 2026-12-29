@@ -6,7 +6,12 @@ import asyncio
 import inspect
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, aclosing
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    aclosing,
+    suppress,
+)
 from typing import Any, Literal, Protocol, Self
 from urllib.parse import urlsplit
 
@@ -63,9 +68,13 @@ _FIELDS = _MEASUREMENTS | {
 }
 
 
+_GCODE_ROOTS = ("/usr/data/printer_data/gcodes", "/mnt/UDISK/printer_data/gcodes")
+_FILE_LISTINGS = {"retGcodeFileInfo", "retGcodeFileInfo2"}
 _HEARTBEAT = "heart_beat"
 _ACKNOWLEDGEMENT = "ok"
 _FILE_LISTING_BYTES = 16 * 1024 * 1024
+_LISTING_RETRY_S = 1
+_UPLOAD_INDEXING_S = 8
 _START_PREPARATION_S = 12
 _START_CONFIRMATION_S = 12
 
@@ -159,11 +168,14 @@ def _filename(value: object) -> str | None:
     if not isinstance(value, str) or not value.isprintable() or len(value) > 4096:
         raise _invalid_response()
     name = value
-    for root in ("/usr/data/printer_data/gcodes/", "/mnt/UDISK/printer_data/gcodes/"):
-        if value.startswith(root):
-            name = value.removeprefix(root)
+    for root in _GCODE_ROOTS:
+        if value.startswith(f"{root}/"):
+            name = value.removeprefix(f"{root}/")
             break
-    if not name.strip() or name in (".", "..") or "/" in name or "\\" in name:
+    if "\\" in name or any(
+        not part.strip() or part in (".", "..")
+        for part in name.removeprefix("/").split("/")
+    ):
         raise _invalid_response()
     return name
 
@@ -331,6 +343,7 @@ class CrealityLanClient(MonitoringClient):
             "open_timeout": timeout,
             "close_timeout": close_timeout,
             "compression": None,
+            "max_size": _FILE_LISTING_BYTES,
         }
         if "proxy" in inspect.signature(connect).parameters:
             options["proxy"] = None
@@ -436,8 +449,7 @@ class CrealityLanClient(MonitoringClient):
 
 
 def _listed_path(frame: Mapping[str, object], name: str) -> str | None:
-    roots = ("/usr/data/printer_data/gcodes", "/mnt/UDISK/printer_data/gcodes")
-    allowed = {f"{root}/{name}" for root in roots}
+    allowed = {f"{root}/{name}" for root in _GCODE_ROOTS}
     files = frame.get("retGcodeFileInfo2")
     if isinstance(files, list):
         for entry in files:
@@ -451,26 +463,34 @@ def _listed_path(frame: Mapping[str, object], name: str) -> str | None:
     if isinstance(legacy, dict) and isinstance(entries := legacy.get("fileInfo"), str):
         for row in entries.split(";"):
             match row.split(":"):
-                case [root, filename, *_] if root in roots and filename == name:
+                case [root, filename, *_] if root in _GCODE_ROOTS and filename == name:
                     return f"{root}/{name}"
                 case _:
                     continue
     return None
 
 
-def _command_socket(url: str, **limits: int) -> AbstractAsyncContextManager[_Socket]:
-    options: dict[str, Any] = {"compression": None, "close_timeout": 1, **limits}
+def _command_socket(url: str) -> AbstractAsyncContextManager[_Socket]:
+    options: dict[str, Any] = {
+        "compression": None,
+        "close_timeout": 1,
+        "max_size": _FILE_LISTING_BYTES,
+    }
     if "proxy" in inspect.signature(connect).parameters:
         options["proxy"] = None
     return _connect_directly(creality_address(url), **options)
 
 
 async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) -> None:
-    """Confirm a command from a state change on the same connection."""
-    allowed, params, target = {
-        "pause": ({1}, {"pause": 1}, 5),
-        "resume": ({5}, {"pause": 0}, 1),
-        "cancel": ({1, 5}, {"stop": 1}, 4),
+    """Confirm a command from a state change on the same connection.
+
+    Parking, reheating or stopping can take a minute. The printer says at once that
+    it is carrying the command out, and that already proves it was taken.
+    """
+    allowed, params, taken = {
+        "pause": ({1}, {"pause": 1}, {5, 6}),
+        "resume": ({5}, {"pause": 0}, {1, 8}),
+        "cancel": (_ACTIVE, {"stop": 1}, {4, 7}),
     }[action]
     async with asyncio.timeout(12), _command_socket(url) as socket:
         greeting = await _readings(socket)
@@ -483,7 +503,7 @@ async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) 
             update = await _readings(socket)
             if _identity_changed(greeting, update):
                 raise _invalid_response()
-            if update.get("state") == target:
+            if update.get("state") in taken:
                 return
             if update.get("state") in _INACTIVE:
                 raise _invalid_response()
@@ -496,26 +516,44 @@ class StartNotSent(ProviderError):
         super().__init__(reason, code=reason)
 
 
+def _require_startable(frame: Mapping[str, object]) -> None:
+    if frame.get("state", 0) not in _INACTIVE:
+        raise StartNotSent(StartRefusal.BUSY)
+    if frame.get("cfsConnect"):
+        raise StartNotSent(FEED_MAPPING_UNSUPPORTED)
+
+
 async def _startable_path(socket: _Socket, name: str) -> str:
-    """The listed path of a file that a free printer can print unattended."""
-    asked = False
+    """The listed path of a file that a free printer can print unattended.
+
+    A listing can predate the upload: the printer had not indexed the file yet, or
+    it was answering another client. So a listing without the file is asked again.
+    """
+    greeting = await _receive(socket)
+    if "state" not in greeting:
+        raise _invalid_response()
+    _require_startable(greeting)
+    clock = asyncio.get_running_loop().time
+    give_up = clock() + _UPLOAD_INDEXING_S
     while True:
-        frame = await _receive(socket)
-        if not asked and "state" not in frame:
-            raise _invalid_response()
-        if frame.get("state", 0) not in _INACTIVE:
-            raise StartNotSent(StartRefusal.BUSY)
-        if frame.get("cfsConnect"):
-            raise StartNotSent(FEED_MAPPING_UNSUPPORTED)
-        if not asked:
-            await socket.send(
-                json.dumps({"method": "get", "params": {"reqGcodeFile": 1}})
-            )
-            asked = True
-        elif path := _listed_path(frame, name):
-            return path
-        elif "retGcodeFileInfo" in frame or "retGcodeFileInfo2" in frame:
-            raise StartNotSent(FileRefusal.NOT_VISIBLE)
+        await socket.send(json.dumps({"method": "get", "params": {"reqGcodeFile": 1}}))
+        retry_at: float | None = None
+        wait = asyncio.timeout_at(None)
+        try:
+            async with wait:
+                while True:
+                    frame = await _receive(socket)
+                    _require_startable(frame)
+                    if path := _listed_path(frame, name):
+                        return path
+                    if retry_at is None and frame.keys() & _FILE_LISTINGS:
+                        retry_at = clock() + _LISTING_RETRY_S
+                        if retry_at > give_up:
+                            raise StartNotSent(FileRefusal.NOT_VISIBLE)
+                        wait.reschedule(retry_at)
+        except TimeoutError:
+            if not wait.expired():
+                raise
 
 
 async def _prepare_start(
@@ -524,9 +562,7 @@ async def _prepare_start(
     """Everything before the start order, where any failure proves no start."""
     try:
         async with asyncio.timeout(_START_PREPARATION_S):
-            socket = await connections.enter_async_context(
-                _command_socket(url, max_size=_FILE_LISTING_BYTES)
-            )
+            socket = await connections.enter_async_context(_command_socket(url))
             return socket, await _startable_path(socket, name)
     except ConnectionClosed as exc:
         too_large = exc.sent is not None and exc.sent.code == CloseCode.MESSAGE_TOO_BIG
@@ -541,20 +577,28 @@ async def _prepare_start(
         raise StartNotSent(StartRefusal.NO_ANSWER) from exc
 
 
+async def _printing(url: str, name: str) -> None:
+    """Wait for the print to show. A reading that fails says nothing about it."""
+    client = CrealityLanClient(url)
+    async with asyncio.timeout(_START_CONFIRMATION_S):
+        while True:
+            with suppress(ProviderError):
+                snapshot = await client.query_snapshot()
+                if snapshot.state == "printing" and snapshot.filename == name:
+                    return
+            await asyncio.sleep(0.5)
+
+
 async def start_listed_file(url: str, name: str) -> None:
     """Issue one start only after seeing the exact name on the controller.
 
-    A connected CFS refuses every start: this route cannot choose its slots.
+    A connected CFS refuses every start: this route cannot choose its slots. The
+    connection stays open until the print shows, because a printer can lose a start
+    whose connection closes right behind it.
     """
     async with AsyncExitStack() as connections:
         socket, path = await _prepare_start(connections, url, name)
         await socket.send(
             json.dumps({"method": "set", "params": {"opGcodeFile": "printprt:" + path}})
         )
-    client = CrealityLanClient(url)
-    async with asyncio.timeout(_START_CONFIRMATION_S):
-        while True:
-            snapshot = await client.query_snapshot()
-            if snapshot.state == "printing" and snapshot.filename == name:
-                return
-            await asyncio.sleep(0.5)
+        await _printing(url, name)
