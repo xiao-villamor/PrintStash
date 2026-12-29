@@ -68,7 +68,8 @@ you added the printer. Other older jobs require a separate history import.
   printing. Creator 5 models can report four nozzle temperatures. A valid
   tool selection identifies the active nozzle. AD5X material slots share one
   nozzle. Negative chamber readings on Creator 5 are unavailable readings.
-- **Creality LAN** keeps the last reported fields across partial updates.
+- **Creality LAN** keeps the last reported fields across partial updates and
+  answers the printer's heartbeat, without which it can close the connection.
   At a new print, PrintStash can read one additional greeting to confirm
   counters omitted by the firmware. Print progress can fall after reaching
   100%. The printer's final state decides the outcome.
@@ -113,7 +114,7 @@ protocol tests use emulators. Physical firmware compatibility remains unverified
 
 | Integration | Queue delivery | Controls |
 | --- | --- | --- |
-| Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled | Pause, continue, cancel |
+| Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled. The start counts once the printer shows that file printing, within 15 seconds. | Pause, continue, cancel |
 | Creality K1 family, stock LAN | HTTP upload on port 80, then look up the exact file and start over WebSocket on port 9999 | Pause, resume, stop |
 | Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32 | M25, M24, M0 |
 | UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
@@ -142,6 +143,18 @@ VAULT_NATIVE_PRINTER_QUEUES='{"flashforge:7:http://forge.local:8898":"enabled","
 Remove an entry and recreate the services to disable dispatch. A changed
 address requires a new entry. Keep the existing connection available until
 outstanding jobs and holds have been resolved.
+
+A Flashforge printer can accept a start and not carry it out. If it does not show
+the file printing in time, the outcome is uncertain: check the printer, then
+resolve the job. The 15 seconds have not been measured on a printer. A model that
+reports leveling as another state may need longer.
+
+On a stock Creality printer, PrintStash reads the file list (up to 16 MiB) before
+the start. A busy printer, a missing file, a longer list or a printer that stops
+answering is reported as such, and nothing is started. When the printer reports a
+connected CFS, PrintStash never starts a print through this connection, not even
+one with a single filament: it cannot choose a CFS slot yet. The queued job waits
+with that reason. Start it on the printer. None of this has been tried on a printer.
 
 ## Sliced G-code archives (since 0.16.0)
 
@@ -913,7 +926,12 @@ Current behavior:
   session. PrintStash leaves the firmware configuration on disk untouched.
 - upload Vault G-code to Moonraker
 - optionally start a just-uploaded file
-- pause, resume, and cancel active prints
+- pause, resume, and cancel active prints. Moonraker answers each one when its
+  macro ends, so PrintStash waits up to 120 seconds. Until then it refuses other
+  controls for that printer, except the emergency stop, and starts no print on
+  it. Without an answer it says that the command is unconfirmed and never repeats
+  it: look at the printer. The proxy in the PrintStash image waits longer than
+  that. Behind your own reverse proxy, allow at least 150 seconds for a response
 - sync remote G-code file inventory
 - start an already-present remote G-code file
 - import matching print-history entries into a model's print history
@@ -1251,7 +1269,13 @@ support is documented separately below.
 
 If the start reply is lost, PrintStash keeps the printer reserved. A Carbon
 reply must include the integer `0` in `Ack` to confirm a start.
-An unexpected acknowledgement leaves the outcome uncertain. Check the
+Right after an upload the printer can answer that it cannot find the file
+(`Ack` `2` on the Carbon, error `1021` on the Carbon 2, both named in Elegoo's
+own SDK). Nothing began, so PrintStash checks that the printer is still free and
+asks again, up to five more times two seconds apart. After that the job fails
+with that reason, and you can retry it. This wait has not been tried on a printer.
+
+Any other unexpected acknowledgement leaves the outcome uncertain. Check the
 printer before using **Resolve print outcome** in the queue’s **Recent**
 view. An idle printer may already have finished the print.
 
@@ -1295,7 +1319,9 @@ validation is tracked [separately](#hardware-validation-log).
 ### Flashforge
 
 Run `printstash_core_testkit.mock_flashforge` with `--trace`. For a sequence,
-advance one reading with `POST /emulator/advance`.
+advance one reading with `POST /emulator/advance`. With
+`--start prints`, `ignores` or `refuses` it also takes uploads and answers a
+start that way. Those answers are synthetic.
 
 | Trace | Evidence |
 | --- | --- |
@@ -1308,8 +1334,10 @@ advance one reading with `POST /emulator/advance`.
 ### Creality
 
 Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
-the initial WebSocket greeting and subsequent changes without sending
-commands. The HTTP advance endpoint controls the emulator.
+the initial WebSocket greeting and subsequent changes, and sends only the answer
+to a heartbeat. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
+drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
+and start a file, and `--cfs` reports a connected CFS. Those three are synthetic.
 
 | Trace | Evidence |
 | --- | --- |

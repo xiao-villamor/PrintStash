@@ -1,13 +1,30 @@
-"""An observed Flashforge print reaches the fleet and Statistics over the real LAN adapter."""
+"""An observed Flashforge print reaches the fleet and Statistics over the real LAN adapter.
+
+A queued print counts as started once the printer shows it. A printer can accept a
+start and ignore it, and that job must hold the printer instead of looking started.
+"""
 
 import asyncio
 
 import pytest
 import pytest_asyncio
-from printstash_core_testkit.mock_flashforge import create_app
+from printstash_core.printers import native_queue
+from printstash_core_testkit.mock_flashforge import StartAnswer, create_app
+from pydantic import SecretStr
 
+from app.core.config import settings
+from app.db.models import (
+    PrinterDispatchLease,
+    PrinterProvider,
+    PrintJob,
+    PrintJobState,
+)
 from app.main import app
+from app.modules.printing.printer_jobs import dispatch_next
+from app.modules.printing.printer_provider import build_provider_registry
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests.e2e._native_monitors import observed_job, read
+from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.server import start_server
 
 
@@ -125,3 +142,96 @@ class TestFlashForge:
             while device.requests < 2:
                 await asyncio.sleep(0.05)
         assert await read(api, superuser_headers, f"printers/{printer_id}/jobs") == []
+
+
+class TestQueuedStart:
+    @pytest.fixture
+    def queued(self, api, superuser_headers, e2e_db, monkeypatch):
+        """Queue one job for an idle printer that answers a start this way."""
+        monkeypatch.setattr(native_queue, "_FLASHFORGE_START_S", 1)
+        emulator, device = create_app()
+        device.detail = {"status": "ready"}
+        server = start_server(emulator)
+
+        async def queue(answer: StartAnswer) -> PrintJob:
+            device.start_answer = answer
+            printer = build_printer(
+                e2e_db,
+                provider=PrinterProvider.FLASHFORGE,
+                flashforge_url=server.base_url,
+                flashforge_serial=device.serial,
+                flashforge_check_code=device.check_code,
+            )
+            monkeypatch.setitem(
+                settings.frozen.native_printer_queues,
+                f"flashforge:{printer.id}:{server.base_url}",
+                SecretStr("enabled"),
+            )
+            artifact = a_gcode_artifact(e2e_db, "Bracket")
+            get_backend().write_bytes(b"G28\n", artifact.path)
+            response = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={"file_id": artifact.id, "printer_id": printer.id},
+            )
+            assert response.status_code == 201, response.text
+            await dispatch_next(build_provider_registry())
+            return e2e_db.get_one(
+                PrintJob, response.json()["id"], populate_existing=True
+            )
+
+        yield device, queue
+        server.stop()
+
+    @pytest.mark.asyncio
+    async def test_records_a_start_the_printer_shows(self, e2e_db, queued):
+        device, queue = queued
+
+        job = await queue(StartAnswer.PRINTS)
+
+        assert (job.state, job.error) == (PrintJobState.STARTED, None)
+        assert device.starts == [job.remote_filename]
+        assert e2e_db.get(PrinterDispatchLease, job.printer_id) is None
+
+    @pytest.mark.asyncio
+    async def test_holds_the_printer_after_an_ignored_start(
+        self, api, superuser_headers, e2e_db, queued
+    ):
+        device, queue = queued
+
+        job = await queue(StartAnswer.IGNORES)
+
+        assert (job.state, job.error, job.retryable) == (
+            PrintJobState.FAILED,
+            "dispatch_outcome_unknown",
+            False,
+        )
+        assert e2e_db.get(PrinterDispatchLease, job.printer_id) is not None
+        retry = await api.post(
+            f"/api/v1/fleet/queue/{job.id}/retry", headers=superuser_headers
+        )
+        assert retry.status_code == 400
+        assert await dispatch_next(build_provider_registry()) is None
+        assert device.starts == [job.remote_filename]
+
+        resolved = await api.post(
+            f"/api/v1/fleet/queue/{job.id}/resolve-dispatch",
+            headers=superuser_headers,
+            json={"resolution": "did_not_print"},
+        )
+
+        assert resolved.status_code == 200, resolved.text
+        e2e_db.expire_all()
+        assert e2e_db.get(PrinterDispatchLease, job.printer_id) is None
+
+    @pytest.mark.asyncio
+    async def test_frees_the_printer_after_a_refused_start(self, e2e_db, queued):
+        _, queue = queued
+
+        job = await queue(StartAnswer.REFUSES)
+
+        assert (job.state, job.error) == (
+            PrintJobState.FAILED,
+            "provider_command_rejected",
+        )
+        assert e2e_db.get(PrinterDispatchLease, job.printer_id) is None

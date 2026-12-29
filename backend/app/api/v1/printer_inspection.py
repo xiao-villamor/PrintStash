@@ -28,6 +28,7 @@ from app.modules.printing.printer_provider import (
     PrinterProviderRegistry,
     get_provider_client,
 )
+from app.modules.printing.printer_refusals import failure_status
 from app.schemas.printer_inspection import (
     ActiveBedMesh,
     BedMeasurementAvailability,
@@ -189,5 +190,5 @@ async def send_klipper_command(
     try:
         await provider.run_gcode(payload.command)
     except ProviderError as exc:
-        raise HTTPException(502, detail=exc.code) from exc
+        raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     return Response(status_code=204)

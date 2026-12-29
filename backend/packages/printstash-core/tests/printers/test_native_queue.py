@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 
+from printstash_core.printers import native_queue
 from printstash_core.printers.models import (
     CrealityLanConfig,
     DuetConfig,
@@ -18,10 +19,35 @@ from printstash_core.printers.models import (
 from printstash_core.printers.native_queue import NativeQueue
 
 URL = "http://printer.local"
-FLASH = FlashForgeConfig(URL, "sn", "code")
+FLASH = FlashForgeConfig(URL, "TEST-5M", "pairing-1")
 DUET = DuetConfig(URL)
 RAISE = Raise3DConfig(URL, "secret")
 UM = UltiMakerConfig(URL)
+
+
+class AcceptingFlashForge:
+    """Accepts every start, then shows these readings; None is a lost reply."""
+
+    def __init__(self, *readings: tuple[str, str] | None, always=None) -> None:
+        self.readings = list(readings)
+        self.always = always
+        self.starts = 0
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/printGcode":
+            self.starts += 1
+            return httpx.Response(200, json={"code": 0})
+        reading = self.readings.pop(0) if self.readings else self.always
+        if reading is None:
+            raise httpx.ReadTimeout("no answer")
+        status, name = reading
+        return httpx.Response(
+            200,
+            json={"code": 0, "detail": {"status": status, "printFileName": name}},
+        )
+
+    def queue(self) -> NativeQueue:
+        return NativeQueue(FLASH, "enabled", transport=httpx.MockTransport(self.answer))
 
 
 class TestNativeQueue:
@@ -45,9 +71,13 @@ class TestNativeQueue:
                     json={
                         "code": 0,
                         "detail": {
-                            "status": {3: "pause", 4: "printing", 5: "cancel"}[
-                                len(calls)
-                            ]
+                            "status": {
+                                2: "heating",
+                                3: "pause",
+                                4: "printing",
+                                5: "cancel",
+                            }[len(calls)],
+                            "printFileName": "cube.gcode",
                         },
                     },
                 )
@@ -250,6 +280,55 @@ class TestNativeQueue:
             await NativeQueue(DUET, "enabled").submit(
                 tmp_path / "cube.gcode", "cube.gcode"
             )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "readings",
+        [
+            pytest.param([("printing", "part.gcode")], id="at-once"),
+            pytest.param([("heating", "part.gcode")], id="heating"),
+            pytest.param(
+                [("completed", "part.gcode"), ("busy", ""), ("printing", "part.gcode")],
+                id="after-the-previous-run",
+            ),
+            pytest.param([None, ("printing", "part.gcode")], id="after-a-lost-reading"),
+        ],
+    )
+    async def test_confirms_a_flashforge_start_once_it_prints(
+        self, monkeypatch, readings
+    ):
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        device = AcceptingFlashForge(*readings)
+
+        await device.queue().start("part.gcode")
+
+        assert device.starts == 1
+        assert not device.readings
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reading",
+        [
+            pytest.param(("ready", ""), id="ignored"),
+            pytest.param(("completed", "part.gcode"), id="previous-run"),
+            pytest.param(("printing", "other.gcode"), id="another-file"),
+            pytest.param(("printing", ""), id="unnamed"),
+            pytest.param(("busy", "part.gcode"), id="busy"),
+            pytest.param(None, id="unreachable"),
+        ],
+    )
+    async def test_a_flashforge_start_never_seen_printing_is_uncertain(
+        self, monkeypatch, reading
+    ):
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        monkeypatch.setattr(native_queue, "_FLASHFORGE_START_S", 0.05)
+        device = AcceptingFlashForge(always=reading)
+
+        with pytest.raises(ProviderError) as error:
+            await device.queue().start("part.gcode")
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert device.starts == 1
 
     @pytest.mark.asyncio
     async def test_waits_for_confirmed_flashforge_state(self):

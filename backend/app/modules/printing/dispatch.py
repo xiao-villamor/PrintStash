@@ -12,7 +12,12 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from printstash_core.gcode import declared_print_artifact_format
-from printstash_core.printers import LastRun, PrintArtifactFormat, StartRefusal
+from printstash_core.printers import (
+    FileRefusal,
+    LastRun,
+    PrintArtifactFormat,
+    StartRefusal,
+)
 from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 from sqlmodel import Session
 
@@ -591,6 +596,7 @@ def _transfer_error_kind(code: str) -> ErrorKind:
         "print_artifact_extension_mismatch": ErrorKind.INVALID,
         "artifact_format_not_supported": ErrorKind.CONFLICT,
         **dict.fromkeys(StartRefusal, ErrorKind.CONFLICT),
+        **dict.fromkeys(FileRefusal, ErrorKind.CONFLICT),
         dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
         dispatch_leases.REVISION_UNAVAILABLE: ErrorKind.CONFLICT,
         materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,

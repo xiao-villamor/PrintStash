@@ -30,6 +30,8 @@
 - **Files for another printer.** The queue sends a file only to a printer it was sliced for, and says so while it waits. If you choose another of your printers, PrintStash asks first.
 - **Prints started at the printer.** The queue waits for that part too before it starts the next print, when the printer waits for its bed. Adding a printer now asks about this. [Waiting for the bed](docs/provider-support.md#waiting-for-the-bed)
 - **Creality CFS.** The queue no longer starts a file with several filaments on a printer with a CFS, where the wrong slot could feed it.
+- **Slow Klipper macros.** Pause, resume and cancel wait up to two minutes for the printer's macro instead of failing early. A second command is refused meanwhile, and a lost answer is shown as not confirmed. [Moonraker](docs/provider-support.md#moonraker--klipper)
+- **Starts that did not happen.** A Flashforge start counts only once the printer shows the file printing, an Elegoo start waits until the printer sees the file it just received, and stock Creality printers stay connected and list large file stores. A stock Creality printer with a CFS is never started, because PrintStash cannot choose its slot. None of this has been tried on a printer.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.

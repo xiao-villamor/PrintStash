@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from printstash_core.printers import (
+    FileRefusal,
     LastRun,
     ProviderCapabilities,
     ProviderError,
@@ -19,6 +20,7 @@ from printstash_core.printers.bambu_answers import (
     require_unsigned_commands,
 )
 from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
+from printstash_core.printers.models import FEED_MAPPING_UNSUPPORTED
 
 from app.modules.printing.printer_provider import (
     StatusClient,
@@ -91,8 +93,10 @@ def proves_no_start(code: str) -> bool:
             REFUSED_BY_THE_PRINTER,
             "provider_storage_changed",
             START_OPTION_UNSUPPORTED,
+            FEED_MAPPING_UNSUPPORTED,
         }
         or code in StartRefusal
+        or code in FileRefusal
         or code in CommandRefusal
     )
 

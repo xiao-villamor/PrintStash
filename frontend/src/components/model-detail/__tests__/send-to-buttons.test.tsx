@@ -970,6 +970,8 @@ describe("SendToQueue", () => {
     "printer_not_ready",
     "printer_busy",
     "printer_did_not_answer",
+    "printer_file_not_visible",
+    "printer_file_list_too_large",
     "dispatch_interrupted_before_start",
     "feed_spool_mapping_conflict",
   ])("keeps a %s refusal as the only retry after a partial verified start", async (refusal) => {

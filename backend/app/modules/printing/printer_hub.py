@@ -317,6 +317,17 @@ class PrinterHub:
             except Exception:  # noqa: BLE001 — best-effort initial send; drop on failure
                 pass
 
+    def last_pause_asked(self, printer_id: int) -> float | None:
+        """When a person pressed the pause that no report has shown yet."""
+        return self._runs.pauses_asked.get(printer_id)
+
+    def restore_pause(self, printer_id: int, asked: float | None) -> None:
+        """The newest press never left, so what was pressed before still counts."""
+        if asked is None:
+            self.forget_pause(printer_id)
+        else:
+            self._runs.pauses_asked[printer_id] = asked
+
     def pause_asked(self, printer_id: int) -> None:
         """A person pauses this print now, so the pause is no news to anybody."""
         self._runs.pauses_asked[printer_id] = time.monotonic()

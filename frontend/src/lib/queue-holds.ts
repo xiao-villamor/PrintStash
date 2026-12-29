@@ -3,6 +3,13 @@ import { uiText } from "@/lib/locale";
 /** A restored job waits for an operator: the backup cannot know what printed after it. */
 export const RESTORED_FROM_BACKUP = "restored_from_backup";
 
+const FILE_REFUSALS = new Set(["printer_file_not_visible", "printer_file_list_too_large"]);
+
+/** A start stopped by the printer's own file list, which a person can retry. */
+export function isFileRefusal(code: string): boolean {
+  return FILE_REFUSALS.has(code);
+}
+
 export function queueHoldLabel(code: string): string {
   switch (code) {
     case RESTORED_FROM_BACKUP:

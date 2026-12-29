@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from printstash_core.printers import LastRun
+from printstash_core.printers import FileRefusal, LastRun
 from sqlalchemy import delete
 from sqlmodel import select
 
@@ -287,6 +287,38 @@ class TestDispatchReadiness:
 
         _answer(commands, provider, "standby", "standby")
         assert _dispatch_next(app) == job_id
+
+    @pytest.mark.parametrize("refusal", FileRefusal)
+    @pytest.mark.parametrize("route", ["send", "start"])
+    def test_http_says_why_the_printer_could_not_find_the_file(
+        self, commands, deliver, db_session, refusal, route
+    ):
+        commands.start.side_effect = ProviderError(refusal, code=refusal)
+        commands.query_status.return_value = _status("standby")
+
+        response = deliver(route, PrinterProvider.ELEGOO_CENTAURI)
+
+        assert (response.status_code, response.json()["detail"]) == (409, refusal)
+        job = db_session.exec(select(PrintJob)).one()
+        assert (job.state, job.error) == (PrintJobState.FAILED, refusal)
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize("refusal", FileRefusal)
+    def test_queue_frees_a_printer_that_could_not_find_the_file(
+        self, commands, deliver, db_session, refusal
+    ):
+        commands.start.side_effect = ProviderError(refusal, code=refusal)
+        commands.query_status.return_value = _status("standby")
+
+        deliver("queue", PrinterProvider.ELEGOO_CENTAURI)
+
+        job = db_session.exec(select(PrintJob)).one()
+        assert (job.state, job.error, job.retryable) == (
+            PrintJobState.FAILED,
+            refusal,
+            True,
+        )
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
     @pytest.mark.parametrize(
         "provider", sorted(MONITORING_PROVIDERS), ids=lambda p: p.value
