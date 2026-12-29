@@ -1002,6 +1002,40 @@ class TestStatusOrder:
         assert printer.status is PrinterStatus.ERROR
 
 
+class TestReadyAfterAPrint:
+    @pytest.mark.parametrize("end", ["complete", "error"])
+    @pytest.mark.asyncio
+    async def test_the_queue_never_sees_it_ready_before_its_bed_is_held(
+        self, hub, make_printer, db_session, monkeypatch, end
+    ):
+        """A print started at the printer has no queue claim that keeps others off."""
+        printer = make_printer(
+            provider=PrinterProvider.BAMBU_LAN, operator_release_required=True
+        )
+        write = hub._mark_status_db
+        takes_work = []
+
+        def look_after_writing(printer_id, *rest):
+            write(printer_id, *rest)
+            with hub._session_factory.session() as session:
+                takes_work.extend(fleet.printers_ready_for_work(session, [printer_id]))
+
+        monkeypatch.setattr(hub, "_mark_status_db", look_after_writing)
+
+        for state in ("printing", end):
+            await hub._handle_status(
+                printer.id,
+                {
+                    "print_stats": {"state": state, "filename": "cube.gcode"},
+                    "faults": {"active": [], "maintenance": []},
+                },
+                provider=printer.provider,
+            )
+
+        db_session.refresh(printer)
+        assert (printer.status, takes_work) == (PrinterStatus.READY, [])
+
+
 class TestStateMapping:
     def test_state_map_values(self):
         from app.modules.printing.printer_reports import (

@@ -254,6 +254,21 @@ def _add_provisional_start(
         facts["_moonraker_pending_terminal"] = True
 
 
+def _completion_usage(
+    facts: dict[str, object],
+    window: SpoolUsageWindow | None,
+    filename: str | None,
+    reported_stats: dict[str, object],
+) -> UsageEvidence:
+    """What a completed print used, by its watched window or by its last report."""
+    if window is None:
+        return unwatched_completion_evidence(filename, reported_stats)
+    usage = window.completion_evidence(reported_stats)
+    if usage.observed is not None:
+        facts["filament_used"] = usage.observed.used_mm
+    return usage
+
+
 def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
     return window.pending_start is None or (
         ensure_utc(received_at) - ensure_utc(window.pending_start[1])
@@ -823,24 +838,23 @@ class PrinterHub:
             window, new_usage_start = self._usage.observe(
                 printer_id, connection, ms_state, filename, reported_stats
             )
-        await self._mark_status(
-            printer_id, vault_status, error=None, idle_session=idle_session
+        mark_status = partial(
+            self._mark_status, printer_id, vault_status, idle_session=idle_session
         )
-        usage = UsageEvidence()
+        is_ready = vault_status is PrinterStatus.READY
+        if not is_ready:
+            await mark_status()
         if window is not None:
             _add_provisional_start(
                 facts, window, ms_state, resumed=active and is_bootstrap
             )
-            if ms_state == "complete":
-                usage = window.completion_evidence(reported_stats)
-                if usage.observed is not None:
-                    facts["filament_used"] = usage.observed.used_mm
-        elif (
+        usage = UsageEvidence()
+        if (
             provider is PrinterProvider.MOONRAKER
             and connection is not None
             and ms_state == "complete"
         ):
-            usage = unwatched_completion_evidence(filename, reported_stats)
+            usage = _completion_usage(facts, window, filename, reported_stats)
         reconcile = self._sync_active_job
         if run_changed and (prusa_result or provider in MONITORING_PROVIDERS):
             if active:
@@ -855,6 +869,8 @@ class PrinterHub:
             or printer_id in self._unsettled_idle
             else None
         )
+        if is_ready:
+            await mark_status()
         if (
             window is not None
             and window.pending_start is None
@@ -1098,7 +1114,7 @@ class PrinterHub:
         printer_id: int,
         status: PrinterStatus,
         *,
-        error: str | None,
+        error: str | None = None,
         idle_session: idle.IdleSession | None = None,
     ) -> None:
         """Write a status that is new or due; one that failed is due at once.
