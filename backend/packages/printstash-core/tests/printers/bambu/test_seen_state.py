@@ -234,6 +234,18 @@ class TestDevice:
     def test_reads_whether_commands_need_a_signature(self, functions, mode):
         assert _read({"fun": functions})[0]["device"] == {"developer_mode": mode}
 
+    def test_reads_both_lights_of_a_printer_that_has_two(self):
+        lights = [
+            {"node": "chamber_light", "mode": "on"},
+            {"node": "chamber_light2", "mode": "off"},
+        ]
+        assert _read({"lights_report": lights})[0]["device"] == {
+            "lights": [
+                {"light": "chamber", "on": True},
+                {"light": "chamber_2", "on": False},
+            ]
+        }
+
     @pytest.mark.parametrize(("mode", "on"), [("on", True), ("off", False)])
     def test_reads_the_chamber_light(self, mode, on):
         lights = [

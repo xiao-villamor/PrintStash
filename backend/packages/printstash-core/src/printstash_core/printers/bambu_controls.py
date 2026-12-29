@@ -94,8 +94,10 @@ class Command:
 
 
 def light_command(sequence_id: str, light: PrinterLight, on: bool) -> Command:
+    """Switch one light. Without Developer Mode the printer has the last word."""
+
     def allowed(report: Mapping[str, Any]) -> None:
-        require_control(report)
+        _state(report)
         if light not in reported_lights(report):
             raise refuse(ControlRefusal.NO_LIGHT)
 

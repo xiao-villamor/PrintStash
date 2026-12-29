@@ -34370,7 +34370,8 @@
       },
       "PrinterLight": {
         "enum": [
-          "chamber"
+          "chamber",
+          "chamber_2"
         ],
         "title": "PrinterLight",
         "type": "string"

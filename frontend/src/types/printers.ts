@@ -381,7 +381,7 @@ export type StartOption =
 /** What someone decided about a start. An absent option is the printer's decision. */
 export type StartOptions = Partial<Record<StartOption, boolean>>;
 
-export type PrinterLight = "chamber";
+export type PrinterLight = "chamber" | "chamber_2";
 
 export type PrinterLightState = { light: PrinterLight; on: boolean };
 

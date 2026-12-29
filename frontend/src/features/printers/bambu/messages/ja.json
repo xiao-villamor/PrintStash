@@ -1,7 +1,9 @@
 {
   "controls.title": "ライトと速度",
   "light.chamber": "チャンバーライト",
+  "light.chamber_2": "2 番目のチャンバーライト",
   "controls.speed": "印刷速度",
+  "controls.speed_locked": "速度を変更するには、プリンターで Developer Mode をオンにしてください。",
   "controls.waiting": "プリンターの状態の報告を待っています。",
   "controls.idle": "速度は印刷中に変更できます。",
   "speed.silent": "サイレント",

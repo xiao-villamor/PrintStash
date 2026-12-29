@@ -5,7 +5,7 @@
   "bambu_command_not_accepted": "L’imprimante n’a pas accepté la commande. Vérifiez que LAN Only et Developer Mode sont activés, puis réessayez.",
   "bambu_command_outcome_unknown": "L’imprimante n’a pas confirmé la commande. Vérifiez l’imprimante avant de réessayer.",
   "bambu_state_unknown": "L’imprimante n’a pas indiqué son état, rien n’a donc été envoyé. Réessayez dans un instant.",
-  "bambu_developer_mode_off": "Developer Mode est désactivé sur l’imprimante : PrintStash peut seulement l’observer.",
+  "bambu_developer_mode_off": "Developer Mode est désactivé sur l’imprimante : PrintStash ne peut contrôler ni ses impressions ni ses fichiers.",
   "bambu_not_printing": "L’imprimante n’imprime pas, rien n’a donc été envoyé.",
   "bambu_printing": "L’imprimante est en cours d’impression. Supprimez le fichier une fois l’impression terminée.",
   "bambu_light_not_reported": "L’imprimante n’indique pas de lumière de chambre.",

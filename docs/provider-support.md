@@ -1008,7 +1008,7 @@ printer the first time you use each one.
 
 | Action | Where | When PrintStash sends it | Status |
 | --- | --- | --- | --- |
-| Turn the chamber light on or off | Printer page, **Status** | The printer reports a light | Implemented, not tested on a printer |
+| Turn each chamber light on or off | Printer page, **Status** | The printer reports the light | Implemented, not tested on a printer |
 | Set the speed to Silent, Standard, Sport or Ludicrous | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
 | Pause, resume, cancel | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
 | Choose start options | Prepare print, Add to queue, **Files → Start** | With the start | Implemented, not tested on a printer |
@@ -1022,8 +1022,14 @@ nothing and says so. It also sends nothing when the printer already shows what
 you asked for. Each command is sent once. If the printer does not confirm it,
 the outcome is unknown: look at the printer before you try again.
 
-Without Developer Mode the controls stay visible, closed, and say why. Firmware
-that does not report Developer Mode accepts or refuses the command itself.
+Without Developer Mode the controls of the print stay visible, closed, and say
+why. The light stays open: PrintStash sends its command and the printer accepts it
+or not. If nothing confirms the change, PrintStash says so. Firmware that does not
+report Developer Mode accepts or refuses each command itself.
+
+A printer that reports two chamber lights, as the H2 series does, has one switch
+for each. That the light works without Developer Mode comes from public descriptions
+of the protocol and was not tried on a printer.
 
 **Start options.** Each option is **Printer decides**, **On** or **Off**.
 **Printer decides** sends nothing about it. The dialogs offer options only for a
@@ -1047,7 +1053,7 @@ H2, P2S and X2D printers can store files in their internal memory. PrintStash
 reads only what the printer offers over FTPS, so those files may not appear.
 
 API clients send `POST /api/v1/printers/{printer_id}/light` with
-`{"light": "chamber", "on": true}`,
+`{"light": "chamber", "on": true}` (`chamber_2` is the second light),
 `POST /api/v1/printers/{printer_id}/speed-profile` with `{"profile": "silent"}`,
 and `start_options` such as `{"timelapse": true}` with a start or a queued job.
 `GET /api/v1/printers/{printer_id}/card/{folder}` lists `root`, `models` or

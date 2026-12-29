@@ -90,6 +90,7 @@ class PrinterControl(StrEnum):
 
 class PrinterLight(StrEnum):
     CHAMBER = "chamber"
+    CHAMBER_2 = "chamber_2"
 
 
 class SpeedProfile(StrEnum):

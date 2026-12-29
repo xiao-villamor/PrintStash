@@ -2793,7 +2793,9 @@ describe("PrinterDetailPage", () => {
       expect(job.getByRole("button", { name: "Pause" })).toBeDisabled();
       expect(job.getByRole("button", { name: "Cancel" })).toBeDisabled();
       expect(
-        job.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+        job.getByText(
+          "Developer Mode is off on the printer, so PrintStash cannot control its prints or files.",
+        ),
       ).toBeVisible();
     });
 
@@ -2808,7 +2810,9 @@ describe("PrinterDetailPage", () => {
       expect(await inspector.findByRole("button", { name: "Delete" })).toBeDisabled();
       expect(inspector.getByRole("button", { name: "Download" })).toBeEnabled();
       expect(
-        inspector.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+        inspector.getByText(
+          "Developer Mode is off on the printer, so PrintStash cannot control its prints or files.",
+        ),
       ).toBeVisible();
     });
 

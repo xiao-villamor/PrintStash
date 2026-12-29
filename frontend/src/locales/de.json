@@ -5,7 +5,7 @@
   "bambu_command_not_accepted": "Der Drucker hat den Befehl nicht angenommen. Prüfe, ob LAN Only und Developer Mode aktiviert sind, und versuche es erneut.",
   "bambu_command_outcome_unknown": "Der Drucker hat den Befehl nicht bestätigt. Sieh am Drucker nach, bevor du es erneut versuchst.",
   "bambu_state_unknown": "Der Drucker hat seinen Status nicht gemeldet, deshalb wurde nichts gesendet. Versuche es gleich noch einmal.",
-  "bambu_developer_mode_off": "Developer Mode ist am Drucker ausgeschaltet, deshalb kann PrintStash nur zusehen.",
+  "bambu_developer_mode_off": "Developer Mode ist am Drucker ausgeschaltet, deshalb kann PrintStash seine Drucke und Dateien nicht steuern.",
   "bambu_not_printing": "Der Drucker druckt nicht, deshalb wurde nichts gesendet.",
   "bambu_printing": "Der Drucker druckt gerade. Lösche die Datei, wenn er fertig ist.",
   "bambu_light_not_reported": "Der Drucker meldet kein Bauraumlicht.",

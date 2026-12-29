@@ -63,6 +63,35 @@ class TestSetLight:
         assert reply.status_code == 200, reply.text
         assert emulated.panel.light is True
 
+    def test_switches_the_second_light_alone(self, client, operator, printer, emulated):
+        emulated.panel.second_light = False
+
+        reply = client.post(
+            f"/api/v1/printers/{printer.id}/light",
+            json={"light": "chamber_2", "on": True},
+            headers=operator,
+        )
+
+        assert reply.status_code == 200, reply.text
+        assert (emulated.panel.light, emulated.panel.second_light) == (False, True)
+
+    def test_reports_a_light_that_the_printer_did_not_confirm(
+        self, client, operator, printer, tmp_path, monkeypatch
+    ):
+        with emulated_printer(monkeypatch, tmp_path, acknowledge_only=True) as bambu:
+            bambu.panel.functions = SIGNED_COMMANDS_ONLY
+            reply = client.post(
+                f"/api/v1/printers/{printer.id}/light",
+                json={"light": "chamber", "on": True},
+                headers=operator,
+            )
+
+        assert (reply.status_code, reply.json()["detail"]) == (
+            502,
+            "bambu_command_outcome_unknown",
+        )
+        assert len(bambu.sent("system")) == 1
+
     def test_refuses_a_viewer(self, client, db_session, printer, emulated):
         viewer = user_headers(db_session, "viewer")
         grant_printer(db_session, "viewer", printer, PrinterRole.VIEW)
@@ -82,10 +111,6 @@ class TestSetLight:
             (
                 _status(lights_report=[{"node": "chamber_light", "mode": "off"}]),
                 "bambu_state_unknown",
-            ),
-            (
-                _status(gcode_state="IDLE", fun=SIGNED_COMMANDS_ONLY),
-                "bambu_developer_mode_off",
             ),
             (_status(gcode_state="IDLE"), "bambu_light_not_reported"),
         ],
@@ -141,6 +166,24 @@ class TestSetSpeedProfile:
         assert (reply.status_code, reply.json()["detail"]) == (
             409,
             "bambu_not_printing",
+        )
+        assert emulated.sent("print") == []
+
+    def test_refuses_a_printer_without_developer_mode(
+        self, client, operator, printer, emulated
+    ):
+        emulated.sim.start("part.gcode")
+        emulated.panel.functions = SIGNED_COMMANDS_ONLY
+
+        reply = client.post(
+            f"/api/v1/printers/{printer.id}/speed-profile",
+            json={"profile": "sport"},
+            headers=operator,
+        )
+
+        assert (reply.status_code, reply.json()["detail"]) == (
+            409,
+            "bambu_developer_mode_off",
         )
         assert emulated.sent("print") == []
 

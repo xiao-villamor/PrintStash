@@ -1,7 +1,9 @@
 {
   "controls.title": "灯光与速度",
   "light.chamber": "机箱灯",
+  "light.chamber_2": "第二个机箱灯",
   "controls.speed": "打印速度",
+  "controls.speed_locked": "要更改速度，请在打印机上开启开发者模式。",
   "controls.waiting": "正在等待打印机报告状态。",
   "controls.idle": "打印过程中可以更改速度。",
   "speed.silent": "静音",

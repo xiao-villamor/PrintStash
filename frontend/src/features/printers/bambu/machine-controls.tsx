@@ -50,10 +50,11 @@ export default function MachineControls({
   const state = snapshot.print_stats?.state;
   const printing = state === "printing" || state === "paused";
   const known = live && state !== undefined;
-  const readOnly = known ? readOnlyReason(snapshot) : t("controls.waiting");
-  const locked = readOnly !== null || busy;
+  const locked = !known || busy || !printer.access.can_control;
+  const speedLocked = readOnlyReason(snapshot) !== null;
   const sent = uiMessage("Tuning command sent");
-  const note = readOnly ?? (speed !== undefined && !printing ? t("controls.idle") : null);
+  const speedNote = speedLocked ? t("controls.speed_locked") : printing ? null : t("controls.idle");
+  const note = known ? speed !== undefined && speedNote : t("controls.waiting");
   return (
     <section className="printer-desk-section" aria-label={t("controls.title")}>
       <div className="printer-desk-heading">
@@ -66,8 +67,8 @@ export default function MachineControls({
             checked={lit}
             label={t(`light.${light}`)}
             stateLabels={{ on: t("choice.on"), off: t("choice.off") }}
-            descriptionId={readOnly ? noteId : undefined}
-            disabled={locked || !printer.access.can_control}
+            descriptionId={known ? undefined : noteId}
+            disabled={locked}
             onChange={(on) => void run("light", () => setPrinterLight(printer.id, light, on), sent)}
           />
         </div>
@@ -81,7 +82,7 @@ export default function MachineControls({
             className={cn(inputClasses, "w-40 shrink-0")}
             aria-describedby={note ? noteId : undefined}
             value={speed}
-            disabled={locked || !printing || !printer.access.can_control}
+            disabled={locked || speedLocked || !printing}
             onChange={({ target: { value } }) => {
               if (isSpeedProfile(value))
                 void run("speed-profile", () => setPrinterSpeedProfile(printer.id, value), sent);

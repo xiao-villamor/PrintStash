@@ -13,7 +13,12 @@ from .models import PrinterLight, SpeedProfile, telemetry_counter
 _FIRMWARE = re.compile(r"0\d(?:\.\d\d){3}")
 _SIGNAL = re.compile(r"(-\d{1,3})\s*dBm")
 _SIGNATURE_REQUIRED = 0x20000000
-LIGHT_NODES = MappingProxyType({PrinterLight.CHAMBER: "chamber_light"})
+LIGHT_NODES = MappingProxyType(
+    {
+        PrinterLight.CHAMBER: "chamber_light",
+        PrinterLight.CHAMBER_2: "chamber_light2",
+    }
+)
 _LIGHT_MODES = MappingProxyType({"on": True, "off": False})
 
 
