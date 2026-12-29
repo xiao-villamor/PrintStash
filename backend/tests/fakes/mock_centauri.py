@@ -338,7 +338,10 @@ def start_cc1_server(
                 name = _CC1_CONTROLS[cmd]
                 fault = _fault_of_next(control_faults, controls)
                 controls.append(name)
-                getattr(sim, name)()
+                if fault is StartFault.REFUSE:
+                    content["Ack"] = 1
+                else:
+                    getattr(sim, name)()
                 if fault is StartFault.CLOSE:
                     await ws.close()
                     return
@@ -532,6 +535,11 @@ class SimulatedCC2Broker:
             session.disconnect()
             session.on_disconnect(session)
 
+    def forget_clients(self) -> None:
+        """Answer none of them any more, though they stay on the broker and hear it."""
+        for session in self.sessions:
+            session.forget()
+
     def push(self, *deltas: dict[str, Any]) -> None:
         """Send each partial status to every client, as the firmware does."""
         for session in self.sessions:
@@ -659,12 +667,20 @@ class _CC2Session:
     def disconnect(self) -> None:
         if self in self._broker.sessions:
             self._broker.sessions.remove(self)
+        self.forget()
+
+    def forget(self) -> None:
         if self._admitted:
             self._admitted = False
             self._broker.clients.leave()
 
     def loop_stop(self) -> None:
         return None
+
+
+_CC1_ACCEPTED = sdcp.parse_message(
+    {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
+)
 
 
 class FakeCentauriConnection:
@@ -692,24 +708,22 @@ class FakeCentauriConnection:
     async def start_print(self, filename: str, **kwargs: Any) -> Any:
         self.calls.append(("start_print", (filename, kwargs)))
         self.sim.start(filename)
-        return sdcp.parse_message(
-            {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
-        )
+        return _CC1_ACCEPTED
 
     async def pause(self) -> Any:
         self.calls.append(("pause", None))
         self.sim.pause()
-        return {}
+        return _CC1_ACCEPTED
 
     async def resume(self) -> Any:
         self.calls.append(("resume", None))
         self.sim.resume()
-        return {}
+        return _CC1_ACCEPTED
 
     async def stop(self) -> Any:
         self.calls.append(("stop", None))
         self.sim.cancel()
-        return {}
+        return _CC1_ACCEPTED
 
     async def close(self) -> None:
         self.closed = True

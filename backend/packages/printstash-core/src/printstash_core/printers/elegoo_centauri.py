@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Never, Protocol, cast
 
 from pycentauri.cc2 import CC2Printer
-from pycentauri.client import PrinterError
+from pycentauri.client import PrinterError, RequestTimeoutError
 from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
@@ -63,6 +63,13 @@ class ElegooCentauriError(RuntimeError):
 class _StartOutcomeUnknown(ElegooCentauriError):
     def __init__(self) -> None:
         super().__init__("dispatch_outcome_unknown", code="dispatch_outcome_unknown")
+
+
+class _CommandUnconfirmed(ElegooCentauriError):
+    def __init__(self) -> None:
+        super().__init__(
+            PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
+        )
 
 
 class _FileNotVisible(ElegooCentauriError):
@@ -397,7 +404,7 @@ def _cc2_refusal(error: Exception) -> int | None:
     return int(answer[1]) if answer else None
 
 
-def _start_ack(reply: object) -> int | None:
+def _ack(reply: object) -> int | None:
     ack = _sdcp_data(reply).get("Ack")
     return ack if type(ack) is int else None
 
@@ -449,15 +456,23 @@ class _Carbon2Printer(CC2Printer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._heard = Heard()
+        self._answers = 0
+        self._silent_after: int | None = None
 
     @property
     def usable(self) -> bool:
         """Whether the printer serves this client now.
 
         The MQTT client reconnects by itself, and each time the printer has to
-        accept it again.
+        accept it again. A printer that forgot this client answers nothing, and
+        yet what it tells the others is heard here.
         """
-        return not self._closed and self._admitted and self._heard.recently
+        return (
+            not self._closed
+            and self._admitted
+            and self._heard.recently
+            and self._silent_after != self._answers
+        )
 
     def borrowed(self, *, enable_control: bool) -> _BorrowedCarbon2:
         return _BorrowedCarbon2(self, enable_control=enable_control)
@@ -480,6 +495,7 @@ class _Carbon2Printer(CC2Printer):
 
     def _resolve_request(self, req_id: int, result: dict[str, Any]) -> None:
         self._heard.now()
+        self._answers += 1
         super()._resolve_request(req_id, result)
 
     def _fill_total_layer(self, payload: dict[str, Any]) -> None:
@@ -569,7 +585,12 @@ class _BorrowedCarbon2(_Carbon2Printer):
         self._lender = lender
 
     async def _cc2_request(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return await self._lender._cc2_request(*args, **kwargs)
+        before = self._lender._answers
+        try:
+            return await self._lender._cc2_request(*args, **kwargs)
+        except RequestTimeoutError:
+            self._lender._silent_after = before
+            raise
 
 
 class _CentauriConnection(Protocol):
@@ -751,18 +772,27 @@ class ElegooCentauriClient:
 
         It is sent once. Only :class:`NotLent` proves that nothing left, so nothing
         else is tried again over a new connection. A Carbon 2 that names an error
-        refused the command; any other failure leaves the outcome open.
+        refused the command. Any other failure once it is on its way leaves the
+        outcome open, and so does a reply of the Carbon whose ``Ack`` is not the 0
+        that means success.
         """
+
+        async def send(connection: _CentauriConnection) -> None:
+            await connection.wait_for_mainboard()
+            try:
+                reply = await action(connection)
+            except Exception as exc:
+                if _cc2_refusal(exc) is not None:
+                    raise
+                raise _CommandUnconfirmed() from exc
+            if self.model != "elegoo_centauri_carbon_2" and _ack(reply) != 0:
+                raise _CommandUnconfirmed()
+
         try:
-            await self._shared.use(True, action)
+            with _transport_errors():
+                await self._shared.use(True, send)
         except NotLent:
-            await self._with_connection(True, action)
-        except Exception as exc:
-            if _cc2_refusal(exc) is not None:
-                raise ElegooCentauriError(str(exc)) from exc
-            raise ElegooCentauriError(
-                PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
-            ) from exc
+            await self._with_connection(True, send)
         return {"ok": True}
 
     async def info(self) -> dict[str, Any]:
@@ -985,7 +1015,7 @@ class ElegooCentauriClient:
                 if refusal is not None:
                     raise
                 raise _StartOutcomeUnknown() from exc
-            ack = _start_ack(reply)
+            ack = _ack(reply)
             if not carbon_2 and ack == _CARBON_FILE_NOT_FOUND:
                 raise _FileNotVisible()
             if ack != 0:

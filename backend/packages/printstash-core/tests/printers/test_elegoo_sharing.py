@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from collections.abc import Callable, Coroutine, Iterator
+from concurrent.futures import Future
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pycentauri.client import PrinterError
+from pycentauri.models import Status
 from websockets.protocol import State
 
 from printstash_core.printers import elegoo_sharing
@@ -126,6 +130,146 @@ class TestSharedConnection:
                 await stopped.wait()
 
 
+class _JobLoop:
+    """A borrower in another thread whose request has been handed over, no more.
+
+    ``ask`` returns while the owner's loop is still held by its caller, so whatever
+    the caller does next happens before the request begins there.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._handed_over = threading.Event()
+        hand_over = asyncio.run_coroutine_threadsafe
+
+        def announced[Result](
+            coroutine: Coroutine[Any, Any, Result], loop: asyncio.AbstractEventLoop
+        ) -> Future[Result]:
+            future = hand_over(coroutine, loop)
+            self._handed_over.set()
+            return future
+
+        monkeypatch.setattr(
+            elegoo_sharing.asyncio, "run_coroutine_threadsafe", announced
+        )
+        self.loop = asyncio.new_event_loop()
+        self.errors: list[BaseException] = []
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        self.loop.run_forever()
+        self.loop.close()
+
+    def ask(self, request: Coroutine[Any, Any, object]) -> asyncio.Task[object]:
+        started: Future[asyncio.Task[object]] = Future()
+
+        async def begin() -> None:
+            task = asyncio.ensure_future(request)
+            task.add_done_callback(self._keep_error)
+            started.set_result(task)
+
+        self.loop.call_soon_threadsafe(lambda: self.loop.create_task(begin()))
+        task = started.result(5)
+        assert self._handed_over.wait(5)
+        return task
+
+    def _keep_error(self, task: asyncio.Task[object]) -> None:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self.errors.append(error)
+
+    def settle(self, action: Callable[[], object] = lambda: None) -> None:
+        """Do this on the borrower's loop, and return once its effects are over."""
+        self.loop.call_soon_threadsafe(action)
+        for _ in range(2):
+            turn = threading.Event()
+            self.loop.call_soon_threadsafe(turn.set)
+            assert turn.wait(5)
+
+    def end(self) -> None:
+        if self._thread.is_alive():
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            self._thread.join(5)
+        assert not self._thread.is_alive()
+
+
+@pytest.fixture
+def job_loop(monkeypatch: pytest.MonkeyPatch) -> Iterator[_JobLoop]:
+    job = _JobLoop(monkeypatch)
+    yield job
+    job.end()
+
+
+class TestJobLoop:
+    """What a borrower on the job loop asks is carried out later, on the owner's."""
+
+    @pytest.mark.asyncio
+    async def test_a_connection_replaced_meanwhile_receives_nothing(
+        self, job_loop: _JobLoop
+    ) -> None:
+        shared = SharedConnection()
+
+        with shared.lend(_Line()):
+            task = job_loop.ask(shared.use(True, _never_asked))
+        with shared.lend(_Line()):
+            async with asyncio.timeout(5):
+                while not task.done():
+                    await asyncio.sleep(0)
+        job_loop.settle()
+
+        assert [type(error) for error in job_loop.errors] == [NotLent]
+
+    @pytest.mark.asyncio
+    async def test_a_command_given_up_before_it_began_is_never_sent(
+        self, job_loop: _JobLoop
+    ) -> None:
+        shared = SharedConnection()
+        sent: list[object] = []
+
+        async def send(view: object) -> None:
+            sent.append(view)
+
+        with shared.lend(_Line()):
+            task = job_loop.ask(shared.use(True, send))
+            job_loop.settle(task.cancel)
+            for _ in range(5):
+                await asyncio.sleep(0)
+
+        assert (task.cancelled(), sent) == (True, [])
+
+    @pytest.mark.asyncio
+    async def test_a_loop_that_ends_mid_question_leaves_the_owner_well(
+        self, job_loop: _JobLoop
+    ) -> None:
+        shared, carbon = SharedConnection(), _Carbon()
+        carbon.says_status(20)
+        problems: list[dict[str, Any]] = []
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: problems.append(context)
+        )
+
+        async def status(view: Any) -> Status:
+            return await view.status()
+
+        with shared.lend(carbon.connection):
+            job_loop.ask(shared.use(False, status))
+            await carbon.is_asked()
+            job_loop.end()
+            carbon.replies()
+            carbon.says_status(22)
+            async with asyncio.timeout(5):
+                while carbon.connection._pending:
+                    await asyncio.sleep(0)
+
+            carbon.socket.asked.clear()
+            mine = asyncio.create_task(shared.use(False, status))
+            await carbon.is_asked()
+            carbon.replies()
+            carbon.says_status(23)
+
+            assert (await mine).temp_nozzle == 23
+        assert problems == []
+
+
 class TestSharedConnections:
     def test_clients_of_one_printer_share_a_connection(self) -> None:
         connections = SharedConnections()
@@ -193,19 +337,19 @@ class _Carbon:
             )
         )
 
-    def replies(self) -> None:
+    def replies(self, to: int = -1) -> None:
         self.connection._handle_frame(
             json.dumps(
                 {
                     "Topic": f"sdcp/response/{MAINBOARD_ID}",
-                    "Data": {"RequestID": self.socket.asked[-1], "Data": {"Ack": 0}},
+                    "Data": {"RequestID": self.socket.asked[to], "Data": {"Ack": 0}},
                 }
             )
         )
 
-    async def is_asked(self) -> None:
+    async def is_asked(self, times: int = 1) -> None:
         async with asyncio.timeout(5):
-            while not self.socket.asked:
+            while len(self.socket.asked) < times:
                 await asyncio.sleep(0)
 
 
@@ -222,6 +366,26 @@ class TestCarbonPrinter:
         carbon.says_status(22)
 
         assert (await question).temp_nozzle == 22
+
+    @pytest.mark.asyncio
+    async def test_the_reply_to_a_command_given_up_confirms_no_other(self) -> None:
+        carbon = _Carbon()
+        borrower = carbon.connection.borrowed(enable_control=True)
+        given_up = asyncio.create_task(borrower.pause())
+        other = asyncio.create_task(
+            carbon.connection.borrowed(enable_control=True).resume()
+        )
+        await carbon.is_asked(2)
+        given_up.cancel()
+        await asyncio.gather(given_up, return_exceptions=True)
+
+        carbon.replies(to=0)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        waited = not other.done()
+        carbon.replies(to=1)
+
+        assert (waited, (await other).request_id) == (True, carbon.socket.asked[1])
 
     @pytest.mark.asyncio
     async def test_a_question_leaves_nothing_waiting(self) -> None:

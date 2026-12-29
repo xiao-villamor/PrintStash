@@ -449,6 +449,10 @@ class Followed:
         assert isinstance(self.printer, SimulatedCC2Broker)
         return self.printer
 
+    async def stop_following(self) -> None:
+        self.follower.cancel()
+        await asyncio.gather(self.follower, return_exceptions=True)
+
     async def hears(self, more: int) -> None:
         wanted = len(self.statuses) + more
         async with asyncio.timeout(5):
@@ -539,6 +543,71 @@ class TestControl:
 
         assert error.value.code == "printer_command_unconfirmed"
         assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    @BOTH
+    @pytest.mark.parametrize("fault", [StartFault.CLOSE, StartFault.SILENCE])
+    async def test_a_reply_lost_on_a_connection_of_its_own_is_unconfirmed(
+        self, follow: Follow, short_replies: None, model: str, fault: StartFault
+    ) -> None:
+        followed = await follow(model, fault, max_clients=9)
+        await followed.stop_following()
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.pause()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("followed_now", [True, False], ids=["borrowed", "own"])
+    async def test_a_reply_of_the_carbon_that_names_no_success_confirms_nothing(
+        self, follow: Follow, followed_now: bool
+    ) -> None:
+        followed = await follow(CARBON, StartFault.REFUSE, max_clients=9)
+        if not followed_now:
+            await followed.stop_following()
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.cancel()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert (followed.printer.controls, followed.sim.state) == (
+            ["cancel"],
+            "printing",
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_connection_the_printer_stopped_answering_is_not_lent_again(
+        self, follow: Follow, short_replies: None
+    ) -> None:
+        followed = await follow(CARBON_2)
+        followed.broker.forget_clients()
+        followed.broker.push({"extruder": {"temperature": 187}})
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.pause()
+        assert error.value.code == "printer_command_unconfirmed"
+
+        followed.broker.push({"extruder": {"temperature": 188}})
+        await followed.client.pause()
+
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    async def test_a_connection_that_answers_something_else_is_still_lent(
+        self, follow: Follow, short_replies: None
+    ) -> None:
+        followed = await follow(CARBON_2, StartFault.SILENCE)
+        pausing = asyncio.create_task(followed.client.pause())
+        await followed.receives("pause")
+        await followed.client.query_status()
+        with pytest.raises(ElegooCentauriError):
+            await pausing
+
+        await followed.client.resume()
+
+        assert followed.printer.controls == ["pause", "resume"]
+        assert followed.printer.clients.ever == 1
 
     @pytest.mark.asyncio
     @BOTH

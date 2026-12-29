@@ -2262,7 +2262,7 @@ class TestWithConnection:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("command", ["pause", "resume", "cancel"])
-    async def test_a_lost_reply_to_another_command_is_a_transport_error(
+    async def test_a_lost_reply_to_another_command_is_unconfirmed(
         self, short_waits, command: str
     ) -> None:
         client = CarbonSocket(_stays_silent).client()
@@ -2270,7 +2270,18 @@ class TestWithConnection:
         with pytest.raises(ElegooCentauriError) as error:
             await getattr(client, command)()
 
-        assert error.value.code == "provider_transport_error"
+        assert error.value.code == "printer_command_unconfirmed"
+
+    @pytest.mark.asyncio
+    async def test_a_command_that_could_not_be_addressed_is_a_transport_error(
+        self, short_waits
+    ) -> None:
+        socket = CarbonSocket(_stays_silent, mainboard_id=None)
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await socket.client().cancel()
+
+        assert (error.value.code, socket.commands) == ("provider_transport_error", [])
 
 
 class TestWithConnectionErrorPassThrough:
