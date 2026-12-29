@@ -62,9 +62,7 @@ class TestProbeHosts:
         lan.add(
             "10.0.0.1",
             80,
-            mock_prusalink.create_app(auth_mode="digest", username="u", password="p")[
-                0
-            ],
+            mock_prusalink.create_app(storage_path="/usb", auth_mode="digest")[0],
         )
         lan.add("10.0.0.2", 5000, mock_octoprint.create_app()[0])
         lan.add("10.0.0.3", 7125, mock_printer.create_app()[0])
