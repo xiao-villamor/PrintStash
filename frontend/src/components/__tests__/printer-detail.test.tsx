@@ -2969,6 +2969,24 @@ describe("PrinterDetailPage", () => {
       expect(screen.getByRole("tab", { name: "Jobs" })).toBeVisible();
     });
 
+    it("says why a Bambu printer cannot start prints", async () => {
+      renderPrinter({
+        printer: aPrinter({
+          id: 4,
+          provider: "bambu_lan",
+          start_block: "bambu_several_nozzles_unsupported",
+        }),
+      });
+      await pushSnapshot({ print_stats: { state: "standby" } });
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(
+        current.getByText(
+          "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
+        ),
+      ).toBeVisible();
+    });
+
     it("keeps Bambu job history readable for viewers", async () => {
       renderPrinter({
         printer: aPrinter({
@@ -4197,6 +4215,7 @@ describe("PrinterDetailPage state lifetimes", () => {
         role: "view",
         can_configure_source: false,
         gateway_configured: false,
+        chamber_available: false,
         sources_enabled: true,
         cameras: [
           {

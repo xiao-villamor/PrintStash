@@ -28,6 +28,7 @@ export interface CameraCatalog {
   role: CameraRole | null;
   can_configure_source: boolean;
   gateway_configured: boolean;
+  chamber_available: boolean;
   sources_enabled: boolean;
   cameras: PrinterCamera[];
 }

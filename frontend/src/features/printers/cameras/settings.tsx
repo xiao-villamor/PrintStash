@@ -235,7 +235,7 @@ function CameraEditor({
   ];
   const kinds: CameraKind[] = ["http_snapshot", "mjpeg"];
   if (provider === "moonraker") kinds.push("moonraker_webcam");
-  if (provider === "bambu_lan") kinds.push("bambu_chamber");
+  if (catalog.chamber_available || kind === "bambu_chamber") kinds.push("bambu_chamber");
   if (catalog.gateway_configured) kinds.push("gateway");
 
   const advertised = useQuery({

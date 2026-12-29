@@ -1,4 +1,13 @@
 {
+  "bambu_several_nozzles_unsupported": "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
+  "bambu_model_unknown": "PrintStash does not recognize this Bambu Lab model, so it cannot start prints on it. Check the serial number.",
+  "bambu_commands_unauthorized": "The printer refused the command. Turn on LAN Only and Developer Mode on the printer, then try again.",
+  "bambu_command_not_accepted": "The printer did not accept the command. Check that LAN Only and Developer Mode are on, then try again.",
+  "bambuSetup.serialHint": "Shown in the device information on the printer.",
+  "bambuSetup.codeHint": "Shown in the network settings on the printer.",
+  "bambuSetup.developerMode": "To print from PrintStash, turn on LAN Only and Developer Mode on the printer. Watching it does not need them.",
+  "bambuSetup.cloudCost": "With them on, Bambu Cloud and Bambu Handy stop working for this printer.",
+  "camera_chamber_unsupported": "This model has no chamber camera feed. Use go2rtc with its RTSP stream.",
   "spoolman.write.help": "Off by default. When enabled, PrintStash can send measured consumption only when it verifies that Moonraker is not tracking it.",
   "spoolman.write.requiresSaved": "Save a Spoolman address before turning this on.",
   "spoolman.write.confirmTitle": "Enable consumption write-back?",
