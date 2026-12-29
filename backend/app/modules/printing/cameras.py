@@ -41,6 +41,7 @@ from app.modules.printing.camera_media.network import (
     camera_target,
 )
 from app.modules.printing.camera_media.sources import CameraSource, split_gateway_source
+from app.modules.printing.failure_alerts.defaults import watch_printers_with_cameras
 from app.schemas.printer_cameras import (
     AdvertisedCamera,
     CameraCatalog,
@@ -445,6 +446,7 @@ def create(
     _set_primary(session, camera, payload.is_primary)
     session.add(camera)
     result = _read(camera, printer)
+    watch_printers_with_cameras(session, user.id)
     session.commit()
     return result
 
@@ -494,6 +496,7 @@ def edit(
     camera.updated_by = user.id
     camera.updated_at = utcnow()
     result = _read(camera, printer)
+    watch_printers_with_cameras(session, user.id)
     session.commit()
     return result
 

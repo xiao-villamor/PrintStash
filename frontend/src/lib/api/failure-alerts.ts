@@ -1,5 +1,6 @@
 import { getJson, requestApi, sendJson } from "@/lib/api/request";
 
+/** What can be wrong with a server the vault asks. */
 export type DetectorProblem =
   | "address_not_allowed"
   | "unreachable"
@@ -8,7 +9,11 @@ export type DetectorProblem =
   | "photo_unreachable"
   | "unexpected_answer";
 
-export interface FailureDetector {
+/** What can be wrong with the model PrintStash runs itself. */
+export type ModelProblem = "timeout" | "model_missing" | "model_failed" | "out_of_memory";
+
+export interface DetectorServer {
+  kind: "server";
   url: string;
   photo_base_url: string;
   has_access_token: boolean;
@@ -16,8 +21,30 @@ export interface FailureDetector {
   checked_at: string | null;
 }
 
+export interface DetectorModel {
+  kind: "model";
+  problem: ModelProblem | null;
+  checked_at: string | null;
+}
+
+export type FailureDetector = DetectorServer | DetectorModel;
+
+export type FailureModelInstallation =
+  | { state: "installing"; job_id: string; progress: number }
+  | {
+      state: "failed";
+      problem: "no_space" | "download_failed" | "wrong_file" | "does_not_run" | "interrupted";
+    };
+
+export interface FailureModel {
+  size_bytes: number;
+  source_url: string;
+  installation: FailureModelInstallation | null;
+}
+
 export interface FailureDetectorState {
   detector: FailureDetector | null;
+  model: FailureModel | null;
   public_url: string | null;
 }
 
@@ -74,6 +101,11 @@ export function saveFailureDetector(draft: FailureDetectorDraft) {
 
 export function removeFailureDetector() {
   return requestApi<void>(DETECTOR, { method: "DELETE" });
+}
+
+/** Download the model and use it. The answer already carries the running installation. */
+export function installFailureModel() {
+  return requestApi<FailureDetectorState>(`${DETECTOR}/model`, { method: "POST" });
 }
 
 export function testFailureDetector(draft: FailureDetectorDraft) {

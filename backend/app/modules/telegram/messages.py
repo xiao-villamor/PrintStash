@@ -158,9 +158,9 @@ def about_ended(
     job_id = stored_id(job)
     runs = {job_id: print_reviews.Run.of(job)}
     review = print_reviews.for_jobs(session, runs)[job_id]
+    completed = job.state is PrintJobState.COMPLETED
     actions = []
-    unanswered = review["can_review"] and review["review"] is None
-    if unanswered and job.state is PrintJobState.COMPLETED:
+    if completed and review["can_review"] and review["review"] is None:
         actions += [TelegramAction.REVIEW_GOOD, TelegramAction.REVIEW_BAD]
     if bed_waits(session, job):
         actions.append(TelegramAction.RELEASE_BED)

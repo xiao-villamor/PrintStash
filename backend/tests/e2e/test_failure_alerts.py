@@ -7,7 +7,7 @@ this goes red people believe their prints are watched and nobody tells them.
 """
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 import httpx
@@ -42,7 +42,9 @@ from tests.fakes.failure_detector import (
     FailureDetectorServer,
     failure_detector_server,
 )
+from tests.fakes.failure_model import BLACK, RED, FailureModelHost, jpeg_of
 from tests.fakes.server import start_server
+from tests.fixtures.failure_model import failure_model as _failure_model  # noqa: F401
 
 QUIET_START = 22
 FAILING_PHOTOS = 8
@@ -52,11 +54,12 @@ FAILING_PHOTOS = 8
 class Camera:
     url: str = ""
     online: bool = True
+    photo: bytes = field(default_factory=jpeg_bytes)
 
     async def snapshot(self, _request: Request) -> Response:
         if not self.online:
             return Response(status_code=503)
-        return Response(jpeg_bytes(), media_type="image/jpeg")
+        return Response(self.photo, media_type="image/jpeg")
 
 
 @pytest.fixture
@@ -205,3 +208,68 @@ class TestFailureAlerts:
         photograph(1)
 
         assert (await call("GET", alerts)).json()["status"] == "camera_unavailable"
+
+
+@pytest.mark.asyncio
+class TestInstalledModel:
+    async def test_the_downloaded_model_watches_the_print_by_itself(
+        self,
+        api: httpx.AsyncClient,
+        superuser_headers: dict[str, str],
+        fakes: Fakes,
+        camera: Camera,
+        failure_model: FailureModelHost,
+        e2e_db: Session,
+        printer: Printer,
+        job: PrintJob,
+        photograph: Callable[[int], None],
+    ) -> None:
+        async def call(method: str, path: str, payload: dict | None = None):
+            answer = await api.request(
+                method, f"/api/v1{path}", headers=superuser_headers, json=payload
+            )
+            assert answer.is_success, answer.text
+            return answer.json() if answer.content else None
+
+        alerts = f"/printers/{printer.id}/failure-alerts"
+        await call("PUT", "/notifications", {"enabled": True})
+        await call(
+            "POST",
+            "/notifications/channels",
+            {
+                "name": "Workshop",
+                "target": "webhook",
+                "config": {"url": fakes.webhook_url},
+                "events": ["print_failure_suspected"],
+            },
+        )
+        await call(
+            "POST",
+            f"/printers/{printer.id}/cameras",
+            {"name": "Side", "kind": "http_snapshot", "url": camera.url},
+        )
+
+        begun = await call("POST", "/failure-detector/model")
+        settle()
+        installed = await call("GET", "/failure-detector")
+        camera.photo = jpeg_of(BLACK)
+        photograph(QUIET_START)
+        watched = await call("GET", alerts)
+        camera.photo = jpeg_of(RED)
+        photograph(FAILING_PHOTOS)
+        raised = await call("GET", alerts)
+
+        assert begun["model"]["installation"]["state"] == "installing"
+        assert installed["detector"]["kind"] == "model"
+        assert (watched["enabled"], watched["status"]) == (True, "watching")
+        assert watched["alert"] is None
+        assert raised["alert"]["job_id"] == job.id
+        assert len(fakes.recorder.for_target("webhook")) == 1
+        e2e_db.refresh(job)
+        assert job.state is PrintJobState.PRINTING
+
+        await call("DELETE", "/failure-detector")
+        photograph(1)
+
+        assert (await call("GET", alerts))["status"] == "not_configured"
+        assert not failure_model.release.path.exists()

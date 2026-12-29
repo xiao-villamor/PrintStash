@@ -243,6 +243,7 @@ the default `docker-compose.yml` mounts one named volume, `printstash`, there:
 | `/data/backups` | Local backup archives |
 | `/data/artifact-cache` | Optional local cache for remote storage |
 | `/data/ai-models` | Downloaded AI search models |
+| `/data/failure-model` | [Failure detection model](failure-alerts.md), if you install it |
 
 At startup, PrintStash repairs ownership of `/data` itself and the app-owned
 paths in the table (or their configured overrides), and removes access for
@@ -295,6 +296,7 @@ at it; `docker-compose.advanced.yml` shows each one, commented out.
 | `VAULT_BACKUP_DIR` | `/data/backups` |
 | `VAULT_ARTIFACT_CACHE_ROOT` | `/data/artifact-cache` |
 | `VAULT_EMBEDDING_CACHE_DIR` | `/data/ai-models` |
+| `VAULT_FAILURE_MODEL_DIR` | `/data/failure-model` |
 | `VAULT_DB_URL` | `sqlite:////data/db/printstash.sqlite`, or a PostgreSQL URL |
 | `VAULT_SECRETS_KEY_FILE` | `/data/db/.printstash-secrets-key` |
 

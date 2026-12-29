@@ -111,7 +111,7 @@ def definitions() -> list[JobDefinition]:
         settlement_jobs.definition(),
         *energy_jobs.definitions(),
         *discovery_jobs.definitions(),
-        failure_alert_jobs.definition(),
+        *failure_alert_jobs.definitions(),
         attempt_backfill.definition(),
         finish_photos.definition(),
         estimated_consumption.definition(),

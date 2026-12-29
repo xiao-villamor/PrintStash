@@ -47,6 +47,12 @@ def remove_failure_detector(session: Database, _admin: Admin) -> Response:
     return Response(status_code=204)
 
 
+@router.post(f"{DETECTOR}/model", status_code=202, dependencies=Writes)
+def install_failure_model(session: Database, admin: Admin) -> FailureDetectorState:
+    """Download Obico's model and watch with it once it is installed."""
+    return configuration.install_model(session, admin)
+
+
 @router.post(f"{DETECTOR}/test", dependencies=Writes)
 async def test_failure_detector(
     session: Database, _admin: Admin, payload: FailureDetectorWrite
