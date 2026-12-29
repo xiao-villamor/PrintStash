@@ -25,6 +25,7 @@ from zeroconf import (
 
 _RESPONSE = 0x8400
 _PTR, _TXT, _SRV, _IN, _TTL = 12, 16, 33, 1, 120
+_SHORT_TTL = 10
 
 Reply = Callable[[bytes], bytes | None]
 
@@ -100,6 +101,39 @@ def prusalink_on_a_pi(hostname: str = "shelf-pi") -> list[DNSRecord]:
             DNSText(name, _TXT, _IN, _TTL, b"\x06path=/"),
         ]
     return records
+
+
+def prusa_printer(hostname: str = "shelf-mk4") -> Reply:
+    """A Prusa printer whose own firmware runs PrusaLink.
+
+    Its responder drops a question from an ordinary port unless it comes alone in the
+    packet, answers only what was asked, and describes the service with no fields.
+    """
+    kind = "_prusalink._tcp.local."
+    name = f"{hostname}.{kind}"
+    records: list[DNSRecord] = [
+        DNSPointer(kind, _PTR, _IN, _SHORT_TTL, name),
+        DNSService(name, _SRV, _IN, _SHORT_TTL, 0, 0, 80, f"{hostname}.local."),
+        DNSText(name, _TXT, _IN, _SHORT_TTL, b""),
+    ]
+
+    def reply(question: bytes) -> bytes | None:
+        if len(DNSIncoming(question).questions) != 1:
+            return None
+        return dns_answers(question, records)
+
+    return reply
+
+
+def prusa_connect_server(hostname: str = "shelf-server") -> list[DNSRecord]:
+    """A Prusa Connect that a person hosts, which shares the service of a printer."""
+    kind = "_prusalink._tcp.local."
+    name = f"Prusa Connect.{kind}"
+    return [
+        DNSPointer(kind, _PTR, _IN, _TTL, name),
+        DNSService(name, _SRV, _IN, _TTL, 0, 0, 8080, f"{hostname}.local."),
+        DNSText(name, _TXT, _IN, _TTL, b"\x06path=/\x0dversion=1.0.0\x06api=v1"),
+    ]
 
 
 def dns_answers(question: bytes, records: list[DNSRecord]) -> bytes | None:
