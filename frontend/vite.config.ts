@@ -60,6 +60,10 @@ export default defineConfig(({ mode }) => ({
         target: API_TARGET,
         changeOrigin: false,
       },
+      "^/slicer/(?:printers/\\d+/)?api/": {
+        target: API_TARGET,
+        changeOrigin: false,
+      },
       "/api/v1": {
         target: API_TARGET,
         changeOrigin: false,
