@@ -198,8 +198,8 @@ as an advisory only.
   merged with the last full state. AMS units are named A to D and their trays A1
   to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. A unit
   that numbers itself outside those ranges, such as the AMS lite of an A2L, is
-  named by its model and its trays count from 1: **AMS lite-1**. Two such units of
-  one model are numbered apart, and an unknown model keeps the printer's number.
+  named by its model and its slots count from 1. Two such units of one model are
+  numbered apart, and an unknown model keeps the printer's number.
   Lists that know only the feed, such as spool reservations, show that number too. The
   printer page shows the humidity, temperature and remaining drying time each
   unit reports. Units without a percentage show the printer's own grade, from 1

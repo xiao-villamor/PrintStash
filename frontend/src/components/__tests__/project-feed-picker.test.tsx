@@ -121,6 +121,7 @@ describe("useProjectFeeds", () => {
     const first = await screen.findByRole("group", { name: /^Filament 1/ });
     expect(within(first).getByRole("radio", { name: /A1/ })).toBeChecked();
     expect(within(first).queryByRole("radio", { name: /HT-A/ })).toBeNull();
+    expect(within(first).queryByText(/other feeds are empty/)).toBeNull();
   });
 
   it("says that several filaments cannot be assigned when only an AMS HT is loaded", async () => {

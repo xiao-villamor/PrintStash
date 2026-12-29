@@ -29,13 +29,17 @@ function sameMaterial(slot: MaterialSlotRead, filament: PlateFilament) {
 
 const ASSIGNABLE_TRAY = /^ams:[0-3]:[0-3]$/;
 
+function isAssignable(slot: MaterialSlotRead) {
+  return slot.slot_key === "external" || ASSIGNABLE_TRAY.test(slot.slot_key);
+}
+
 function isSelectable(slot: MaterialSlotRead, filament: PlateFilament) {
   return (
     !slot.stale &&
     slot.state === "loaded" &&
     !!slot.color_hex &&
     sameMaterial(slot, filament) &&
-    (slot.slot_key === "external" || ASSIGNABLE_TRAY.test(slot.slot_key))
+    isAssignable(slot)
   );
 }
 
@@ -62,9 +66,7 @@ export function useProjectFeeds(
     const slots = (read.data?.slots ?? []).filter((slot) => slot.source === "bambu_ams");
     const hasAms = slots.some((slot) => slot.slot_key.startsWith("ams:"));
     const unassignable =
-      hasAms &&
-      filaments.length > 1 &&
-      !slots.some((slot) => ASSIGNABLE_TRAY.test(slot.slot_key));
+      hasAms && filaments.length > 1 && !slots.some((slot) => ASSIGNABLE_TRAY.test(slot.slot_key));
     if (!filaments.length || unassignable) {
       return {
         printerId: target.id,
@@ -110,7 +112,7 @@ export function useProjectFeeds(
           live.material_type?.toLowerCase() !== original.expected_material.toLowerCase());
       const unavailable = (!!selected && !valid) || !!changed;
       const usable = slots.filter((slot) => isSelectable(slot, filament));
-      const others = slots.length - usable.length;
+      const others = slots.filter(isAssignable).length - usable.length;
       const choose = (slot: MaterialSlotRead | null) =>
         setChoices((current) => ({
           ...current,

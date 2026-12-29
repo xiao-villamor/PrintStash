@@ -43,9 +43,9 @@ interface SlotBanks {
   other: MaterialSlotRead[];
 }
 
-/** The model a unit without a letter is named by, as in “AMS lite-1” for its first tray. */
-function modelName(label: string): string | null {
-  return /^(AMS .+)-\d+$/.exec(label)?.[1] ?? null;
+function namedByModel(label: string): { name: string; place: string } | null {
+  const [, name, place] = /^(AMS .+)-(\d+)$/.exec(label) ?? [];
+  return name && place ? { name, place } : null;
 }
 
 function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPosition | null {
@@ -54,13 +54,15 @@ function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPositi
   const bank = `${source}:${unit}`;
   switch (source) {
     case "bambu_ams": {
-      const model = modelName(label);
+      const model = namedByModel(label);
       return {
         bank,
         unit,
-        name: model ?? uiText("AMS {value1}", { value1: amsName(unit) }),
+        name: model?.name ?? uiText("AMS {value1}", { value1: amsName(unit) }),
         position,
-        label: model ? label : amsTrayName(unit, position),
+        label: model
+          ? uiText("Slot {value1}", { value1: model.place })
+          : amsTrayName(unit, position),
       };
     }
     case "qidi_box":
