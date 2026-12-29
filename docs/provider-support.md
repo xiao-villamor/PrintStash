@@ -1081,7 +1081,13 @@ Physical firmware validation is pending.
 | P1P, P1S, X1, X1 Carbon, X1E | Standard AMS, AMS 2 Pro and external spool |
 | P2S, H2S | AMS 2 Pro, standard AMS and external spool |
 | H2D, H2D Pro, H2C, X2D, A2L and other models | `feed_mapping_unsupported` |
-| AMS-HT and rack systems | `feed_mapping_unsupported` |
+| AMS HT, rack systems and any other AMS outside units A to D | Cannot be assigned |
+
+A connected AMS HT does not stop a multicolor plate whose filaments all come from
+normal trays. This is implemented, not tried on a printer: PrintStash assumes that
+the numbers of units A to D stay the same beside an AMS HT. Watch the first layers.
+With only an AMS HT connected, a plate can use one filament, which the printer
+chooses. A plate with several filaments is refused with `feed_mapping_unsupported`.
 
 For a completed sliced 3MF, Statistics uses the weight and filament cost
 for the selected plate. If the plate has no total weight, PrintStash can

@@ -27,13 +27,15 @@ function sameMaterial(slot: MaterialSlotRead, filament: PlateFilament) {
   );
 }
 
+const ASSIGNABLE_TRAY = /^ams:[0-3]:[0-3]$/;
+
 function isSelectable(slot: MaterialSlotRead, filament: PlateFilament) {
   return (
     !slot.stale &&
     slot.state === "loaded" &&
     !!slot.color_hex &&
     sameMaterial(slot, filament) &&
-    (slot.slot_key === "external" || /^ams:[0-3]:[0-3]$/.test(slot.slot_key))
+    (slot.slot_key === "external" || ASSIGNABLE_TRAY.test(slot.slot_key))
   );
 }
 
@@ -59,7 +61,11 @@ export function useProjectFeeds(
     const read = reads[targetIndex];
     const slots = (read.data?.slots ?? []).filter((slot) => slot.source === "bambu_ams");
     const hasAms = slots.some((slot) => slot.slot_key.startsWith("ams:"));
-    if (!filaments.length) {
+    const unassignable =
+      hasAms &&
+      filaments.length > 1 &&
+      !slots.some((slot) => ASSIGNABLE_TRAY.test(slot.slot_key));
+    if (!filaments.length || unassignable) {
       return {
         printerId: target.id,
         assignments: [],
@@ -67,7 +73,7 @@ export function useProjectFeeds(
         loading: read.isPending,
         field: hasAms ? (
           <p key={target.id} className="text-sm text-warning">
-            {queueHoldLabel("feed_state_unknown")}
+            {queueHoldLabel(unassignable ? "feed_mapping_unsupported" : "feed_state_unknown")}
           </p>
         ) : null,
       };

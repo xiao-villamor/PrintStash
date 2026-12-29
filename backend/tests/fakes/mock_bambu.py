@@ -37,15 +37,18 @@ class FakePanel:
     """What the printer keeps between connections besides its print.
 
     ``None`` is a value the firmware does not report. ``functions`` is the
-    printer's ``fun`` field, which carries Developer Mode.
+    printer's ``fun`` field, which carries Developer Mode. ``feeds`` holds the
+    connected AMS units, ``chamber`` the fields its family uses for the chamber.
     """
 
     light: bool | None = None
     speed_level: int | None = None
     functions: str | None = None
+    feeds: list[dict[str, Any]] = field(default_factory=list)
+    chamber: dict[str, Any] = field(default_factory=dict)
 
     def report(self) -> dict[str, Any]:
-        shown: dict[str, Any] = {}
+        shown: dict[str, Any] = {"ams": {"ams": self.feeds}, **self.chamber}
         if self.light is not None:
             mode = "on" if self.light else "off"
             shown["lights_report"] = [{"node": "chamber_light", "mode": mode}]
@@ -56,13 +59,36 @@ class FakePanel:
         return shown
 
 
+def _tray(index: int) -> dict[str, Any]:
+    return {"id": str(index), "tray_type": "PLA", "tray_color": "445566FF"}
+
+
+def normal_ams(unit: int) -> dict[str, Any]:
+    """A four-tray AMS with the same filament everywhere."""
+    return {"id": str(unit), "info": "1", "tray": [_tray(i) for i in range(4)]}
+
+
+def ams_ht(unit: int) -> dict[str, Any]:
+    """A single-tray AMS HT, which numbers itself from 128."""
+    return {"id": str(unit), "info": "4", "tray": [_tray(0)]}
+
+
+def constant_chamber() -> dict[str, Any]:
+    """What a machine without a chamber sensor reports."""
+    return {"chamber_temper": 5}
+
+
+def controlled_chamber(degrees: int, target: int = 0) -> dict[str, Any]:
+    """The chamber of a newer machine: its target sits above the reading."""
+    return {"device": {"ctc": {"info": {"temp": (target << 16) | degrees}}}}
+
+
 def _status_report(sim: PrintSim, panel: FakePanel) -> dict[str, Any]:
     sim.progress()
     return {
         "print": {
             "command": "push_status",
             "msg": 0,
-            "ams": {"ams": []},
             "gcode_state": _SIM_TO_BAMBU_STATE.get(sim.state, "IDLE"),
             "mc_percent": round(sim.progress() * 100),
             "subtask_name": sim.filename or None,

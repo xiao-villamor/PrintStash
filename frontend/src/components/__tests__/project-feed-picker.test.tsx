@@ -116,6 +116,28 @@ describe("useProjectFeeds", () => {
     expect(state()).toMatchObject({ loading: false, invalid: false });
   });
 
+  it("never offers the tray of an AMS HT, which takes no assignment", async () => {
+    renderPicker([slot("ams:0:0", "A1"), slot("ams:128:0", "HT-A")], [pla, petg]);
+    const first = await screen.findByRole("group", { name: /^Filament 1/ });
+    expect(within(first).getByRole("radio", { name: /A1/ })).toBeChecked();
+    expect(within(first).queryByRole("radio", { name: /HT-A/ })).toBeNull();
+  });
+
+  it("says that several filaments cannot be assigned when only an AMS HT is loaded", async () => {
+    renderPicker([slot("ams:128:0", "HT-A"), slot("external", "External spool")], [pla, petg]);
+    expect(
+      await screen.findByText("Feed assignment is unavailable for this printer or AMS."),
+    ).toBeVisible();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(state()).toMatchObject({ invalid: true, assigned: [] });
+  });
+
+  it("leaves one filament to the printer when only an AMS HT is loaded", async () => {
+    renderPicker([slot("ams:128:0", "HT-A")], [pla]);
+    expect(await screen.findByRole("radio", { name: "Let the printer choose" })).toBeChecked();
+    expect(state()).toMatchObject({ invalid: false, assigned: [] });
+  });
+
   it("says plainly when no loaded feed has the material", async () => {
     renderPicker([slot("ams:0:0", "AMS 1 tray 1")], [pla, petg]);
     const second = await screen.findByRole("group", { name: /^Filament 2/ });

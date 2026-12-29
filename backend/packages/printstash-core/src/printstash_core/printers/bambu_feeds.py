@@ -41,6 +41,11 @@ def supported_printer(serial: str) -> bool:
     return family is not None and family.assignable_ams is not None
 
 
+def assignable_tray(key: str) -> bool:
+    """Whether a filament can be given to this AMS tray, one of the usual units."""
+    return _AMS_ADDRESS.fullmatch(key) is not None
+
+
 def feed_address(key: str) -> tuple[int, int]:
     if key == "external":
         return 255, 0
@@ -160,25 +165,29 @@ def project_feed_payload(
         _fail("feed_mapping_unsupported")
     if units is None and (feeds.assignments or feeds.used_filament_count != 1):
         _fail("feed_state_unknown")
-    for unit_id, unit in (units or {}).items():
+    usual = {
+        unit_id: unit
+        for unit_id, unit in (units or {}).items()
+        if unit_id in {"0", "1", "2", "3"}
+    }
+    for unit in usual.values():
         info = hex_bits(unit.get("info"))
-        if unit_id not in {"0", "1", "2", "3"} or (
-            info is not None and info & 0xF not in (_UNREPORTED_AMS, *AmsKind)
-        ):
+        if info is not None and info & 0xF not in (_UNREPORTED_AMS, *AmsKind):
             _fail("feed_mapping_unsupported")
+    if units and not usual and (feeds.used_filament_count or 0) > 1:
+        _fail("feed_mapping_unsupported")
 
     if not feeds.assignments:
         if feeds.used_filament_count is None:
             _fail("feed_state_unknown")
         _fail("feed_assignment_required")
-    assert units is not None
     count = feeds.project_filament_count
     if count is None or not 1 <= count <= 256:
         _fail("feed_state_unknown")
     assert count is not None
     # Some 01.10 firmware with two AMS units silently ignores short legacy
     # arrays. Padding their unused positions is safe across the slice.
-    legacy = [-1] * max(count, 8 if len(units) == 2 else count)
+    legacy = [-1] * max(count, 8 if len(usual) == 2 else count)
     structured = [{"ams_id": 255, "slot_id": 255} for _ in range(count)]
     replaced = {}
     seen = set()
@@ -188,7 +197,7 @@ def project_feed_payload(
             _fail("feed_state_unknown")
         seen.add(index)
         unit, tray = feed_address(assignment.slot_key)
-        if unit != 255 and str(unit) not in units:
+        if unit != 255 and str(unit) not in usual:
             _fail("feed_unit_missing")
         slot = slots.get(assignment.slot_key)
         if slot is None or slot["state"] == "unknown":

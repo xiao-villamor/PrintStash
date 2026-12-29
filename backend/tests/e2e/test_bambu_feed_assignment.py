@@ -16,7 +16,14 @@ from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import BambuLanProvider
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_file, build_model, build_printer
-from tests.fakes.mock_bambu import FakeFtpTls, make_mqtt_factory
+from tests.factories.stock_reservations import build_sliced_demand
+from tests.fakes.bambu_printer import ACCESS_CODE, SERIAL, emulated_printer
+from tests.fakes.mock_bambu import (
+    FakeFtpTls,
+    ams_ht,
+    make_mqtt_factory,
+    normal_ams,
+)
 from tests.fakes.print_sim import PrintSim
 from tests.fixtures.three_mf_projects import build_sliced_project
 
@@ -204,6 +211,69 @@ class TestBambuFeedAssignment:
         )
 
     @pytest.mark.asyncio
+    async def test_a_multicolor_plate_starts_beside_an_ams_ht(
+        self, api, superuser_headers, e2e_db, tmp_path, monkeypatch
+    ):
+        artifact = build_file(
+            e2e_db,
+            build_model(e2e_db, "Two colors beside an AMS HT"),
+            filename="project.gcode.3mf",
+            file_type=FileType.GCODE,
+        )
+        get_backend().write_bytes(build_sliced_project(), artifact.path)
+        plate = build_sliced_demand(e2e_db, artifact, 2, {0: 30, 1: 30})
+        plate.project_filament_count = 2
+        e2e_db.add(plate)
+        printer = build_printer(
+            e2e_db,
+            provider=PrinterProvider.BAMBU_LAN,
+            status=PrinterStatus.READY,
+            bambu_host="127.0.0.1",
+            bambu_serial=SERIAL,
+            bambu_access_code=ACCESS_CODE,
+        )
+        choice = {"expected_material": "PLA", "expected_color": "#445566"}
+        request = {"file_id": artifact.id, "plate_index": 2, "printer_id": printer.id}
+
+        with emulated_printer(monkeypatch, tmp_path) as bambu:
+            bambu.panel.feeds = [normal_ams(0), ams_ht(128)]
+            status = await bambu.provider.query_status()
+            await PrinterHub()._handle_status(printer.id, status["result"]["status"])
+            refused = await api.post(
+                "/api/v1/fleet/queue",
+                json={
+                    **request,
+                    "feed_assignment": [
+                        {**choice, "filament_index": 0, "slot_key": "ams:0:0"},
+                        {**choice, "filament_index": 1, "slot_key": "ams:128:0"},
+                    ],
+                },
+                headers=superuser_headers,
+            )
+            queued = await api.post(
+                "/api/v1/fleet/queue",
+                json={
+                    **request,
+                    "feed_assignment": [
+                        {**choice, "filament_index": 0, "slot_key": "ams:0:2"},
+                        {**choice, "filament_index": 1, "slot_key": "ams:0:1"},
+                    ],
+                },
+                headers=superuser_headers,
+            )
+            assert queued.status_code == 201, queued.text
+            started = await dispatch_next(lambda _: bambu.provider)
+
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "feed_mapping_unsupported",
+        )
+        assert started == queued.json()["id"]
+        (start,) = bambu.sent("print")
+        assert start["ams_mapping"] == [2, 1]
+        assert start["use_ams"] is True
+
+    @pytest.mark.asyncio
     async def test_every_start_path_shares_an_uncertain_dispatch_lease(
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
@@ -301,7 +371,6 @@ async def managed_bambu_mapping(api, superuser_headers, e2e_db, monkeypatch, req
 
     from app.modules.administration import runtime_config
     from app.modules.printing import spoolman, spoolman_editing
-    from tests.factories.stock_reservations import build_sliced_demand
 
     shared = getattr(request, "param", False)
     artifact = build_file(
