@@ -134,6 +134,57 @@ async function startCaptureVault() {
   return { vault, writes, close };
 }
 
+async function chooseThemeInFrame(frameWidth: number, frameHeight: number, query: string) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = `position:fixed;width:${frameWidth}px;height:${frameHeight}px;border:0`;
+  frame.src = new URL(`popup.html${query}`, location.href).href;
+  const loaded = new Promise<void>((resolve) =>
+    frame.addEventListener("load", () => resolve(), { once: true }),
+  );
+  document.body.append(frame);
+  try {
+    await loaded;
+    const doc = frame.contentDocument!;
+    const page = doc.scrollingElement!;
+    const status = doc.querySelector("#connection-status")!;
+    if (status.getAttribute("data-state") === "checking") {
+      await new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (status.getAttribute("data-state") === "checking") return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(status, { attributeFilter: ["data-state"] });
+      });
+    }
+    doc.querySelector<HTMLElement>("#tab-settings")!.click();
+    const settings = doc.querySelector<HTMLElement>("#view-settings")!;
+    settings.scrollTop = settings.scrollHeight;
+    doc.querySelector<HTMLElement>('[name="theme"][value="light"]')!.focus();
+    return {
+      settingsScroll: settings.scrollTop > 0,
+      focused: (doc.activeElement as HTMLInputElement).value,
+      pageScroll: page.scrollTop,
+      pageOverflow: page.scrollHeight - page.clientHeight,
+      headerTop: doc.querySelector("header")!.getBoundingClientRect().top,
+    };
+  } finally {
+    frame.contentDocument?.querySelector<HTMLElement>("#tab-capture")?.click();
+    frame.remove();
+  }
+}
+
+async function assertThemeKeepsPageInPlace(width: number, height: number, search: string) {
+  const layout = await browser.execute(chooseThemeInFrame, width, height, search);
+  assert.deepEqual(layout, {
+    settingsScroll: true,
+    focused: "light",
+    pageScroll: 0,
+    pageOverflow: 0,
+    headerTop: 0,
+  });
+}
+
 describe("loaded extension", () => {
   it("installs the manifest and opens a popup extension context", async () => {
     if (browser.isFirefox) {
@@ -309,64 +360,11 @@ describe("loaded extension", () => {
     }
   });
 
-  for (const [surface, width, height, search] of [
-    ["toolbar popup", 360, 576, ""],
-    ["page panel", 300, 400, "?panel=1"],
-  ] as const) {
-    it(`keeps the ${surface} in place when a theme is chosen`, async () => {
-      const layout = await browser.execute(
-        async (frameWidth, frameHeight, query) => {
-          const frame = document.createElement("iframe");
-          frame.style.cssText = `position:fixed;width:${frameWidth}px;height:${frameHeight}px;border:0`;
-          frame.src = new URL(`popup.html${query}`, location.href).href;
-          const loaded = new Promise<void>((resolve) =>
-            frame.addEventListener("load", () => resolve(), { once: true }),
-          );
-          document.body.append(frame);
-          try {
-            await loaded;
-            const doc = frame.contentDocument!;
-            const page = doc.scrollingElement!;
-            const status = doc.querySelector("#connection-status")!;
-            if (status.getAttribute("data-state") === "checking") {
-              await new Promise<void>((resolve) => {
-                const observer = new MutationObserver(() => {
-                  if (status.getAttribute("data-state") === "checking") return;
-                  observer.disconnect();
-                  resolve();
-                });
-                observer.observe(status, { attributeFilter: ["data-state"] });
-              });
-            }
-            doc.querySelector<HTMLElement>("#tab-settings")!.click();
-            const settings = doc.querySelector<HTMLElement>("#view-settings")!;
-            settings.scrollTop = settings.scrollHeight;
-            doc.querySelector<HTMLElement>('[name="theme"][value="light"]')!.focus();
-            return {
-              settingsScroll: settings.scrollTop > 0,
-              focused: (doc.activeElement as HTMLInputElement).value,
-              pageScroll: page.scrollTop,
-              pageOverflow: page.scrollHeight - page.clientHeight,
-              headerTop: doc.querySelector("header")!.getBoundingClientRect().top,
-            };
-          } finally {
-            frame.contentDocument?.querySelector<HTMLElement>("#tab-capture")?.click();
-            frame.remove();
-          }
-        },
-        width,
-        height,
-        search,
-      );
-      assert.deepEqual(layout, {
-        settingsScroll: true,
-        focused: "light",
-        pageScroll: 0,
-        pageOverflow: 0,
-        headerTop: 0,
-      });
-    });
-  }
+  it("keeps the toolbar popup in place when a theme is chosen", () =>
+    assertThemeKeepsPageInPlace(360, 576, ""));
+
+  it("keeps the page panel in place when a theme is chosen", () =>
+    assertThemeKeepsPageInPlace(300, 400, "?panel=1"));
 
   it("shows the whole focus ring around Import", async () => {
     const room = await browser.execute(() => {
