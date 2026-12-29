@@ -75,9 +75,13 @@ you added the printer. Other older jobs require a separate history import.
   answers the printer's heartbeat, without which it can close the connection.
   At a new print, PrintStash can read one additional greeting to confirm
   counters omitted by the firmware. Print progress can fall after reaching
-  100%. The printer's final state decides the outcome.
+  100%. The printer's final state decides the outcome. Pausing, resuming and
+  stopping each show a state of their own first, for up to a minute on the
+  recorded printers. A command counts as taken once that state shows.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
+  A print stays under way while the board cancels it or runs its closing macro,
+  and for one more reading when it is idle but has not said how the print ended.
 - **UltiMaker** preserves separate print-core readings. The first core
   supplies the main temperature. A cleanup screen can follow a cancellation.
   History distinguishes `Finished`, `Aborted` and `Failed` and keeps the
@@ -120,9 +124,9 @@ has been tried on a printer, only on emulators.
 | --- | --- | --- |
 | Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled. The start counts once the printer shows that file printing, within 15 seconds. | Pause, continue, cancel |
 | Creality K1 family, stock LAN | HTTP upload on port 80, then look up the exact file and start over WebSocket on port 9999 | Pause, resume, stop |
-| Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32 | M25, M24, M0 |
-| UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
-| Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job | Pause, resume, stop |
+| Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32. The start counts once the board answers that it selected that file. | M25, M24, M0. The board only cancels a paused print, so cancelling a running one pauses it first. |
+| UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort. Each is sent only in a state that allows it, because firmware 8.0 can stop with an error when a pause arrives while a print resumes. |
+| Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job if the printer is idle. While it shows a finished print it takes no new one: close that view at the printer. | Pause, resume, stop |
 
 Other models of these brands stay read-only.
 
@@ -228,7 +232,9 @@ reports leveling as another state may need longer.
 
 On a stock Creality printer, PrintStash reads the file list (up to 16 MiB) before
 the start. A busy printer, a missing file, a longer list or a printer that stops
-answering is reported as such, and nothing is started. When the printer reports a
+answering is reported as such, and nothing is started. A list without the file is
+asked again for up to 8 seconds, because a new upload can take a moment to appear.
+When the printer reports a
 connected CFS, PrintStash never starts a print through this connection, not even
 one with a single filament: it cannot choose a CFS slot yet. The queued job waits
 with that reason. Start it on the printer. None of this has been tried on a printer.
@@ -1594,6 +1600,11 @@ the initial WebSocket greeting and subsequent changes, and sends only the answer
 to a heartbeat. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
 drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
 and start a file, and `--cfs` reports a connected CFS. Those three are synthetic.
+Every client receives every message, including file lists it did not ask for, as in
+the [K3 recordings](https://github.com/HoffmanEngineering/printlog-bridge/issues/87).
+A start gets no reply and shows as state 9 first, as in the K2 Pro recording. A
+pause, resume or stop shows state 6, 8 or 7 before its result, as in the
+[K2 recordings](https://github.com/sairaph/creality-k2-mcp/tree/25f789cc64b077db30c93f1742c44c9565b8585e/internal/printerstate/testdata).
 
 | Trace | Evidence |
 | --- | --- |
@@ -1607,14 +1618,21 @@ and start a file, and `--cfs` reports a connected CFS. Those three are synthetic
 
 - **Duet** uses an [MB6HC idle sample](https://github.com/DanalEstes/DuetWebAPI/issues/2#issuecomment-750845479)
   and synthetic job transitions based on the [DSF API](https://github.com/Duet3D/DuetSoftwareFramework/blob/7ad51f2c58c0e12537bd7ccac228b59303e70f2d/OpenAPI.yaml).
+  The status after a print has the shape of a [DSF 3.4.1 capture](https://forum.duet3d.com/post/290039).
+  The answers to M32, M25 and M0 follow console logs of a [good start](https://forum.duet3d.com/post/365451),
+  a [pause](https://forum.duet3d.com/post/335096) and a [refused cancellation](https://forum.duet3d.com/post/216319).
 - **UltiMaker** combines [printing counters](https://github.com/helloingob/Ultimaster/blob/231090a155db6502307087f02341c5ce033344f1/Ultimaster-API/src/test/resources/de/fhl/ultimaster/api/v1/response/print_job/PrintJobGetLive.json) with synthetic
   temperatures. Cleanup uses [a separate observation](https://github.com/Ultimaker/Cura/issues/1110#issuecomment-332885291).
   The optional history replay preserves the elapsed and estimated seconds
   from [four finished runs](https://github.com/helloingob/Ultimaster/blob/231090a155db6502307087f02341c5ce033344f1/Ultimaster-API/src/test/resources/de/fhl/ultimaster/api/v1/response/history/print_jobs/HistoryPrintJobsGetLive.json). The failure, cancellation
-  and unresolved history records are synthetic.
+  and unresolved history records are synthetic. Pause, resume and abort take the
+  object that [Cura 4.0](https://github.com/Ultimaker/Cura/blob/00e22d6c112bb5e750d115876b9b4d1cdc777c44/plugins/UM3NetworkPrinting/src/LegacyUM3PrinterOutputController.py#L32-L34)
+  sent. The [published schema](https://gist.github.com/SimonIT/ea672554e9d642b517202125b10d3b37)
+  shows a bare string instead, which owners report as refused.
 - **Raise3D** uses [a published running job and heater readings](https://github.com/ptro46/kore.io.raise3d/blob/c37ac8620e999322f870a335312ba8e8e61ecc40/README.md)
   and the [RaiseTouch login format](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/user/user.md). Pause, completion,
-  stop and expired-session transitions are synthetic.
+  stop and expired-session transitions are synthetic. Refusals and the busy state
+  after a control follow the [published job calls](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/set_job.md).
 
 ### Moonraker model profiles
 

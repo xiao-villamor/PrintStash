@@ -39,15 +39,15 @@ async def monitor(api, superuser_headers, request):
 class TestDuet:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("outcome", "state", "duration"),
+        ("ending", "outcome", "state", "duration"),
         [
-            ("completed", "completed", 210),
-            ("cancelled", "cancelled", 120),
-            ("aborted", "failed", 120),
+            ("stopping", "completed", "completed", 210),
+            ("cancelling", "cancelled", "cancelled", 120),
+            ("stopping", "aborted", "failed", 120),
         ],
     )
     async def test_records_the_reported_result(
-        self, api, superuser_headers, monitor, outcome, state, duration
+        self, api, superuser_headers, monitor, ending, outcome, state, duration
     ):
         device, printer_id = monitor
         printing = await observed_job(api, superuser_headers, printer_id, "printing")
@@ -59,6 +59,11 @@ class TestDuet:
         device.set_state("paused")
         paused = await observed_job(api, superuser_headers, printer_id, "paused")
         assert paused["id"] == printing["id"]
+        device.set_state(ending)
+        seen = device.requests
+        async with asyncio.timeout(10):
+            while device.requests <= seen:
+                await asyncio.sleep(0.05)
         device.set_state(outcome)
         result = await observed_job(api, superuser_headers, printer_id, state)
         assert result["id"] == printing["id"]

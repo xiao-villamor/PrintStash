@@ -2,14 +2,24 @@
 
 Idle telemetry is reduced from a Duet 3 MB6HC /machine/status recording:
 https://github.com/DanalEstes/DuetWebAPI/issues/2#issuecomment-750845479
+The object model after a print has the shape of a DSF 3.4.1 capture:
+https://forum.duet3d.com/post/290039
 Other scenarios are synthetic. Session handling follows the DSF OpenAPI:
 https://github.com/Duet3D/DuetSoftwareFramework/blob/7ad51f2c58c0e12537bd7ccac228b59303e70f2d/OpenAPI.yaml
+
+It takes a file and M32, M25, M24, M0, M112 and M999. A code answers with text once
+it is done, whether it worked or not, and M0 needs a paused print:
+https://forum.duet3d.com/post/365451 and https://forum.duet3d.com/post/216319
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
+import math
+import re
 import secrets
+import time
 from dataclasses import dataclass, field
 from ipaddress import ip_address
 from typing import Any, Literal, get_args
@@ -18,8 +28,20 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 
 Scenario = Literal[
-    "idle", "processing", "paused", "simulating", "completed", "cancelled", "aborted"
+    "idle",
+    "processing",
+    "pausing",
+    "paused",
+    "resuming",
+    "simulating",
+    "cancelling",
+    "stopping",
+    "completed",
+    "cancelled",
+    "aborted",
+    "halted",
 ]
+_MACRO_S = 0.05
 
 
 def _idle() -> dict[str, Any]:
@@ -64,10 +86,13 @@ def _idle() -> dict[str, Any]:
     }
 
 
-def _model(status: Scenario) -> dict[str, Any]:
+def _model(status: Scenario, filename: str = "0:/gcodes/cube.gcode") -> dict[str, Any]:
     model = _idle()
-    filename = "0:/gcodes/cube.gcode"
-    if status in ("processing", "paused", "simulating"):
+    if status in ("halted", "cancelling"):
+        model["state"]["status"] = status
+    elif status == "stopping":
+        model["job"]["file"] = {"fileName": filename, "size": 40000, "numLayers": 40}
+    elif status in ("processing", "pausing", "paused", "resuming", "simulating"):
         model["state"]["status"] = status
         model["job"].update(
             file={"fileName": filename, "size": 40000, "numLayers": 40},
@@ -83,6 +108,8 @@ def _model(status: Scenario) -> dict[str, Any]:
             model["move"]["speedFactor"] = 1.25
     elif status in ("completed", "cancelled", "aborted"):
         model["job"].update(
+            file={"fileName": None, "size": 40000, "numLayers": 40},
+            filePosition=39990 if status == "completed" else 10000,
             lastFileName=filename,
             lastDuration=210 if status == "completed" else 120,
             lastFileAborted=status == "aborted",
@@ -95,17 +122,65 @@ def _model(status: Scenario) -> dict[str, Any]:
 class DuetDevice:
     password: str | None = field(default=None, repr=False)
     model: dict[str, Any] = field(default_factory=lambda: _model("processing"))
-    sessions: set[str] = field(default_factory=set, repr=False)
+    sessions: dict[str, float] = field(default_factory=dict, repr=False)
+    session_seconds: float = 8
     requests: int = 0
+    files: dict[str, bytes] = field(default_factory=dict)
+    codes: list[str] = field(default_factory=list)
+    filename: str = "0:/gcodes/cube.gcode"
 
     def set_state(self, status: Scenario) -> None:
-        self.model = _model(status)
+        self.model = _model(status, self.filename)
 
     def session(self, request: Request) -> str:
         key = request.headers.get("X-Session-Key")
-        if not key or key not in self.sessions:
+        now = time.monotonic()
+        if not key or now - self.sessions.get(key, -math.inf) > self.session_seconds:
             raise HTTPException(403)
+        self.sessions[key] = now
         return key
+
+    async def _macro(self, during: Scenario, after: Scenario, reply: str) -> str:
+        self.set_state(during)
+        await asyncio.sleep(_MACRO_S)
+        self.set_state(after)
+        return reply
+
+    async def execute(self, code: str) -> str:
+        """Run one code and return its reply, which names an error in its text."""
+        self.codes.append(code)
+        status = self.model["state"]["status"]
+        printing = status in ("processing", "pausing", "paused", "resuming")
+        if start := re.fullmatch(r'M32 "(.+)"', code):
+            if printing:
+                return "Error: a file is already being printed"
+            if start[1] not in self.files:
+                return f"Error: Could not find file {start[1]}"
+            self.filename = start[1]
+            self.set_state("processing")
+            return f"File {start[1]} selected for printing"
+        match code, status:
+            case "M25", "processing":
+                reply = "Resume state saved\nPrinting paused at X10.0 Y10.0 Z2.0"
+                return await self._macro("pausing", "paused", reply)
+            case "M25", _:
+                return "Error: M25: no file is being printed"
+            case "M24", "paused":
+                return await self._macro("resuming", "processing", "Printing resumed")
+            case "M24", _:
+                return "Error: M24: no file is selected"
+            case "M0", "paused":
+                return await self._macro("cancelling", "cancelled", "")
+            case "M0", _:
+                return "Error: M0: Pause the print first" if printing else ""
+            case "M112", _:
+                self.set_state("halted")
+                return ""
+            case "M999", _:
+                self.set_state("idle")
+                return ""
+            case _:
+                return "Error: unsupported by the emulator"
 
 
 def create_app() -> tuple[FastAPI, DuetDevice]:
@@ -114,12 +189,13 @@ def create_app() -> tuple[FastAPI, DuetDevice]:
 
     @app.get("/machine/connect")
     async def connect(password: str | None = None) -> dict[str, str]:
-        if password != device.password:
+        if device.password is not None and password != device.password:
             raise HTTPException(403)
         key = secrets.token_hex(16)
-        device.sessions.add(key)
+        device.sessions[key] = time.monotonic()
         return {"sessionKey": key}
 
+    @app.get("/machine/model")
     @app.get("/machine/status")
     async def status(request: Request) -> dict[str, Any]:
         device.session(request)
@@ -128,8 +204,20 @@ def create_app() -> tuple[FastAPI, DuetDevice]:
 
     @app.get("/machine/disconnect")
     async def disconnect(request: Request) -> Response:
-        device.sessions.remove(device.session(request))
+        device.sessions.pop(request.headers.get("X-Session-Key", ""), None)
         return Response(status_code=204)
+
+    @app.put("/machine/file/{filename:path}")
+    async def upload(filename: str, request: Request) -> Response:
+        device.session(request)
+        device.files[filename] = await request.body()
+        return Response(status_code=201)
+
+    @app.post("/machine/code")
+    async def code(request: Request) -> Response:
+        device.session(request)
+        reply = await device.execute((await request.body()).decode())
+        return Response(reply, media_type="text/plain")
 
     @app.get("/health")
     async def health() -> dict[str, int]:

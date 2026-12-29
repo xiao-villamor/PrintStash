@@ -6,7 +6,6 @@ from collections.abc import Iterator
 
 import httpx
 import pytest
-from fastapi import Request, Response
 from printstash_core.printers import DuetConfig
 from printstash_core.printers.duet import DuetClient
 from printstash_core.printers.models import ProviderError
@@ -137,47 +136,78 @@ class TestDuet:
         assert replay.status_code == missing.status_code == 403
         assert not device.sessions
 
-    @pytest.mark.parametrize("reply", ["", "Error: bad file"])
-    async def test_dispatches_in_owned_sessions(self, tmp_path, reply):
-        emulator, device = create_app()
+    async def test_dispatches_in_owned_sessions(self, tmp_path, printer) -> None:
+        url, device = printer
         device.password = "test-password"
         device.set_state("idle")
-        writes = []
+        path = tmp_path / "part.gcode"
+        path.write_bytes(b"G28")
+        queue = NativeQueue(DuetConfig(url, device.password), "enabled")
 
-        @emulator.put("/machine/file/0:/gcodes/cube.gcode")
-        async def upload(request: Request):
-            device.session(request)
-            writes.append(await request.body())
-            return Response(status_code=201)
+        await queue.upload(path, path.name)
+        assert not device.sessions
+        await queue.start(path.name)
 
-        @emulator.post("/machine/code")
-        async def code(request: Request):
-            device.session(request)
-            writes.append(await request.body())
-            if not reply:
-                device.set_state("processing")
-            return Response(reply)
+        assert device.files == {"0:/gcodes/part.gcode": b"G28"}
+        assert device.codes == ['M32 "0:/gcodes/part.gcode"']
+        assert not device.sessions
+        snapshot = await DuetClient(url, password=device.password).query_snapshot()
+        assert (snapshot.state, snapshot.filename) == ("printing", path.name)
 
-        server = start_server(emulator)
-        try:
-            path = tmp_path / "cube.gcode"
-            path.write_bytes(b"G28")
-            queue = NativeQueue(DuetConfig(server.base_url, device.password), "enabled")
-            await queue.upload(path, path.name)
-            assert writes == [b"G28"]
-            assert not device.sessions
-            if reply:
-                with pytest.raises(ProviderError) as error:
-                    await queue.start(path.name)
-                assert error.value.code == "dispatch_outcome_unknown"
-            else:
-                await queue.start(path.name)
-                assert (
-                    await DuetClient(
-                        server.base_url, password=device.password
-                    ).query_snapshot()
-                ).filename == path.name
-            assert writes == [b"G28", b'M32 "0:/gcodes/cube.gcode"']
-            assert not device.sessions
-        finally:
-            server.stop()
+    @pytest.mark.parametrize("state", ["idle", "processing"], ids=["missing", "busy"])
+    async def test_a_refused_start_is_sent_once(self, printer, state) -> None:
+        url, device = printer
+        device.set_state(state)
+
+        with pytest.raises(ProviderError) as error:
+            await NativeQueue(DuetConfig(url), "enabled").start("part.gcode")
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert device.codes == ['M32 "0:/gcodes/part.gcode"']
+        assert not device.sessions
+
+    @pytest.mark.parametrize(
+        ("action", "state", "codes", "reached"),
+        [
+            pytest.param("pause", "processing", ["M25"], "paused", id="pause"),
+            pytest.param("resume", "paused", ["M24"], "printing", id="resume"),
+            pytest.param("cancel", "paused", ["M0"], "cancelled", id="cancel-paused"),
+            pytest.param(
+                "cancel", "processing", ["M25", "M0"], "cancelled", id="cancel-running"
+            ),
+        ],
+    )
+    async def test_confirms_a_control(
+        self, printer, action, state, codes, reached
+    ) -> None:
+        url, device = printer
+        device.set_state(state)
+
+        await getattr(NativeQueue(DuetConfig(url), "enabled"), action)()
+
+        assert device.codes == codes
+        assert (await DuetClient(url).query_snapshot()).state == reached
+        assert not device.sessions
+
+    @pytest.mark.parametrize(
+        ("action", "state"),
+        [
+            pytest.param("resume", "idle", id="resume-idle"),
+            pytest.param("resume", "processing", id="resume-running"),
+            pytest.param("pause", "completed", id="pause-finished"),
+            pytest.param("cancel", "idle", id="cancel-idle"),
+            pytest.param("cancel", "halted", id="cancel-halted"),
+        ],
+    )
+    async def test_sends_no_control_without_its_print(
+        self, printer, action, state
+    ) -> None:
+        url, device = printer
+        device.set_state(state)
+
+        with pytest.raises(ProviderError) as error:
+            await getattr(NativeQueue(DuetConfig(url), "enabled"), action)()
+
+        assert error.value.code == "provider_command_rejected"
+        assert device.codes == []
+        assert not device.sessions
