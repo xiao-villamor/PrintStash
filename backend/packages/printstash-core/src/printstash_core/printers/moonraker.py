@@ -16,12 +16,12 @@ from urllib.parse import quote
 from weakref import WeakValueDictionary
 
 import httpx
-import websockets
 from websockets.exceptions import WebSocketException
 
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
 from .creality_cfs import CREALITY_CFS_OBJECTS, creality_cfs_report
+from .dialing import http_client, printer_websocket
 from .history import HistoryPage, LastRun, ProviderRun
 from .models import (
     CHAMBER_HEATER,
@@ -204,7 +204,7 @@ HttpClientFactory = Callable[[], httpx.AsyncClient]
 def _default_websocket_connector(
     url: str, **kwargs: Any
 ) -> AsyncContextManager[_WebSocket]:
-    return cast(AsyncContextManager[_WebSocket], websockets.connect(url, **kwargs))
+    return cast(AsyncContextManager[_WebSocket], printer_websocket(url, **kwargs))
 
 
 class MoonrakerClient:
@@ -227,7 +227,7 @@ class MoonrakerClient:
         self.base_url = config.base_url.rstrip("/")
         self.api_key = config.api_key
         self.timeout = timeout
-        self._http_client = (http_client_factory or httpx.AsyncClient)()
+        self._http_client = (http_client_factory or http_client)()
         self._websocket_connector = websocket_connector or _default_websocket_connector
         self._logger = logger or logging.getLogger(__name__)
 

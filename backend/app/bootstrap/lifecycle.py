@@ -7,7 +7,7 @@ import gc
 import json
 import sqlite3
 from collections.abc import Callable
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from sqlalchemy.engine.url import make_url
 
 from app.core.config import ProcessRole, settings
+from app.core.http_client import close_http_client
 from app.core.logging import get_logger
 from app.core.metrics import app_info as _app_info
 from app.core.topology import (
@@ -58,10 +59,12 @@ async def _close_outbound_clients() -> None:
     from app.modules.ingestion.capture_provider_transport import (
         close_provider_transport,
     )
-    from app.modules.printing.moonraker import close_http_client
+    from app.modules.printing import moonraker
 
     try:
-        await close_http_client()
+        async with AsyncExitStack() as clients:
+            clients.push_async_callback(moonraker.close_http_client)
+            clients.push_async_callback(close_http_client)
     finally:
         try:
             await asyncio.to_thread(close_inference)

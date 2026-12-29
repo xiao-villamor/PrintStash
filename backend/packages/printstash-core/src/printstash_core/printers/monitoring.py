@@ -14,6 +14,7 @@ import httpx
 
 from ..networking.http_address import require_http_address
 from .contracts import SnapshotCallback
+from .dialing import http_transport
 from .models import (
     Capability,
     PrinterConfig,
@@ -40,7 +41,7 @@ def poll_transport(
 ) -> httpx.AsyncBaseTransport:
     if transport is not None:
         return _BorrowedTransport(transport)
-    return httpx.AsyncHTTPTransport(trust_env=False)
+    return http_transport(trust_env=False)
 
 
 def _valid_host(host: bytes) -> bool:

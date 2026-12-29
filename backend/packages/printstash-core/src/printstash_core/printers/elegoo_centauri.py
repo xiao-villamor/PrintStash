@@ -24,6 +24,7 @@ from pycentauri.cc2 import CC2Printer
 from pycentauri.client import Printer, PrinterError
 
 from .contracts import PrinterClient, SnapshotCallback
+from .dialing import dial_host_async
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
     CHAMBER_SENSOR,
@@ -484,7 +485,7 @@ class ElegooCentauriClient:
                     _CentauriConnection,
                     await _call_supported_kwargs(
                         connect,
-                        self.host,
+                        await dial_host_async(self.host),
                         enable_control=enable_control,
                         access_code=self.access_code,
                         mainboard_id=self.mainboard_id,
@@ -495,7 +496,7 @@ class ElegooCentauriClient:
                 _CentauriConnection,
                 await _call_supported_kwargs(
                     connect,
-                    self.host,
+                    await dial_host_async(self.host),
                     enable_control=enable_control,
                     mainboard_id=self.mainboard_id,
                     push_period_ms=push_period_ms,

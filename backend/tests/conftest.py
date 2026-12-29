@@ -480,6 +480,11 @@ def _patch_engine(
 
     _http_client_mod.reset_for_tests()
 
+    from app.modules.printing import local_names, moonraker
+
+    moonraker.reset_for_tests()
+    local_names.forget()
+
     # Provider clients and host semaphores are process-wide too. A test owns
     # fresh caches; it must not close a previous test's client after that
     # client's event loop has ended. Production shutdown stays unchanged.

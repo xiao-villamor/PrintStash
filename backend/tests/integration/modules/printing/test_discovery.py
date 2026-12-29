@@ -11,7 +11,7 @@ from ipaddress import IPv4Network
 
 import pytest
 from printstash_core.printers import ProviderId
-from printstash_core.printers.discovery import DiscoveryMethod
+from printstash_core.printers.discovery import DiscoveryMethod, host_names
 from printstash_core.printers.discovery.interfaces import NetworkMode
 from sqlmodel import Session, select
 
@@ -117,6 +117,34 @@ class TestSystemNetwork:
 
         assert network.SystemNetwork().mode() is NetworkMode(chosen)
 
+    @pytest.mark.parametrize(
+        ("chosen", "found"),
+        [("local", "192.168.1.50"), ("bridge", None), ("off", None)],
+    )
+    def test_asks_for_local_names_only_on_the_home_network(
+        self, monkeypatch, chosen, found
+    ):
+        monkeypatch.setitem(
+            _overlay, "printer_discovery_network", PrinterDiscoveryNetwork(chosen)
+        )
+        monkeypatch.setattr(
+            host_names, "find_host", lambda _name, **_options: "192.168.1.50"
+        )
+
+        assert network.SystemNetwork().find_host("mk4.local") == found
+
+    def test_finds_no_local_name_when_a_socket_fails(self, monkeypatch):
+        monkeypatch.setitem(
+            _overlay, "printer_discovery_network", PrinterDiscoveryNetwork.LOCAL
+        )
+
+        def unavailable(_name: str, **_options: object) -> str:
+            raise OSError("no route")
+
+        monkeypatch.setattr(host_names, "find_host", unavailable)
+
+        assert network.SystemNetwork().find_host("mk4.local") is None
+
 
 class TestSchedule:
     @pytest.fixture(autouse=True)
@@ -216,6 +244,17 @@ class TestSearch:
         look()
 
         assert "192.168.1.40" not in lan.probed
+
+    def test_does_not_offer_a_printer_added_by_its_local_name(
+        self, db_session, lan, look, make_printer
+    ):
+        make_printer(moonraker_url="http://voron.local:7125")
+        lan.names["voron.local"] = "192.168.1.40"
+
+        look()
+
+        assert "192.168.1.40" not in lan.probed
+        assert "192.168.1.40" not in found(db_session)
 
     def test_says_why_a_bridge_hears_nothing(self, db_session, lan, look):
         lan.kind, lan.own = NetworkMode.BRIDGE, None

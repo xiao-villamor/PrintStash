@@ -14,6 +14,7 @@ from ..filament import total_slicer_grams
 from ..gcode.formats import classify_print_artifact, content_type_for_format
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
+from .dialing import http_client
 from .http_start import start_outcome_uncertain
 from .models import (
     Capability,
@@ -194,7 +195,7 @@ class PrusaLinkClient:
         self.api_key = config.api_key
         self.timeout = timeout
         self.transport = transport
-        self._http_client_factory = http_client_factory or httpx.AsyncClient
+        self._http_client_factory = http_client_factory or http_client
 
     def _client(self) -> httpx.AsyncClient:
         headers: dict[str, str] = {"Accept": "application/json"}

@@ -13,6 +13,7 @@ import socket
 from concurrent.futures import wait
 from ipaddress import IPv4Network
 
+from printstash_core.printers.dialing import dial_host_async
 from printstash_core.printers.discovery import is_private_host, parse_lan_range
 from sqlmodel import Session
 
@@ -60,7 +61,10 @@ async def _address_of(name: str) -> tuple[str, str] | None:
     try:
         async with asyncio.timeout(_NAME_SECONDS):
             answers = await asyncio.get_running_loop().getaddrinfo(
-                name, None, family=socket.AF_INET, type=socket.SOCK_STREAM
+                await dial_host_async(name),
+                None,
+                family=socket.AF_INET,
+                type=socket.SOCK_STREAM,
             )
     except OSError, UnicodeError:
         return None
