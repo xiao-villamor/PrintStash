@@ -75,14 +75,14 @@ class TestBuild:
 
         provider = BambuLanProvider(
             "192.0.2.10",
-            "TEST-SERIAL",
+            "01P00A000000001",
             "test-code",
             mqtt_client_factory=mqtt_factory,
         )
 
         assert isinstance(provider, BambuClient)
         assert provider.config.host == "192.0.2.10"
-        assert provider.config.serial == "TEST-SERIAL"
+        assert provider.config.serial == "01P00A000000001"
         assert provider.config.access_code == "test-code"
         assert provider._mqtt_client_factory is mqtt_factory
         assert provider.provider is PrinterProvider.BAMBU_LAN

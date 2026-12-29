@@ -107,6 +107,7 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
     provider_diagnostic_summary,
 )
+from app.modules.printing.printer_refusals import start_block_of
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
@@ -272,6 +273,7 @@ def _to_read(
         detected_model=detect_printer_model(p),
         cost_profile_id=p.cost_profile_id,
         capabilities=PrinterCapabilities.model_validate(caps.as_api_dict()),
+        start_block=start_block_of(p),
         access=PrinterAccess(
             role=role,
             can_view=True,

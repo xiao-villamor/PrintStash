@@ -103,6 +103,21 @@ def _fail(code: str) -> None:
     raise ProviderError(code, code=code)
 
 
+def firmware_choice(
+    report: dict[str, Any], slots: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Let the printer choose the feed, from its AMS only when one is loaded."""
+    payload: dict[str, Any] = {"ams_mapping2": []}
+    if ams_units(report) is None:
+        return payload
+    trays = {slot["state"] for key, slot in slots.items() if key.startswith("ams:")}
+    if "loaded" in trays:
+        payload["use_ams"] = True
+    elif "unknown" not in trays:
+        payload["use_ams"] = False
+    return payload
+
+
 def project_feed_payload(
     serial: str,
     report: dict[str, Any],
@@ -112,7 +127,7 @@ def project_feed_payload(
     """Validate the fresh report and encode both generations of mapping fields."""
     units = ams_units(report)
     if not feeds.assignments and (feeds.used_filament_count == 1 or units == {}):
-        return {"ams_mapping2": []}, {}
+        return firmware_choice(report, slots), {}
     if (
         not supported_printer(serial)
         or "vir_slot" in report

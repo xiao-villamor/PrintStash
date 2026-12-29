@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
+from printstash_core.printers.bambu_families import StartBlock
 from printstash_core.printers.catalog import SETUP_OPTIONS
 from printstash_core.printers.creality_lan import creality_address
 from printstash_core.printers.monitoring import monitor_address
@@ -358,6 +359,7 @@ class PrinterRead(EditingBase):
     model_name: Optional[str] = None
     detected_model: Optional[str] = None
     capabilities: PrinterCapabilities
+    start_block: StartBlock | None = None
     access: PrinterAccess
     notes: Optional[str] = None
     group: Optional[str] = None

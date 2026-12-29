@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
+
+from .models import Capability, ProviderCapabilities
 
 _MAKER = "Bambu Lab "
 
@@ -193,3 +195,12 @@ def start_block(serial: str) -> StartBlock | None:
     if family is None:
         return StartBlock.UNKNOWN_MODEL
     return StartBlock.SEVERAL_NOZZLES if family.several_nozzles else None
+
+
+def family_capabilities(
+    serial: str, provider: ProviderCapabilities
+) -> ProviderCapabilities:
+    """What the provider offers on this printer."""
+    if start_block(serial) is None:
+        return provider
+    return replace(provider, supported=provider.supported - {Capability.START})
