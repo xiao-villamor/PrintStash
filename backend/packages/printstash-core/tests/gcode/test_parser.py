@@ -185,7 +185,6 @@ class TestParse:
         assert metadata.layer_height_mm == 0.2
 
     def test_reads_past_the_padding_of_a_truncated_copy(self, tmp_path: Path) -> None:
-        # PostgreSQL refuses a text value that holds a NUL.
         path = tmp_path / "padded.gcode"
         path.write_bytes(b"; printer_model = MK4\0\0\0\n; layer_height = 0.2\n")
 

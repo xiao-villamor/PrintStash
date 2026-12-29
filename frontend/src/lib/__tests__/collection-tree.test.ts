@@ -19,8 +19,7 @@ import {
   type FilteredFolder,
 } from "@/lib/collection-tree";
 
-/** An entry whose label names only the last folders of its path, as a reader sees it. */
-const folderEntry = fc
+const entryLabelledByLastFolders = fc
   .array(fc.constantFrom("a", "b", "c"), { minLength: 1, maxLength: 4 })
   .chain((folders) =>
     fc.integer({ min: 1, max: folders.length }).map((visible) => ({
@@ -73,7 +72,7 @@ describe("buildFilteredTree", () => {
 
   it("shows every matched folder exactly once", async () => {
     await holds(
-      fc.property(fc.array(folderEntry), (entries) => {
+      fc.property(fc.array(entryLabelledByLastFolders), (entries) => {
         const paths = pathsOf(buildFilteredTree(entries));
 
         expect(new Set(paths).size).toBe(paths.length);

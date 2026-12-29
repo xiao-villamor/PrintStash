@@ -493,7 +493,6 @@ class TestPrintablesLinkFromOutput:
     def test_returns_nothing_when_graphql_answers_with_an_error(
         self, payload: dict[str, Any]
     ) -> None:
-        # The caller then downloads the files one by one instead of the pack.
         assert resolvers.printables_link_from_output(payload) is None
         assert resolvers.printables_links_from_output(payload) == []
 

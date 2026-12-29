@@ -1,16 +1,3 @@
-/**
- * Break a module on purpose and show which breakages its tests let through.
- *
- *     pnpm mutate src/lib/stats-range.ts -- src/lib/__tests__/stats-range.test.ts
- *
- * Each survivor is one edit to the module that every named test still accepts. A
- * survivor that changes what a caller sees is a missing assertion. One that changes
- * nothing a caller sees is not.
- *
- * It works in a private copy, where it installs Stryker, so the checkout and its
- * dependencies stay as they are. It is for logic without a page: the tests run in
- * Node, without the browser setup of the suite.
- */
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

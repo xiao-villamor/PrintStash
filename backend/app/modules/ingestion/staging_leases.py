@@ -574,7 +574,8 @@ def remove_capture_slot_staging(
     """Unlink a capture spool only when its recorded inode still owns the path.
 
     A spool that is provably absent leaves nothing to unlink, so its receipt is
-    cleared too. One that cannot be read, or was replaced, keeps its receipt.
+    cleared too, and a repeated cleanup of a cleared receipt succeeds. One that
+    cannot be read, or was replaced, keeps its receipt.
     """
     if lease is None:
         if slot_id is None:
@@ -609,9 +610,6 @@ def remove_capture_slot_staging(
         session.flush()
         return True
     if lease.device is None and lease.inode is None:
-        # A previously successful cleanup clears the receipt identity before
-        # its owner row is removed. Treat that exact, already-empty state as an
-        # idempotent success.
         if path is None:
             return True
         if not entry_present(path) and not entry_present(quarantine):

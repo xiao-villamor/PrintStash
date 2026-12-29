@@ -211,7 +211,6 @@ class TestNormalizeHttpUrl:
     @settings(deadline=None)
     @given(url=_URLS)
     def test_a_normalized_url_needs_no_second_pass(self, url: str) -> None:
-        # The checked URL is the one requested, so a second pass must not move it.
         try:
             normalized = normalize_http_url(url)
         except UnsafeUrlError:
