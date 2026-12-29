@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterator, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
@@ -35,6 +35,10 @@ from .raise3d import Raise3DClient
 type NativeConfig = (
     CrealityLanConfig | DuetConfig | FlashForgeConfig | Raise3DConfig | UltiMakerConfig
 )
+
+
+_FLASHFORGE_START_S = 15
+_POLL_S = 0.5
 
 
 class _Action(StrEnum):
@@ -243,16 +247,34 @@ async def _flashforge(
         )
     if code != 0:
         raise _invalid()
-    if action in {_Action.PAUSE, _Action.RESUME, _Action.CANCEL}:
-        target = {
-            _Action.PAUSE: "paused",
-            _Action.RESUME: "printing",
-            _Action.CANCEL: "cancelled",
-        }[action]
-        client = FlashForgeClient.from_config(config, transport=transport)
-        async with asyncio.timeout(10):
-            while (await client.query_snapshot()).state != target:
-                await asyncio.sleep(0.5)
+    if action is _Action.UPLOAD:
+        return
+    client = FlashForgeClient.from_config(config, transport=transport)
+    if action is _Action.START:
+        await _flashforge_printing(client, name)
+        return
+    target = {
+        _Action.PAUSE: "paused",
+        _Action.RESUME: "printing",
+        _Action.CANCEL: "cancelled",
+    }[action]
+    async with asyncio.timeout(10):
+        while (await client.query_snapshot()).state != target:
+            await asyncio.sleep(_POLL_S)
+
+
+async def _flashforge_printing(client: FlashForgeClient, name: str) -> None:
+    """Wait until an accepted start shows, because the printer can ignore one.
+
+    A reading that fails is asked again: it says nothing about the start.
+    """
+    async with asyncio.timeout(_FLASHFORGE_START_S):
+        while True:
+            with suppress(ProviderError):
+                snapshot = await client.query_snapshot()
+                if snapshot.state == "printing" and snapshot.filename == name:
+                    return
+            await asyncio.sleep(_POLL_S)
 
 
 async def _ultimaker(

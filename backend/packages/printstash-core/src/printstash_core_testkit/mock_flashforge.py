@@ -1,14 +1,27 @@
-"""An HTTP-only Flashforge LAN device with a replaceable /detail reading."""
+"""An HTTP-only Flashforge LAN device with a replaceable /detail reading.
+
+``start_answer`` lets it take uploads and starts: it can print the file, refuse
+the start, or accept it with success and do nothing, as some firmware does.
+"""
 
 import argparse
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI, Request
+from starlette.datastructures import UploadFile
 
 from .flashforge_traces import FLASHFORGE_TRACES
+
+
+class StartAnswer(StrEnum):
+    PRINTS = "prints"
+    IGNORES = "ignores"
+    REFUSES = "refuses"
 
 
 def _printing() -> dict[str, object]:
@@ -35,6 +48,9 @@ class FlashForgeDevice:
     detail: dict[str, object] = field(default_factory=_printing)
     requests: int = 0
     upcoming: list[dict[str, object]] = field(default_factory=list)
+    start_answer: StartAnswer | None = None
+    files: dict[str, bytes] = field(default_factory=dict)
+    starts: list[str] = field(default_factory=list)
 
     def advance(self) -> bool:
         if not self.upcoming:
@@ -42,12 +58,27 @@ class FlashForgeDevice:
         self.detail = self.upcoming.pop(0)
         return True
 
+    def start(self, name: str) -> int:
+        """The code of the reply to one start; zero accepts it."""
+        self.starts.append(name)
+        if self.start_answer is StartAnswer.REFUSES or name not in self.files:
+            return 3
+        if self.start_answer is StartAnswer.PRINTS:
+            self.detail = {"status": "heating", "printFileName": name}
+        return 0
+
 
 def create_app(trace: str = "5m") -> tuple[FastAPI, FlashForgeDevice]:
     app = FastAPI()
     device = FlashForgeDevice()
     if trace != "5m":
         device.detail, *device.upcoming = deepcopy(FLASHFORGE_TRACES[trace])
+
+    def _paired(credentials: Mapping[str, object]) -> bool:
+        return (
+            credentials.get("serialNumber") == device.serial
+            and credentials.get("checkCode") == device.check_code
+        )
 
     @app.get("/health")
     async def health() -> dict[str, object]:
@@ -74,6 +105,29 @@ def create_app(trace: str = "5m") -> tuple[FastAPI, FlashForgeDevice]:
             return {"code": 1, "message": "Access code is different"}
         return {"code": 0, "message": "Success", "detail": device.detail.copy()}
 
+    @app.post("/uploadGcode")
+    async def upload(request: Request) -> dict[str, int]:
+        if not _paired(request.headers) or device.start_answer is None:
+            return {"code": 1}
+        async with request.form() as form:
+            file = form["gcodeFile"]
+            if not isinstance(file, UploadFile) or file.filename is None:
+                return {"code": 2}
+            content = await file.read()
+        if request.headers.get("fileSize") != str(len(content)):
+            return {"code": 2}
+        device.files[file.filename] = content
+        if request.headers.get("printNow") != "false":
+            return {"code": device.start(file.filename)}
+        return {"code": 0}
+
+    @app.post("/printGcode")
+    async def start(request: Request) -> dict[str, int]:
+        body = await request.json()
+        if not _paired(body) or device.start_answer is None:
+            return {"code": 1}
+        return {"code": device.start(body["fileName"])}
+
     return app, device
 
 
@@ -86,8 +140,11 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8898)
     parser.add_argument("--trace", choices=["5m", *FLASHFORGE_TRACES], default="5m")
+    parser.add_argument("--start", type=StartAnswer, choices=list(StartAnswer))
     args = parser.parse_args()
-    uvicorn.run(create_app(args.trace)[0], host=args.host, port=args.port)
+    app, device = create_app(args.trace)
+    device.start_answer = args.start
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
