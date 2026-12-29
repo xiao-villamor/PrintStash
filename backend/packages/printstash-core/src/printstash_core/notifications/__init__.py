@@ -4,6 +4,7 @@ from .contracts import (
     NotificationEventType,
     NotificationTarget,
     OutboundRequest,
+    PrinterNeed,
     RenderError,
 )
 from .photos import NotificationPhoto, attach_photo
@@ -24,6 +25,7 @@ __all__ = [
     "NotificationPhoto",
     "NotificationTarget",
     "OutboundRequest",
+    "PrinterNeed",
     "RENDERERS",
     "RenderError",
     "TELEGRAM_API_BASE",

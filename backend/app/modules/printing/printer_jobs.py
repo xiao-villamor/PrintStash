@@ -53,6 +53,7 @@ from app.modules.printing import (
     feed_assignments,
     fleet,
     materials,
+    needs_you,
     printer_refusals,
     production_attempts,
     production_costing,
@@ -824,6 +825,14 @@ def _claim_next_sync(
                 ),
                 sorted(pending_updates, key=lambda row: cast(int, row["job_id"])),
             )
+            needs_you.held(
+                session,
+                [
+                    cast(int, row["job_id"])
+                    for row in pending_updates
+                    if row["hold_reason"]
+                ],
+            )
         if candidate is None:
             session.commit()
             return None
@@ -1337,6 +1346,8 @@ def _return_to_queue(
         if not changed:
             return None
         dispatch_leases.release_unstarted(session, job, confirmed=True)
+        if hold is not None:
+            needs_you.held(session, [job.id])
         session.commit()
         return printer_id
 

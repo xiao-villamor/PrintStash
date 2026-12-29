@@ -51,7 +51,7 @@ _RUNNING_STATES = (PrinterStatus.PRINTING, PrinterStatus.PAUSED)
 _BLOCKED_QUEUE = and_(
     col(PrintJob.state) == PrintJobState.QUEUED,
     or_(
-        col(PrintJob.blocked_reason).is_not(None),
+        col(PrintJob.blocked_reason) != start_schedule.KEPT_FOR_SCHEDULED_PRINT,
         col(PrintJob.hold_reason).is_not(None),
     ),
 )

@@ -5221,6 +5221,7 @@
   "requests.declineTitle": "{name} さんの依頼を辞退しますか？",
   "requests.declineHelp": "メッセージは相手の状況ページに表示されます。",
   "requests.notification": "印刷の依頼を受信",
+  "notifications.needsYou": "プリンターの対応が必要",
   "requests.error.decided": "この依頼はすでに処理されています。",
   "requests.error.tooMany": "このリンクには未処理の依頼が多すぎます。後でもう一度お試しください。",
   "requests.error.rateLimited": "試行回数が多すぎます。後でもう一度お試しください。",

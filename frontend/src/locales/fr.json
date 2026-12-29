@@ -5280,6 +5280,7 @@
   "requests.declineTitle": "Refuser la demande de {name} ?",
   "requests.declineHelp": "Votre message s’affiche sur sa page de suivi.",
   "requests.notification": "Demande d’impression reçue",
+  "notifications.needsYou": "L'imprimante a besoin de vous",
   "requests.error.decided": "Cette demande a déjà été traitée.",
   "requests.error.tooMany": "Ce lien a trop de demandes en cours. Réessayez plus tard.",
   "requests.error.rateLimited": "Trop de tentatives. Réessayez plus tard.",

@@ -916,6 +916,8 @@ async def _printer_control(
         ).all()
         if list(active_ids) != [expected_job_id]:
             raise HTTPException(status_code=409, detail="active_print_changed")
+    if action == "pause":
+        get_hub(request).pause_asked(printer_id)
     try:
         await getattr(client, action)()
     except ProviderError as exc:

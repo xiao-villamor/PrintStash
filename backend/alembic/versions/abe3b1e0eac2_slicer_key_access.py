@@ -1,11 +1,11 @@
-"""Add the slicer printing key level.
+"""Add the slicer printing key level and the event for a printer that waits.
 
 A downgrade keeps these keys working for uploads and takes printing away, so no
-key gains access it was not given.
+key gains access it was not given. It drops the notices of the new event.
 
 Revision ID: abe3b1e0eac2
 Revises: af7786d70197
-Create Date: 2026-12-28 16:06:49.909832
+Create Date: 2026-12-28 19:14:37.050187
 
 """
 
@@ -30,6 +30,15 @@ def upgrade() -> None:
             "access IN ('account', 'library_read', 'library_upload', 'library_edit', 'library_write', 'slicer_print')",
         )
 
+    with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
+        batch_op.drop_constraint(
+            batch_op.f("ck_notification_deliveries_event_type_values"), type_="check"
+        )
+        batch_op.create_check_constraint(
+            batch_op.f("ck_notification_deliveries_event_type_values"),
+            "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'print_failure_suspected', 'printer_offline', 'printer_needs_you', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration', 'print_request_received')",
+        )
+
     # ### end Alembic commands ###
 
 
@@ -39,6 +48,18 @@ def downgrade() -> None:
     op.execute(
         "UPDATE api_keys SET access = 'library_upload' WHERE access = 'slicer_print'"
     )
+    op.execute(
+        "DELETE FROM notification_deliveries WHERE event_type = 'printer_needs_you'"
+    )
+    with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
+        batch_op.drop_constraint(
+            batch_op.f("ck_notification_deliveries_event_type_values"), type_="check"
+        )
+        batch_op.create_check_constraint(
+            batch_op.f("ck_notification_deliveries_event_type_values"),
+            "event_type IN ('print_completed', 'print_failed', 'print_cancelled', 'print_failure_suspected', 'printer_offline', 'storage_regression', 'storage_recovery', 'storage_audit_failed', 'storage_audit_cancelled', 'storage_audit_overdue', 'storage_repair_failed', 'analytics_insight', 'vault_migration', 'print_request_received')",
+        )
+
     with op.batch_alter_table("api_keys", schema=None) as batch_op:
         batch_op.drop_constraint(batch_op.f("ck_api_keys_access_values"), type_="check")
         batch_op.create_check_constraint(

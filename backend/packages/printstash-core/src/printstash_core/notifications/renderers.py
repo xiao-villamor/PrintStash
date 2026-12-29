@@ -14,6 +14,7 @@ from .contracts import (
     NotificationEventType,
     NotificationTarget,
     OutboundRequest,
+    PrinterNeed,
     RenderError,
 )
 
@@ -31,6 +32,7 @@ _EVENT_LABELS: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_CANCELLED: "Print cancelled",
     NotificationEventType.PRINT_FAILURE_SUSPECTED: "Print may be failing",
     NotificationEventType.PRINTER_OFFLINE: "Printer offline",
+    NotificationEventType.PRINTER_NEEDS_YOU: "Printer needs you",
     NotificationEventType.STORAGE_REGRESSION: "Vault audit found new issues",
     NotificationEventType.STORAGE_RECOVERY: "Vault audit recovery verified",
     NotificationEventType.STORAGE_AUDIT_FAILED: "Scheduled Vault audit failed",
@@ -47,6 +49,12 @@ _EVENT_COLORS: dict[NotificationEventType, int] = {
     NotificationEventType.PRINT_CANCELLED: 0xF39C12,
     NotificationEventType.PRINT_FAILURE_SUSPECTED: 0xF39C12,
     NotificationEventType.PRINTER_OFFLINE: 0x95A5A6,
+    NotificationEventType.PRINTER_NEEDS_YOU: 0xF39C12,
+}
+_NEEDS: dict[PrinterNeed, str] = {
+    PrinterNeed.PAUSED: "Print paused",
+    PrinterNeed.RELEASE_BED: "Clear the bed and release it",
+    PrinterNeed.PRINT_HELD: "A queued print is on hold",
 }
 _EVENT_NTFY: dict[NotificationEventType, tuple[str, str]] = {
     NotificationEventType.PRINT_COMPLETED: ("default", "white_check_mark"),
@@ -54,6 +62,7 @@ _EVENT_NTFY: dict[NotificationEventType, tuple[str, str]] = {
     NotificationEventType.PRINT_CANCELLED: ("default", "warning"),
     NotificationEventType.PRINT_FAILURE_SUSPECTED: ("high", "warning"),
     NotificationEventType.PRINTER_OFFLINE: ("high", "satellite"),
+    NotificationEventType.PRINTER_NEEDS_YOU: ("high", "bell"),
 }
 _EVENT_EMOJI: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_COMPLETED: "✅",
@@ -100,6 +109,15 @@ def _fmt_duration(seconds: int | None) -> str | None:
     return f"{seconds}s"
 
 
+def _need(context: NotificationContext) -> list[str]:
+    need = PrinterNeed(context["need"])
+    cause = context.get("cause")
+    lines = [f"What it needs: {_NEEDS[need]}{f' ({cause})' if cause else ''}"]
+    if context.get("waiting"):
+        lines.append(f"Prints waiting: {context['waiting']}")
+    return lines
+
+
 def summary_lines(context: NotificationContext) -> list[str]:
     """Build human-readable detail lines shared by text-based targets."""
     lines: list[str] = []
@@ -130,6 +148,8 @@ def summary_lines(context: NotificationContext) -> list[str]:
             f"Model: {context['model_name']}",
             f"Quantity: {context['quantity']}",
         ]
+    if context.get("event") == NotificationEventType.PRINTER_NEEDS_YOU.value:
+        lines.extend(_need(context))
     printer = context.get("printer_name") or context.get("printer_id")
     if printer:
         lines.append(f"Printer: {printer}")

@@ -9,6 +9,7 @@ notification either all land or none do.
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -47,6 +48,7 @@ from app.modules.printing import (
     feed_assignments,
     finish_photos,
     history_sync,
+    needs_you,
     print_results,
     production_attempts,
     production_costing,
@@ -82,6 +84,7 @@ from .unattributed import ensure_unattributed_artifact
 logger = get_logger("app.modules.printing.printer_hub")
 
 _JOBS_READ_AT_ONCE = 50
+PAUSE_TAKES_EFFECT_S = 120.0
 
 _JOB_STATES = {
     "printing": PrintJobState.PRINTING,
@@ -134,6 +137,12 @@ class RunMemory:
 
     active_jobs: dict[int, tuple[str, int]] = field(default_factory=dict)
     last_writes: dict[int, SyncWrite] = field(default_factory=dict)
+    pauses_asked: dict[int, float] = field(default_factory=dict)
+
+    def pause_was_asked(self, printer_id: int) -> bool:
+        """Whether somebody pressed Pause in PrintStash a moment ago."""
+        asked = self.pauses_asked.get(printer_id)
+        return asked is not None and time.monotonic() - asked < PAUSE_TAKES_EFFECT_S
 
     def watched_job_id(self, printer_id: int) -> int | None:
         """The job last recorded as printing or paused under its own filename."""
@@ -317,6 +326,7 @@ def _reconcile_report(
         pending_start=pending_start,
         watched_live=watched_live,
         printed_out=memory.just_printed_out(report.printer_id, print_stats),
+        pause_asked=memory.pause_was_asked(report.printer_id),
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -713,6 +723,7 @@ def _apply_report(
     pending_start: PendingStart | None,
     watched_live: bool,
     printed_out: bool,
+    pause_asked: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
@@ -722,7 +733,10 @@ def _apply_report(
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
     changed |= capture is not None
+    was_printing = job.state is PrintJobState.PRINTING
     changed |= _enter_state(session, job, new_state, printer, print_stats)
+    if was_printing and new_state is PrintJobState.PAUSED and not pause_asked:
+        needs_you.paused(session, job, print_stats)
     changed |= _advance_progress(job, new_state, progress)
     just_finished = new_state in _FINISHED_JOB_STATES and job.finished_at is None
     if just_finished:
@@ -983,6 +997,7 @@ def _settle_finished_run(
             session, job, reported_slicer_g=reported_slicer_g
         )
     dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
+    needs_you.bed_occupied(session, job)
     return staged
 
 

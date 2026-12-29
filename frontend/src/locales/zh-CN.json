@@ -5221,6 +5221,7 @@
   "requests.declineTitle": "拒绝 {name} 的请求？",
   "requests.declineHelp": "对方会在状态页面看到你的留言。",
   "requests.notification": "收到打印请求",
+  "notifications.needsYou": "打印机需要你处理",
   "requests.error.decided": "此请求已处理。",
   "requests.error.tooMany": "此链接的未处理请求过多。请稍后再试。",
   "requests.error.rateLimited": "尝试次数过多。请稍后再试。",

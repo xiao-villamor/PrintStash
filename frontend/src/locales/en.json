@@ -5280,6 +5280,7 @@
   "requests.declineTitle": "Decline the request from {name}?",
   "requests.declineHelp": "They see your message on their status page.",
   "requests.notification": "Print request received",
+  "notifications.needsYou": "Printer needs you",
   "requests.error.decided": "This request was already decided.",
   "requests.error.tooMany": "There are too many open requests for this link. Try again later.",
   "requests.error.rateLimited": "Too many attempts. Try again later.",

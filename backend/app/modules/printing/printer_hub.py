@@ -317,6 +317,10 @@ class PrinterHub:
             except Exception:  # noqa: BLE001 — best-effort initial send; drop on failure
                 pass
 
+    def pause_asked(self, printer_id: int) -> None:
+        """A person pauses this print now, so the pause is no news to anybody."""
+        self._runs.pauses_asked[printer_id] = time.monotonic()
+
     def messages(self, printer_id: int) -> list[LoggedMessage] | None:
         """What this process heard, or None when another one listens."""
         log = self._message_logs.get(printer_id)

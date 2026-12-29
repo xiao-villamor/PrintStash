@@ -5280,6 +5280,7 @@
   "requests.declineTitle": "Anfrage von {name} ablehnen?",
   "requests.declineHelp": "Deine Nachricht erscheint auf der Statusseite.",
   "requests.notification": "Druckanfrage eingegangen",
+  "notifications.needsYou": "Drucker braucht dich",
   "requests.error.decided": "Über diese Anfrage wurde bereits entschieden.",
   "requests.error.tooMany": "Für diesen Link gibt es zu viele offene Anfragen. Versuche es später erneut.",
   "requests.error.rateLimited": "Zu viele Versuche. Versuche es später erneut.",

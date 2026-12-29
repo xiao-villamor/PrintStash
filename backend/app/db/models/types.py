@@ -523,6 +523,7 @@ class NotificationEventType(str, Enum):
     PRINT_CANCELLED = "print_cancelled"
     PRINT_FAILURE_SUSPECTED = "print_failure_suspected"
     PRINTER_OFFLINE = "printer_offline"
+    PRINTER_NEEDS_YOU = "printer_needs_you"
     STORAGE_REGRESSION = "storage_regression"
     STORAGE_RECOVERY = "storage_recovery"
     STORAGE_AUDIT_FAILED = "storage_audit_failed"

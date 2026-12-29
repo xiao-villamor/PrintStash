@@ -30,6 +30,7 @@ from app.db.models.energy_tariffs import TariffKind
 from app.db.models.printing import SCHEDULED_START_PREDICATE
 from app.db.scopes import live
 from app.db.transactions import begin_write
+from app.modules.printing import needs_you
 from app.modules.printing.costing import sliced_metadata
 from app.modules.printing.energy.cheapest_start import (
     PricedStart,
@@ -193,6 +194,8 @@ def hold_missed(session: Session, now: datetime) -> int:
         job.blocked_reason = None
         job.updated_at = utcnow()
         session.add(job)
+    session.flush()
+    needs_you.held(session, [job.id for job in jobs])
     session.commit()
     return len(jobs)
 

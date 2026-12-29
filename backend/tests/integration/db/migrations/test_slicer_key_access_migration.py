@@ -1,4 +1,4 @@
-"""The slicer printing level rebuilds the key table and never widens a key."""
+"""Slicer printing keys and the new event rebuild their tables without widening a key."""
 
 from pathlib import Path
 
@@ -8,9 +8,13 @@ from sqlalchemy import create_engine, text
 from sqlmodel import Session
 
 from alembic import command
-from app.db.models import ApiKeyAccess
+from app.db.models import (
+    ApiKeyAccess,
+    NotificationDelivery,
+    NotificationEventType,
+)
 from app.modules.identity.auth import create_api_key
-from tests.factories import build_user
+from tests.factories import build_notification_channel, build_user
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
 BEFORE = "af7786d70197"
@@ -71,3 +75,25 @@ class TestSlicerKeyAccessMigration:
             account: ("account", False),
             slicer: ("library_upload", False),
         }
+
+    def test_downgrade_drops_only_the_notices_of_the_new_event(self, migrated) -> None:
+        config, engine = migrated
+        command.upgrade(config, AFTER)
+        with Session(engine) as session:
+            channel = build_notification_channel(session)
+            for event in (
+                NotificationEventType.PRINTER_NEEDS_YOU,
+                NotificationEventType.PRINT_FAILED,
+            ):
+                session.add(
+                    NotificationDelivery(channel_id=channel.id, event_type=event)
+                )
+            session.commit()
+
+        command.downgrade(config, BEFORE)
+
+        with engine.connect() as connection:
+            kept = connection.execute(
+                text("SELECT event_type FROM notification_deliveries")
+            )
+            assert kept.scalars().all() == ["print_failed"]

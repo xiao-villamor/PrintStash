@@ -5280,6 +5280,7 @@
   "requests.declineTitle": "¿Rechazar la petición de {name}?",
   "requests.declineHelp": "Verá tu mensaje en su página de estado.",
   "requests.notification": "Petición de impresión recibida",
+  "notifications.needsYou": "La impresora te necesita",
   "requests.error.decided": "Esta petición ya se resolvió.",
   "requests.error.tooMany": "Hay demasiadas peticiones abiertas en este enlace. Inténtalo más tarde.",
   "requests.error.rateLimited": "Demasiados intentos. Inténtalo más tarde.",
