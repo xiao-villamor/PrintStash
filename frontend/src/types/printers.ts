@@ -93,6 +93,7 @@ export interface PrinterRead extends EditingBase {
   model_name?: string | null;
   detected_model?: string | null;
   capabilities: PrinterCapabilities;
+  start_options?: StartOption[];
   start_block?: "bambu_several_nozzles_unsupported" | "bambu_model_unknown" | null;
   access: PrinterAccess;
   notes: string | null;
@@ -352,6 +353,7 @@ export interface PrintJobReproducibilityRead {
 }
 
 export interface SendToPrinter {
+  start_options?: StartOptions;
   feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;
@@ -365,7 +367,27 @@ export interface SendToPrinter {
   compatibility_confirmation?: string;
 }
 
+export type StartOption =
+  | "bed_levelling"
+  | "flow_calibration"
+  | "timelapse"
+  | "first_layer_inspection";
+
+/** What someone decided about a start. An absent option is the printer's decision. */
+export type StartOptions = Partial<Record<StartOption, boolean>>;
+
+export type SpeedProfile = "silent" | "standard" | "sport" | "ludicrous";
+
+export type CardFolder = "root" | "models" | "timelapse";
+
+export interface CardFileRead {
+  name: string;
+  size_bytes: number;
+  delete_etag: string;
+}
+
 export interface StartPrinterFile {
+  start_options?: StartOptions;
   feed_assignment?: FeedSelection[];
   remote_filename: string;
   file_id?: number | null;
@@ -453,6 +475,8 @@ export type PrinterDeviceFacts = {
   firmware?: string;
   wifi_dbm?: number;
   developer_mode?: "on" | "off";
+  light_on?: boolean;
+  speed_profile?: SpeedProfile;
 };
 
 export interface PrinterSnapshot {
@@ -616,6 +640,7 @@ export type CheapestStart =
     };
 
 export interface QueueJobCreate {
+  start_options?: StartOptions;
   feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;

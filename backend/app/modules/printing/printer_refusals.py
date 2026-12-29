@@ -7,6 +7,7 @@ upload and fail every job that follows.
 from __future__ import annotations
 
 from printstash_core.printers.bambu_answers import CommandRefusal
+from printstash_core.printers.bambu_controls import ControlRefusal
 from printstash_core.printers.bambu_families import StartBlock, start_block
 from sqlmodel import Session, col, select
 
@@ -22,6 +23,11 @@ def start_block_of(printer: Printer) -> StartBlock | None:
     if printer.provider != PrinterProvider.BAMBU_LAN:
         return None
     return start_block(printer.bambu_serial or "")
+
+
+def failure_status(code: str) -> int:
+    """409 for a command that was never sent, 502 for one that failed or may not have."""
+    return 409 if code in ControlRefusal else 502
 
 
 def require_startable(printer: Printer) -> None:

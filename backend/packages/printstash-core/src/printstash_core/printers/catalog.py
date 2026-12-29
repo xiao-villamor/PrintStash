@@ -100,9 +100,10 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 *_CONTROL_AND_STATUS,
                 Capability.UPLOAD,
                 Capability.LIST_FILES,
+                Capability.DELETE_FILE,
                 Capability.MATERIAL_STATE,
                 support_notes=(
-                    "File deletion, raw G-code controls, and measured filament consumption are unavailable.",
+                    "Raw G-code controls and measured filament consumption are unavailable.",
                 ),
                 requires_ready_before_send=True,
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),

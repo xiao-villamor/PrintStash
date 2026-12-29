@@ -888,11 +888,13 @@ Current behavior:
 - local MQTT status, including nozzle and bed readings and targets and
   part-cooling output, current layer counts, estimated minutes remaining, chamber
   temperature and SD card presence when supplied by the installed firmware
-- upload plain-text G-code and sliced Library projects over LAN FTPS. File transfers offer the authenticated TLS session on the passive data connection for firmware that requires session reuse
+- upload plain-text G-code and sliced Library projects over LAN FTPS. File transfers offer the authenticated TLS session on the passive data connection for firmware that requires session reuse. When a printer confirms an upload late, never or with an error, PrintStash compares the size of the file on the printer instead of sending it again
 - use **Files → Sync printer files** to browse G-code and 3MF files under
   `/cache`, including nested folders. **Start** accepts plain-text G-code and a PrintStash-uploaded project with a recorded plate. For other projects, import the sliced Revision and select its plate.
 - choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. A job that waits for a printer shows how many it can use; select the job, or a printer, to see those possible routes. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds.
 - pause, resume, and cancel controls
+- [light, speed, start options and the memory card](#light-speed-start-options-and-memory-card),
+  implemented, not tested on a printer
 - record externally-started jobs with the task, subtask, project, profile,
   plate, layer, nozzle, and G-code identity fields the printer actually reports.
   An invalid plate or layer counter leaves the last valid reading for that
@@ -918,8 +920,8 @@ yet, so this table says what PrintStash does, not what a printer was seen doing.
 | A1 mini | 030 | Yes | `file:///sdcard/cache/` | AMS lite | Bambu chamber |
 | A1 | 039 | Yes | `file:///sdcard/cache/` | AMS lite | Bambu chamber |
 | A2L | 26A | Yes | `file:///sdcard/cache/` | No | Bambu chamber |
-| P2S | 22E | Yes | `ftp:///cache/` | No | go2rtc |
-| H2S | 093 | Yes | `ftp:///cache/` | No | go2rtc |
+| P2S | 22E | Yes | `ftp:///cache/` | AMS 2 Pro | go2rtc |
+| H2S | 093 | Yes | `ftp:///cache/` | AMS 2 Pro | go2rtc |
 | H2D | 094 | No, several nozzles | | No | go2rtc |
 | H2D Pro | 239 | No, several nozzles | | No | go2rtc |
 | H2C | 31B | No, several nozzles | | No | go2rtc |
@@ -961,6 +963,59 @@ Safety rules:
 - Upload and start have no entry in the [Hardware Validation Log](#hardware-validation-log) yet. Supervise the first
   print on a new printer or firmware.
 
+### Light, speed, start options and memory card
+
+Everything in this section is implemented, not tested on a printer. It was built
+against an emulator from public descriptions of the protocol. Stay next to the
+printer the first time you use each one.
+
+| Action | Where | When PrintStash sends it | Status |
+| --- | --- | --- | --- |
+| Turn the chamber light on or off | Printer page, **Status** | The printer reports a light | Implemented, not tested on a printer |
+| Set the speed to Silent, Standard, Sport or Ludicrous | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
+| Pause, resume, cancel | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
+| Choose start options | Prepare print, Add to queue, **Files → Start** | With the start | Implemented, not tested on a printer |
+| Assign feeds of an AMS 2 Pro | The same dialogs | With the start | Implemented, not tested on a printer |
+| List and download prints and videos | **Files → Memory card** | At any time | Implemented, not tested on a printer |
+| Delete a file | **Files** | While the printer is idle | Implemented, not tested on a printer |
+
+Before each command or deletion PrintStash asks the printer for a new report on
+the same connection. Without a report, or with a state it does not know, it sends
+nothing and says so. It also sends nothing when the printer already shows what
+you asked for. Each command is sent once. If the printer does not confirm it,
+the outcome is unknown: look at the printer before you try again.
+
+Without Developer Mode the controls stay visible, closed, and say why. Firmware
+that does not report Developer Mode accepts or refuses the command itself.
+
+**Start options.** Each option is **Printer decides**, **On** or **Off**.
+**Printer decides** sends nothing about it. The dialogs offer options only for a
+sliced project on a printer you choose yourself. With several printers they offer
+the options that all of them support. A queued job keeps its options and loses
+those that its new printer does not support.
+
+| Printer | Bed leveling | Timelapse video | Flow calibration | First layer inspection |
+| --- | --- | --- | --- | --- |
+| X1, X1 Carbon, X1E | Yes | Yes | Yes | Yes |
+| A1, A1 mini, P2S, H2S | Yes | Yes | Yes | No |
+| P1P, P1S, A2L | Yes | Yes | No | No |
+
+**Memory card.** A printer administrator can open the timelapse folder, the model
+folder and the top folder. PrintStash reads a folder when you open it and lists
+only prints and videos directly in it, at most 1,000. It never opens another folder by path.
+Prints outside `/cache` can be downloaded and deleted, not started. A deletion
+needs a confirmation. It is refused if the file changed after you saw the list.
+
+H2, P2S and X2D printers can store files in their internal memory. PrintStash
+reads only what the printer offers over FTPS, so those files may not appear.
+
+API clients send `POST /api/v1/printers/{printer_id}/light` with `{"on": true}`,
+`POST /api/v1/printers/{printer_id}/speed-profile` with `{"profile": "silent"}`,
+and `start_options` such as `{"timelapse": true}` with a start or a queued job.
+`GET /api/v1/printers/{printer_id}/card/{folder}` lists `root`, `models` or
+`timelapse`. Its `delete_etag` goes in the `If-Match` header of the `DELETE`
+request for the same folder and `name`.
+
 ### Assign feeds to a sliced plate
 
 Select the plate and a printer. Prepare print, Send, queue edit, and Start from
@@ -982,10 +1037,11 @@ Physical firmware validation is pending.
 
 | Printer or feed | Feed assignment |
 | --- | --- |
-| A1, A1 mini | AMS lite and external spool |
-| P1P, P1S, X1, X1 Carbon, X1E | Standard AMS and external spool |
-| P2S, H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
-| AMS-HT, AMS 2 Pro and rack systems | `feed_mapping_unsupported` |
+| A1, A1 mini | AMS lite, AMS 2 Pro and external spool |
+| P1P, P1S, X1, X1 Carbon, X1E | Standard AMS, AMS 2 Pro and external spool |
+| P2S, H2S | AMS 2 Pro, standard AMS and external spool |
+| H2D, H2D Pro, H2C, X2D, A2L and other models | `feed_mapping_unsupported` |
+| AMS-HT and rack systems | `feed_mapping_unsupported` |
 
 For a completed sliced 3MF, Statistics uses the weight and filament cost
 for the selected plate. If the plate has no total weight, PrintStash can
@@ -1000,10 +1056,10 @@ the change in remaining percentage points as printer-estimated usage.
 
 Not supported:
 
-- browsing storage outside the printer’s FTPS `/cache` directory
-- delete remote files
-- manual homing, jogging, filament feed/retract, heater targets, or fan,
-  speed, and flow tuning through PrintStash
+- browsing memory card folders other than `/cache` and the three named above, or
+  the printer's internal memory
+- manual homing, jogging, filament feed/retract, heater targets, or fan and flow
+  tuning through PrintStash
 - measured filament consumption
 - cloud printer control
 

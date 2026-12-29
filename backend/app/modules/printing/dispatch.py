@@ -13,6 +13,7 @@ from typing import Awaitable, Callable
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import LastRun, PrintArtifactFormat, StartRefusal
+from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
@@ -48,6 +49,7 @@ from app.modules.printing import (
     production_attempts,
     production_costing,
     spool_reservations,
+    start_options,
 )
 from app.modules.printing.dispatch_readiness import (
     StartRefused,
@@ -246,6 +248,7 @@ async def _admit_send(
         feed_assignments.validate(
             session, printer, payload.file_id, plate_index, payload.feed_assignment
         )
+    start_options.validate(printer, plate_index, payload.start_options)
     confirmation = None
     if payload.start_print and bound:
         confirmation = materials.require_compatibility_confirmation(
@@ -474,6 +477,7 @@ def _commit_leased_upload(
     if payload.feed_assignment:
         assert current_user.id is not None
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
+    start_options.choose(session, job, payload.start_options)
     if managed is not None:
         try:
             fleet.stage_stock_admission(
@@ -591,6 +595,7 @@ def _transfer_error_kind(code: str) -> ErrorKind:
         "spoolman_permission_denied": ErrorKind.FORBIDDEN,
         "spool_selection_target_changed": ErrorKind.PRECONDITION_FAILED,
         "edit_conflict": ErrorKind.PRECONDITION_FAILED,
+        START_OPTION_UNSUPPORTED: ErrorKind.CONFLICT,
     }.get(
         code,
         ErrorKind.CONFLICT

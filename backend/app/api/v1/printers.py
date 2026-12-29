@@ -88,6 +88,7 @@ from app.modules.printing import (
     production_attempts,
     production_costing,
     remote_start,
+    start_options,
 )
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_files import (
@@ -107,7 +108,7 @@ from app.modules.printing.printer_provider import (
     detect_printer_model,
     get_provider_client,
 )
-from app.modules.printing.printer_refusals import start_block_of
+from app.modules.printing.printer_refusals import failure_status, start_block_of
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
@@ -272,6 +273,7 @@ def _to_read(
         cost_profile_id=p.cost_profile_id,
         capabilities=PrinterCapabilities.model_validate(caps.as_api_dict()),
         start_block=start_block_of(p),
+        start_options=sorted(start_options.supported_by(p)),
         access=PrinterAccess(
             role=role,
             can_view=True,
@@ -921,7 +923,10 @@ async def _printer_control(
     try:
         await getattr(client, action)()
     except ProviderError as exc:
-        raise HTTPException(status_code=502, detail=exc.code) from exc
+        status_code = failure_status(exc.code)
+        if action == "pause" and status_code == 409:
+            get_hub(request).pause_never_sent(printer_id)
+        raise HTTPException(status_code=status_code, detail=exc.code) from exc
     except Exception as exc:
         logger.error("printer control failed action=%s printer=%s", action, printer_id)
         raise HTTPException(status_code=502, detail="provider_error") from exc
@@ -1319,7 +1324,9 @@ async def delete_file_on_printer(
             remove=row,
         )
     except ProviderError as exc:
-        raise HTTPException(status_code=502, detail=exc.code) from exc
+        raise HTTPException(
+            status_code=failure_status(exc.code), detail=exc.code
+        ) from exc
     return _printer_file_reads(session, list(rows), printer=p, user=current_user)
 
 

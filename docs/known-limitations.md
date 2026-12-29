@@ -30,8 +30,13 @@ for published builds.
   after the revision check. Review the readback when an upload is unconfirmed.
 - Bambu LAN supports local status, upload of plain-text
   Vault G-code and sliced projects, explicit plate starts, and pause/resume/cancel controls.
-- Bambu LAN browsing outside `/cache`, remote deletion, manual motion and tuning
-  controls, and measured filament consumption are not implemented.
+- Bambu light, speed, start options, AMS 2 Pro feeds and
+  [memory card files](provider-support.md#light-speed-start-options-and-memory-card)
+  are implemented, not tested on a printer. A model that takes only unencrypted
+  file transfers cannot receive files. PrintStash does not fall back to
+  sending projects in clear text.
+- Bambu internal memory, manual motion and measured filament consumption are not
+  supported.
 - A [3MF export](multipart-builds.md#export-a-set-as-one-3mf) fills one bed and holds geometry only.
   Copies that do not fit are listed and left out.
 - Multipart Models reference existing Models as named pieces and alternatives.

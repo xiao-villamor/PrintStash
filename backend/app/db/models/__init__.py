@@ -346,6 +346,9 @@ from .printing import (
 from .printing import (
     PrintJobSpool as PrintJobSpool,
 )
+from .printing import (
+    PrintJobStartOption as PrintJobStartOption,
+)
 from .production_attempts import ProductionAttempt as ProductionAttempt
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,

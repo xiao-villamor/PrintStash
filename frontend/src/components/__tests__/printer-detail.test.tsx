@@ -240,8 +240,7 @@ describe("PrinterDetailPage", () => {
 
     it("lists the provider's limits in diagnostics only", async () => {
       const user = userEvent.setup();
-      const note =
-        "File deletion, raw G-code controls, and measured filament consumption are unavailable.";
+      const note = "Raw G-code controls and measured filament consumption are unavailable.";
       renderPrinter({
         printer: aPrinter({
           id: 4,
@@ -2787,6 +2786,32 @@ describe("PrinterDetailPage", () => {
       expect(job.queryByText("Leveling the bed")).not.toBeInTheDocument();
     });
 
+    it("holds the print controls while Developer Mode is off", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
+      await pushSnapshot({ print_stats: { state: "printing" }, device: { developer_mode: "off" } });
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(job.getByRole("button", { name: "Pause" })).toBeDisabled();
+      expect(job.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(
+        job.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+      ).toBeVisible();
+    });
+
+    it("deletes no Bambu file while Developer Mode is off", async () => {
+      renderPrinter({
+        printer: aPrinter({ id: 4, provider: "bambu_lan" }),
+        routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+      });
+      await userEvent.click(await screen.findByRole("tab", { name: "Files" }));
+      const inspector = within(await screen.findByRole("complementary", { name: "Selected file" }));
+      await pushSnapshot({ print_stats: { state: "standby" }, device: { developer_mode: "off" } });
+      expect(await inspector.findByRole("button", { name: "Delete" })).toBeDisabled();
+      expect(inspector.getByRole("button", { name: "Download" })).toBeEnabled();
+      expect(
+        inspector.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+      ).toBeVisible();
+    });
+
     it("promises no end while the print is paused", async () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
       await pushSnapshot({ print_stats: { state: "printing", remaining_minutes: 37 } });
@@ -4381,7 +4406,12 @@ describe("PrinterDetailPage state lifetimes", () => {
   });
 
   describe("choosing feeds for a Bambu project", () => {
-    const BAMBU = aPrinter({ id: 4, name: "Voron", provider: "bambu_lan" });
+    const BAMBU = aPrinter({
+      id: 4,
+      name: "Voron",
+      provider: "bambu_lan",
+      start_options: ["bed_levelling", "timelapse"],
+    });
 
     async function openStartDialog(user: ReturnType<typeof userEvent.setup>) {
       const app = renderPrinter({
@@ -4434,6 +4464,22 @@ describe("PrinterDetailPage state lifetimes", () => {
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
       expect(commands(app)).toEqual(["/api/v1/printers/4/start"]);
       expect(screen.getByRole("tab", { name: "Status" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("starts with the options someone chose", async () => {
+      const user = userEvent.setup();
+      const { app, dialog } = await openStartDialog(user);
+      await user.selectOptions(await within(dialog).findByLabelText("Timelapse video"), "On");
+      const start = within(dialog).getByRole("button", { name: "Start" });
+      await waitFor(() => expect(start).toBeEnabled());
+
+      await user.click(start);
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      const [request] = app
+        .requestsWithMethod("POST")
+        .filter(({ url }) => url === "/api/v1/printers/4/start");
+      expect(JSON.parse(request.body)).toMatchObject({ start_options: { timelapse: true } });
     });
 
     it("stops offering the start when a print begins behind the question", async () => {

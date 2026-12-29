@@ -32,7 +32,31 @@ _SIM_TO_BAMBU_STATE = {
 _CANCELLED_AT_THE_PRINTER = 0x0300400C
 
 
-def _status_report(sim: PrintSim) -> dict[str, Any]:
+@dataclass
+class FakePanel:
+    """What the printer keeps between connections besides its print.
+
+    ``None`` is a value the firmware does not report. ``functions`` is the
+    printer's ``fun`` field, which carries Developer Mode.
+    """
+
+    light: bool | None = None
+    speed_level: int | None = None
+    functions: str | None = None
+
+    def report(self) -> dict[str, Any]:
+        shown: dict[str, Any] = {}
+        if self.light is not None:
+            mode = "on" if self.light else "off"
+            shown["lights_report"] = [{"node": "chamber_light", "mode": mode}]
+        if self.speed_level is not None:
+            shown["spd_lvl"] = self.speed_level
+        if self.functions is not None:
+            shown["fun"] = self.functions
+        return shown
+
+
+def _status_report(sim: PrintSim, panel: FakePanel) -> dict[str, Any]:
     sim.progress()
     return {
         "print": {
@@ -45,6 +69,7 @@ def _status_report(sim: PrintSim) -> dict[str, Any]:
             "print_error": _CANCELLED_AT_THE_PRINTER
             if sim.state == "cancelled"
             else sim.message or "",
+            **panel.report(),
         }
     }
 
@@ -78,8 +103,10 @@ class FakeMqttClient:
         pushall_reports: Sequence[dict[str, Any]] = (),
         acknowledge_only: bool = False,
         firmware: str = "01.09.01.00",
+        panel: FakePanel | None = None,
     ) -> None:
         self.sim = sim
+        self.panel = panel or FakePanel()
         self.version_report = {
             "info": {
                 "command": "get_version",
@@ -148,8 +175,13 @@ class FakeMqttClient:
             reports = [self.version_report]
         elif "pushing" in body:
             reports = list(self.pushall_reports) or [
-                self.pushall_report or _status_report(self.sim)
+                self.pushall_report or _status_report(self.sim, self.panel)
             ]
+        elif "system" in body:
+            request = body["system"]
+            self.panel.light = request["led_mode"] == "on"
+            echoed = {key: request[key] for key in ("command", "sequence_id")}
+            reports = [{"system": {**echoed, "result": "success"}}]
         elif self.acknowledge_only:
             echoed = {key: body["print"].get(key) for key in ("command", "sequence_id")}
             reports = [{"print": echoed}]
@@ -167,6 +199,8 @@ class FakeMqttClient:
                     self.sim.resume()
                 elif command == "stop":
                     self.sim.cancel()
+                elif command == "print_speed":
+                    self.panel.speed_level = int(request["param"])
             reports = [
                 {
                     "print": {
@@ -196,9 +230,11 @@ def make_mqtt_factory(
     pushall_report: dict[str, Any] | bytes | None = None,
     pushall_reports: Sequence[dict[str, Any]] = (),
     acknowledge_only: bool = False,
+    panel: FakePanel | None = None,
 ) -> tuple[Callable[..., FakeMqttClient], list[FakeMqttClient]]:
     """Raw-client factory injected below provider credential/TLS setup."""
     built: list[FakeMqttClient] = []
+    shared = panel or FakePanel()
 
     def factory(*, reconnect: bool = True) -> FakeMqttClient:
         # Accepts the provider's ``_default_mqtt_client`` signature, so tests
@@ -210,6 +246,7 @@ def make_mqtt_factory(
             pushall_report=pushall_report,
             pushall_reports=pushall_reports,
             acknowledge_only=acknowledge_only,
+            panel=shared,
         )
         client.reconnect_on_failure = reconnect
         built.append(client)

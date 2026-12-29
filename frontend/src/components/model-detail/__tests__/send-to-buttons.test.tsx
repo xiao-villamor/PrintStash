@@ -2205,6 +2205,53 @@ describe("Prepare print filaments", () => {
   });
 });
 
+describe("Bambu print options", () => {
+  const prepare = (options: PanelOptions = {}) =>
+    renderPanel({
+      open: true,
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      preselectPlate: 2,
+      filename: "project.gcode.3mf",
+      plates: [2],
+      printers: [
+        aPrinter({
+          id: 7,
+          name: "Farm printer",
+          provider: "bambu_lan",
+          start_options: ["bed_levelling", "timelapse"],
+        }),
+      ],
+      ...options,
+    });
+
+  it("queues with the options someone chose", async () => {
+    prepare({ initialDeliveryMode: "queue" });
+    await userEvent.selectOptions(await screen.findByLabelText("Timelapse video"), "On");
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() =>
+      expect(enqueueFleetJob).toHaveBeenCalledWith(
+        expect.objectContaining({ start_options: { timelapse: true } }),
+        expect.any(String),
+      ),
+    );
+  });
+
+  it("offers them for a direct send only when it starts the print", async () => {
+    prepare();
+    const start = await screen.findByRole("checkbox", { name: "Start print immediately" });
+    expect(screen.queryByLabelText("Timelapse video")).not.toBeInTheDocument();
+    await userEvent.click(start);
+    await userEvent.selectOptions(await screen.findByLabelText("Timelapse video"), "Off");
+    await userEvent.click(screen.getByRole("button", { name: /^Send/ }));
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ start_print: true, start_options: { timelapse: false } }),
+      ),
+    );
+  });
+});
+
 describe("Prepare print destination", () => {
   const prepare = (options: PanelOptions = {}) =>
     renderPanel({

@@ -71,6 +71,7 @@ from app.modules.printing import (
     production_attempts,
     restored_jobs,
     spool_reservations,
+    start_options,
     start_schedule,
 )
 from app.modules.printing.failure_categories import clear_failure_category
@@ -699,6 +700,8 @@ def _queue_request_identity(
     # Preserve fingerprints written by clients that supplied no target.
     if not payload.feed_assignment:
         omit.add("feed_assignment")
+    if not payload.start_options:
+        omit.add("start_options")
     if payload.spool_selection_target is None:
         omit.add("spool_selection_target")
     if isinstance(payload.start, StartAsap):
@@ -883,7 +886,7 @@ def _check_feeds(
     printer: Printer | None,
     artifact_id: int,
     plate_index: int | None,
-    payload: QueueJobCreate,
+    payload: QueueJobCreate | BatchCreate,
 ) -> None:
     try:
         feed_assignments.validate(
@@ -893,6 +896,9 @@ def _check_feeds(
             plate_index,
             payload.feed_assignment,
             payload.strategy,
+        )
+        start_options.validate(
+            printer, plate_index, payload.start_options, payload.strategy
         )
     except OperationError as exc:
         raise FleetError(exc.code) from exc
@@ -1041,6 +1047,7 @@ def enqueue_job(
             feed_assignments.replace(
                 session, job, payload.feed_assignment, current_user.id
             )
+        start_options.choose(session, job, payload.start_options)
         if selection is not None and stock is not None:
             stage_stock_admission(
                 session,
@@ -1162,17 +1169,7 @@ def create_batch(
                 payload.compatibility_policy,
                 payload.compatibility_confirmation,
             )
-        try:
-            feed_assignments.validate(
-                session,
-                printer,
-                int(artifact.id),
-                plate_index,
-                payload.feed_assignment,
-                payload.strategy,
-            )
-        except OperationError as exc:
-            raise FleetError(exc.code) from exc
+        _check_feeds(session, printer, int(artifact.id), plate_index, payload)
         plan = (
             print_spools.plan_from_legacy(
                 *_unambiguous_tracking_spool(printer, int(artifact.id), snapshot)
@@ -1233,6 +1230,7 @@ def create_batch(
             feed_assignments.replace(
                 session, job, payload.feed_assignment, current_user.id
             )
+        start_options.choose(session, job, payload.start_options)
         jobs.append(job)
         if printer is not None and printer.id is not None:
             printer_id = int(printer.id)
@@ -1512,6 +1510,8 @@ def update_queue_job(
     ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
         feed_assignments.replace(session, job, [], current_user.id)
         feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
+    if destination_changed:
+        start_options.keep_supported(session, job)
     if payload.start is not None:
         _reschedule_batch(
             session, job, locked, payload.start, current_user, capabilities

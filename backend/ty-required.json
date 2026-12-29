@@ -55,6 +55,7 @@
     "app/api/v1/print_photos.py",
     "app/api/v1/print_reviews.py",
     "app/api/v1/printer_cameras.py",
+    "app/api/v1/printer_card.py",
     "app/api/v1/printer_config_files.py",
     "app/api/v1/printer_diagnostics.py",
     "app/api/v1/printer_discovery.py",
@@ -331,6 +332,7 @@
     "app/modules/media/worker_bootstrap.py",
     "app/modules/media/worker_launch.py",
     "app/modules/media/worker_template.py",
+    "app/modules/printing/card_files.py",
     "app/modules/printing/connection_checks.py",
     "app/modules/printing/connection_problems.py",
     "app/modules/printing/diagnostic_report.py",
@@ -361,6 +363,7 @@
     "app/modules/printing/slicer_prints.py",
     "app/modules/printing/slicer_queue.py",
     "app/modules/printing/start_evidence.py",
+    "app/modules/printing/start_options.py",
     "app/modules/printing/start_schedule.py",
     "app/modules/printing/kept_printers.py",
     "app/modules/printing/maintenance_windows.py",
@@ -486,6 +489,7 @@
     "app/schemas/print_photos.py",
     "app/schemas/print_reviews.py",
     "app/schemas/printer_cameras.py",
+    "app/schemas/printer_card.py",
     "app/schemas/printer_config_files.py",
     "app/schemas/printer_diagnostics.py",
     "app/schemas/printer_discovery.py",
@@ -509,6 +513,7 @@
     "app/schemas/slicer_profiles.py",
     "app/schemas/source_archives.py",
     "app/schemas/spool_consumption.py",
+    "app/schemas/start_options.py",
     "app/schemas/vault_migration.py"
   ]
 }

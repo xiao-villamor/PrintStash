@@ -228,6 +228,13 @@ const ERROR_MESSAGES = {
   bambu_commands_unauthorized: "bambu_commands_unauthorized",
   bambu_command_not_accepted: "bambu_command_not_accepted",
   bambu_command_outcome_unknown: "bambu_command_outcome_unknown",
+  bambu_state_unknown: "bambu_state_unknown",
+  bambu_developer_mode_off: "bambu_developer_mode_off",
+  bambu_not_printing: "bambu_not_printing",
+  bambu_printing: "bambu_printing",
+  bambu_light_not_reported: "bambu_light_not_reported",
+  bambu_file_deletion_unknown: "bambu_file_deletion_unknown",
+  start_option_unsupported: "start_option_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_busy:
     "This printer is busy with a print or needs attention. Finish or clear that before starting another.",

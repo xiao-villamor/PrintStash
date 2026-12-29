@@ -8,6 +8,7 @@ import { PrinterServiceWorkspace } from "@/components/printer-service-workspace"
 import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { readOnlyReason } from "@/features/printers/bambu";
 import { CameraViewer } from "@/features/printers/cameras";
 import { PrinterEnergyPanel } from "@/features/printers/energy";
 import {
@@ -193,7 +194,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
             activeFilename={work.running?.filename}
             authBlockReason={auth.blockReason}
             inventory={inventory}
-            deletionBlockReason={stateReason}
+            deletionBlockReason={stateReason ?? readOnlyReason(telemetry.snapshot)}
             fileStart={fileStart}
             onOpenJobs={() => tabs.open("jobs")}
           />

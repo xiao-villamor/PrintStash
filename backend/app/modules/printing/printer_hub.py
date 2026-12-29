@@ -321,6 +321,10 @@ class PrinterHub:
         """A person pauses this print now, so the pause is no news to anybody."""
         self._runs.pauses_asked[printer_id] = time.monotonic()
 
+    def pause_never_sent(self, printer_id: int) -> None:
+        """The printer did not get that pause, so the next one is news again."""
+        self._runs.pauses_asked.pop(printer_id, None)
+
     def messages(self, printer_id: int) -> list[LoggedMessage] | None:
         """What this process heard, or None when another one listens."""
         log = self._message_logs.get(printer_id)

@@ -14,6 +14,7 @@ from fastapi import (
     Response,
     status,
 )
+from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 from sqlalchemy import and_
 from sqlmodel import Session, col, select
 
@@ -532,6 +533,7 @@ async def create_batch(
         if exc.code.startswith("feed_") or exc.code in {
             "material_mismatch_confirmation_required",
             "enqueue_request_conflict",
+            START_OPTION_UNSUPPORTED,
         }:
             status_code = 409
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
@@ -572,6 +574,7 @@ def _queue_error(exc: fleet.FleetError) -> HTTPException:
         "printer_still_active",
         "queue_job_not_resolvable",
         "start_unanswered",
+        START_OPTION_UNSUPPORTED,
     }:
         return HTTPException(status_code=409, detail=exc.code)
     return HTTPException(status_code=400, detail=exc.code)

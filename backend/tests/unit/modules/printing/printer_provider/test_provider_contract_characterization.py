@@ -369,6 +369,7 @@ class TestCapability:
                         Capability.LIVE_STATUS,
                         Capability.UPLOAD,
                         Capability.LIST_FILES,
+                        Capability.DELETE_FILE,
                         Capability.MATERIAL_STATE,
                     }
                 ),

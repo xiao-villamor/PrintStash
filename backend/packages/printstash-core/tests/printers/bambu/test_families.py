@@ -107,11 +107,11 @@ class TestStartBlock:
 
 class TestSupportedPrinter:
     @pytest.mark.parametrize(
-        "prefix", ["00M", "00W", "03W", "01S", "01P", "030", "039"]
+        "prefix", ["00M", "00W", "03W", "01S", "01P", "030", "039", "22E", "093"]
     )
     def test_assigns_feeds_on_a_known_ams(self, prefix):
         assert supported_printer(f"{prefix}00A000000000")
 
-    @pytest.mark.parametrize("prefix", ["31B", "094", "22E", "093", "26A", "ZZZ"])
+    @pytest.mark.parametrize("prefix", ["31B", "094", "26A", "ZZZ"])
     def test_assigns_no_feeds_elsewhere(self, prefix):
         assert not supported_printer(f"{prefix}00A000000000")

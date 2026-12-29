@@ -32,6 +32,7 @@ from app.modules.printing import (
     materials,
     printer_refusals,
     production_costing,
+    start_options,
     unattributed,
 )
 from app.modules.printing.dispatch_readiness import require_ready_to_start
@@ -120,6 +121,9 @@ def _select(
     feed_assignments.validate(
         session, p, known_id, selected_index, payload.feed_assignment
     )
+    start_options.validate(
+        p, selected_index if native_project else None, payload.start_options
+    )
     return _Selection(
         known_id,
         selected_index,
@@ -188,6 +192,7 @@ async def start_printer_file(
     assert current_user.id is not None
     if payload.feed_assignment:
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
+    start_options.choose(session, job, payload.start_options)
 
     subtask_id = job.provider_job_id
     feeds = feed_assignments.project_feeds(session, job) if native_project else None
