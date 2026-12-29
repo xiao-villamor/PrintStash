@@ -55,9 +55,7 @@ test.describe("model detail", () => {
     expect((await page.request.delete(`/api/v1/models/${modelId}`)).status()).toBe(204);
   });
 
-  test("records the results of a stopped and a failed print without adding others", async ({
-    page,
-  }) => {
+  test("records the results of unfinished prints without adding others", async ({ page }) => {
     const name = `e2e-record-result-${Date.now()}`;
     await uploadGcodeModel(page, name);
     const href = await modelCard(page, name).getAttribute("href");
