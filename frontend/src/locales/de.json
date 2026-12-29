@@ -8,6 +8,7 @@
   "printer_command_unconfirmed": "Der Drucker hat den Befehl nicht rechtzeitig bestätigt. Sieh am Drucker nach, bevor du ihn erneut sendest.",
   "printer_file_not_visible": "Der Drucker sieht diese Datei noch nicht, daher wurde nichts gestartet. Versuche es gleich noch einmal.",
   "printer_file_list_too_large": "Auf dem Drucker liegen zu viele Dateien, um die Liste zu lesen, daher wurde nichts gestartet. Lösche alte Dateien am Drucker und versuche es erneut.",
+  "printer_file_list_timeout": "Der Drucker hat zu lange gebraucht, um seine Dateien aufzulisten, daher blieb die Liste hier unverändert. Versuche es erneut oder lass weniger Ordner auf dem Drucker.",
   "bambu_state_unknown": "Der Drucker hat seinen Status nicht gemeldet, deshalb wurde nichts gesendet. Versuche es gleich noch einmal.",
   "bambu_developer_mode_off": "Developer Mode ist am Drucker ausgeschaltet, deshalb kann PrintStash seine Drucke und Dateien nicht steuern.",
   "bambu_not_printing": "Der Drucker druckt nicht, deshalb wurde nichts gesendet.",

@@ -62,6 +62,12 @@ describe("getErrorMessage for a file the printer could not find", () => {
   });
 });
 
+describe("getErrorMessage for a file list that ran out of time", () => {
+  it("says that the list did not change", () => {
+    expect(getErrorMessage("printer_file_list_timeout")).toContain("did not change");
+  });
+});
+
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
     expect(new ApiError(401, "not_authenticated", "").isAuthError).toBe(true);
