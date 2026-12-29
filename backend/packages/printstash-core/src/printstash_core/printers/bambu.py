@@ -776,7 +776,12 @@ class BambuClient:
         filename = (
             Path(str(gcode_file).replace("\\", "/")).name
             if gcode_file
-            else print_report.get("subtask_name") or print_report.get("project_id")
+            else print_report.get("subtask_name")
+            or (
+                print_report.get("project_id")
+                if "gcode_state" in print_report
+                else None
+            )
         )
         if filename:
             print_stats["filename"] = str(filename)

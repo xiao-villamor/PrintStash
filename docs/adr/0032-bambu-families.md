@@ -56,6 +56,7 @@ After a power cut a printer can rest with no name, so the job ends as vanished. 
 - A new print starts at the first layer. A run that this connection saw begin further on, no more than one layer behind the last one recorded, is the vanished print, and its job opens again. Until the run prints a layer nothing is recorded, so a new print of the same file is recorded a few minutes late.
 - A run already under way when PrintStash connects could have started from nothing. Only the same IDs join it to a vanished job.
 - A cut in the first two layers, another file, other IDs, a later print or a bed that somebody declared clear make it another job.
+- Prints of one project share the project's ID, so a different task or subtask ID still makes it another job. A job that left the queue or failed to upload is not a later print.
 
 A job that is still open can lose its IDs in a cut, or get them some reports after a start at the screen. It stays one job while the connection holds. After a lost connection it does only when a print begun in that time could not have come so far: less than half the time the printer itself gives to the part already printed.
 

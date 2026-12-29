@@ -16,7 +16,11 @@ from app.core.time import ensure_utc
 from app.db.models import OperatorGateState, PrintJob, PrintJobState
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.modules.printing.printer_reports import bambu_identity
-from app.modules.printing.run_matching import OBSERVED_ACTIVE_JOB_STATES, RunReport
+from app.modules.printing.run_matching import (
+    OBSERVED_ACTIVE_JOB_STATES,
+    RunReport,
+    bambu_identity_matches,
+)
 
 _EARLY_LAYERS = 2
 """A new print shows layer 1, or 2 when a report is late."""
@@ -36,6 +40,14 @@ def _ids(job: PrintJob) -> set[str]:
     return ids or ({job.provider_job_id} if job.provider_job_id else set())
 
 
+def _has_its_ids(job: PrintJob, report: RunReport) -> bool:
+    """Prints of one project share its ID, so any other ID that differs decides."""
+    recorded = bambu_identity(job)
+    if recorded:
+        return bambu_identity_matches(report.identity, recorded)
+    return job.provider_job_id in report.identity.values()
+
+
 def _names_its_file(job: PrintJob, report: RunReport) -> bool:
     """X1, P2 and H2 name the plate inside the project, so the title must agree."""
     return job.remote_filename == report.filename and (
@@ -52,14 +64,13 @@ def resumes(job: PrintJob, report: RunReport) -> Resumption:
     same IDs vouch for that one. A bed declared clear rules the print out.
     """
     reached = job.external_current_layer or 0
-    ids = set(report.identity.values())
-    same_ids = bool(ids & _ids(job))
+    same_ids = _has_its_ids(job, report)
     if (
         job.state is not PrintJobState.FAILED
         or job.error != PROVIDER_JOB_DISAPPEARED
         or job.operator_gate_state is OperatorGateState.RELEASED
         or reached <= _EARLY_LAYERS
-        or not (same_ids or (not ids and _names_its_file(job, report)))
+        or not (same_ids or (not report.identity and _names_its_file(job, report)))
     ):
         return Resumption.ANOTHER_PRINT
     if report.first_layer is None:

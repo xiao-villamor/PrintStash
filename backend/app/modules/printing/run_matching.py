@@ -396,9 +396,7 @@ def too_soon_to_end(job: PrintJob, report: RunReport, estimated_s: int | None) -
     )
 
 
-def _bambu_identity_matches(
-    incoming: dict[str, str], candidate: dict[str, str]
-) -> bool:
+def bambu_identity_matches(incoming: dict[str, str], candidate: dict[str, str]) -> bool:
     """Match only same-typed identities and reject conflicting fields."""
 
     shared_fields = incoming.keys() & candidate.keys()
@@ -458,7 +456,7 @@ def still_matches(
     ):
         return False
     if report.identity:
-        return _bambu_identity_matches(
+        return bambu_identity_matches(
             report.identity, bambu_identity(job)
         ) or _bambu_project_task_transition(report, job)
     return (
@@ -518,7 +516,7 @@ def match_typed_identity(report: RunReport, jobs: RecordedJobs) -> PrintJob | No
             )
         )
         for candidate in jobs.newest(carries_identity):
-            if _bambu_identity_matches(report.identity, bambu_identity(candidate)):
+            if bambu_identity_matches(report.identity, bambu_identity(candidate)):
                 return candidate
     subtask = report.identity.get("external_subtask_id")
     if not report.bambu or not subtask:
@@ -532,7 +530,7 @@ def match_typed_identity(report: RunReport, jobs: RecordedJobs) -> PrintJob | No
             and row.provider_job_id == subtask
             and row.finished_at is None
             and not bambu_identity(row)
-            and row.state in (PrintJobState.UPLOADING, PrintJobState.STARTED)
+            and row.state in _UNFINISHED_JOB_STATES
         ),
         None,
     )
@@ -977,7 +975,7 @@ def ends_cancelled_run(job: PrintJob, report: RunReport, *, watched: bool) -> bo
         watched
         or report.run.names(job)
         or (report.run.started_at is not None and job.provider_started_at is not None)
-        or _bambu_identity_matches(report.identity, bambu_identity(job))
+        or bambu_identity_matches(report.identity, bambu_identity(job))
     )
 
 
@@ -994,7 +992,7 @@ def repeats_run_outside_history(attempt: ProductionAttempt, report: RunReport) -
     if report.run.contradicts(attempt):
         return False
     if report.identity:
-        return _bambu_identity_matches(report.identity, bambu_identity(attempt))
+        return bambu_identity_matches(report.identity, bambu_identity(attempt))
     if report.state == "complete" and attempt.state is not PrintJobState.COMPLETED:
         return False
     return (
