@@ -21,11 +21,11 @@ from pycentauri import cc2 as cc2_transport
 from pycentauri import client as carbon_transport
 from sqlmodel import Session, select
 
-from app.db.models import PrinterProvider, PrintJob
+from app.db.models import Printer, PrinterProvider, PrinterRole, PrintJob
 from app.main import app
 from app.modules.printing import history_sync
 from tests.e2e._native_monitors import observed_job
-from tests.factories import build_printer
+from tests.factories import bearer, build_printer, build_user, grant_printer_role
 from tests.fakes.mock_centauri import (
     CC1_HISTORY,
     CC2_HISTORY,
@@ -157,6 +157,24 @@ class TestOneClient:
         assert answer.status_code == 502, answer.text
         assert answer.json()["detail"] == "printer_command_unconfirmed"
         assert centauri.printer.controls == ["pause"]
+
+    @pytest.mark.asyncio
+    @BOTH
+    async def test_a_person_who_may_only_look_sends_nothing(
+        self, connect: Connect, model: str, e2e_db: Session
+    ) -> None:
+        centauri = await connect(model)
+        printer = e2e_db.get_one(Printer, centauri.printer_id)
+        viewer = build_user(e2e_db)
+        grant_printer_role(e2e_db, viewer, printer, PrinterRole.VIEW)
+        centauri.headers = bearer(viewer)
+
+        answers = [
+            await centauri.press(action) for action in ("pause", "resume", "cancel")
+        ]
+
+        assert [answer.status_code for answer in answers] == [403, 403, 403]
+        assert centauri.printer.controls == []
 
     @pytest.mark.asyncio
     @BOTH
