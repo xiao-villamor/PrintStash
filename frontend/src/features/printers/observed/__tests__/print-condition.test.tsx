@@ -70,6 +70,20 @@ describe("PrintStageLine", () => {
     });
     expect(await screen.findByText(words)).toBeVisible();
   });
+
+  it.each([
+    ["en", "Paused from an app"],
+    ["es", "En pausa desde una aplicación"],
+    ["de", "Von einer App angehalten"],
+    ["fr", "Mise en pause depuis une application"],
+    ["ja", "アプリから一時停止しました"],
+    ["zh-CN", "已由应用暂停"],
+  ] as const)("does not deny in %s that PrintStash paused it", async (locale, words) => {
+    renderApp(<PrintStageLine snapshot={{ print_stats: { stage: "paused_by_app" } }} />, {
+      locale,
+    });
+    expect(await screen.findByText(words)).toBeVisible();
+  });
 });
 
 describe("PrinterFaults", () => {

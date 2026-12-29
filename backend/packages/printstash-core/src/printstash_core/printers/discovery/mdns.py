@@ -36,6 +36,7 @@ _PTR, _TXT, _SRV = 12, 16, 33
 _MULTICAST_TTL = 255
 _ASK_AT = (0.0, 1.0, 2.0)
 _MAX_INSTANCES = 256
+_MAX_NAME_PART = 63
 _SERVICES = MappingProxyType(
     {
         "_octoprint._tcp.local.": ProviderId.OCTOPRINT,
@@ -88,11 +89,15 @@ class ServiceAnswers:
         return [sighting for sighting in found if sighting is not None]
 
     def unanswered(self) -> list[str]:
-        """Name the services announced without the rest of their description."""
+        """Name the services announced without the rest of their description.
+
+        A name that is not UTF-8 grows when it is read, and may no longer fit a question.
+        """
         return [
             name
             for (_, name), instance in self._instances.items()
-            if instance.port is None or instance.text is None
+            if (instance.port is None or instance.text is None)
+            and all(len(part.encode()) <= _MAX_NAME_PART for part in name.split("."))
         ]
 
     def _announce(self, host: str, service: str, name: str) -> None:

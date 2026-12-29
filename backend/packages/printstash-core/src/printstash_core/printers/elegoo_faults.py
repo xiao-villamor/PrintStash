@@ -8,7 +8,7 @@ error, which the SDCP V3.0.0 document explains. Elegoo gives no code a severity.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -25,6 +25,7 @@ _HIGHEST_CODE = 99_999
 _STOPPED = frozenset({"paused", "error"})
 
 _RUNOUT = 1211
+_FILTER_OR_RUNOUT = 109
 _WORKING = frozenset({"printing", "paused", "busy"})
 _PAUSING, _PAUSED = 2501, 2502
 
@@ -61,7 +62,7 @@ _CARBON_2_CAUSES = _by_code(
         FaultCause.TOOLHEAD_COVER_OFF: (707,),
         FaultCause.TOOLHEAD_DISCONNECTED: (801,),
         FaultCause.AIR_VENT: (1101, 1102),
-        FaultCause.FILAMENT_RUNOUT: (_RUNOUT,),
+        FaultCause.FILAMENT_RUNOUT: (_RUNOUT, _FILTER_OR_RUNOUT),
         FaultCause.FILAMENT_STUCK: (1220, 1252, 1265, 1266, 1267),
         FaultCause.FILAMENT_CUTTER: (1231, 1232),
         FaultCause.FILAMENT_NOT_LOADED: (1241,),
@@ -70,7 +71,7 @@ _CARBON_2_CAUSES = _by_code(
         FaultCause.CLOUD_UNREACHABLE: (2002, 2003),
     }
 )
-_MAINTENANCE = MappingProxyType({109: MaintenanceTask.REPLACE_AIR_FILTER})
+_MAINTENANCE = MappingProxyType({_FILTER_OR_RUNOUT: MaintenanceTask.REPLACE_AIR_FILTER})
 
 
 @dataclass(frozen=True)
@@ -141,15 +142,18 @@ def _carbon_2_faults(state: str, status: object) -> ElegooFaults:
     if not isinstance(status, Mapping) or not isinstance(listed, list):
         return ElegooFaults()
     codes = dict.fromkeys(code for item in listed if (code := _code(item)))
+    upkeep = _MAINTENANCE.keys()
     if _may_be_a_swap(state, status.get("sub_status")):
         codes.pop(_RUNOUT, None)
-    faults = [code for code in codes if code not in _MAINTENANCE][:MOST_FAULTS]
+    elif _ran_out_without_a_canvas(state, codes, status.get("filament_detected")):
+        upkeep = upkeep - {_FILTER_OR_RUNOUT}
+    faults = [code for code in codes if code not in upkeep][:MOST_FAULTS]
     return ElegooFaults(
         active=tuple(_fault(code, _CARBON_2_CAUSES) for code in faults),
         maintenance=tuple(
             {"code": str(code), "task": _MAINTENANCE[code].value}
             for code in codes
-            if code in _MAINTENANCE
+            if code in upkeep
         ),
     )
 
@@ -157,3 +161,14 @@ def _carbon_2_faults(state: str, status: object) -> ElegooFaults:
 def _may_be_a_swap(state: str, sub_status: object) -> bool:
     """A Carbon 2 also raises the runout code while it changes colour by itself."""
     return state in _WORKING and sub_status not in (_PAUSING, _PAUSED)
+
+
+def _ran_out_without_a_canvas(
+    state: str, codes: Collection[int], filament_detected: object
+) -> bool:
+    """Whether 109 is a runout. Elegoo gives that code two meanings.
+
+    It is a worn air filter, and on a Carbon 2 without a Canvas also a spool that ran
+    out in a print. A Canvas has a runout code of its own.
+    """
+    return state in _STOPPED and _RUNOUT not in codes and filament_detected == 0

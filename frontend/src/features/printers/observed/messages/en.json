@@ -23,7 +23,7 @@
   "stage.preparing": "Preparing the print",
   "stage.paused_by_user": "Paused by a person",
   "stage.paused_by_file": "Paused by the print file",
-  "stage.paused_by_app": "Paused from another app",
+  "stage.paused_by_app": "Paused from an app",
   "stage.paused_by_printer": "Paused by the printer itself",
   "stage.paused_no_flow": "Paused: no filament flows",
   "stage.paused_filament_runout": "Paused: the filament ran out",

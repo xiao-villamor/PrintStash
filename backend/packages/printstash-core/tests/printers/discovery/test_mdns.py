@@ -210,6 +210,31 @@ class TestBrowseMdns:
         }
 
     @pytest.mark.asyncio
+    async def test_a_name_that_cannot_be_asked_for_stops_no_search(self):
+        name = b"\xff" * 40
+        pointer = packet(
+            [DNSPointer(PRUSALINK, 12, IN, 120, f"{'x' * len(name)}.{PRUSALINK}")]
+        )
+        damaged = pointer.replace(b"x" * len(name), name)
+        found: list[PrinterSighting] = []
+        printer = prusa_printer("shelf-mk4")
+
+        def reply(question: bytes) -> bytes | None:
+            asked = DNSIncoming(question).questions
+            first = asked[0].name == PRUSALINK and len(responder.questions) < 4
+            return damaged if first else printer(question)
+
+        with UdpResponder(reply) as responder:
+            await mdns.browse_mdns(
+                found.append,
+                seconds=2.3,
+                interfaces=[SOURCE],
+                group=(SOURCE, responder.port),
+            )
+
+        assert [item.name for item in found] == ["shelf-mk4"]
+
+    @pytest.mark.asyncio
     async def test_a_prusa_printer_is_asked_one_question_at_a_time(self):
         found: list[PrinterSighting] = []
 

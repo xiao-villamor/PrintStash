@@ -23,7 +23,7 @@
   "stage.preparing": "正在准备打印",
   "stage.paused_by_user": "已由用户暂停",
   "stage.paused_by_file": "打印文件要求暂停",
-  "stage.paused_by_app": "已由其他应用暂停",
+  "stage.paused_by_app": "已由应用暂停",
   "stage.paused_by_printer": "打印机自行暂停",
   "stage.paused_no_flow": "已暂停：耗材没有流动",
   "stage.paused_filament_runout": "已暂停：耗材用尽",

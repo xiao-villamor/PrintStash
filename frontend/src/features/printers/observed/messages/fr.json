@@ -23,7 +23,7 @@
   "stage.preparing": "Préparation de l’impression",
   "stage.paused_by_user": "Mise en pause par une personne",
   "stage.paused_by_file": "Mise en pause par le fichier d’impression",
-  "stage.paused_by_app": "Mise en pause depuis une autre application",
+  "stage.paused_by_app": "Mise en pause depuis une application",
   "stage.paused_by_printer": "Mise en pause par l’imprimante elle-même",
   "stage.paused_no_flow": "En pause : le filament n’avance pas",
   "stage.paused_filament_runout": "En pause : il n’y a plus de filament",
