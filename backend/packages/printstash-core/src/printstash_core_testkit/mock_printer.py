@@ -19,7 +19,10 @@ Run standalone::
 ``--profile`` gives each tool and fan fixed readings. With ``--controls``, POST
 ``/emulator/tool?index=3`` to select T3 on the U1. POST ``/emulator/chamber``
 with the Klipper object name as ``source`` and a ``temperature`` in Celsius
-to add a reading. Omit the temperature to remove that source.
+to add a reading. Omit the temperature to remove that source. POST a JSON list
+of names to ``/emulator/objects`` to have the prints that follow announce them, as
+a slicer that labels its objects does. ``?ignore_skips=true`` answers each skip and
+carries out none.
 
 Register the printer with ``moonraker_url=http://HOST:PORT`` and (if testing
 Spoolman) the Spoolman base URL ``http://HOST:PORT/spoolman``.
@@ -52,6 +55,7 @@ import argparse
 import asyncio
 import json
 import math
+import shlex
 import time
 from collections.abc import Collection, Mapping, Sequence
 from hashlib import sha256
@@ -113,8 +117,12 @@ class MockState:
         spool_grams: Sequence[float] = (1000.0,),
         controls: bool = False,
         profile: MoonrakerProfile | None = None,
+        objects: Sequence[str] | None = None,
     ) -> None:
         self._skipped = 0.0
+        self.objects = None if objects is None else list(objects)
+        self.excluded: list[str] = []
+        self.ignore_skips = False
         self.sim = PrintSim(
             total_mm=total_mm,
             total_seconds=total_seconds,
@@ -256,6 +264,7 @@ class MockState:
         if self.sim.is_active():
             self._record_unfinished("cancelled")
         self.sim.start(filename)
+        self.excluded = []
         self.on_bed = self.file_contents.get(filename, b"")
         self._job_started_at = time.time()
         self._job_spool_ids = []
@@ -305,6 +314,8 @@ class MockState:
         if not self.ready:
             raise ValueError("Printer is not ready")
         match script.split():
+            case ["EXCLUDE_OBJECT", *_] if self.objects is not None:
+                self._exclude(script)
             case ["G28", *axes] if set(axes) <= set("XYZ"):
                 for axis in axes or "XYZ":
                     index = "XYZ".index(axis)
@@ -332,6 +343,30 @@ class MockState:
                 self.extrude_factor = flow
             case _:
                 raise ValueError("Unsupported G-code")
+
+    def _exclude(self, script: str) -> None:
+        """Skip a name in capitals and without asking whether it exists, as Klipper does."""
+        parameters = dict(part.split("=", 1) for part in shlex.split(script)[1:])
+        name = parameters["NAME"].upper()
+        if not self.ignore_skips and name not in self.excluded:
+            self.excluded = [*self.excluded, name]
+
+    def _object_reading(self, names: Sequence[str]) -> dict[str, Any]:
+        """What Klipper's ``exclude_object`` shows, laid out ten to a row."""
+        announced = [name.upper() for name in names] if self.sim.filename else []
+        left = [name for name in announced if name not in self.excluded]
+        return {
+            "objects": [
+                {
+                    "name": name,
+                    "center": [20.0 + 20 * (index % 10), 20.0 + 20 * (index // 10)],
+                    "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+                }
+                for index, name in enumerate(announced)
+            ],
+            "excluded_objects": self.excluded.copy(),
+            "current_object": left[0] if left and self.sim.is_active() else None,
+        }
 
     @staticmethod
     def _gcode_value(parameter: str, name: str) -> float:
@@ -488,6 +523,11 @@ class MockState:
                 "extrude_factor": self.extrude_factor,
             },
             "idle_timeout": {"state": self.idle_state},
+            **(
+                {"exclude_object": self._object_reading(self.objects)}
+                if self.objects is not None
+                else {}
+            ),
             "webhooks": {
                 "state": "ready" if self.ready else "shutdown",
                 "state_message": "Printer is ready" if self.ready else "Emergency stop",
@@ -540,6 +580,12 @@ def _add_controls(app: FastAPI, state: MockState) -> None:
             state.chamber_temperatures.pop(source, None)
         else:
             state.chamber_temperatures[source] = temperature
+        return seen()
+
+    @app.post("/emulator/objects")
+    async def objects(names: list[str], ignore_skips: bool = False) -> dict[str, Any]:
+        state.objects = names
+        state.ignore_skips = ignore_skips
         return seen()
 
     @app.post("/emulator/advance")
@@ -601,6 +647,7 @@ def create_app(
     spool_grams: Sequence[float] = (1000.0,),
     controls: bool = False,
     profile: str | None = None,
+    objects: Sequence[str] | None = None,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -619,6 +666,7 @@ def create_app(
         spool_grams=spool_grams,
         controls=controls,
         profile=MoonrakerProfile(profile) if profile is not None else None,
+        objects=objects,
     )
     app = FastAPI()
 

@@ -19,6 +19,11 @@ export const SHARED_PRINTER_CONTRACT = {
     "material_state",
     "print_history"
   ],
+  "controls": [
+    "light",
+    "speed_profile",
+    "skip_object"
+  ],
   "printArtifactFormats": [
     "gcode_text",
     "bgcode_binary"
@@ -42,6 +47,9 @@ export const SHARED_PRINTER_CONTRACT = {
         "printer_config",
         "material_state",
         "print_history"
+      ],
+      "controls": [
+        "skip_object"
       ],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
@@ -81,6 +89,10 @@ export const SHARED_PRINTER_CONTRACT = {
         "list_files",
         "delete_file",
         "material_state"
+      ],
+      "controls": [
+        "light",
+        "speed_profile"
       ],
       "supportNotes": [
         "Raw G-code controls and measured filament consumption are unavailable."
@@ -123,6 +135,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "delete_file",
         "server_info"
       ],
+      "controls": [],
       "supportNotes": [
         "Raw G-code controls and measured filament consumption are unavailable."
       ],
@@ -179,6 +192,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "print_history"
       ],
+      "controls": [],
       "supportNotes": [
         "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
         "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
@@ -233,6 +247,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "print_history"
       ],
+      "controls": [],
       "supportNotes": [
         "Raw G-code controls and measured filament consumption are unavailable.",
         "Print history keeps only the latest run of each file, and counts a cancel as a failure."
@@ -261,6 +276,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -290,6 +306,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -307,6 +324,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -331,6 +349,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "live_status",
         "print_history"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -348,6 +367,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -521,5 +541,6 @@ export const SHARED_PRINTER_CONTRACT = {
 
 export type SharedPrinterProviderId = keyof typeof SHARED_PRINTER_CONTRACT.providers;
 export type SharedPrinterCapability = (typeof SHARED_PRINTER_CONTRACT.capabilities)[number];
+export type SharedPrinterControl = (typeof SHARED_PRINTER_CONTRACT.controls)[number];
 export type SharedPrintArtifactFormat = (typeof SHARED_PRINTER_CONTRACT.printArtifactFormats)[number];
 export type SharedPrinterSetupOption = (typeof SHARED_PRINTER_CONTRACT.setupOptions)[number];

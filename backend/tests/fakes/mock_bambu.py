@@ -41,19 +41,34 @@ class FakePanel:
     """
 
     light: bool | None = None
+    second_light: bool | None = None
     speed_level: int | None = None
     functions: str | None = None
 
     def report(self) -> dict[str, Any]:
         shown: dict[str, Any] = {}
-        if self.light is not None:
-            mode = "on" if self.light else "off"
-            shown["lights_report"] = [{"node": "chamber_light", "mode": mode}]
+        lights = {"chamber_light": self.light, "chamber_light2": self.second_light}
+        listed = [
+            {"node": node, "mode": "on" if on else "off"}
+            for node, on in lights.items()
+            if on is not None
+        ]
+        if listed:
+            shown["lights_report"] = listed
         if self.speed_level is not None:
             shown["spd_lvl"] = self.speed_level
         if self.functions is not None:
             shown["fun"] = self.functions
         return shown
+
+    def switch(self, node: str, on: bool) -> None:
+        match node:
+            case "chamber_light":
+                self.light = on
+            case "chamber_light2":
+                self.second_light = on
+            case _:
+                raise ValueError(f"This printer has no light named {node}")
 
 
 def _status_report(sim: PrintSim, panel: FakePanel) -> dict[str, Any]:
@@ -179,9 +194,12 @@ class FakeMqttClient:
             ]
         elif "system" in body:
             request = body["system"]
-            self.panel.light = request["led_mode"] == "on"
             echoed = {key: request[key] for key in ("command", "sequence_id")}
-            reports = [{"system": {**echoed, "result": "success"}}]
+            if self.acknowledge_only:
+                reports = [{"system": echoed}]
+            else:
+                self.panel.switch(request["led_node"], request["led_mode"] == "on")
+                reports = [{"system": {**echoed, "result": "success"}}]
         elif self.acknowledge_only:
             echoed = {key: body["print"].get(key) for key in ("command", "sequence_id")}
             reports = [{"print": echoed}]

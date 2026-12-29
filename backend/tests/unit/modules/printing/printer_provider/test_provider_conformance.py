@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from printstash_core.printers import (
+    CONTROL_CLIENTS,
     PrinterClient,
     PrinterSnapshot,
     ProviderCapabilities,
@@ -131,6 +132,15 @@ class TestProviderConformance:
     def test_registry_supplies_the_core_contract(self, provider):
         config = PROVIDERS[provider].config_from_model(_printer(provider))
         assert isinstance(REGISTRY.build(config.provider_id, config), PrinterClient)
+
+    def test_implements_exactly_the_controls_it_declares(self, provider):
+        client = _build(provider)
+        implemented = {
+            control
+            for control, protocol in CONTROL_CLIENTS.items()
+            if isinstance(client, protocol)
+        }
+        assert client.capabilities.controls == implemented
 
     def test_missing_credentials_are_rejected(self, provider):
         with pytest.raises(ProviderError) as exc:

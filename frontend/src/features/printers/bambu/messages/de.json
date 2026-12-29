@@ -1,7 +1,9 @@
 {
   "controls.title": "Licht und Geschwindigkeit",
-  "controls.light": "Bauraumlicht",
+  "light.chamber": "Bauraumlicht",
+  "light.chamber_2": "Zweites Bauraumlicht",
   "controls.speed": "Druckgeschwindigkeit",
+  "controls.speed_locked": "Aktiviere Developer Mode am Drucker, um die Geschwindigkeit zu ändern.",
   "controls.waiting": "Warten auf den Status des Druckers.",
   "controls.idle": "Die Geschwindigkeit lässt sich ändern, während der Drucker druckt.",
   "speed.silent": "Leise",

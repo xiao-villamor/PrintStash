@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
 from .bambu_feeds import ProjectFeeds
@@ -13,9 +14,13 @@ from .history import HistoryPage
 from .models import (
     MotionAxis,
     PrinterConfig,
+    PrinterControl,
+    PrinterLight,
     PrinterSnapshot,
+    PrintObjects,
     ProviderCapabilities,
     ProviderId,
+    SpeedProfile,
     TuningControl,
 )
 
@@ -118,6 +123,39 @@ class MachineControlClient(Protocol):
     async def tune(
         self, control: TuningControl, percent: float
     ) -> Mapping[str, Any]: ...
+
+
+@runtime_checkable
+class LightClient(Protocol):
+    """A printer whose lights can be switched, each by its own name."""
+
+    async def set_light(self, light: PrinterLight, on: bool) -> Mapping[str, Any]: ...
+
+
+@runtime_checkable
+class SpeedProfileClient(Protocol):
+    """A printer that prints at one of a few named speeds, not at a percentage."""
+
+    async def set_speed_profile(self, profile: SpeedProfile) -> Mapping[str, Any]: ...
+
+
+@runtime_checkable
+class ObjectSkipClient(Protocol):
+    """A printer that can leave out one object of its print, for good."""
+
+    async def print_objects(self) -> PrintObjects: ...
+
+    async def skip_object(self, name: str, filename: str) -> Mapping[str, Any]: ...
+
+
+CONTROL_CLIENTS: Mapping[PrinterControl, type] = MappingProxyType(
+    {
+        PrinterControl.LIGHT: LightClient,
+        PrinterControl.SPEED_PROFILE: SpeedProfileClient,
+        PrinterControl.SKIP_OBJECT: ObjectSkipClient,
+    }
+)
+"""What the client of a printer that declares a control has to implement."""
 
 
 class ProviderFactory(Protocol):

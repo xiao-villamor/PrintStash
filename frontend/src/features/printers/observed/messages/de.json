@@ -60,7 +60,7 @@
   "device.serial": "Seriennummer",
   "device.address": "Adresse",
   "device.on": "Ein",
-  "device.off": "Aus: PrintStash kann nur zusehen",
+  "device.off": "Aus: keine Steuerung der Drucke",
   "device.unknown": "Nicht gemeldet",
   "device.copy": "{label} kopieren",
   "wifi.strong": "Stark",

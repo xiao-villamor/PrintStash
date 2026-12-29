@@ -1,7 +1,9 @@
 {
   "controls.title": "Luz y velocidad",
-  "controls.light": "Luz de la cámara",
+  "light.chamber": "Luz de la cámara",
+  "light.chamber_2": "Segunda luz de la cámara",
   "controls.speed": "Velocidad de impresión",
+  "controls.speed_locked": "Activa Developer Mode en la impresora para cambiar la velocidad.",
   "controls.waiting": "Esperando a que la impresora informe de su estado.",
   "controls.idle": "La velocidad se puede cambiar mientras la impresora imprime.",
   "speed.silent": "Silenciosa",

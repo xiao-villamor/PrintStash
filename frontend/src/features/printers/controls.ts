@@ -53,7 +53,8 @@ export type PrinterCommandPanel =
   | "filament"
   | "measure-bed"
   | "light"
-  | "speed-profile";
+  | "speed-profile"
+  | "skip-object";
 
 export type RunPrinterCommand = (
   key: PrinterCommandPanel,

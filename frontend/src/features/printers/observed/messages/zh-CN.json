@@ -60,7 +60,7 @@
   "device.serial": "序列号",
   "device.address": "地址",
   "device.on": "已开启",
-  "device.off": "已关闭：PrintStash 只能查看",
+  "device.off": "已关闭：无法控制打印",
   "device.unknown": "未报告",
   "device.copy": "复制{label}",
   "wifi.strong": "强",

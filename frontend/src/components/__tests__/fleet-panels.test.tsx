@@ -124,6 +124,7 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
       can_send_gcode: true,
       can_measure_consumption: true,
       can_import_history: true,
+      controls: [],
       accepted_print_formats: ["gcode_text"],
       support_notes: [],
       unsupported_actions: [],

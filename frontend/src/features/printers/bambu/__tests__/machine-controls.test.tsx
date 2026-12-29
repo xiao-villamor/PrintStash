@@ -13,7 +13,11 @@ import type { PrinterRead, PrinterSnapshot } from "@/types";
 const printer = aPrinter({ id: 3, provider: "bambu_lan" });
 const printing: PrinterSnapshot = {
   print_stats: { state: "printing" },
-  device: { developer_mode: "on", light_on: false, speed_profile: "standard" },
+  device: {
+    developer_mode: "on",
+    lights: [{ light: "chamber", on: false }],
+    speed_profile: "standard",
+  },
 };
 
 function show(
@@ -43,7 +47,7 @@ describe("MachineControls", () => {
     expect(requestsWithMethod("POST")).toEqual([
       expect.objectContaining({
         url: "/api/v1/printers/3/light",
-        body: JSON.stringify({ on: true }),
+        body: JSON.stringify({ light: "chamber", on: true }),
       }),
     ]);
   });
@@ -69,12 +73,27 @@ describe("MachineControls", () => {
     expect(screen.getByText("The speed can be changed while the printer prints.")).toBeVisible();
   });
 
-  it("is read-only without Developer Mode", async () => {
+  it("switches the second light of a printer that has two", async () => {
+    const lights = [
+      { light: "chamber", on: true },
+      { light: "chamber_2", on: false },
+    ] as const;
+    const { requestsWithMethod } = show({
+      snapshot: { ...printing, device: { ...printing.device, lights: [...lights] } },
+    });
+    await userEvent.click(await screen.findByRole("switch", { name: "Second chamber light" }));
+    expect(screen.getByRole("switch", { name: "Chamber light" })).toBeChecked();
+    expect(requestsWithMethod("POST")).toEqual([
+      expect.objectContaining({ body: JSON.stringify({ light: "chamber_2", on: true }) }),
+    ]);
+  });
+
+  it("keeps the light without Developer Mode and closes the speed", async () => {
     show({ snapshot: { ...printing, device: { ...printing.device, developer_mode: "off" } } });
-    expect(await screen.findByRole("switch", { name: "Chamber light" })).toBeDisabled();
+    expect(await screen.findByRole("switch", { name: "Chamber light" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: "Print speed" })).toBeDisabled();
     expect(
-      screen.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+      screen.getByText("Turn on Developer Mode on the printer to change the speed."),
     ).toBeVisible();
   });
 

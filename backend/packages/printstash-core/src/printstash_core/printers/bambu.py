@@ -37,7 +37,6 @@ from .bambu_controls import (
     stop_command,
 )
 from .bambu_device import (
-    SpeedProfile,
     developer_mode,
     reported_device,
     reported_firmware,
@@ -82,9 +81,11 @@ from .models import (
     BambuConfig,
     Capability,
     PrinterConfig,
+    PrinterLight,
     PrinterSnapshot,
     ProviderError,
     ProviderId,
+    SpeedProfile,
     StartRefusal,
     progress_fraction,
     telemetry_counter,
@@ -1259,10 +1260,10 @@ class BambuClient:
         self._check("cancel")
         return await self._control(stop_command(self._next_sequence_id()))
 
-    async def set_light(self, on: bool) -> dict[str, Any]:
-        return await self._control(light_command(self._next_sequence_id(), on))
+    async def set_light(self, light: PrinterLight, on: bool) -> dict[str, Any]:
+        return await self._control(light_command(self._next_sequence_id(), light, on))
 
-    async def set_speed(self, profile: SpeedProfile) -> dict[str, Any]:
+    async def set_speed_profile(self, profile: SpeedProfile) -> dict[str, Any]:
         return await self._control(speed_command(self._next_sequence_id(), profile))
 
     async def run_gcode(self, script: str) -> dict[str, Any]:

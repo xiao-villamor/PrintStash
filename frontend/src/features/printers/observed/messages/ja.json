@@ -60,7 +60,7 @@
   "device.serial": "シリアル番号",
   "device.address": "アドレス",
   "device.on": "オン",
-  "device.off": "オフ：PrintStash は閲覧のみ",
+  "device.off": "オフ: 印刷は操作できません",
   "device.unknown": "報告なし",
   "device.copy": "{label}をコピー",
   "wifi.strong": "強い",

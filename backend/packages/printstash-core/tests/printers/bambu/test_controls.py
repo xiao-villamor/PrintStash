@@ -1,7 +1,9 @@
 """Commands to a printer: allowed by a new report, sent once, never guessed.
 
 Every command reads a full report on its own connection before it is published.
-That report must show a known state and must not say that Developer Mode is off.
+That report must show a known state. Commands about the print also need it not
+to say that Developer Mode is off. A light does not, because its command carries
+no signature.
 A printer that already shows the asked value is sent nothing. After the publish
 the session never reconnects, because the MQTT client would send the command
 again, and a missing answer stays an unknown outcome.
@@ -14,13 +16,13 @@ import json
 
 import pytest
 
-from printstash_core.printers.bambu_device import SpeedProfile
-from printstash_core.printers.models import ProviderError
+from printstash_core.printers.models import PrinterLight, ProviderError, SpeedProfile
 
 from .conftest import ScriptedMqttClient, make_client
 
 DEVELOPER_MODE_OFF = {"fun": "20000000"}
 DEVELOPER_MODE_ON = {"fun": "0"}
+SECOND_DARK = {"lights_report": [{"node": "chamber_light2", "mode": "off"}]}
 LIT = {"lights_report": [{"node": "chamber_light", "mode": "on"}]}
 DARK = {"lights_report": [{"node": "chamber_light", "mode": "off"}]}
 PRINTING = {"gcode_state": "RUNNING", "spd_lvl": 2, **DARK}
@@ -30,8 +32,8 @@ COMMANDS = {
     "pause": lambda client: client.pause(),
     "resume": lambda client: client.resume(),
     "cancel": lambda client: client.cancel(),
-    "light": lambda client: client.set_light(True),
-    "speed": lambda client: client.set_speed(SpeedProfile.SPORT),
+    "light": lambda client: client.set_light(PrinterLight.CHAMBER, True),
+    "speed": lambda client: client.set_speed_profile(SpeedProfile.SPORT),
 }
 CHANGEABLE = {
     "pause": PRINTING,
@@ -113,7 +115,7 @@ class TestCommand:
     )
     async def test_sends_one_light_command(self, shown, asked, mode):
         wire = ControlSession({"gcode_state": "IDLE", **shown})
-        await _client(wire).set_light(asked)
+        await _client(wire).set_light(PrinterLight.CHAMBER, asked)
         assert wire.sent == [
             {
                 "system": {
@@ -130,13 +132,19 @@ class TestCommand:
         ]
 
     @pytest.mark.asyncio
+    async def test_names_the_second_light_by_its_own_node(self):
+        wire = ControlSession({"gcode_state": "IDLE", **SECOND_DARK})
+        await _client(wire).set_light(PrinterLight.CHAMBER_2, True)
+        assert [body["system"]["led_node"] for body in wire.sent] == ["chamber_light2"]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("profile", "level"),
         [("silent", "1"), ("standard", "2"), ("sport", "3"), ("ludicrous", "4")],
     )
     async def test_names_each_speed_by_its_level(self, profile, level):
         wire = ControlSession({"gcode_state": "RUNNING"})
-        await _client(wire).set_speed(SpeedProfile(profile))
+        await _client(wire).set_speed_profile(SpeedProfile(profile))
         assert wire.sent[0]["print"]["param"] == level
 
     @pytest.mark.asyncio
@@ -184,14 +192,47 @@ class TestUnknownState:
         assert await _refusal(wire, "light") == "bambu_light_not_reported"
         assert wire.sent == []
 
+    @pytest.mark.asyncio
+    async def test_sends_no_command_to_the_light_that_is_missing(self):
+        wire = ControlSession({"gcode_state": "IDLE", **DARK})
+        with pytest.raises(ProviderError) as refused:
+            await _client(wire).set_light(PrinterLight.CHAMBER_2, True)
+        assert refused.value.code == "bambu_light_not_reported"
+        assert wire.sent == []
+
 
 class TestReadOnlyPrinter:
     @pytest.mark.asyncio
-    @ANY_COMMAND
-    async def test_sends_nothing_without_developer_mode(self, name):
+    @pytest.mark.parametrize("name", ["pause", "resume", "cancel", "speed"])
+    async def test_sends_no_print_command_without_developer_mode(self, name):
         wire = ControlSession({**CHANGEABLE[name], **DEVELOPER_MODE_OFF})
         assert await _refusal(wire, name) == "bambu_developer_mode_off"
         assert wire.sent == []
+
+    @pytest.mark.asyncio
+    async def test_switches_the_light_without_developer_mode(self):
+        wire = ControlSession({**PRINTING, **DEVELOPER_MODE_OFF})
+        assert await COMMANDS["light"](_client(wire)) == {"ok": True}
+        assert len(wire.sent) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("answers", "code"),
+        [
+            pytest.param((), "bambu_command_outcome_unknown", id="silent"),
+            pytest.param(
+                ({"result": "failed", "reason": "MQTT message verify failed"},),
+                "bambu_commands_unauthorized",
+                id="wants-a-signature",
+            ),
+        ],
+    )
+    async def test_claims_no_light_that_the_printer_did_not_confirm(
+        self, answers, code
+    ):
+        wire = ControlSession({**PRINTING, **DEVELOPER_MODE_OFF}, answers=answers)
+        assert await _refusal(wire, "light") == code
+        assert len(wire.sent) == 1
 
 
 class TestIdlePrinter:

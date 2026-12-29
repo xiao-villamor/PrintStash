@@ -60,7 +60,7 @@
   "device.serial": "Número de serie",
   "device.address": "Dirección",
   "device.on": "Activado",
-  "device.off": "Desactivado: PrintStash solo puede mirar",
+  "device.off": "Desactivado: sin control de las impresiones",
   "device.unknown": "No lo indica",
   "device.copy": "Copiar {label}",
   "wifi.strong": "Buena",

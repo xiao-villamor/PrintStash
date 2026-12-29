@@ -32241,6 +32241,73 @@
         "title": "PrintJobState",
         "type": "string"
       },
+      "PrintObjectRead": {
+        "description": "One object of a print, under the name that the printer gives it.",
+        "properties": {
+          "center": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Center"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "printing": {
+            "title": "Printing",
+            "type": "boolean"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "center",
+          "skipped",
+          "printing"
+        ],
+        "title": "PrintObjectRead",
+        "type": "object"
+      },
+      "PrintObjectsRead": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/PrintObjectRead"
+            },
+            "title": "Objects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "filename",
+          "objects"
+        ],
+        "title": "PrintObjectsRead",
+        "type": "object"
+      },
       "PrintOption": {
         "properties": {
           "color_advisories": {
@@ -33500,6 +33567,13 @@
             "title": "Can Upload",
             "type": "boolean"
           },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterControl"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
           "support_notes": {
             "items": {
               "type": "string"
@@ -33521,7 +33595,8 @@
           "can_resume",
           "can_cancel",
           "can_live_status",
-          "can_upload"
+          "can_upload",
+          "controls"
         ],
         "title": "PrinterCapabilities",
         "type": "object"
@@ -33624,6 +33699,16 @@
         ],
         "title": "PrinterConnectionTest",
         "type": "object"
+      },
+      "PrinterControl": {
+        "description": "What a person can change on a machine besides its prints and its motion.",
+        "enum": [
+          "light",
+          "speed_profile",
+          "skip_object"
+        ],
+        "title": "PrinterControl",
+        "type": "string"
       },
       "PrinterCreate": {
         "additionalProperties": false,
@@ -34459,6 +34544,14 @@
         ],
         "title": "PrinterHeaterHistory",
         "type": "object"
+      },
+      "PrinterLight": {
+        "enum": [
+          "chamber",
+          "chamber_2"
+        ],
+        "title": "PrinterLight",
+        "type": "string"
       },
       "PrinterMaterialStateRead": {
         "properties": {
@@ -41457,12 +41550,16 @@
       "SetLight": {
         "additionalProperties": false,
         "properties": {
+          "light": {
+            "$ref": "#/components/schemas/PrinterLight"
+          },
           "on": {
             "title": "On",
             "type": "boolean"
           }
         },
         "required": [
+          "light",
           "on"
         ],
         "title": "SetLight",
@@ -45315,6 +45412,30 @@
           "settings"
         ],
         "title": "SimilarityStatusRead",
+        "type": "object"
+      },
+      "SkipObject": {
+        "additionalProperties": false,
+        "description": "The object, and the print in which the person saw it.",
+        "properties": {
+          "filename": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "filename"
+        ],
+        "title": "SkipObject",
         "type": "object"
       },
       "SlicedGeometry": {
@@ -84950,7 +85071,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Turn the chamber light on or off",
+        "summary": "Turn one light of the printer on or off",
         "tags": [
           "printers"
         ]
@@ -85153,6 +85274,112 @@
           }
         ],
         "summary": "List the last messages of a printer without what identifies it",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/objects": {
+      "get": {
+        "operationId": "read_print_objects_api_v1_printers__printer_id__objects_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintObjectsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the objects of the print on the printer now",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/objects/skip": {
+      "post": {
+        "operationId": "skip_print_object_api_v1_printers__printer_id__objects_skip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkipObject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Skip Print Object Api V1 Printers  Printer Id  Objects Skip Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Skip one object of the current print, which cannot be undone",
         "tags": [
           "printers"
         ]

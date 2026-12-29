@@ -215,6 +215,7 @@ const initialPrinter = aPrinter({
     can_send_gcode: true,
     can_measure_consumption: true,
     can_import_history: true,
+    controls: [],
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],

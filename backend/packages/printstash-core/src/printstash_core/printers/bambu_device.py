@@ -8,24 +8,23 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from .bambu_feeds import hex_bits
-from .models import telemetry_counter
+from .models import PrinterLight, SpeedProfile, telemetry_counter
 
 _FIRMWARE = re.compile(r"0\d(?:\.\d\d){3}")
 _SIGNAL = re.compile(r"(-\d{1,3})\s*dBm")
 _SIGNATURE_REQUIRED = 0x20000000
-CHAMBER_LIGHT = "chamber_light"
+LIGHT_NODES = MappingProxyType(
+    {
+        PrinterLight.CHAMBER: "chamber_light",
+        PrinterLight.CHAMBER_2: "chamber_light2",
+    }
+)
+_LIGHT_MODES = MappingProxyType({"on": True, "off": False})
 
 
 class DeveloperMode(StrEnum):
     ON = "on"
     OFF = "off"
-
-
-class SpeedProfile(StrEnum):
-    SILENT = "silent"
-    STANDARD = "standard"
-    SPORT = "sport"
-    LUDICROUS = "ludicrous"
 
 
 SPEED_LEVELS = MappingProxyType(
@@ -48,13 +47,19 @@ def signal_dbm(value: object) -> int | None:
     return None if found is None else int(found[1])
 
 
-def light_on(report: Mapping[str, object]) -> bool | None:
-    """Whether the chamber light is on, or None when the report does not say."""
-    lights = report.get("lights_report")
-    for light in lights if isinstance(lights, list) else ():
-        if isinstance(light, dict) and light.get("node") == CHAMBER_LIGHT:
-            return {"on": True, "off": False}.get(str(light.get("mode")))
-    return None
+def reported_lights(report: Mapping[str, object]) -> dict[PrinterLight, bool]:
+    """The lights the report shows on or off. It leaves out any it does not name."""
+    listed = report.get("lights_report")
+    modes = {
+        light.get("node"): _LIGHT_MODES.get(str(light.get("mode")))
+        for light in (listed if isinstance(listed, list) else ())
+        if isinstance(light, dict) and isinstance(light.get("node"), str)
+    }
+    return {
+        light: on
+        for light, node in LIGHT_NODES.items()
+        if (on := modes.get(node)) is not None
+    }
 
 
 def speed_profile(report: Mapping[str, object]) -> SpeedProfile | None:
@@ -98,9 +103,11 @@ def reported_device(report: Mapping[str, object]) -> dict[str, object]:
     mode = developer_mode(report)
     if mode is not None:
         device["developer_mode"] = mode.value
-    light = light_on(report)
-    if light is not None:
-        device["light_on"] = light
+    lights = reported_lights(report)
+    if lights:
+        device["lights"] = [
+            {"light": light.value, "on": on} for light, on in lights.items()
+        ]
     speed = speed_profile(report)
     if speed is not None:
         device["speed_profile"] = speed.value

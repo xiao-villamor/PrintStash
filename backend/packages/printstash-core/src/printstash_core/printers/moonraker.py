@@ -33,13 +33,22 @@ from .models import (
     MotionAxis,
     PrintArtifactFormat,
     PrinterConfig,
+    PrinterControl,
     PrinterSnapshot,
+    PrintObjects,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
     StartRefusal,
     TuningControl,
     telemetry_counter,
+)
+from .moonraker_objects import (
+    EXCLUDE_OBJECT_OBJECTS,
+    PRINT_OBJECTS_QUERY,
+    ObjectCounts,
+    print_objects,
+    skip_script,
 )
 from .moonraker_runs import (
     HistoryEntryError,
@@ -86,6 +95,13 @@ class _InvalidResponse(MoonrakerError):
 
 class _StartOutcomeUnknown(MoonrakerError):
     code = "dispatch_outcome_unknown"
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
+class _CommandOutcomeUnknown(MoonrakerError):
+    code = "printer_command_outcome_unknown"
 
     def __init__(self) -> None:
         super().__init__(self.code)
@@ -143,6 +159,7 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     # Optional QIDI Box objects; Klipper omits objects a printer lacks.
     **QIDI_BOX_OBJECTS,
     **CREALITY_CFS_OBJECTS,
+    **EXCLUDE_OBJECT_OBJECTS,
 }
 
 _BED_MEASUREMENT_OBJECTS = {
@@ -186,6 +203,7 @@ def _gcode_decimal(value: float) -> str:
 MOONRAKER_CAPABILITIES = ProviderCapabilities(
     supported=frozenset(Capability),
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
+    controls=frozenset({PrinterControl.SKIP_OBJECT}),
 )
 
 
@@ -389,7 +407,7 @@ class MoonrakerClient:
             status_result.get("status"), dict
         ):
             live_status = variant.normalize(
-                _without_cfs_identity(status_result["status"])
+                _without_cfs_identity(ObjectCounts().reduce(status_result["status"]))
             )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
@@ -792,6 +810,51 @@ class MoonrakerClient:
                 raise MachineControlError(MachineControlConflict.UNAVAILABLE)
             return await self._send_gcode(f"{command} S{_gcode_decimal(percent)}")
 
+    async def print_objects(self) -> PrintObjects:
+        """The objects of the current print, as Klipper shows them now."""
+        report = await self._query_objects(PRINT_OBJECTS_QUERY)
+        snapshot = self._validate_machine_state(report, idle=False)
+        if snapshot.state not in _UNFINISHED_PRINT_STATES:
+            raise MachineControlError(MachineControlConflict.NOT_PRINTING)
+        filename = snapshot.print.filename
+        if not filename:
+            raise MachineControlError(MachineControlConflict.UNAVAILABLE)
+        reading = report["result"]["status"].get("exclude_object")
+        return PrintObjects(filename, print_objects(reading))
+
+    async def skip_object(self, name: str, filename: str) -> dict[str, Any]:
+        """Leave out one object of the print of ``filename``, which is final.
+
+        Klipper neither checks the name nor keeps one object for itself, so both
+        are decided here, on a reading taken after every earlier command. Only the
+        reading that follows proves the skip, whatever the command answered.
+        """
+        async with self._command_lock():
+            shown = await self.print_objects()
+            if shown.filename != filename:
+                raise MachineControlError(MachineControlConflict.PRINT_CHANGED)
+            wanted = shown.named(name)
+            if wanted is None:
+                raise MachineControlError(MachineControlConflict.OBJECT_NOT_FOUND)
+            if wanted.skipped:
+                return {"result": "ok"}
+            if shown.left == 1:
+                raise MachineControlError(MachineControlConflict.LAST_OBJECT)
+            script = skip_script(name)
+            if script is None:
+                raise MachineControlError(MachineControlConflict.UNAVAILABLE)
+            try:
+                await self._send_gcode(script)
+            except MoonrakerError as exc:
+                self._logger.info("moonraker skip object unanswered: %s", exc)
+            try:
+                after = (await self.print_objects()).named(name)
+            except (MoonrakerError, MachineControlError) as exc:
+                raise _CommandOutcomeUnknown() from exc
+            if after is None or not after.skipped:
+                raise _CommandOutcomeUnknown()
+            return {"result": "ok"}
+
     async def emergency_stop(self) -> dict[str, Any]:
         return await self._request("POST", "/printer/emergency_stop")
 
@@ -1093,11 +1156,13 @@ class _StatusSubscription:
         self._request_id = 0
         self._runs = RunTracker()
         self._variant = VariantStatus(client.config.variant)
+        self._objects = ObjectCounts()
         self._outage: tuple[str, float] | None = None
 
     async def request(self) -> None:
         self._outage = None
         self._variant = VariantStatus(self._client.config.variant)
+        self._objects = ObjectCounts()
         self._request_id = next(self._request_ids)
         await self._websocket.send(
             json.dumps(
@@ -1163,7 +1228,8 @@ class _StatusSubscription:
         await self._report(status)
 
     async def _report(self, status: Mapping[str, Any]) -> None:
-        await self._on_status(_subscription_status(status, self._runs, self._variant))
+        shared = self._objects.reduce(status)
+        await self._on_status(_subscription_status(shared, self._runs, self._variant))
 
     def _begin_outage(self, reason: str) -> None:
         if self._outage is None:

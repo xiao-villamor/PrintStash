@@ -15,6 +15,8 @@ from tests.factories.stock_reservations import build_sliced_demand
 from tests.fakes.bambu_printer import ACCESS_CODE, SERIAL, emulated_printer
 from tests.fixtures.three_mf_projects import build_sliced_project
 
+SIGNED_COMMANDS_ONLY = "20000000"
+
 
 @pytest.fixture
 def printer(e2e_db):
@@ -42,7 +44,9 @@ class TestBambuCommands:
         route = f"/api/v1/printers/{printer.id}"
 
         lit = await api.post(
-            f"{route}/light", json={"on": True}, headers=superuser_headers
+            f"{route}/light",
+            json={"light": "chamber", "on": True},
+            headers=superuser_headers,
         )
         early = await api.post(
             f"{route}/speed-profile",
@@ -62,6 +66,25 @@ class TestBambuCommands:
             "bambu_not_printing",
         )
         assert (faster.status_code, emulated.panel.speed_level) == (200, 3)
+
+    @pytest.mark.asyncio
+    async def test_switches_both_lights_of_a_printer_without_developer_mode(
+        self, api: httpx.AsyncClient, superuser_headers, printer, emulated
+    ):
+        emulated.panel.functions = SIGNED_COMMANDS_ONLY
+        emulated.panel.second_light = False
+
+        replies = [
+            await api.post(
+                f"/api/v1/printers/{printer.id}/light",
+                json={"light": light, "on": True},
+                headers=superuser_headers,
+            )
+            for light in ("chamber", "chamber_2")
+        ]
+
+        assert [reply.status_code for reply in replies] == [200, 200]
+        assert (emulated.panel.light, emulated.panel.second_light) == (True, True)
 
     @pytest.mark.asyncio
     async def test_starts_a_queued_print_with_the_chosen_options(
