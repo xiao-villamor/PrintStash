@@ -1,4 +1,5 @@
 import type { PrinterProvider, PrinterRead } from "@/types";
+import type { PrinterVariant } from "@/types/printers";
 import { SHARED_PRINTER_CONTRACT } from "@/generated/printer-contracts";
 import { knownUiText, uiText } from "./locale";
 
@@ -131,11 +132,28 @@ export const PRINTER_MODEL_OPTIONS: string[] = [
   "Qidi X-Max 4",
 ];
 
+/** `generic` is how older printers stored a setup without a variant. */
+export function printerVariant({ provider_variant }: Pick<PrinterRead, "provider_variant">) {
+  return provider_variant === "generic" ? null : (provider_variant ?? null);
+}
+
+/**
+ * The setups an added printer can change between. Moonraker's differ only in the names they
+ * read. The two Elegoo Centauri ones speak different protocols, so neither can replace the other.
+ */
+export function interchangeableSetups(
+  provider: PrinterProvider,
+): Array<{ variant: PrinterVariant | null; label: string }> {
+  if (provider !== "moonraker") return [];
+  return SHARED_PRINTER_CONTRACT.setupOptions
+    .filter((option) => option.provider === provider)
+    .map(({ variant, label }) => ({ variant, label: knownUiText(label) }));
+}
+
 export function providerLabel(printer: Pick<PrinterRead, "provider" | "provider_variant">): string {
   if (printer.provider === "moonraker" && printer.provider_variant === "elegoo_neptune4")
     return "Elegoo Neptune 4 / Moonraker";
-  const variant =
-    printer.provider_variant === "generic" ? null : (printer.provider_variant ?? null);
+  const variant = printerVariant(printer);
   if (printer.provider === "moonraker" && !variant) return "Moonraker";
   const option = SHARED_PRINTER_CONTRACT.setupOptions.find(
     (entry) => entry.provider === printer.provider && entry.variant === variant,

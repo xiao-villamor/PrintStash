@@ -1,11 +1,12 @@
 import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-context";
 import { uiText } from "@/lib/locale";
 import {
   MONITOR_PASSWORD_PATTERN,
+  interchangeableSetups,
   isMonitoringOnly,
   monitoringUrlField,
   providerAddress,
@@ -69,6 +70,7 @@ export function PrinterConnectionSection({
           {uiText("Only a PrintStash administrator can change this connection.")}
         </p>
       )}
+      <PrinterSetupField {...fields} />
       <PrinterSettingField
         compact={compact}
         label={monitoring || hasUrl(printer) ? "URL" : uiText("Host or IP")}
@@ -139,6 +141,47 @@ export function PrinterConnectionSection({
           <PrinterMaterialSyncToggle {...fields} />
         )}
     </PrinterSettingsSection>
+  );
+}
+
+function PrinterSetupField({
+  printer,
+  draft,
+  edit,
+  compact,
+  disabled,
+}: PrinterSettingsSectionProps) {
+  const hintId = useId();
+  const { user } = useAuth();
+  const setups = interchangeableSetups(printer.provider);
+  if (setups.length === 0) return null;
+  const administrator = Boolean(user?.is_superuser);
+  return (
+    <PrinterSettingField
+      compact={compact}
+      label={uiText("Integration")}
+      htmlFor="printer-edit-setup"
+      hint={uiText(administrator ? "Print history is kept" : "Administrators only")}
+      hintId={hintId}
+    >
+      <select
+        id="printer-edit-setup"
+        className={inputClasses}
+        value={draft.variant ?? ""}
+        aria-describedby={compact ? hintId : undefined}
+        disabled={disabled || !administrator}
+        onChange={({ target }) => {
+          const chosen = setups.find(({ variant }) => (variant ?? "") === target.value);
+          if (chosen) edit({ variant: chosen.variant });
+        }}
+      >
+        {setups.map(({ variant, label }) => (
+          <option key={label} value={variant ?? ""}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </PrinterSettingField>
   );
 }
 

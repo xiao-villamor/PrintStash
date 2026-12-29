@@ -248,7 +248,7 @@ export interface PrinterUpdate {
   name?: string;
   moonraker_url?: string;
   api_key?: string;
-  provider_variant?: PrinterVariant;
+  provider_variant?: PrinterVariant | null;
   bambu_host?: string;
   bambu_serial?: string;
   bambu_access_code?: string;
