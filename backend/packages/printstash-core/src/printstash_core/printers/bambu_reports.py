@@ -69,3 +69,16 @@ class OrderedReports:
                     self._logger.warning("bambu status callback failed: %s", exc)
             if report.takes_room:
                 self._room.release()
+
+    @staticmethod
+    async def stop(running: asyncio.Task[None]) -> None:
+        """Cancel ``run`` and return when it has ended, however often cancelled."""
+        running.cancel()
+        interrupted: asyncio.CancelledError | None = None
+        while not running.done():
+            try:
+                await asyncio.wait({running})
+            except asyncio.CancelledError as exc:
+                interrupted = exc
+        if interrupted is not None:
+            raise interrupted

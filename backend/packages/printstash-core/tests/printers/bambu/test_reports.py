@@ -161,6 +161,33 @@ class TestReportOrder:
         assert applied == [0.5]
         assert "the hub could not write that row" in caplog.text
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "unreadable",
+        [
+            pytest.param(b'{"print":' + b"[" * 200_000, id="nested-too-deep"),
+            pytest.param({"print": {"print_error": "9" * 5000}}, id="endless-number"),
+        ],
+    )
+    async def test_an_unreadable_report_does_not_silence_the_connection(
+        self, unreadable: object
+    ) -> None:
+        """paho ends its network thread on an error, and tells nobody."""
+
+        def script(wire: NetworkThread) -> None:
+            wire.prints(10)
+            for _ in range(WAITING_REPORTS + 1):
+                wire._deliver(unreadable)
+            wire.prints(50)
+            wire.drops()
+
+        reader = SlowReader()
+        reader.open_gate()
+
+        await _until_dropped(NetworkThread(script), reader)
+
+        assert reader.applied == [10, 50]
+
 
 class TestFallingBehind:
     @pytest.mark.asyncio
@@ -227,6 +254,38 @@ class TestFallingBehind:
         assert session.cancelled()
         assert wire.released
         assert reader.applied == []
+
+    @pytest.mark.asyncio
+    async def test_a_session_cancelled_again_still_waits_for_its_reader(self) -> None:
+        begun, may_end = asyncio.Event(), asyncio.Event()
+
+        async def writing(_status: dict[str, Any]) -> None:
+            begun.set()
+            write = asyncio.create_task(may_end.wait())
+            try:
+                await asyncio.shield(write)
+            finally:
+                await write
+
+        client = make_client(
+            mqtt_client_factory=lambda: NetworkThread(lambda wire: wire.prints(10))
+        )
+        session = asyncio.create_task(
+            client.subscribe_status(writing, stop_event=asyncio.Event())
+        )
+        async with asyncio.timeout(WAIT_SECONDS):
+            await begun.wait()
+            waited = []
+            for _ in range(3):
+                session.cancel()
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                waited.append(not session.done())
+            may_end.set()
+            await asyncio.wait({session})
+
+        assert waited == [True, True, True]
+        assert session.cancelled()
 
 
 class TestLostConnection:

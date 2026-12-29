@@ -62,7 +62,7 @@ from .bambu_feeds import (
     tray_state,
 )
 from .bambu_nozzles import NozzleReader
-from .bambu_reports import OrderedReports
+from .bambu_reports import OrderedReports, Step
 from .bambu_run_start import RunStart, ShownRun
 from .bambu_run_state import (
     FAILURE_GRACE_S,
@@ -1366,7 +1366,7 @@ class BambuClient:
                 connection_error.append(exc)
             loop.call_soon_threadsafe(connected.set)
 
-        def on_message(_client: Any, _userdata: Any, message: Any) -> None:
+        def hear(message: Any) -> None:
             try:
                 body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
@@ -1379,20 +1379,31 @@ class BambuClient:
             shows_status = isinstance(body.get("print"), dict)
             if not (firmware or shows_status) or not reports.wait_for_room():
                 return
-            steps = [partial(on_status, firmware)] if firmware else []
+            steps: list[Step] = [partial(on_status, firmware)] if firmware else []
             with interpreting:
-                if shows_status:
-                    shown = self._run_start.follow(body["print"])
-                    if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
-                        steps.append(partial(tell, failure))
-                    normalized = self._normalize_shown(
-                        shown, full_status=self._is_full_status(body), hold_failure=True
-                    )
-                    if normalized:
-                        steps.append(partial(tell, normalized))
-                reports.put(*steps)
-            if self._run_ending.held_for(time.monotonic()) is not None:
-                loop.call_soon_threadsafe(watch_failure)
+                try:
+                    if shows_status:
+                        interpret(body, steps)
+                finally:
+                    reports.put(*steps)
+                    if self._run_ending.held_for(time.monotonic()) is not None:
+                        loop.call_soon_threadsafe(watch_failure)
+
+        def interpret(body: dict[str, Any], steps: list[Step]) -> None:
+            shown = self._run_start.follow(body["print"])
+            if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
+                steps.append(partial(tell, failure))
+            normalized = self._normalize_shown(
+                shown, full_status=self._is_full_status(body), hold_failure=True
+            )
+            if normalized:
+                steps.append(partial(tell, normalized))
+
+        def on_message(_client: Any, _userdata: Any, message: Any) -> None:
+            try:
+                hear(message)
+            except Exception as exc:  # noqa: BLE001 - it would end paho's thread unseen
+                self._logger.warning("bambu report unreadable: %s", type(exc).__name__)
 
         client = self._mqtt_client()
         client.on_connect = on_connect
@@ -1441,8 +1452,7 @@ class BambuClient:
         finally:
             if failure_timer is not None:
                 failure_timer.cancel()
-            applying.cancel()
-            await asyncio.wait({applying})
+            await reports.stop(applying)
 
     async def subscribe_snapshots(
         self,
