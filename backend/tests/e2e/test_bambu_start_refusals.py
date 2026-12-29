@@ -45,7 +45,7 @@ def _connected(printer, monkeypatch, **behaviour):
     return provider, wires, files
 
 
-def _artifact(db, name="Refused start demo"):
+def _sliced_project(db, name="Refused start demo"):
     artifact = a_gcode_artifact(db, name)
     get_backend().write_bytes(b"G28\n", artifact.path)
     return artifact
@@ -57,7 +57,7 @@ class TestQueue:
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
         printer = _bambu(e2e_db, "01P00A000000001")
-        artifact = _artifact(e2e_db)
+        artifact = _sliced_project(e2e_db)
         refusing, wires, files = _connected(printer, monkeypatch, acknowledge_only=True)
         body = {"file_id": artifact.id, "printer_id": printer.id}
         first = await api.post(QUEUE, json=body, headers=superuser_headers)
@@ -105,7 +105,7 @@ class TestQueue:
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
         printer = _bambu(e2e_db, "01P00A000000001")
-        artifact = _artifact(e2e_db)
+        artifact = _sliced_project(e2e_db)
         refusing, _, _ = _connected(printer, monkeypatch, acknowledge_only=True)
         body = {"file_id": artifact.id, "printer_id": printer.id}
         await api.post(QUEUE, json=body, headers=superuser_headers)
@@ -135,7 +135,7 @@ class TestQueue:
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
         printer = _bambu(e2e_db, "09400A000000001")
-        artifact = _artifact(e2e_db)
+        artifact = _sliced_project(e2e_db)
         provider, wires, files = _connected(printer, monkeypatch)
         queued = await api.post(
             QUEUE,
@@ -165,7 +165,7 @@ class TestSend:
         self, api, superuser_headers, e2e_db, monkeypatch, serial, code
     ):
         printer = _bambu(e2e_db, serial)
-        artifact = _artifact(e2e_db)
+        artifact = _sliced_project(e2e_db)
         _, wires, files = _connected(printer, monkeypatch)
 
         sent = await api.post(
@@ -182,7 +182,7 @@ class TestSend:
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
         printer = _bambu(e2e_db, "09400A000000001")
-        artifact = _artifact(e2e_db)
+        artifact = _sliced_project(e2e_db)
         _, _, files = _connected(printer, monkeypatch)
 
         sent = await api.post(

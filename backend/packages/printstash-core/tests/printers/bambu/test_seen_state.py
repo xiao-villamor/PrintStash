@@ -110,7 +110,7 @@ class TestStage:
 
 
 class TestFaults:
-    def test_reads_a_health_message_as_code_severity_part_and_cause(self):
+    def test_reads_every_field_of_a_health_message(self):
         assert _faults({"hms": [{"attr": 0x03000100, "code": 0x00010007}]}) == [
             {
                 "code": "0300_0100_0001_0007",

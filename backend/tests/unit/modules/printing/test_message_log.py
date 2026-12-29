@@ -3,7 +3,6 @@
 import pytest
 from printstash_core.printers import ProviderError
 
-from app.db.models import Printer
 from app.modules.printing.connection_problems import ConnectionProblem
 from app.modules.printing.message_log import (
     IDENTIFYING_FIELDS,
@@ -11,6 +10,7 @@ from app.modules.printing.message_log import (
     secrets_of,
 )
 from app.schemas.printers import PrinterConnectionFields
+from tests.factories import printer_config
 
 NOT_IDENTIFYING = {"provider_variant", "prusalink_auth_mode"}
 
@@ -23,7 +23,7 @@ class TestIdentifyingFields:
 
     @pytest.mark.parametrize("field", IDENTIFYING_FIELDS)
     def test_the_value_of_each_one_is_recognised(self, field):
-        printer = Printer(name="Shelf", **{field: "workshop-secret"})
+        printer = printer_config("Shelf", **{field: "workshop-secret"})
 
         assert secrets_of(printer).appear_in("see workshop-secret here")
 

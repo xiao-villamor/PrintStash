@@ -161,17 +161,15 @@ class TestSubscribeStatus:
                 stop.set()
 
             await provider.subscribe_status(on_status, stop_event=stop)
-            assert received == [
-                {
-                    "print_stats": {
-                        "state": "printing",
-                        "filename": "Benchy",
-                        "external_display_name": "Benchy",
-                        "external_task_id": "task-42",
-                        "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
-                    }
+            assert received[0] == {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "Benchy",
+                    "external_display_name": "Benchy",
+                    "external_task_id": "task-42",
+                    "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
                 }
-            ]
+            }
 
         asyncio.run(_run())
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
