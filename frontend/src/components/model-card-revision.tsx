@@ -1,24 +1,17 @@
-import { lazy, Suspense, useState } from "react";
-import { isCancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
-import { modelDetailOptions, modelPrinterFilesOptions } from "@/features/library/model-detail";
+import { useCardComposer } from "@/components/use-card-composer";
 import { useAuth } from "@/lib/auth-context";
 import { downloadAuthenticatedFile } from "@/lib/api";
 import { uiText } from "@/lib/locale";
 import { formatCalendarDate } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import type { FileRead, FileRevisionStatus, ModelListItem, ModelRead } from "@/types";
+import type { FileRevisionStatus, ModelListItem } from "@/types";
 import type { CardRevision } from "@/types/library-browse";
 import { Button } from "@/components/ui/button";
 import { RevisionStatusBadge } from "@/components/revision-status-badge";
-const SendToButtons = lazy(() =>
-  import("@/components/model-detail/send-to-buttons").then((module) => ({
-    default: module.SendToButtons,
-  })),
-);
-import { cardRevisions } from "@/features/library/card-detail";
 import type { ReactNode, Ref } from "react";
 
 type ModelCardRevisionProps = {
@@ -85,33 +78,6 @@ export function CardContextFooter({
   );
 }
 
-function useSendRevisions(modelId: number, fileId: number | undefined) {
-  const client = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const holdsShown = (detail: ModelRead | undefined) =>
-    detail?.files.some((file) => file.id === fileId) ?? false;
-  const detail = useQuery(modelDetailOptions(open ? modelId : null));
-  const ready = detail.data !== undefined && (holdsShown(detail.data) || !detail.isFetching);
-  const revisions = open && ready ? cardRevisions(detail.data) : null;
-  return {
-    revisions,
-    preparing: open && revisions === null && !detail.isError,
-    close: () => setOpen(false),
-    prepare: async () => {
-      setOpen(true);
-      const options = modelDetailOptions(modelId);
-      const current = holdsShown(client.getQueryData(options.queryKey));
-      try {
-        await client.fetchQuery(current ? options : { ...options, staleTime: 0 });
-      } catch (error) {
-        if (isCancelledError(error)) return;
-        setOpen(false);
-        toast.error(error);
-      }
-    },
-  };
-}
-
 function CardRevisionFooter({
   model,
   summaryRef,
@@ -124,7 +90,7 @@ function CardRevisionFooter({
   useUiLocale();
   const { user } = useAuth();
   const administrator = !!user?.is_superuser;
-  const send = useSendRevisions(model.id, file?.file_id);
+  const composer = useCardComposer();
   const [downloading, setDownloading] = useState(false);
   const canPrint =
     administrator && (model.effective_role === "edit" || model.effective_role === "admin");
@@ -181,17 +147,17 @@ function CardRevisionFooter({
                 variant="ghost"
                 size="icon-sm"
                 disabled={!canPrint}
-                aria-busy={send.preparing || undefined}
+                aria-busy={composer.preparing || undefined}
                 onPointerMove={() => canPrint && onIntent?.(model.id)}
                 onFocus={() => canPrint && onIntent?.(model.id)}
                 onPointerLeave={() => onIntent?.(null)}
                 onBlur={() => onIntent?.(null)}
-                onClick={() => void send.prepare()}
+                onClick={() => void composer.prepare({ model, fileId: file.file_id })}
                 aria-label={`${uiText("Print")} ${revision}`}
                 title={canPrint ? uiText("Print") : uiText("Access restricted")}
                 className="library-card-send"
               >
-                {send.preparing ? (
+                {composer.preparing ? (
                   <Loader2 className="animate-spin" aria-hidden />
                 ) : (
                   <Printer3D aria-hidden />
@@ -217,53 +183,7 @@ function CardRevisionFooter({
           <time dateTime={model.updated_at}>{formatCalendarDate(model.updated_at)}</time>
         </div>
       </div>
-      {send.revisions && canPrint && file && (
-        <CardSendTo
-          model={model}
-          revisions={send.revisions}
-          fileId={file.file_id}
-          onClose={send.close}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Mounted only while sending, so a card reads its printer files on demand. */
-function CardSendTo({
-  model,
-  revisions,
-  fileId,
-  onClose,
-}: {
-  model: ModelListItem;
-  revisions: FileRead[];
-  fileId: number;
-  onClose: () => void;
-}) {
-  const printerFiles = useQuery(modelPrinterFilesOptions(model.id));
-  return (
-    <div className="hidden">
-      <Suspense fallback={null}>
-        <SendToButtons
-          modelName={model.name}
-          gcodeFiles={revisions}
-          printerFiles={printerFiles.data ?? []}
-          printerFilesUnavailable={
-            printerFiles.isError
-              ? {
-                  error: printerFiles.error,
-                  retry: () => void printerFiles.refetch(),
-                  retrying: printerFiles.isFetching,
-                }
-              : undefined
-          }
-          open
-          onOpenChange={(open) => !open && onClose()}
-          preselectFileId={fileId}
-          compact
-        />
-      </Suspense>
+      {canPrint && composer.dialog}
     </div>
   );
 }

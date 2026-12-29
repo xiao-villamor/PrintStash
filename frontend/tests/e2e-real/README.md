@@ -112,6 +112,8 @@ alone cannot expose vault administration controls.
 
 `library-filters.spec.ts` filters a real uploaded Model through file-type, printed-status and calendar dropdowns, restores the range after reload, and clears a print-history date to recover the result.
 
+`library-ready.spec.ts` loads filament on an emulated printer, finds the matching sliced Model through **Ready to print**, and sends the print from its card.
+
 Library navigation covers desktop grid and phone list reading positions through
 detail, Back and Forward with 101 Models spanning several pages. Automatic
 refresh traverses the virtual gallery to its last Model, changes the real browse

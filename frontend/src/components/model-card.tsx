@@ -8,7 +8,15 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { LibraryItemLink } from "@/features/library/navigation";
 import { displayModelName } from "@/lib/display-name";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ModelListItem, FileRevisionStatus } from "@/types";
 import { ScanSearch, ArrowUpRight, Maximize2, PanelRight, Star, Tags } from "lucide-react";
 import { cardDimensions } from "@/features/library/card-detail";
@@ -230,6 +238,7 @@ function ModelCardInner({
   favorites = false,
   onInspect,
   inspected = false,
+  footer,
 }: {
   model: ModelListItem;
   origin?: LibraryEntry;
@@ -249,6 +258,7 @@ function ModelCardInner({
   favorites?: boolean;
   onInspect?: (id: number, opener: HTMLElement) => void;
   inspected?: boolean;
+  footer?: ReactNode;
 }) {
   useUiLocale();
   const starMutation = useLibraryStar();
@@ -453,9 +463,10 @@ function ModelCardInner({
             )}
           </ModelPreviewControls>
         )}
-        {!favorites && (
-          <ModelCardFooter model={model} collectionLabel={collectionLabel} onIntent={onIntent} />
-        )}
+        {!favorites &&
+          (footer ?? (
+            <ModelCardFooter model={model} collectionLabel={collectionLabel} onIntent={onIntent} />
+          ))}
         {favorites && (
           <div className="flex items-center justify-between gap-2 px-3 pb-3 pt-1">
             <Button variant="outline" size="xs" asChild>
@@ -588,6 +599,7 @@ export const ModelCard = memo(function ModelCard({
   favorites = false,
   onInspect,
   inspected = false,
+  footer,
 }: {
   model: ModelListItem;
   origin?: LibraryEntry;
@@ -603,6 +615,7 @@ export const ModelCard = memo(function ModelCard({
   favorites?: boolean;
   onInspect?: (id: number, opener: HTMLElement) => void;
   inspected?: boolean;
+  footer?: ReactNode;
 }) {
   useUiLocale();
   const dragPreviewReset = useRef<(() => void) | null>(null);
@@ -637,6 +650,7 @@ export const ModelCard = memo(function ModelCard({
         favorites={favorites}
         onInspect={onInspect}
         inspected={inspected}
+        footer={footer}
       />
     </Localized>
   );

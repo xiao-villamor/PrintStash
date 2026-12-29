@@ -3,6 +3,7 @@ import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
 import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
+import type { ReadyFilter } from "./ready-filter";
 import type {
   PrintJobIdentityRead,
   PrintJobReportedMetadataRead,
@@ -1177,6 +1178,7 @@ export interface SavedViewFilters {
   printed_before?: string | null;
   print_duration_min_s?: number | null;
   print_duration_max_s?: number | null;
+  ready?: ReadyFilter | null;
 }
 
 export type ArtifactFileType =
