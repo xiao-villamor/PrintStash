@@ -165,6 +165,23 @@ function PrintProgress({
   );
 }
 
+/** The photo of the last print, and whether it came out well. */
+function LastPrint({
+  job,
+  photo,
+}: {
+  job: NonNullable<PrinterWork["last"]>;
+  photo: ReturnType<typeof finishPhotoOf>;
+}) {
+  if (!photo && !job.can_review && !job.review) return null;
+  return (
+    <div className="printer-current-work-row flex flex-wrap items-center gap-3">
+      <PrintPhoto photo={photo} className="w-32" />
+      <PrintReviewControl key={job.id} job={job} modelId={job.model_id} variant="prompt" />
+    </div>
+  );
+}
+
 /**
  * The job on the machine, the one before it and the one after, with what may be done now.
  * Progress uses whichever clocks and counters the provider reports.
@@ -265,17 +282,7 @@ export function PrinterCurrentWork({
           )}
         </div>
       </div>
-      {finished && (lastPhoto || finished.can_review || finished.review) && (
-        <div className="printer-current-work-row flex flex-wrap items-center gap-3">
-          <PrintPhoto photo={lastPhoto} className="w-32" />
-          <PrintReviewControl
-            key={finished.id}
-            job={finished}
-            modelId={finished.model_id}
-            variant="prompt"
-          />
-        </div>
-      )}
+      {finished && <LastPrint job={finished} photo={lastPhoto} />}
       {activeState && availability.readOnly && (
         <p className="break-words text-xs text-muted-foreground">
           {knownUiText("bambu_developer_mode_off")}
