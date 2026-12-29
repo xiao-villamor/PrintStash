@@ -7,6 +7,7 @@ import type { TrashedCollectionRead, TrashedModelRead, TrashedMultipartModelRead
 import type { VolumeMeasurement } from "@/types/models";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
+import type { DiscoveredPrinter, PrinterDiscovery } from "@/lib/api/printer-discovery";
 import type { LibrarySelectionPage } from "@/types/library-browse";
 /**
  * Builders for API-shaped objects — the frontend's arrange step.
@@ -224,6 +225,44 @@ function monitoringPrinter(connection: Partial<PrinterRead>): PrinterRead {
     }),
     ...connection,
   });
+}
+
+export function aDiscoveredPrinter(override?: Partial<DiscoveredPrinter>): DiscoveredPrinter {
+  return {
+    id: 1,
+    provider: "moonraker",
+    variant: null,
+    method: "network_probe",
+    host: "192.168.1.50",
+    address: "http://192.168.1.50:7125",
+    name: "voron",
+    model: null,
+    serial: null,
+    first_seen_at: "2026-12-01T10:00:00Z",
+    last_seen_at: "2026-12-01T10:00:00Z",
+    dismissed: false,
+    ...override,
+  };
+}
+
+export function aPrinterDiscovery(override?: Partial<PrinterDiscovery>): PrinterDiscovery {
+  return {
+    network_mode: "local",
+    own_range: "192.168.1.0/24",
+    suggested_range: null,
+    settings: {
+      background_enabled: true,
+      cadence: "hourly",
+      probe_mode: "on_demand",
+      ranges: [],
+    },
+    detectors: [
+      { method: "mdns", outcome: "ran", reason: null, finished_at: "2026-12-01T10:00:00Z" },
+    ],
+    active_job_id: null,
+    printers: [],
+    ...override,
+  };
 }
 
 export function aCrealityPrinter(override?: Partial<PrinterRead>): PrinterRead {

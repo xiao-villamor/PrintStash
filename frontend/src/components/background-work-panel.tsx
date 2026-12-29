@@ -104,6 +104,7 @@ const JOB_LABELS = {
   "printing.settle": "energy.settleLabel",
   "printing.backfill": "energy.backfillLabel",
   "printing.energy_retention": "energy.retentionLabel",
+  "printing.discover": "printerDiscovery.section",
   "search.caption": "Captions",
   "search.caption_queue": "Caption queue",
   "search.expand": "Search expansion",

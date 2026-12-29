@@ -647,6 +647,7 @@ export type JobKind =
   | "printing.settle"
   | "printing.backfill"
   | "printing.energy_retention"
+  | "printing.discover"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"

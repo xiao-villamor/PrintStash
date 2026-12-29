@@ -182,6 +182,13 @@ const ERROR_MESSAGES = {
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
+  discovery_off: "printerDiscovery.error.off",
+  discovery_probe_disabled: "printerDiscovery.probeOff",
+  discovery_ranges_full: "printerDiscovery.error.full",
+  discovery_range_invalid: "printerDiscovery.error.invalid",
+  discovery_range_not_private: "printerDiscovery.error.notPrivate",
+  discovery_range_too_large: "printerDiscovery.error.tooLarge",
+  discovered_printer_not_found: "printerDiscovery.error.gone",
   operator_release_required: "Release the printer bed before you retry this print.",
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
   revision_unavailable: "This revision is no longer available. Choose another revision.",

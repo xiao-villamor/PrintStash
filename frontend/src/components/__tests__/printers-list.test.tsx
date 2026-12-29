@@ -27,6 +27,7 @@ import {
   aFlashforgePrinter,
   aRaise3DPrinter,
   aPrintJob,
+  aPrinterDiscovery,
   anUltiMakerPrinter,
   anEditingBase,
   printerAccess,
@@ -138,6 +139,7 @@ function renderPrintersPage(
   }
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
   client.setQueryData(cameraKeys.fleet, []);
+  client.setQueryData(["printer-discovery"], aPrinterDiscovery({ network_mode: "off" }));
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
   client.setQueryData(
     queryKeys.fleetSpoolLevels,
@@ -235,9 +237,11 @@ beforeEach(() => {
         ? EMPTY_FLEET_SUMMARY
         : url.includes("/energy-binding")
           ? null
-          : url.includes("/energy/connections")
-            ? { items: [], next_cursor: null }
-            : [makePrinter()];
+          : url.includes("/printer-discovery")
+            ? aPrinterDiscovery({ network_mode: "off" })
+            : url.includes("/energy/connections")
+              ? { items: [], next_cursor: null }
+              : [makePrinter()];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
