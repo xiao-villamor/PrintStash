@@ -645,9 +645,11 @@ describe("PrinterDetailPage", () => {
       const table = await screen.findByRole("table", { name: "Connection check results" });
       const failed = within(table).getByRole("row", { name: /Printer address/ });
       expect(failed).toHaveTextContent("Failed");
-      expect(failed).toHaveTextContent(
-        "PrintStash can't find this .local name. It works only when PrintStash runs directly on your network and the printer is on. Enter the printer's IP address instead.",
-      );
+      expect(
+        await within(failed).findByText(
+          "PrintStash can't find this .local name. It works only when PrintStash runs directly on your network and the printer is on. Enter the printer's IP address instead.",
+        ),
+      ).toBeVisible();
       expect(failed).toHaveTextContent("mk4.local");
     });
 
@@ -671,9 +673,12 @@ describe("PrinterDetailPage", () => {
         },
       });
       const table = await screen.findByRole("table", { name: "Connection check results" });
-      expect(within(table).getByRole("row", { name: /Printer address/ })).toHaveTextContent(
-        "PrintStash can't resolve this name. Check the spelling, or enter the printer's IP address instead.",
-      );
+      const failed = within(table).getByRole("row", { name: /Printer address/ });
+      expect(
+        await within(failed).findByText(
+          "PrintStash can't resolve this name. Check the spelling, or enter the printer's IP address instead.",
+        ),
+      ).toBeVisible();
     });
 
     it("retries diagnostics after a failed request", async () => {
