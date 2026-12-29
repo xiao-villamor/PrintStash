@@ -7277,6 +7277,7 @@
   "printHistory.error.print_artifact_extension_mismatch": "ファイル拡張子とプリントファイルの形式が一致しません。",
   "printHistory.error.dispatch_outcome_unknown": "プリントが開始したかどうか、プリンターから確認応答がありません。",
   "printHistory.error.storage_error": "プリントファイルをストレージから読み取れませんでした。",
+  "printHistory.printerError": "プリンターエラー {code}",
   "maintenance.finding.owned_blob_missing": "ファイルがありません",
   "maintenance.finding.owned_blob_unreadable": "ファイルを開けません",
   "maintenance.finding.owned_blob_size_mismatch": "ファイルのサイズが変わっています",

@@ -7277,6 +7277,7 @@
   "printHistory.error.print_artifact_extension_mismatch": "文件扩展名与打印文件格式不符。",
   "printHistory.error.dispatch_outcome_unknown": "打印机未确认打印是否已启动。",
   "printHistory.error.storage_error": "无法从存储读取打印文件。",
+  "printHistory.printerError": "打印机错误 {code}",
   "maintenance.finding.owned_blob_missing": "文件缺失",
   "maintenance.finding.owned_blob_unreadable": "文件无法打开",
   "maintenance.finding.owned_blob_size_mismatch": "文件大小已改变",

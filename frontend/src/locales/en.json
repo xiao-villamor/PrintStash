@@ -7360,6 +7360,7 @@
   "printHistory.error.print_artifact_extension_mismatch": "The file extension does not match the print file format.",
   "printHistory.error.dispatch_outcome_unknown": "The printer did not confirm whether the print started.",
   "printHistory.error.storage_error": "The print file could not be read from storage.",
+  "printHistory.printerError": "Printer error {code}",
   "maintenance.finding.owned_blob_missing": "A file is missing",
   "maintenance.finding.owned_blob_unreadable": "A file cannot be opened",
   "maintenance.finding.owned_blob_size_mismatch": "A file changed size",

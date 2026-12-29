@@ -299,7 +299,8 @@ class SimulatedCC2Broker:
     """The printer behind the broker: takes each publish and answers its topic.
 
     ``full`` is a printer that already serves all the clients it accepts. It
-    lets another one connect and refuses its registration.
+    lets another one connect and refuses its registration. ``step`` replaces the
+    usual sub-status, and ``exceptions`` lists the codes of the problems it reports.
     """
 
     def __init__(
@@ -316,6 +317,8 @@ class SimulatedCC2Broker:
         self.full = full
         self.starts: list[str] = []
         self.sessions: list[_CC2Session] = []
+        self.step: int | None = None
+        self.exceptions: list[int] = []
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Let pycentauri's own connect reach this broker."""
@@ -353,7 +356,8 @@ class SimulatedCC2Broker:
                 "error_code": 0,
                 "machine_status": {
                     "status": status,
-                    "sub_status": sub_status,
+                    "sub_status": self.step or sub_status,
+                    "exception_status": self.exceptions,
                     "progress": round(self.sim.progress() * 100) if active else 0,
                 },
                 "print_status": {

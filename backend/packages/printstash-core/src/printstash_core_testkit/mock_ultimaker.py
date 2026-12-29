@@ -12,6 +12,8 @@ an object, the form that Cura sent; a bare string is refused:
 https://github.com/Ultimaker/Cura/blob/00e22d6c112bb5e750d115876b9b4d1cdc777c44/plugins/UM3NetworkPrinting/src/LegacyUM3PrinterOutputController.py#L32-L34
 A pause while the print resumes stops the printer, as firmware 8.0 did:
 https://community.ultimaker.com/topic/42906-firmware-81-bug-err999-on-api-pause-call/
+The sources of a pause are those of the official API document:
+https://gist.github.com/SimonIT/ea672554e9d642b517202125b10d3b37
 The other refusals are synthetic.
 """
 
@@ -46,6 +48,7 @@ Scenario = Literal[
     "failed",
     "error",
 ]
+PauseSource = Literal["unknown", "gcode", "display", "flowsensor", "printer", "api"]
 _RESULTS = {"finished": "Finished", "aborted": "Aborted", "failed": "Failed"}
 _DEMO_ID = "5504ddbe-b785-4aba-8e98-e18851fe0f09"
 
@@ -77,6 +80,7 @@ class UltiMakerDevice:
     pairing: tuple[str, str] = ("user", "secret")
     submissions: list[bytes] = field(default_factory=list)
     controls: list[str] = field(default_factory=list)
+    pause_source: PauseSource = "unknown"
     job_name: str = "demo.gcode"
     job_id: str = _DEMO_ID
 
@@ -107,7 +111,7 @@ class UltiMakerDevice:
             case "pause", "resuming":
                 self.status = "error"
             case "pause", "printing" | "pre_print":
-                self.status = "pausing"
+                self.status, self.pause_source = "pausing", "api"
             case "print", "paused":
                 self.status = "resuming"
             case (
@@ -223,6 +227,11 @@ def create_app() -> tuple[FastAPI, UltiMakerDevice]:
     async def job_state() -> str:
         return (await print_job())["state"]
 
+    @app.get("/api/v1/print_job/pause_source")
+    async def pause_source() -> str:
+        await print_job()
+        return device.pause_source
+
     @app.put("/api/v1/print_job/state", status_code=204)
     async def change_state(request: Request) -> None:
         device.authorize(request)
@@ -247,8 +256,10 @@ def create_app() -> tuple[FastAPI, UltiMakerDevice]:
         return {"records": len(device.history)}
 
     @app.post("/emulator/state")
-    async def state(status: Scenario) -> dict[str, str]:
-        device.status = status
+    async def state(
+        status: Scenario, pause_source: PauseSource = "unknown"
+    ) -> dict[str, str]:
+        device.status, device.pause_source = status, pause_source
         return {"status": status}
 
     return app, device

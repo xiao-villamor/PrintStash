@@ -7,6 +7,13 @@ import { PrinterFaults, PrinterMaintenance, PrintStageLine } from "@/features/pr
 import { renderApp } from "@/test-support/render";
 import type { MaintenanceTask, PrinterFault, PrinterSnapshot } from "@/types/printers";
 
+const BAMBU = { provider: "bambu_lan" } as const;
+const CARBON_2 = {
+  provider: "elegoo_centauri",
+  provider_variant: "elegoo_centauri_carbon_2",
+} as const;
+const CARBON = { ...CARBON_2, provider_variant: "elegoo_centauri_carbon" } as const;
+
 function fault(over: Partial<PrinterFault> = {}): PrinterSnapshot {
   return {
     faults: {
@@ -49,27 +56,41 @@ describe("PrintStageLine", () => {
     });
     expect(await screen.findByText("En pausa: se acabó el filamento")).toBeVisible();
   });
+
+  it.each([
+    ["en", "Paused: no filament flows"],
+    ["es", "En pausa: no pasa filamento"],
+    ["de", "Angehalten: Es fließt kein Filament"],
+    ["fr", "En pause : le filament n’avance pas"],
+    ["ja", "一時停止：フィラメントが流れていません"],
+    ["zh-CN", "已暂停：耗材没有流动"],
+  ] as const)("says in %s that no filament flows", async (locale, words) => {
+    renderApp(<PrintStageLine snapshot={{ print_stats: { stage: "paused_no_flow" } }} />, {
+      locale,
+    });
+    expect(await screen.findByText(words)).toBeVisible();
+  });
 });
 
 describe("PrinterFaults", () => {
   it("explains a known cause", async () => {
-    renderApp(<PrinterFaults snapshot={fault({ cause: "filament_runout" })} />);
+    renderApp(<PrinterFaults printer={BAMBU} snapshot={fault({ cause: "filament_runout" })} />);
     expect(await screen.findByText("The filament ran out. Load another spool.")).toBeVisible();
   });
 
   it("names the part when the cause is unknown", async () => {
-    renderApp(<PrinterFaults snapshot={fault()} />);
+    renderApp(<PrinterFaults printer={BAMBU} snapshot={fault()} />);
     expect(await screen.findByText("The AMS reports a problem.")).toBeVisible();
   });
 
   it("names the printer when even the part is unknown", async () => {
-    renderApp(<PrinterFaults snapshot={fault({ part: null })} />);
+    renderApp(<PrinterFaults printer={BAMBU} snapshot={fault({ part: null })} />);
     expect(await screen.findByText("The printer reports a problem.")).toBeVisible();
   });
 
   it("links a health code to its own page", async () => {
     const code = "0300_0100_0001_0007";
-    renderApp(<PrinterFaults snapshot={fault({ code, severity: "serious" })} />);
+    renderApp(<PrinterFaults printer={BAMBU} snapshot={fault({ code, severity: "serious" })} />);
     expect(await screen.findByRole("link", { name: /0300_0100_0001_0007/ })).toHaveAttribute(
       "href",
       `https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/${code}`,
@@ -78,7 +99,7 @@ describe("PrinterFaults", () => {
   });
 
   it("links a print error to the page where codes are searched", async () => {
-    renderApp(<PrinterFaults snapshot={fault()} />);
+    renderApp(<PrinterFaults printer={BAMBU} snapshot={fault()} />);
     expect(await screen.findByRole("link", { name: /0700_8011/ })).toHaveAttribute(
       "href",
       "https://wiki.bambulab.com/en/hms/home",
@@ -86,16 +107,42 @@ describe("PrinterFaults", () => {
   });
 });
 
+describe("Faults of an Elegoo printer", () => {
+  it("explains a known code and links it to Elegoo's list", async () => {
+    const snapshot = fault({ code: "1251", part: null, cause: "filament_station_jam" });
+    renderApp(<PrinterFaults printer={CARBON_2} snapshot={snapshot} />);
+    expect(await screen.findByText("The filament is stuck in the material station.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Look up 1251 on Elegoo's website" })).toHaveAttribute(
+      "href",
+      "https://wiki.elegoo.com/en/centauri-carbon-2-combo#error-code",
+    );
+  });
+
+  it("shows the code of a fault nobody explains", async () => {
+    renderApp(<PrinterFaults printer={CARBON_2} snapshot={fault({ code: "1299", part: null })} />);
+    expect(await screen.findByText("The printer reports a problem.")).toBeVisible();
+    expect(screen.getByText("1299")).toBeVisible();
+  });
+
+  it("shows a code without a link when no page lists it", async () => {
+    const snapshot = fault({ code: "1", part: null, cause: "file_damaged" });
+    renderApp(<PrinterFaults printer={CARBON} snapshot={snapshot} />);
+    expect(await screen.findByText("The print file is damaged. Send it again.")).toBeVisible();
+    expect(screen.getByText("1")).toBeVisible();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
 describe("PrinterMaintenance", () => {
   it("lists every request for upkeep under its own title", async () => {
-    renderApp(<PrinterMaintenance snapshot={upkeep(TASKS)} />);
+    renderApp(<PrinterMaintenance printer={BAMBU} snapshot={upkeep(TASKS)} />);
     const section = await screen.findByRole("region", { name: "Maintenance" });
     expect(within(section).getAllByRole("listitem")).toHaveLength(TASKS.length);
     expect(within(section).getByText("Lubricate the lead screws.")).toBeVisible();
   });
 
   it("links the code to the page where codes are searched", async () => {
-    renderApp(<PrinterMaintenance snapshot={upkeep(["clean_laser"])} />);
+    renderApp(<PrinterMaintenance printer={BAMBU} snapshot={upkeep(["clean_laser"])} />);
     expect(await screen.findByRole("link", { name: /0501_0400_0003_0000/ })).toHaveAttribute(
       "href",
       "https://wiki.bambulab.com/en/hms/home",
@@ -103,7 +150,9 @@ describe("PrinterMaintenance", () => {
   });
 
   it("speaks the reader's language", async () => {
-    renderApp(<PrinterMaintenance snapshot={upkeep(["clean_air_filter"])} />, { locale: "es" });
+    renderApp(<PrinterMaintenance printer={BAMBU} snapshot={upkeep(["clean_air_filter"])} />, {
+      locale: "es",
+    });
     expect(await screen.findByRole("region", { name: "Mantenimiento" })).toHaveTextContent(
       "Limpia o cambia el filtro de aire.",
     );
@@ -113,7 +162,7 @@ describe("PrinterMaintenance", () => {
     renderApp(
       <>
         <PrintStageLine snapshot={{ print_stats: { stage: "nozzle_cleaning" } }} />
-        <PrinterMaintenance snapshot={fault()} />
+        <PrinterMaintenance printer={BAMBU} snapshot={fault()} />
       </>,
     );
     await screen.findByText("Cleaning the nozzle");
@@ -123,8 +172,8 @@ describe("PrinterMaintenance", () => {
   it("does not show upkeep as a fault", async () => {
     renderApp(
       <>
-        <PrinterFaults snapshot={upkeep(["clean_laser"])} />
-        <PrinterMaintenance snapshot={upkeep(["clean_laser"])} />
+        <PrinterFaults printer={BAMBU} snapshot={upkeep(["clean_laser"])} />
+        <PrinterMaintenance printer={BAMBU} snapshot={upkeep(["clean_laser"])} />
       </>,
     );
     await screen.findByRole("region", { name: "Maintenance" });

@@ -27,6 +27,8 @@ from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import dial_host_async
+from .elegoo_faults import faults_of
+from .elegoo_stage import stage_of
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
     CHAMBER_SENSOR,
@@ -660,10 +662,17 @@ class ElegooCentauriClient:
         progress = _reported_progress(status, raw_mapping, connection)
         print_info = getattr(status, "print_info", None)
         task_id = getattr(print_info, "task_id", None) if print_info else None
-        message = raw_mapping.get("Message") or raw_mapping.get("Error") or ""
+        faults = faults_of(state, raw_mapping)
+        message = (
+            raw_mapping.get("Message")
+            or raw_mapping.get("Error")
+            or faults.stop_code(state)
+            or ""
+        )
         return {
             "print_stats": {
                 "state": state,
+                "stage": stage_of(state, raw_mapping),
                 **_live_print_stats(state, raw_mapping),
                 "filename": getattr(status, "filename", None),
                 "message": str(message),
@@ -690,6 +699,7 @@ class ElegooCentauriClient:
                 "target": getattr(status, "temp_nozzle_target", None),
             },
             CHAMBER_SENSOR: {"temperature": getattr(status, "temp_chamber", None)},
+            "faults": faults.section(),
         }
 
     async def list_files(self) -> list[Mapping[str, Any]]:

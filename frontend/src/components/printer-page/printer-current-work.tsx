@@ -296,7 +296,7 @@ export function PrinterCurrentWork({
         />
       )}
       {notice}
-      <PrinterFaults snapshot={telemetry.snapshot} />
+      <PrinterFaults printer={printer} snapshot={telemetry.snapshot} />
       {(telemetry.state === "offline" ||
         (telemetry.state === "waiting" && printer.status === "offline")) && (
         <OfflineHelp

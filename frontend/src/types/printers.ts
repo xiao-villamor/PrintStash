@@ -420,6 +420,7 @@ export type PrinterTuning = "fan" | "speed" | "flow";
 
 /** What the printer does inside a print. A `paused_` stage says why it stopped. */
 export type PrintStage =
+  | "heating"
   | "bed_leveling"
   | "bed_heating"
   | "bed_cooling"
@@ -443,6 +444,9 @@ export type PrintStage =
   | "preparing"
   | "paused_by_user"
   | "paused_by_file"
+  | "paused_by_app"
+  | "paused_by_printer"
+  | "paused_no_flow"
   | "paused_filament_runout"
   | "paused_cover_open"
   | "paused_nozzle_temperature"
@@ -462,7 +466,30 @@ export type FaultCause =
   | "bed_temperature_sensor"
   | "filament_not_fed"
   | "filament_runout"
-  | "wrong_build_plate";
+  | "wrong_build_plate"
+  | "bed_not_heating"
+  | "nozzle_not_heating"
+  | "nozzle_temperature_sensor"
+  | "chamber_temperature_sensor"
+  | "z_motor"
+  | "leveling_sensor"
+  | "leveling_failed"
+  | "mainboard_fan"
+  | "hotend_fan"
+  | "part_fan"
+  | "auxiliary_fan"
+  | "chamber_fan"
+  | "toolhead_cover_off"
+  | "toolhead_disconnected"
+  | "air_vent"
+  | "filament_not_loaded"
+  | "filament_station_jam"
+  | "filament_not_extruding"
+  | "filament_stuck"
+  | "filament_cutter"
+  | "cloud_unreachable"
+  | "file_damaged"
+  | "file_for_another_printer";
 
 export type PrinterFault = {
   code: string;

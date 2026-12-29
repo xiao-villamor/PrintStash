@@ -7360,6 +7360,7 @@
   "printHistory.error.print_artifact_extension_mismatch": "La extensión no coincide con el formato del archivo de impresión.",
   "printHistory.error.dispatch_outcome_unknown": "La impresora no confirmó si la impresión se inició.",
   "printHistory.error.storage_error": "No se pudo leer el archivo de impresión del almacenamiento.",
+  "printHistory.printerError": "Error {code} de la impresora",
   "maintenance.finding.owned_blob_missing": "Falta un archivo",
   "maintenance.finding.owned_blob_unreadable": "No se puede abrir un archivo",
   "maintenance.finding.owned_blob_size_mismatch": "Un archivo ha cambiado de tamaño",
