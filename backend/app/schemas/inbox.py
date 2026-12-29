@@ -36,6 +36,7 @@ class CaptureSourceDraft(BaseModel):
 
     provider: Literal[
         "makerworld",
+        "makerworld_cn",
         "printables",
         "thingiverse",
         "myminifactory",

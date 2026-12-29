@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
+  MAKERWORLD_CHINA,
   MAKERWORLD_METADATA_ADAPTER_VERSION,
   MAKERWORLD_METADATA_FIXTURE_VERSION,
   MAKERWORLD_MAX_FILES,
@@ -8,6 +10,7 @@ import {
   isAllowedMakerWorldDownloadUrl,
   makerWorldCaptureFromMetadata,
   makerWorldFailureMessage,
+  makerWorldProvider,
   parseMakerWorldMetadataResponse,
   requestMakerWorldLinksInMainWorld,
   requestMakerWorldMetadataInExtensionContext,
@@ -17,6 +20,7 @@ import {
   validateMakerWorldMetadataDto,
   validateMakerWorldResolvedLinks,
 } from "../makerworld-capture.ts";
+import { createProviderPage } from "../provider-adapter.ts";
 
 const MAKERWORLD_DESIGN_SERVICE_V1_FIXTURE = {
   data: {
@@ -597,6 +601,7 @@ describe("MakerWorld MAIN-world seams", () => {
     const result = await isolated({
       endpoint: "https://makerworld.com/api/v1/design-service/instance",
       selectedIds: ["instance-1"],
+      downloadHosts: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
       maxResponseBytes: 512 * 1024,
     });
     expect(result).toMatchObject({ ok: false, code: "contract_changed" });
@@ -622,6 +627,7 @@ describe("MakerWorld MAIN-world seams", () => {
     const result = await isolated({
       endpoint: "https://makerworld.com/api/v1/design-service/instance",
       selectedIds: ["instance-alt", "instance-default"],
+      downloadHosts: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
       maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
     });
     expect(result).toMatchObject({
@@ -678,6 +684,7 @@ describe("MakerWorld MAIN-world seams", () => {
       isolated({
         endpoint: "https://makerworld.com/api/v1/design-service/instance",
         selectedIds: ["1656140"],
+        downloadHosts: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
         maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
       }),
     ).resolves.toEqual({
@@ -704,6 +711,7 @@ describe("MakerWorld MAIN-world seams", () => {
       isolated({
         endpoint: "https://makerworld.com/api/v1/design-service/instance",
         selectedIds: ["1656140"],
+        downloadHosts: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
         maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
       }),
     ).resolves.toMatchObject({ ok: false, code: "challenge" });
@@ -802,5 +810,105 @@ describe("MakerWorld MAIN-world seams", () => {
       }),
     );
     await expect(readBoundedMakerWorldResponse(oversized)).rejects.toThrow(/too large/);
+  });
+});
+
+describe("MakerWorld China", () => {
+  const url = "https://makerworld.com.cn/zh/models/1234-cube";
+  const visible = { pageTitle: "鞋架 - MakerWorld", challengeDetected: false, jsonLd: [] };
+
+  function chinaPage(link: string) {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        requested.push(String(input));
+        return String(input).includes("/instance/")
+          ? response({ url: link })
+          : response(MAKERWORLD_DESIGN_SERVICE_V1_FIXTURE);
+      }),
+    );
+    const page = createProviderPage({
+      browser: {
+        scripting: {
+          executeScript: async ({ func, args }: { func: Function; args: unknown[] }) => [
+            { frameId: 0, result: await func(...args) },
+          ],
+        },
+        permissions: { contains: async () => true, request: async () => true },
+      } as never,
+      tabId: 7,
+      url,
+      title: visible.pageTitle,
+      signal: new AbortController().signal,
+    });
+    return { page, requested };
+  }
+
+  it("captures a design as its own provider", async () => {
+    const { page } = chinaPage("");
+
+    const draft = await makerWorldProvider(MAKERWORLD_CHINA).discover(page, visible);
+
+    expect(draft.source).toMatchObject({
+      provider: "makerworld_cn",
+      canonical_url: url,
+      source_item_id: "1234",
+    });
+    expect(draft.candidates.map((file) => file.id)).toEqual(["instance-default", "instance-alt"]);
+  });
+
+  it("asks only its own site for the selected package", async () => {
+    const link = "https://makerworld.bblmw.cn/cube.3mf?signature=ephemeral";
+    const { page, requested } = chinaPage(link);
+    const provider = makerWorldProvider(MAKERWORLD_CHINA);
+    const draft = await provider.discover(page, visible);
+
+    const links = await provider.resolve(page, draft, [draft.candidates[0]]);
+
+    expect([...links]).toEqual([["instance-default", link]]);
+    expect(requested).toEqual([
+      "https://makerworld.com.cn/api/v1/design-service/design/1234",
+      "https://makerworld.com.cn/api/v1/design-service/instance/instance-default/f3mf?type=download",
+    ]);
+  });
+
+  it("downloads the package from its own file host", async () => {
+    const link = "https://makerworld.bblmw.cn/cube.3mf?signature=ephemeral";
+
+    const downloaded = await downloadMakerWorldCandidate({
+      candidate: { id: "1", filename: "cube.3mf", fileType: "other" },
+      link,
+      site: MAKERWORLD_CHINA,
+      fetchImpl: vi.fn(async () => new Response("mesh")),
+    });
+
+    expect(downloaded).toMatchObject({ id: "1", filename: "cube.3mf", mediaType: "model/3mf" });
+  });
+
+  it("asks for a manual file when the page checks for a person", async () => {
+    const { page, requested } = chinaPage("");
+
+    const draft = await makerWorldProvider(MAKERWORLD_CHINA).discover(page, {
+      ...visible,
+      challengeDetected: true,
+    });
+
+    expect(draft).toMatchObject({
+      state: "manual_file_required",
+      source: { provider: "makerworld_cn" },
+    });
+    expect(requested).toEqual([]);
+  });
+
+  it("refuses a package link outside its own hosts", async () => {
+    const { page } = chinaPage("https://files.example/cube.3mf");
+    const provider = makerWorldProvider(MAKERWORLD_CHINA);
+    const draft = await provider.discover(page, visible);
+
+    await expect(provider.resolve(page, draft, [draft.candidates[0]])).rejects.toMatchObject({
+      providerCode: "contract_changed",
+      recovery: "attach_file",
+    });
   });
 });

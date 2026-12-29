@@ -80,6 +80,7 @@ describe("ExtensionSettings", () => {
 
       expect(sites.getAllByRole("listitem").map((site) => site.textContent)).toEqual([
         "MakerWorld",
+        "MakerWorld China",
         "Printables",
         "Thingiverse",
         "MyMiniFactory",

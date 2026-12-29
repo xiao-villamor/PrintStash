@@ -126,6 +126,7 @@ cap file size; see the extension README for details.
 | --- | --- |
 | Printables | Server resolution can request the limited fields and file choices exposed by Printables. It cannot promise every field visible in a signed-in or changing page; the extension can provide richer visible-page capture when needed. |
 | MakerWorld | Browser transfer only. The signed-in browser downloads the selected package and uploads its bytes to PrintStash; source-site cookies and credentials are not sent to PrintStash. |
+| MakerWorld China | The same browser transfer for `makerworld.com.cn`, a separate site with its own accounts and models. PrintStash keeps it as its own source, so design 1234 on one site never counts as design 1234 on the other. Not yet checked against the live site. |
 | Thingiverse | Browser/manual file capture only. The server does not resolve Thingiverse downloads; the extension can list and transfer selected individual files from the active page, with manual attachment as the fallback. |
 | MyMiniFactory | The OAuth connection supports metadata and files. The browser panel also selects native file downloads; the observed `dl4.myminifactory.com` CDN is allowed. |
 | Cults | The browser panel resolves native free-download forms and transfers the selected archive. It does not submit paid checkout. The server credential connection remains metadata-only. |

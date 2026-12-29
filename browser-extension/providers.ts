@@ -7,7 +7,7 @@
 import { crealityCloudProvider } from "./crealitycloud-capture.ts";
 import { cultsProvider } from "./cults-capture.ts";
 import { makerOnlineProvider } from "./makeronline-capture.ts";
-import { makerWorldProvider } from "./makerworld-capture.ts";
+import { MAKERWORLD_CHINA, makerWorldProvider } from "./makerworld-capture.ts";
 import { myMiniFactoryProvider } from "./myminifactory-capture.ts";
 import { printablesProvider } from "./printables-capture.ts";
 import type { ProviderAdapter } from "./provider-adapter.ts";
@@ -18,6 +18,7 @@ import { thingiverseProvider } from "./thingiverse-capture.ts";
 const PROVIDERS: Record<SourceProviderLabel, () => ProviderAdapter> = {
   Printables: () => printablesProvider(),
   MakerWorld: () => makerWorldProvider(),
+  "MakerWorld China": () => makerWorldProvider(MAKERWORLD_CHINA),
   Thingiverse: () => thingiverseProvider(),
   Cults: () => cultsProvider(),
   MyMiniFactory: () => myMiniFactoryProvider(),

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   MAKERWORLD_METADATA_FIXTURE_VERSION,
   MAKERWORLD_MAX_RESPONSE_BYTES,
+  MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
   requestMakerWorldLinksInMainWorld,
   requestMakerWorldMetadataInMainWorld,
 } from "../../makerworld-capture";
@@ -84,6 +85,7 @@ describeLive("live provider capture contracts", () => {
       const result = await browser.execute(requestMakerWorldLinksInMainWorld, {
         endpoint: "https://makerworld.com/api/v1/design-service/instance",
         selectedIds: ["1656140"],
+        downloadHosts: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
         maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
       });
 

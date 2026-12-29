@@ -20,6 +20,7 @@ import {
 
 const SUPPORTED_SITES = [
   "MakerWorld",
+  "MakerWorld China",
   "Printables",
   "Thingiverse",
   "MyMiniFactory",

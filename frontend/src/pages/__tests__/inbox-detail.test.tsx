@@ -795,6 +795,7 @@ describe("InboxDetailPage", () => {
     it.each([
       ["cults3d.com", "Cults3D"],
       ["makerworld.com", "MakerWorld"],
+      ["makerworld.com.cn", "MakerWorld China"],
       ["myminifactory.com", "MyMiniFactory"],
       ["printables.com", "Printables"],
       ["thingiverse.com", "Thingiverse"],

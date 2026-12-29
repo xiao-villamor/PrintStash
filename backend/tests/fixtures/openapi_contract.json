@@ -6426,6 +6426,7 @@
           "provider": {
             "enum": [
               "makerworld",
+              "makerworld_cn",
               "printables",
               "thingiverse",
               "myminifactory",

@@ -14,6 +14,12 @@ const SOURCE_RULES = [
     path: /^\/(?:[^/]+\/)?models\/\d+(?:[-/]|$)/,
   },
   {
+    source: "MakerWorld China",
+    host: (hostname: string) =>
+      hostname === "makerworld.com.cn" || hostname === "www.makerworld.com.cn",
+    path: /^\/(?:[^/]+\/)?models\/\d+(?:[-/]|$)/,
+  },
+  {
     source: "Thingiverse",
     host: (hostname: string) =>
       hostname === "thingiverse.com" || hostname === "www.thingiverse.com",
@@ -255,6 +261,8 @@ export function modelTitleFromPageTitle(title: string, source: string): string {
       return name.replace(/ - Makeronline(?: - More Than Fun)?$/i, "");
     case "MakerWorld":
       return name.replace(/(?: - Free 3D Print Model)? [|–—-] MakerWorld(?:\.com)?$/i, "");
+    case "MakerWorld China":
+      return name.replace(/(?: - 免费 ?3D ?打印模型(?:下载)?)? [|–—-] MakerWorld$/i, "");
     case "MyMiniFactory":
       return name.replace(/^3D Printable (?=.+ by .+)/i, "");
     case "Printables":
@@ -682,7 +690,7 @@ export async function captureModelPage({
       "user_file_required: Printables captures require a selected local file. Choose a downloaded Printables file before sending it to Pending Imports.",
     );
   }
-  if (source === "MakerWorld") {
+  if (source === "MakerWorld" || source === "MakerWorld China") {
     throw new Error(
       "user_file_required: MakerWorld capture requires the active-tab package confirmation flow. Download the package normally, then attach it in Pending Imports.",
     );

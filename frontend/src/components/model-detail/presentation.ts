@@ -84,6 +84,7 @@ export function modelDetailParent(section: TabKey) {
 
 const PROVIDER_NAMES = new Map([
   ["makerworld", "MakerWorld"],
+  ["makerworld_cn", "MakerWorld China"],
   ["printables", "Printables"],
   ["thingiverse", "Thingiverse"],
   ["thangs", "Thangs"],

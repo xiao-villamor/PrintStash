@@ -73,6 +73,7 @@ export async function readBoundedMetadataResponse(
 const PROVIDER_CODES = {
   Printables: "printables",
   MakerWorld: "makerworld",
+  "MakerWorld China": "makerworld_cn",
   Thingiverse: "thingiverse",
   Cults: "cults",
   MyMiniFactory: "myminifactory",
@@ -411,7 +412,7 @@ export function buildBrowserCaptureMessage({
     else add(fields, "license_code", license);
   }
   const candidates: BrowserCaptureMessage["candidates"] = [];
-  const manualFileRequired = providerCode !== "makerworld";
+  const manualFileRequired = providerCode !== "makerworld" && providerCode !== "makerworld_cn";
 
   return {
     schema_version: 2,
