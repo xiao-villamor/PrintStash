@@ -1358,7 +1358,6 @@ class TestListFiles:
                 return httpx.Response(200, json={"children": [folder]})
             return httpx.Response(404 if "storage" in request.url.path else 500)
 
-        # A listing that lacks a folder would make PrintStash call its files deleted.
         with pytest.raises(PrusaLinkError):
             await make_client(handler).list_files()
 
@@ -1426,8 +1425,6 @@ class TestListFiles:
             )
         )
 
-        # PrusaLink reports 8.3 short names on FAT-formatted media. An upload was
-        # stored under the display name, and a job of the file reports it too.
         (file,) = await client.list_files()
         assert (file["path"], file["filename"]) == ("cube.gcode", "cube.gcode")
 
