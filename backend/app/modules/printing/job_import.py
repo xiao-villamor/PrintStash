@@ -270,18 +270,26 @@ def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
     return _distance_from_command(run, job)
 
 
-def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | None:
+def _measured_match(
+    run: _Run, job: PrintJob | ProductionAttempt, provider: PrinterProvider
+) -> float | None:
     """Distance between a run and an attempt PrintStash timed, if they match.
 
     A printer runs one job at a time, so a run PrintStash measured live, on its
     own clock, is the recorded attempt whose time span contains the run's
-    midpoint.
+    midpoint. Whether Creality writes the same second in its status and in its
+    history is not known, and no run ID links the two.
     """
     if _ids_disagree(run.run, job):
         return None
     if job.provider_started_at is not None:
         distance = abs(job.provider_started_at - run.started_at)
-        return distance.total_seconds() if distance <= _SAME_INSTANT else None
+        same_start = (
+            CLOCK_TOLERANCE
+            if provider is PrinterProvider.CREALITY_LAN
+            else _SAME_INSTANT
+        )
+        return distance.total_seconds() if distance <= same_start else None
     if job.source == "printer_history":
         if job.started_at is None:
             return None
@@ -504,7 +512,7 @@ def _pair_recorded_attempts(
                     candidates.append((distance, run.index, job))
             elif job.provider_started_at is None and _id_match(run, job):
                 candidates.append((-1.0, run.index, job))
-            elif (distance := _measured_match(run, job)) is not None:
+            elif (distance := _measured_match(run, job, provider)) is not None:
                 candidates.append((distance, run.index, job))
     pairs: dict[int, PrintJob | ProductionAttempt] = {}
     claimed: set[tuple[type, int | None]] = set()
@@ -871,8 +879,7 @@ def import_runs(
                         else False,
                         col(PrintJob.finished_at).is_(None),
                         col(PrintJob.finished_at) >= oldest - CLOCK_TOLERANCE,
-                        col(PrintJob.provider_started_at)
-                        >= oldest - _ID_START_TOLERANCE,
+                        col(PrintJob.provider_started_at) >= oldest - CLOCK_TOLERANCE,
                         (col(PrintJob.start_requested_at) >= oldest - CLOCK_ERROR_LIMIT)
                         & col(PrintJob.provider_started_at).is_(None),
                     )
@@ -919,7 +926,7 @@ def import_runs(
                         col(ProductionAttempt.finished_at).is_(None),
                         col(ProductionAttempt.finished_at) >= oldest - CLOCK_TOLERANCE,
                         col(ProductionAttempt.provider_started_at)
-                        >= oldest - _ID_START_TOLERANCE,
+                        >= oldest - CLOCK_TOLERANCE,
                     ),
                 )
                 .order_by(col(ProductionAttempt.id))
