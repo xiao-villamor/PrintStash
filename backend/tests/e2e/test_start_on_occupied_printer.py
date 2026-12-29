@@ -139,6 +139,9 @@ def device(request, e2e_db: Session) -> Iterator[Device]:
 only_klipper = pytest.mark.parametrize(
     "device", [PrinterProvider.MOONRAKER], indirect=True
 )
+only_octoprint = pytest.mark.parametrize(
+    "device", [PrinterProvider.OCTOPRINT], indirect=True
+)
 only_prusalink = pytest.mark.parametrize(
     "device", [PrinterProvider.PRUSALINK], indirect=True
 )
@@ -349,6 +352,43 @@ class TestPrusaLinkNeedsAttention:
 
         device.emulator.state.needs_attention = False
         device.sim.state = "standby"
+
+        assert await dispatch_next(_client_for) == job_id
+        assert device.writes == ["upload", "start"]
+
+
+@pytest.mark.asyncio
+@only_octoprint
+class TestPrinterBehindOctoPrintIsOff:
+    """OctoPrint answers for a printer that is switched off, and starts nothing."""
+
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_a_direct_start_is_refused(
+        self, api, superuser_headers, device, route
+    ) -> None:
+        device.emulator.state.link = mock_octoprint.PrinterLink.OFFLINE
+
+        refused = await _start(api, superuser_headers, device, route)
+
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "printer_not_ready",
+        )
+        assert device.writes == []
+
+    async def test_a_queued_job_waits_until_it_is_on(
+        self, api, superuser_headers, e2e_db, device
+    ) -> None:
+        device.emulator.state.link = mock_octoprint.PrinterLink.OFFLINE
+        job_id = await _enqueue(api, superuser_headers, device)
+
+        assert await dispatch_next(_client_for) is None
+
+        waiting = _job(e2e_db, job_id)
+        assert (waiting.state, waiting.error) == (PrintJobState.QUEUED, None)
+        assert device.writes == []
+
+        device.emulator.state.link = mock_octoprint.PrinterLink.OPERATIONAL
 
         assert await dispatch_next(_client_for) == job_id
         assert device.writes == ["upload", "start"]

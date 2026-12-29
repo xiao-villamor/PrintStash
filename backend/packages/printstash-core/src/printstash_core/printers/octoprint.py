@@ -120,6 +120,26 @@ def _seconds(value: object) -> float | None:
     return float(value) if isfinite(value) and value >= 0 else None
 
 
+def _closed_connection(text: object) -> dict[str, object]:
+    """What ``/api/job`` says of a printer that ``/api/printer`` refuses to describe."""
+    shown = text if isinstance(text, str) else ""
+    flags = {"operational": False, "error": shown.startswith("Error")}
+    return {"text": shown, "flags": flags}
+
+
+def _connection_closed(text: object, flags: Mapping[str, Any]) -> bool:
+    """Whether OctoPrint runs without its printer, which is off or still connecting.
+
+    A firmware error leaves the connection there for somebody to look at. A cable that
+    was pulled also counts as an error, and only the text tells them apart.
+    """
+    if isinstance(text, str) and text.startswith("Offline"):
+        return True
+    return not flags.get("error") and (
+        flags.get("closedOrError") is True or flags.get("operational") is False
+    )
+
+
 def _temperatures(raw: object, *, push: bool) -> dict[str, dict[str, float | None]]:
     sensors = raw if isinstance(raw, Mapping) else {}
     readings: dict[str, dict[str, float | None]] = {}
@@ -154,7 +174,7 @@ def _last_run(item: Mapping[str, Any]) -> ProviderRun | None:
     if not isinstance(last, Mapping):
         return None
     ended = _seconds(last.get("date"))
-    name = item.get("name") or item.get("path")
+    name = item.get("path") or item.get("name")
     if ended is None or ended == 0 or not isinstance(name, str) or not name:
         return None
     print_time = _seconds(last.get("printTime"))
@@ -299,10 +319,21 @@ class OctoPrintClient:
 
     async def query_status(self) -> dict[str, Any]:
         printer, job = await asyncio.gather(
-            self._request("GET", "/api/printer", allow_not_found=True),
+            self._printer(),
             self._request("GET", "/api/job", allow_not_found=True),
         )
+        if printer is None:
+            printer = {"state": _closed_connection(job.get("state"))}
         return {"result": {"status": self._normalize_status(printer, job)}}
+
+    async def _printer(self) -> dict[str, Any] | None:
+        """The printer's readings, or None while OctoPrint has no connection to it."""
+        try:
+            return await self._request("GET", "/api/printer", allow_not_found=True)
+        except OctoPrintError as exc:
+            if exc.code != "provider_no_active_job":
+                raise
+            return None
 
     async def query_snapshot(self) -> PrinterSnapshot:
         return PrinterSnapshot.from_legacy_payload(await self.query_status())
@@ -333,7 +364,9 @@ class OctoPrintClient:
             state = "cancelling"
         elif flags.get("printing"):
             state = "printing"
-        elif flags.get("error") or flags.get("closedOrError"):
+        elif _connection_closed(printer_state.get("text"), flags):
+            state = "shutdown"
+        elif flags.get("error"):
             state = "error"
         elif completion is not None and completion >= 0.999 and file_data.get("name"):
             state = "complete"
@@ -347,7 +380,7 @@ class OctoPrintClient:
             stats["state"] = state
         reports_file = not push or "file" in job_data
         if reports_file:
-            stats["filename"] = file_data.get("name") or file_data.get("path")
+            stats["filename"] = file_data.get("path") or file_data.get("name")
         active = any(
             flags.get(key) is True for key in ("printing", "paused", "pausing")
         ) and not any(
@@ -590,7 +623,7 @@ class OctoPrintClient:
         state = _TERMINAL_EVENTS.get(str(kind))
         if kind == "PrintFailed":
             state = "cancelled" if payload.get("reason") == "cancelled" else "error"
-        filename = payload.get("name") or payload.get("path")
+        filename = payload.get("path") or payload.get("name")
         if state is None or not isinstance(filename, str) or not filename:
             return None
         return {
