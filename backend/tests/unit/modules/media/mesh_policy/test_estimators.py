@@ -25,9 +25,15 @@ the byte-size guard", not as "safe".
 
 from __future__ import annotations
 
+import json
 import struct
 import zipfile
 from pathlib import Path
+from typing import Any
+
+import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from app.modules.media import (
     mesh_policy,
@@ -36,6 +42,36 @@ from app.modules.media import (
 from .._meshes import _glb_scene, _write_binary_stl, _write_glb_document, _write_obj
 
 _INDEXED = {"attributes": {"POSITION": 1}, "indices": 0}
+
+
+_GLB_DOCUMENT = {
+    "accessors": [{"count": 9}],
+    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+    "nodes": [{"mesh": 0}, {"children": [0]}],
+    "scenes": [{"nodes": [1]}],
+}
+_GLB_FIELDS = [
+    ("accessors",),
+    ("accessors", 0),
+    ("accessors", 0, "count"),
+    ("meshes", 0, "primitives"),
+    ("meshes", 0, "primitives", 0),
+    ("meshes", 0, "primitives", 0, "attributes"),
+    ("meshes", 0, "primitives", 0, "mode"),
+    ("nodes", 0, "mesh"),
+    ("nodes", 1, "children"),
+    ("scene",),
+    ("scenes",),
+    ("scenes", 0, "nodes"),
+]
+_GLB_SCALARS = st.one_of(
+    st.none(),
+    st.booleans(),
+    st.integers(-3, 5),
+    st.floats(),
+    st.text(max_size=3),
+)
+_GLB_VALUES = _GLB_SCALARS | st.lists(_GLB_SCALARS, max_size=3)
 
 
 class TestEstimateTriangleCount:
@@ -274,6 +310,54 @@ class TestEstimateTriangleCount:
             p, _glb_scene(nodes=[{"mesh": 0}], roots=[0], primitives=[primitive])
         )
         assert mesh_policy.estimate_triangle_count(p) is None
+
+    def test_glb_with_a_negative_count_cannot_offset_another_mesh(
+        self, tmp_path: Path
+    ) -> None:
+        p = tmp_path / "negative.glb"
+        document: dict[str, Any] = _glb_scene(
+            nodes=[{"mesh": 0}], roots=[0], primitives=[_INDEXED, _INDEXED]
+        )
+        document["accessors"].append({"count": -90})
+        document["meshes"][0]["primitives"][1] = {
+            "attributes": {"POSITION": 1},
+            "indices": len(document["accessors"]) - 1,
+        }
+        _write_glb_document(p, document)
+        assert mesh_policy.estimate_triangle_count(p) is None
+
+    def test_glb_nested_past_the_stack_returns_none(self, tmp_path: Path) -> None:
+        p = tmp_path / "nested.glb"
+        raw = b"[" * 200_000 + b"]" * 200_000
+        p.write_bytes(
+            b"glTF"
+            + struct.pack("<II", 2, 20 + len(raw))
+            + struct.pack("<II", len(raw), 0x4E4F534A)
+            + raw
+        )
+        assert mesh_policy.estimate_triangle_count(p) is None
+
+    @settings(deadline=None)
+    @given(where=st.sampled_from(_GLB_FIELDS), value=_GLB_VALUES)
+    @example(where=("accessors", 0, "count"), value=float("inf"))
+    def test_glb_with_any_field_replaced_is_counted_or_unknown(
+        self,
+        tmp_path_factory: pytest.TempPathFactory,
+        where: tuple[str | int, ...],
+        value: object,
+    ) -> None:
+        document: Any = json.loads(json.dumps(_GLB_DOCUMENT))
+        *parents, last = where
+        owner = document
+        for key in parents:
+            owner = owner[key]
+        owner[last] = value
+        p = tmp_path_factory.getbasetemp() / "replaced.glb"
+        _write_glb_document(p, document)
+
+        count = mesh_policy.estimate_triangle_count(p)
+
+        assert count is None or count >= 0
 
     def test_glb_version_one_returns_none(self, tmp_path: Path) -> None:
         p = tmp_path / "legacy.glb"

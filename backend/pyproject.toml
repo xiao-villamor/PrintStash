@@ -95,6 +95,7 @@ dev = [
     "bandit>=1.8",
     "deptry>=0.23,<1",
     "httpx2>=2.10,<3",
+    "hypothesis>=6.177.3,<7",
     "pip-audit>=2.7",
     "pytest>=8",
     "pytest-asyncio>=0.24",

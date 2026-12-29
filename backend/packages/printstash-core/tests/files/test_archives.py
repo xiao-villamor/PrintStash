@@ -30,10 +30,13 @@ the library by asking for it by name.
 from __future__ import annotations
 
 import hashlib
+import os
 import zipfile
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from printstash_core.files import (
     ArchiveLimits,
@@ -76,6 +79,12 @@ def _inspect(path: Path, **overrides: int) -> list:
         file_types=FILE_TYPES,
         image_suffixes=IMAGES,
     )
+
+
+_ENTRY_NAMES = st.one_of(
+    st.text(alphabet="ab./\\:C~ \u2024\u2025\uff0e\uff0f\x00\n", max_size=12),
+    st.text(max_size=12),
+)
 
 
 class TestInspectArchive:
@@ -515,6 +524,7 @@ class TestSafeEntryName:
             pytest.param("../escape.stl", id="traversal"),
             pytest.param("a/../../escape.stl", id="traversal-mid-path"),
             pytest.param("..\\escape.stl", id="traversal-backslash"),
+            pytest.param(".", id="the-directory-itself"),
         ],
     )
     def test_refuses_a_name_that_could_escape_the_staging_directory(
@@ -554,6 +564,15 @@ class TestSafeEntryName:
         # `with..dots.stl` is the interesting one: a substring `..` is not a
         # traversal, and rejecting it would break real slicer output.
         assert safe_entry_name(name) is True
+
+    @settings(deadline=None)
+    @given(name=_ENTRY_NAMES)
+    def test_every_accepted_name_stays_inside_the_staging_directory(
+        self, name: str
+    ) -> None:
+        inside = os.path.normpath("/staging/" + name.replace("\\", "/"))
+
+        assert not safe_entry_name(name) or inside.startswith("/staging/")
 
 
 class TestSafeSubdir:

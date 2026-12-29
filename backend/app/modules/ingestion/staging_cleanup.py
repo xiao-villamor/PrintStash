@@ -7,12 +7,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-from sqlalchemy import or_
+from sqlalchemy import exists, or_
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
     ACTIVE_JOB_STATES,
+    CaptureUploadSlot,
     File,
     IngestRequest,
     IngestRequestKind,
@@ -163,12 +164,24 @@ def prune_expired(
     now: datetime | None = None,
     backend: StorageBackend | None = None,
 ) -> tuple[int, int]:
-    """Remove expired rows; unlink only exact files. Returns (rows, files)."""
+    """Remove expired rows; unlink only exact files. Returns (rows, files).
+
+    A lease whose capture slot still exists is the only proof that lets the inbox
+    expire the capture and delete what it uploaded, so it is left to that owner.
+    """
     timestamp = now or utcnow()
     rows = list(
         session.exec(
             select(StagingLease).where(
                 StagingLease.expires_at <= timestamp,
+                ~exists().where(
+                    or_(
+                        col(CaptureUploadSlot.id)
+                        == col(StagingLease.capture_upload_slot_id),
+                        col(CaptureUploadSlot.id)
+                        == col(StagingLease.capture_upload_slot_origin_id),
+                    )
+                ),
                 or_(
                     col(StagingLease.job_id).is_(None),
                     col(StagingLease.job_id).not_in(

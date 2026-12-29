@@ -27,6 +27,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -35,6 +36,8 @@ from threading import Barrier
 from unittest.mock import Mock
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from printstash_core.files import (
     PublicationStrategy,
@@ -150,6 +153,14 @@ class TestSlugify:
         # A title of only emoji or punctuation still needs a routable URL.
         assert slugify("🎉") == "model"
 
+    @settings(deadline=None)
+    @given(title=st.text())
+    def test_every_title_gets_a_stable_url_safe_slug(self, title: str) -> None:
+        slug = slugify(title)
+
+        assert re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", slug)
+        assert slugify(slug) == slug
+
 
 class TestEnsureUniqueSlug:
     def test_keeps_a_slug_nobody_has_taken(self) -> None:
@@ -172,6 +183,20 @@ class TestEnsureUniqueSlug:
 
     def test_an_unbounded_base_keeps_its_full_length(self) -> None:
         assert ensure_unique_slug("a" * 300, lambda _slug: False) == "a" * 300
+
+    @settings(deadline=None)
+    @given(title=st.text(max_size=80), limit=st.integers(12, 40))
+    def test_repeated_titles_never_share_a_slug_or_pass_the_limit(
+        self, title: str, limit: int
+    ) -> None:
+        taken: set[str] = set()
+        for _ in range(4):
+            slug = ensure_unique_slug(
+                slugify(title), taken.__contains__, max_length=limit
+            )
+            assert slug not in taken
+            assert len(slug) <= limit
+            taken.add(slug)
 
 
 class TestBoundedSlug:

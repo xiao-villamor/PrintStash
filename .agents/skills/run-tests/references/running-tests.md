@@ -71,8 +71,8 @@ coverage floors.
 ## Check that the tests would notice
 
 When a change touches access, file safety, money or a limit, run the
-[mutation command](../../../../CONTRIBUTING.md#tests-that-let-a-bug-through) on
-the one module changed, with the test files that own it. Read each survivor:
+[mutation command](../../../../CONTRIBUTING.md#tests-that-let-a-bug-through) of
+its side, backend or frontend, on the one module changed, with the test files that own it. Read each survivor:
 
 - It changes a result, a refusal or a row: add the missing assertion, then
   rerun. First check that a test you did not name already covers it.

@@ -537,9 +537,16 @@ class TestReadLayout:
 
         assert raised.value.failure is PlateLayoutFailure.MALFORMED
 
-    def test_refuses_project_settings_that_are_not_json(self, tmp_path):
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(b"{", id="truncated"),
+            pytest.param(b"[" * 200_000 + b"]" * 200_000, id="nested-past-the-stack"),
+        ],
+    )
+    def test_refuses_project_settings_that_are_not_json(self, tmp_path, content):
         data = _replace_member(
-            build_multi_plate_project(), "Metadata/project_settings.config", b"{"
+            build_multi_plate_project(), "Metadata/project_settings.config", content
         )
         path = _write(tmp_path, data)
 

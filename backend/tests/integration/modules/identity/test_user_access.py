@@ -6,6 +6,9 @@ per-printer grant lists cannot answer without one request per resource.
 
 from __future__ import annotations
 
+import base64
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -29,6 +32,11 @@ from tests.factories import (
     grant_collection_role,
     grant_printer_role,
 )
+
+
+def _cursor(position: object) -> str:
+    return base64.urlsafe_b64encode(json.dumps(position).encode()).decode()
+
 
 ENDPOINTS = [
     pytest.param("get", "/api/v1/admin/user-access", id="counts"),
@@ -254,15 +262,29 @@ class TestCollections:
         ]
         assert third["next_cursor"] is None
 
+    @pytest.mark.parametrize(
+        "cursor",
+        [
+            pytest.param("not-a-cursor", id="not-encoded"),
+            pytest.param(_cursor(["alpha", True]), id="boolean-id"),
+            pytest.param(_cursor(["alpha", None]), id="missing-id"),
+            pytest.param(_cursor([1, 2]), id="numeric-name"),
+            pytest.param(_cursor({"alpha": 1}), id="not-a-pair"),
+        ],
+    )
     def test_refuses_a_malformed_cursor(
-        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        cursor: str,
     ) -> None:
         maker = build_user(db_session, "maker")
 
         response = client.get(
             f"/api/v1/admin/users/{maker.id}/collections",
             headers=auth_headers,
-            params={"cursor": "not-a-cursor"},
+            params={"cursor": cursor},
         )
 
         assert response.status_code == 400

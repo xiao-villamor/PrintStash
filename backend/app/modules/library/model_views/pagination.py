@@ -151,6 +151,8 @@ def _decode_model_cursor(
     try:
         padding = "=" * (-len(cursor) % 4)
         payload = json.loads(base64.urlsafe_b64decode(cursor + padding))
+        if not isinstance(payload, dict):
+            raise TypeError
         if payload.get("sort") != sort.value or payload.get("filters") != filter_key:
             raise ValueError
         value = payload["value"]
@@ -169,8 +171,10 @@ def _decode_model_cursor(
             ModelSort.NAME_DESC,
         ):
             value = float(value)
+        elif value is not None and not isinstance(value, str):
+            raise TypeError
         return value, model_id, total
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError("invalid_model_cursor") from exc
 
 

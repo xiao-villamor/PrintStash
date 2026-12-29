@@ -286,6 +286,28 @@ A case with its own assertion or a materially different arrange is its own test.
 In the matrix, a parametrized test is **one row**. Every case gets a readable id
 (`pytest.param(id=...)`, vitest `$label`).
 
+### Property tests
+
+Examples cover the inputs you thought of. When the input is written by someone
+else (a file, a provider's reply, a link, a cursor) or the rule reads "always",
+"never" or "reads back the same", state the rule and let the library look for a
+counterexample: Hypothesis in Python, `fast-check` through
+[`holds`](../../../../frontend/src/test-support/properties.ts) in TypeScript.
+
+- Build the input from the vocabulary the code reads. Random text rarely gets
+  past the first check.
+- Assert a rule the code does not compute the same way: nothing raises, a value
+  can be stored, an accepted path stays inside its directory.
+- For a round trip, start from the value, not from its encoding. A field that is
+  always dropped also reads back the same.
+- Break the code by hand and see the property fail. If it passes, its inputs
+  never reach the rule.
+- Keep each counterexample that was a real bug as its own example test, with the
+  name of what went wrong.
+
+Use `@settings(deadline=None)`, because the shared runners are slow, and
+`tmp_path_factory` instead of `tmp_path`, which lives longer than one case.
+
 ### Anti-patterns
 
 - **Mocking the DB** — a `MagicMock` session tests nothing about `scopes`,

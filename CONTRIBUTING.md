@@ -218,9 +218,20 @@ uv run --with mutmut==3.10.0 python scripts/mutate.py \
   app/modules/identity/share.py -- tests/integration/modules/identity/test_share.py
 ```
 
-It works in a private copy and prints each edit the named tests still accept.
+The frontend has the same command for logic that needs no page:
+
+```bash
+cd frontend
+pnpm mutate src/lib/stats-range.ts -- src/lib/__tests__/stats-range.test.ts
+```
+
+Both work in a private copy and print each edit the named tests still accept.
 Add an assertion for an edit that changes what a caller sees, and ignore one
-that only rewords an internal message. CI does not run it.
+that only rewords an internal message. CI does not run them.
+
+To choose what to test next, rank the backend by untested complexity. Download
+the `backend-coverage-report` artifact of the latest Deep CI run, then run
+`uv run python scripts/untested_complexity.py coverage.json` from `backend/`.
 
 ### Frontend checks
 
