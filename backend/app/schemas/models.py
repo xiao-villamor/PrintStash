@@ -5,6 +5,7 @@ from enum import Enum
 from typing import List, Literal, Optional
 from urllib.parse import urlparse
 
+from printstash_core.printers.faults import FaultCause, FaultPart
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.time import ensure_utc
@@ -236,6 +237,16 @@ class ModelPrinterPresenceRead(BaseModel):
     file_count: int
 
 
+class PrintJobFaultRead(BaseModel):
+    """A maker's code for what stopped a print, with its meaning when known."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    part: FaultPart | None
+    cause: FaultCause | None
+
+
 class ModelPrintJobRead(BaseModel):
     """A print job belonging to a model, enriched for the history view."""
 
@@ -265,6 +276,7 @@ class ModelPrintJobRead(BaseModel):
     state: PrintJobState
     material_type: Optional[str] = None
     error: Optional[str] = None
+    fault: PrintJobFaultRead | None = None
     failure_category: FailureCategory | None = None
     # Measured outcome captured from the printer (null when unknown).
     filament_used_g: Optional[float] = None

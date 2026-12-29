@@ -10,6 +10,7 @@ import { summarizePrintEstimate } from "./print-estimate";
 import { formatPlateEstimate } from "./format-plate-estimate";
 import { uiText } from "@/lib/locale";
 import { timeAgo } from "@/lib/format";
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { GcodePlates } from "@/lib/api/plates";
 import type { FileRead, ModelPrintJobRead } from "@/types";
 import { PRINT_JOB_PRESENTATION, revisionStatusLabel, sourceProviderName } from "./presentation";
@@ -79,6 +80,7 @@ export function ModelPrintSummary({
   onFiles: () => void;
 }) {
   const latest = revision && jobs ? latestRevisionJob(jobs, revision.id) : null;
+  const unseenEnd = latest !== null && hasUnknownOutcome(latest);
   const untested =
     revision !== null &&
     (revision.revision_status === "needs_test" || revision.revision_status === null);
@@ -185,10 +187,15 @@ export function ModelPrintSummary({
             <PropertyRow label={uiText("modelDetail.lastPrintLabel")} icon={<History />}>
               <span data-testid="latest-print">
                 {latest ? (
-                  <span className={latest.state === "failed" ? "text-destructive" : undefined}>
+                  <span
+                    className={
+                      latest.state === "failed" && !unseenEnd ? "text-destructive" : undefined
+                    }
+                  >
                     {uiText("modelDetail.lastPrintValue", {
-                      state:
-                        latest.state === "completed"
+                      state: unseenEnd
+                        ? uiText("Print outcome unknown")
+                        : latest.state === "completed"
                           ? uiText("Completed")
                           : PRINT_JOB_PRESENTATION[latest.state].label,
                       printer: latest.printer_name,

@@ -635,6 +635,7 @@ export function aModelPrintJob(
     revision_label: null,
     material_type: null,
     failure_category: null,
+    fault: null,
     filament_used_g: null,
     actual_duration_s: null,
     filament_cost: null,

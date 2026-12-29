@@ -38,6 +38,7 @@ from app.modules.printing.printer_fit import (
     effective_physical_slots,
     effective_tools,
 )
+from app.modules.printing.printer_reports import bambu_identity
 from app.modules.printing.queue_page import visible_jobs
 from app.schemas.fleet import FleetPrinterTelemetry
 
@@ -87,6 +88,7 @@ def fleet_summary(
     current_jobs = {
         int(printer.id or 0): _running_job(
             _reported_filename(printer.status, cached_snapshots.get(printer.id or 0)),
+            cached_snapshots.get(printer.id or 0),
             jobs_by_printer[printer.id],
         )
         for printer in printers
@@ -250,12 +252,29 @@ def _remaining_minutes(snapshot: Snapshot) -> int | None:
     return int(minutes)
 
 
-def _running_job(filename: str | None, jobs: Iterable[PrintJob]) -> PrintJob | None:
+def _is_reported(
+    job: PrintJob, filename: str | None, snapshot: Snapshot | None
+) -> bool:
+    """Whether *job* is the print on show, by its file or by the IDs of its run."""
+    if filename is None or snapshot is None:
+        return False
+    if job_names.delivers(job, filename):
+        return True
+    ours, theirs = bambu_identity(job), bambu_identity(snapshot["print_stats"])
+    return any(
+        name in ours and ours[name] == theirs.get(name)
+        for name in ("external_subtask_id", "external_task_id")
+    )
+
+
+def _running_job(
+    filename: str | None, snapshot: Snapshot | None, jobs: Iterable[PrintJob]
+) -> PrintJob | None:
     """The job behind what the printer runs, the one it reports before others."""
     return max(
         (job for job in jobs if job.state in _RUNNING_STATES),
         key=lambda job: (
-            filename is not None and job_names.delivers(job, filename),
+            _is_reported(job, filename, snapshot),
             job.updated_at,
             job.id or 0,
         ),
@@ -273,15 +292,17 @@ def _current_print(
     filename = _reported_filename(status, snapshot)
     reporting = snapshot if filename is not None else None
     ours = current is not None and (
-        filename is None or job_names.delivers(current, filename)
+        filename is None or _is_reported(current, filename, snapshot)
     )
     progress = _live_progress(reporting) if reporting is not None else None
     if progress is None and current is not None and ours:
         progress = current.progress
     if current is not None and ours:
         name = job_names.display_name(current, files.get(current.file_id))
+    elif filename is not None and snapshot is not None:
+        name = job_names.running_name(filename, snapshot["print_stats"])
     else:
-        name = job_names.reported_name(filename) if filename is not None else None
+        name = None
     return {
         "progress": progress,
         "remaining_minutes": _remaining_minutes(reporting)

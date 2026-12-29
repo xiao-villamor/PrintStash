@@ -12,6 +12,7 @@ import type {
   PrintJobReproducibilityRead,
   PrintJobState,
   ReproducibilityLevel,
+  PrinterFault,
 } from "./printers";
 
 /** Volume evidence uses cubic millimetres; legacy values carry no topology proof. */
@@ -277,6 +278,7 @@ export interface ModelPrintJobRead extends PrintOutcomeFields {
   failure_category: FailureCategory | null;
   material_type: string | null;
   error: string | null;
+  fault: Pick<PrinterFault, "code" | "part" | "cause"> | null;
   filament_used_g: number | null;
   actual_duration_s: number | null;
   filament_cost: number | null;

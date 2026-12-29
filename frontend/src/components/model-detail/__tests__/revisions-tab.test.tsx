@@ -24,9 +24,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RevisionsTab } from "@/components/model-detail/revisions-tab";
 import { clearLogin } from "@/lib/auth-store";
-import { aMetadata } from "@/test-support/factories";
+import { aMetadata, aModelPrintJob } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
-import type { ArtifactOutcomeRead, FileRead, ModelPrinterFileRead, ModelRead } from "@/types";
+import type {
+  ArtifactOutcomeRead,
+  FileRead,
+  ModelPrinterFileRead,
+  ModelPrintJobRead,
+  ModelRead,
+} from "@/types";
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
 
@@ -84,12 +90,17 @@ function aModel(over: Partial<ModelRead> = {}): ModelRead {
 }
 
 function renderRevisions(
-  options: RenderAppOptions & { revisions?: FileRead[]; startComparing?: boolean } = {},
+  options: RenderAppOptions & {
+    revisions?: FileRead[];
+    startComparing?: boolean;
+    jobs?: ModelPrintJobRead[];
+  } = {},
 ) {
   const {
     revisions = [aRevision(), aRevision({ id: 21, gcode_revision_number: 2, version: 2 })],
     routes = {},
     startComparing = false,
+    jobs,
     ...rest
   } = options;
   const onModel = vi.fn<(model: ModelRead) => void>();
@@ -101,6 +112,7 @@ function renderRevisions(
       gcodeFiles={files.filter((file) => file.file_type === "gcode")}
       allFiles={files}
       startComparing={startComparing}
+      jobs={jobs}
       printerFilesByFileId={new Map<number, ModelPrinterFileRead[]>()}
       onModel={onModel}
       onAddRevision={onAddRevision}
@@ -163,6 +175,23 @@ describe("RevisionsTab", () => {
     const filename = await screen.findByText("part_0.2mm.gcode");
     expect(filename).toBeVisible();
     expect(screen.getAllByText("part_0.2mm.gcode")).toHaveLength(1);
+  });
+
+  it("counts the prints nobody saw end apart from the failed ones", () => {
+    const revision = aRevision();
+    const ended = (id: number, error: string | null) =>
+      aModelPrintJob({ id, file_id: revision.id, state: "failed", error });
+    renderRevisions({
+      revisions: [revision],
+      jobs: [
+        ended(1, "0300_8003"),
+        ended(2, "provider_job_disappeared"),
+        ended(3, "dispatch_outcome_unknown"),
+      ],
+    });
+
+    expect(screen.getByText("Workshop · 1 failed print")).toBeVisible();
+    expect(screen.getByText("Workshop · Print outcome unknown: 2")).toBeVisible();
   });
 
   describe("keyboard revision selection", () => {

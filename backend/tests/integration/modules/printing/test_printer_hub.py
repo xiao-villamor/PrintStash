@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -927,6 +928,33 @@ class TestPrinterHubHandleStatus:
         asyncio.run(hub.detach(printer.id, websocket.send_json))
 
 
+class TestStatusOrder:
+    @pytest.mark.asyncio
+    async def test_a_late_write_does_not_bring_back_an_older_status(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        """A provider's reports overlap, so an older one can reach the row last."""
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        write = hub._mark_status_db
+        newer_written = threading.Event()
+
+        def write_the_error_last(printer_id, status, *rest):
+            if status is PrinterStatus.ERROR:
+                assert newer_written.wait(10)
+            write(printer_id, status, *rest)
+            newer_written.set()
+
+        monkeypatch.setattr(hub, "_mark_status_db", write_the_error_last)
+
+        await asyncio.gather(
+            hub._mark_status(printer.id, PrinterStatus.ERROR, error=None),
+            hub._mark_status(printer.id, PrinterStatus.READY, error=None),
+        )
+
+        db_session.refresh(printer)
+        assert printer.status is PrinterStatus.READY
+
+
 class TestStateMapping:
     def test_state_map_values(self):
         from app.modules.printing.printer_reports import (
@@ -996,6 +1024,42 @@ class TestStateMapping:
         assert printer_reports.derive_printer_status(
             {"print_stats": {"state": "attention"}}
         ) == ("attention", PrinterStatus.ERROR)
+
+    @pytest.mark.parametrize(
+        ("provider", "faults", "shown"),
+        [
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                {"active": []},
+                PrinterStatus.READY,
+                id="bambu-shows-only-the-last-result",
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                {"active": [{"code": "0300_8003"}]},
+                PrinterStatus.ERROR,
+                id="bambu-fault-is-still-there",
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                {},
+                PrinterStatus.ERROR,
+                id="bambu-says-nothing-about-faults",
+            ),
+            pytest.param(
+                PrinterProvider.ELEGOO_CENTAURI,
+                {"active": []},
+                PrinterStatus.ERROR,
+                id="another-maker",
+            ),
+        ],
+    )
+    def test_a_failed_print_blocks_a_bambu_only_with_a_fault(
+        self, provider, faults, shown
+    ):
+        assert printer_reports.derive_printer_status(
+            {"print_stats": {"state": "error"}, "faults": faults}, provider
+        ) == ("error", shown)
 
     def test_derive_status_empty_snapshot_is_unknown(self):
         assert printer_reports.derive_printer_status({}) == ("", PrinterStatus.UNKNOWN)

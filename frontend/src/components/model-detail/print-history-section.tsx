@@ -5,6 +5,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { getErrorMessage } from "@/lib/errors";
 import { isMessageKey, knownUiText, uiText } from "@/lib/locale";
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useId, useState } from "react";
@@ -25,6 +26,7 @@ import {
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { useObservedText } from "@/features/printers/observed";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
@@ -85,17 +87,35 @@ function printJobErrorText(job: ModelPrintJobRead, error: string): string {
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
 }
 
+function JobError({ job, error }: { job: ModelPrintJobRead; error: string }) {
+  const t = useObservedText();
+  const { fault } = job;
+  return (
+    <p className="break-words text-sm text-error">
+      {fault ? (
+        <>
+          {t?.(`fault.${fault.cause ?? fault.part ?? "printer"}`)}{" "}
+          <span className="font-mono text-xs">{fault.code}</span>
+        </>
+      ) : (
+        printJobErrorText(job, error)
+      )}
+    </p>
+  );
+}
+
 function JobOutcome({ job }: { job: ModelPrintJobRead }) {
+  const unknown = hasUnknownOutcome(job);
   const present = PRINT_JOB_PRESENTATION[job.state];
   const outcomeDot =
-    job.state === "completed" || job.state === "failed" || job.state === "cancelled"
+    !unknown && (job.state === "completed" || job.state === "failed" || job.state === "cancelled")
       ? OUTCOME_DOT[job.state]
       : "bg-muted-foreground";
   return (
     <div className="flex flex-col items-start gap-2">
       <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
         <span aria-hidden className={`size-2 shrink-0 rounded-full ${outcomeDot}`} />
-        {job.state === "completed" ? uiText("Success") : present.label}
+        {unknown ? uiText("Print outcome unknown") : present.label}
       </Badge>
       <PrintPhoto
         photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
@@ -769,11 +789,7 @@ export function PrintHistorySection({
                           onSaved={onCategorySaved}
                         />
                       )}
-                      {job.error && (
-                        <p className="break-words text-sm text-error">
-                          {printJobErrorText(job, job.error)}
-                        </p>
-                      )}
+                      {job.error && <JobError job={job} error={job.error} />}
                     </div>
                   </article>
                 );

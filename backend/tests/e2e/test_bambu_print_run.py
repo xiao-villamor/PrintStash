@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from printstash_core.printers.bambu import BambuClient
 
-from app.db.models import FileType, PrinterProvider, PrinterStatus
+from app.db.models import FileType, Printer, PrinterProvider, PrinterStatus
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_file, build_model, build_printer
@@ -21,6 +21,7 @@ from tests.fakes.print_sim import PrintSim
 from tests.fixtures.three_mf_projects import build_sliced_project
 
 PREVIOUS = SentJob("bracket", "1501", layers=60)
+NOZZLE_FAULT = 0x03008003
 
 
 class Workshop:
@@ -31,7 +32,11 @@ class Workshop:
         self._printer, self._registry = printer, registry
         self.run, self.wires = run, wires
 
-    async def print(self, project):
+    @property
+    def printer_id(self):
+        return self._printer.id
+
+    async def enqueue(self, project):
         queued = await self._api.post(
             "/api/v1/fleet/queue",
             json={
@@ -41,8 +46,32 @@ class Workshop:
             },
             headers=self._headers,
         )
-        assert await dispatch_next(self._registry) == queued.json()["id"]
         return queued.json()["id"]
+
+    async def dispatch(self):
+        return await dispatch_next(self._registry)
+
+    async def print(self, project):
+        job = await self.enqueue(project)
+        assert await self.dispatch() == job
+        return job
+
+    async def waits_for(self, job_id):
+        queue = await self._api.get("/api/v1/fleet/queue", headers=self._headers)
+        return next(r["blocked_reason"] for r in queue.json() if r["id"] == job_id)
+
+    async def is_ready(self):
+        status = None
+        try:
+            async with asyncio.timeout(10):
+                while status != "ready":
+                    printer = await self._api.get(
+                        f"/api/v1/printers/{self._printer.id}", headers=self._headers
+                    )
+                    status = printer.json()["status"]
+                    await asyncio.sleep(0.01)
+        except TimeoutError:
+            pytest.fail(f"expected a ready printer, last saw {status}")
 
     async def reconnected(self):
         async with asyncio.timeout(10):
@@ -171,6 +200,56 @@ class TestBambuPrint:
         workshop.run.refuse_at_rest()
 
         await workshop.shows({job: "failed"})
+
+    @pytest.mark.asyncio
+    async def test_the_queue_goes_on_after_a_failed_print(self, workshop, cube):
+        """The printer stays in FAILED until its next print, and takes that one."""
+        failed = await workshop.print(cube)
+        workshop.run.prepare()
+        workshop.run.run()
+        await workshop.shows({failed: "printing"})
+        workshop.run.fail(NOZZLE_FAULT)
+        await workshop.shows({failed: "failed"})
+        waiting = await workshop.enqueue(cube)
+        assert await workshop.dispatch() is None
+        assert await workshop.waits_for(waiting) == "printer_reports_error"
+
+        workshop.run.clear_code()
+
+        await workshop.is_ready()
+        assert await workshop.dispatch() == waiting
+
+    @pytest.mark.asyncio
+    async def test_a_print_sent_over_a_failed_one_reserves_the_printer(
+        self, workshop, cube
+    ):
+        """It still shows FAILED for minutes, and must not get a second print."""
+        workshop.run.fail(NOZZLE_FAULT)
+        workshop.run.clear_code()
+        await workshop.is_ready()
+        await workshop.print(cube)
+        await workshop.enqueue(cube)
+
+        assert await workshop.dispatch() is None
+
+    @pytest.mark.asyncio
+    async def test_a_failed_print_still_waits_for_its_bed(self, workshop, cube, e2e_db):
+        printer = e2e_db.get(Printer, workshop.printer_id)
+        printer.operator_release_required = True
+        e2e_db.commit()
+        failed = await workshop.print(cube)
+        workshop.run.prepare()
+        workshop.run.run()
+        await workshop.shows({failed: "printing"})
+        workshop.run.fail(NOZZLE_FAULT)
+        workshop.run.clear_code()
+        await workshop.shows({failed: "failed"})
+        await workshop.is_ready()
+        waiting = await workshop.enqueue(cube)
+
+        assert await workshop.dispatch() is None
+
+        assert await workshop.waits_for(waiting) == "bed_release_required"
 
     @pytest.mark.asyncio
     async def test_a_print_that_ends_while_the_connection_is_lost_is_completed(

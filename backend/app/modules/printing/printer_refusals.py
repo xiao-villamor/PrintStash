@@ -14,7 +14,7 @@ from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
-from app.db.models import Printer, PrinterProvider, PrintJob
+from app.db.models import Printer, PrinterProvider, PrinterStatus, PrintJob
 from app.modules.printing import dispatch_leases, production_attempts
 from app.modules.printing.dispatch_readiness import (
     REFUSED_BY_THE_PRINTER,
@@ -46,6 +46,15 @@ def was_refused(code: str) -> bool:
 def require_startable(printer: Printer) -> None:
     if (block := start_block_of(printer)) is not None:
         raise OperationError(block.value, kind=ErrorKind.CONFLICT)
+
+
+def reports_an_error(printer: Printer) -> bool:
+    """Whether an error a person must clear is all that keeps this printer from work."""
+    return (
+        printer.status is PrinterStatus.ERROR
+        and not printer.drain_mode
+        and start_block_of(printer) is None
+    )
 
 
 def waiting_reason(printer: Printer) -> str:

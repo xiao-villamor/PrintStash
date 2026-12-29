@@ -1,6 +1,6 @@
-"""How each listed print of a printer came out: its photo and its verdict."""
+"""How each listed print of a printer went: its progress, photo and verdict."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 
 from sqlmodel import Session
 
@@ -8,6 +8,7 @@ from app.db.models import OperatorGateState, PrinterRole, PrintJob, User
 from app.db.stored_ids import stored_id
 from app.modules.identity import printer_rbac
 from app.modules.printing import cameras, print_photos, print_reviews
+from app.modules.printing.job_progress import shown_progress
 from app.schemas.print_reviews import PrintReviewFields
 
 
@@ -31,6 +32,7 @@ def reviews_with_release(
 
 class JobOutcomeFields(PrintReviewFields):
     finish_photo_id: int | None
+    progress: float
 
 
 def for_printer(
@@ -38,7 +40,7 @@ def for_printer(
     user: User,
     role: PrinterRole,
     printer_id: int,
-    jobs: Collection[PrintJob],
+    jobs: Sequence[PrintJob],
 ) -> dict[int, JobOutcomeFields]:
     """The photo needs a camera grant; giving a verdict needs the print role."""
     states = {stored_id(job): job.state for job in jobs}
@@ -52,7 +54,12 @@ def for_printer(
         states,
         may_review=printer_rbac.role_allows(role, PrinterRole.PRINT),
     )
+    progress = shown_progress(session, jobs)
     return {
-        job_id: {**reviews[job_id], "finish_photo_id": photos.get(job_id)}
+        job_id: {
+            **reviews[job_id],
+            "finish_photo_id": photos.get(job_id),
+            "progress": progress[job_id],
+        }
         for job_id in states
     }

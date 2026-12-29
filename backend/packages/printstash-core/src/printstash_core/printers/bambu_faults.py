@@ -130,6 +130,12 @@ def stopping_fault(error: object) -> tuple[str, FaultCause | None] | None:
     return code, FaultCause(fault["cause"]) if fault["cause"] else None
 
 
+def stopping_part(error: object) -> FaultPart | None:
+    """The part of the printer a print error is about, when its code names one."""
+    fault = _print_error(error)
+    return FaultPart(fault["part"]) if fault and fault["part"] else None
+
+
 class FaultReader:
     """Keep the faults of one printer, whose two sources arrive separately."""
 

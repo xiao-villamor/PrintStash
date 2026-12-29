@@ -50,6 +50,7 @@ from app.modules.printing import (
     finish_photos,
     history_sync,
     history_wait,
+    prusalink_endings,
     spool_consumption,
 )
 from app.modules.printing.energy import idle
@@ -285,6 +286,7 @@ class PrinterHub:
         self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
         self._runs = RunMemory()
         self._unsettled_idle: set[int] = set()
+        self._last_seen_running: dict[int, datetime] = {}
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._ending: dict[int, asyncio.Task] = {}
@@ -380,6 +382,7 @@ class PrinterHub:
             self._job_sync_breakers.pop(printer_id, None)
             self._runs.last_writes.pop(printer_id, None)
             self._unsettled_idle.discard(printer_id)
+            self._last_seen_running.pop(printer_id, None)
             self._history_requested.discard(printer_id)
             self._message_logs.pop(printer_id, None)
             capture_tasks = [
@@ -708,6 +711,33 @@ class PrinterHub:
             {"type": "update", "printer_id": printer_id, "data": changes},
         )
 
+    def _read_prusalink_run(
+        self,
+        printer_id: int,
+        state: str,
+        facts: dict[str, Any],
+        received_at: datetime,
+        is_first_report: bool,
+        active: bool,
+    ) -> str:
+        """Add to ``facts`` what tells whose end this is, and return its state."""
+        snap = self.snapshots[printer_id]
+        if prusalink_endings.has_error_without_job(snap):
+            state = "error"
+            facts["_error_without_job"] = True
+        if is_first_report:
+            facts["_first_report"] = prusalink_endings.FirstReport(
+                received_at, self._last_seen_running.get(printer_id)
+            )
+        if active:
+            self._last_seen_running[printer_id] = received_at
+        is_nameless = not snap.get("print_stats", {}).get("filename")
+        if is_nameless and state in prusalink_endings.ENDED_STATES:
+            observed = self.live_print_observations.get(printer_id)
+            if observed is None or observed.job_id is None:
+                self._runs.last_writes.pop(printer_id, None)
+        return state
+
     async def _handle_status(
         self,
         printer_id: int,
@@ -730,12 +760,13 @@ class PrinterHub:
             idle_session.observe(status, time.monotonic(), received_at)
         snap = self.snapshots.setdefault(printer_id, {})
         previous_key = live_run_key(snap.get("print_stats", {}))
+        is_first_report = "print_stats" not in snap
         changes = _merge_frame(snap, status, provider)
         print_stats = snap.get("print_stats", {})
         reported_stats = changes.get("print_stats", {})
         facts = _reconciliation_facts(print_stats, status, client)
         print_stats.pop("external_artifact_path", None)
-        ms_state, vault_status = derive_printer_status(snap)
+        ms_state, vault_status = derive_printer_status(snap, provider)
         if ms_state not in NO_ACTIVE_JOB_STATES:
             self._unsettled_idle.discard(printer_id)
         elif names_job_state(changes, snap):
@@ -747,14 +778,15 @@ class PrinterHub:
             and snap.get("webhooks", {}).get("state") != "shutdown"
         )
         run_changed = previous_key != live_run_key(print_stats)
-        prusa_result = provider is PrinterProvider.PRUSALINK and ms_state in (
-            "complete",
-            "cancelled",
+        run_state = ms_state
+        if provider is PrinterProvider.PRUSALINK:
+            run_state = self._read_prusalink_run(
+                printer_id, ms_state, facts, received_at, is_first_report, active
+            )
+        prusa_result = (
+            provider is PrinterProvider.PRUSALINK
+            and run_state in prusalink_endings.ENDED_STATES
         )
-        if prusa_result and not filename:
-            observed = self.live_print_observations.get(printer_id)
-            if observed is None or observed.job_id is None:
-                self._runs.last_writes.pop(printer_id, None)
         if not active or not filename or run_changed:
             self._clear_live_print(printer_id)
         live_run = (
@@ -805,7 +837,7 @@ class PrinterHub:
         elif usage.observed is not None or new_usage_start:
             reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
         reconciled = (
-            await reconcile(printer_id, ms_state, filename, progress, facts)
+            await reconcile(printer_id, run_state, filename, progress, facts)
             if ms_state not in NO_ACTIVE_JOB_STATES
             or printer_id in self._unsettled_idle
             else None
@@ -1076,7 +1108,7 @@ class PrinterHub:
             )
             try:
                 await finish_in_thread(
-                    self._mark_status_db, printer_id, status, error, interval
+                    self._mark_status_db, printer_id, status, error, interval, now
                 )
             except Exception:
                 logger.exception(
@@ -1091,10 +1123,14 @@ class PrinterHub:
         status: PrinterStatus,
         error: str | None,
         interval: Interval | None = None,
+        asked_at: float | None = None,
     ) -> None:
         with self._session_factory.session() as session:
             p = spool_consumption.lock_printer(session, printer_id)
             if p is None or p.deleted_at is not None:
+                return
+            newest = self._last_status_write.get(printer_id)
+            if asked_at is not None and newest is not None and newest[2] > asked_at:
                 return
             prev_status = p.status
             now = utcnow()
@@ -1142,10 +1178,10 @@ class PrinterHub:
         or paused, a placeholder row with source="external" is created so
         externally-initiated jobs are captured in the vault history.
         """
-        if not filename and ms_state not in (
-            *NO_ACTIVE_JOB_STATES,
-            "complete",
-            "cancelled",
+        if (
+            not filename
+            and ms_state not in (*NO_ACTIVE_JOB_STATES, "complete", "cancelled")
+            and not print_stats.get("_error_without_job")
         ):
             self._runs.last_writes.pop(printer_id, None)
             return None

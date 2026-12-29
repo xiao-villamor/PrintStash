@@ -307,6 +307,8 @@ def _not_ready_reason(
         for printer in printers
     ):
         return start_schedule.KEPT_FOR_SCHEDULED_PRINT
+    if printers and all(map(printer_refusals.reports_an_error, printers)):
+        return start_schedule.PRINTER_REPORTS_ERROR
     return otherwise
 
 

@@ -8,7 +8,7 @@ from collections.abc import Collection, Mapping
 from types import MappingProxyType
 
 from printstash_core.notifications import PrinterNeed
-from printstash_core.printers import PrintStage, bambu_faults, elegoo_faults
+from printstash_core.printers import PrintStage
 from printstash_core.printers.faults import FaultCause
 from sqlmodel import Session, col, func, select
 
@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.notifications.notifications import enqueue_for_event
+from app.modules.printing import printer_faults
 
 _CAUSES: Mapping[object, str] = MappingProxyType(
     {
@@ -92,20 +93,19 @@ def _tell(
 
 def _stopping_fault(
     printer: Printer | None, message: object, *, asked: bool
-) -> tuple[str, FaultCause | None] | None:
+) -> printer_faults.StoppingFault | None:
     """What the maker of ``printer`` means by the error its print stopped with.
 
     An Elegoo gives the problems it has, also those a print goes on with, so its code
     explains no pause that somebody ``asked`` for.
     """
-    if printer is None:
+    if (
+        asked
+        and printer is not None
+        and printer.provider is PrinterProvider.ELEGOO_CENTAURI
+    ):
         return None
-    if printer.provider is PrinterProvider.BAMBU_LAN:
-        return bambu_faults.stopping_fault(message)
-    if printer.provider is PrinterProvider.ELEGOO_CENTAURI and not asked:
-        carbon_2 = printer.provider_variant == "elegoo_centauri_carbon_2"
-        return elegoo_faults.stopping_fault(message, carbon_2=carbon_2)
-    return None
+    return printer_faults.stopping_fault(printer, message)
 
 
 def paused(
@@ -126,13 +126,12 @@ def paused(
     printer = session.get(Printer, job.printer_id)
     fault = _stopping_fault(printer, print_stats.get("message"), asked=asked)
     if fault is not None:
-        code, known = fault
         _tell(
             session,
             job,
             PrinterNeed.PAUSED,
-            cause=None if known is None else _FAULTS[known],
-            fault_code=code,
+            cause=None if fault.cause is None else _FAULTS[fault.cause],
+            fault_code=fault.code,
         )
     elif not asked:
         _tell(session, job, PrinterNeed.PAUSED, cause=None)
