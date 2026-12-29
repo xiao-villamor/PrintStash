@@ -17,8 +17,10 @@ for published builds.
   by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
-- A print PrintStash learns about only from the printer's history does not hold
-  the bed. See [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- A print that starts and ends at the printer while PrintStash is away holds the
+  bed only if the printer keeps a history PrintStash can read. On PrusaLink, or if
+  that read fails, the queue may start the next print on top of the part. See
+  [waiting for the bed](provider-support.md#waiting-for-the-bed).
 - Until a Creality CFS reconnects after a restart, the queue cannot see it and
   may start a file with several filaments.
 - PrintStash does not start prints on a stock Creality printer with a CFS

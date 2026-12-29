@@ -53,6 +53,7 @@ from app.modules.administration import runtime_config
 from app.modules.printing import (
     dispatch_leases,
     external_artifacts,
+    fleet,
     material_reports,
     printer_jobs,
     printer_reports,
@@ -312,6 +313,38 @@ class TestPrinterHubChaosReconnect:
         assert printer.status == PrinterStatus.READY
         assert printer.last_error is None
         assert hub.snapshots[printer.id]["extruder"]["temperature"] == 22
+
+    def test_the_queue_waits_for_history_before_the_status_says_ready(
+        self, hub, db_session, make_printer, monkeypatch
+    ):
+        printer = make_printer(
+            status=PrinterStatus.OFFLINE, operator_release_required=True
+        )
+        stop = asyncio.Event()
+        ready = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        takes_work = []
+
+        class Client:
+            async def query_status(self):
+                return {"result": {"status": ready}}
+
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                stop.set()
+
+        write_status = hub._mark_status_db
+
+        def observed(printer_id, status, *args):
+            write_status(printer_id, status, *args)
+            db_session.expire_all()
+            found = fleet.printers_ready_for_work(db_session, [printer_id])
+            takes_work.append((status, bool(found)))
+
+        hub._provider_builder = lambda _: Client()
+        monkeypatch.setattr(hub, "_mark_status_db", observed)
+
+        asyncio.run(hub._run_printer(printer.id, stop))
+
+        assert takes_work == [(PrinterStatus.READY, False)]
 
     def test_reconnect_after_socket_drop_mid_print_recovers_without_duplicate_job(
         self, hub, db_session

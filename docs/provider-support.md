@@ -916,8 +916,18 @@ at the printer, when the queue can print there and PrintStash saw it running.
 Releasing the bed needs the print role on the printer. You can change the
 setting on the printer's page.
 
-A print PrintStash first learns about from the printer's history, after it ended,
-does not hold the bed.
+A print can also start and end at the printer while PrintStash is off or
+disconnected. Moonraker, OctoPrint and Elegoo Centauri keep a history that tells
+PrintStash about it afterwards. The printer's last print then holds the bed too,
+unless something shows that the bed was cleared: a print that began later, or a
+bed released on this printer after that print ended. Older prints in the history
+never hold it. PrusaLink gives PrintStash no history, so such a print does not hold
+the bed there.
+
+After PrintStash starts or reconnects, the queue waits until it has read that
+history, because the printer already says it is ready. This usually takes seconds.
+If the read fails, the queue goes on at once. If the read never ends, the queue
+goes on after 5 minutes. This was tested against simulators, not tried on a printer.
 
 ## Uncertain print starts
 

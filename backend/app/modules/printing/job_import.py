@@ -17,7 +17,7 @@ live tracking saw start outside PrintStash.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import batched
@@ -41,6 +41,7 @@ from app.db.models import (
     Metadata,
     Model,
     Printer,
+    PrinterHistorySync,
     PrinterProvider,
     PrintJob,
     PrintJobState,
@@ -171,12 +172,14 @@ class RunImport:
     new row, or an unattributed live capture of it now attached to the
     revision. ``updated`` is a recorded attempt that gained facts from the
     run (its outcome, duration, filament, energy, or run identity).
+    ``holds_bed_as`` is the job that keeps the bed from now on because of it.
     """
 
     run: ProviderRun
     file_id: int | None
     imported: bool
     updated: bool = False
+    holds_bed_as: int | None = None
 
     def as_read(self) -> ImportedPrintJobRead:
         run = self.run
@@ -736,7 +739,7 @@ def _complete_recorded(
             job.retryable = True
         dispatch_leases.release(session, job.id)
         if not (vanished and dispatch_leases.bed_used_since(session, job)):
-            dispatch_leases.hold_bed(job, printer, seen_running=False)
+            dispatch_leases.hold_bed(job, printer, part_left=False)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
         elif printer.provider is PrinterProvider.MOONRAKER:
@@ -810,6 +813,32 @@ def _select_runs(
     return selected, results
 
 
+def _hold_newest_bed(
+    session: Session,
+    printer: Printer,
+    newest: _Run,
+    recorded: PrintJob | ProductionAttempt | None,
+    created: Mapping[Hashable, int],
+) -> int | None:
+    """The job that keeps the bed from now on because of the newest run."""
+    if recorded is None:
+        run_key = newest.started_at, newest.run.run_id
+        recorded = session.get_one(PrintJob, created[run_key])
+    job = recorded if isinstance(recorded, PrintJob) else None
+    sync = session.get(PrinterHistorySync, printer.id)
+    held = dispatch_leases.hold_bed_of_last_run(
+        session,
+        printer,
+        job,
+        dispatch_leases.LastRunOnBed(
+            started_at=newest.started_at,
+            finished_at=newest.finished_at,
+            read_before=sync.synced_at if sync is not None else None,
+        ),
+    )
+    return job.id if held and job is not None else None
+
+
 def import_runs(
     session: Session,
     *,
@@ -825,6 +854,8 @@ def import_runs(
     matches. Filenames compare case-insensitively because printers can report
     different casing than was uploaded. Recovery outside the sync window
     can only resolve a watched UltiMaker UUID still outstanding under lock.
+    The newest run of a printer-wide import may hold the bed. A Model import
+    does not know what the printer ran since, and leaves that to the sync.
     """
     printer = session.get(Printer, printer_id)
     if printer is None:
@@ -1123,6 +1154,12 @@ def import_runs(
             **{identities[key]: report for key, report in new_reports.items()},
         },
     )
+    if selected and model_id is None and not recover_only:
+        newest = selected[-1]
+        holder = _hold_newest_bed(
+            session, printer, newest, pairs.get(newest.index), identities
+        )
+        results[newest.index] = replace(results[newest.index], holds_bed_as=holder)
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):

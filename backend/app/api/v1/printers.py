@@ -966,7 +966,7 @@ async def _printer_control(
             production_costing.finish_job_cost(job)
             production_attempts.record(session, job, observed=True, end_observed=True)
             dispatch_leases.hold_bed(
-                job, session.get(Printer, printer_id), seen_running=True
+                job, session.get(Printer, printer_id), part_left=True
             )
             session.add(job)
             assert job.id is not None

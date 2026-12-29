@@ -2,13 +2,16 @@
 
 A print can end without a live report of it: an operator says what an uncertain
 start did, the printer's own history tells how a run ended, or the print vanishes
-in a power cut. Something is on the bed all the same, so the next queued print
-waits for the same release.
+in a power cut. A print can even start and end at the printer while PrintStash is
+away. Something is on the bed all the same, so the next queued print waits for the
+same release.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import asyncio
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
@@ -36,7 +39,12 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from tests.factories import (
+    a_gcode_artifact,
+    build_history_sync,
+    build_print_job,
+    build_printer,
+)
 from tests.fakes.mock_printer import MockState, create_app
 from tests.fakes.server import start_server
 
@@ -86,6 +94,19 @@ class Bench:
         client = get_provider_client(printer, registry=build_provider_registry())
         report = await client.query_status()
         await PrinterHub()._handle_status(self.printer_id, report["result"]["status"])
+
+    @asynccontextmanager
+    async def reconnected(self) -> AsyncGenerator[None]:
+        """Follow the printer again, up to the request to read its history."""
+        hub = PrinterHub(provider_builder=build_provider_registry())
+        await hub.add_printer(self.printer_id)
+        try:
+            async with asyncio.timeout(10):
+                while self.printer_id not in hub._history_requested:
+                    await asyncio.sleep(0.01)
+            yield
+        finally:
+            await hub.stop_all()
 
     async def lose_print(self) -> None:
         """Drop the running print as a power cut does, and report the idle printer."""
@@ -162,6 +183,7 @@ def bench(api, superuser_headers, e2e_db) -> Iterator[Bench]:
             operator_release_required=True,
         )
         assert printer.id is not None
+        build_history_sync(e2e_db, printer)
         yield Bench(api, superuser_headers, e2e_db, printer.id, device)
     finally:
         server.stop()
@@ -208,6 +230,42 @@ class TestBedRelease:
             "made-at-the-printer.gcode"
         ]
         await bench.assert_waits_for_release(waiting[0]["id"], following)
+
+    async def test_waits_after_a_print_made_while_printstash_was_away(
+        self, bench, work_engine
+    ):
+        following = await bench.enqueue("Next plate")
+        bench.device.start("made-at-the-printer.gcode")
+        bench.finish_print()
+
+        async with bench.reconnected():
+            printer = bench.session.get_one(
+                Printer, bench.printer_id, populate_existing=True
+            )
+            assert printer.status is PrinterStatus.READY
+            assert await _dispatch() is None
+            assert await bench.beds_waiting() == []
+
+            work_engine.drain()
+
+            waiting = await bench.beds_waiting()
+            assert [row["remote_filename"] for row in waiting] == [
+                "made-at-the-printer.gcode"
+            ]
+            await bench.assert_waits_for_release(waiting[0]["id"], following)
+
+    async def test_starts_after_reconnecting_to_a_printer_that_made_nothing(
+        self, bench, work_engine
+    ):
+        following = await bench.enqueue("Next plate")
+
+        async with bench.reconnected():
+            assert await _dispatch() is None
+
+            work_engine.drain()
+
+            assert bench.job(following).state is not PrintJobState.QUEUED
+            assert await bench.beds_waiting() == []
 
     async def test_waits_after_a_running_print_vanishes(self, bench):
         first = await bench.enqueue("First plate")
