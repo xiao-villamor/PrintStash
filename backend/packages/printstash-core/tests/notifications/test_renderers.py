@@ -137,6 +137,23 @@ class TestNotificationEventType:
                 id="paused-with-a-cause",
             ),
             pytest.param(
+                {"need": "paused", "cause": None, "fault_code": "0500_808F"},
+                ["What it needs: Print paused (printer error 0500_808F)"],
+                id="paused-with-an-error-code",
+            ),
+            pytest.param(
+                {
+                    "need": "paused",
+                    "cause": "the filament ran out",
+                    "fault_code": "0700_8011",
+                },
+                [
+                    "What it needs: Print paused "
+                    "(the filament ran out, printer error 0700_8011)"
+                ],
+                id="paused-with-a-cause-from-an-error",
+            ),
+            pytest.param(
                 {"need": "paused", "cause": None},
                 ["What it needs: Print paused"],
                 id="paused",

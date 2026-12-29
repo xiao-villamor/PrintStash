@@ -122,6 +122,7 @@ BAMBU_MESSAGE = Record(
                     *("FAILED", "INIT", "OFFLINE", "UNKNOWN"),
                 ),
                 "stg_cur": Number(-1, 255),
+                "mc_print_sub_stage": Number(0, 255),
                 "print_error": Reads(code_word),
                 "hms": Every(
                     Record({"attr": Reads(code_word), "code": Reads(code_word)}), 20

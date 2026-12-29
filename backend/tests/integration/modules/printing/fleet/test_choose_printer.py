@@ -35,7 +35,7 @@ from app.db.models import (
     RoutingStrategy,
     User,
 )
-from app.modules.printing import fleet, materials
+from app.modules.printing import fleet, materials, printer_fit
 from app.schemas.materials import (
     ManualMaterialStateUpdate,
     MaterialSlotWrite,
@@ -46,16 +46,19 @@ from tests.factories import (
     build_material_requirement,
     build_material_slot,
     build_model,
+    build_print_job,
     build_printer,
     build_printer_tool,
     printer_config,
 )
+from tests.factories.printable import build_free_printer, build_printable
 from tests.factories.stock_reservations import build_sliced_demand
 from tests.integration.modules.printing.fleet.conftest import (
     drain,
     load_manual_state,
     requiring,
     snapshot_for,
+    with_cfs,
 )
 
 
@@ -324,8 +327,13 @@ class TestCompatibilityRank:
 
         # The rank is the ordering `choose_printer` sorts on, asserted directly
         # so a reordering shows up here rather than as one surprising selection.
-        assert fleet._compatibility_rank(unproven, int(pla_artifact.id), snapshot) == 1
-        assert fleet._compatibility_rank(printer, int(pla_artifact.id), snapshot) == 2
+        assert (
+            printer_fit.compatibility_rank(unproven, int(pla_artifact.id), snapshot)
+            == 1
+        )
+        assert (
+            printer_fit.compatibility_rank(printer, int(pla_artifact.id), snapshot) == 2
+        )
 
     def test_ranks_a_printer_with_no_id_as_unproven(
         self, db_session: Session, pla_artifact: File
@@ -333,7 +341,7 @@ class TestCompatibilityRank:
         # Reached while a printer is still being created. Ranking it as a
         # mismatch would exclude a machine nobody has described yet.
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer_config("Unsaved"),
                 int(pla_artifact.id),
                 snapshot_for(db_session, pla_artifact),
@@ -347,7 +355,7 @@ class TestCompatibilityRank:
         load_manual_state(db_session, printer, operator, material="PLA", nozzle=None)
 
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
             )
             == 1
@@ -359,7 +367,7 @@ class TestCompatibilityRank:
         load_manual_state(db_session, printer, operator, material="PLA", nozzle=0.6)
 
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
             )
             == 2
@@ -412,7 +420,7 @@ class TestCompatibilityRank:
         )
 
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
             )
             == 1
@@ -432,7 +440,7 @@ class TestCompatibilityRank:
         )
 
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
             )
             == 1
@@ -451,7 +459,7 @@ class TestCompatibilityRank:
         # tray per material rather than a tool-to-tray map. This ranked as
         # unproven for every multi-material file on every such printer.
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(artifact.id), snapshot_for(db_session, artifact)
             )
             == 0
@@ -467,7 +475,7 @@ class TestCompatibilityRank:
         self._declare(db_session, printer, operator, ["PLA", "PETG"])
 
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(artifact.id), snapshot_for(db_session, artifact)
             )
             == 2
@@ -485,7 +493,7 @@ class TestCompatibilityRank:
         )
 
         assert (
-            fleet._compatibility_rank(
+            printer_fit.compatibility_rank(
                 printer, int(artifact.id), snapshot_for(db_session, artifact)
             )
             == 1
@@ -494,19 +502,49 @@ class TestCompatibilityRank:
 
 class TestAmsFeedHolds:
     @pytest.mark.parametrize(
-        ("weights", "synced", "expected"),
+        ("trays", "weights", "synced", "expected"),
         [
-            pytest.param({0: 5.0}, True, None, id="one-filament"),
+            pytest.param(["0:0", "0:1"], {0: 5.0}, True, None, id="one-filament"),
             pytest.param(
-                {0: 5.0, 1: 5.0}, True, FeedHoldReason.REQUIRED, id="several-filaments"
+                ["0:0", "0:1"],
+                {0: 5.0, 1: 5.0},
+                True,
+                FeedHoldReason.REQUIRED,
+                id="several-filaments",
             ),
-            pytest.param({}, True, FeedHoldReason.STATE_UNKNOWN, id="unread-plate"),
-            pytest.param({0: 5.0, 1: 5.0}, False, None, id="ams-not-synced"),
+            pytest.param(
+                ["0:0", "0:1", "128:0"],
+                {0: 5.0, 1: 5.0},
+                True,
+                FeedHoldReason.REQUIRED,
+                id="several-filaments-beside-an-ams-ht",
+            ),
+            pytest.param(
+                ["128:0", "129:0"], {0: 5.0}, True, None, id="one-filament-only-ams-ht"
+            ),
+            pytest.param(
+                ["128:0", "129:0"],
+                {0: 5.0, 1: 5.0},
+                True,
+                FeedHoldReason.UNSUPPORTED,
+                id="several-filaments-only-ams-ht",
+            ),
+            pytest.param(
+                ["0:0", "0:1"],
+                {},
+                True,
+                FeedHoldReason.STATE_UNKNOWN,
+                id="unread-plate",
+            ),
+            pytest.param(
+                ["0:0", "0:1"], {0: 5.0, 1: 5.0}, False, None, id="ams-not-synced"
+            ),
         ],
     )
     def test_asks_for_the_trays_a_plate_cannot_guess(
         self,
         db_session: Session,
+        trays: list[str],
         weights: dict[int, float | None],
         synced: bool,
         expected: FeedHoldReason | None,
@@ -517,11 +555,11 @@ class TestAmsFeedHolds:
             status=PrinterStatus.READY,
             provider_material_sync_enabled=synced,
         )
-        for tray in range(2):
+        for tray in trays:
             build_material_slot(
                 db_session,
                 printer,
-                slot_key=f"ams:0:{tray}",
+                slot_key=f"ams:{tray}",
                 source=MaterialSource.BAMBU_AMS,
             )
         file = build_file(
@@ -543,3 +581,285 @@ class TestAmsFeedHolds:
         )
 
         assert (chosen.id if chosen else None, reason) == (printer.id, expected)
+
+
+def ask(
+    session: Session,
+    file: File,
+    strategy: RoutingStrategy = RoutingStrategy.LEAST_BUSY,
+    printer: Printer | None = None,
+    **options,
+) -> tuple[str | None, str | None]:
+    """The printer the queue picks, by name, with the reason it gives."""
+    chosen, reason = fleet.choose_printer(
+        session,
+        strategy,
+        printer.id if printer is not None else None,
+        snapshot=snapshot_for(session, file),
+        file_id=file.id,
+        **options,
+    )
+    return (chosen.name if chosen is not None else None, reason)
+
+
+class TestSlicedForAnotherMachine:
+    """A G-code follows the travel and the start code of one machine."""
+
+    @pytest.fixture
+    def file(self, db_session: Session) -> File:
+        return build_printable(db_session, build_model(db_session), machine="Voron 2.4")
+
+    @pytest.fixture
+    def mk4(self, db_session: Session) -> Printer:
+        return build_free_printer(db_session, "Prusa", group="room", is_default=True)
+
+    @pytest.fixture
+    def voron(self, db_session: Session) -> Printer:
+        return build_free_printer(
+            db_session, "Voron", machine="Voron 2.4", group="room"
+        )
+
+    @pytest.mark.parametrize(
+        "routing",
+        [
+            pytest.param({"strategy": RoutingStrategy.LEAST_BUSY}, id="least-busy"),
+            pytest.param(
+                {"strategy": RoutingStrategy.LEAST_BUSY, "target_group": "room"},
+                id="group",
+            ),
+            pytest.param(
+                {
+                    "strategy": RoutingStrategy.LEAST_BUSY,
+                    "compatibility_policy": CompatibilityPolicy.ALLOW_MISMATCH,
+                },
+                id="mismatch-allowed",
+            ),
+        ],
+    )
+    def test_least_busy_skips_the_printer_the_file_was_not_sliced_for(
+        self, db_session: Session, file: File, mk4: Printer, voron: Printer, routing
+    ) -> None:
+        for _ in range(2):
+            build_print_job(db_session, file, printer=voron)
+
+        assert ask(db_session, file, **routing) == ("Voron", None)
+
+    def test_least_busy_waits_for_the_busy_printer_of_that_machine(
+        self, db_session: Session, file: File, mk4: Printer, voron: Printer
+    ) -> None:
+        voron.status = PrinterStatus.PRINTING
+        db_session.commit()
+
+        assert ask(db_session, file) == (None, "no_machine_compatible_printer")
+
+    def test_a_group_without_that_machine_takes_nothing(
+        self, db_session: Session, file: File, mk4: Printer, voron: Printer
+    ) -> None:
+        voron.group = "elsewhere"
+        db_session.commit()
+
+        assert ask(db_session, file, target_group="room") == (
+            None,
+            "no_machine_compatible_printer",
+        )
+
+    def test_a_fleet_without_a_free_printer_reports_that_first(
+        self, db_session: Session, file: File, mk4: Printer, voron: Printer
+    ) -> None:
+        for printer in (mk4, voron):
+            printer.status = PrinterStatus.PRINTING
+        db_session.commit()
+
+        assert ask(db_session, file) == (None, "no_eligible_printer")
+
+    @pytest.mark.parametrize("policy", list(CompatibilityPolicy))
+    def test_the_default_printer_of_another_machine_is_refused(
+        self,
+        db_session: Session,
+        file: File,
+        mk4: Printer,
+        voron: Printer,
+        policy: CompatibilityPolicy,
+    ) -> None:
+        assert ask(
+            db_session, file, RoutingStrategy.DEFAULT, compatibility_policy=policy
+        ) == (None, "no_machine_compatible_printer")
+
+    def test_a_named_match_goes_before_a_printer_without_a_model(
+        self, db_session: Session, file: File, voron: Printer
+    ) -> None:
+        build_free_printer(db_session, "Nameless", machine=None)
+        build_print_job(db_session, file, printer=voron)
+
+        assert ask(db_session, file) == ("Voron", None)
+
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            pytest.param({"materials": ()}, id="no-material"),
+            pytest.param({"materials": (), "nozzle_mm": None}, id="no-facts"),
+        ],
+    )
+    def test_the_machine_counts_when_nothing_else_is_known(
+        self, db_session: Session, mk4: Printer, voron: Printer, facts
+    ) -> None:
+        file = build_printable(
+            db_session, build_model(db_session), machine="Voron 2.4", **facts
+        )
+        build_print_job(db_session, file, printer=voron)
+
+        assert ask(db_session, file) == ("Voron", None)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("Ender-3", id="nobody-goes-by-it"),
+            pytest.param(None, id="not-recorded"),
+            pytest.param("  ", id="blank"),
+        ],
+    )
+    def test_a_name_no_printer_goes_by_excludes_none(
+        self, db_session: Session, mk4: Printer, voron: Printer, name: str | None
+    ) -> None:
+        file = build_printable(db_session, build_model(db_session), machine=name)
+        build_print_job(db_session, file, printer=voron)
+
+        assert ask(db_session, file) == ("Prusa", None)
+
+    def test_a_trashed_printer_lends_its_name_to_nobody(
+        self, db_session: Session, file: File, mk4: Printer
+    ) -> None:
+        build_printer(db_session, model_name="Voron 2.4", trashed=True)
+
+        assert ask(db_session, file) == ("Prusa", None)
+
+    @pytest.mark.parametrize(
+        ("policy", "confirm", "expected"),
+        [
+            pytest.param(
+                CompatibilityPolicy.SAFE,
+                True,
+                "material_mismatch_confirmation_required",
+                id="safe",
+            ),
+            pytest.param(
+                CompatibilityPolicy.ALLOW_MISMATCH,
+                False,
+                "material_mismatch_confirmation_required",
+                id="allowed-without-asking",
+            ),
+            pytest.param(
+                CompatibilityPolicy.ALLOW_MISMATCH, True, None, id="confirmed"
+            ),
+        ],
+    )
+    def test_a_chosen_printer_of_another_machine_needs_confirmation(
+        self,
+        db_session: Session,
+        file: File,
+        mk4: Printer,
+        voron: Printer,
+        policy: CompatibilityPolicy,
+        confirm: bool,
+        expected: str | None,
+    ) -> None:
+        evidence = materials.compatibility_for_printer(
+            db_session, int(file.id), int(mk4.id)
+        ).compatibility_confirmation
+
+        answer = ask(
+            db_session,
+            file,
+            RoutingStrategy.MANUAL,
+            mk4,
+            compatibility_policy=policy,
+            confirmation=evidence if confirm else None,
+        )
+
+        assert evidence is not None
+        assert answer == ("Prusa", expected)
+
+    def test_a_confirmation_is_for_one_printer(
+        self, db_session: Session, file: File, mk4: Printer, voron: Printer
+    ) -> None:
+        other = build_free_printer(db_session, "Second Prusa")
+        evidence = materials.compatibility_for_printer(
+            db_session, int(file.id), int(mk4.id)
+        ).compatibility_confirmation
+
+        assert ask(
+            db_session,
+            file,
+            RoutingStrategy.MANUAL,
+            other,
+            compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+            confirmation=evidence,
+        ) == ("Second Prusa", "material_mismatch_confirmation_required")
+
+
+class TestStationWithoutSlotChoice:
+    """A CFS prints one filament. For several, PrintStash cannot name its slots."""
+
+    @pytest.fixture
+    def cfs(self, db_session: Session) -> Printer:
+        return with_cfs(db_session, build_printer(db_session, "K2"))
+
+    @pytest.mark.parametrize("strategy", ["manual", "least_busy"])
+    @pytest.mark.parametrize(
+        ("filaments", "expected"),
+        [
+            pytest.param(("PLA",), None, id="one"),
+            pytest.param(("PLA", "PETG"), FeedHoldReason.UNSUPPORTED, id="several"),
+            pytest.param((), FeedHoldReason.STATE_UNKNOWN, id="not-recorded"),
+        ],
+    )
+    def test_holds_what_it_cannot_feed(
+        self,
+        db_session: Session,
+        cfs: Printer,
+        strategy: str,
+        filaments: tuple[str, ...],
+        expected: FeedHoldReason | None,
+    ) -> None:
+        file = build_printable(
+            db_session, build_model(db_session), machine=None, materials=filaments
+        )
+
+        assert ask(
+            db_session, file, RoutingStrategy(strategy), cfs, check_feeds=True
+        ) == ("K2", expected)
+
+    @pytest.mark.parametrize("busy", [False, True])
+    def test_another_printer_takes_the_file(
+        self, db_session: Session, cfs: Printer, busy: bool
+    ) -> None:
+        file = build_printable(
+            db_session, build_model(db_session), machine=None, materials=("PLA", "PETG")
+        )
+        other = build_free_printer(db_session, "Two feeds", materials=("PLA", "PETG"))
+        if busy:
+            other.status = PrinterStatus.PRINTING
+            db_session.commit()
+
+        assert ask(db_session, file, check_feeds=True) == (
+            (None, "no_eligible_printer") if busy else ("Two feeds", None)
+        )
+
+    @pytest.mark.parametrize(
+        ("printer", "slot"),
+        [
+            pytest.param(
+                {"provider_material_sync_enabled": False}, {}, id="sync-turned-off"
+            ),
+            pytest.param({}, {"observed_at": None}, id="never-observed"),
+        ],
+    )
+    def test_slots_that_are_not_current_exclude_nothing(
+        self, db_session: Session, printer, slot
+    ) -> None:
+        with_cfs(db_session, build_printer(db_session, "K2", **printer), **slot)
+        file = build_printable(
+            db_session, build_model(db_session), machine=None, materials=("PLA", "PETG")
+        )
+
+        assert ask(db_session, file, check_feeds=True) == ("K2", None)

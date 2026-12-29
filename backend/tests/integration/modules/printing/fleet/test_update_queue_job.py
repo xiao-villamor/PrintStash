@@ -33,14 +33,18 @@ from app.db.models import (
     PrintJobState,
     RestoreHoldReason,
     RoutingStrategy,
+    SpoolReservationPlan,
     User,
 )
-from app.modules.printing import fleet, restored_jobs
+from app.modules.printing import fleet, printer_jobs, restored_jobs
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
-from tests.factories import build_printer
+from tests.factories import build_model, build_printer
+from tests.factories.printable import build_free_printer, build_printable
 from tests.integration.modules.printing.fleet.conftest import (
+    evidence_for,
     load_manual_state,
     requiring,
+    with_cfs,
 )
 
 
@@ -209,6 +213,139 @@ class TestUpdateQueueJob:
                 ),
                 operator,
             )
+
+
+class TestFileOfAnotherMachine:
+    def test_a_reroute_onto_another_machine_asks_first(
+        self,
+        db_session: Session,
+        operator: User,
+        mk4: Printer,
+        voron: Printer,
+        voron_gcode: File,
+    ) -> None:
+        job = _queue(db_session, voron_gcode, voron, operator)
+        move = QueueJobUpdate(
+            strategy=RoutingStrategy.MANUAL,
+            printer_id=mk4.id,
+            compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+        )
+
+        with pytest.raises(
+            fleet.FleetError, match="material_mismatch_confirmation_required"
+        ):
+            fleet.update_queue_job(db_session, int(job.id), move, operator)
+        db_session.rollback()
+        confirmed = move.model_copy(
+            update={
+                "compatibility_confirmation": evidence_for(db_session, voron_gcode, mk4)
+            }
+        )
+        moved = fleet.update_queue_job(db_session, int(job.id), confirmed, operator)
+
+        assert (moved.printer_id, moved.blocked_reason) == (mk4.id, None)
+
+    def test_an_edit_that_keeps_the_printer_keeps_the_answer(
+        self, db_session: Session, operator: User, mk4: Printer, voron_gcode: File
+    ) -> None:
+        job = self._accepted(db_session, operator, mk4, voron_gcode)
+
+        fleet.update_queue_job(
+            db_session,
+            int(job.id),
+            QueueJobUpdate(
+                strategy=RoutingStrategy.MANUAL,
+                printer_id=mk4.id,
+                priority=JobPriority.RUSH,
+            ),
+            operator,
+        )
+
+        assert self._saved(db_session, job) == evidence_for(
+            db_session, voron_gcode, mk4
+        )
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param(
+                {"strategy": RoutingStrategy.LEAST_BUSY}, id="automatic-route"
+            ),
+            pytest.param({"printer": "second"}, id="other-printer"),
+        ],
+    )
+    def test_an_answer_does_not_follow_the_job_elsewhere(
+        self,
+        db_session: Session,
+        operator: User,
+        mk4: Printer,
+        voron: Printer,
+        voron_gcode: File,
+        change,
+    ) -> None:
+        job = self._accepted(db_session, operator, mk4, voron_gcode)
+        target = (
+            {"strategy": RoutingStrategy.MANUAL, "printer_id": voron.id}
+            if "printer" in change
+            else change
+        )
+
+        moved = fleet.update_queue_job(
+            db_session, int(job.id), QueueJobUpdate(**target), operator
+        )
+
+        assert moved.printer_id == voron.id
+        assert self._saved(db_session, job) is None
+
+    @staticmethod
+    def _accepted(session: Session, user: User, printer: Printer, file: File):
+        return fleet.enqueue_job(
+            session,
+            QueueJobCreate(
+                file_id=file.id,
+                strategy=RoutingStrategy.MANUAL,
+                printer_id=printer.id,
+                compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+                compatibility_confirmation=evidence_for(session, file, printer),
+            ),
+            user,
+        )
+
+    @staticmethod
+    def _saved(session: Session, job) -> str | None:
+        plan = session.get(SpoolReservationPlan, job.id)
+        return plan.compatibility_confirmation if plan is not None else None
+
+
+class TestJobHeldByAStation:
+    @pytest.mark.parametrize("filaments", [("PLA", "PETG"), ()])
+    def test_another_printer_clears_the_hold(
+        self, db_session: Session, operator: User, filaments: tuple[str, ...]
+    ) -> None:
+        station = build_printer(db_session, "K2")
+        other = build_free_printer(
+            db_session, "Two feeds", machine=None, materials=("PLA", "PETG")
+        )
+        file = build_printable(
+            db_session, build_model(db_session), machine=None, materials=filaments
+        )
+        job = _queue(db_session, file, station, operator)
+        with_cfs(db_session, station)
+        claimed = printer_jobs._claim_next_sync()
+        db_session.refresh(job)
+        held = job.hold_reason
+
+        fleet.update_queue_job(
+            db_session,
+            int(job.id),
+            QueueJobUpdate(strategy=RoutingStrategy.MANUAL, printer_id=other.id),
+            operator,
+        )
+
+        claim = printer_jobs._claim_next_sync()
+        assert claimed is None
+        assert held in (FeedHoldReason.UNSUPPORTED, FeedHoldReason.STATE_UNKNOWN)
+        assert claim is not None and claim.job_id == job.id
 
 
 class TestRestoredJob:

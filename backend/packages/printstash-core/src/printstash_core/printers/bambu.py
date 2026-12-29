@@ -9,6 +9,7 @@ import logging
 import socket
 import ssl
 import threading
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from ftplib import FTP_TLS, error_perm, error_reply, error_temp
 from functools import partial
@@ -18,7 +19,7 @@ from typing import Any
 from urllib.parse import quote, unquote, urlparse
 from uuid import uuid4
 
-from .bambu_ams import AmsReader, tray_name
+from .bambu_ams import AmsReader
 from .bambu_answers import (
     IDLE_STATES,
     Doubt,
@@ -37,12 +38,18 @@ from .bambu_controls import (
     stop_command,
 )
 from .bambu_device import (
+    chamber_temperature,
     developer_mode,
     reported_device,
     reported_firmware,
     version_request,
 )
-from .bambu_families import family_capabilities, family_of, start_block
+from .bambu_families import (
+    family_capabilities,
+    family_of,
+    has_chamber_sensor,
+    start_block,
+)
 from .bambu_faults import FaultReader
 from .bambu_feeds import (
     ProjectFeeds,
@@ -54,7 +61,11 @@ from .bambu_feeds import (
     supported_printer,
     tray_state,
 )
-from .bambu_run_state import RunEnding, cancelled_at_the_printer
+from .bambu_run_state import (
+    FAILURE_GRACE_S,
+    RunEnding,
+    cancelled_at_the_printer,
+)
 from .bambu_stage import StageReader
 from .bambu_start_options import start_option_fields
 from .bambu_storage import (
@@ -173,6 +184,7 @@ class BambuClient:
         sequence_id_factory: Callable[[], str] | None = None,
         logger: logging.Logger | None = None,
         answer_timeout: float = 10.0,
+        failure_grace: float = FAILURE_GRACE_S,
     ) -> None:
         self.config = config
         self.capabilities = family_capabilities(config.serial, type(self).capabilities)
@@ -187,7 +199,7 @@ class BambuClient:
         self._request_topic = f"device/{self.serial}/request"
         self._report_topic = f"device/{self.serial}/report"
         self._material_slots: dict[str, dict[str, Any]] = {}
-        self._run_ending = RunEnding()
+        self._run_ending = RunEnding(failure_grace)
         self._stage = StageReader()
         self._faults = FaultReader()
         self._ams = AmsReader()
@@ -738,12 +750,19 @@ class BambuClient:
                 code="operation_not_supported_for_provider",
             )
 
-    def _normalize_status(self, report: dict[str, Any]) -> dict[str, Any]:
+    def _normalize_status(
+        self, report: dict[str, Any], *, hold_failure: bool = False
+    ) -> dict[str, Any]:
+        """Translate one report. ``hold_failure`` waits for a late cancellation."""
         print_report = report.get("print", {})
         status: dict[str, Any] = {}
         print_stats: dict[str, Any] = dict(self._stage.follow(print_report))
         error = print_report.get("print_error")
-        run_state = self._run_ending.follow(print_report.get("gcode_state"), error)
+        run_state = self._run_ending.follow(
+            print_report.get("gcode_state"), error, now=time.monotonic()
+        )
+        if not hold_failure and self._run_ending.settle():
+            run_state = "failed"
         if run_state is not None:
             print_stats["state"] = self._STATE_TO_MOONRAKER.get(run_state, run_state)
         gcode_file = print_report.get("gcode_file")
@@ -771,7 +790,9 @@ class BambuClient:
             }
         if isinstance(print_report.get("sdcard"), bool):
             status["bambu_storage"] = {"card_present": print_report["sdcard"]}
-        chamber = telemetry_number(print_report.get("chamber_temper"))
+        chamber = chamber_temperature(
+            print_report, sensor=has_chamber_sensor(self.serial)
+        )
         if chamber is not None:
             status[CHAMBER_SENSOR] = {"temperature": chamber}
         if "print_error" in print_report:
@@ -909,8 +930,9 @@ class BambuClient:
                 )
             self._material_slots[key] = slot
 
-    @staticmethod
-    def _normalize_ams_slots(print_report: dict[str, Any]) -> list[dict[str, Any]]:
+    def _normalize_ams_slots(
+        self, print_report: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         slots: list[dict[str, Any]] = []
         units = ams_units(print_report)
         if units is not None:
@@ -935,7 +957,7 @@ class BambuClient:
                     slots.append(
                         {
                             "slot_key": f"ams:{unit_id}:{tray_id}",
-                            "label": tray_name(unit_id, tray_id),
+                            "label": self._ams.tray_name(unit_id, tray_id),
                             "tool_key": "tool0",
                             **tray_state(tray, physically_present=present),
                         }
@@ -979,7 +1001,9 @@ class BambuClient:
             for slot in slots
         ]
 
-    def _normalize_project_request(self, report: dict[str, Any]) -> dict[str, Any]:
+    def _normalize_project_request(
+        self, report: dict[str, Any], *, hold_failure: bool = False
+    ) -> dict[str, Any]:
         """Extract a best-effort FTPS capture hint from project_file traffic."""
 
         print_request = report.get("print", {})
@@ -993,7 +1017,7 @@ class BambuClient:
             or print_request.get("file")
             or print_request.get("gcode_file")
         )
-        normalized = self._normalize_status(report)
+        normalized = self._normalize_status(report, hold_failure=hold_failure)
         if candidate:
             normalized.setdefault("print_stats", {})["external_artifact_path"] = str(
                 candidate
@@ -1289,10 +1313,38 @@ class BambuClient:
         first_status = asyncio.Event()
         disconnected = asyncio.Event()
         connection_error: list[ProviderError] = []
+        failure = {"print_stats": {"state": self._STATE_TO_MOONRAKER["failed"]}}
+        failure_timer: asyncio.TimerHandle | None = None
 
-        async def dispatch(status: dict[str, Any]) -> None:
-            if not disconnected.is_set():
-                await on_status(status)
+        async def dispatch(*statuses: dict[str, Any]) -> None:
+            for status in statuses:
+                if not disconnected.is_set():
+                    await on_status(status)
+
+        def publish(*statuses: dict[str, Any]) -> None:
+            future = asyncio.run_coroutine_threadsafe(dispatch(*statuses), loop)
+            future.add_done_callback(
+                lambda result: (
+                    loop.call_soon_threadsafe(first_status.set)
+                    if result.exception() is None
+                    else self._logger.warning(
+                        "bambu status callback failed: %s", result.exception()
+                    )
+                )
+            )
+
+        def watch_failure() -> None:
+            nonlocal failure_timer
+            if failure_timer is None:
+                tell_failure_in_time()
+
+        def tell_failure_in_time() -> None:
+            nonlocal failure_timer
+            failure_timer = None
+            if left := self._run_ending.held_for(time.monotonic()):
+                failure_timer = loop.call_later(left, tell_failure_in_time)
+            elif self._run_ending.settle():
+                publish(failure)
 
         def on_disconnect(*_args: object) -> None:
             loop.call_soon_threadsafe(disconnected.set)
@@ -1340,21 +1392,20 @@ class BambuClient:
             # which is the only topic this persistent session subscribes to.
             # Prefer that shape regardless of topic, then fall back to the
             # ordinary status normalizer for all other printer reports.
-            normalized = self._normalize_project_request(body)
-            if not normalized:
-                normalized = self._normalize_status(body)
-            if not normalized:
-                return
-            future = asyncio.run_coroutine_threadsafe(dispatch(normalized), loop)
-            future.add_done_callback(
-                lambda result: (
-                    loop.call_soon_threadsafe(first_status.set)
-                    if result.exception() is None
-                    else self._logger.warning(
-                        "bambu status callback failed: %s", result.exception()
-                    )
-                )
+            told = (
+                [failure]
+                if self._run_ending.leaves_failure(body["print"].get("gcode_state"))
+                else []
             )
+            normalized = self._normalize_project_request(
+                body, hold_failure=True
+            ) or self._normalize_status(body, hold_failure=True)
+            if normalized:
+                told.append(normalized)
+            if told:
+                publish(*told)
+            if self._run_ending.held_for(time.monotonic()) is not None:
+                loop.call_soon_threadsafe(watch_failure)
 
         client = self._mqtt_client()
         client.on_connect = on_connect
@@ -1383,11 +1434,15 @@ class BambuClient:
                 )
                 stopped.cancel()
                 dropped.cancel()
+            if self._run_ending.settle():
+                await on_status(failure)
             if disconnected.is_set() and not stop_event.is_set():
                 raise ProviderError(
                     "bambu_mqtt_disconnected", code="provider_transport_error"
                 )
         finally:
+            if failure_timer is not None:
+                failure_timer.cancel()
             try:
                 client.disconnect()
             finally:

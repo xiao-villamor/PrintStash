@@ -84,7 +84,7 @@ def notices(db_session: Session):
         return [
             {
                 key: context[key]
-                for key in ("need", "cause", "waiting")
+                for key in ("need", "cause", "fault_code", "waiting")
                 if key in context
             }
             for context in contexts
@@ -246,6 +246,74 @@ class TestPaused:
         report("paused", stage=PrintStage.PAUSED_FILAMENT_RUNOUT)
 
         assert notices() == [{"need": "paused", "cause": "the filament ran out"}]
+
+    @pytest.mark.parametrize(
+        ("error", "code", "cause"),
+        [
+            pytest.param(0x0500808F, "0500_808F", None, id="meaning-unknown"),
+            pytest.param(
+                0x05008051,
+                "0500_8051",
+                "the build plate is not the one the file was sliced for",
+                id="other-plate",
+            ),
+            pytest.param(0x07008011, "0700_8011", "the filament ran out", id="ran-out"),
+        ],
+    )
+    def test_a_pause_without_a_cause_names_the_error_of_the_print(
+        self, hub, printer, running, notices, error, code, cause
+    ) -> None:
+        stats = {"stage": PrintStage.HOMING, "message": error}
+
+        hub._sync_active_job_db(printer.id, "paused", FILE, 0.4, stats)
+
+        assert notices() == [{"need": "paused", "cause": cause, "fault_code": code}]
+
+    def test_the_cause_of_the_stage_wins_over_the_error(
+        self, hub, printer, running, notices
+    ) -> None:
+        stats = {"stage": PrintStage.PAUSED_COVER_OPEN, "message": 0x05008051}
+
+        hub._sync_active_job_db(printer.id, "paused", FILE, 0.4, stats)
+
+        assert notices() == [{"need": "paused", "cause": "the cover is open"}]
+
+    def test_an_error_is_news_after_pressing_pause(
+        self, press, report, notices
+    ) -> None:
+        press("pause")
+
+        report("paused", message=0x0500808F)
+
+        assert notices() == [
+            {"need": "paused", "cause": None, "fault_code": "0500_808F"}
+        ]
+
+    def test_the_code_of_a_cancellation_is_not_a_fault(
+        self, hub, printer, running, notices
+    ) -> None:
+        hub._sync_active_job_db(
+            printer.id, "paused", FILE, 0.4, {"message": 0x0300400C}
+        )
+
+        assert notices() == [{"need": "paused", "cause": None}]
+
+    def test_the_message_of_another_provider_is_not_read_as_a_code(
+        self, hub, db_session, artifact, notices
+    ) -> None:
+        voron = build_printer(db_session, provider=PrinterProvider.MOONRAKER)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=voron,
+            state=PrintJobState.PRINTING,
+            remote_filename=FILE,
+            started_at=utcnow(),
+        )
+
+        hub._sync_active_job_db(voron.id, "paused", FILE, 0.4, {"message": "83886223"})
+
+        assert notices() == [{"need": "paused", "cause": None}]
 
 
 class TestReleaseBed:

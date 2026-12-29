@@ -8,7 +8,12 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from .bambu_feeds import hex_bits
-from .models import PrinterLight, SpeedProfile, telemetry_counter
+from .models import (
+    PrinterLight,
+    SpeedProfile,
+    telemetry_counter,
+    telemetry_number,
+)
 
 _FIRMWARE = re.compile(r"0\d(?:\.\d\d){3}")
 _SIGNAL = re.compile(r"(-\d{1,3})\s*dBm")
@@ -20,6 +25,7 @@ LIGHT_NODES = MappingProxyType(
     }
 )
 _LIGHT_MODES = MappingProxyType({"on": True, "off": False})
+_PACKED_READING = 0xFFFF
 
 
 class DeveloperMode(StrEnum):
@@ -65,6 +71,28 @@ def reported_lights(report: Mapping[str, object]) -> dict[PrinterLight, bool]:
 def speed_profile(report: Mapping[str, object]) -> SpeedProfile | None:
     level = telemetry_counter(report.get("spd_lvl"))
     return None if level is None else SPEED_LEVELS.get(level)
+
+
+def controlled_chamber_degrees(value: object) -> int | None:
+    """The reading in a chamber control field, which can carry its target above it."""
+    packed = telemetry_counter(value)
+    return None if packed is None else packed & _PACKED_READING
+
+
+def chamber_temperature(report: Mapping[str, object], *, sensor: bool) -> float | None:
+    """The chamber in degrees Celsius, or None when the report measures none.
+
+    Machines with chamber control report it apart. The older field is a constant
+    on the models without a ``sensor``.
+    """
+    control: object = report
+    for part in ("device", "ctc", "info"):
+        control = control.get(part) if isinstance(control, Mapping) else None
+    if isinstance(control, Mapping) and "temp" in control:
+        reading: float | None = controlled_chamber_degrees(control["temp"])
+    else:
+        reading = telemetry_number(report.get("chamber_temper")) if sensor else None
+    return reading if reading is not None and -30 <= reading <= 120 else None
 
 
 def version_request(sequence_id: str) -> dict[str, object]:

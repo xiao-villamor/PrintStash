@@ -32,16 +32,14 @@ test.describe("print", () => {
       await setup
         .getByRole("textbox", { name: "Moonraker URL", exact: true })
         .fill(workflow.installation.emulator);
+      await expect(
+        setup.getByRole("checkbox", {
+          name: "Wait until someone removes the part before the next print",
+        }),
+      ).toBeChecked();
       await setup.getByRole("button", { name: "Add printer" }).click();
       await page.getByRole("link", { name: printer, exact: true }).click();
       await expect(page).toHaveURL(/\/printers\/\d+$/);
-    });
-
-    await workflow.step(page, "Require the release of its bed", async () => {
-      await page.getByRole("tab", { name: "Settings", exact: true }).click();
-      await page.getByRole("switch", { name: "Require operator release" }).click();
-      await page.getByRole("button", { name: "Save changes", exact: true }).click();
-      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     });
 
     const queue = async () => {
@@ -89,7 +87,7 @@ test.describe("print", () => {
       recent
         .getByText(new RegExp(`^#${id} ·`))
         .locator("xpath=ancestor::*[.//button][1]")
-        .getByRole("button", { name: "Release", exact: true });
+        .getByRole("button", { name: "Release only", exact: true });
     const openRecent = async () => {
       await page.goto("/printers?tab=queue");
       await page.getByRole("button", { name: "Recent", exact: true }).click();

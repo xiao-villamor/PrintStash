@@ -415,7 +415,7 @@ class CrealityLanClient(MonitoringClient):
                 asyncio.timeout(self._timeout),
                 self._connection(self._timeout) as socket,
             ):
-                greeting = await _greeting(socket)
+                greeting = await _receive(socket)
         except TimeoutError:
             raise ProviderError("creality_timeout", code="provider_timeout") from None
         except WebSocketException, OSError, ValueError:

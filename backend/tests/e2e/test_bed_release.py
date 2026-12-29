@@ -132,6 +132,14 @@ class Bench:
         )
         return job.id
 
+    async def beds_waiting(self) -> list[dict[str, Any]]:
+        """The prints whose bed the queue asks a person to clear."""
+        response = await self.api.get(QUEUE, headers=self.headers)
+        assert response.is_success, response.text
+        return [
+            row for row in response.json() if row["operator_gate_state"] == "pending"
+        ]
+
     async def assert_waits_for_release(self, finished: int, following: int) -> None:
         assert self.job(finished).operator_gate_state is OperatorGateState.PENDING
         assert await _dispatch() is None
@@ -185,6 +193,21 @@ class TestBedRelease:
 
         assert bench.job(first).state is PrintJobState.COMPLETED
         await bench.assert_waits_for_release(first, following)
+
+    async def test_waits_after_a_print_started_at_the_printer(self, bench):
+        """Its file is unknown here, so the release cannot lean on a Model."""
+        following = await bench.enqueue("Next plate")
+        bench.device.start("made-at-the-printer.gcode")
+        await bench.report()
+        bench.finish_print()
+        await bench.report()
+
+        waiting = await bench.beds_waiting()
+
+        assert [row["remote_filename"] for row in waiting] == [
+            "made-at-the-printer.gcode"
+        ]
+        await bench.assert_waits_for_release(waiting[0]["id"], following)
 
     async def test_waits_after_a_running_print_vanishes(self, bench):
         first = await bench.enqueue("First plate")
@@ -309,6 +332,28 @@ class TestBedRelease:
             printer=build_printer(bench.session, name="Other printer"),
             state=PrintJobState.COMPLETED,
             source="vault",
+            started_at=started,
+            finished_at=started + timedelta(hours=1),
+            operator_gate_state=OperatorGateState.RELEASED,
+        )
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+        following = await bench.enqueue("Next plate")
+
+        await bench.assert_waits_for_release(vanished, following)
+
+    async def test_a_later_print_started_at_the_printer_does_not_clear_the_bed(
+        self, bench, work_engine
+    ):
+        vanished = bench.vanished_print("Old plate", days_ago=90)
+        started = utcnow() - timedelta(days=1)
+        build_print_job(
+            bench.session,
+            a_gcode_artifact(bench.session, "At the printer"),
+            printer=bench.session.get_one(Printer, bench.printer_id),
+            state=PrintJobState.COMPLETED,
+            source="external",
             started_at=started,
             finished_at=started + timedelta(hours=1),
             operator_gate_state=OperatorGateState.RELEASED,

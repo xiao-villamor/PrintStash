@@ -43,19 +43,28 @@ interface SlotBanks {
   other: MaterialSlotRead[];
 }
 
-function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | null {
+function namedByModel(label: string): { name: string; place: string } | null {
+  const [, name, place] = /^(AMS .+)-(\d+)$/.exec(label) ?? [];
+  return name && place ? { name, place } : null;
+}
+
+function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPosition | null {
   const [, unit, position] = /^(?:ams|qidi_box|creality_cfs):([^:]+):([^:]+)$/.exec(slot_key) ?? [];
   if (!unit || !position) return null;
   const bank = `${source}:${unit}`;
   switch (source) {
-    case "bambu_ams":
+    case "bambu_ams": {
+      const model = namedByModel(label);
       return {
         bank,
         unit,
-        name: uiText("AMS {value1}", { value1: amsName(unit) }),
+        name: model?.name ?? uiText("AMS {value1}", { value1: amsName(unit) }),
         position,
-        label: amsTrayName(unit, position),
+        label: model
+          ? uiText("Slot {value1}", { value1: model.place })
+          : amsTrayName(unit, position),
       };
+    }
     case "qidi_box":
       return {
         bank,

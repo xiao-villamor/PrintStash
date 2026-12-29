@@ -17,6 +17,10 @@ for published builds.
   by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
+- A print PrintStash learns about only from the printer's history does not hold
+  the bed. See [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- Until a Creality CFS reconnects after a restart, the queue cannot see it and
+  may start a file with several filaments.
 - Moonraker manual extrusion is available for the active primary extruder
   once Klipper reports it can extrude. Hardware limits can reduce available
   travel or extrusion below PrintStash's per-command limits. Klipper's
@@ -42,6 +46,8 @@ for published builds.
   are implemented, not tested on a printer. A model that takes only unencrypted
   file transfers cannot receive files. PrintStash does not fall back to
   sending projects in clear text.
+- A filament cannot be assigned to an AMS HT tray. Assigning normal AMS trays
+  beside one has not been tried on a printer.
 - Bambu internal memory, manual motion and measured filament consumption are not
   supported.
 - A [3MF export](multipart-builds.md#export-a-set-as-one-3mf) fills one bed and holds geometry only.
@@ -351,9 +357,10 @@ for published builds.
   separate "printer back online" event.
 - A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see
   the print end. Cancelled prints get none, except when cancelled
-  during the final filament unloading. A Bambu Lab printer that
-  does not report its final filament unloading is photographed after the bed has
-  moved. Webhooks receive photo details, not the image.
+  once a Bambu Lab printer had begun to finish it. On Bambu models that do not
+  report the final filament unloading, such as the A1, the photo before the bed
+  moves has not been tried on a printer. Webhooks receive photo details, not the
+  image.
 - [Failure alerts](failure-alerts.md) recognize loose filament only. They can
   miss a failure or be wrong, and need a lit, steady camera.
 - An auto-disabled channel is not re-enabled automatically and does not raise a

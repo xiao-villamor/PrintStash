@@ -689,6 +689,26 @@ class TestPreview:
                 reason=CheapestUnavailable.PICK_PRINTER
             )
 
+    def test_automatic_routing_prices_only_the_machine_the_file_was_sliced_for(
+        self, db_session: Session
+    ) -> None:
+        artifact = a_gcode_artifact(db_session, "Voron cube")
+        build_metadata(
+            db_session, artifact, estimated_time_s=7200, printer_model="Voron 2.4"
+        )
+        voron = build_printer(db_session, model_name="Voron 2.4")
+        build_printer(db_session, model_name="MK4")
+        build_energy_tariff(db_session, voron, NIGHT_RATE)
+
+        shown = start_schedule.preview(
+            db_session,
+            StartTarget(artifact.id, None, RoutingStrategy.LEAST_BUSY, None, None),
+            MORNING,
+        )
+
+        assert isinstance(shown, CheapestStart)
+        assert shown.start_at == NIGHT
+
 
 @pytest.mark.usefixtures("evening")
 class TestQueueWithAStart:

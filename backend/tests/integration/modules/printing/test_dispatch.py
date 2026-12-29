@@ -17,7 +17,9 @@ from app.core.time import utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
     ArtifactDerivative,
+    CompatibilityPolicy,
     File,
+    MaterialSource,
     Printer,
     PrinterDispatchLease,
     PrinterFile,
@@ -33,7 +35,13 @@ from app.db.session import (
 )
 from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
-from app.modules.printing import dispatch_leases, fleet, spoolman, spoolman_editing
+from app.modules.printing import (
+    dispatch_leases,
+    fleet,
+    materials,
+    spoolman,
+    spoolman_editing,
+)
 from app.modules.printing.dispatch import require_live_gcode, send_to_printer
 from app.modules.printing.moonraker import MoonrakerClient
 from app.modules.printing.printer_provider import (
@@ -45,7 +53,14 @@ from app.modules.printing.remote_start import start_printer_file
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.printers import PrintJobRead, SendToPrinter, StartPrinterFile
 from tests.containers import fresh_postgres_database
-from tests.factories import a_stored_gcode_artifact, build_printer, build_user
+from tests.factories import (
+    a_stored_gcode_artifact,
+    build_material_requirement,
+    build_material_slot,
+    build_metadata,
+    build_printer,
+    build_user,
+)
 from tests.factories.stock_reservations import build_plain_demand
 
 
@@ -336,6 +351,111 @@ class TestSetupChangedBeforeStart:
         session.expire_all()
         assert session.exec(select(PrintJob)).one().start_requested_at is None
         assert session.exec(select(PrinterDispatchLease)).all() == []
+
+
+class TestSendingAnotherMachinesFile:
+    @pytest.fixture
+    def file(self, stored) -> File:
+        return stored("part.gcode", b"G28\n")
+
+    @pytest.fixture
+    def mk4(self, db_session, file) -> Printer:
+        build_metadata(db_session, file, printer_model="Voron 2.4")
+        build_printer(db_session, "Voron", model_name="Voron 2.4")
+        return build_printer(db_session, "Prusa", model_name="MK4")
+
+    @pytest.fixture
+    def send(self, db_session, make_user, file, mk4):
+        actor = make_user(superuser=True)
+
+        def dispatch(provider: _LocalPrinter, **choice) -> PrintJobRead:
+            return asyncio.run(
+                send_to_printer(
+                    mk4.id,
+                    SendToPrinter(file_id=file.id, start_print=True, **choice),
+                    actor,
+                    db_session,
+                    provider_builder=lambda _printer: provider,
+                    backend_provider=get_backend,
+                )
+            )
+
+        return dispatch
+
+    @pytest.mark.parametrize("policy", list(CompatibilityPolicy))
+    def test_is_refused_until_a_person_accepts(self, send, db_session, policy):
+        provider = _LocalPrinter()
+
+        with pytest.raises(OperationError) as raised:
+            send(provider, compatibility_policy=policy)
+
+        assert (raised.value.code, raised.value.kind) == (
+            "material_mismatch_confirmation_required",
+            ErrorKind.CONFLICT,
+        )
+        assert (provider.uploads, provider.starts) == ([], [])
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_starts_once_accepted(self, send, db_session, file, mk4):
+        provider = _LocalPrinter()
+        evidence = materials.compatibility_for_printer(
+            db_session, file.id, mk4.id
+        ).compatibility_confirmation
+
+        job = send(
+            provider,
+            compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+            compatibility_confirmation=evidence,
+        )
+
+        saved = db_session.get_one(SpoolReservationPlan, job.id)
+        assert len(provider.starts) == 1
+        assert saved.compatibility_confirmation == evidence
+
+
+class TestSendingToAStation:
+    @pytest.mark.parametrize(
+        ("filaments", "refusal"),
+        [
+            pytest.param(("PLA",), None, id="one"),
+            pytest.param(("PLA", "PETG"), "feed_mapping_unsupported", id="several"),
+            pytest.param((), "feed_state_unknown", id="not-recorded"),
+        ],
+    )
+    def test_a_cfs_gets_one_filament_only(
+        self, db_session, make_user, stored, filaments, refusal
+    ):
+        printer = build_printer(db_session, "K2")
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key="creality_cfs:1:A",
+            source=MaterialSource.CREALITY_CFS,
+        )
+        file = stored("part.gcode", b"G28\n")
+        for index, material in enumerate(filaments):
+            build_material_requirement(
+                db_session, file, tool_index=index, material_type=material
+            )
+        provider = _LocalPrinter()
+        outcome = None
+
+        try:
+            asyncio.run(
+                send_to_printer(
+                    printer.id,
+                    SendToPrinter(file_id=file.id, start_print=True),
+                    make_user(superuser=True),
+                    db_session,
+                    provider_builder=lambda _printer: provider,
+                    backend_provider=get_backend,
+                )
+            )
+        except OperationError as exc:
+            outcome = exc.code
+
+        assert outcome == refusal
+        assert len(provider.starts) == (1 if refusal is None else 0)
 
 
 class TestUploadSettlement:

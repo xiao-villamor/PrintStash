@@ -54,6 +54,7 @@ from app.modules.printing import (
     fleet,
     materials,
     needs_you,
+    printer_fit,
     printer_refusals,
     production_attempts,
     production_costing,
@@ -642,6 +643,7 @@ def _claim_next_sync(
                 if job.id is not None and job.plate_index is not None
             },
         )
+        confirmations = printer_fit.accepted_mismatches(session, candidates)
         users = {
             int(row.id): row
             for row in session.exec(
@@ -690,6 +692,7 @@ def _claim_next_sync(
                         else row.compatibility_policy
                     ),
                     check_manual_compatibility=row.spool_selection_target is None,
+                    confirmation=confirmations.get(row.id),
                 )
             except fleet.FleetError as exc:
                 blocked_reason = exc.code

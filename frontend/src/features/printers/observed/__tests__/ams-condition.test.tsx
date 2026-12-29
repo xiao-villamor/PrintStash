@@ -37,6 +37,12 @@ describe("AmsCondition", () => {
     expect(await screen.findByText("AMS 2 Pro · Humidity 18% · 26 °C")).toBeVisible();
   });
 
+  it("does not repeat the model a unit is named by", async () => {
+    const lite = { unit: "16", name: "AMS lite 2", model: "ams_lite_a2", temperature: 26 } as const;
+    renderApp(<AmsCondition unit="16" snapshot={unit(lite)} />);
+    expect(await screen.findByText("26 °C")).toBeVisible();
+  });
+
   it("shows the printer's grade when there is no percentage", async () => {
     renderApp(<AmsCondition unit="0" snapshot={unit({ dryness: 4 })} />);
     expect(await screen.findByText("Dryness 4 of 5")).toBeVisible();

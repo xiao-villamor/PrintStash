@@ -14,6 +14,8 @@ A different material, machine or nozzle excludes the Model. A missing one places
 
 The machine name in a G-code is free text. A name that another live printer here goes by excludes this printer. A name nobody here uses is a reason to check, not a mismatch.
 
+The queue follows the same rule. Automatic routing sends a file only to a printer its machine name does not exclude, and the job waits when none is free. A person can still pick an excluded printer after confirming that machine by name. The confirmation is part of the compatibility answer stored with the job, so the worker checks it again before the start and asks once more if the fleet or the printer has changed. Allowing a material mismatch does not cover the machine for automatic routing, because nobody has seen which printer it would choose.
+
 Without Spoolman the remaining amount is unknown for every spool. Treating that as a missing fact would leave **Ready to print** empty on such installations, so the answer states that amounts were not compared.
 
 ## Ask for the roles a print needs

@@ -30,7 +30,7 @@ from app.db.models import Printer
 from app.db.models.printing import MaterialSlotState, PrinterMaterialSlot
 from app.db.scopes import live
 from app.modules.printing import spoolman, spoolman_editing
-from app.modules.printing.fleet import effective_physical_slots
+from app.modules.printing.printer_fit import effective_physical_slots
 from app.schemas.fleet import FleetSpoolLevel, FleetSpoolLevels
 
 CACHE_SECONDS = 60.0

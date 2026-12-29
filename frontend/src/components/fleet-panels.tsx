@@ -24,6 +24,7 @@ import {
 import { onAuthChange } from "@/lib/auth-store";
 import {
   compatibilityConfirmationRequired,
+  mismatchReviewCopy,
   mismatchReviewFacts,
   reviewedMismatches,
   type ReviewedMismatch,
@@ -995,10 +996,7 @@ export function FleetQueuePanel({
             setEditReview(null);
             if (editReview) void saveEdit(editReview);
           }}
-          title={uiText("Print with a known material mismatch?")}
-          description={uiText(
-            "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
-          )}
+          {...mismatchReviewCopy(editReview ? [editReview.mismatch] : [])}
           confirmLabel={uiText("Print anyway")}
         >
           {editReview && editTarget && (

@@ -69,7 +69,7 @@ class TestNormalizeStatus:
         assert "run_started_at" not in status["print_stats"]
 
     def test_normalizes_optional_machine_telemetry_independently(self):
-        client = make_client()
+        client = make_client(serial="00M00A000000001")
         report = client._normalize_status(
             {
                 "print": {

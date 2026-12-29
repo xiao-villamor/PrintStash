@@ -254,6 +254,11 @@ export function isDispatchDestination(printer: PrinterRead) {
 
 export const MONITOR_PASSWORD_PATTERN = String.raw`(?=.*\S)(?:[^\p{C}\p{Z}]| ){1,255}`;
 
+export function asksForBedRelease(provider: PrinterProvider) {
+  const waitsOnceTheQueueIsGranted = monitoringUrlField(provider, "") !== undefined;
+  return !waitsOnceTheQueueIsGranted;
+}
+
 export function monitoringUrlField(provider: PrinterProvider, value: string) {
   const url = value.trim();
   const httpOrigin = /^https?:\/\/[^\s/?#@\\%]*[^\s/?#@\\%:]\/?$/i;

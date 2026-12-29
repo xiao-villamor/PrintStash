@@ -19,10 +19,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import String, event
 from sqlalchemy import cast as sql_cast
 from sqlmodel import Session, col, select, update
 
+from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import (
     FailureCategory,
@@ -32,6 +34,7 @@ from app.db.models import (
     Printer,
     PrinterDispatchLease,
     PrinterProvider,
+    PrinterRole,
     PrintFailure,
     PrintJob,
     PrintJobState,
@@ -41,6 +44,7 @@ from app.db.models import (
 from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
+from app.modules.identity.auth import create_access_token
 from app.modules.printing import (
     dispatch_leases,
     failure_categories,
@@ -51,7 +55,7 @@ from app.modules.printing import (
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.run_matching import Matched, RunReport
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import build_stored_file
+from tests.factories import build_stored_file, build_user, grant_printer_role
 from tests.factories.print_history_scale import build_print_history_at_scale
 from tests.factories.protocols import (
     AGcodeArtifact,
@@ -986,6 +990,170 @@ class TestUnwatchedRun:
         hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
 
         assert dispatch_leases.acquire(db_session, printer.id, waiting.id)
+
+
+class TestBedAfterAPrintStartedAtThePrinter:
+    """The part is on the bed whoever started the print."""
+
+    @pytest.fixture
+    def printer(self, make_printer: MakePrinter) -> Printer:
+        return make_printer(operator_release_required=True)
+
+    @pytest.fixture
+    def watched(self, make_printer: MakePrinter) -> Printer:
+        """A printer of a brand PrintStash only watches until told otherwise."""
+        return make_printer(provider=PrinterProvider.DUET)
+
+    @pytest.fixture
+    def grant_queue(self, monkeypatch: pytest.MonkeyPatch):
+        def grant(printer: Printer) -> None:
+            monkeypatch.setitem(
+                settings.frozen.native_printer_queues,
+                f"duet:{printer.id}:{printer.duet_url}",
+                SecretStr("enabled"),
+            )
+
+        return grant
+
+    @staticmethod
+    def _gates(printer: Printer) -> list[OperatorGateState]:
+        return [job.operator_gate_state for job in _recorded_on(printer)]
+
+    @pytest.mark.parametrize("ending", ["complete", "cancelled", "error"])
+    def test_every_ending_holds_the_bed(
+        self, hub: PrinterHub, printer: Printer, ending: str
+    ) -> None:
+        hub._sync_active_job_db(printer.id, "printing", FILE, 0.5, {})
+
+        hub._sync_active_job_db(printer.id, ending, FILE, 1.0, {})
+
+        [job] = _recorded_on(printer)
+        assert (job.source, job.operator_gate_state) == (
+            "external",
+            OperatorGateState.PENDING,
+        )
+
+    def test_an_end_reported_after_a_restart_holds_the_bed(
+        self, hub: PrinterHub, printer: Printer, running
+    ) -> None:
+        running(printer)
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert self._gates(printer) == [OperatorGateState.PENDING]
+
+    def test_a_print_that_vanishes_holds_the_bed(
+        self, hub: PrinterHub, printer: Printer, running
+    ) -> None:
+        running(printer)
+
+        hub._sync_active_job_db(printer.id, "standby", None, 0.0, {})
+
+        [job] = _recorded_on(printer)
+        assert (job.error, job.operator_gate_state) == (
+            "provider_job_disappeared",
+            OperatorGateState.PENDING,
+        )
+
+    def test_a_print_another_replaced_asks_nothing(
+        self, hub: PrinterHub, watched: Printer, grant_queue
+    ) -> None:
+        """Somebody cleared the bed to start the later one."""
+        grant_queue(watched)
+        hub._sync_active_job_db(watched.id, "printing", FILE, 0.5, {})
+
+        hub._sync_active_job_db(watched.id, "printing", "next.gcode", 0.1, {})
+
+        first, second = _recorded_on(watched)
+        assert (first.state, second.state) == (
+            PrintJobState.FAILED,
+            PrintJobState.PRINTING,
+        )
+        assert self._gates(watched) == [OperatorGateState.NOT_REQUIRED] * 2
+
+    def test_a_print_first_seen_already_ended_asks_nothing(
+        self, hub: PrinterHub, printer: Printer
+    ) -> None:
+        """A printer repeats its last result for days."""
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert self._gates(printer) in ([], [OperatorGateState.NOT_REQUIRED])
+
+    def test_a_printer_that_asks_for_no_release_is_left_free(
+        self, hub: PrinterHub, make_printer: MakePrinter, running
+    ) -> None:
+        printer = make_printer(operator_release_required=False)
+        running(printer)
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert self._gates(printer) == [OperatorGateState.NOT_REQUIRED]
+
+    @pytest.mark.parametrize(
+        ("granted", "gate"),
+        [
+            pytest.param(False, OperatorGateState.NOT_REQUIRED, id="only-watched"),
+            pytest.param(True, OperatorGateState.PENDING, id="queue-granted"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_watched_printer_holds_only_where_the_queue_may_start(
+        self,
+        hub: PrinterHub,
+        watched: Printer,
+        grant_queue,
+        granted: bool,
+        gate: OperatorGateState,
+    ) -> None:
+        if granted:
+            grant_queue(watched)
+
+        for state in ("printing", "complete"):
+            await hub._handle_status(
+                watched.id, {"print_stats": {"state": state, "filename": FILE}}
+            )
+
+        assert self._gates(watched) == [gate]
+
+    @pytest.mark.parametrize(
+        ("role", "status", "gate"),
+        [
+            pytest.param(None, 403, OperatorGateState.PENDING, id="stranger"),
+            pytest.param(PrinterRole.VIEW, 403, OperatorGateState.PENDING, id="view"),
+            pytest.param(
+                PrinterRole.PRINT, 200, OperatorGateState.RELEASED, id="print"
+            ),
+        ],
+    )
+    def test_releasing_it_needs_the_print_role_only(
+        self,
+        hub: PrinterHub,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        role: PrinterRole | None,
+        status: int,
+        gate: OperatorGateState,
+    ) -> None:
+        """No Model stands behind it, so no collection can decide who answers."""
+        hub._sync_active_job_db(printer.id, "printing", FILE, 0.5, {})
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+        [job] = _recorded_on(printer)
+        member = build_user(db_session, "member", superuser=False)
+        if role is not None:
+            grant_printer_role(db_session, member, printer, role)
+        token = create_access_token(
+            member.id, member.username, "write", auth_version=member.auth_version
+        )
+
+        response = client.post(
+            f"/api/v1/fleet/queue/{job.id}/operator-decision",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"action": "release"},
+        )
+
+        assert response.status_code == status, response.text
+        assert self._gates(printer) == [gate]
 
 
 class TestConcurrentWriter:

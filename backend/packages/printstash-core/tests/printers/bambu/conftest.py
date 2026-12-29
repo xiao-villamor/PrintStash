@@ -38,10 +38,10 @@ REPORT_TOPIC = f"device/{SERIAL}/report"
 REQUEST_TOPIC = f"device/{SERIAL}/request"
 
 
-def make_client(**kwargs: Any) -> BambuClient:
+def make_client(*, serial: str = SERIAL, **kwargs: Any) -> BambuClient:
     """A client for the documentation printer, with every seam injectable."""
 
-    return BambuClient(BambuConfig(HOST, SERIAL, ACCESS_CODE), **kwargs)
+    return BambuClient(BambuConfig(HOST, serial, ACCESS_CODE), **kwargs)
 
 
 def collector(into: list[dict[str, Any]]) -> Any:

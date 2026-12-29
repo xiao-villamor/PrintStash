@@ -119,12 +119,16 @@ def build_statistics_vault(session: Session) -> StatisticsVault:
 
 
 def build_print_telemetry_summary(
-    session: Session, job: PrintJob
+    session: Session, job: PrintJob, **readings: float | None
 ) -> PrintTelemetrySummary:
     return save(
         session,
         PrintTelemetrySummary(
-            print_job_id=job.id, samples=4, missed_samples=1, nozzle_peak_c=220
+            print_job_id=job.id,
+            samples=4,
+            missed_samples=1,
+            nozzle_peak_c=220,
+            **readings,
         ),
     )
 

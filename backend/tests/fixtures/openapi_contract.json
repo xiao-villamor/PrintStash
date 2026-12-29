@@ -8867,6 +8867,18 @@
             },
             "title": "Requirements",
             "type": "array"
+          },
+          "sliced_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The machine the G-code names, if it names one.",
+            "title": "Sliced For"
           }
         },
         "required": [

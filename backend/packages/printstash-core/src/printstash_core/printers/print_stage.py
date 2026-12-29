@@ -26,6 +26,7 @@ class PrintStage(StrEnum):
     FILAMENT_LOADING = "filament_loading"
     FILAMENT_UNLOADING = "filament_unloading"
     FINAL_FILAMENT_UNLOADING = "final_filament_unloading"
+    FINISHING = "finishing"
     PREPARING = "preparing"
     PAUSED_BY_USER = "paused_by_user"
     PAUSED_BY_FILE = "paused_by_file"

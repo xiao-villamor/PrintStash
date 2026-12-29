@@ -90,6 +90,55 @@ class TestStage:
 
         assert status["print_stats"]["stage"] is None
 
+    @pytest.mark.parametrize("number", [255, -1, 14])
+    def test_the_end_of_a_print_is_told_without_an_unloading(self, number):
+        whole = {"gcode_state": "RUNNING", "layer_num": 240, "total_layer_num": 240}
+        ending = {"stg_cur": number, "mc_print_sub_stage": 4}
+
+        assert _stage(whole, ending) is PrintStage.FINISHING
+
+    @pytest.mark.parametrize(
+        "report",
+        [
+            {"layer_num": 239, "mc_print_sub_stage": 4},
+            {"layer_num": 239, "mc_percent": 100, "mc_print_sub_stage": 4},
+            {"layer_num": 240, "mc_print_sub_stage": 3},
+            {"layer_num": 240},
+            {"layer_num": 240, "mc_print_sub_stage": 4, "gcode_state": "PAUSE"},
+            {"layer_num": 240, "mc_print_sub_stage": 4, "gcode_state": "FINISH"},
+        ],
+        ids=[
+            "layers left",
+            "only the percentage is complete",
+            "another step",
+            "no step",
+            "paused",
+            "over",
+        ],
+    )
+    def test_the_end_of_a_print_needs_every_sign(self, report):
+        running = {"gcode_state": "RUNNING", "total_layer_num": 240, "stg_cur": 255}
+
+        assert _stage({**running, **report}) is None
+
+    def test_the_last_unloading_keeps_its_name(self):
+        whole = {"gcode_state": "RUNNING", "layer_num": 240, "total_layer_num": 240}
+
+        assert _stage(whole, {"stg_cur": 22, "mc_print_sub_stage": 4}) is FINAL
+
+    def test_the_end_of_one_print_is_not_the_end_of_the_next(self):
+        whole = {"gcode_state": "RUNNING", "layer_num": 9, "total_layer_num": 9}
+
+        assert (
+            _stage(
+                {**whole, "stg_cur": 255, "mc_print_sub_stage": 4},
+                {"gcode_state": "FINISH"},
+                {"gcode_state": "RUNNING", "stg_cur": 255},
+                {"layer_num": 9, "total_layer_num": 9},
+            )
+            is None
+        )
+
     @pytest.mark.parametrize("state", ["FINISH", "FAILED", "IDLE"])
     def test_forgets_the_stage_when_the_print_is_over(self, state):
         assert (
@@ -131,6 +180,18 @@ class TestFaults:
     def test_reads_the_error_of_the_print_as_a_code(self, error, code, cause):
         assert _faults({"print_error": error}) == [
             {"code": code, "severity": None, "part": "ams", "cause": cause}
+        ]
+
+    @pytest.mark.parametrize(
+        ("error", "code", "cause"),
+        [
+            (0x05008051, "0500_8051", "wrong_build_plate"),
+            (0x0500808F, "0500_808F", None),
+        ],
+    )
+    def test_names_a_cause_only_when_its_meaning_is_published(self, error, code, cause):
+        assert _faults({"print_error": error}) == [
+            {"code": code, "severity": None, "part": "mainboard", "cause": cause}
         ]
 
     def test_keeps_a_health_message_until_the_printer_withdraws_it(self):
@@ -196,6 +257,57 @@ class TestAms:
         report = {"ams": {"ams": [{"id": unit, "tray": [{"id": tray}]}]}}
 
         assert _read(report)[0]["material_slots"][0]["label"] == name
+
+    @pytest.mark.parametrize(
+        ("unit", "info", "model", "name"),
+        [
+            ("16", "5", "ams_lite_a2", "AMS lite"),
+            ("32", "6", "ams_3h", "AMS 3H"),
+            ("33", "7", "ams_3p", "AMS 3P"),
+        ],
+    )
+    def test_names_a_unit_without_a_letter_by_its_model(self, unit, info, model, name):
+        trays = [{"id": "0"}, {"id": "3"}]
+        status = _read({"ams": {"ams": [{"id": unit, "info": info, "tray": trays}]}})[0]
+
+        [read] = status["material_units"]["units"]
+        labels = [slot["label"] for slot in status["material_slots"]]
+        assert (read["model"], read["name"], labels) == (
+            model,
+            name,
+            [f"{name}-1", f"{name}-4"],
+        )
+
+    def test_numbers_two_units_of_one_model_without_a_letter(self):
+        units = [{"id": n, "info": "5", "tray": [{"id": "0"}]} for n in ("17", "16")]
+        status = _read({"ams": {"ams": units}})[0]
+
+        names = {u["unit"]: u["name"] for u in status["material_units"]["units"]}
+        labels = {s["slot_key"]: s["label"] for s in status["material_slots"]}
+        assert (names, labels) == (
+            {"16": "AMS lite 1", "17": "AMS lite 2"},
+            {"ams:16:0": "AMS lite 1-1", "ams:17:0": "AMS lite 2-1"},
+        )
+
+    @pytest.mark.parametrize("info", [None, "9"], ids=["not reported", "unknown"])
+    def test_a_unit_of_an_unknown_model_keeps_its_number(self, info):
+        report = {"id": "16", "info": info, "tray": [{"id": "0"}]}
+        status = _read({"ams": {"ams": [report]}})[0]
+
+        assert status["material_units"]["units"][0]["name"] == "16"
+        assert status["material_slots"][0]["label"] == "16-0"
+
+    @pytest.mark.parametrize(
+        ("unit", "info", "name"), [("0", "2", "A"), ("128", "4", "HT-A")]
+    )
+    def test_a_unit_with_a_letter_keeps_it_whatever_its_model(self, unit, info, name):
+        assert _units({"ams": {"ams": [{"id": unit, "info": info}]}})[0]["name"] == name
+
+    def test_a_later_partial_report_keeps_the_name_of_the_model(self):
+        first = {"ams": {"ams": [{"id": "16", "info": "5"}]}}
+        tray = {"ams": {"ams": [{"id": "16", "tray": [{"id": "1"}]}]}}
+
+        assert _read(first, tray)[-1]["material_slots"][0]["label"] == "AMS lite-2"
 
     def test_a_partial_report_keeps_what_it_does_not_repeat(self):
         first = {"ams": {"ams": [{"id": "0", "humidity_raw": "31", "temp": "24"}]}}

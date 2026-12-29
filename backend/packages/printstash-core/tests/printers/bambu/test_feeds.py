@@ -8,6 +8,7 @@ from printstash_core.printers.bambu_feeds import (
     FeedAssignment,
     ProjectFeeds,
     active_feed,
+    assignable_tray,
     feed_address,
     hex_bits,
     project_feed_payload,
@@ -17,6 +18,9 @@ from printstash_core.printers.models import ProviderError
 
 SERIAL = "01S00C123456789"
 PLA = FeedAssignment(0, "ams:0:1", "PLA", "#112233", None)
+STANDARD = {"id": "0", "info": "1"}
+HT = {"id": "128", "info": "4"}
+HT_TRAY = FeedAssignment(0, "ams:128:0", "PLA", "#112233", None)
 
 
 def _report(*units: dict[str, Any]) -> dict[str, Any]:
@@ -59,6 +63,23 @@ class TestFeedAddress:
         with pytest.raises(ProviderError) as refused:
             feed_address("ams:4:0")
         assert refused.value.code == "feed_mapping_unsupported"
+
+
+class TestAssignableTray:
+    @pytest.mark.parametrize(
+        ("key", "assignable"),
+        [
+            ("ams:0:0", True),
+            ("ams:3:3", True),
+            ("ams:4:0", False),
+            ("ams:128:0", False),
+            ("external", False),
+        ],
+    )
+    def test_accepts_only_the_trays_of_the_four_usual_units(
+        self, key: str, assignable: bool
+    ) -> None:
+        assert assignable_tray(key) is assignable
 
 
 class TestHexBits:
@@ -140,6 +161,78 @@ class TestAssignmentChecks:
             "use_ams": True,
         }
         assert replaced == {}
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            pytest.param(HT, id="ams-ht"),
+            pytest.param({"id": "16", "info": "5"}, id="unit-16"),
+            pytest.param({"id": "32", "info": "7"}, id="unit-32"),
+        ],
+    )
+    def test_maps_normal_trays_beside_a_unit_it_cannot_assign(
+        self, other: dict[str, Any]
+    ) -> None:
+        second = FeedAssignment(1, "ams:0:3", "PLA", "#112233", None)
+        payload, _ = _payload(
+            ProjectFeeds(2, 2, (PLA, second)),
+            report=_report(STANDARD, other),
+            slots={"ams:0:1": _slot(), "ams:0:3": _slot(), "ams:128:0": _slot()},
+        )
+        assert payload == {
+            "ams_mapping": [1, 3],
+            "ams_mapping2": [
+                {"ams_id": 0, "slot_id": 1},
+                {"ams_id": 0, "slot_id": 3},
+            ],
+            "use_ams": True,
+        }
+
+    def test_pads_the_older_mapping_for_two_normal_units(self) -> None:
+        report = _report(STANDARD, {"id": "1", "info": "1"}, HT)
+        payload, _ = _payload(ProjectFeeds(1, 1, (PLA,)), report=report)
+        assert payload["ams_mapping"] == [1, -1, -1, -1, -1, -1, -1, -1]
+
+    def test_refuses_the_tray_of_an_ams_ht(self) -> None:
+        code = _refusal(
+            ProjectFeeds(1, 1, (HT_TRAY,)),
+            report=_report(STANDARD, HT),
+            slots={"ams:0:1": _slot(), "ams:128:0": _slot()},
+        )
+        assert code == "feed_mapping_unsupported"
+
+    def test_refuses_a_normal_unit_of_an_unknown_kind(self) -> None:
+        report = _report({"id": "0", "info": "9"}, HT)
+        assert _refusal(ProjectFeeds(1, 1, (PLA,)), report=report) == (
+            "feed_mapping_unsupported"
+        )
+
+    @pytest.mark.parametrize(
+        "assignments",
+        [
+            (),
+            tuple(
+                FeedAssignment(index, "external", "PLA", "#112233", None)
+                for index in range(2)
+            ),
+        ],
+        ids=["unassigned", "external-spool"],
+    )
+    def test_refuses_several_filaments_when_only_an_ams_ht_is_connected(
+        self, assignments: tuple[FeedAssignment, ...]
+    ) -> None:
+        code = _refusal(
+            ProjectFeeds(2, 2, assignments),
+            report=_report(HT),
+            slots={"ams:128:0": _slot(), "external": _slot()},
+        )
+        assert code == "feed_mapping_unsupported"
+
+    def test_leaves_one_filament_to_the_printer_with_only_an_ams_ht(self) -> None:
+        payload = _payload(
+            ProjectFeeds(1, 1), report=_report(HT), slots={"ams:128:0": _slot()}
+        )
+        assert payload == ({"ams_mapping2": [], "use_ams": True}, {})
 
 
 class TestActiveFeed:

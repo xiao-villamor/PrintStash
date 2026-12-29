@@ -25,8 +25,8 @@ row "Queue".
 
 | Where | Value |
 | --- | --- |
-| Screenshot `06` | The first job is `completed` with **Release** beside it |
-| Screenshot `07` | The printer says **Operator release required**. One job is queued. |
+| Screenshot `05` | The first job is `completed` with **Release** beside it |
+| Screenshot `06` | The printer says **Operator release required**. One job is queued. |
 | `facts` → `jobs while the bed waits` | `first` is `completed` and `pending`, `second` is `queued` |
 | `facts` → `prints started before the release` | 1 |
 | `facts` → `jobs after the release` | `first` is `released`, `second` is `completed` and now `pending` |

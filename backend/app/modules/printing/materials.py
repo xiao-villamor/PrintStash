@@ -39,6 +39,12 @@ from app.modules.identity import printer_rbac
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import print_spools, spoolman_editing
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.printer_names import (
+    FleetMachines,
+    MachineFit,
+    machine_key,
+    machine_label,
+)
 from app.schemas.materials import (
     MAX_MANUAL_SLOTS,
     MAX_MANUAL_TOOLS,
@@ -57,6 +63,7 @@ _DEFAULT_TOOL_KEY = "tool0"
 _DEFAULT_TOOL_LABEL = "Tool 0"
 NOZZLE_TOLERANCE_MM = 0.01
 CONFIRMATION_REQUIRED = "material_mismatch_confirmation_required"
+SLICED_FOR_OTHER_MACHINE = "sliced_for_other_machine"
 
 
 class MaterialStateError(Exception):
@@ -608,8 +615,28 @@ def material_requirements(
     )
 
 
+def _on_another_machine(result: CompatibilityResult) -> CompatibilityResult:
+    """Reduce *result* to what a person is asked about.
+
+    A feed that becomes known or unknown then leaves the confirmation valid.
+    """
+    mismatches = [name for name in result.reasons if name.endswith("mismatch")]
+    return replace(
+        result,
+        verdict="mismatch",
+        reasons=(SLICED_FOR_OTHER_MACHINE, *mismatches),
+        missing_materials=result.missing_materials
+        if "material_type_mismatch" in mismatches
+        else (),
+    )
+
+
 def compatibility_for_printer(
-    session: Session, file_id: int, printer_id: int, plate_index: int | None = None
+    session: Session,
+    file_id: int,
+    printer_id: int,
+    plate_index: int | None = None,
+    machines: FleetMachines | None = None,
 ) -> CompatibilityResult:
     artifact = session.get(File, file_id)
     printer = session.get(Printer, printer_id)
@@ -617,25 +644,30 @@ def compatibility_for_printer(
         raise MaterialStateError("file_not_found")
     if printer is None or printer.deleted_at is not None:
         raise MaterialStateError("printer_not_found")
+    metadata = session.exec(select(Metadata).where(Metadata.file_id == file_id)).first()
+    sliced_for = metadata.printer_model if metadata else None
+    other_machine = False
+    if machine_key(sliced_for or ""):
+        machines = machines or FleetMachines.read(session)
+        other_machine = machines.fit(sliced_for, printer_id) is MachineFit.OTHER
     requirements = material_requirements(session, file_id, plate_index)
-    if plate_index is not None:
-        if not requirements:
-            return CompatibilityResult("unknown", ("job_material_unknown",))
-        metadata = next(
+    if plate_index is not None and not requirements and not other_machine:
+        return CompatibilityResult("unknown", ("job_material_unknown",))
+    if plate_index is None:
+        nozzle = metadata.nozzle_diameter_mm if metadata else None
+    else:
+        nozzle = next(
             (
-                row.metadata
+                row.metadata.nozzle_diameter_mm
                 for row in plate_metadata(session, artifact)
                 if row.number == plate_index
             ),
             None,
         )
-    else:
-        metadata = session.exec(
-            select(Metadata).where(Metadata.file_id == file_id)
-        ).first()
-    nozzle = metadata.nozzle_diameter_mm if metadata else None
     state = read_material_state(session, printer_id)
     result = compatibility_for_material_state(requirements, nozzle, state)
+    if other_machine:
+        result = _on_another_machine(result)
     if result.verdict != "mismatch":
         return result
 
@@ -685,6 +717,9 @@ def compatibility_for_printer(
         result.reasons,
         result.missing_materials,
     )
+    if other_machine:
+        assert machines is not None
+        facts += (machine_key(sliced_for or ""), sorted(machines.own(printer_id)))
     return replace(
         result,
         compatibility_confirmation=sha256(
@@ -719,6 +754,33 @@ def require_compatibility_confirmation(
     if policy == CompatibilityPolicy.ALLOW_MISMATCH and confirmation is not None:
         raise OperationError(CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT)
     return None
+
+
+def require_machine_confirmation(
+    session: Session,
+    file_id: int,
+    printer_id: int,
+    plate_index: int | None,
+    policy: CompatibilityPolicy,
+    confirmation: str | None,
+) -> str | None:
+    """Check a print without a verified spool plan and return the evidence used.
+
+    Its policy alone still accepts a material or nozzle that differs. A file
+    sliced for another machine also needs the evidence of what was confirmed.
+    """
+    try:
+        result = compatibility_for_printer(session, file_id, printer_id, plate_index)
+    except MaterialStateError as exc:
+        raise OperationError(exc.code, kind=ErrorKind.NOT_FOUND) from exc
+    if result.verdict != "mismatch":
+        return None
+    if policy == CompatibilityPolicy.ALLOW_MISMATCH:
+        if SLICED_FOR_OTHER_MACHINE not in result.reasons:
+            return None
+        if confirmation and result.compatibility_confirmation == confirmation:
+            return confirmation
+    raise OperationError(CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT)
 
 
 def physical_slots(state: PrinterMaterialStateRead) -> list[MaterialSlotRead]:
@@ -820,8 +882,11 @@ def compatibility_report(
 ) -> CompatibilityRead:
     requirements = material_requirements(session, file_id, plate_index)
     metadata = session.exec(select(Metadata).where(Metadata.file_id == file_id)).first()
+    sliced_for = metadata.printer_model if metadata else None
+    machines = FleetMachines.read(session) if sliced_for else FleetMachines()
     return CompatibilityRead(
         file_id=file_id,
+        sliced_for=machine_label(sliced_for),
         requirements=[
             ArtifactRequirementRead(
                 tool_index=row.tool_index,
@@ -836,7 +901,7 @@ def compatibility_report(
                 printer_id=printer_id,
                 verdict=(
                     result := compatibility_for_printer(
-                        session, file_id, printer_id, plate_index
+                        session, file_id, printer_id, plate_index, machines
                     )
                 ).verdict,  # type: ignore[arg-type]
                 reasons=list(result.reasons),

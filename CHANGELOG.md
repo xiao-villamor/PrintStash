@@ -31,6 +31,10 @@
 
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
 - **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.
+- **Bambu Lab readings.** The chamber shows its real temperature, or none on models without a sensor, instead of a constant 5 °C, and the upgrade removes that value from past prints. A cancellation that arrives seconds after the failure is no longer announced as a failure, so a failure without a code can take up to 10 seconds to appear. Normal AMS trays can be assigned while an AMS HT is connected. The notice of a paused print has the printer's error code, the A1 is photographed before it moves the bed, and an AMS lite on an A2L goes by its name. None of this has been tried on a printer.
+- **Files for another printer.** The queue sends a file only to a printer it was sliced for, and says so while it waits. If you choose another of your printers, PrintStash asks first.
+- **Prints started at the printer.** The queue waits for that part too before it starts the next print, when the printer waits for its bed. Adding a printer now asks about this. [Waiting for the bed](docs/provider-support.md#waiting-for-the-bed)
+- **Creality CFS.** The queue no longer starts a file with several filaments on a printer with a CFS, where the wrong slot could feed it.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.

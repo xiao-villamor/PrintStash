@@ -91,10 +91,10 @@ time a print completes or fails. Turn it off under **Settings → Cameras → Ph
 when a print ends**. PrintStash photographs prints that it sees end: a print
 that ends while PrintStash is stopped or the printer is unreachable has no
 photo. A cancelled print has none, unless it was cancelled after a Bambu Lab
-printer had begun its final unloading. A camera that does not answer is asked
+printer had begun to finish it. A camera that does not answer is asked
 again for a few seconds, then the print stays without a photo. A Bambu Lab
-printer that reports its stages is photographed while it unloads the filament
-after the last layer, before it moves the bed.
+printer that reports its stages is photographed when the last layer is done,
+while it unloads the filament or finishes the print, before it moves the bed.
 
 The photo appears with the last job on the printer page, in the printer's
 **Jobs** tab, in the Model's print history and in Statistics. Select it to see

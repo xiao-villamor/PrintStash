@@ -26,6 +26,16 @@ describe("groupSlots", () => {
     expect([bank.name, bank.slots[0].label]).toEqual([unit, name]);
   });
 
+  it.each([
+    ["AMS lite-1", "AMS lite", "Slot 1"],
+    ["AMS lite 2-4", "AMS lite 2", "Slot 4"],
+    ["16-0", "AMS 16", "16-0"],
+  ])("names the unit of tray %s and its place in it", (label, unit, name) => {
+    const slot = aMaterialSlot({ slot_key: "ams:16:0", source: "bambu_ams", label });
+    const [bank] = groupSlots([slot]).banks;
+    expect([bank.name, bank.slots[0].label]).toEqual([unit, name]);
+  });
+
   it("keeps external inputs apart from feeds without a unit", () => {
     const external = tray("external");
     const manual = aMaterialSlot({ slot_key: "manual0", source: "manual", label: "Shelf" });

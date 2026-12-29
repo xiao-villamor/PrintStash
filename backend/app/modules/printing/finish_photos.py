@@ -6,8 +6,8 @@ The bed may be cleared at any moment, so a request older than ``FRESH_FOR`` is
 dropped: a photo of an empty bed would say nothing about the print.
 
 Bambu Lab printers lower or move the bed before they report the end. While they
-unload the filament after the last layer, the print is whole and still in view,
-so that stage already asks for the photo.
+unload the filament after the last layer, or finish without unloading it, the
+print is whole and still in view, so those stages already ask for the photo.
 """
 
 from collections.abc import Mapping
@@ -46,6 +46,7 @@ from app.modules.work.contracts import (
 from app.modules.work.submission import nudge_after_commit
 
 FRESH_FOR = timedelta(minutes=5)
+_PRINTED_OUT = frozenset({PrintStage.FINAL_FILAMENT_UNLOADING, PrintStage.FINISHING})
 _PHOTOGRAPHED = frozenset(
     {PrintJobState.PRINTING, PrintJobState.COMPLETED, PrintJobState.FAILED}
 )
@@ -53,7 +54,7 @@ _PHOTOGRAPHED = frozenset(
 
 def printed_out(print_stats: Mapping[str, object]) -> bool:
     """Whether the printer says every layer is done, though it has not ended."""
-    return print_stats.get("stage") == PrintStage.FINAL_FILAMENT_UNLOADING
+    return print_stats.get("stage") in _PRINTED_OUT
 
 
 def _finish_photo(session: Session, job_id: int) -> int | None:

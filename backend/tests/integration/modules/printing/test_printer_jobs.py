@@ -25,8 +25,11 @@ from sqlmodel import Session
 
 from app.db.models import (
     CollectionRole,
+    CompatibilityPolicy,
+    FeedHoldReason,
     File,
     FileType,
+    MaterialSource,
     Model,
     Printer,
     PrinterPermission,
@@ -38,7 +41,12 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.db.session import get_session_factory
-from app.modules.printing import dispatch_leases, printer_jobs
+from app.modules.printing import (
+    dispatch_leases,
+    materials,
+    printer_jobs,
+    spool_reservations,
+)
 from app.modules.printing.dispatch_leases import DispatchAttempt
 from app.modules.printing.printer_jobs import (
     DispatchOutcomeUnknownError,
@@ -57,12 +65,15 @@ from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
     a_gcode_artifact,
+    build_material_slot,
+    build_model,
     build_print_job,
     build_printer,
     detached_file,
     printer_config,
     user_config,
 )
+from tests.factories.printable import build_free_printer, build_printable
 from tests.fixtures.three_mf_projects import build_sliced_project
 
 
@@ -1129,6 +1140,103 @@ class TestDispatchNext:
 
         db_session.refresh(job)
         assert job.blocked_reason == "collection_access_revoked"
+
+    def test_a_file_whose_machine_joins_the_fleet_later_asks_again(
+        self, db_session: Session
+    ) -> None:
+        """Nobody accepted it: the name meant nothing here when it was queued."""
+        mk4 = build_free_printer(db_session)
+        file = build_printable(db_session, build_model(db_session), machine="Voron 2.4")
+        job = build_print_job(
+            db_session,
+            file,
+            printer=mk4,
+            compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+        )
+        build_free_printer(db_session, "Voron", machine="Voron 2.4")
+
+        assert asyncio.run(printer_jobs.dispatch_next(_unused_provider_builder)) is None
+
+        db_session.refresh(job)
+        assert (job.state, job.blocked_reason) == (
+            PrintJobState.QUEUED,
+            "material_mismatch_confirmation_required",
+        )
+
+    @pytest.mark.parametrize("profile", [None, "MINI"])
+    def test_an_accepted_machine_prints_until_the_printer_is_another(
+        self, db_session: Session, profile: str | None
+    ) -> None:
+        mk4 = build_free_printer(db_session)
+        build_free_printer(db_session, "Voron", machine="Voron 2.4")
+        file = build_printable(
+            db_session,
+            build_model(db_session),
+            machine="Voron 2.4",
+            revision_number=1,
+        )
+        get_backend().write_bytes(b"G28\n", file.path)
+        evidence = materials.compatibility_for_printer(
+            db_session, file.id, mk4.id
+        ).compatibility_confirmation
+        job = build_print_job(
+            db_session,
+            file,
+            printer=mk4,
+            compatibility_policy=CompatibilityPolicy.ALLOW_MISMATCH,
+        )
+        spool_reservations.set_compatibility_confirmation(db_session, job, evidence)
+        if profile is not None:
+            mk4.model_name = profile
+        db_session.commit()
+
+        dispatched = asyncio.run(
+            printer_jobs.dispatch_next(_provider_builder(self._accepting_provider()))
+        )
+
+        db_session.refresh(job)
+        assert (dispatched, job.blocked_reason) == (
+            (job.id, None)
+            if profile is None
+            else (None, "material_mismatch_confirmation_required")
+        )
+
+    @pytest.mark.parametrize(
+        ("filaments", "hold"),
+        [
+            pytest.param(("PLA",), None, id="one"),
+            pytest.param(("PLA", "PETG"), FeedHoldReason.UNSUPPORTED, id="several"),
+            pytest.param((), FeedHoldReason.STATE_UNKNOWN, id="not-recorded"),
+        ],
+    )
+    def test_a_printer_with_a_cfs_starts_one_filament_only(
+        self, db_session: Session, filaments, hold
+    ) -> None:
+        printer = build_printer(db_session)
+        for letter, material in (("A", "PLA"), ("B", "PETG")):
+            build_material_slot(
+                db_session,
+                printer,
+                slot_key=f"creality_cfs:1:{letter}",
+                source=MaterialSource.CREALITY_CFS,
+                material_type=material,
+            )
+        file = build_printable(
+            db_session,
+            build_model(db_session),
+            machine=None,
+            materials=filaments,
+            revision_number=1,
+        )
+        get_backend().write_bytes(b"G28\n", file.path)
+        job = build_print_job(db_session, file, printer=printer)
+        provider = self._accepting_provider()
+
+        asyncio.run(printer_jobs.dispatch_next(_provider_builder(provider)))
+
+        db_session.refresh(job)
+        assert job.hold_reason is hold
+        assert provider.start.await_count == (1 if hold is None else 0)
 
     def test_blocked_job_yields_to_another_members_job(
         self, db_session: Session, member_queue
