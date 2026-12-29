@@ -23,7 +23,7 @@
   "stage.preparing": "Druck wird vorbereitet",
   "stage.paused_by_user": "Von einer Person angehalten",
   "stage.paused_by_file": "Durch die Druckdatei angehalten",
-  "stage.paused_by_app": "Von einer anderen App angehalten",
+  "stage.paused_by_app": "Von einer App angehalten",
   "stage.paused_by_printer": "Vom Drucker selbst angehalten",
   "stage.paused_no_flow": "Angehalten: Es fließt kein Filament",
   "stage.paused_filament_runout": "Angehalten: Das Filament ist aufgebraucht",

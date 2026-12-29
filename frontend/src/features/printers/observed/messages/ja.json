@@ -23,7 +23,7 @@
   "stage.preparing": "印刷を準備中",
   "stage.paused_by_user": "利用者が一時停止しました",
   "stage.paused_by_file": "印刷ファイルの指示で一時停止しました",
-  "stage.paused_by_app": "別のアプリから一時停止しました",
+  "stage.paused_by_app": "アプリから一時停止しました",
   "stage.paused_by_printer": "プリンター自身が一時停止しました",
   "stage.paused_no_flow": "一時停止：フィラメントが流れていません",
   "stage.paused_filament_runout": "一時停止：フィラメント切れです",

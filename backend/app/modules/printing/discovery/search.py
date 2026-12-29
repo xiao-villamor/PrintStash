@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from ipaddress import IPv4Address, IPv4Network
 
 from printstash_core.printers.discovery import (
@@ -66,17 +66,22 @@ class Sightings:
     """
 
     _waiting: list[PrinterSighting] = field(default_factory=list)
-    _seen: dict[tuple[str, str], str | None] = field(default_factory=dict)
+    _seen: dict[tuple[str, str], PrinterSighting] = field(default_factory=dict)
     _per_host: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def report(self, sighting: PrinterSighting) -> None:
         key = (sighting.provider_id.value, sighting.identity)
         with self._lock:
-            if key in self._seen:
-                if self._seen[key] is None and sighting.name is not None:
-                    self._seen[key] = sighting.name
-                    self._waiting.append(sighting)
+            first = self._seen.get(key)
+            if first is not None:
+                if first.name is None and sighting.name is not None:
+                    self._seen[key] = named = replace(
+                        sighting,
+                        model=sighting.model or first.model,
+                        variant=sighting.variant or first.variant,
+                    )
+                    self._waiting.append(named)
                 return
             from_host = self._per_host.get(sighting.host, 0)
             if (
@@ -85,7 +90,7 @@ class Sightings:
                 or from_host >= MAX_PER_HOST
             ):
                 return
-            self._seen[key] = sighting.name
+            self._seen[key] = sighting
             self._per_host[sighting.host] = from_host + 1
             self._waiting.append(sighting)
 

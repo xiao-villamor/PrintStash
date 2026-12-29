@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
+from printstash_core.printers import ultimaker
 from printstash_core.printers.print_stage import PrintStage
 from printstash_core.printers.ultimaker import UltiMakerClient
 from printstash_core.printers.ultimaker_pause import pause_stage
@@ -67,6 +70,27 @@ class TestQueryStatus:
 
         assert stats["stage"] is None
         assert SOURCE_PATH not in asked
+
+    @pytest.mark.asyncio
+    async def test_a_silent_source_does_not_hold_the_reading(self, monkeypatch):
+        monkeypatch.setattr(ultimaker, "_PAUSE_SOURCE_SECONDS", 0.01)
+
+        async def answer(request: httpx.Request) -> httpx.Response:
+            if request.url.path == SOURCE_PATH:
+                await asyncio.Event().wait()
+            if request.url.path == "/api/v1/printer":
+                return httpx.Response(200, json={"status": "printing"})
+            return httpx.Response(200, json={"state": "paused"})
+
+        client = UltiMakerClient(
+            "http://127.0.0.1", transport=httpx.MockTransport(answer)
+        )
+
+        async with asyncio.timeout(2):
+            reading = await client.query_status()
+
+        stats = reading["result"]["status"]["print_stats"]
+        assert (stats["state"], stats["stage"]) == ("paused", None)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

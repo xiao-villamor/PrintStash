@@ -63,6 +63,35 @@ class TestCarbon2Faults:
             {"code": "109", "task": MaintenanceTask.REPLACE_AIR_FILTER},
         )
 
+    @pytest.mark.parametrize("state", ["paused", "error"])
+    def test_an_empty_sensor_makes_109_a_runout(self, state):
+        raw = carbon_2(109)
+        raw["_cc2"]["filament_detected"] = 0
+
+        read = faults_of(state, raw)
+
+        assert causes(state, raw) == [("109", FaultCause.FILAMENT_RUNOUT)]
+        assert read.maintenance == ()
+        assert stopping_fault(read.stop_code(state), carbon_2=True) == (
+            "109",
+            FaultCause.FILAMENT_RUNOUT,
+        )
+
+    @pytest.mark.parametrize(
+        ("state", "codes", "sub_status", "detected"),
+        [
+            pytest.param("paused", (109,), PAUSED, 1, id="filament-is-there"),
+            pytest.param("standby", (109,), 0, 0, id="idle-and-unloaded"),
+            pytest.param("paused", (109,), PAUSED_FOR_A_SWAP, 0, id="colour-swap"),
+            pytest.param("paused", (109, 1211), PAUSED, 0, id="canvas-says-runout"),
+        ],
+    )
+    def test_109_stays_upkeep(self, state, codes, sub_status, detected):
+        raw = carbon_2(*codes, sub_status=sub_status)
+        raw["_cc2"]["filament_detected"] = detected
+
+        assert [item["code"] for item in faults_of(state, raw).maintenance] == ["109"]
+
     @pytest.mark.parametrize(
         ("state", "sub_status"),
         [

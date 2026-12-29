@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncGenerator
@@ -47,6 +48,7 @@ _JOB_STATES = {
 
 
 _JOB_STATE_PATH = "/api/v1/print_job/state"
+_PAUSE_SOURCE_SECONDS = 2.0
 
 
 def ultimaker_address(value: str) -> httpx.URL:
@@ -343,10 +345,11 @@ class UltiMakerClient(PollingMonitor):
     async def _pause_stage(
         self, transport: httpx.AsyncBaseTransport, origin: httpx.URL
     ) -> PrintStage | None:
-        """Who paused the print. Without an answer the print is still paused."""
+        """Who paused the print. Without a prompt answer the print is still paused."""
         try:
-            source = await self._get(transport, origin.join(PAUSE_SOURCE_PATH))
-        except ProviderError, httpx.HTTPError:
+            async with asyncio.timeout(_PAUSE_SOURCE_SECONDS):
+                source = await self._get(transport, origin.join(PAUSE_SOURCE_PATH))
+        except ProviderError, httpx.HTTPError, TimeoutError:
             return None
         return pause_stage(source)
 

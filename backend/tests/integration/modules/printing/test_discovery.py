@@ -6,6 +6,9 @@ in ``packages/printstash-core/tests/printers/discovery``.
 
 from __future__ import annotations
 
+import asyncio
+import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 from ipaddress import IPv4Network
 
@@ -50,6 +53,8 @@ BAMBU = sighting(
     serial=SERIAL,
     name="Workshop P1S",
 )
+PROBED_PRUSA = sighting(provider=ProviderId.PRUSALINK, port=80)
+ANNOUNCED_PRUSA = replace(PROBED_PRUSA, method=DiscoveryMethod.MDNS, name="shelf-mk4")
 
 
 @pytest.fixture
@@ -109,6 +114,19 @@ class TestSightings:
         assert heard.take()[-1].name == "shelf-mk4"
         assert heard.take() == []
         assert heard.seen() == {("prusalink", "192.168.1.40:80")}
+
+    def test_a_late_name_keeps_the_model_a_probe_read(self):
+        heard = Sightings()
+        heard.report(sighting(model="Creality K2 Plus", variant="creality_k2"))
+
+        heard.report(sighting(method=DiscoveryMethod.MDNS, name="k2"))
+
+        named = heard.take()[-1]
+        assert (named.name, named.model, named.variant) == (
+            "k2",
+            "Creality K2 Plus",
+            "creality_k2",
+        )
 
     def test_keeps_a_bounded_number_in_total(self):
         heard = Sightings()
@@ -359,6 +377,27 @@ class TestExpiry:
         look()
 
         assert found(db_session) == []
+
+    def test_counts_a_printer_once_when_its_name_comes_late(self, db_session, look):
+        class LateNames(FakeNetwork):
+            async def browse_mdns(self, report):
+                await asyncio.sleep(0.05)
+                await super().browse_mdns(report)
+
+        network.bind(LateNames(own=HOME, answers=[PROBED_PRUSA, ANNOUNCED_PRUSA]))
+
+        job = look()
+
+        assert [row.name for row in store.candidates(db_session)] == ["shelf-mk4"]
+        assert json.loads(job.status_json)["result"] == {"found": 1}
+
+    def test_an_address_search_keeps_the_announced_name(self, db_session, lan, look):
+        lan.answers = [ANNOUNCED_PRUSA, PROBED_PRUSA]
+        look()
+
+        look("192.168.1.40/32")
+
+        assert [row.name for row in store.candidates(db_session)] == ["shelf-mk4"]
 
     def test_keeps_a_hidden_printer_hidden(self, db_session, lan, look):
         lan.answers = [sighting()]

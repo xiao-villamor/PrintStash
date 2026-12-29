@@ -1603,9 +1603,12 @@ if the error stays. None of this has been tried on a printer by this project.
 The printer page says what the printer does inside a print: homing, levelling the
 bed, heating, and on a Carbon 2 also loading or unloading filament. When a print
 stops, it shows the fault in words with Elegoo's code, and a notice for a paused
-print names it. A code that Elegoo does not explain shows as a fault with its
-number. A worn air filter (`109`) shows under **Maintenance**. Some things stay out:
+print names it, unless the pause was sent from PrintStash. A code that Elegoo does
+not explain shows as a fault with its number. A worn air filter (`109`) shows under **Maintenance**. Some things differ:
 
+- Elegoo also uses `109` for filament that ran out on a Carbon 2 without a Canvas.
+  PrintStash reads it that way when the print stopped and the sensor in the tool head
+  sees no filament.
 - A Carbon 2 also raises `1211`, filament ran out, while a Canvas changes colour
   by itself. PrintStash shows it only when the print is paused or has ended.
 - Elegoo gives its codes no severity. PrintStash shows the two about its cloud
@@ -1697,7 +1700,7 @@ is stored.
 | Carbon 2 registration, its refusal and the states of a print | [Protocol notes](https://github.com/danielcherubini/elegoo-homeassistant/blob/5db6c8a2c0f06f33afc750cee1b870a49e95c91a/docs/CC2_PROTOCOL.md) |
 | Carbon 2 stays in its printing state while a Canvas swaps filament | [Owner's notes](https://github.com/runnane/elegoo-web/blob/8b80bbd07d3a903eece133dade1712eb7036edab/.github/lessons-learned.md), firmware 01.03.01.89. The notes also list code `1211` during a normal swap |
 | Names of the steps, and the list of codes in the Carbon 2 status | [elegoo-link](https://github.com/elegooofficial/elegoo-link/tree/ec2d2269b588608a1b9ccb4ff9627ddb758ea482), Elegoo's SDK, and the [Carbon firmware source](https://github.com/elegooofficial/CentauriCarbon/tree/e5c8dac7f8689a9a45e4153b80c6a6e3617f2b26) |
-| Meaning of the Carbon 2 codes | [Error page](https://wiki.elegoo.com/en/centauri-carbon-2-combo#error-code) on Elegoo's wiki, read in December 2026. It names no firmware |
+| Meaning of the Carbon 2 codes | [Error page](https://wiki.elegoo.com/en/centauri-carbon-2-combo#error-code) on Elegoo's wiki, read in December 2026. It names no firmware, and has [one page](https://wiki.elegoo.com/en/centauri-carbon-2-combo/errorcode-109) and [another](https://wiki.elegoo.com/en/centauri-carbon-2-combo/errorcode109) for `109` |
 | Meaning of the Carbon print errors | [SDCP V3.0.0](https://github.com/cbd-tech/SDCP-Smart-Device-Control-Protocol-V3.0.0) |
 
 ### Flashforge

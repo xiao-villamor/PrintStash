@@ -91,14 +91,18 @@ def _tell(
 
 
 def _stopping_fault(
-    printer: Printer | None, message: object
+    printer: Printer | None, message: object, *, asked: bool
 ) -> tuple[str, FaultCause | None] | None:
-    """What the maker of ``printer`` means by the error its print stopped with."""
+    """What the maker of ``printer`` means by the error its print stopped with.
+
+    An Elegoo gives the problems it has, also those a print goes on with, so its code
+    explains no pause that somebody ``asked`` for.
+    """
     if printer is None:
         return None
     if printer.provider is PrinterProvider.BAMBU_LAN:
         return bambu_faults.stopping_fault(message)
-    if printer.provider is PrinterProvider.ELEGOO_CENTAURI:
+    if printer.provider is PrinterProvider.ELEGOO_CENTAURI and not asked:
         carbon_2 = printer.provider_variant == "elegoo_centauri_carbon_2"
         return elegoo_faults.stopping_fault(message, carbon_2=carbon_2)
     return None
@@ -120,7 +124,7 @@ def paused(
         _tell(session, job, PrinterNeed.PAUSED, cause=cause)
         return
     printer = session.get(Printer, job.printer_id)
-    fault = _stopping_fault(printer, print_stats.get("message"))
+    fault = _stopping_fault(printer, print_stats.get("message"), asked=asked)
     if fault is not None:
         code, known = fault
         _tell(

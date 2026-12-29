@@ -344,6 +344,16 @@ class TestPaused:
 
         assert notices() == [{"need": "paused", "cause": cause, "fault_code": code}]
 
+    def test_a_fault_an_elegoo_lists_does_not_explain_a_pause_sent_by_printstash(
+        self, hub, start_on, notices
+    ) -> None:
+        elegoo = start_on(PrinterProvider.ELEGOO_CENTAURI, "elegoo_centauri_carbon_2")
+        hub.pause_asked(elegoo.id)
+
+        hub._sync_active_job_db(elegoo.id, "paused", FILE, 0.4, {"message": "705"})
+
+        assert notices() == []
+
     @pytest.mark.parametrize(
         ("stage", "told"),
         [

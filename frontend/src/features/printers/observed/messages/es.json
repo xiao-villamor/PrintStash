@@ -23,7 +23,7 @@
   "stage.preparing": "Preparando la impresión",
   "stage.paused_by_user": "En pausa: la detuvo una persona",
   "stage.paused_by_file": "En pausa: lo pide el archivo de impresión",
-  "stage.paused_by_app": "En pausa desde otra aplicación",
+  "stage.paused_by_app": "En pausa desde una aplicación",
   "stage.paused_by_printer": "La propia impresora se puso en pausa",
   "stage.paused_no_flow": "En pausa: no pasa filamento",
   "stage.paused_filament_runout": "En pausa: se acabó el filamento",
