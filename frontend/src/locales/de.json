@@ -2490,6 +2490,8 @@
   "materials.gate": "Fach {number}",
   "materials.filamentLanes": "Filamentspuren",
   "materials.lane": "Spur {number}",
+  "materials.materialStation": "Materialstation",
+  "materials.slotInUse": "Aktiv",
   "materials.noSensorReading": "Kein Sensorwert",
   "materials.spoolmanSpoolReference": "Spoolman Nr. {number} (nicht verifiziert)",
   "materials.slotObservationUnknown": "Beobachtungszeit unbekannt",

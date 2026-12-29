@@ -1,4 +1,4 @@
-/** The Materials tab shows what a Klipper printer's material station reports. */
+/** The Materials tab shows what a printer's material station reports. */
 import { expect, test, type Page } from "@playwright/test";
 import { useMockApi } from "./_setup";
 
@@ -109,6 +109,19 @@ test.describe("Material stations", () => {
     await expect(
       page.getByRole("region", { name: "Filament lanes" }).getByRole("listitem"),
     ).toHaveText([/Lane 0\s*unknown · PLA\s*Spoolman #31/, /Lane 1\s*unknown$/]);
+  });
+
+  test("shows each slot of a Flashforge station", async ({ page }) => {
+    await openMaterials(page, "flashforge_station", [
+      { key: "0:1", basis: "unknown", material: "PLA", color: "#1F6FEB" },
+      { key: "0:2", basis: "unknown", state: "empty" },
+      { key: "0:3", basis: "unknown" },
+      { key: "0:4", basis: "unknown", state: "unknown" },
+    ]);
+
+    await expect(
+      page.getByRole("region", { name: "Material station" }).getByRole("listitem"),
+    ).toHaveText([/Slot 1\s*PLA/, /Slot 2\s*empty/, /Slot 3\s*Loaded/, /Slot 4\s*unknown/]);
   });
 
   test("fits a station with 64 long-named slots", async ({ page }) => {

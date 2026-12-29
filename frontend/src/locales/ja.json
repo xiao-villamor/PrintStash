@@ -2474,6 +2474,8 @@
   "materials.gate": "ゲート {number}",
   "materials.filamentLanes": "フィラメントレーン",
   "materials.lane": "レーン {number}",
+  "materials.materialStation": "マテリアルステーション",
+  "materials.slotInUse": "使用中",
   "materials.noSensorReading": "センサーの読み取りなし",
   "materials.spoolmanSpoolReference": "Spoolman #{number}（未検証）",
   "materials.slotObservationUnknown": "観測時刻は不明",

@@ -133,12 +133,14 @@ export function MachineMaterials({
   reportsMaterials,
   heading,
   snapshot,
+  slotInUse,
 }: {
   setup: ReturnType<typeof useMachineSetup>;
   openMaterials?: () => void;
   reportsMaterials: boolean;
   heading?: string;
   snapshot?: PrinterSnapshot;
+  slotInUse?: string | null;
 }) {
   const slots = reportedSlots(setup.slots);
   const { banks, external, other } = groupSlots(slots);
@@ -167,7 +169,7 @@ export function MachineMaterials({
                     key={slot.slot_key}
                     className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
                   >
-                    <MaterialSlot slot={slot} label={label} />
+                    <MaterialSlot slot={slot} label={label} inUse={slot.slot_key === slotInUse} />
                   </li>
                 ))}
               </ul>
@@ -243,10 +245,12 @@ function MaterialSlot({
   slot,
   label,
   feed = false,
+  inUse = false,
 }: {
   slot: MaterialSlotRead;
   label: string;
   feed?: boolean;
+  inUse?: boolean;
 }) {
   if (slot.source === "moonraker_spoolman") return <MoonrakerSpoolReference slot={slot} />;
 
@@ -285,7 +289,14 @@ function MaterialSlot({
           </>
         ) : (
           <>
-            <span className="block text-muted-foreground">{label}</span>
+            <span className="block text-muted-foreground">
+              {label}
+              {inUse && !slot.stale && (
+                <span className="font-medium text-foreground">
+                  {` · ${uiText("materials.slotInUse")}`}
+                </span>
+              )}
+            </span>
             <span className="font-medium">
               {loaded
                 ? (loadedMaterial ?? uiText("Loaded"))

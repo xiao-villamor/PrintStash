@@ -209,6 +209,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
           <PrinterServiceWorkspace
             printer={printer}
             section={tabs.active}
+            slotInUse={telemetry.snapshot.material_feed?.slot_key}
             onRoutingChanged={() => void resources.refresh(printerKeys.detail(printerId))}
           />
         )}

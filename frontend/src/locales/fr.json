@@ -2490,6 +2490,8 @@
   "materials.gate": "Voie {number}",
   "materials.filamentLanes": "Lignes de filament",
   "materials.lane": "Ligne {number}",
+  "materials.materialStation": "Station de matériaux",
+  "materials.slotInUse": "Utilisé",
   "materials.noSensorReading": "Aucune lecture de capteur",
   "materials.spoolmanSpoolReference": "Spoolman n° {number} (non vérifié)",
   "materials.slotObservationUnknown": "Heure d’observation inconnue",

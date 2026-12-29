@@ -496,6 +496,7 @@ export interface PrinterSnapshot {
   };
   faults?: { active: readonly PrinterFault[] };
   material_units?: { units: readonly MaterialUnitCondition[] };
+  material_feed?: { slot_key: string | null };
   device?: PrinterDeviceFacts;
   virtual_sdcard?: {
     progress?: number | null;
@@ -681,7 +682,8 @@ export type MaterialSource =
   | "creality_cfs"
   | "snapmaker_u1"
   | "happy_hare"
-  | "moonraker_lanes";
+  | "moonraker_lanes"
+  | "flashforge_station";
 
 /** What a slot's state rests on. Mirrors the backend enum. */
 export type MaterialPresenceBasis = "sensor" | "tag" | "declared" | "unknown";

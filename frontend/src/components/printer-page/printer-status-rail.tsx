@@ -73,6 +73,7 @@ export function PrinterStatusRail({
           setup={setup}
           reportsMaterials={reportsMaterials}
           snapshot={snapshot}
+          slotInUse={snapshot.material_feed?.slot_key}
           openMaterials={
             access.can_print || access.can_admin ? () => tabs.open("materials") : undefined
           }

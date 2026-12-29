@@ -45,7 +45,7 @@ interface SlotBanks {
 
 function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | null {
   const [, unit, position] =
-    /^(?:ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes):([^:]+):([^:]+)$/.exec(
+    /^(?:ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes|flashforge_station):([^:]+):([^:]+)$/.exec(
       slot_key,
     ) ?? [];
   if (!unit || !position) return null;
@@ -98,6 +98,14 @@ function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | nu
         name: uiText("materials.filamentLanes"),
         position,
         label: uiText("materials.lane", { number: position }),
+      };
+    case "flashforge_station":
+      return {
+        bank,
+        unit,
+        name: uiText("materials.materialStation"),
+        position,
+        label: uiText("Slot {value1}", { value1: position }),
       };
     case "manual":
     case "moonraker_spoolman":

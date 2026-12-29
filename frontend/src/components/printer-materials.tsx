@@ -104,6 +104,7 @@ const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
   "snapmaker_u1",
   "happy_hare",
   "moonraker_lanes",
+  "flashforge_station",
 ]);
 
 function sourceLabel(slot: MaterialSlotRead): string {
@@ -125,10 +126,12 @@ export function PrinterMaterials({
   printer,
   actionsHost,
   inWorkspace = false,
+  slotInUse,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
   inWorkspace?: boolean;
+  slotInUse?: string | null;
 }) {
   return (
     <MaterialEditor
@@ -136,6 +139,7 @@ export function PrinterMaterials({
       printer={printer}
       actionsHost={actionsHost}
       inWorkspace={inWorkspace}
+      slotInUse={slotInUse}
     />
   );
 }
@@ -143,10 +147,12 @@ function MaterialEditor({
   printer,
   actionsHost,
   inWorkspace = false,
+  slotInUse,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
   inWorkspace?: boolean;
+  slotInUse?: string | null;
 }) {
   useUiLocale();
   const nozzleId = useId();
@@ -540,6 +546,7 @@ function MaterialEditor({
           }}
           reportsMaterials
           heading={uiText("Provider state")}
+          slotInUse={slotInUse}
         />
       )}
       <div className="printer-reference-list">

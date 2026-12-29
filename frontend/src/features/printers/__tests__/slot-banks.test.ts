@@ -26,6 +26,20 @@ describe("groupSlots", () => {
     expect([bank.name, bank.slots[0].label]).toEqual([unit, name]);
   });
 
+  it("names a Flashforge station's slots by their number", () => {
+    const slots = ["2", "1"].map((position) =>
+      aMaterialSlot({
+        slot_key: `flashforge_station:0:${position}`,
+        source: "flashforge_station",
+      }),
+    );
+    const [bank] = groupSlots(slots).banks;
+    expect([bank.name, bank.slots.map(({ label }) => label)]).toEqual([
+      "Material station",
+      ["Slot 1", "Slot 2"],
+    ]);
+  });
+
   it("keeps a QIDI Box's external spool out of its bank", () => {
     const box = aMaterialSlot({ slot_key: "qidi_box:0:1", source: "qidi_box" });
     const outside = aMaterialSlot({ slot_key: "qidi_box:external", source: "qidi_box" });

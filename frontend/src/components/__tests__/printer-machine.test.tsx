@@ -29,11 +29,12 @@ function boxSlot(position: number, over: Partial<MaterialSlotRead> = {}): Materi
   };
 }
 
-function renderDesk(slots: MaterialSlotRead[]) {
+function renderDesk(slots: MaterialSlotRead[], slotInUse?: string | null) {
   return renderApp(
     <MachineMaterials
       setup={{ slots, nozzle: undefined, isPending: false, isError: false }}
       reportsMaterials
+      slotInUse={slotInUse}
     />,
   );
 }
@@ -178,5 +179,49 @@ describe("MachineMaterials with written lanes", () => {
     expect(lanes.getByRole("listitem")).toHaveTextContent(
       "Lane 1unknown · PETGSpoolman #32 (unverified)",
     );
+  });
+});
+
+describe("MachineMaterials with a Flashforge station", () => {
+  const stationSlot = (position: number, over: Partial<MaterialSlotRead> = {}) =>
+    boxSlot(position, {
+      slot_key: `flashforge_station:0:${position}`,
+      source: "flashforge_station",
+      presence_basis: "unknown",
+      material_type: "PLA",
+      ...over,
+    });
+  const slotTexts = () =>
+    within(screen.getByRole("region", { name: "Material station" }))
+      .getAllByRole("listitem")
+      .map((slot) => slot.textContent);
+
+  it("lists each slot with what the printer says of it", () => {
+    renderDesk([
+      stationSlot(1),
+      stationSlot(2, { state: "empty", material_type: null }),
+      stationSlot(3, { state: "unknown", material_type: null }),
+      stationSlot(4, { material_type: null }),
+    ]);
+
+    expect(slotTexts()).toEqual(["Slot 1PLA", "Slot 2empty", "Slot 3unknown", "Slot 4Loaded"]);
+  });
+
+  it("marks only the slot in use", () => {
+    renderDesk([stationSlot(1), stationSlot(2)], "flashforge_station:0:2");
+
+    expect(slotTexts()).toEqual(["Slot 1PLA", "Slot 2 · In usePLA"]);
+  });
+
+  it("marks no slot when the printer names none", () => {
+    renderDesk([stationSlot(1), stationSlot(2)], null);
+
+    expect(slotTexts()).toEqual(["Slot 1PLA", "Slot 2PLA"]);
+  });
+
+  it("marks no stale slot as in use", () => {
+    renderDesk([stationSlot(1, { stale: true })], "flashforge_station:0:1");
+
+    expect(slotTexts()).toEqual(["Slot 1PLA · Stale"]);
   });
 });
