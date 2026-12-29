@@ -88,6 +88,7 @@ describe("asking OctoPrint for a key", () => {
       provider: "octoprint",
       octoprint_url: ADDRESS,
       octoprint_key_request: "request-1",
+      operator_release_required: true,
     };
     await waitFor(() =>
       expect(sent("POST", "/api/v1/printers")).toEqual([

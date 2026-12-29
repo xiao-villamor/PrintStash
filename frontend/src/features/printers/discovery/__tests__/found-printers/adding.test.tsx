@@ -67,6 +67,7 @@ describe("adding a found printer", () => {
       bambu_host: "192.168.1.60",
       bambu_serial: "01P00A000000001",
       bambu_access_code: "12345678",
+      operator_release_required: true,
     };
     await waitFor(() =>
       expect(posts()).toEqual([
