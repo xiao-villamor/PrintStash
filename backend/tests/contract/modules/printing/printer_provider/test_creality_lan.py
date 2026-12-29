@@ -1,21 +1,31 @@
 """Replay stock K1C state changes over an actual LAN WebSocket.
 
-A monitor must never send a printer command, including during stop transitions.
+A monitor answers heartbeats and never sends a printer command, including during
+stop transitions. A start is sent once, and never with a filament station attached.
 The emulator holds each update until this test advances it.
 """
 
 import asyncio
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import FastAPI, WebSocket
-from printstash_core.printers import CrealityLanConfig, PrinterSnapshot, ProviderError
+from printstash_core.printers import (
+    CrealityLanConfig,
+    PrinterSnapshot,
+    ProviderError,
+    creality_lan,
+)
 from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core.printers.native_queue import NativeQueue
 from printstash_core_testkit.mock_creality import CrealityDevice, create_app
 from starlette.responses import RedirectResponse
 
 from tests.fakes.server import start_server
+
+ROOT = "/usr/data/printer_data/gcodes"
 
 
 async def replay(emulator: FastAPI, device: CrealityDevice) -> list[PrinterSnapshot]:
@@ -36,6 +46,23 @@ async def replay(emulator: FastAPI, device: CrealityDevice) -> list[PrinterSnaps
         server.stop()
     assert device.commands == 0
     return seen
+
+
+@asynccontextmanager
+async def listed(others: int) -> AsyncGenerator[tuple[NativeQueue, CrealityDevice]]:
+    """An idle printer that demands heartbeats and lists cube.gcode after others."""
+    emulator, device = create_app("k2")
+    device.files = [f"{ROOT}/{index:060}.gcode" for index in range(others)]
+    device.files.append(f"{ROOT}/cube.gcode")
+    device.heartbeat_seconds = 0.1
+    server = start_server(emulator)
+    try:
+        yield (
+            NativeQueue(CrealityLanConfig(f"ws://127.0.0.1:{server.port}"), "enabled"),
+            device,
+        )
+    finally:
+        server.stop()
 
 
 class TestCrealityLan:
@@ -313,6 +340,65 @@ class TestCrealityLan:
                 assert not commands
         finally:
             server.stop()
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_connection_of_a_printer_that_demands_an_answer(self):
+        emulator, device = create_app("finish")
+        device.heartbeat_seconds = 0.1
+        server = start_server(emulator)
+        stop = asyncio.Event()
+        states = []
+
+        async def receive(snapshot: PrinterSnapshot) -> None:
+            states.append(snapshot.state)
+
+        async def play() -> None:
+            while device.heartbeats_answered < 5 and not device.dropped:
+                await asyncio.sleep(0.02)
+            while device.advance():
+                pass
+            while states[-1:] != ["standby"]:
+                await asyncio.sleep(0.02)
+            stop.set()
+
+        try:
+            client = CrealityLanClient(f"ws://127.0.0.1:{server.port}")
+            async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+                tasks.create_task(client.subscribe_snapshots(receive, stop_event=stop))
+                tasks.create_task(play())
+        finally:
+            server.stop()
+
+        assert (device.connections, device.dropped, device.commands) == (1, 0, 0)
+        assert states[0] == "printing"
+
+    @pytest.mark.asyncio
+    async def test_starts_from_a_listing_larger_than_the_usual_message(self):
+        async with listed(20_000) as (queue, device):
+            await queue.start("cube.gcode")
+
+        assert device.starts == [f"{ROOT}/cube.gcode"]
+        assert device.heartbeats_answered > 0
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_listing_beyond_its_limit(self, monkeypatch):
+        monkeypatch.setattr(creality_lan, "_FILE_LISTING_BYTES", 1024 * 1024)
+        async with listed(20_000) as (queue, device):
+            with pytest.raises(ProviderError) as error:
+                await queue.start("cube.gcode")
+
+        assert error.value.code == "printer_file_list_too_large"
+        assert device.starts == []
+
+    @pytest.mark.asyncio
+    async def test_sends_no_start_with_a_cfs_connected(self):
+        async with listed(1) as (queue, device):
+            device.cfs = True
+            with pytest.raises(ProviderError) as error:
+                await queue.start("cube.gcode")
+
+        assert error.value.code == "feed_mapping_unsupported"
+        assert device.starts == []
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
