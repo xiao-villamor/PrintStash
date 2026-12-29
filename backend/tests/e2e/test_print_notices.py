@@ -51,61 +51,62 @@ async def _hear(session: Session, printer: Printer) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_print_that_vanishes_is_announced_as_unknown(
-    api, fakes, superuser_headers, e2e_db, workshop
-):
-    printer, device = workshop
-    enabled = await api.put(
-        NOTIFICATIONS, json={"enabled": True}, headers=superuser_headers
-    )
-    assert enabled.is_success, enabled.text
-    for target, config in {
-        "webhook": {"url": fakes.webhook_url},
-        "telegram": {"bot_token": "123:ABC", "chat_id": "42"},
-    }.items():
-        created = await api.post(
-            f"{NOTIFICATIONS}/channels",
+class TestPrintNotices:
+    async def test_a_print_that_vanishes_is_announced_as_unknown(
+        self, api, fakes, superuser_headers, e2e_db, workshop
+    ):
+        printer, device = workshop
+        enabled = await api.put(
+            NOTIFICATIONS, json={"enabled": True}, headers=superuser_headers
+        )
+        assert enabled.is_success, enabled.text
+        for target, config in {
+            "webhook": {"url": fakes.webhook_url},
+            "telegram": {"bot_token": "123:ABC", "chat_id": "42"},
+        }.items():
+            created = await api.post(
+                f"{NOTIFICATIONS}/channels",
+                json={
+                    "name": target,
+                    "target": target,
+                    "config": config,
+                    "events": ["print_failed"],
+                },
+                headers=superuser_headers,
+            )
+            assert created.is_success, created.text
+        artifact = build_file(
+            e2e_db, build_model(e2e_db, "Flowerpot"), filename="花盆_v2.gcode"
+        )
+        get_backend().write_bytes(b"G28\n", artifact.path)
+        queued = await api.post(
+            "/api/v1/fleet/queue",
             json={
-                "name": target,
-                "target": target,
-                "config": config,
-                "events": ["print_failed"],
+                "file_id": artifact.id,
+                "strategy": "manual",
+                "printer_id": printer.id,
             },
             headers=superuser_headers,
         )
-        assert created.is_success, created.text
-    artifact = build_file(
-        e2e_db, build_model(e2e_db, "Flowerpot"), filename="花盆_v2.gcode"
-    )
-    get_backend().write_bytes(b"G28\n", artifact.path)
-    queued = await api.post(
-        "/api/v1/fleet/queue",
-        json={
-            "file_id": artifact.id,
-            "strategy": "manual",
-            "printer_id": printer.id,
-        },
-        headers=superuser_headers,
-    )
-    assert queued.is_success, queued.text
-    started = await dispatch_next(
-        partial(get_provider_client, registry=build_provider_registry())
-    )
-    assert started == queued.json()["id"]
-    await _hear(e2e_db, printer)
+        assert queued.is_success, queued.text
+        started = await dispatch_next(
+            partial(get_provider_client, registry=build_provider_registry())
+        )
+        assert started == queued.json()["id"]
+        await _hear(e2e_db, printer)
 
-    device.sim.emergency_stop()
-    await _hear(e2e_db, printer)
-    settle()
+        device.sim.emergency_stop()
+        await _hear(e2e_db, printer)
+        settle()
 
-    [message] = fakes.recorder.for_target("telegram")
-    title, *lines = message.json["text"].splitlines()
-    assert title == "⚠️ <b>Print outcome unknown — Workshop</b>"
-    assert lines[0] == (
-        "What happened: PrintStash did not see how the print ended. "
-        "Look at the printer."
-    )
-    assert "File: 花盆_v2.gcode" in lines
-    [hook] = fakes.recorder.for_target("webhook")
-    assert hook.json["event"] == "print_failed"
-    assert hook.json["data"]["outcome_unknown"] is True
+        [message] = fakes.recorder.for_target("telegram")
+        title, *lines = message.json["text"].splitlines()
+        assert title == "⚠️ <b>Print outcome unknown — Workshop</b>"
+        assert lines[0] == (
+            "What happened: PrintStash did not see how the print ended. "
+            "Look at the printer."
+        )
+        assert "File: 花盆_v2.gcode" in lines
+        [hook] = fakes.recorder.for_target("webhook")
+        assert hook.json["event"] == "print_failed"
+        assert hook.json["data"]["outcome_unknown"] is True

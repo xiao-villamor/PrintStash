@@ -14,6 +14,7 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
+    File,
     NotificationDelivery,
     NotificationEventType,
     Printer,
@@ -143,21 +144,18 @@ class TestName:
     def test_a_print_started_at_the_printer_has_the_name_the_printer_shows(
         self, hub, db_session, printer, notices
     ) -> None:
-        file_id, model_id = ensure_unattributed_artifact(db_session)
-        db_session.add(
-            PrintJob(
-                printer_id=printer.id,
-                file_id=file_id,
-                model_id=model_id,
-                remote_filename="plate_1.gcode",
-                state=PrintJobState.PRINTING,
-                source="external",
-                started_at=utcnow() - timedelta(minutes=5),
-                external_display_name="My vase",
-                external_gcode_file="Metadata/plate_1.gcode",
-            )
+        file_id, _ = ensure_unattributed_artifact(db_session)
+        build_print_job(
+            db_session,
+            db_session.get_one(File, file_id),
+            printer=printer,
+            remote_filename="plate_1.gcode",
+            state=PrintJobState.PRINTING,
+            source="external",
+            started_at=utcnow() - timedelta(minutes=5),
+            external_display_name="My vase",
+            external_gcode_file="Metadata/plate_1.gcode",
         )
-        db_session.commit()
 
         hub._sync_active_job_db(printer.id, "complete", "plate_1.gcode", 1.0, {})
 
