@@ -28,6 +28,7 @@ from app.core.time import utcnow
 from app.db.models import (
     DispatchResolution,
     NotificationEventType,
+    OperatorGateState,
     Printer,
     PrinterDispatchLease,
     PrinterProvider,
@@ -54,6 +55,7 @@ from app.modules.printing import (
     print_results,
     production_attempts,
     production_costing,
+    run_continuity,
     run_matching,
     spool_consumption,
 )
@@ -216,6 +218,8 @@ def reconcile_run(
             state=ms_state,
             filename=filename,
             observed_at=utcnow(),
+            progress=progress,
+            watched_job_id=memory.watched_job_id(printer_id),
         )
         if (
             watched is not None
@@ -373,6 +377,16 @@ def _reconcile_report(
             return None
         job = None
         memory.active_jobs.pop(report.printer_id, None)
+    if job is None and report.bambu and report.active:
+        interrupted = PrinterJobs(session, report.printer_id).last_ended()
+        if interrupted is not None:
+            match run_continuity.resumes(interrupted, report):
+                case run_continuity.Resumption.NOT_SHOWN_YET:
+                    return None
+                case run_continuity.Resumption.SAME_PRINT:
+                    job = _reopen(session, interrupted)
+                case run_continuity.Resumption.ANOTHER_PRINT:
+                    pass
     if job is None:
         if report.state not in _EXTERNAL_RUN_STATES:
             return None
@@ -401,6 +415,19 @@ def _reconcile_report(
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
+
+
+def _reopen(session: Session, vanished: PrintJob) -> PrintJob:
+    """Take back the end of a print its printer goes on with."""
+    assert vanished.id is not None
+    job = production_attempts.lock_job(session, vanished.id)
+    assert job is not None
+    job.finished_at = None
+    job.error = None
+    job.production_cost = None
+    if job.operator_gate_state is OperatorGateState.PENDING:
+        job.operator_gate_state = OperatorGateState.NOT_REQUIRED
+    return job
 
 
 def _belongs_to_the_run_before(
@@ -471,6 +498,11 @@ def _match_report(
             return Matched(job)
     now = utcnow()
     job = run_matching.match_typed_identity(report, jobs)
+    if job is None and report.bambu:
+        job = next(
+            (row for row in jobs.unfinished if run_continuity.goes_on(row, report)),
+            None,
+        )
     if job is None:
         job = next(
             (
@@ -516,6 +548,18 @@ class PrinterJobs(run_matching.RecordedJobs):
         return run_matching.newest_first(
             self._session.exec(self._history.where(condition))
         )
+
+    def last_ended(self) -> PrintJob | None:
+        """The job of the last run that ended, whenever it was queued."""
+        return self._session.exec(
+            self._history.where(col(PrintJob.finished_at).is_not(None))
+            .order_by(
+                col(PrintJob.finished_at).desc(),
+                col(PrintJob.created_at).desc(),
+                col(PrintJob.id).desc(),
+            )
+            .limit(1)
+        ).first()
 
     def newest(self, condition: ColumnElement[bool]) -> Iterator[PrintJob]:
         matching = self._history.where(condition).order_by(
@@ -921,10 +965,29 @@ def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool
     return changed
 
 
+def _forget_lost_ids(job: PrintJob, report: RunReport) -> bool:
+    """Leave a print the printer no longer names to be known by its file.
+
+    A print PrintStash sent is found by its file with its IDs in place.
+    """
+    if (
+        not report.bambu
+        or not report.active
+        or report.identity
+        or job.source != "external"
+        or not bambu_identity(job)
+    ):
+        return False
+    for name in BAMBU_ID_FIELDS:
+        setattr(job, name, None)
+    job.provider_job_id = None
+    return True
+
+
 def _fill_run_identity(
     job: PrintJob, report: RunReport, pending_start: PendingStart | None
 ) -> bool:
-    changed = False
+    changed = _forget_lost_ids(job, report)
     provider_job_id = report.provider_job_id
     if provider_job_id and job.provider_job_id != provider_job_id:
         job.provider_job_id = provider_job_id

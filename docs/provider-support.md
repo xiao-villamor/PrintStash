@@ -1682,6 +1682,9 @@ everything, with the old values nothing has replaced yet.
 | A start without Developer Mode is repeated with `err_code` and no `result` | [Refused start](https://github.com/hapo31/pi_wedge/issues/10). Bambu publishes no text for this code |
 | `result` `FAIL` with the reason `ERROR STATE` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72) |
 | `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
+| A print resumed after a power cut under its file name, first paused and then running | [A1 mini 01.08.01.00 log](https://github.com/kainpl/bamdude/issues/115). The layer went on from 25 to 26. The log does not show the IDs |
+| A file left on the card printed again from the start after a power cycle | [Owner's report from several A1](https://github.com/maziggy/bambuddy/issues/1542) |
+| A start given up while the state stays the same | No recording. The simulator uses the code of the H2D Pro log |
 
 The A1 mini follows the P1S messages, and the X1C and P2S follow the H2 ones. Only
 single reports of those three were found, not a whole job. Trays, nozzles and

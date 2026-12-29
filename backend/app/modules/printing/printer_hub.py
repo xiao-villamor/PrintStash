@@ -64,6 +64,7 @@ from app.modules.printing.printer_provider import (
     status_from_reply,
 )
 from app.modules.printing.printer_reports import (
+    BAMBU_ID_FIELDS,
     LIVE_RUN_KEYS,
     MOONRAKER_MEASUREMENTS,
     NO_ACTIVE_JOB_STATES,
@@ -97,6 +98,7 @@ from .observations import LivePrintObservation
 logger = get_logger(__name__)
 
 
+_RUN_NAMES = (*BAMBU_ID_FIELDS, "external_display_name")
 _STATUS_WRITE_INTERVAL_S = 30.0
 _JOB_PROGRESS_WRITE_INTERVAL_S = 5.0
 _JOB_SYNC_BREAKER_THRESHOLD = 3
@@ -171,6 +173,7 @@ def _merge_frame(
             key in incoming
             and previous.get(key) is not None
             and incoming[key] != previous[key]
+            and not (key in BAMBU_ID_FIELDS and str(previous[key]) == "0")
             for key in LIVE_RUN_KEYS
             if key != "filename" or not display_update
         )
@@ -184,6 +187,8 @@ def _merge_frame(
                 "external_nozzle_diameter",
                 "remaining_minutes",
                 "run_first_seen_over",
+                "run_first_layer",
+                *(_RUN_NAMES if started else ()),
             )
             if "speed_factor" in snapshot.get("gcode_move", {}):
                 changes["gcode_move"] = {

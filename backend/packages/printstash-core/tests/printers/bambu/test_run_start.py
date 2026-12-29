@@ -340,3 +340,92 @@ class TestBeginningSeen:
     )
     def test_vouches_for_a_run_it_followed(self, before):
         assert _follow(before, _sent(), {"gcode_state": "FAILED"}).seen_to_begin
+
+
+class TestGivenUpAtRest:
+    WATCHED = ({"gcode_state": "RUNNING", **OLD}, {"gcode_state": "FINISH", **OLD})
+
+    @RESTING
+    @pytest.mark.parametrize("code", [0x05004008, 0x05004003])
+    def test_a_new_code_ends_the_accepted_run(self, state, code):
+        shown = _follow(
+            {"gcode_state": state, "print_error": 0, "layer_num": 60, **OLD},
+            _sent(),
+            {"print_error": code},
+        )
+
+        assert shown.report == {"gcode_state": "FAILED", "print_error": code, **NEW}
+        assert shown.artifact_path == PATH
+        assert shown.over_at_once
+        assert shown.seen_to_begin
+
+    def test_leaves_out_the_position_of_the_run_on_show(self):
+        old = {"gcode_state": "FINISH", "mc_percent": 100, "layer_num": 60, **OLD}
+
+        shown = _follow(old, _sent(), {**old, "print_error": 0x05004008})
+
+        assert {"mc_percent", "layer_num"}.isdisjoint(shown.report)
+
+    def test_is_told_once(self):
+        gave_up = {"gcode_state": "FINISH", "print_error": 0x05004008, **OLD}
+
+        shown = _follow(*self.WATCHED, _sent(), gave_up, gave_up)
+
+        assert shown.report == gave_up
+
+    def test_a_code_without_an_accepted_run_ends_nothing(self):
+        gave_up = {"gcode_state": "FINISH", "print_error": 0x05004008, **OLD}
+
+        assert _follow(*self.WATCHED, gave_up).report == gave_up
+
+    def test_a_code_from_before_the_start_ends_nothing(self):
+        old = {"gcode_state": "FINISH", "print_error": 0x05004008, **OLD}
+
+        assert not _follow(old, _sent(), old).over_at_once
+
+    @pytest.mark.parametrize("code", [0, 0x0700400A])
+    def test_other_codes_leave_the_run_waiting(self, code):
+        shown = _follow(
+            {"gcode_state": "FINISH", **OLD}, _sent(), {"print_error": code}
+        )
+
+        assert shown.report == {"print_error": code}
+
+    def test_does_not_lend_the_name_to_the_run_after_it(self):
+        shown = _follow(
+            {"gcode_state": "FINISH", **OLD},
+            _sent(),
+            {"print_error": 0x05004008},
+            {"gcode_state": "PREPARE"},
+        )
+
+        assert shown.report == {"gcode_state": "PREPARE"}
+
+
+class TestFirstLayer:
+    REST = {"gcode_state": "IDLE", "layer_num": 0}
+
+    @pytest.mark.parametrize(
+        ("reports", "layer"),
+        [
+            ([REST, {"gcode_state": "PREPARE"}], 0),
+            ([REST, {"gcode_state": "RUNNING", "layer_num": 0}], 0),
+            ([REST, {"gcode_state": "RUNNING", "layer_num": 1}], 1),
+            ([REST, {"gcode_state": "RUNNING", "layer_num": 20}], 20),
+            ([REST, {"gcode_state": "PAUSE", "layer_num": "20"}], 20),
+            ([REST, {"gcode_state": "RUNNING"}, {"layer_num": 7}, {"layer_num": 8}], 7),
+            ([REST, {"gcode_state": "RUNNING", "layer_num": "x"}], 0),
+        ],
+    )
+    def test_is_the_first_one_a_run_prints(self, reports, layer):
+        assert _follow(*reports).first_layer == layer
+
+    def test_ignores_the_layer_left_from_the_last_run(self):
+        old = {"gcode_state": "FINISH", "layer_num": 40}
+        run = [{"gcode_state": "RUNNING", "layer_num": layer} for layer in (40, 0, 1)]
+
+        assert _follow(old, run[0]).first_layer == 0
+        assert _follow(old, *run).first_layer == 1
+
+    def test_is_unknown_for_a_run_already_under_way(self):
+        assert _follow({"gcode_state": "RUNNING", "layer_num": 9}).first_layer is None
