@@ -234,11 +234,37 @@ class TestDevice:
     def test_reads_whether_commands_need_a_signature(self, functions, mode):
         assert _read({"fun": functions})[0]["device"] == {"developer_mode": mode}
 
+    @pytest.mark.parametrize(("mode", "on"), [("on", True), ("off", False)])
+    def test_reads_the_chamber_light(self, mode, on):
+        lights = [
+            {"node": "work_light", "mode": "flashing"},
+            {"node": "chamber_light", "mode": mode},
+        ]
+        assert _read({"lights_report": lights})[0]["device"] == {"light_on": on}
+
+    @pytest.mark.parametrize(
+        ("level", "profile"),
+        [(1, "silent"), (2, "standard"), (3, "sport"), (4, "ludicrous")],
+    )
+    def test_reads_the_speed(self, level, profile):
+        assert _read({"spd_lvl": level})[0]["device"] == {"speed_profile": profile}
+
     def test_reads_the_strength_of_the_wireless_signal(self):
         assert _read({"wifi_signal": "-52dBm"})[0]["device"] == {"wifi_dbm": -52}
 
     @pytest.mark.parametrize(
-        "report", [{"wifi_signal": "strong"}, {"fun": "zz"}, {"fun": None}, {}]
+        "report",
+        [
+            {"wifi_signal": "strong"},
+            {"fun": "zz"},
+            {"fun": None},
+            {"spd_lvl": 0},
+            {"spd_lvl": 5},
+            {"lights_report": None},
+            {"lights_report": [{"node": "work_light", "mode": "on"}]},
+            {"lights_report": [{"node": "chamber_light", "mode": "flashing"}]},
+            {},
+        ],
     )
     def test_says_nothing_about_what_it_cannot_read(self, report):
         assert "device" not in _read(report)[0]

@@ -284,13 +284,31 @@ class TestStartProject:
         assert start["ams_mapping"] == [1, -1, -1, -1, -1, -1, -1, -1]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("serial", ["01P", "00M", "22E", "093"])
+    async def test_numbers_an_ams_2_pro_like_the_standard_ams(self, serial):
+        wire = StartSession("IDLE", report=_full_report(3))
+        await _client_for(f"{serial}00A000000000", wire).start_project(
+            "cube.3mf", 2, "1742", feeds=_assignment()
+        )
+        start = _sent_project(wire)
+        assert start["ams_mapping"] == [1, -1, -1]
+        assert start["ams_mapping2"][0] == {"ams_id": 0, "slot_id": 1}
+
+    @pytest.mark.asyncio
+    async def test_refuses_feeds_beside_an_ams_ht(self):
+        report = _full_report(3)
+        report["ams"]["ams"].append({"id": "128", "info": 4, "tray": []})
+        wire = StartSession("IDLE", report=report)
+        with pytest.raises(ProviderError, match="feed_mapping_unsupported"):
+            await _client_for("22E00A000000000", wire).start_project(
+                "cube.3mf", 2, "1742", feeds=_assignment()
+            )
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("serial", "info"),
         [
-            ("22E", 1),
-            ("093", 1),
             ("26A", 2),
-            ("01P", 3),
             ("01P", 4),
             ("01P", 5),
             ("01P", 6),

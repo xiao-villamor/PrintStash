@@ -2630,7 +2630,8 @@
               {
                 "enum": [
                   "material_mismatch_confirmation_required",
-                  "enqueue_request_conflict"
+                  "enqueue_request_conflict",
+                  "start_option_unsupported"
                 ],
                 "type": "string"
               },
@@ -2784,6 +2785,17 @@
               }
             ],
             "title": "Start"
+          },
+          "start_options": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Leave an option out to let the printer decide it.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/StartOption"
+            },
+            "title": "Start Options",
+            "type": "object"
           },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
@@ -6928,6 +6940,40 @@
         ],
         "title": "CapturedSettingsRead",
         "type": "object"
+      },
+      "CardFileRead": {
+        "properties": {
+          "delete_etag": {
+            "description": "Send this exact value in If-Match to delete the listed file.",
+            "title": "Delete Etag",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size_bytes",
+          "delete_etag"
+        ],
+        "title": "CardFileRead",
+        "type": "object"
+      },
+      "CardFolder": {
+        "description": "The folders besides the print cache that PrintStash reads.",
+        "enum": [
+          "root",
+          "models",
+          "timelapse"
+        ],
+        "title": "CardFolder",
+        "type": "string"
       },
       "CardPrintOutcome": {
         "properties": {
@@ -35180,6 +35226,13 @@
               }
             ]
           },
+          "start_options": {
+            "items": {
+              "$ref": "#/components/schemas/StartOption"
+            },
+            "title": "Start Options",
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/PrinterStatus"
           },
@@ -37395,6 +37448,17 @@
             ],
             "title": "Start"
           },
+          "start_options": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Leave an option out to let the printer decide it.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/StartOption"
+            },
+            "title": "Start Options",
+            "type": "object"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -39364,6 +39428,17 @@
             ],
             "title": "Start"
           },
+          "start_options": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Leave an option out to let the printer decide it.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/StartOption"
+            },
+            "title": "Start Options",
+            "type": "object"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -41031,6 +41106,17 @@
               }
             ]
           },
+          "start_options": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Leave an option out to let the printer decide it.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/StartOption"
+            },
+            "title": "Start Options",
+            "type": "object"
+          },
           "start_print": {
             "default": false,
             "title": "Start Print",
@@ -41209,6 +41295,33 @@
         ],
         "title": "SeriesTier",
         "type": "string"
+      },
+      "SetLight": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "SetLight",
+        "type": "object"
+      },
+      "SetSpeedProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/SpeedProfile"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "title": "SetSpeedProfile",
+        "type": "object"
       },
       "SetTemperature": {
         "additionalProperties": false,
@@ -45362,6 +45475,16 @@
         "title": "SourceMatch",
         "type": "string"
       },
+      "SpeedProfile": {
+        "enum": [
+          "silent",
+          "standard",
+          "sport",
+          "ludicrous"
+        ],
+        "title": "SpeedProfile",
+        "type": "string"
+      },
       "SpoolConsumptionPage": {
         "properties": {
           "items": {
@@ -46078,6 +46201,16 @@
         "title": "StartMode",
         "type": "string"
       },
+      "StartOption": {
+        "enum": [
+          "bed_levelling",
+          "flow_calibration",
+          "timelapse",
+          "first_layer_inspection"
+        ],
+        "title": "StartOption",
+        "type": "string"
+      },
       "StartPrinterFile": {
         "additionalProperties": false,
         "properties": {
@@ -46106,6 +46239,17 @@
             "minLength": 1,
             "title": "Remote Filename",
             "type": "string"
+          },
+          "start_options": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Leave an option out to let the printer decide it.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/StartOption"
+            },
+            "title": "Start Options",
+            "type": "object"
           }
         },
         "required": [
@@ -82287,6 +82431,208 @@
         ]
       }
     },
+    "/api/v1/printers/{printer_id}/card/{folder}": {
+      "delete": {
+        "operationId": "delete_card_file_api_v1_printers__printer_id__card__folder__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CardFolder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact delete_etag from the listing.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "412": {
+            "description": "The file has changed. Read the folder again."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "428": {
+            "description": "The If-Match header is required."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete one file from a folder of the memory card",
+        "tags": [
+          "printers"
+        ]
+      },
+      "get": {
+        "operationId": "list_card_folder_api_v1_printers__printer_id__card__folder__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CardFolder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CardFileRead"
+                  },
+                  "title": "Response List Card Folder Api V1 Printers  Printer Id  Card  Folder  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read one folder of the printer's memory card",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/card/{folder}/content": {
+      "get": {
+        "operationId": "download_card_file_api_v1_printers__printer_id__card__folder__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CardFolder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download one file from a folder of the memory card",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
     "/api/v1/printers/{printer_id}/config": {
       "get": {
         "operationId": "printer_config_api_v1_printers__printer_id__config_get",
@@ -83674,6 +84020,55 @@
         ]
       }
     },
+    "/api/v1/printers/{printer_id}/files/{printer_file_id}/content": {
+      "get": {
+        "operationId": "download_printer_file_api_v1_printers__printer_id__files__printer_file_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "printer_file_id",
+            "required": true,
+            "schema": {
+              "title": "Printer File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download a print stored on a Bambu printer",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
     "/api/v1/printers/{printer_id}/heater-history": {
       "get": {
         "operationId": "printer_heater_history_api_v1_printers__printer_id__heater_history_get",
@@ -84064,6 +84459,65 @@
           }
         ],
         "summary": "Jog a homed axis by a signed distance",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/light": {
+      "post": {
+        "operationId": "set_light_api_v1_printers__printer_id__light_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLight"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Light Api V1 Printers  Printer Id  Light Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Turn the chamber light on or off",
         "tags": [
           "printers"
         ]
@@ -84628,6 +85082,65 @@
           }
         ],
         "summary": "Upload a vault file to the printer (optionally start the print)",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/speed-profile": {
+      "post": {
+        "operationId": "set_speed_profile_api_v1_printers__printer_id__speed_profile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSpeedProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Speed Profile Api V1 Printers  Printer Id  Speed Profile Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Set the speed of the current print",
         "tags": [
           "printers"
         ]

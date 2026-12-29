@@ -34,12 +34,14 @@ from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
 from app.schemas.print_start import StartAsap, StartRequest
 from app.schemas.printers import PrintJobRead
+from app.schemas.start_options import StartOptions
 
 
 class QueueJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
     feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     strategy: RoutingStrategy = RoutingStrategy.MANUAL
@@ -112,6 +114,7 @@ class BatchRouting(BaseModel):
 
 class BatchCreate(BatchRouting):
     feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     quantity: int = Field(gt=0)
@@ -122,7 +125,11 @@ class BatchConflict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     detail: (
-        Literal["material_mismatch_confirmation_required", "enqueue_request_conflict"]
+        Literal[
+            "material_mismatch_confirmation_required",
+            "enqueue_request_conflict",
+            "start_option_unsupported",
+        ]
         | Annotated[str, Field(pattern=r"^feed_.+")]
     )
 

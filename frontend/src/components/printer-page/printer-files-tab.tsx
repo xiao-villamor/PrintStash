@@ -1,4 +1,7 @@
+import { Suspense } from "react";
+
 import { PrinterFiles } from "@/components/printer-file-history";
+import { CardFolders } from "@/features/printers/bambu";
 import { knownUiText, uiText } from "@/lib/locale";
 import type { PrinterFileRead, PrinterRead } from "@/types";
 import type { PrinterFileInventory } from "./use-printer-file-inventory";
@@ -40,7 +43,7 @@ export function PrinterFilesTab({
 }) {
   const bambu = printer.provider === "bambu_lan";
   const unreachable = printer.last_error && printer.status === "offline";
-  return (
+  const inventoryView = (
     <PrinterFiles
       printer={printer}
       files={files}
@@ -70,5 +73,14 @@ export function PrinterFilesTab({
         )
       }
     />
+  );
+  if (!bambu || !printer.access.can_admin) return inventoryView;
+  return (
+    <div className="space-y-4">
+      {inventoryView}
+      <Suspense fallback={null}>
+        <CardFolders printerId={printer.id} deletionBlockReason={deletionBlockReason} />
+      </Suspense>
+    </div>
   );
 }

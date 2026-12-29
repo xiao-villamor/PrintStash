@@ -382,9 +382,7 @@ class TestUploadViaFtps:
         # stop before it — the truncated upload stays under its temporary name.
         assert error.value.action_code == "bambu_ftps_size_mismatch"
 
-    def test_does_not_open_a_second_connection_for_a_missing_local_file(
-        self, tmp_path: Path
-    ) -> None:
+    def test_does_not_connect_for_a_missing_local_file(self, tmp_path: Path) -> None:
         attempts = 0
 
         def factory() -> FakeFtpsClient:
@@ -398,7 +396,7 @@ class TestUploadViaFtps:
             client._upload_via_ftps(tmp_path / "missing.gcode", "cube.gcode")
 
         assert error.value.action_code == "bambu_ftps_local_error"
-        assert attempts == 1
+        assert attempts == 0
 
     def test_does_not_replay_a_reply_the_server_rejected(
         self, source_file: Path

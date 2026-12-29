@@ -96,6 +96,10 @@ PrintStash 通过局域网直接连接打印机，不需要 Bambu 账号，也�
 支持情况见[英文表格](provider-support.md#bambu-lab-models)。这些功能都还没有在真实的
 Bambu 打印机上验证过，第一次使用时请守在打印机旁边。
 
+机箱灯、打印速度、开始打印时的选项、AMS 2 Pro 料槽分配，以及存储卡文件的下载和删除
+已经实现，但**尚未在打印机上测试**。每条命令只发送一次；打印机状态未知时，PrintStash
+不会发送任何命令。详情见[英文说明](provider-support.md#light-speed-start-options-and-memory-card)。
+
 ### 连接失败时
 
 - 确认服务器和打印机在同一局域网，或者两个网段可以互相访问。

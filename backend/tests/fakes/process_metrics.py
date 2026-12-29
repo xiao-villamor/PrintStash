@@ -25,9 +25,9 @@ def sample_processes(observations, pid=None):
         for path in Path(f"/proc/{pid}/task").glob("*/children"):
             try:
                 children.update(int(child) for child in path.read_text().split())
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 continue
         for child in children:
             sample_processes(observations, child)
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         pass

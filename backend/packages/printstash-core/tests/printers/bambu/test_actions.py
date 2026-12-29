@@ -1,16 +1,15 @@
 """What a caller can ask a Bambu printer to do, and what it must refuse.
 
 Bambu LAN mode is a *beta* provider with a deliberately narrow surface: it can
-start, pause, resume, cancel, upload, and report status, and it cannot list or
-delete printer files, run raw G-code, or stop in an emergency. That narrowness is
+start, pause, resume, cancel, upload, and report status, and it cannot run raw
+G-code or stop in an emergency. That narrowness is
 a published contract (`docs/provider-support.md`), and it has to be enforced
 before any transport is touched — a "not supported" that only surfaces as a
 timeout or a `NotImplementedError` from a worker thread reads as a broken printer
 rather than an unsupported feature.
 
-The commands that *are* supported carry wire payloads Bambu accepts literally:
-the start command names an absolute `/cache/` path, and pause/resume/cancel use
-sequence id `0`, which is what the printer's own app sends. These are pinned
+The start command carries a wire payload Bambu accepts literally: it names an
+absolute `/cache/` path. It is pinned
 byte-for-byte because a plausible-looking variant is accepted by the MQTT broker
 and then silently ignored by the printer.
 
@@ -321,47 +320,11 @@ class TestStart:
         assert error.value.detail == "invalid_bambu_remote_filename"
 
 
-class TestPause:
-    @pytest.mark.asyncio
-    async def test_sends_the_pause_command_bambus_own_app_sends(self) -> None:
-        payloads: list[dict[str, Any]] = []
-        client = make_client()
-        client._send_command = _recorder(payloads)  # type: ignore[method-assign]
-
-        assert await client.pause() == {"ok": True}
-        assert payloads == [{"print": {"sequence_id": "0", "command": "pause"}}]
-
-
-class TestResume:
-    @pytest.mark.asyncio
-    async def test_sends_the_resume_command(self) -> None:
-        payloads: list[dict[str, Any]] = []
-        client = make_client()
-        client._send_command = _recorder(payloads)  # type: ignore[method-assign]
-
-        assert await client.resume() == {"ok": True}
-        assert payloads == [{"print": {"sequence_id": "0", "command": "resume"}}]
-
-
-class TestCancel:
-    @pytest.mark.asyncio
-    async def test_sends_stop_rather_than_cancel(self) -> None:
-        payloads: list[dict[str, Any]] = []
-        client = make_client()
-        client._send_command = _recorder(payloads)  # type: ignore[method-assign]
-
-        assert await client.cancel() == {"ok": True}
-        # Bambu's vocabulary: there is no `cancel`, and a command it does not
-        # recognize is accepted by the broker and then ignored.
-        assert payloads == [{"print": {"sequence_id": "0", "command": "stop"}}]
-
-
 class TestUnsupportedOperations:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("method", "arguments"),
         [
-            ("delete_file", ("cube.gcode",)),
             ("run_gcode", ("G28",)),
             ("emergency_stop", ()),
             ("server_info", ()),

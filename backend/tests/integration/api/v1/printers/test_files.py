@@ -1728,12 +1728,9 @@ class TestPrinterFiles:
     ):
         p = build_printer(
             db_session,
-            name="Bambu",
-            provider="bambu_lan",
-            moonraker_url="",
-            bambu_host="192.168.1.50",
-            bambu_serial="01P00A000000123",
-            bambu_access_code="access",
+            name="Centauri",
+            provider="elegoo_centauri",
+            elegoo_url="http://10.0.0.1:3030",
         )
 
         resp = client.delete(f"/api/v1/printers/{p.id}/files/1", headers=auth_headers)

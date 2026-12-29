@@ -602,11 +602,11 @@ class TestBambuLanProvider:
             )
         assert result == {"print": {"ok": True}}
 
-    def test_send_command_wraps_unexpected_exception(self):
+    def test_a_control_wraps_an_unexpected_exception(self):
         provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with patch.object(provider, "_mqtt_request", side_effect=RuntimeError("boom")):
             with pytest.raises(ProviderError) as exc:
-                asyncio.run(provider._send_command({"print": {"command": "pause"}}))
+                asyncio.run(provider.pause())
         assert exc.value.code == "provider_transport_error"
 
     def test_query_status_wraps_unexpected_exception(self):

@@ -21,6 +21,7 @@ import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { occupiedDestinations, refusedBeforeStart } from "@/components/print-start";
 import { StartAfterUploadField } from "@/components/start-after-upload-field";
 import { refreshFleet } from "@/features/printers/queries";
+import { useStartOptions } from "@/features/printers/bambu/use-start-options";
 import { QueueStartField } from "@/features/printers/start-field";
 import { deliverySummary } from "./delivery-summary";
 import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
@@ -428,6 +429,8 @@ export function SendToButtons({
           ? selectedPrinters.filter((printer) => printer.provider === "bambu_lan")
           : [];
   const feeds = useProjectFeeds(`${selectedFile}/${plateIndex}`, feedTargets, plateFilaments ?? []);
+  const feedsOf = (id = 0) => (feeds.assignments[id]?.length ? feeds.assignments[id] : undefined);
+  const startOptions = useStartOptions(`${selectedFile}/${plateIndex}`, feedTargets);
   const explicitPrinter =
     deliveryMode === "queue"
       ? routingStrategy === "manual"
@@ -455,10 +458,8 @@ export function SendToButtons({
       ? {
           ...route,
           ...spoolPayload,
-          feed_assignment:
-            queuePrinter && feeds.assignments[queuePrinter.id]?.length
-              ? feeds.assignments[queuePrinter.id]
-              : undefined,
+          feed_assignment: feedsOf(queuePrinter?.id),
+          start_options: startOptions.of(queuePrinter?.id),
           priority,
           compatibility_policy: queueAllowMismatch ? "allow_mismatch" : "safe",
         }
@@ -502,6 +503,7 @@ export function SendToButtons({
                 startPrint,
                 directSelection,
                 feeds.assignments,
+                feedTargets.map((printer) => startOptions.of(printer.id)),
                 choice,
               ],
         );
@@ -742,9 +744,8 @@ export function SendToButtons({
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
-            feed_assignment: feeds.assignments[printer.id]?.length
-              ? feeds.assignments[printer.id]
-              : undefined,
+            feed_assignment: feedsOf(printer.id),
+            start_options: startOptions.of(printer.id),
             ...spoolPayload,
             compatibility_policy: (boundManual ? proof : allowMismatch) ? "allow_mismatch" : "safe",
             ...(proof && { compatibility_confirmation: proof }),
@@ -1593,6 +1594,7 @@ export function SendToButtons({
                         />
                       )}
                       {feeds.fields}
+                      {startOptions.field}
                       <PrintSlots printer={recordedSlotPrinter} />
                       <QueuePriorityField
                         value={priority}
@@ -1755,6 +1757,7 @@ export function SendToButtons({
                   )}
 
                   {deliveryMode === "send" && feeds.fields}
+                  {deliveryMode === "send" && startOptions.field}
                   {deliveryMode === "send" && <PrintSlots printer={recordedSlotPrinter} />}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">

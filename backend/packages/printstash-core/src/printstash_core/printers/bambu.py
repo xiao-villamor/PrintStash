@@ -10,7 +10,8 @@ import socket
 import ssl
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from ftplib import FTP, FTP_TLS, error_perm, error_reply, error_temp
+from ftplib import FTP_TLS, error_perm, error_reply, error_temp
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -20,12 +21,26 @@ from uuid import uuid4
 from .bambu_ams import AmsReader, tray_name
 from .bambu_answers import (
     IDLE_STATES,
+    Doubt,
     rejected_command,
     settle_unanswered_start,
-    unanswered_command,
 )
 from .bambu_certificates import BAMBU_CA_CERTIFICATES
-from .bambu_device import reported_device, reported_firmware, version_request
+from .bambu_controls import (
+    Command,
+    light_command,
+    pause_command,
+    require_finished,
+    resume_command,
+    speed_command,
+    stop_command,
+)
+from .bambu_device import (
+    SpeedProfile,
+    reported_device,
+    reported_firmware,
+    version_request,
+)
 from .bambu_families import family_capabilities, family_of, start_block
 from .bambu_faults import FaultReader
 from .bambu_feeds import (
@@ -38,6 +53,23 @@ from .bambu_feeds import (
 )
 from .bambu_run_state import RunEnding, cancelled_at_the_printer
 from .bambu_stage import StageReader
+from .bambu_start_options import start_option_fields
+from .bambu_storage import (
+    TEXT_GCODE,
+    CardDownload,
+    CardFile,
+    CardFolder,
+    _ImplicitFTP_TLS,
+    cache_path,
+    card_component,
+    delete_once,
+    folder_path,
+    ftps_error,
+    open_download,
+    read_cache,
+    read_folder,
+    store_in_cache,
+)
 from .catalog import PROVIDER_DEFINITIONS
 from .contracts import MessageObserver, PrinterClient, SnapshotCallback
 from .dialing import dial_host, dial_host_async
@@ -69,7 +101,6 @@ _PRINT_COUNTERS = {
     "total_layer_num": "external_total_layers",
 }
 _PART_FAN_FIELD = "cooling_fan_speed"
-_TEXT_GCODE = (".gcode", ".g", ".gco")
 
 
 def _decode_message(payload: bytes) -> object:
@@ -88,62 +119,6 @@ def _decode_message(payload: bytes) -> object:
             for key in rounded:
                 report[key] = exact[key]
     return body
-
-
-def _cache_component(name: str) -> bool:
-    return bool(
-        name
-        and not name.startswith(".")
-        and name.isprintable()
-        and "/" not in name
-        and "\\" not in name
-    )
-
-
-class _ImplicitFTP_TLS(FTP_TLS):
-    """``ftplib`` variant for Bambu's implicit-TLS port 990."""
-
-    _prot_p: bool  # FTP_TLS tracks the negotiated PROT mode on the connection.
-
-    def connect(
-        self,
-        host: str = "",
-        port: int = 0,
-        timeout: Any = -999,
-        source_address: tuple[str, int] | None = None,
-    ) -> str:
-        self.host = host
-        self.port = port
-        if timeout != -999:  # ftplib sentinel: retain the constructor timeout
-            self.timeout = timeout
-        self.source_address = source_address
-        self.sock = socket.create_connection(
-            (host, port), self.timeout, source_address=source_address
-        )
-        self.af = self.sock.family
-        self.sock = self.context.wrap_socket(self.sock, server_hostname=host)
-        self.file = self.sock.makefile("r", encoding=self.encoding)
-        self.welcome = self.getresp()
-        return self.welcome
-
-    def ntransfercmd(
-        self, cmd: str, rest: int | str | None = None
-    ) -> tuple[socket.socket, int | None]:
-        # Some printer firmware accepts a protected data socket only when it
-        # resumes the TLS session used to authenticate the control connection.
-        data, size = FTP.ntransfercmd(self, cmd, rest)
-        if not self._prot_p:
-            return data, size
-        try:
-            if not isinstance(self.sock, ssl.SSLSocket):
-                raise OSError("Missing FTPS control connection")
-            protected = self.context.wrap_socket(
-                data, server_hostname=self.host, session=self.sock.session
-            )
-        except BaseException:
-            data.close()
-            raise
-        return protected, size
 
 
 class BambuClient:
@@ -298,13 +273,15 @@ class BambuClient:
         *,
         accepts: Callable[[dict[str, Any]], bool],
         timeout: float | None = None,
-        before_start: Callable[[dict[str, Any]], None] | None = None,
+        gate: Callable[[dict[str, Any]], bool] | None = None,
+        doubt: Doubt = Doubt.START,
         acknowledges: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
-        """Return the accepted answer.
+        """Return the accepted answer, or nothing when ``gate`` sent nothing.
 
-        A start that was only acknowledged returns the printer's new full report
-        instead. Any other command without a result raises an unknown outcome.
+        A command has a ``gate``, which reads a new full report before anything
+        is published. One that was only acknowledged returns the report that
+        follows it. Without either, its outcome is unknown.
         """
         timeout = self.answer_timeout if timeout is None else timeout
         response: dict[str, Any] = {}
@@ -314,7 +291,7 @@ class BambuClient:
         connection_error: list[ProviderError] = []
         disconnected = threading.Event()
         waiting_for: Callable[[dict[str, Any]], bool] | None = (
-            accepts if before_start is None else None
+            accepts if gate is None else None
         )
 
         def on_disconnect(*_args: Any) -> None:
@@ -361,7 +338,7 @@ class BambuClient:
 
         # A new one-shot client has no outbox. Disabling reconnect prevents
         # paho from replaying an unacknowledged QoS 1 start after a socket loss.
-        client = self._mqtt_client(reconnect=before_start is None)
+        client = self._mqtt_client(reconnect=gate is None)
 
         def publish(body: dict[str, Any]) -> None:
             info = client.publish(
@@ -375,9 +352,9 @@ class BambuClient:
 
         client.on_connect = on_connect
         client.on_message = on_message
-        if before_start is not None:
+        if gate is not None:
             client.on_disconnect = on_disconnect
-        start_published = False
+        command_published = False
         try:
             client.connect(dial_host(self.host), 8883, keepalive=30)
             client.loop_start()
@@ -387,38 +364,31 @@ class BambuClient:
                 )
             if connection_error:
                 raise connection_error[0]
-            if before_start is not None:
+            if gate is not None:
                 waiting_for = self._is_full_status
                 publish(self._pushall())
                 if not received.wait(timeout) or disconnected.is_set():
-                    raise ProviderError("feed_state_unknown", code="feed_state_unknown")
-                before_start(response["print"])
+                    raise doubt.state()
+                if not gate(response["print"]):
+                    return {}
                 waiting_for = accepts
                 response.clear()
                 received.clear()
                 if disconnected.is_set():
-                    raise ProviderError("feed_state_unknown", code="feed_state_unknown")
-                start_published = True
+                    raise doubt.state()
+                command_published = True
             publish(payload)
             if received.wait(timeout) and response:
                 return response
-            if (
-                acknowledgement
-                and before_start is not None
-                and not disconnected.is_set()
-            ):
+            if acknowledgement and not disconnected.is_set():
                 waiting_for = self._is_full_status
                 publish(self._pushall())
                 if received.wait(timeout) and response:
                     return response
-            if acknowledges is not None:
-                raise unanswered_command()
             raise ProviderError("bambu_response_timeout", code="provider_timeout")
         except Exception as exc:
-            if start_published:
-                raise ProviderError(
-                    "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
-                ) from exc
+            if command_published:
+                raise doubt.outcome() from exc
             raise
         finally:
             try:
@@ -459,47 +429,56 @@ class BambuClient:
         self,
         payload: dict[str, Any],
         *,
-        before_start: Callable[[dict[str, Any]], None] | None = None,
+        gate: Callable[[dict[str, Any]], bool],
+        settle: Callable[[dict[str, Any], dict[str, Any]], None],
+        doubt: Doubt,
     ) -> dict[str, Any]:
-        request = payload.get("print", {})
-        sequence_id = str(request.get("sequence_id", ""))
-        command = request.get("command")
+        [(root, request)] = payload.items()
         shown_before: dict[str, Any] = {}
 
         def acknowledges(body: dict[str, Any]) -> bool:
-            report = body.get("print")
+            report = body.get(root)
             return bool(
                 isinstance(report, dict)
-                and report.get("command") == command
-                and str(report.get("sequence_id", "")) == sequence_id
+                and report.get("command") == request["command"]
+                and str(report.get("sequence_id", "")) == request["sequence_id"]
             )
 
         def accepts(body: dict[str, Any]) -> bool:
-            return acknowledges(body) and "result" in body["print"]
+            return acknowledges(body) and "result" in body[root]
 
-        def gate(report: dict[str, Any]) -> None:
+        def read_first(report: dict[str, Any]) -> bool:
             shown_before.update(report)
-            if before_start is not None:
-                before_start(report)
+            return gate(report)
 
         try:
             response = await asyncio.to_thread(
                 self._mqtt_request,
                 payload,
                 accepts=accepts,
-                before_start=None if before_start is None else gate,
+                gate=read_first,
+                doubt=doubt,
                 acknowledges=acknowledges,
             )
-            report = response.get("print", {})
-            if "result" not in report:
-                settle_unanswered_start(shown_before, report, request.get("subtask_id"))
-            elif str(report["result"]).lower() != "success":
-                raise rejected_command(report)
+            answer = response.get(root, {})
+            if "result" in answer:
+                if str(answer["result"]).lower() != "success":
+                    raise rejected_command(answer)
+            elif response:
+                settle(shown_before, response["print"])
             return {"ok": True}
         except ProviderError:
             raise
         except Exception as exc:
             raise ProviderError(str(exc), code="provider_transport_error") from exc
+
+    async def _control(self, command: Command) -> dict[str, Any]:
+        return await self._send_command(
+            command.payload,
+            gate=command.wanted,
+            settle=command.settle,
+            doubt=Doubt.CONTROL,
+        )
 
     def _ftps_client(self) -> FTP_TLS:
         if self._ftps_client_factory is not None:
@@ -510,25 +489,7 @@ class BambuClient:
         context.verify_mode = ssl.CERT_NONE
         return _ImplicitFTP_TLS(context=context, timeout=30)
 
-    @staticmethod
-    def _ftps_error(
-        detail: str, *, action_code: str, retryable: bool = False
-    ) -> ProviderError:
-        # ``code`` remains the coarse compatibility category.  The actionable
-        # value is persisted and exposed by the application as ``action_code``.
-        return ProviderError(
-            detail,
-            # FTPS login failures are transport/authentication failures at the
-            # provider seam. Keep the coarse compatibility code expected by
-            # the API while retaining the precise actionable reason below.
-            code=(
-                "provider_transport_error"
-                if action_code == "bambu_ftps_authentication_failed"
-                else "provider_error"
-            ),
-            action_code=action_code,
-            retryable=retryable,
-        )
+    _ftps_error = staticmethod(ftps_error)
 
     @staticmethod
     def _is_ftps_authentication_response(
@@ -639,92 +600,54 @@ class BambuClient:
             except Exception:  # noqa: BLE001 - best-effort socket cleanup
                 pass
 
+    def _connected_ftps(self) -> FTP_TLS:
+        ftp = self._ftps_client()
+        try:
+            ftp.connect(dial_host(self.host), 990)
+            ftp.login("bblp", self.access_code)
+            ftp.prot_p()
+        except BaseException:
+            self._close_ftps(ftp)
+            raise
+        return ftp
+
+    def _on_card[T](self, operation: Callable[[FTP_TLS], T]) -> T:
+        ftp = self._connected_ftps()
+        try:
+            return operation(ftp)
+        finally:
+            self._close_ftps(ftp)
+
     def _read_cache(self) -> list[Mapping[str, Any]]:
-        ftp = self._ftps_client()
-        files: list[Mapping[str, Any]] = []
-        folders = [""]
-        entries = 0
-        try:
-            ftp.connect(dial_host(self.host), 990)
-            ftp.login("bblp", self.access_code)
-            ftp.prot_p()
-            # LIST works on devices without the optional MLSD command. Walk
-            # only real directories. A partial scan must never mark files missing.
-            for folder in folders:
-
-                def collect(line: str, folder: str = folder) -> None:
-                    nonlocal entries
-                    if line.startswith("total ") and line[6:].isdigit():
-                        return
-                    entries += 1
-                    if entries > 20000:
-                        raise ProviderError("bambu_inventory_too_large")
-                    fields = line.split(maxsplit=8)
-                    if (
-                        len(fields) != 9
-                        or not fields[4].isascii()
-                        or not fields[4].isdigit()
-                    ):
-                        raise ProviderError("bambu_inventory_invalid_listing")
-                    mode, name = fields[0], fields[8]
-                    if not _cache_component(name):
-                        return
-                    path = f"{folder}/{name}" if folder else name
-                    if mode.startswith("d"):
-                        if len(folders) >= 512:
-                            raise ProviderError("bambu_inventory_too_large")
-                        folders.append(path)
-                    elif mode.startswith("-") and name.lower().endswith(
-                        (*_TEXT_GCODE, ".3mf")
-                    ):
-                        files.append({"path": path, "size": int(fields[4])})
-
-                ftp.retrlines(
-                    f"LIST cache/{folder}" if folder else "LIST cache", collect
-                )
-            return files
-        finally:
-            self._close_ftps(ftp)
-
-    def _upload_once(self, local_path: Path, remote_name: str) -> None:
-        temp_name = f".{remote_name}.{self._next_sequence_id()}.uploading"
-        ftp = self._ftps_client()
-        try:
-            ftp.connect(dial_host(self.host), 990)
-            ftp.login("bblp", self.access_code)
-            ftp.prot_p()
-            with local_path.open("rb") as source:
-                ftp.storbinary(f"STOR cache/{temp_name}", source)
-            remote_size = ftp.size(f"cache/{temp_name}")
-            if remote_size is not None and remote_size != local_path.stat().st_size:
-                raise self._ftps_error(
-                    "bambu_upload_size_mismatch",
-                    action_code="bambu_ftps_size_mismatch",
-                )
-            ftp.rename(f"cache/{temp_name}", f"cache/{remote_name}")
-        finally:
-            self._close_ftps(ftp)
+        return self._on_card(read_cache)
 
     def _upload_via_ftps(self, local_path: Path, remote_filename: str) -> None:
         """Store a print file in Bambu's cache over implicit FTPS."""
 
         remote_name = Path(remote_filename).name
-        if not _cache_component(remote_filename) or remote_name != remote_filename:
+        if not card_component(remote_filename) or remote_name != remote_filename:
             raise self._ftps_error(
                 "invalid_bambu_remote_filename",
                 action_code="bambu_ftps_path_invalid",
             )
-        self._with_ftps_retry(lambda: self._upload_once(local_path, remote_name))
+
+        def store() -> None:
+            store_in_cache(
+                self._connected_ftps,
+                self._close_ftps,
+                local_path,
+                remote_name,
+                f".{remote_name}.{self._next_sequence_id()}.uploading",
+            )
+
+        self._with_ftps_retry(store)
 
     def _download_once(
         self, remote_name: str, local_path: Path, *, max_bytes: int
     ) -> None:
-        ftp = self._ftps_client()
         written = 0
-        try:
-            ftp.connect(dial_host(self.host), 990)
-            ftp.login("bblp", self.access_code)
-            ftp.prot_p()
+
+        def fetch(ftp: FTP_TLS) -> None:
             remote_size = ftp.size(remote_name)
             if remote_size is not None and remote_size > max_bytes:
                 raise self._ftps_error(
@@ -748,8 +671,8 @@ class BambuClient:
                     "bambu_download_size_mismatch",
                     action_code="bambu_ftps_size_mismatch",
                 )
-        finally:
-            self._close_ftps(ftp)
+
+        self._on_card(fetch)
 
     def _download_via_ftps(
         self, remote_path: str, local_path: Path, *, max_bytes: int
@@ -1152,23 +1075,83 @@ class BambuClient:
             destination.unlink(missing_ok=True)
             raise ProviderError(str(exc), code="provider_transport_error") from exc
 
+    def _require_finished_now(self) -> None:
+        def gate(report: dict[str, Any]) -> bool:
+            require_finished(report)
+            return False
+
+        self._mqtt_request({}, accepts=lambda _: False, gate=gate, doubt=Doubt.CONTROL)
+
+    async def _card[T](self, operation: Callable[[], T]) -> T:
+        def classified() -> T:
+            try:
+                return operation()
+            except Exception as exc:
+                raise self._classify_ftps_exception(exc) from exc
+
+        return await asyncio.to_thread(classified)
+
     async def delete_file(self, remote_filename: str) -> dict[str, Any]:
         self._check("delete_file")
-        raise NotImplementedError
+        path = cache_path(remote_filename)
+
+        def remove(ftp: FTP_TLS) -> None:
+            self._require_finished_now()
+            delete_once(ftp, path)
+
+        await self._card(lambda: self._on_card(remove))
+        return {"ok": True}
+
+    async def list_folder(self, folder: CardFolder) -> list[CardFile]:
+        def read() -> list[CardFile]:
+            return self._on_card(lambda ftp: read_folder(ftp, folder))
+
+        return await self._card(lambda: self._with_ftps_retry(read))
+
+    async def delete_from_folder(
+        self, folder: CardFolder, name: str, *, matches: Callable[[CardFile], bool]
+    ) -> bool:
+        """Delete the file ``matches`` accepts in a new listing, or nothing."""
+        path = folder_path(folder, name)
+
+        def remove(ftp: FTP_TLS) -> bool:
+            listed = (file for file in read_folder(ftp, folder) if file.name == name)
+            if not any(matches(file) for file in listed):
+                return False
+            self._require_finished_now()
+            delete_once(ftp, path)
+            return True
+
+        return await self._card(lambda: self._on_card(remove))
+
+    async def open_file(self, folder: CardFolder | None, name: str) -> CardDownload:
+        """Open a file of ``folder``, or of the print cache when it is None."""
+        path = cache_path(name) if folder is None else folder_path(folder, name)
+
+        def begin() -> CardDownload:
+            ftp = self._connected_ftps()
+            try:
+                return open_download(ftp, path)
+            except BaseException:
+                self._close_ftps(ftp)
+                raise
+
+        return await self._card(lambda: self._with_ftps_retry(begin))
 
     async def start(
         self, remote_filename: str, *, before_publish: Callable[[], None] | None = None
     ) -> dict[str, Any]:
         self._check("start")
-        if not all(_cache_component(part) for part in remote_filename.split("/")):
+        if not all(card_component(part) for part in remote_filename.split("/")):
             raise ProviderError("invalid_bambu_remote_filename", code="provider_error")
-        if not remote_filename.lower().endswith(_TEXT_GCODE):
+        if not remote_filename.lower().endswith(TEXT_GCODE):
             raise ProviderError("artifact_format_not_supported")
 
-        def gate(report: dict[str, Any]) -> None:
+        def gate(report: dict[str, Any]) -> bool:
             self._require_idle(report)
             if before_publish is not None:
                 before_publish()
+            return True
 
         return await self._send_command(
             {
@@ -1178,7 +1161,9 @@ class BambuClient:
                     "param": f"/cache/{remote_filename}",
                 }
             },
-            before_start=gate,
+            gate=gate,
+            settle=partial(settle_unanswered_start, subtask_id=None),
+            doubt=Doubt.START,
         )
 
     async def start_project(
@@ -1195,9 +1180,9 @@ class BambuClient:
         self._check("start")
         family = family_of(self.serial)
         assert family is not None
-        if not _cache_component(
-            remote_filename
-        ) or not remote_filename.lower().endswith(".3mf"):
+        if not card_component(remote_filename) or not remote_filename.lower().endswith(
+            ".3mf"
+        ):
             raise ProviderError("invalid_bambu_remote_filename", code="provider_error")
         if type(plate_index) is not int or plate_index < 0:
             raise ProviderError("invalid_plate_index", code="provider_error")
@@ -1210,11 +1195,12 @@ class BambuClient:
             "subtask_name": Path(remote_filename).stem,
             "url": f"{family.start_address}{quote(remote_filename, safe='')}",
             "param": f"Metadata/plate_{plate_index}.gcode",
+            **start_option_fields(family.start_options, feeds.options if feeds else {}),
         }
         replaced: dict[str, str] = {}
         rfid_start: dict[str, dict[str, Any]] = {}
 
-        def gate(report: dict[str, Any]) -> None:
+        def gate(report: dict[str, Any]) -> bool:
             self._require_idle(report)
             slots = {
                 slot["slot_key"]: slot for slot in self._normalize_ams_slots(report)
@@ -1236,8 +1222,14 @@ class BambuClient:
                     on_validated({"replaced_trays": replaced, "rfid_start": rfid_start})
             if before_publish is not None:
                 before_publish()
+            return True
 
-        result = await self._send_command({"print": request}, before_start=gate)
+        result = await self._send_command(
+            {"print": request},
+            gate=gate,
+            settle=partial(settle_unanswered_start, subtask_id=subtask_id),
+            doubt=Doubt.START,
+        )
         if replaced:
             result["replaced_trays"] = replaced
         if rfid_start:
@@ -1246,21 +1238,21 @@ class BambuClient:
 
     async def pause(self) -> dict[str, Any]:
         self._check("pause")
-        return await self._send_command(
-            {"print": {"sequence_id": "0", "command": "pause"}}
-        )
+        return await self._control(pause_command(self._next_sequence_id()))
 
     async def resume(self) -> dict[str, Any]:
         self._check("resume")
-        return await self._send_command(
-            {"print": {"sequence_id": "0", "command": "resume"}}
-        )
+        return await self._control(resume_command(self._next_sequence_id()))
 
     async def cancel(self) -> dict[str, Any]:
         self._check("cancel")
-        return await self._send_command(
-            {"print": {"sequence_id": "0", "command": "stop"}}
-        )
+        return await self._control(stop_command(self._next_sequence_id()))
+
+    async def set_light(self, on: bool) -> dict[str, Any]:
+        return await self._control(light_command(self._next_sequence_id(), on))
+
+    async def set_speed(self, profile: SpeedProfile) -> dict[str, Any]:
+        return await self._control(speed_command(self._next_sequence_id(), profile))
 
     async def run_gcode(self, script: str) -> dict[str, Any]:
         self._check("run_gcode")

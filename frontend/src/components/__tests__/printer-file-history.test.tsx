@@ -1,6 +1,6 @@
 /** Files browse the provider's exact paths; Jobs presents reported runs and their evidence. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -19,6 +19,7 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
+import { watchDownloads } from "@/test-support/downloads";
 import { json, renderApp } from "@/test-support/render";
 import type { PrinterFileRead } from "@/types";
 
@@ -228,6 +229,28 @@ describe("Printer files", () => {
     expect(inspector.getByText("Plate")).toBeVisible();
     await userEvent.click(inspector.getByRole("button", { name: "Start" }));
     expect(props.onStart).toHaveBeenCalledWith(project);
+  });
+
+  it("deletes a cached Bambu print after asking its owner", async () => {
+    const props = fileProps([file]);
+    renderApp(
+      <PrinterFiles {...props} printer={aPrinter({ ...printer, provider: "bambu_lan" })} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(props.onDelete).toHaveBeenCalledWith(file);
+  });
+
+  it("saves a cached Bambu print from the printer", async () => {
+    const saved = watchDownloads();
+    renderApp(
+      <PrinterFiles
+        {...fileProps([file])}
+        printer={aPrinter({ ...printer, provider: "bambu_lan" })}
+      />,
+      { routes: { [`GET /api/v1/printers/${file.printer_id}/files`]: new Response("print") } },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
   });
 
   it("offers Jobs as the alternative for a transfer-only provider", async () => {

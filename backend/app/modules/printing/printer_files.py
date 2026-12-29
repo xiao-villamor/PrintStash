@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from printstash_core.printers import ProviderError
+from printstash_core.printers.bambu_controls import ControlRefusal
 from sqlalchemy import Select, func, update
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
@@ -587,7 +588,7 @@ async def refresh_printer_files(
         except ProviderError as exc:
             destination = _lock_inventory(session, printer_id)
             current = read.claim(session, destination)
-            if not deleted and current:
+            if not deleted and current and exc.code not in ControlRefusal:
                 destination.last_error = exc.detail
                 destination.updated_at = utcnow()
             session.commit()

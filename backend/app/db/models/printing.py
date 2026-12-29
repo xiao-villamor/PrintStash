@@ -3,6 +3,7 @@
 from typing import ClassVar, Optional
 from uuid import uuid4
 
+from printstash_core.printers.bambu_start_options import StartOption
 from pydantic import NaiveDatetime
 from sqlalchemy import (
     JSON,
@@ -790,6 +791,23 @@ class PrintJobFeedAssignment(SQLModel, table=True):
     spool_replaced: bool = False
     assigned_by: int = Field(foreign_key="users.id")
     assigned_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrintJobStartOption(SQLModel, table=True):
+    """One option a person decided for a start. The printer decides the rest."""
+
+    __tablename__ = "print_job_start_options"
+    __table_args__ = (enum_check("option", StartOption),)
+
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    option: StartOption = Field(
+        sa_column=Column(EnumText(StartOption), primary_key=True)
+    )
+    enabled: bool
 
 
 class PrintJobSpool(SQLModel, table=True):

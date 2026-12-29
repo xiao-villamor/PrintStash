@@ -14,6 +14,7 @@ from printstash_core.printers import (
     StartRefusal,
 )
 from printstash_core.printers.bambu_answers import CommandRefusal
+from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 
 from app.modules.printing.printer_provider import (
     StatusClient,
@@ -81,7 +82,12 @@ def reason_to_wait(blocked: str | None, refusal: str | None) -> str | None:
 def proves_no_start(code: str) -> bool:
     """Whether a failed start with this code certainly began no print."""
     return (
-        code in {_REFUSED_BY_THE_PRINTER, "provider_storage_changed"}
+        code
+        in {
+            _REFUSED_BY_THE_PRINTER,
+            "provider_storage_changed",
+            START_OPTION_UNSUPPORTED,
+        }
         or code in StartRefusal
         or code in CommandRefusal
     )

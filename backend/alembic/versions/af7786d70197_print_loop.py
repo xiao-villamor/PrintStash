@@ -1,8 +1,8 @@
 """Store what the print loop needs: discovery, slicer jobs, start times, photos and requests.
 
 New tables hold discovered printers, OctoPrint key requests, prints asked for by a
-slicer, print requests, 3MF exports, print photos, what a person said about a print
-and failure alerts. ``print_jobs`` gains its start time and ``share_links`` can point
+slicer, print requests, 3MF exports, print photos, what a person said about a print,
+start options and failure alerts. ``print_jobs`` gains its start time and ``share_links`` can point
 at a collection. Existing rows keep their meaning: jobs start as soon as possible,
 links still open one model and notification channels keep sending text only.
 ``notification_channels.target`` was a native enum on PostgreSQL and an unchecked
@@ -13,7 +13,8 @@ Printers photograph a print that ends when they have a camera.
 A downgrade removes what the previous release cannot read: the new kinds of Job,
 their cursors and notifications, and the links that open a collection. A print that
 waits for its hour must not start at once, so it is held as ``feed_state_unknown``,
-which the previous release holds as well. Channels the previous release cannot send
+which the previous release holds as well. Chosen start options are forgotten, and the
+printer decides them again. Channels the previous release cannot send
 to go with their deliveries and insight subscriptions, and a refusal is recorded as
 ``transport``.
 
@@ -680,6 +681,25 @@ def upgrade() -> None:
             )
 
         op.create_table(
+            "print_job_start_options",
+            sa.Column("job_id", sa.Integer(), nullable=False),
+            sa.Column("option", sa.Text(), nullable=False),
+            sa.Column("enabled", sa.Boolean(), nullable=False),
+            sa.CheckConstraint(
+                "option IN ('bed_levelling', 'flow_calibration', 'timelapse', 'first_layer_inspection')",
+                name=op.f("ck_print_job_start_options_option_values"),
+            ),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["print_jobs.id"],
+                name=op.f("fk_print_job_start_options_job_id_print_jobs"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint(
+                "job_id", "option", name=op.f("pk_print_job_start_options")
+            ),
+        )
+        op.create_table(
             "print_request_jobs",
             sa.Column("print_job_id", sa.Integer(), nullable=False),
             sa.Column("request_id", sa.Integer(), nullable=False),
@@ -1077,6 +1097,7 @@ def downgrade() -> None:
             batch_op.drop_index(batch_op.f("ix_print_request_jobs_request_id"))
 
         op.drop_table("print_request_jobs")
+        op.drop_table("print_job_start_options")
         with op.batch_alter_table("print_failure_alerts", schema=None) as batch_op:
             batch_op.drop_index(
                 "uq_print_failure_alerts_open",

@@ -1,7 +1,10 @@
+import { Suspense } from "react";
+
 import { PrinterBedSurface } from "@/components/printer-bed-surface";
 import { PrinterConsole } from "@/components/printer-console";
 import { MachineIdentity, MachineMaterials } from "@/components/printer-machine";
 import { PartCoolingFan } from "@/components/printer-telemetry";
+import { MachineControls } from "@/features/printers/bambu";
 import { ThisPrinter } from "@/features/printers/observed";
 import { finiteReading } from "@/features/printers/telemetry";
 import type { PrinterRead } from "@/types";
@@ -43,6 +46,19 @@ export function PrinterStatusRail({
           openSettings: access.can_admin ? () => tabs.open("settings") : undefined,
         }}
       />
+      {provider === "bambu_lan" && (
+        <Suspense fallback={null}>
+          <MachineControls
+            printer={printer}
+            snapshot={snapshot}
+            live={live}
+            busy={commands.busy}
+            pending={commands.pending}
+            receipts={commands.receipts}
+            run={commands.run}
+          />
+        </Suspense>
+      )}
       {moonraker && (
         <PrinterBedSurface
           printerId={printer.id}
