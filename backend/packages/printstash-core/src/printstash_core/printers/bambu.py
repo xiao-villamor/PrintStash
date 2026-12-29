@@ -21,8 +21,8 @@ from uuid import uuid4
 
 from .bambu_ams import AmsReader
 from .bambu_answers import (
-    Answers,
     IDLE_STATES,
+    Answers,
     Doubt,
     require_unsigned_commands,
     settle_unanswered_start,
