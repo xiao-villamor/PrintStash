@@ -167,6 +167,15 @@ class TestReadLayout:
         assert "storage" not in names
         assert "heaviest_models" in names
 
+    def test_a_member_may_place_ready_to_print(
+        self, client: TestClient, user_headers: UserHeaders
+    ):
+        layout = {"widgets": [cell("ready_to_print", 0, 0, 4, 3)]}
+
+        saved = client.put(URL, headers=user_headers(), json=layout)
+
+        assert (saved.status_code, widgets(saved.json())) == (200, ["ready_to_print"])
+
     def test_default_cells_do_not_overlap(
         self, client: TestClient, auth_headers: dict[str, str], make_printer
     ):

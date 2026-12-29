@@ -18,6 +18,7 @@ from app.schemas.feed_assignments import FeedSelection
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
 from app.schemas.print_options import PrintCostBasis
 from app.schemas.print_start import StartAsap, StartRequest
+from app.schemas.printable import PrintableGroup
 
 RecordId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 ReadOnly = ToolAnnotations(read_only_hint=True)
@@ -97,6 +98,40 @@ def register_printer_tools(
         return reply.json()
 
     _register_print_job_reads(server, request)
+
+    @server.tool(annotations=ReadOnly)
+    async def find_printable_now(
+        printer_id: RecordId | None = None,
+        within_minutes: Annotated[int, Field(ge=1, le=100_000)] | None = None,
+        query: Annotated[str, Field(max_length=512)] = "",
+        collection: Annotated[str, Field(max_length=512)] | None = None,
+        group: PrintableGroup = PrintableGroup.READY,
+        limit: Annotated[int, Field(ge=1, le=50)] = 10,
+        cursor: Annotated[str, Field(max_length=4096)] | None = None,
+    ) -> dict[str, Any]:
+        """Find Models a free printer can start now with its loaded filament. An item with an empty reasons list is ready; otherwise reasons lists what a person must check. Use group='check' for Models with missing facts. Pass next_cursor back to continue, even after an empty page."""
+        params: dict[str, Any] = {"q": query, "group": group.value, "limit": limit}
+        if printer_id is not None:
+            params["ready_printer_id"] = printer_id
+        if within_minutes is not None:
+            params["ready_within_s"] = within_minutes * 60
+        if collection is not None:
+            params["collection"] = collection
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = (await request("GET", "models/browse/printable", params=params)).json()
+        return {
+            **page,
+            "items": [
+                {
+                    **item,
+                    "model": {
+                        key: item["model"][key] for key in ("id", "name", "collection")
+                    },
+                }
+                for item in page["items"]
+            ],
+        }
 
     @server.tool(
         annotations=ToolAnnotations(

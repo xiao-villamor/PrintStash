@@ -1,6 +1,7 @@
 import { uiText, type MessageKey } from "@/lib/locale";
 import { historyFilters, historyKeys } from "@/lib/search-filters";
 import type { ListModelsParams, SavedViewFilters } from "@/types";
+import { readReadyFilter, writeReadyFilter } from "./ready-filter";
 import { readLibraryLocation, type LibraryLocation } from "./url";
 
 export const structuredLibraryFilterKeys = [
@@ -129,6 +130,8 @@ export function readLibraryFilters(
   for (const key of structuredLibraryFilterKeys) replaceValues(params, key, structured[key]);
   replaceValues(params, "printer_id", printerId === null ? [] : [String(printerId)]);
   replaceValues(params, "printer_presence", printerPresence === null ? [] : [printerPresence]);
+  const ready = readReadyFilter(source);
+  writeReadyFilter(params, ready);
   const query = source.get("q")?.trim() || null;
   const filters = {
     ...historyFilters(source),
@@ -146,6 +149,7 @@ export function readLibraryFilters(
     has_similar_candidates: similar,
     uploaded_after: source.get("uploaded_after") || null,
     uploaded_before: source.get("uploaded_before") || null,
+    ...(ready && { ready }),
   } satisfies SavedViewFilters;
   const baseFilters: Omit<ListModelsParams, "limit" | "offset"> = {
     ...historyFilters(source),
@@ -193,6 +197,7 @@ export function writeLibraryFilters(
   if (filters.uploaded_after) params.set("uploaded_after", filters.uploaded_after);
   if (filters.uploaded_before) params.set("uploaded_before", filters.uploaded_before);
   for (const key of historyKeys) if (filters[key] != null) params.set(key, String(filters[key]));
+  writeReadyFilter(params, filters.ready ?? null);
   return readLibraryFilters(params, readLibraryLocation(params), canViewPrinters).params;
 }
 

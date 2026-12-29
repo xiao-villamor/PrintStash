@@ -9,6 +9,7 @@ import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
 import type { DiscoveredPrinter, PrinterDiscovery } from "@/lib/api/printer-discovery";
 import type { LibrarySelectionPage } from "@/types/library-browse";
+import type { PrintableModel, PrintablePage } from "@/types/printable";
 /**
  * Builders for API-shaped objects — the frontend's arrange step.
  *
@@ -483,6 +484,40 @@ export function aModelListItem(override?: Partial<ModelListItem>): ModelListItem
     print_summary: null,
     starred: false,
     similarity: { open_candidates: 0, confirmed: 0 },
+    ...override,
+  };
+}
+
+/** A Model a free printer can start now, with every fact recorded. */
+export function aPrintableModel(override?: Partial<PrintableModel>): PrintableModel {
+  return {
+    model: aModelListItem({ effective_role: "edit", gcode_file_count: 1 }),
+    printer_id: 1,
+    printer_name: "Voron",
+    file_id: 7,
+    filename: "bracket.gcode",
+    revision_number: 2,
+    revision_label: null,
+    choice: "recommended",
+    plate_index: null,
+    estimated_time_s: 5400,
+    filament_g: 34,
+    sliced_for: "Voron 2.4",
+    reasons: [],
+    ...override,
+  };
+}
+
+/** The last answer of a printable read; an empty one says why. */
+export function aPrintablePage(
+  items: PrintableModel[] = [],
+  override?: Partial<PrintablePage>,
+): PrintablePage {
+  return {
+    items,
+    next_cursor: null,
+    nothing: items.length === 0 ? "no_match" : null,
+    filament_amounts: "available",
     ...override,
   };
 }

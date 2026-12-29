@@ -5,6 +5,8 @@ import {
 import { filterValueText } from "@/lib/filter-labels";
 import type { useI18n } from "@/lib/i18n";
 import { translateUiText, uiText } from "@/lib/locale";
+import { hoursOfLimit } from "@/features/library/ready-filter";
+import { formatNumber } from "@/lib/format";
 import { historyKeys } from "@/lib/search-filters";
 import type { LibraryAddress } from "./use-library-address";
 import type { LibraryCatalogs } from "./use-library-filter-options";
@@ -26,6 +28,22 @@ export function activeLibraryFilters(
   const items: ActiveFilter[] = [];
   if (address.favorites)
     items.push({ label: uiText("Favorites"), onRemove: address.toggleFavorites });
+  if (address.ready) {
+    const { printer_id, within_s } = address.ready;
+    const printer = printers.find((item) => item.id === printer_id);
+    items.push({
+      label: [
+        uiText("ready.title"),
+        printer?.name,
+        within_s === null
+          ? undefined
+          : uiText("ready.hours", { value1: formatNumber(hoursOfLimit(within_s)) }),
+      ]
+        .filter((part) => part !== undefined)
+        .join(" · "),
+      onRemove: () => address.setReady(null),
+    });
+  }
   if (query)
     items.push({
       label: `${ui("Search")}: ${query}`,

@@ -2,13 +2,20 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel import Session
 
-from app.core.security import require_user
-from app.db.models import User
+from app.core.security import (
+    McpPrinterOperation,
+    allow_mcp_printer_operation,
+    require_user,
+)
+from app.db.models import PrinterRole, User
 from app.db.session import get_session
-from app.modules.library.model_views import browse, card_revisions
+from app.modules.identity import printer_rbac
+from app.modules.library.model_views import browse, card_revisions, printable
+from app.modules.printing import spool_levels
+from app.schemas.fleet import FleetSpoolLevels
 from app.schemas.library_browse import (
     BrowseCardRevisionQuery,
     BrowseCardRevisionsRead,
@@ -20,6 +27,7 @@ from app.schemas.library_browse import (
     CollectionPreviewQuery,
     CollectionPreviewRead,
 )
+from app.schemas.printable import PrintablePage, PrintableQuery
 
 router = APIRouter(prefix="/browse")
 
@@ -73,6 +81,38 @@ def collection_preview(
     session: Session = Depends(get_session),
 ) -> CollectionPreviewRead:
     return browse.collection_preview(session, current_user, query.collection)
+
+
+async def _loaded_spool_levels(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> FleetSpoolLevels:
+    printer_ids = printer_rbac.accessible_printer_ids(
+        session, current_user, PrinterRole.PRINT
+    )
+    return await spool_levels.read_levels(session, printer_ids)
+
+
+@router.get(
+    "/printable",
+    response_model=PrintablePage,
+    summary="Models a free printer can start with the filament it has loaded",
+)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
+def browse_printable(
+    request: Request,
+    query: Annotated[PrintableQuery, Query()],
+    current_user: User = Depends(require_user),
+    levels: FleetSpoolLevels = Depends(_loaded_spool_levels),
+    session: Session = Depends(get_session),
+) -> PrintablePage:
+    return printable.page_items(
+        session,
+        current_user,
+        query,
+        levels,
+        capabilities=request.app.state.printer_provider_registry.capabilities,
+    )
 
 
 @router.get(

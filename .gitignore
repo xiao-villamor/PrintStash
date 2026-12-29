@@ -155,6 +155,7 @@ screenshots/gif-frames/
 !/docs/adr/0027-geometry-comparison.md
 !/docs/adr/0028-portable-dashboards.md
 !/docs/adr/0029-printer-discovery.md
+!/docs/adr/0030-ready-to-print.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md
@@ -180,6 +181,7 @@ screenshots/gif-frames/
 !/docs/model-previews.md
 !/docs/orcaslicer.md
 !/docs/provider-support.md
+!/docs/ready-to-print.md
 !/docs/cameras.md
 !/docs/printer-discovery.md
 !/docs/roadmap.md

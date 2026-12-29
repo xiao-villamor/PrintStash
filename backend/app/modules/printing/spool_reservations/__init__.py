@@ -30,10 +30,12 @@ from .accounting import (
 )
 from .allocation import (
     Allocation,
+    CommittedStock,
     PlateDemand,
     PlateEvidence,
     QueuedPlan,
     candidate_for_job,
+    committed_stock,
     load_evidence,
     priority_rank,
     queue_plans,
@@ -71,6 +73,7 @@ from .types import (
 
 __all__ = [
     "FEED_MAPPING_CONFLICT",
+    "CommittedStock",
     "ObservedSpool",
     "PlateDemand",
     "PlateEvidence",
@@ -96,6 +99,7 @@ __all__ = [
     "observe",
     "queue_balances",
     "read_accounting",
+    "read_committed",
     "read_margin",
     "require_feed_mapping",
     "read_queue",
@@ -710,6 +714,11 @@ def stage_release(
         return replace(decision, reason=StockReason.REVIEW_REQUIRED)
     _hold(session, job.id, decision.reason)
     return decision
+
+
+def read_committed(session: Session, target: str) -> CommittedStock:
+    """What the queue and unsettled prints already claim from an inventory."""
+    return committed_stock(session, target, read_margin(session).grams)
 
 
 def read_margin(session: Session) -> StockMargin:

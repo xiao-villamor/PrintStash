@@ -33,7 +33,7 @@ from .filters import filtered_with_rank
 from .projections import hydrate_list_rows, lazy_model_tags
 
 
-def _job_sort_stats():
+def _success_rate():
     completed = func.sum(
         case((col(PrintJob.state) == PrintJobState.COMPLETED, 1), else_=0)
     )
@@ -48,10 +48,14 @@ def _job_sort_stats():
             else_=0,
         )
     )
+    return cast(completed, Float) / func.nullif(decided, 0)
+
+
+def _job_sort_stats():
     return (
         sa_select(
             col(PrintJob.model_id).label("model_id"),
-            (cast(completed, Float) / func.nullif(decided, 0)).label("success_rate"),
+            _success_rate().label("success_rate"),
             func.max(PrintJob.finished_at).label("last_printed_at"),
             func.avg(PrintJob.actual_duration_s).label("average_duration_s"),
             func.sum(PrintJob.cost).label("total_cost"),
@@ -120,6 +124,54 @@ def _sort_value_and_statement(stmt, sort: ModelSort, rank=None):
             jobs.c.average_duration_s, metadata.c.estimated_time_s
         )
     raise ValueError(f"unsupported_model_sort:{sort}")
+
+
+def _narrowed_sort_value(sort: ModelSort, rank=None):
+    """The same order, for a statement that already keeps few Models.
+
+    Each value is looked up for the rows that are left, where joining a summary
+    of every G-code or print Job would read the whole catalog again.
+    """
+
+    def of_jobs(value):
+        return (
+            sa_select(value)
+            .where(live(PrintJob), col(PrintJob.model_id) == col(Model.id))
+            .correlate(Model)
+            .scalar_subquery()
+        )
+
+    def of_latest_gcode(value):
+        return (
+            sa_select(value)
+            .join(File, col(File.id) == col(Metadata.file_id))
+            .where(
+                col(File.model_id) == col(Model.id),
+                col(File.file_type) == FileType.GCODE,
+                live(File),
+            )
+            .order_by(col(File.uploaded_at).desc(), col(File.id).desc())
+            .limit(1)
+            .correlate(Model)
+            .scalar_subquery()
+        )
+
+    match sort:
+        case ModelSort.FILAMENT_ASC:
+            return of_latest_gcode(col(Metadata.filament_weight_g))
+        case ModelSort.DURATION_ASC:
+            return func.coalesce(
+                of_jobs(func.avg(PrintJob.actual_duration_s)),
+                of_latest_gcode(col(Metadata.estimated_time_s)),
+            )
+        case ModelSort.SUCCESS_DESC:
+            return of_jobs(_success_rate())
+        case ModelSort.PRINTED_DESC:
+            return of_jobs(func.max(PrintJob.finished_at))
+        case ModelSort.COST_ASC:
+            return of_jobs(func.sum(PrintJob.cost))
+        case _:
+            return _sort_value_and_statement(sa_select(Model), sort, rank)[1]
 
 
 def _encode_model_cursor(

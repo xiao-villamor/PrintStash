@@ -1748,6 +1748,7 @@ export interface FilterSidebarProps {
   canManageLibrary?: boolean;
   /** Library actions kept outside the independently scrolling outliner. */
   quickAccess?: React.ReactNode;
+  readyFilter?: React.ReactNode;
   loading?: boolean;
   outlinerFilter?: string;
   structuredFilters?: React.ReactNode;
@@ -1944,6 +1945,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             )}
           </div>
         </div>
+        {props.readyFilter}
         <FilterSidebarContent
           {...props}
           collapseVersion={collapseVersion}

@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from app.schemas.instants import UtcInstant
 from app.schemas.library_browse import LibraryView
 from app.schemas.models import ModelFilters, ModelSort
+from app.schemas.printable import ReadyFilter
 
 
 class SavedViewFilters(ModelFilters):
@@ -15,6 +16,9 @@ class SavedViewFilters(ModelFilters):
     # Omitted by existing API clients; their historical presentation is Everything.
     library_view: LibraryView = LibraryView.ALL
     sort: ModelSort | None = None
+    ready: ReadyFilter | None = Field(
+        default=None, description="Set when the view lists what can print now."
+    )
 
 
 def _normalize_name(value: str) -> str:

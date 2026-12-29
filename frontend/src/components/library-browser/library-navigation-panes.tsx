@@ -13,6 +13,7 @@ import { useNavigationShell } from "@/lib/navigation-shell";
 import { historyFilters } from "@/lib/search-filters";
 import { cn } from "@/lib/utils";
 import type { OutlinerModelRead } from "@/types";
+import { LibraryReadyFilter } from "./library-ready-filter";
 import { LibrarySavedViewsMenu } from "./library-saved-views";
 import type { LibrarySavedViews } from "./use-library-saved-views";
 import type { LibraryAddress } from "./use-library-address";
@@ -29,7 +30,7 @@ interface TreeActions {
 function treeProps(
   address: LibraryAddress,
   { tags, printers }: LibraryCatalogs,
-  { openCollection, changeView }: LibraryNavigation,
+  { openCollection, changeView, changeReady }: LibraryNavigation,
   { openModel, createCollection }: TreeActions,
 ) {
   return {
@@ -50,6 +51,7 @@ function treeProps(
     canViewPrinters: address.canViewPrinters,
     libraryView: address.view,
     onLibraryViewChange: changeView,
+    readyFilter: <LibraryReadyFilter value={address.ready} onChange={changeReady} />,
   };
 }
 
