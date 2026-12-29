@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.db.models import BotLocale, TelegramBot, TelegramChat
+from app.db.models import BotLocale, TelegramBot, TelegramChat, User
 from app.modules.telegram import api as bot_api
 from tests.factories import (
     build_telegram_bot,
@@ -159,6 +159,102 @@ class TestBot:
         for headers, status in ((person, 403), ({}, 401)):
             answer = client.request(method, f"{BASE}/bot", json=body, headers=headers)
             assert answer.status_code == status
+
+
+class TestLanguage:
+    @pytest.fixture
+    def setter_up(self, db_session: Session) -> User:
+        return build_user(db_session, "root", superuser=True)
+
+    def _spoken(self, session: Session) -> dict[str, BotLocale]:
+        session.expire_all()
+        chats = session.exec(select(TelegramChat)).all()
+        return {chat.name: chat.locale for chat in chats} | {
+            "bot": session.exec(select(TelegramBot)).one().locale
+        }
+
+    def test_a_chat_follows_the_language_of_its_person(
+        self, client: TestClient, db_session: Session, setter_up: User
+    ) -> None:
+        build_telegram_bot(db_session, updated_by=setter_up.id)
+        ana, bea = build_user(db_session, "ana"), build_user(db_session, "bea")
+        for user in (ana, bea, None):
+            build_telegram_chat(
+                db_session, user, name="workshop" if user is None else user.username
+            )
+
+        chosen = client.put(
+            f"{BASE}/language", json={"locale": "es"}, headers=bearer(ana)
+        )
+
+        assert chosen.status_code == 204
+        assert self._spoken(db_session) == {
+            "ana": BotLocale.SPANISH,
+            "bea": BotLocale.ENGLISH,
+            "workshop": BotLocale.ENGLISH,
+            "bot": BotLocale.ENGLISH,
+        }
+
+    def test_groups_follow_the_administrator_who_set_the_bot_up(
+        self,
+        client: TestClient,
+        db_session: Session,
+        setter_up: User,
+        reader: _Reader,
+    ) -> None:
+        build_telegram_bot(db_session, updated_by=setter_up.id)
+        build_telegram_chat(db_session, build_user(db_session, "ana"), name="ana")
+        build_telegram_chat(db_session, name="workshop")
+
+        client.put(f"{BASE}/language", json={"locale": "es"}, headers=bearer(setter_up))
+
+        assert self._spoken(db_session) == {
+            "ana": BotLocale.ENGLISH,
+            "workshop": BotLocale.SPANISH,
+            "bot": BotLocale.SPANISH,
+        }
+        assert reader.woken == 1
+
+    @pytest.mark.parametrize(
+        ("set_up_it", "is_administrator"),
+        [
+            pytest.param(False, True, id="another-administrator"),
+            pytest.param(True, False, id="no-longer-an-administrator"),
+        ],
+    )
+    def test_nobody_else_changes_the_language_of_the_groups(
+        self,
+        client: TestClient,
+        db_session: Session,
+        setter_up: User,
+        set_up_it: bool,
+        is_administrator: bool,
+    ) -> None:
+        user = build_user(db_session, "eva", superuser=is_administrator)
+        build_telegram_bot(db_session, updated_by=(user if set_up_it else setter_up).id)
+        build_telegram_chat(db_session, name="workshop")
+
+        client.put(f"{BASE}/language", json={"locale": "es"}, headers=bearer(user))
+
+        assert self._spoken(db_session) == {
+            "workshop": BotLocale.ENGLISH,
+            "bot": BotLocale.ENGLISH,
+        }
+
+    def test_changes_nothing_without_a_bot(
+        self, client: TestClient, db_session: Session, person: dict[str, str]
+    ) -> None:
+        chosen = client.put(f"{BASE}/language", json={"locale": "es"}, headers=person)
+
+        assert chosen.status_code == 204
+        assert db_session.exec(select(TelegramBot)).all() == []
+
+    def test_refuses_a_language_the_bot_does_not_speak(
+        self, client: TestClient, person: dict[str, str]
+    ) -> None:
+        chosen = client.put(f"{BASE}/language", json={"locale": "xx"}, headers=person)
+
+        assert chosen.status_code == 422
 
 
 class TestMine:

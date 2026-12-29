@@ -73,6 +73,9 @@ prints, the last list or printer you opened updates itself every minute for an
 hour. In a group, write the commands instead, such as `/status` or `/status Voron`.
 Telegram offers them in the language of each phone.
 
+A private chat uses the language you choose in PrintStash and changes with it.
+Groups use the language of the administrator who set up the bot.
+
 PrintStash asks Telegram for messages, so it needs no public address and no open
 port, only a connection to `api.telegram.org`. A bot serves one program: do not
 share its token with another PrintStash or another tool. If a button was pressed

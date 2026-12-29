@@ -30,6 +30,8 @@ Sending stays in the notification Jobs, with their retries. The [composer](../..
 
 A private chat has keys under the messages and no command list, so that nothing has to be remembered. Statistics and Camera replace those keys with their own, the topics or the printers, and Back returns. A key sends its word as a message, which the bot deletes so that the chat keeps only the answers. A group has the commands, because its keys would appear to everybody. At most one button of a message is blue, the one a person most likely wants or the period being shown, and only a confirmed cancel is red.
 
+PrintStash keeps its language in each browser, so the server has none to give the bot. Choosing a language in the menu or in Settings also sends it to the bot. The private chat of that person follows it. The bot has one more language, for groups and for people it does not know, and it follows only the administrator who set the bot up.
+
 With one printer, the bot opens it. With several, it lists them by who needs somebody, because a farm is read by exception. Both are [boards](../../backend/app/modules/telegram/boards.py) of the same fleet summary the web shows.
 
 The last [card](../../backend/app/modules/telegram/cards.py) or list opened in a private chat follows the printers once a minute for an hour. There is one per chat and it lives in memory: a chat full of live messages would meet Telegram's limits, and a restart only stops the updates, which the message then says. The updates reuse the stored buttons while they say the same.

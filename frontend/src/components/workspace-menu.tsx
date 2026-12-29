@@ -25,6 +25,7 @@ import { APP_VERSION } from "@/lib/app-version";
 import { cn } from "@/lib/utils";
 import { uiText } from "@/lib/locale";
 import { usePrintRequestSummary } from "@/lib/queries/print-request-summary";
+import { useTelegramLanguage } from "@/lib/queries/settings-telegram";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
 import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
 import { FilamentSpool } from "@/components/ui/filament-spool";
@@ -52,6 +53,7 @@ export function WorkspaceMenu({
   useUiLocale();
   const { t } = useI18n();
   const theme = useThemeMode();
+  const speakInTelegram = useTelegramLanguage();
   const router = useRouter();
   const searchParams = useSearchParams();
   const pane = useCollectionsPane();
@@ -240,7 +242,7 @@ export function WorkspaceMenu({
           ))}
         </div>
       </div>
-      <LocaleToggle variant="submenu" />
+      <LocaleToggle variant="submenu" onChoose={speakInTelegram} />
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       <div className={cn(mobile && "workspace-tools grid", mobile && isAdmin && "grid-cols-2")}>
         {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}

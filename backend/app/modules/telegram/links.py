@@ -145,6 +145,22 @@ def chat_of_user(session: Session, user: User) -> TelegramChat | None:
     ).first()
 
 
+def speak(session: Session, user: User, locale: BotLocale) -> None:
+    """Use the language ``user`` chose in PrintStash.
+
+    Their own chat follows it. Groups, and people the bot does not know, are
+    answered in the language of the administrator who set the bot up.
+    """
+    follows = col(TelegramChat.user_id) == user.id
+    bot = read_bot(session)
+    if bot is not None and user.is_superuser and bot.updated_by == user.id:
+        bot.locale = locale
+        session.add(bot)
+        follows |= col(TelegramChat.kind) == TelegramChatKind.GROUP
+    session.exec(update(TelegramChat).where(follows).values(locale=locale))
+    session.commit()
+
+
 def unlink_user(session: Session, user: User) -> None:
     chat = chat_of_user(session, user)
     if chat is not None:

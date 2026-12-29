@@ -234,7 +234,7 @@ class TestLostKey:
             "energy/connections",
             "failure-detector",
             "notifications/channels",
-            "notifications/telegram",
+            "telegram/bot",
             "storage-connections",
             "storage/migrations",
             "provider-connections",

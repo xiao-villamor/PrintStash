@@ -1,10 +1,11 @@
-import { queryOptions, skipToken, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, skipToken, useMutation, useQueryClient } from "@tanstack/react-query";
 import * as telegramApi from "@/lib/api/telegram";
+import { getUser } from "@/lib/auth-store";
 import { isUnknownOutcome } from "@/lib/errors";
 import { notificationKeys } from "@/lib/queries/settings-notifications";
-import { requireSessionVersion } from "@/lib/session-transport";
+import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
-import type { TelegramBotDraft, TelegramPairingRequest } from "@/types/telegram";
+import type { TelegramBotDraft, TelegramLocale, TelegramPairingRequest } from "@/types/telegram";
 
 const BOT_CHECK_MS = 15_000;
 const PAIRING_POLL_MS = 2_000;
@@ -44,6 +45,22 @@ export function telegramPairingOptions(id: number | null) {
     gcTime: 0,
     retry: false,
   });
+}
+
+/** Tells the bot which language the reader just chose, after the menu that asked has closed. */
+export function useTelegramLanguage(): (locale: TelegramLocale) => void {
+  const { mutate } = useMutation({
+    retry: false,
+    scope: { id: "telegram-language" },
+    mutationFn: ({ locale, session }: { locale: TelegramLocale; session: number }) => {
+      requireSessionVersion(session);
+      return telegramApi.chooseTelegramLanguage(locale);
+    },
+    onError: (error) => console.warn("the Telegram bot kept its language:", error),
+  });
+  return (locale) => {
+    if (getUser()) mutate({ locale, session: getSessionVersion() });
+  };
 }
 
 export function useTelegramCommands() {

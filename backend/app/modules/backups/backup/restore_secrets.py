@@ -44,6 +44,7 @@ from app.db.models import (
     StorageConnection,
     SystemConfig,
     TelegramBot,
+    TelegramChat,
     User,
     VaultMigrationRun,
 )
@@ -227,6 +228,11 @@ def _rules() -> tuple[_Rule, ...]:
                     {"source_config": "{}", "destination_config": "{}"},
                 ),
             ),
+        ),
+        _Rule(
+            NotificationChannel,
+            (_Clear(("config_json",), {"config_json": "{}"}),),
+            only=col(NotificationChannel.id).in_(select(TelegramChat.channel_id)),
         ),
         _Rule(
             NotificationChannel,

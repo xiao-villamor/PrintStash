@@ -3,6 +3,7 @@ import type {
   TelegramBot,
   TelegramBotDraft,
   TelegramLink,
+  TelegramLocale,
   TelegramPairing,
   TelegramPairingRequest,
   TelegramPairingState,
@@ -42,6 +43,14 @@ export async function getTelegramLink(options: GetJsonOptions = {}): Promise<Tel
 
 export function disconnectTelegram(options: GetJsonOptions = {}): Promise<void> {
   return requestApi<void>(`${TELEGRAM}/me`, { method: "DELETE", signal: options.signal });
+}
+
+export function chooseTelegramLanguage(locale: TelegramLocale): Promise<void> {
+  return requestApi<void>(`${TELEGRAM}/language`, {
+    method: "PUT",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ locale }),
+  });
 }
 
 export function createTelegramPairing(

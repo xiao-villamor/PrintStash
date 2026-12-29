@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  chooseTelegramLanguage,
   createTelegramPairing,
   disconnectTelegram,
   getTelegramBot,
@@ -65,6 +66,18 @@ describe("removeTelegramBot", () => {
 
     expect(lastCall().url).toContain("/api/v1/telegram/bot");
     expect(lastCall().init.method).toBe("DELETE");
+  });
+});
+
+describe("chooseTelegramLanguage", () => {
+  it("sends the language", async () => {
+    respondWith(null, 204);
+
+    await chooseTelegramLanguage("es");
+
+    expect(lastCall().url).toContain("/api/v1/telegram/language");
+    expect(lastCall().init.method).toBe("PUT");
+    expect(lastBody()).toEqual({ locale: "es" });
   });
 });
 

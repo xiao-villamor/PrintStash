@@ -15,6 +15,7 @@ from app.schemas.telegram import (
     TelegramBotRead,
     TelegramBotState,
     TelegramBotWrite,
+    TelegramLanguageWrite,
     TelegramLinkRead,
     TelegramPairingCreated,
     TelegramPairingRead,
@@ -72,6 +73,20 @@ def read_my_telegram(session: Database, user: Person) -> TelegramLinkRead:
 @router.delete("/me", status_code=204, dependencies=Writes)
 def unlink_my_telegram(session: Database, user: Person) -> Response:
     links.unlink_user(session, user)
+    return Response(status_code=204)
+
+
+@router.put("/language", status_code=204, dependencies=Writes)
+def choose_telegram_language(
+    request: Request, session: Database, user: Person, payload: TelegramLanguageWrite
+) -> Response:
+    """Write to the caller in the language they now use PrintStash in.
+
+    Groups follow the administrator who set the bot up. Without a bot or a linked
+    chat, nothing changes.
+    """
+    links.speak(session, user, payload.locale)
+    request.app.state.telegram_reader.wake()
     return Response(status_code=204)
 
 

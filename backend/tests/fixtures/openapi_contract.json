@@ -47778,6 +47778,20 @@
         "title": "TelegramChatKind",
         "type": "string"
       },
+      "TelegramLanguageWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale",
+            "description": "The language the caller uses PrintStash in."
+          }
+        },
+        "required": [
+          "locale"
+        ],
+        "title": "TelegramLanguageWrite",
+        "type": "object"
+      },
       "TelegramLinkRead": {
         "properties": {
           "bot_username": {
@@ -93190,6 +93204,46 @@
           }
         ],
         "summary": "Save Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/language": {
+      "put": {
+        "description": "Write to the caller in the language they now use PrintStash in.\n\nGroups follow the administrator who set the bot up. Without a bot or a linked\nchat, nothing changes.",
+        "operationId": "choose_telegram_language_api_v1_telegram_language_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramLanguageWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Choose Telegram Language",
         "tags": [
           "telegram"
         ]

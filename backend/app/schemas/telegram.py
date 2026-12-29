@@ -39,6 +39,12 @@ class TelegramLinkRead(BaseModel):
     )
 
 
+class TelegramLanguageWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locale: BotLocale = Field(description="The language the caller uses PrintStash in.")
+
+
 class TelegramPairingWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
