@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from concurrent.futures import CancelledError, Future
+from contextlib import AbstractContextManager, suppress
 from contextvars import copy_context
 from types import TracebackType
 
@@ -17,16 +18,27 @@ async def finish_in_thread[**P, T](
 
     A thread cannot be stopped. With ``asyncio.to_thread`` a cancelled caller goes
     on while its write is still on the way, and that write lands on top of
-    whatever comes next. Here the cancellation is raised after the work.
+    whatever comes next. Here the cancellation is raised after the work, however
+    often it is asked for. Work that no thread has begun is dropped instead, so
+    one stuck write does not hold back every caller queued behind it.
     """
     context = copy_context()
-    running = asyncio.get_running_loop().run_in_executor(
-        None, lambda: context.run(work, *args, **kwargs)
-    )
+    begun: Future[None] = Future()
+
+    def run() -> T:
+        if not begun.set_running_or_notify_cancel():
+            raise CancelledError
+        return context.run(work, *args, **kwargs)
+
+    running = asyncio.get_running_loop().run_in_executor(None, run)
     try:
         return await asyncio.shield(running)
     except asyncio.CancelledError:
-        await asyncio.wait({running})
+        if begun.cancel():
+            running.cancel()
+        while not running.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({running})
         raise
 
 
