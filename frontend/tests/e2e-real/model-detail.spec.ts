@@ -84,7 +84,7 @@ test.describe("model detail", () => {
     await expect(dialog).toBeHidden();
 
     await page.reload();
-    await page.getByRole("tab", { name: "Activity", exact: true }).click();
+    await page.getByRole("tab", { name: /^Activity/ }).click();
     const rows = page.getByRole("article");
     await expect(rows).toHaveCount(2);
     const stopped = rows.filter({ hasText: "Garage Voron" });
