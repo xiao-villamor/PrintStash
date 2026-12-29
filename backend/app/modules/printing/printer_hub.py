@@ -685,6 +685,33 @@ class PrinterHub:
             {"type": "update", "printer_id": printer_id, "data": changes},
         )
 
+    def _read_prusalink_run(
+        self,
+        printer_id: int,
+        state: str,
+        facts: dict[str, Any],
+        received_at: datetime,
+        is_first_report: bool,
+        active: bool,
+    ) -> str:
+        """Add to ``facts`` what tells whose end this is, and return its state."""
+        snap = self.snapshots[printer_id]
+        if prusalink_endings.has_error_without_job(snap):
+            state = "error"
+            facts["_error_without_job"] = True
+        if is_first_report:
+            facts["_first_report"] = prusalink_endings.FirstReport(
+                received_at, self._last_seen_running.get(printer_id)
+            )
+        if active:
+            self._last_seen_running[printer_id] = received_at
+        is_nameless = not snap.get("print_stats", {}).get("filename")
+        if is_nameless and state in prusalink_endings.ENDED_STATES:
+            observed = self.live_print_observations.get(printer_id)
+            if observed is None or observed.job_id is None:
+                self._runs.last_writes.pop(printer_id, None)
+        return state
+
     async def _handle_status(
         self,
         printer_id: int,
@@ -727,24 +754,13 @@ class PrinterHub:
         run_changed = previous_key != live_run_key(print_stats)
         run_state = ms_state
         if provider is PrinterProvider.PRUSALINK:
-            if prusalink_endings.has_error_without_job(snap):
-                run_state = "error"
-                facts["_error_without_job"] = True
-            if is_first_report:
-                facts["_first_report"] = prusalink_endings.FirstReport(
-                    received_at, self._last_seen_running.get(printer_id)
-                )
-            if active:
-                self._last_seen_running[printer_id] = received_at
-        prusa_result = provider is PrinterProvider.PRUSALINK and run_state in (
-            "complete",
-            "cancelled",
-            "error",
+            run_state = self._read_prusalink_run(
+                printer_id, ms_state, facts, received_at, is_first_report, active
+            )
+        prusa_result = (
+            provider is PrinterProvider.PRUSALINK
+            and run_state in prusalink_endings.ENDED_STATES
         )
-        if prusa_result and not filename:
-            observed = self.live_print_observations.get(printer_id)
-            if observed is None or observed.job_id is None:
-                self._runs.last_writes.pop(printer_id, None)
         if not active or not filename or run_changed:
             self._clear_live_print(printer_id)
         live_run = (

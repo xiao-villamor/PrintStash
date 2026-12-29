@@ -87,7 +87,6 @@ function printJobErrorText(job: ModelPrintJobRead, error: string): string {
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
 }
 
-/** What stopped the print, in the words of the printer page when it is a known code. */
 function JobError({ job, error }: { job: ModelPrintJobRead; error: string }) {
   const t = useObservedText();
   const { fault } = job;

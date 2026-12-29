@@ -18,6 +18,7 @@ from app.db.models import PrintJob
 from app.db.scopes import live
 from app.modules.printing.run_matching import OBSERVED_ACTIVE_JOB_STATES
 
+ENDED_STATES = frozenset({"complete", "cancelled", "error"})
 TOO_SHORT_FOR_ANOTHER_PRINT = timedelta(minutes=5)
 """Stop a print, clear the bed, heat up and print something else: not in this."""
 

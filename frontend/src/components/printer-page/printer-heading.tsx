@@ -44,7 +44,6 @@ function hasOwnActions(tab: PrinterTab, printer: PrinterRead) {
   );
 }
 
-/** A Bambu keeps showing a failed print until the next one, also once its fault is gone. */
 function isOnlyTheLastResult(
   { provider }: Pick<PrinterRead, "provider">,
   { faults }: PrinterTelemetry["snapshot"],

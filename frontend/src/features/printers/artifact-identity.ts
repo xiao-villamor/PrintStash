@@ -52,7 +52,6 @@ interface RunningPrintIdentity {
 
 type ReportedPrint = NonNullable<PrinterSnapshot["print_stats"]>;
 
-/** X1, P2 and H2 only report `plate_1.gcode`, so the IDs of the run count as well. */
 function isReported(job: PrintJobRead, print: ReportedPrint) {
   const sameId = (ours: string | null, theirs: string | null | undefined) =>
     ours !== null && ours !== "0" && ours === theirs;

@@ -80,7 +80,6 @@ from app.modules.printing import (
     feed_assignments,
     job_names,
     job_outcomes,
-    job_progress,
     materials,
     observations,
     octoprint_keys,
@@ -1384,12 +1383,10 @@ def list_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     outcomes = job_outcomes.for_printer(session, current_user, role, printer_id, rows)
-    progress = job_progress.shown_progress(session, rows)
     return [
         PrintJobRead(
             **outcomes[stored_id(j)],
             display_name=job_names.display_name(j, file),
-            progress=progress[stored_id(j)],
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
                 for row in assignments.get(stored_id(j), [])
