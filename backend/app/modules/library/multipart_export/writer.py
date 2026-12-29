@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
-from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -18,7 +17,6 @@ from sqlmodel import Session, col, select
 from app.core.cancellation import checkpoint
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import CollectionRole, File, MultipartExport, User
-from app.db.models.multipart_exports import MAX_EXPORT_BEDS
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.modules.identity import rbac
@@ -36,15 +34,13 @@ from app.modules.media.source_preparation import reserve_sources
 from app.modules.storage.artifact_content import resolve
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.schemas.multipart_exports import (
-    ExportBeds,
-    ExportedFile,
     ExportResult,
     LeftOutPieces,
     LeftOutReason,
 )
 
 from . import catalog, naming, requests
-from .layout import Footprint, Placement, arrange
+from .layout import Footprint, Layout, Placement, arrange
 from .requests import RecordedRequest, RequestedPart
 
 _LEFT_OUT = {
@@ -55,8 +51,6 @@ _LEFT_OUT = {
     ThumbnailFailureReason.RESOURCE_LIMIT: LeftOutReason.TOO_DETAILED,
     ThumbnailFailureReason.TIMEOUT: LeftOutReason.TOO_DETAILED,
 }
-
-Progress = Callable[[int, int], None]
 
 
 @dataclass(frozen=True)
@@ -80,8 +74,11 @@ class _Piece:
         return Footprint(right - left, back - front)
 
 
-def write(export_id: str, *, progress: Progress) -> ExportResult:
-    """Write every file of the export and return what they hold."""
+def write(export_id: str, *, writing: Callable[[], None]) -> ExportResult:
+    """Write the export's file and return what it holds.
+
+    ``writing`` is called once the parts are measured and laid out.
+    """
     with get_session_factory().scoped_session() as session:
         work = _load(session, export_id)
     files = list(work.files.values())
@@ -128,14 +125,23 @@ def write(export_id: str, *, progress: Progress) -> ExportResult:
                     work.files[part.file_id].size_bytes,
                 )
             )
-        beds, unplaced = _lay_out(pieces, work.request)
-        left_out += unplaced
-        if not beds:
+        layout = arrange(
+            [(piece.footprint, piece.part.quantity) for piece in pieces],
+            work.request.bed,
+        )
+        left_out += _unplaced(pieces, layout)
+        if not layout.placements:
             raise OperationError(
                 "multipart_export_nothing_fits", kind=ErrorKind.UNPROCESSABLE
             )
-        written = _write_beds(export_id, work, pieces, beds, batch.directory, progress)
-    return ExportResult(export_id=export_id, exported=written, left_out=left_out)
+        writing()
+        size = _write(export_id, pieces, layout.placements, batch.directory)
+    return ExportResult(
+        export_id=export_id,
+        filename=naming.filename(work.set_name),
+        size_bytes=size,
+        left_out=left_out,
+    )
 
 
 def _load(session: Session, export_id: str) -> _Work:
@@ -178,31 +184,14 @@ def _left_out(
     )
 
 
-def _lay_out(
-    pieces: Sequence[_Piece], request: RecordedRequest
-) -> tuple[list[tuple[Placement, ...]], list[LeftOutPieces]]:
-    layout = arrange(
-        [(piece.footprint, piece.part.quantity) for piece in pieces], request.bed
-    )
-    left_out = [
+def _unplaced(pieces: Sequence[_Piece], layout: Layout) -> list[LeftOutPieces]:
+    return [
         _left_out(pieces[item].part, LeftOutReason.TOO_LARGE)
         for item in layout.too_large
+    ] + [
+        _left_out(pieces[item].part, LeftOutReason.NO_ROOM, copies)
+        for item, copies in layout.no_room
     ]
-    beds = list(layout.beds)
-    if request.beds is ExportBeds.FIRST:
-        others = Counter(
-            placement.item for placements in beds[1:] for placement in placements
-        )
-        left_out += [
-            _left_out(pieces[item].part, LeftOutReason.OTHER_BED, quantity)
-            for item, quantity in sorted(others.items())
-        ]
-        beds = beds[:1]
-    if len(beds) > MAX_EXPORT_BEDS:
-        raise OperationError(
-            "multipart_export_too_many_beds", kind=ErrorKind.UNPROCESSABLE
-        )
-    return beds, left_out
 
 
 def transform(bounds: MeshBounds, placement: Placement) -> Transform:
@@ -222,56 +211,38 @@ def transform(bounds: MeshBounds, placement: Placement) -> Transform:
     )
 
 
-def _write_beds(
+def _write(
     export_id: str,
-    work: _Work,
     pieces: Sequence[_Piece],
-    beds: Sequence[tuple[Placement, ...]],
+    placements: Sequence[Placement],
     workspace: Path,
-    progress: Progress,
-) -> list[ExportedFile]:
-    """Write every bed again: a retried Job may lay the pieces out differently."""
+) -> int:
     directory = requests.directory(export_id)
-    shutil.rmtree(directory, ignore_errors=True)
-    directory.mkdir(parents=True, mode=0o700)
-    written = []
-    for number, placements in enumerate(beds, start=1):
-        progress(number - 1, len(beds))
-        placed = sorted({placement.item for placement in placements})
-        parts = [
-            ArrangedPart(
-                pieces[item].source,
-                pieces[item].name,
-                tuple(
-                    transform(pieces[item].bounds, placement)
-                    for placement in placements
-                    if placement.item == item
-                ),
-            )
-            for item in placed
-        ]
-        limit = output_limit(sum(pieces[item].size_bytes for item in placed))
-        with (
-            _capacity(
-                [
-                    CapacityResource.for_path(workspace, limit, role="export writing"),
-                    CapacityResource.for_path(directory, limit, role="export download"),
-                ]
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    placed = sorted({placement.item for placement in placements})
+    parts = [
+        ArrangedPart(
+            pieces[item].source,
+            pieces[item].name,
+            tuple(
+                transform(pieces[item].bounds, placement)
+                for placement in placements
+                if placement.item == item
             ),
-            arranged_3mf.prepare(
-                parts, workspace=workspace, output_bytes=limit
-            ) as package,
-        ):
-            size = _keep(package, requests.file_path(export_id, number))
-        written.append(
-            ExportedFile(
-                number=number,
-                filename=naming.filename(work.set_name, number, len(beds)),
-                size_bytes=size,
-            )
         )
-    progress(len(beds), len(beds))
-    return written
+        for item in placed
+    ]
+    limit = output_limit(sum(pieces[item].size_bytes for item in placed))
+    with (
+        _capacity(
+            [
+                CapacityResource.for_path(workspace, limit, role="export writing"),
+                CapacityResource.for_path(directory, limit, role="export download"),
+            ]
+        ),
+        arranged_3mf.prepare(parts, workspace=workspace, output_bytes=limit) as package,
+    ):
+        return _keep(package, requests.file_path(export_id))
 
 
 def _keep(package: BinaryIO, destination: Path) -> int:

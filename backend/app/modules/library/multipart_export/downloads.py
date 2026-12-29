@@ -22,16 +22,16 @@ class Download:
     filename: str
 
 
-def resolve(session: Session, user: User, export_id: str, number: int) -> Download:
+def resolve(session: Session, user: User, export_id: str) -> Download:
     """The file, for the owner alone and while every source stays theirs to read.
 
     Another user's export reads as missing. One whose Models were hidden from
     the owner or moved to Trash since is gone, even before it expires.
     """
     row = session.get(MultipartExport, export_id)
-    if row is None or row.owner_user_id != user.id or number > row.file_count:
+    if row is None or row.owner_user_id != user.id:
         raise OperationError("multipart_export_not_found", kind=ErrorKind.NOT_FOUND)
-    path = requests.file_path(row.id, number)
+    path = requests.file_path(row.id)
     if ensure_utc(row.expires_at) <= utcnow() or not path.is_file():
         raise OperationError("multipart_export_expired", kind=ErrorKind.GONE)
     rbac.require_multipart_model(
@@ -45,4 +45,4 @@ def resolve(session: Session, user: User, export_id: str, number: int) -> Downlo
     asked = {part.file_id for part in RecordedRequest.loads(row.request_json).parts}
     if not asked <= readable:
         raise OperationError("multipart_export_expired", kind=ErrorKind.GONE)
-    return Download(path, naming.filename(row.name, number, row.file_count))
+    return Download(path, naming.filename(row.name))

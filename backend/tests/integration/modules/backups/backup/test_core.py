@@ -666,7 +666,7 @@ class TestCreateBackup:
 
     def test_a_kept_3mf_export_stays_out(self, backup_env: BackupEnv) -> None:
         seed_model_with_blob(backup_env, name="Widget", content=b"solid widget\n")
-        exported = export_requests.file_path("a" * 64, 1)
+        exported = export_requests.file_path("a" * 64)
         exported.parent.mkdir(parents=True)
         exported.write_bytes(b"arranged")
 

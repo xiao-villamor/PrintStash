@@ -12927,31 +12927,6 @@
         "title": "ExpenseVersionRead",
         "type": "object"
       },
-      "ExportBedRead": {
-        "properties": {
-          "pieces": {
-            "items": {
-              "$ref": "#/components/schemas/ExportPiecesRead"
-            },
-            "title": "Pieces",
-            "type": "array"
-          }
-        },
-        "required": [
-          "pieces"
-        ],
-        "title": "ExportBedRead",
-        "type": "object"
-      },
-      "ExportBeds": {
-        "description": "Which beds to write when the pieces need more than one.",
-        "enum": [
-          "all",
-          "first"
-        ],
-        "title": "ExportBeds",
-        "type": "string"
-      },
       "ExportFileRead": {
         "properties": {
           "depth_mm": {
@@ -13128,41 +13103,19 @@
         "title": "ExportPartSelection",
         "type": "object"
       },
-      "ExportPiecesRead": {
-        "properties": {
-          "part_id": {
-            "title": "Part Id",
-            "type": "integer"
-          },
-          "quantity": {
-            "title": "Quantity",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "part_id",
-          "quantity"
-        ],
-        "title": "ExportPiecesRead",
-        "type": "object"
-      },
       "ExportPlanRead": {
         "description": "What the export would hold, from the sizes already measured.",
         "properties": {
-          "beds": {
+          "left_out": {
             "items": {
-              "$ref": "#/components/schemas/ExportBedRead"
+              "$ref": "#/components/schemas/PlannedLeftOut"
             },
-            "maxItems": 20,
-            "title": "Beds",
+            "title": "Left Out",
             "type": "array"
           },
-          "too_large": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Too Large",
-            "type": "array"
+          "placed": {
+            "title": "Placed",
+            "type": "integer"
           },
           "unmeasured": {
             "items": {
@@ -13173,8 +13126,8 @@
           }
         },
         "required": [
-          "beds",
-          "too_large",
+          "placed",
+          "left_out",
           "unmeasured"
         ],
         "title": "ExportPlanRead",
@@ -13188,50 +13141,6 @@
         ],
         "title": "ExportRefusal",
         "type": "string"
-      },
-      "ExportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "bed_depth_mm": {
-            "maximum": 5000.0,
-            "minimum": 10.0,
-            "title": "Bed Depth Mm",
-            "type": "number"
-          },
-          "bed_width_mm": {
-            "maximum": 5000.0,
-            "minimum": 10.0,
-            "title": "Bed Width Mm",
-            "type": "number"
-          },
-          "beds": {
-            "$ref": "#/components/schemas/ExportBeds",
-            "default": "all"
-          },
-          "parts": {
-            "items": {
-              "$ref": "#/components/schemas/ExportPartSelection"
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Parts",
-            "type": "array"
-          },
-          "spacing_mm": {
-            "default": 4,
-            "maximum": 100.0,
-            "minimum": 0.0,
-            "title": "Spacing Mm",
-            "type": "number"
-          }
-        },
-        "required": [
-          "parts",
-          "bed_width_mm",
-          "bed_depth_mm"
-        ],
-        "title": "ExportRequest",
-        "type": "object"
       },
       "ExternalLibraryArchiveMode": {
         "description": "What a library source's archive files (ZIP, 7z, RAR, tar) become.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source. An indexed archive is also read, without\nbeing copied or changed, and the models inside it are indexed where they\nlie, the archive and its folders becoming collections.",
@@ -18300,6 +18209,17 @@
         ],
         "title": "LedgerTotal",
         "type": "object"
+      },
+      "LeftOutReason": {
+        "description": "Why pieces that were asked for are not in the export.",
+        "enum": [
+          "unreadable",
+          "too_detailed",
+          "too_large",
+          "no_room"
+        ],
+        "title": "LeftOutReason",
+        "type": "string"
       },
       "LegacyInboxManifestRead": {
         "additionalProperties": true,
@@ -29135,6 +29055,28 @@
           "plan_digest"
         ],
         "title": "PlanRequest",
+        "type": "object"
+      },
+      "PlannedLeftOut": {
+        "properties": {
+          "part_id": {
+            "title": "Part Id",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LeftOutReason"
+          }
+        },
+        "required": [
+          "part_id",
+          "quantity",
+          "reason"
+        ],
+        "title": "PlannedLeftOut",
         "type": "object"
       },
       "PlannedSpoolRead": {
@@ -72545,10 +72487,10 @@
         ]
       }
     },
-    "/api/v1/multipart-exports/{export_id}/files/{number}": {
+    "/api/v1/multipart-exports/{export_id}/file": {
       "get": {
-        "description": "One file of an export, for the user who made it, until it expires.",
-        "operationId": "download_export_api_v1_multipart_exports__export_id__files__number__get",
+        "description": "The 3MF of an export, for the user who made it, until it expires.",
+        "operationId": "download_export_api_v1_multipart_exports__export_id__file_get",
         "parameters": [
           {
             "in": "path",
@@ -72557,17 +72499,6 @@
             "schema": {
               "title": "Export Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "number",
-            "required": true,
-            "schema": {
-              "maximum": 20,
-              "minimum": 1,
-              "title": "Number",
-              "type": "integer"
             }
           }
         ],
@@ -73514,7 +73445,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ExportRequest"
+                "$ref": "#/components/schemas/ExportLayoutRequest"
               }
             }
           },
@@ -73555,7 +73486,7 @@
     },
     "/api/v1/multipart-models/{multipart_model_id}/export/plan": {
       "post": {
-        "description": "How many beds the selection needs, without writing anything.",
+        "description": "What fits on the bed, without writing anything.",
         "operationId": "plan_export_api_v1_multipart_models__multipart_model_id__export_plan_post",
         "parameters": [
           {

@@ -1,14 +1,15 @@
-"""Place rectangular footprints on beds: pure, deterministic shelf packing.
+"""Place rectangular footprints on one bed: pure, deterministic shelf packing.
 
 Sizes are whole micrometres internally, so sums are exact and equal inputs
-always give equal layouts. A copy may turn 90 degrees on the bed. Each bed is
+always give equal layouts. A copy may turn 90 degrees on the bed. The bed is
 filled shelf by shelf, deepest copies first. Copies keep the orientation they
-were modelled in unless turning them needs fewer beds.
+were modelled in unless turning them makes room for more.
 """
 
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -47,7 +48,7 @@ class Footprint:
 
 @dataclass(frozen=True)
 class Placement:
-    """Where a copy's front-left corner stands on its bed."""
+    """Where a copy's front-left corner stands on the bed."""
 
     item: int
     x_mm: float
@@ -57,10 +58,15 @@ class Placement:
 
 @dataclass(frozen=True)
 class Layout:
-    """The beds in order, and the items larger than the bed either way round."""
+    """The copies on the bed, and the items that are not all on it.
 
-    beds: tuple[tuple[Placement, ...], ...]
+    ``too_large`` items are larger than the bed either way round. ``no_room``
+    pairs an item that would fit an empty bed with the copies left over.
+    """
+
+    placements: tuple[Placement, ...]
     too_large: tuple[int, ...]
+    no_room: tuple[tuple[int, int], ...]
 
 
 class _Orientation(Enum):
@@ -96,7 +102,7 @@ def _units(millimetres: float) -> int:
 
 
 def arrange(footprints: Sequence[tuple[Footprint, int]], bed: Bed) -> Layout:
-    """Lay out ``(footprint, copies)`` items on as few beds as the shelves allow."""
+    """Lay out as many copies of ``(footprint, copies)`` items as the bed holds."""
     width, depth = (math.floor(size * _UNITS) for size in (bed.width_mm, bed.depth_mm))
     spacing = _units(bed.spacing_mm)
     sizes = [
@@ -121,10 +127,11 @@ def arrange(footprints: Sequence[tuple[Footprint, int]], bed: Bed) -> Layout:
         )
         for orientation in _Orientation
     ]
-    best = min(candidates, key=len)
+    placed, left_over = max(candidates, key=lambda candidate: len(candidate[0]))
     return Layout(
-        beds=tuple(_centred(placed, width, depth) for placed in best),
+        placements=_centred(placed, width, depth),
         too_large=tuple(item for item, fit in enumerate(fits) if not fit),
+        no_room=tuple(sorted(left_over.items())),
     )
 
 
@@ -149,19 +156,17 @@ def _oriented(
 
 def _shelves(
     copies: list[_Copy], width: int, depth: int, spacing: int
-) -> list[list[_Placed]]:
-    beds: list[list[_Placed]] = []
-    shelves: list[list[_Shelf]] = []
+) -> tuple[list[_Placed], Counter[int]]:
+    placed: list[_Placed] = []
+    shelves: list[_Shelf] = []
+    left_over: Counter[int] = Counter()
     for copy in sorted(copies, key=lambda copy: (-copy.depth, -copy.width, copy.item)):
-        for placed, open_shelves in zip(beds, shelves, strict=True):
-            spot = _spot(open_shelves, copy, width, depth, spacing)
-            if spot is not None:
-                placed.append(spot)
-                break
+        spot = _spot(shelves, copy, width, depth, spacing)
+        if spot is None:
+            left_over[copy.item] += 1
         else:
-            shelves.append([_Shelf(0, copy.depth, copy.width)])
-            beds.append([_Placed(copy, 0, 0)])
-    return beds
+            placed.append(spot)
+    return placed, left_over
 
 
 def _spot(
@@ -172,7 +177,7 @@ def _spot(
         if copy.depth <= shelf.depth and x + copy.width <= width:
             shelf.used = x + copy.width
             return _Placed(copy, x, shelf.y)
-    y = shelves[-1].y + shelves[-1].depth + spacing
+    y = shelves[-1].y + shelves[-1].depth + spacing if shelves else 0
     if y + copy.depth > depth:
         return None
     shelves.append(_Shelf(y, copy.depth, copy.width))
@@ -187,6 +192,8 @@ def _extent(placed: list[_Placed]) -> tuple[int, int]:
 
 
 def _centred(placed: list[_Placed], width: int, depth: int) -> tuple[Placement, ...]:
+    if not placed:
+        return ()
     used_width, used_depth = _extent(placed)
     left, front = (width - used_width) // 2, (depth - used_depth) // 2
     return tuple(

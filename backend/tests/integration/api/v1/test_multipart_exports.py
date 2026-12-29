@@ -137,8 +137,8 @@ def _export(client, headers, a_set: ASet, **changes) -> dict:
     return job["result"]
 
 
-def _file_url(result: dict, number: int = 1) -> str:
-    return f"/api/v1/multipart-exports/{result['export_id']}/files/{number}"
+def _file_url(result: dict) -> str:
+    return f"/api/v1/multipart-exports/{result['export_id']}/file"
 
 
 def _error(response) -> str:
@@ -358,28 +358,32 @@ class TestPlanExport:
             f"{a_set.url}/plan", headers=headers, json=a_set.request(**changes)
         )
 
-    def test_reports_the_pieces_on_each_bed(
+    def test_reports_the_copies_the_bed_has_no_room_for(
         self, client, auth_headers, a_set, add_part
     ):
         big, _, _ = add_part("Big", (200, 200, 5), quantity=2)
-        small, _, _ = add_part("Small", (20, 20, 5), quantity=3)
+        add_part("Small", (20, 20, 5), quantity=3)
 
         plan = self._plan(client, auth_headers, a_set).json()
 
-        assert plan["beds"][0]["pieces"] == [
-            {"part_id": big.id, "quantity": 1},
-            {"part_id": small.id, "quantity": 3},
-        ]
-        assert plan["beds"][1]["pieces"] == [{"part_id": big.id, "quantity": 1}]
+        assert plan == {
+            "placed": 4,
+            "left_out": [{"part_id": big.id, "quantity": 1, "reason": "no_room"}],
+            "unmeasured": [],
+        }
 
     def test_names_a_part_larger_than_the_bed(
         self, client, auth_headers, a_set, add_part
     ):
-        part, _, _ = add_part("Wing", (300, 300, 5))
+        part, _, _ = add_part("Wing", (300, 300, 5), quantity=2)
 
         plan = self._plan(client, auth_headers, a_set).json()
 
-        assert plan == {"beds": [], "too_large": [part.id], "unmeasured": []}
+        assert plan == {
+            "placed": 0,
+            "left_out": [{"part_id": part.id, "quantity": 2, "reason": "too_large"}],
+            "unmeasured": [],
+        }
 
     def test_names_a_part_whose_size_is_not_known_yet(
         self, client, auth_headers, a_set, add_part
@@ -388,41 +392,25 @@ class TestPlanExport:
 
         plan = self._plan(client, auth_headers, a_set).json()
 
-        assert plan == {"beds": [], "too_large": [], "unmeasured": [part.id]}
+        assert plan == {"placed": 0, "left_out": [], "unmeasured": [part.id]}
 
     def test_accepts_a_thousand_copies(self, client, auth_headers, a_set, add_part):
         add_part("Pin", (2, 2, 2), quantity=1000)
 
         assert self._plan(client, auth_headers, a_set).status_code == 200
 
-    @pytest.mark.parametrize(
-        ("sizes", "quantity", "changes", "code"),
-        [
-            pytest.param(
-                [(2, 2, 2)] * 2,
-                501,
-                {},
-                "multipart_export_too_many_copies",
-                id="copies",
-            ),
-            pytest.param(
-                [(200, 200, 2)],
-                21,
-                {},
-                "multipart_export_too_many_beds",
-                id="beds",
-            ),
-        ],
-    )
-    def test_refuses_more_than_one_export_holds(
-        self, client, auth_headers, a_set, add_part, sizes, quantity, changes, code
+    def test_refuses_more_copies_than_one_export_holds(
+        self, client, auth_headers, a_set, add_part
     ):
-        for index, size in enumerate(sizes):
-            add_part(f"Part {index}", size, quantity=quantity)
+        for name in ("Pin", "Nut"):
+            add_part(name, (2, 2, 2), quantity=501)
 
-        response = self._plan(client, auth_headers, a_set, **changes)
+        response = self._plan(client, auth_headers, a_set)
 
-        assert (response.status_code, _error(response)) == (422, code)
+        assert (response.status_code, _error(response)) == (
+            422,
+            "multipart_export_too_many_copies",
+        )
 
     def test_refuses_sources_larger_than_one_export_reads(
         self, client, auth_headers, a_set, add_part, db_session
@@ -508,31 +496,18 @@ class TestCreateExport:
             select(File.id).where(File.model_id == model.id)
         ).all() == [file.id]
 
-    def test_writes_one_file_per_bed(self, client, auth_headers, a_set, add_part):
-        add_part("Plate", (200, 200, 5), quantity=3)
-
-        result = _export(client, auth_headers, a_set)
-
-        assert [file["filename"] for file in result["exported"]] == [
-            "Rocket 1 of 3.3mf",
-            "Rocket 2 of 3.3mf",
-            "Rocket 3 of 3.3mf",
-        ]
-        for number in (1, 2, 3):
-            download = client.get(_file_url(result, number), headers=auth_headers)
-            assert len(exported_items(download.content)) == 1
-
-    def test_the_first_bed_alone_reports_what_it_leaves_out(
+    def test_lists_the_copies_the_bed_had_no_room_for(
         self, client, auth_headers, a_set, add_part
     ):
         add_part("Plate", (200, 200, 5), quantity=3)
 
-        result = _export(client, auth_headers, a_set, beds="first")
+        result = _export(client, auth_headers, a_set)
+        package = client.get(_file_url(result), headers=auth_headers).content
 
-        assert len(result["exported"]) == 1
         assert result["left_out"] == [
-            {"part": "Plate", "quantity": 2, "reason": "other_bed"}
+            {"part": "Plate", "quantity": 2, "reason": "no_room"}
         ]
+        assert len(exported_items(package)) == 1
 
     def test_reports_the_parts_it_could_not_write(
         self, client, auth_headers, a_set, add_part
@@ -586,7 +561,7 @@ class TestCreateExport:
         assert first["job_id"] == second["job_id"]
         assert len(_export_jobs(db_session)) == 1
 
-    def test_the_same_request_returns_the_files_it_still_keeps(
+    def test_the_same_request_returns_the_file_it_still_keeps(
         self, client, auth_headers, a_set, add_part, db_session
     ):
         add_part("Leg")
@@ -598,7 +573,7 @@ class TestCreateExport:
         assert _export(client, auth_headers, a_set) == result
         assert len(_export_jobs(db_session)) == 1
 
-    def test_writes_again_when_the_kept_files_are_gone(
+    def test_writes_again_when_the_kept_file_is_gone(
         self, client, auth_headers, a_set, add_part
     ):
         add_part("Leg")
@@ -690,11 +665,6 @@ class TestDownloadExport:
 
     def test_requires_a_session(self, client, exported):
         assert client.get(_file_url(exported)).status_code == 401
-
-    def test_a_number_past_the_last_file_is_not_found(self, client, exported, viewer):
-        response = client.get(_file_url(exported, 2), headers=bearer(viewer))
-
-        assert response.status_code == 404
 
     def test_is_gone_once_it_expires(self, client, exported, row, viewer, db_session):
         row.expires_at = utcnow() - timedelta(seconds=1)

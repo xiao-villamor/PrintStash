@@ -39,12 +39,7 @@ def _export(ctx: JobContext) -> None:
     export_id = requests.export_id_of(ctx.subject_key)
     ctx.update(stage="inspecting")
     try:
-        result = writer.write(
-            export_id,
-            progress=lambda done, total: ctx.update(
-                stage="archiving", processed=done, total=total
-            ),
-        )
+        result = writer.write(export_id, writing=lambda: ctx.update(stage="archiving"))
     except OperationError as exc:
         ctx.finish(JobOutcome.FAILED, error=exc.code, retryable=False)
         return
@@ -69,7 +64,6 @@ def _export(ctx: JobContext) -> None:
                 JobOutcome.FAILED, error="multipart_export_not_found", retryable=False
             )
             return
-        row.file_count = len(result.exported)
         row.expires_at = utcnow() + requests.KEPT_FOR
         session.add(row)
         session.commit()

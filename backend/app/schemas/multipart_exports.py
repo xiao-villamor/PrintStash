@@ -7,8 +7,6 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.db.models.multipart_exports import MAX_EXPORT_BEDS
-
 MAX_COPIES = 1000
 
 
@@ -19,20 +17,13 @@ class ExportRefusal(StrEnum):
     UNSUPPORTED_FORMAT = "unsupported_format"
 
 
-class ExportBeds(StrEnum):
-    """Which beds to write when the pieces need more than one."""
-
-    ALL = "all"
-    FIRST = "first"
-
-
 class LeftOutReason(StrEnum):
     """Why pieces that were asked for are not in the export."""
 
     UNREADABLE = "unreadable"
     TOO_DETAILED = "too_detailed"
     TOO_LARGE = "too_large"
-    OTHER_BED = "other_bed"
+    NO_ROOM = "no_room"
 
 
 class ExportFileRead(BaseModel):
@@ -75,31 +66,18 @@ class ExportLayoutRequest(BaseModel):
     spacing_mm: float = Field(default=4, ge=0, le=100)
 
 
-class ExportRequest(ExportLayoutRequest):
-    beds: ExportBeds = ExportBeds.ALL
-
-
-class ExportPiecesRead(BaseModel):
+class PlannedLeftOut(BaseModel):
     part_id: int
     quantity: int
-
-
-class ExportBedRead(BaseModel):
-    pieces: list[ExportPiecesRead]
+    reason: LeftOutReason
 
 
 class ExportPlanRead(BaseModel):
     """What the export would hold, from the sizes already measured."""
 
-    beds: list[ExportBedRead] = Field(max_length=MAX_EXPORT_BEDS)
-    too_large: list[int]
+    placed: int
+    left_out: list[PlannedLeftOut]
     unmeasured: list[int]
-
-
-class ExportedFile(BaseModel):
-    number: int
-    filename: str
-    size_bytes: int
 
 
 class LeftOutPieces(BaseModel):
@@ -112,5 +90,6 @@ class ExportResult(BaseModel):
     """The ``result`` of a completed export Job."""
 
     export_id: str
-    exported: list[ExportedFile]
+    filename: str
+    size_bytes: int
     left_out: list[LeftOutPieces]

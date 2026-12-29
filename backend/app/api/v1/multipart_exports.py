@@ -1,16 +1,13 @@
-"""Export a Multipart Model as one editable 3MF, or one per bed."""
+"""Export a Multipart Model as one editable 3MF."""
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from sqlmodel import Session
 
 from app.core.security import require_user
 from app.db.models import User
-from app.db.models.multipart_exports import MAX_EXPORT_BEDS
 from app.db.session import get_session
 from app.modules.library.multipart_export import downloads, requests
 from app.modules.media import arranged_3mf, canonical_3mf
@@ -20,7 +17,6 @@ from app.schemas.multipart_exports import (
     ExportLayoutRequest,
     ExportOptionsRead,
     ExportPlanRead,
-    ExportRequest,
 )
 
 
@@ -57,7 +53,7 @@ def plan_export(
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> ExportPlanRead:
-    """How many beds the selection needs, without writing anything."""
+    """What fits on the bed, without writing anything."""
     return requests.plan(session, user, multipart_model_id, payload)
 
 
@@ -69,7 +65,7 @@ def plan_export(
 )
 def create_export(
     multipart_model_id: int,
-    payload: ExportRequest,
+    payload: ExportLayoutRequest,
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> JobAccepted:
@@ -77,17 +73,14 @@ def create_export(
     return requests.create(session, user, multipart_model_id, payload)
 
 
-@router.get(
-    "/multipart-exports/{export_id}/files/{number}", response_class=FileResponse
-)
+@router.get("/multipart-exports/{export_id}/file", response_class=FileResponse)
 def download_export(
     export_id: str,
-    number: Annotated[int, Path(ge=1, le=MAX_EXPORT_BEDS)],
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> FileResponse:
-    """One file of an export, for the user who made it, until it expires."""
-    download = downloads.resolve(session, user, export_id, number)
+    """The 3MF of an export, for the user who made it, until it expires."""
+    download = downloads.resolve(session, user, export_id)
     return FileResponse(
         download.path,
         media_type=canonical_3mf.MEDIA_TYPE,

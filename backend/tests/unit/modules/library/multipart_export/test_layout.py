@@ -18,31 +18,28 @@ TOLERANCE_MM = 0.001
 
 
 def _boxes(layout: Layout, items: list[tuple[Footprint, int]]):
-    """Each bed's copies as (left, front, right, back)."""
-    beds = []
-    for placements in layout.beds:
-        boxes = []
-        for placement in placements:
-            size = items[placement.item][0]
-            width, depth = (
-                (size.depth_mm, size.width_mm)
-                if placement.turned
-                else (size.width_mm, size.depth_mm)
+    """Each copy as (left, front, right, back)."""
+    boxes = []
+    for placement in layout.placements:
+        size = items[placement.item][0]
+        width, depth = (
+            (size.depth_mm, size.width_mm)
+            if placement.turned
+            else (size.width_mm, size.depth_mm)
+        )
+        boxes.append(
+            (
+                placement.x_mm,
+                placement.y_mm,
+                placement.x_mm + width,
+                placement.y_mm + depth,
             )
-            boxes.append(
-                (
-                    placement.x_mm,
-                    placement.y_mm,
-                    placement.x_mm + width,
-                    placement.y_mm + depth,
-                )
-            )
-        beds.append(boxes)
-    return beds
+        )
+    return boxes
 
 
 def _placed(layout: Layout) -> Counter[int]:
-    return Counter(placement.item for bed in layout.beds for placement in bed)
+    return Counter(placement.item for placement in layout.placements)
 
 
 def _random_case(seed: int) -> tuple[list[tuple[Footprint, int]], Bed]:
@@ -63,39 +60,35 @@ class TestArrangeProperties:
     def test_every_copy_stays_inside_the_bed(self, seed):
         items, bed = _random_case(seed)
 
-        for boxes in _boxes(arrange(items, bed), items):
-            for left, front, right, back in boxes:
-                assert left >= 0
-                assert front >= 0
-                assert right <= bed.width_mm + TOLERANCE_MM
-                assert back <= bed.depth_mm + TOLERANCE_MM
+        for left, front, right, back in _boxes(arrange(items, bed), items):
+            assert left >= 0
+            assert front >= 0
+            assert right <= bed.width_mm + TOLERANCE_MM
+            assert back <= bed.depth_mm + TOLERANCE_MM
 
     def test_copies_keep_the_spacing_between_them(self, seed):
         items, bed = _random_case(seed)
         gap = bed.spacing_mm - TOLERANCE_MM
 
-        for boxes in _boxes(arrange(items, bed), items):
-            for index, (left, front, right, back) in enumerate(boxes):
-                for other in boxes[index + 1 :]:
-                    assert (
-                        other[0] - right >= gap
-                        or left - other[2] >= gap
-                        or other[1] - back >= gap
-                        or front - other[3] >= gap
-                    )
+        boxes = _boxes(arrange(items, bed), items)
+        for index, (left, front, right, back) in enumerate(boxes):
+            for other in boxes[index + 1 :]:
+                assert (
+                    other[0] - right >= gap
+                    or left - other[2] >= gap
+                    or other[1] - back >= gap
+                    or front - other[3] >= gap
+                )
 
-    def test_every_copy_is_placed_or_reported_too_large(self, seed):
+    def test_every_copy_is_placed_or_reported(self, seed):
         items, bed = _random_case(seed)
 
         layout = arrange(items, bed)
 
-        assert _placed(layout) == Counter(
-            {
-                index: copies
-                for index, (_, copies) in enumerate(items)
-                if index not in layout.too_large
-            }
-        )
+        too_large = {item: items[item][1] for item in layout.too_large}
+        assert _placed(layout) + Counter(dict(layout.no_room)) + Counter(
+            too_large
+        ) == Counter({index: copies for index, (_, copies) in enumerate(items)})
 
     def test_the_same_request_gives_the_same_layout(self, seed):
         items, bed = _random_case(seed)
@@ -107,7 +100,7 @@ class TestArrange:
     def test_a_part_as_large_as_the_bed_fits(self):
         layout = arrange([(Footprint(270, 270), 1)], Bed(270, 270, 4))
 
-        assert len(layout.beds) == 1
+        assert _placed(layout) == {0: 1}
 
     def test_float32_noise_does_not_push_a_part_off_the_bed(self):
         layout = arrange([(Footprint(270.00003, 270), 1)], Bed(270, 270, 4))
@@ -117,7 +110,7 @@ class TestArrange:
     def test_a_part_longer_than_the_bed_is_wide_is_turned(self):
         layout = arrange([(Footprint(250, 90), 1)], Bed(100, 260, 4))
 
-        ((placement,),) = layout.beds
+        (placement,) = layout.placements
         assert placement.turned
 
     def test_reports_a_part_larger_than_the_bed_either_way(self):
@@ -128,20 +121,34 @@ class TestArrange:
         assert layout.too_large == (1,)
         assert _placed(layout) == {0: 1}
 
-    def test_nothing_that_fits_needs_no_bed(self):
+    def test_an_empty_bed_when_nothing_fits(self):
         layout = arrange([(Footprint(300, 300), 1)], Bed(270, 270, 4))
 
-        assert layout == Layout(beds=(), too_large=(0,))
+        assert layout == Layout(placements=(), too_large=(0,), no_room=())
 
-    def test_what_does_not_fit_goes_to_another_bed(self):
+    def test_reports_the_copies_a_full_bed_has_no_room_for(self):
         layout = arrange([(Footprint(100, 100), 5)], Bed(210, 210, 4))
 
-        assert [len(bed) for bed in layout.beds] == [4, 1]
+        assert _placed(layout) == {0: 4}
+        assert layout.no_room == ((0, 1),)
+
+    def test_a_small_part_still_fits_beside_one_without_room(self):
+        layout = arrange(
+            [(Footprint(200, 200), 2), (Footprint(20, 20), 3)], Bed(270, 270, 4)
+        )
+
+        assert _placed(layout) == {0: 1, 1: 3}
+        assert layout.no_room == ((0, 1),)
+
+    def test_turns_copies_when_that_makes_room_for_more(self):
+        layout = arrange([(Footprint(60, 100), 3)], Bed(130, 200, 4))
+
+        assert _placed(layout) == {0: 3}
 
     def test_the_pieces_stand_in_the_middle_of_the_bed(self):
         layout = arrange([(Footprint(20, 40), 1)], Bed(100, 100, 4))
 
-        ((placement,),) = layout.beds
+        (placement,) = layout.placements
         assert (placement.x_mm, placement.y_mm) == (40, 30)
 
     def test_the_requested_example_fits_one_bed(self):
@@ -151,7 +158,7 @@ class TestArrange:
             (Footprint(rng.uniform(15, 60), rng.uniform(15, 45)), 1) for _ in range(32)
         ]
 
-        assert len(arrange(items, Bed(270, 270, 4)).beds) == 1
+        assert len(arrange(items, Bed(270, 270, 4)).placements) == 32
 
     @pytest.mark.parametrize(
         "size",

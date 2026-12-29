@@ -40,14 +40,13 @@ class TestObjectNames:
 
 class TestFilename:
     @pytest.mark.parametrize(
-        ("name", "number", "count", "expected"),
+        ("name", "expected"),
         [
-            pytest.param("Rocket", 1, 1, "Rocket.3mf", id="one-bed"),
-            pytest.param("Rocket", 2, 3, "Rocket 2 of 3.3mf", id="several-beds"),
-            pytest.param("a/b\\c: d", 1, 1, "a b c d.3mf", id="path-characters"),
-            pytest.param("...", 1, 1, "Export.3mf", id="nothing-left"),
-            pytest.param("x" * 255, 1, 1, "x" * 120 + ".3mf", id="long"),
+            pytest.param("Rocket", "Rocket.3mf", id="plain"),
+            pytest.param("a/b\\c: d", "a b c d.3mf", id="path-characters"),
+            pytest.param("...", "Export.3mf", id="nothing-left"),
+            pytest.param("x" * 255, "x" * 120 + ".3mf", id="long"),
         ],
     )
-    def test_names_the_download_after_the_set(self, name, number, count, expected):
-        assert naming.filename(name, number, count) == expected
+    def test_names_the_download_after_the_set(self, name, expected):
+        assert naming.filename(name) == expected

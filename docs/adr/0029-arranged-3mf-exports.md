@@ -1,4 +1,4 @@
-# Write arranged 3MF exports as short-lived files
+# Keep an arranged 3MF export as a short-lived file
 
 A Multipart Model can leave PrintStash as one 3MF with every chosen part named
 and laid out. This record keeps the choices behind that file.
@@ -8,7 +8,8 @@ and laid out. This record keeps the choices behind that file.
 The [writer](../../backend/packages/printstash-3mf/src/arranged.rs) stores one
 object per part and one build item per copy, in millimetres. Slicers disagree
 on how a project stores several plates or its settings, so the file carries
-neither. Pieces that need more beds become more files. Every object is of type
+neither. The export fills one bed and lists the copies that do not fit. A
+slicer arranges and splits plates itself. Every object is of type
 `model`, because PrusaSlicer ignores objects of type `surface` and an imported
 STL that is not closed would disappear.
 
@@ -18,7 +19,7 @@ The [layout](../../backend/app/modules/library/multipart_export/layout.py)
 packs the rectangles of the parts in rows, in whole micrometres, so the same
 request always gives the same file. Mesh bounds are float32. A tenth of a
 micrometre past a whole one is treated as that noise. A part turns a quarter
-only when turning needs fewer beds.
+only when turning makes room for more.
 
 The dialog previews with sizes the Library already measured. The Job measures
 every file again and lays out what it measured.
@@ -27,10 +28,10 @@ every file again and lays out what it measured.
 
 The [request](../../backend/app/modules/library/multipart_export/requests.py)
 is identified by a digest of its owner, set, files, quantities and bed. The
-same request while its Job runs or its files are kept returns that Job.
+same request while its Job runs or its file is kept returns that Job.
 
-Files stay in staging for 24 hours, belong to the account that asked, and are
-left out of backups. Each account keeps its ten newest exports. The
+The file stays in staging for 24 hours, belongs to the account that asked, and
+is left out of backups. Each account keeps its ten newest exports. The
 [hourly cleanup](../../backend/app/modules/library/multipart_export/jobs.py)
 takes the writer lock before it removes a row, so a repeated request cannot
 revive files that are about to disappear. It also removes directories older

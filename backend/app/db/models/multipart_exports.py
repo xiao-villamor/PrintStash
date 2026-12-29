@@ -1,31 +1,26 @@
-"""3MF files a user asked for from a Multipart Model, kept until they expire."""
+"""3MF exports a user asked for from a Multipart Model, kept until they expire."""
 
 from typing import ClassVar, Optional
 
 from pydantic import NaiveDatetime
-from sqlalchemy import CheckConstraint, Column, Index, Text
+from sqlalchemy import Column, Index, Text
 from sqlmodel import Field
 
 from app.core.time import utcnow
 from app.db.models.base import SQLModel
 
-MAX_EXPORT_BEDS = 20
-
 
 class MultipartExport(SQLModel, table=True):
-    """One requested export: what it holds and how long its files stay.
+    """One requested export: what it holds and how long its file stays.
 
-    The files live under the staging directory, outside the vault, so no
-    backup holds them and a restored row points at nothing.
+    The file lives under the staging directory, outside the vault, so no
+    backup holds it and a restored row points at nothing.
     """
 
     __audit_exclude__: ClassVar[bool] = True
 
     __tablename__ = "multipart_exports"
     __table_args__ = (
-        CheckConstraint(
-            f"file_count BETWEEN 0 AND {MAX_EXPORT_BEDS}", name="file_count_bounds"
-        ),
         Index("ix_multipart_exports_owner_created", "owner_user_id", "created_at"),
     )
 
@@ -39,6 +34,5 @@ class MultipartExport(SQLModel, table=True):
     )
     name: str = Field(max_length=255)
     request_json: str = Field(sa_column=Column(Text, nullable=False))
-    file_count: int = Field(default=0)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     expires_at: NaiveDatetime = Field(index=True)

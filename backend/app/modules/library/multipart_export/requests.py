@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -25,10 +24,10 @@ from app.db.models import (
     CollectionRole,
     Job,
     JobKind,
+    JobState,
     MultipartExport,
     User,
 )
-from app.db.models.multipart_exports import MAX_EXPORT_BEDS
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.identity import rbac
@@ -36,12 +35,10 @@ from app.modules.work import service as work_service
 from app.schemas.jobs import JobAccepted
 from app.schemas.multipart_exports import (
     MAX_COPIES,
-    ExportBedRead,
-    ExportBeds,
     ExportLayoutRequest,
-    ExportPiecesRead,
     ExportPlanRead,
-    ExportRequest,
+    LeftOutReason,
+    PlannedLeftOut,
 )
 
 from . import catalog
@@ -69,14 +66,12 @@ class RequestedPart:
 class RecordedRequest:
     parts: tuple[RequestedPart, ...]
     bed: Bed
-    beds: ExportBeds
 
     def dumps(self) -> str:
         return json.dumps(
             {
                 "parts": [vars(part) for part in self.parts],
                 "bed": vars(self.bed),
-                "beds": self.beds.value,
             },
             separators=(",", ":"),
             sort_keys=True,
@@ -88,7 +83,6 @@ class RecordedRequest:
         return cls(
             parts=tuple(RequestedPart(**part) for part in stored["parts"]),
             bed=Bed(**stored["bed"]),
-            beds=ExportBeds(stored["beds"]),
         )
 
 
@@ -114,8 +108,8 @@ def root() -> Path:
     return Path(settings.staging_dir) / "_exports"
 
 
-def file_path(export_id: str, number: int) -> Path:
-    return directory(export_id) / f"{number}.3mf"
+def file_path(export_id: str) -> Path:
+    return directory(export_id) / "export.3mf"
 
 
 def options(session: Session, user: User, multipart_model_id: int) -> catalog.Catalog:
@@ -172,23 +166,20 @@ def _plan(chosen: list[_Chosen], bed: Bed) -> ExportPlanRead:
         if choice.file.footprint is not None
     ]
     layout = arrange([(footprint, part.quantity) for part, footprint in measured], bed)
-    if len(layout.beds) > MAX_EXPORT_BEDS:
-        raise _refuse("multipart_export_too_many_beds")
+    left_out = [(item, None, LeftOutReason.TOO_LARGE) for item in layout.too_large]
+    left_out += [
+        (item, copies, LeftOutReason.NO_ROOM) for item, copies in layout.no_room
+    ]
     return ExportPlanRead(
-        beds=[
-            ExportBedRead(
-                pieces=[
-                    ExportPiecesRead(
-                        part_id=measured[item][0].part_id, quantity=quantity
-                    )
-                    for item, quantity in sorted(
-                        Counter(placement.item for placement in placements).items()
-                    )
-                ]
+        placed=len(layout.placements),
+        left_out=[
+            PlannedLeftOut(
+                part_id=measured[item][0].part_id,
+                quantity=measured[item][0].quantity if copies is None else copies,
+                reason=reason,
             )
-            for placements in layout.beds
+            for item, copies, reason in left_out
         ],
-        too_large=[measured[item][0].part_id for item in layout.too_large],
         unmeasured=[
             choice.part.part_id for choice in chosen if choice.file.footprint is None
         ],
@@ -203,7 +194,7 @@ def plan(
 
 
 def create(
-    session: Session, user: User, multipart_model_id: int, wanted: ExportRequest
+    session: Session, user: User, multipart_model_id: int, wanted: ExportLayoutRequest
 ) -> JobAccepted:
     """Record the export and its Job, or return the Job that already does it.
 
@@ -219,7 +210,7 @@ def create(
 
 
 def _record(
-    session: Session, user: User, multipart_model_id: int, wanted: ExportRequest
+    session: Session, user: User, multipart_model_id: int, wanted: ExportLayoutRequest
 ) -> JobAccepted:
     begin_write(session, immediate=True)
     aggregate = rbac.require_multipart_model(
@@ -227,10 +218,10 @@ def _record(
     )
     chosen = _choose(session, user, multipart_model_id, wanted)
     planned = _plan(chosen, _bed(wanted))
-    if not planned.beds and not planned.unmeasured:
+    if planned.placed == 0 and not planned.unmeasured:
         raise _refuse("multipart_export_nothing_fits")
     request = RecordedRequest(
-        tuple(choice.part for choice in chosen), _bed(wanted), wanted.beds
+        tuple(choice.part for choice in chosen), _bed(wanted)
     ).dumps()
     owner_id = stored_id(user)
     export_id = hashlib.sha256(
@@ -242,7 +233,8 @@ def _record(
     ).first()
     job = session.get(Job, row.job_id) if row is not None and row.job_id else None
     if row is not None and job is not None:
-        if job.state in ACTIVE_JOB_STATES or is_kept(row):
+        finished = job.state is JobState.COMPLETED and is_kept(row)
+        if finished or job.state in ACTIVE_JOB_STATES:
             session.rollback()
             return JobAccepted(job_id=job.id, state=job.state)
     if row is None:
@@ -255,7 +247,6 @@ def _record(
             created_at=now,
             expires_at=now + KEPT_FOR,
         )
-    row.file_count = 0
     row.created_at = now
     row.expires_at = now + KEPT_FOR
     row.job_id = work_service.request(
@@ -274,23 +265,17 @@ def _record(
 
 
 def is_kept(row: MultipartExport) -> bool:
-    """Whether every file of the export can still be downloaded."""
-    return (
-        row.file_count > 0
-        and ensure_utc(row.expires_at) > utcnow()
-        and all(
-            file_path(row.id, number).is_file()
-            for number in range(1, row.file_count + 1)
-        )
-    )
+    """Whether the file can still be downloaded."""
+    return ensure_utc(row.expires_at) > utcnow() and file_path(row.id).is_file()
 
 
 def _expire_older(session: Session, owner_id: int) -> None:
     older = session.exec(
         select(MultipartExport)
+        .join(Job, col(Job.id) == col(MultipartExport.job_id))
         .where(
             MultipartExport.owner_user_id == owner_id,
-            MultipartExport.file_count > 0,
+            Job.state == JobState.COMPLETED,
             MultipartExport.expires_at > utcnow(),
         )
         .order_by(

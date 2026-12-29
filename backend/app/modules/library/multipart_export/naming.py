@@ -39,11 +39,11 @@ def object_names(names: Sequence[str]) -> list[str]:
     return result
 
 
-def filename(set_name: str, number: int, count: int) -> str:
-    """The download's name: ``Set.3mf``, or ``Set 1 of 3.3mf`` for several beds."""
+def filename(set_name: str) -> str:
+    """The download's name, safe on every system."""
     base = "".join(
         " " if character in _FORBIDDEN else character
         for character in _printable(set_name)
     )
     base = " ".join(base.split())[:_MAX_FILENAME].strip(" .") or "Export"
-    return f"{base}.3mf" if count == 1 else f"{base} {number} of {count}.3mf"
+    return f"{base}.3mf"

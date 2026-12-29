@@ -77,10 +77,8 @@ class TestMultipartExport:
         job = await completed_job(
             api, await api.post(url, headers=headers, json=layout), headers
         )
-        (file,) = job["result"]["exported"]
         download = await api.get(
-            f"/api/v1/multipart-exports/{job['result']['export_id']}"
-            f"/files/{file['number']}",
+            f"/api/v1/multipart-exports/{job['result']['export_id']}/file",
             headers=headers,
         )
 
