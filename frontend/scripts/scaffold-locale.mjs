@@ -2,7 +2,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Catalogs a feature loads on demand, each with one file per locale. */
 const FEATURE_CATALOGS = ["src/features/printers/observed/messages"];
 
 function canonicalLocale(value) {

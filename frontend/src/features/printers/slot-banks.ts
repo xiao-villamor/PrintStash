@@ -4,7 +4,6 @@ import type { MaterialSlotRead } from "@/types";
 const AMS_LETTERS = "ABCDEFGH";
 const FIRST_SINGLE_SPOOL_AMS = 128;
 
-/** “A” to “H” for an AMS of four trays and “HT-A” for one spool, as the printer names them. */
 function amsName(unit: string): string {
   const number = Number(unit);
   if (AMS_LETTERS[number]) return AMS_LETTERS[number];
