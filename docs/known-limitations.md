@@ -32,6 +32,8 @@ for published builds.
   Vault G-code and sliced projects, explicit plate starts, and pause/resume/cancel controls.
 - Bambu LAN browsing outside `/cache`, remote deletion, manual motion and tuning
   controls, and measured filament consumption are not implemented.
+- A [3MF export](multipart-builds.md#export-a-set-as-one-3mf) fills one bed and holds geometry only.
+  Copies that do not fit are listed and left out.
 - Multipart Models reference existing Models as named pieces and alternatives.
   Quantities and [manufacturing builds](multipart-builds.md) track selected
   Revisions and confirmed physical output. Compatibility rules
@@ -51,6 +53,13 @@ for published builds.
   upload, and print history read while the printer is not printing, but no
   file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
   covered.
+- PrintStash cannot start prints on Bambu Lab printers with several nozzles or
+  on a model it does not recognize.
+- Behind Docker's default network PrintStash hears no printer announcements and
+  cannot use `.local` names. Bambu Lab printers then need
+  [host networking](deployment.md#printer-discovery-and-host-networking) or
+  manual entry. Bambu Lab and Elegoo discovery is beta and unconfirmed on
+  hardware.
 - [Read-only LAN integrations](provider-support.md#read-only-lan-integrations)
   support monitoring and Statistics. They cannot dispatch jobs or control
   printers. Their coverage comes from emulators and public protocol data.
@@ -313,15 +322,21 @@ for published builds.
 ## Notifications
 
 - Notifications are opt-in, off by default, and superuser-managed.
-- Channels cover print completed/failed/cancelled and printer-offline events,
+- Channels cover printer, print, print request, storage and Statistics events,
   delivered to generic webhooks, Discord, Telegram, or ntfy.
 - Channel secrets (webhook URLs, bot tokens, signing secrets) are encrypted at
   rest in the database, like the other configured secrets, and read APIs mask
   them. Keep your install on a trusted network.
 - Delivery is at-least-once: a retried or recovered send can arrive more than
   once, so receivers should de-duplicate on the `Idempotency-Key` header.
-- Message formatting is fixed (no per-channel templates), the event set is the
-  four above, and there is no separate "printer back online" event.
+- Message formatting is fixed (no per-channel templates), and there is no
+  separate "printer back online" event.
+- A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see
+  the print end. Cancelled prints get none. On Bambu Lab X1, P1 and A1 printers
+  the bed has already moved by then. Webhooks receive photo details, not the
+  image.
+- [Failure alerts](failure-alerts.md) recognize loose filament only. They can
+  miss a failure or be wrong, and need a lit, steady camera.
 - An auto-disabled channel is not re-enabled automatically and does not raise a
   separate alert — check Settings → Notifications if alerts go quiet.
 
@@ -400,6 +415,14 @@ for published builds.
 - Maintenance windows are one-off. Recurring maintenance, deadlines,
   dependency graphs, production orders, and automatic print-failure recovery
   are not implemented.
+- Parts queued from a Multipart build start as soon as possible. The
+  [cheapest start](scheduled-start.md) of a batch is worked out for its first
+  copy. While a job waits for its hour, the printer can take a later job.
+- [Ready to print](ready-to-print.md) compares remaining filament only for spools
+  tracked in Spoolman.
+- [Slicer uploads](slicers.md): Bambu Studio replaces spaces in names, so a source
+  file with spaces is not recognized. PrusaSlicer needs **Label objects** and cuts
+  names at 60 characters. Cura shows its own text for a refused upload.
 - Soft drain blocks new dispatches but deliberately never pauses or cancels an
   active print.
 - The default dispatcher uses the local database and asyncio. No Redis or
@@ -415,6 +438,9 @@ for published builds.
 
 ## Auth And Platform
 
+- Changing `VAULT_JWT_SECRET` breaks saved links to a Model inside a
+  [shared collection](sharing.md). The collection link keeps working. Full
+  backups keep print requests deleted since.
 - Printer roles are ordered: `view`, `print`, `control`, and `admin`. Grants are
   per user and printer; group-wide grants, custom capability sets, time-limited
   grants, and OIDC group-to-printer mapping are not implemented. API keys use

@@ -373,6 +373,14 @@ changed, removed as a whole when it vanishes (one absence for the mass-removal
 guard), and followed when it moves. Parts a scan could not open are recorded
 with their reason in `archive_index_skips`.
 
+### Sharing
+
+**Print request**:
+What a visitor of a shared collection asks the workshop to print. It is received,
+accepted, ready or declined, and may be linked to the prints that answer it.
+Accepting one queues nothing.
+_Avoid_: order, job, queue entry
+
 ### Background work
 
 **Job**:
