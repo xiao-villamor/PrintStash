@@ -46,6 +46,7 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.notifications import notifications
 from app.modules.printing import (
+    attempt_shares,
     dispatch_leases,
     estimated_consumption,
     failure_categories,
@@ -62,6 +63,7 @@ from app.modules.printing import (
     run_matching,
     spool_consumption,
 )
+from app.modules.printing.attempt_shares import Counter
 from app.modules.printing.costing import job_metadata
 from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.expenses import jobs as settlement_jobs
@@ -1105,14 +1107,19 @@ def _capture_job_measurements(
     sample = print_stats.get("filament_used")
     used_mm = reported_float(sample) if not isinstance(sample, bool) else None
     changed = False
+    assert job.id is not None
+    earlier = attempt_shares.before_current(session, [job.id]).get(job.id, [])
     if duration is not None:
-        seconds = int(duration)
+        seconds = int(
+            attempt_shares.whole_print(earlier, Counter.DURATION, int(duration))
+        )
         if preserve_started_measurements and job.actual_duration_s is not None:
             seconds = max(seconds, job.actual_duration_s)
         if seconds != job.actual_duration_s:
             job.actual_duration_s = seconds
             changed = True
     if used_mm is not None and math.isfinite(used_mm) and used_mm >= 0:
+        used_mm = attempt_shares.whole_print(earlier, Counter.FILAMENT, used_mm)
         if preserve_started_measurements and job.filament_used_mm is not None:
             used_mm = max(used_mm, job.filament_used_mm)
         if used_mm != job.filament_used_mm:
