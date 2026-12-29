@@ -9615,5 +9615,12 @@
   "Remove answer": "Retirer la réponse",
   "This print is no longer in the history.": "Cette impression n’est plus dans l’historique.",
   "Only a completed print can be answered.": "Seule une impression terminée peut recevoir une réponse.",
-  "The pieces confirmed in the build already answer this.": "Les pièces confirmées dans la fabrication y répondent déjà."
+  "The pieces confirmed in the build already answer this.": "Les pièces confirmées dans la fabrication y répondent déjà.",
+  "alertReach.sent": "Cette alerte part aussi vers vos canaux de notification.",
+  "alertReach.onlyHere": "Cette alerte ne sera visible que dans PrintStash.",
+  "alertReach.setUp": "Configurer les notifications",
+  "alertReach.send": "L’envoyer à {channel}",
+  "workshop.setup.backups": "Sauvegardez chaque nuit",
+  "workshop.setup.backupsHelp": "Une copie de la bibliothèque est gardée sur cet ordinateur. Les réglages permettent d’ajouter un autre emplacement.",
+  "workshop.setup.backupsAction": "Activer"
 }

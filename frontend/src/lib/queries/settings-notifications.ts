@@ -10,14 +10,16 @@ import { ApiError, parseApiError } from "@/lib/errors";
 import type {
   NotificationChannelCreate,
   NotificationChannelUpdate,
+  NotificationEvent,
   NotificationsSettings,
 } from "@/types";
 
-export type NotificationTransport = typeof notificationApi;
+export type NotificationTransport = Omit<typeof notificationApi, "getAlertReach">;
 export const notificationKeys = {
   all: ["notification-settings"] as const,
   settings: ["notification-settings", "channels"] as const,
   deliveries: ["notification-settings", "deliveries", 25] as const,
+  reach: ["notification-settings", "reach"] as const,
 };
 export function notificationSettingsOptions(api: NotificationTransport = notificationApi) {
   return queryOptions({
@@ -30,6 +32,15 @@ export function notificationDeliveriesOptions(api: NotificationTransport = notif
   return queryOptions({
     queryKey: notificationKeys.deliveries,
     queryFn: ({ signal }) => api.listNotificationDeliveries(25, { signal }),
+    retry: false,
+  });
+}
+
+export function alertReachOptions(event: NotificationEvent, printer: number | null) {
+  return queryOptions({
+    queryKey: [...notificationKeys.reach, event, printer],
+    queryFn: ({ signal }) => notificationApi.getAlertReach(event, printer, { signal }),
+    staleTime: 0,
     retry: false,
   });
 }

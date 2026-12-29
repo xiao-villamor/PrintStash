@@ -247,7 +247,7 @@ test.describe("Workshop Home", () => {
     await collapseNavigationSidebar(page);
     const main = page.getByRole("main");
     const setup = main.getByRole("region", { name: "Set up your workshop" });
-    await expect(setup).toContainText("0 of 5 done");
+    await expect(setup).toContainText("0 of 6 done");
     // An empty library leaves the steps to say how to fill it.
     await expect(main.getByRole("region", { name: "Models", exact: true })).toHaveCount(0);
     if (process.env.PRINTSTASH_CAPTURE) {

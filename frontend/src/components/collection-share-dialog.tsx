@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { AlertReachNote } from "@/components/alert-reach";
 import { NewShareLink, ShareLinkAccess, ShareLinkSwitch } from "@/components/share-link";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -145,6 +146,7 @@ function CollectionShareForm({
             checked={allowRequests}
             onChange={setAllowRequests}
           />
+          {allowRequests && <AlertReachNote event="print_request_received" printer={null} />}
         </div>
         {newLink && <NewShareLink key={newLink.id} url={newLink.url} current={current} />}
         <section>

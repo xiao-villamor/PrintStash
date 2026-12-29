@@ -19,6 +19,9 @@ export type NotificationEvent =
   | "storage_repair_failed"
   | "vault_migration";
 
+/** Whether a channel sends an event, leaves it out, or none could send it. */
+export type AlertReach = "sent" | "not_chosen" | "no_channel";
+
 export interface NotificationChannel extends EditingBase {
   id: number;
   name: string;

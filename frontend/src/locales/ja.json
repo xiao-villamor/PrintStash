@@ -9492,5 +9492,12 @@
   "Remove answer": "回答を削除",
   "This print is no longer in the history.": "このプリントは履歴に残っていません。",
   "Only a completed print can be answered.": "回答できるのは完了したプリントだけです。",
-  "The pieces confirmed in the build already answer this.": "ビルドで確認した部品がすでに回答になっています。"
+  "The pieces confirmed in the build already answer this.": "ビルドで確認した部品がすでに回答になっています。",
+  "alertReach.sent": "このアラートは通知チャンネルにも送信されます。",
+  "alertReach.onlyHere": "このアラートは PrintStash 内にのみ表示されます。",
+  "alertReach.setUp": "通知を設定",
+  "alertReach.send": "{channel} に送信",
+  "workshop.setup.backups": "毎晩バックアップする",
+  "workshop.setup.backupsHelp": "ライブラリのコピーをこのコンピューターに保存します。設定で別の保存先を追加できます。",
+  "workshop.setup.backupsAction": "オンにする"
 }

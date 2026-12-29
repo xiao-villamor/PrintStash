@@ -9615,5 +9615,12 @@
   "Remove answer": "Remove answer",
   "This print is no longer in the history.": "This print is no longer in the history.",
   "Only a completed print can be answered.": "Only a completed print can be answered.",
-  "The pieces confirmed in the build already answer this.": "The pieces confirmed in the build already answer this."
+  "The pieces confirmed in the build already answer this.": "The pieces confirmed in the build already answer this.",
+  "alertReach.sent": "This alert also goes to your notification channels.",
+  "alertReach.onlyHere": "You will only see this alert in PrintStash.",
+  "alertReach.setUp": "Set up notifications",
+  "alertReach.send": "Send it to {channel}",
+  "workshop.setup.backups": "Back up every night",
+  "workshop.setup.backupsHelp": "A copy of the library is kept on this computer. Settings can add another place.",
+  "workshop.setup.backupsAction": "Turn on"
 }

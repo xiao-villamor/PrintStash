@@ -328,6 +328,11 @@ for published builds.
   them. Keep your install on a trusted network.
 - Delivery is at-least-once: a retried or recovered send can arrive more than
   once, so receivers should de-duplicate on the `Idempotency-Key` header.
+- **Printer needs you** is sent when a print pauses without anybody pressing
+  Pause, when a bed waits to be released while another print is queued for that
+  printer, and when PrintStash puts a queued print on hold. Only Bambu Lab printers
+  say why they paused. On other printers, pausing on the printer's own screen also
+  sends it.
 - Message formatting is fixed (no per-channel templates), and there is no
   separate "printer back online" event.
 - A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see

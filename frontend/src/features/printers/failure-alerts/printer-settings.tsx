@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AlertReachNote } from "@/components/alert-reach";
 import { SettingsSegmented } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -85,6 +86,9 @@ function Choice({ printer, alerts }: { printer: number; alerts: PrinterFailureAl
             disabled={save.isPending}
           />
         </div>
+      )}
+      {enabled && alerts.status !== "not_configured" && (
+        <AlertReachNote event="print_failure_suspected" printer={printer} />
       )}
       {alerts.status === "not_configured" && (
         <p className="text-sm text-muted-foreground">

@@ -66,6 +66,23 @@ describe("PrinterFailureAlertSettings", () => {
     expect(watch).not.toBeChecked();
   });
 
+  it("says once alerts are on that nobody hears them outside PrintStash", async () => {
+    show(
+      { ...off, enabled: true, status: "idle" },
+      {
+        auth: memberSession(),
+        routes: {
+          "GET /api/v1/notifications/reach?event=print_failure_suspected&printer_id=4": json({
+            reach: "not_chosen",
+          }),
+        },
+      },
+    );
+
+    expect(await screen.findByText("You will only see this alert in PrintStash.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Send it to/ })).not.toBeInTheDocument();
+  });
+
   it("takes an administrator to the missing detector", async () => {
     show({ ...off, status: "not_configured" });
 

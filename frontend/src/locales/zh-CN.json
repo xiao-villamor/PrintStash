@@ -9492,5 +9492,12 @@
   "Remove answer": "删除回答",
   "This print is no longer in the history.": "此打印已不在历史记录中。",
   "Only a completed print can be answered.": "只能评价已完成的打印。",
-  "The pieces confirmed in the build already answer this.": "打印计划中已确认的零件已说明结果。"
+  "The pieces confirmed in the build already answer this.": "打印计划中已确认的零件已说明结果。",
+  "alertReach.sent": "此提醒也会发送到你的通知渠道。",
+  "alertReach.onlyHere": "此提醒只会显示在 PrintStash 中。",
+  "alertReach.setUp": "设置通知",
+  "alertReach.send": "发送到 {channel}",
+  "workshop.setup.backups": "每晚备份",
+  "workshop.setup.backupsHelp": "资料库的副本保存在这台电脑上。可在设置中添加其他位置。",
+  "workshop.setup.backupsAction": "开启"
 }

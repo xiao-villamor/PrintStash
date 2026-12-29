@@ -59,8 +59,8 @@ The person who created the link and administrators can see its requests. Nobody
 else can, including other members with access to the collection.
 
 To hear about new requests, turn on **Print request received** for a channel in
-**Settings → Notifications**. The message has the Model and the quantity, not the
-visitor's name or contact.
+**Settings → Notifications**. The share dialog says whether a channel sends it. The
+message has the Model and the quantity, not the visitor's name or contact.
 
 ### Limits
 

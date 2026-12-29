@@ -76,6 +76,7 @@ export function useWorkshopSetupReads(enabled: boolean) {
     filaments: useQuery({ ...filamentProfilesOptions(), enabled: admin, retry: false }),
     users: useQuery({ ...adminUsersOptions(admin && user ? user.id : null) }),
     printed: useWorkshopModels("printed", admin),
+    config: useVaultConfig({ enabled: admin, retry: false }),
   };
 }
 
