@@ -4028,7 +4028,7 @@ class TestFleetOverview:
 
         assert response.json() == []
 
-    def test_overview_excludes_observations_after_controller_shutdown(
+    def test_overview_stops_running_a_print_after_controller_shutdown(
         self, app, client, make_printer, auth_headers
     ):
         printer = make_printer()
@@ -4048,13 +4048,11 @@ class TestFleetOverview:
             await hub._handle_status(printer.id, {"webhooks": {"state": "shutdown"}})
 
         asyncio.run(report())
-        row = client.get("/api/v1/fleet/overview", headers=auth_headers).json()[
-            "running"
-        ][0]
 
-        assert row["observed_at"] is None
-        assert row["estimated_finish_at"] is None
-        assert row["current_job"] is None
+        overview = client.get("/api/v1/fleet/overview", headers=auth_headers).json()
+        assert overview["running"] == []
+        shown = client.get(f"/api/v1/printers/{printer.id}", headers=auth_headers)
+        assert shown.json()["status"] == "offline"
 
     def test_overview_rejects_an_observed_job_owned_by_another_printer(
         self, client, db_session, make_printer, auth_headers

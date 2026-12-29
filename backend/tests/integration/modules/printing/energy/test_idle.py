@@ -28,6 +28,7 @@ from tests.factories.energy_meters import Meter
 
 START = datetime(2026, 1, 15, 12, tzinfo=UTC)
 STANDBY = {"print_stats": {"state": "standby"}}
+RECOVERED = STANDBY | {"webhooks": {"state": "ready"}}
 type Frame = tuple[float, dict[str, Any]]
 
 
@@ -182,7 +183,9 @@ class TestIdle:
         _rule(db_session, printer_id)
         await _run(
             printer_id,
-            Provider(clock, [(0, STANDBY), (15, cut), (60, STANDBY), (120, STANDBY)]),
+            Provider(
+                clock, [(0, STANDBY), (15, cut), (60, RECOVERED), (120, RECOVERED)]
+            ),
         )
 
         assert _intervals(db_session) == [(_at(60), _at(120))]
