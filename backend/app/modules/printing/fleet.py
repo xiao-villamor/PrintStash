@@ -1586,7 +1586,7 @@ def resolve_active_job(
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
     if reached_the_printer:
-        dispatch_leases.hold_bed(job, printer)
+        dispatch_leases.hold_bed(job, printer, seen_running=True)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1623,7 +1623,7 @@ def resolve_dispatch(
         printer = (
             session.get(Printer, job.printer_id) if job.printer_id is not None else None
         )
-        dispatch_leases.hold_bed(job, printer)
+        dispatch_leases.hold_bed(job, printer, seen_running=True)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False

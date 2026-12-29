@@ -729,6 +729,18 @@ refuse if the print is already paused.
 The G-code console is not covered. An administrator who types a start command
 there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.
 
+### Waiting for the bed
+
+**Wait until someone removes the part before the next print** is ticked when you
+add a printer. The queue then waits after every print until someone selects
+**Release only** or records how the print came out. This includes a print started
+at the printer, when the queue can print there and PrintStash saw it running.
+Releasing the bed needs the print role on the printer. You can change the
+setting on the printer's page.
+
+A print PrintStash first learns about from the printer's history, after it ended,
+does not hold the bed.
+
 ## Uncertain print starts
 
 For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an

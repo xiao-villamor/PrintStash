@@ -40,6 +40,12 @@ from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import materials, production_attempts, spool_reservations
 from app.modules.printing.job_lifecycle import PRINT_JOB
+from app.modules.printing.native_dispatch import effective_capabilities
+from app.modules.printing.printer_provider import (
+    can_schedule_printer,
+    capabilities_for_provider,
+    routing_capabilities,
+)
 from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
@@ -705,7 +711,14 @@ def release(session: Session, job_id: int) -> None:
     )
 
 
-def hold_bed(job: PrintJob, printer: Printer | None) -> None:
+def _queue_would_print_next(printer: Printer) -> bool:
+    capabilities = routing_capabilities(capabilities_for_provider, printer.provider)
+    return capabilities is not None and can_schedule_printer(
+        effective_capabilities(printer, capabilities)
+    )
+
+
+def hold_bed(job: PrintJob, printer: Printer | None, *, seen_running: bool) -> None:
     """Keep the next print off a bed that an ended one may still occupy.
 
     Every path that ends a managed print which reached the printer calls this,
@@ -713,15 +726,22 @@ def hold_bed(job: PrintJob, printer: Printer | None) -> None:
     reported the end live, its history told it, or an operator recorded it. So
     does a print that vanished, as after a power cut. A bed the operator already
     answered for is not asked about again when history later explains the print.
+
+    A print started at the printer leaves a part too. It holds the bed only if
+    PrintStash saw it running (``seen_running``), because history can bring
+    prints whose bed was cleared long ago, and only where the queue would start
+    the next one. A run that replaced it shows that somebody cleared the bed.
     """
     if (
         job.state in TERMINAL
         and job.operator_gate_state is OperatorGateState.NOT_REQUIRED
-        and job.source == "vault"
         and printer is not None
         and (
             printer.operator_release_required
             or printer.provider in MONITORING_PROVIDERS
+        )
+        and (
+            job.source == "vault" or (seen_running and _queue_would_print_next(printer))
         )
     ):
         job.operator_gate_state = OperatorGateState.PENDING
