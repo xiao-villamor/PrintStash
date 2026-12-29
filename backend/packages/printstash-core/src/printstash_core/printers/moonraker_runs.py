@@ -14,7 +14,7 @@ while Moonraker has not yet announced the new one.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
@@ -104,6 +104,10 @@ def _instant(value: object) -> datetime | None:
 def history_start(job: Mapping[str, Any]) -> float | None:
     """When a history job started, in epoch seconds on the printer's clock."""
     return _number(job.get("start_time"))
+
+
+def newest_job(jobs: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    return max(jobs, key=lambda job: history_start(job) or 0.0, default=None)
 
 
 def may_still_print(job: Mapping[str, Any]) -> bool:

@@ -44,12 +44,12 @@ test.describe("Late reports", () => {
       expect(commands(shop)).toEqual(sent(first.remote_filename));
 
       const row = await recentRow(shop, first);
-      await row.getByRole("button", { name: "Release", exact: true }).click();
+      await row.getByRole("button", { name: /^Release( only)?$/ }).click();
       await expect.poll(() => job(shop, second.id), { timeout: 75_000 }).toMatchObject(ended);
       expect(commands(shop)).toEqual(sent(first.remote_filename, second.remote_filename));
 
       const last = await recentRow(shop, second);
-      await expect(last.getByRole("button", { name: "Release", exact: true })).toBeVisible();
+      await expect(last.getByRole("button", { name: /^Release( only)?$/ })).toBeVisible();
       if (known)
         expect((await jobs(shop)).filter((entry) => entry.state !== "queued")).toHaveLength(2);
     });
