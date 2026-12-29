@@ -189,3 +189,35 @@ class TestEndingConnections:
 
         assert writing == (False, 1)
         assert active_mutations() == 0
+
+    async def test_a_printer_is_dialled_again_after_its_end_could_not_be_written(
+        self, hub, make_printer, connections, monkeypatch
+    ):
+        """Nothing else starts its worker again before the next restart."""
+        printer_id = make_printer().id
+        stop = asyncio.Event()
+
+        class Unreachable(QuietPrinter):
+            async def query_status(self) -> dict[str, object]:
+                await super().query_status()
+                if len(connections) == 2:
+                    stop.set()
+                raise ConnectionError("unplugged")
+
+        def locked(_printer_id: int) -> None:
+            raise RuntimeError("database is locked")
+
+        async def no_backoff(_seconds: float) -> None:
+            return None
+
+        hub._provider_builder = lambda printer: Unreachable(
+            lambda: connections.append(printer.id)
+        )
+        monkeypatch.setattr(hub, "_forget_snapshot", locked)
+        monkeypatch.setattr(
+            "app.modules.printing.printer_hub.asyncio.sleep", no_backoff
+        )
+
+        await asyncio.wait({asyncio.create_task(hub._run_printer(printer_id, stop))})
+
+        assert connections == [printer_id, printer_id]

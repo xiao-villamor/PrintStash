@@ -649,6 +649,10 @@ class PrinterHub:
         if begin_mutating_operation():
             try:
                 await finish_in_thread(self._forget_snapshot, printer_id)
+            except Exception:
+                logger.exception(
+                    "printer hub: failed to forget the snapshot of %s", printer_id
+                )
             finally:
                 end_mutating_operation()
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
