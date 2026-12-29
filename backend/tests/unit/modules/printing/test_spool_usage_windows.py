@@ -7,12 +7,16 @@ another run used, or charged twice.
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from typing import Any
 
 import pytest
 
 from app.db.session import get_session_factory
+from app.modules.printing import spool_consumption
 from app.modules.printing.spool_usage_windows import SpoolUsageWatch, SpoolUsageWindow
+from app.runtime.maintenance import active_mutations
 
 PRINTER = 1
 FILE = "cube.gcode"
@@ -110,3 +114,40 @@ class TestCompletionEvidence:
         evidence = window.completion_evidence({"filament_used": 20})
 
         assert (evidence.measured, evidence.observed) == (None, None)
+
+
+class TestRememberStart:
+    @pytest.mark.asyncio
+    async def test_a_restore_waits_for_a_start_still_being_written(
+        self,
+        watch: SpoolUsageWatch,
+        connection: object,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        begun, may_end = threading.Event(), threading.Event()
+
+        def write(*_args: object) -> bool:
+            begun.set()
+            return may_end.wait(5)
+
+        async def inspect(_client: object) -> object:
+            return object()
+
+        monkeypatch.setattr(spool_consumption, "start_settings", lambda *_: (1, 1))
+        monkeypatch.setattr(spool_consumption, "inspect", inspect)
+        monkeypatch.setattr(spool_consumption, "remember_start", write)
+        window, _ = _started(watch, connection, IDENTITY)
+        client: Any = object()
+
+        remembering = asyncio.create_task(
+            watch.remember_start(PRINTER, 1, "epoch", 1, window, client)
+        )
+        assert await asyncio.to_thread(begun.wait, 5)
+        remembering.cancel()
+        for _ in range(10):
+            await asyncio.sleep(0)
+        writing = (remembering.done(), active_mutations())
+        may_end.set()
+        await asyncio.wait({remembering})
+
+        assert writing == (False, 1)

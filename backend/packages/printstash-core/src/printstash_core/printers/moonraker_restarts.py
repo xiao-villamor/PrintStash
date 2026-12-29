@@ -37,14 +37,25 @@ class RestOfFile:
     position: int
     size: int
 
-    def matches(self, response: httpx.Response) -> bool:
-        """Whether a server answered with exactly this part of the same file."""
-        return (
-            response.status_code == HTTPStatus.PARTIAL_CONTENT
-            and response.headers.get("content-range")
-            == f"bytes {self.position}-{self.size - 1}/{self.size}"
-            and len(response.content) == self.size - self.position
-        )
+    async def read(self, response: httpx.Response) -> str | None:
+        """This part of the file, or None if the answer is anything else.
+
+        A printer can send more than it announced, so no more is read than fits.
+        """
+        if (
+            response.status_code != HTTPStatus.PARTIAL_CONTENT
+            or response.headers.get("content-range")
+            != f"bytes {self.position}-{self.size - 1}/{self.size}"
+            or "content-encoding" in response.headers
+        ):
+            return None
+        length = self.size - self.position
+        content = bytearray()
+        async for block in response.aiter_bytes():
+            content += block
+            if len(content) > length:
+                return None
+        return content.decode("utf-8", "replace") if len(content) == length else None
 
 
 class PrintedFileTracker:
@@ -96,16 +107,16 @@ async def had_printed_out(
         return True
     if rest.size - rest.position > _LONGEST_REST:
         return False
-    wanted = {**headers, "Range": f"bytes={rest.position}-{rest.size - 1}"}
+    wanted = {
+        **headers,
+        "Accept-Encoding": "identity",
+        "Range": f"bytes={rest.position}-{rest.size - 1}",
+    }
     try:
         require_http_address(url)
         async with asyncio.timeout(_READ_TIMEOUT):
             async with http.stream("GET", url, headers=wanted) as response:
-                if response.status_code != HTTPStatus.PARTIAL_CONTENT:
-                    return False
-                await response.aread()
+                left = await rest.read(response)
     except httpx.HTTPError, httpx.InvalidURL, TimeoutError:
         return False
-    return rest.matches(response) and prints_nothing(
-        response.content.decode("utf-8", "replace")
-    )
+    return left is not None and prints_nothing(left)

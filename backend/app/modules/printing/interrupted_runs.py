@@ -64,9 +64,15 @@ def _lost_its_printer(session: Session, job: PrintJob) -> bool:
 
 
 def _continues(job: PrintJob, report: RunReport) -> bool:
+    """Whether the run claims to have begun before PrintStash saw the job stop.
+
+    An end later than the last change to the job was dated by a printer whose
+    clock runs ahead, and any new print would seem to begin before it.
+    """
     if (
         report.total_duration is None
         or job.finished_at is None
+        or ensure_utc(job.finished_at) > ensure_utc(job.updated_at)
         or job.remote_filename != report.filename
         or report.run.names(job)
     ):

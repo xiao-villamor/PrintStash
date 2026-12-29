@@ -62,6 +62,12 @@ async def _hold(held: Held, inside: asyncio.Event | None = None) -> None:
             await asyncio.Event().wait()
 
 
+async def _loop_runs() -> None:
+    """Let everything that is ready on the loop take its turn."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
 async def _threads_finish() -> None:
     await asyncio.get_running_loop().shutdown_default_executor()
 
@@ -99,6 +105,51 @@ class TestFinishInThread:
             await task
 
         assert log == ["work ended", "caller went on"]
+
+    async def test_a_caller_cancelled_again_still_waits_for_the_work(self) -> None:
+        begun, may_end = threading.Event(), threading.Event()
+
+        def work() -> None:
+            begun.set()
+            may_end.wait(WAIT_SECONDS)
+
+        task = asyncio.create_task(finish_in_thread(work))
+        await _until(begun)
+        waited = []
+        for _ in range(3):
+            task.cancel()
+            await _loop_runs()
+            waited.append(not task.done())
+        may_end.set()
+        await asyncio.wait({task})
+
+        assert waited == [True, True, True]
+        assert task.cancelled()
+
+    async def test_a_cancelled_caller_drops_work_that_no_thread_began(self) -> None:
+        """Else a single stuck write holds back everybody queued behind it."""
+        begun, may_end = threading.Event(), threading.Event()
+        log: list[str] = []
+
+        def stuck() -> None:
+            begun.set()
+            may_end.wait(WAIT_SECONDS)
+
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        occupant = asyncio.create_task(finish_in_thread(stuck))
+        await _until(begun)
+        queued = asyncio.create_task(finish_in_thread(log.append, "written"))
+        await _loop_runs()
+
+        queued.cancel()
+        await _loop_runs()
+        ended_early = queued.cancelled()
+        may_end.set()
+        await asyncio.wait({occupant, queued})
+        await _threads_finish()
+
+        assert ended_early
+        assert log == []
 
 
 @pytest.mark.asyncio
