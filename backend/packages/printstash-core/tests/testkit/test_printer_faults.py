@@ -115,6 +115,17 @@ class TestStartReply:
 
     @pytest.mark.parametrize(
         "emulator",
+        [{"start_replies": [StartReply.REFUSED_AFTER_START]}],
+        indirect=True,
+    )
+    def test_refuses_a_start_it_carried_out(self, emulator) -> None:
+        url, state = emulator
+
+        assert _start(url).startswith("moonraker 400")
+        assert state.sim.is_active()
+
+    @pytest.mark.parametrize(
+        "emulator",
         [{"start_replies": [StartReply.LOST_BEFORE_START, StartReply.OK]}],
         indirect=True,
     )

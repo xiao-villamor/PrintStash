@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
 from printstash_core.printers import LastRun
-from printstash_core.printers.models import ProviderError
+from printstash_core.printers.models import ProviderError, StartRefusal
 from sqlalchemy import and_, case, delete, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.sql import ColumnElement
@@ -456,9 +456,11 @@ class DispatchAuthority:
     printer_id: int
     user_id: int
     auth_version: int
+    setup: str | None
 
     @classmethod
-    def capture(cls, printer_id: int, user: User | None) -> "DispatchAuthority":
+    def capture(cls, printer: Printer, user: User | None) -> "DispatchAuthority":
+        """Take this with the client: ``setup`` is how it reads the start's answer."""
         if (
             user is None
             or user.id is None
@@ -466,11 +468,15 @@ class DispatchAuthority:
             or user.deleted_at is not None
         ):
             raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
-        return cls(printer_id, user.id, user.auth_version)
+        assert printer.id is not None
+        return cls(printer.id, user.id, user.auth_version, printer.provider_variant)
 
     def require_current(self, session: Session, model_id: int | None) -> None:
         actor = session.get(User, self.user_id, populate_existing=True)
-        if actor is None or self.capture(self.printer_id, actor) != self:
+        printer = session.get_one(Printer, self.printer_id, populate_existing=True)
+        if printer.provider_variant != self.setup:
+            raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
+        if actor is None or self.capture(printer, actor) != self:
             raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
         printer_rbac.require_printer_role(
             session, actor, self.printer_id, PrinterRole.PRINT
@@ -525,9 +531,10 @@ def begin_start(
             ):
                 raise StockStartRefused("stock_review_required", needs_hold_check=False)
         else:
-            if stock is not None:
+            admitted = stock or authority
+            if admitted is not None:
                 begin_write(session, immediate=True)
-                production_attempts.lock_printer(session, stock.printer_id)
+                production_attempts.lock_printer(session, admitted.printer_id)
             if not _lock_uploading(session, attempt):
                 raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
             job = session.get_one(PrintJob, attempt.job_id, populate_existing=True)

@@ -138,7 +138,8 @@ class _Prober:
         """Ask one machine, a port at a time.
 
         A machine is one OctoPrint however many ports lead to it, and a Creality
-        printer that runs Moonraker is offered as the one that can do more.
+        printer that runs Moonraker is offered as the one that can do more, with the
+        setup of its own model when it names one.
         """
         web = await self._web(host)
         if web is not None:
@@ -147,9 +148,12 @@ class _Prober:
             octoprint = await self._octoprint(host)
             if octoprint is not None:
                 report(octoprint)
-        found = await self._moonraker(host) or await self._creality(host)
-        if found is not None:
-            report(found)
+        moonraker = await self._moonraker(host)
+        creality = await self._creality(host)
+        if moonraker is not None:
+            report(signatures.named_by_creality(moonraker, creality))
+        elif creality is not None:
+            report(creality)
 
 
 async def probe_hosts(

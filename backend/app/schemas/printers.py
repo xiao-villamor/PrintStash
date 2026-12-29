@@ -144,6 +144,9 @@ class PrinterConnectionFields(BaseModel):
             "snapmaker_u1",
             "ratrig_ratos",
             "voron_moonraker",
+            "creality_k2",
+            "qidi",
+            "anycubic_rinkhals",
             "elegoo_centauri_carbon",
             "elegoo_centauri_carbon_2",
         ]

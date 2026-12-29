@@ -150,7 +150,7 @@ async def start_printer_file(
         raise OperationError(
             "operation_not_supported_for_provider", kind=ErrorKind.CONFLICT
         )
-    authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
+    authority = dispatch_leases.DispatchAuthority.capture(p, current_user)
     selection = _select(session, current_user, p, provider, payload)
     known_id = selection.file_id
     selected_index = selection.plate_index

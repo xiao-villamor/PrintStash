@@ -63,10 +63,12 @@ API_KEY = "not-a-real-api-key"
 BASE_URL = "http://printer.local:7125/"
 
 
-def _client(handler: Any, *, api_key: str | None = API_KEY) -> MoonrakerClient:
+def _client(
+    handler: Any, *, api_key: str | None = API_KEY, variant: str | None = None
+) -> MoonrakerClient:
     transport = httpx.MockTransport(handler)
     return MoonrakerClient(
-        MoonrakerConfig(BASE_URL, api_key),
+        MoonrakerConfig(BASE_URL, api_key, variant=variant),
         http_client_factory=lambda: httpx.AsyncClient(transport=transport),
     )
 
@@ -1116,9 +1118,56 @@ class TestPrintActions:
         assert getattr(failure.value, "code", None) == code
 
     @pytest.mark.asyncio
-    async def test_leaves_another_refusal_as_klipper_words_it(self) -> None:
+    @pytest.mark.parametrize(
+        "message", ["Invented late start text", "SD busy"], ids=["timeout", "sd-busy"]
+    )
+    async def test_a_rinkhals_400_leaves_the_start_uncertain(
+        self, message: str
+    ) -> None:
+        """Rinkhals gives up waiting after it has passed the start on."""
+        asked: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            asked.append(request.url.path)
+            return httpx.Response(
+                400, json={"error": {"code": 400, "message": message}}
+            )
+
+        client = _client(handler, variant="anycubic_rinkhals")
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "dispatch_outcome_unknown"
+        assert asked == ["/printer/print/start"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403, 404])
+    async def test_rinkhals_can_still_refuse_a_start(self, status: int) -> None:
+        client = _client(
+            lambda _request: httpx.Response(status, text="refused"),
+            variant="anycubic_rinkhals",
+        )
+        try:
+            with pytest.raises(MoonrakerError, match="refused") as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert failure.value.status_code == status
+        assert getattr(failure.value, "code", None) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("variant", [None, "qidi", "creality_k2"])
+    async def test_leaves_another_refusal_as_klipper_words_it(
+        self, variant: str | None
+    ) -> None:
         body = {"error": {"code": 400, "message": "Unable to open file"}}
-        client = _client(lambda _request: httpx.Response(400, json=body))
+        client = _client(
+            lambda _request: httpx.Response(400, json=body), variant=variant
+        )
         try:
             with pytest.raises(MoonrakerError, match="Unable to open file") as failure:
                 await client.start_print("cube.gcode")

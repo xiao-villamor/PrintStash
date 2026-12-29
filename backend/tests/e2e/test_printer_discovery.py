@@ -17,7 +17,7 @@ import pytest
 from printstash_core.printers.discovery import Report
 from printstash_core.printers.discovery.interfaces import NetworkMode
 from printstash_core.printers.discovery.probe import probe_hosts
-from printstash_core_testkit import mock_octoprint, mock_printer
+from printstash_core_testkit import mock_creality, mock_octoprint, mock_printer
 
 from app.modules.printing.discovery import network
 from tests.fakes.server import RunningServer, start_server
@@ -67,7 +67,53 @@ def home(octoprint: RunningServer) -> Iterator[None]:
     voron.stop()
 
 
+@pytest.fixture
+def k2() -> Iterator[RunningServer]:
+    moonraker = start_server(mock_printer.create_app(profile="creality_k2")[0])
+    screen = start_server(mock_creality.create_app("k2-plus")[0])
+    network.bind(
+        BridgedNetwork({(VORON, 7125): moonraker.port, (VORON, 9999): screen.port})
+    )
+    yield moonraker
+    screen.stop()
+    moonraker.stop()
+
+
 class TestPrinterDiscovery:
+    @pytest.mark.asyncio
+    async def test_adds_a_found_k2_with_its_own_setup(
+        self, api, superuser_headers, work_engine, k2
+    ):
+        headers = superuser_headers
+        started = await api.post(
+            f"{URL}/scan", json={"range": "192.168.1.0/24"}, headers=headers
+        )
+        assert started.status_code == 202, started.text
+        work_engine.drain()
+
+        (found,) = (await api.get(URL, headers=headers)).json()["printers"]
+        assert (found["provider"], found["variant"], found["model"]) == (
+            "moonraker",
+            "creality_k2",
+            "Creality K2 Plus",
+        )
+        draft = {
+            "name": "K2",
+            "provider": found["provider"],
+            "provider_variant": found["variant"],
+            "model_name": found["model"],
+            "moonraker_url": k2.base_url,
+        }
+        tested = await api.post(
+            "/api/v1/printers/connection-test", json=draft, headers=headers
+        )
+        added = await api.post("/api/v1/printers", json=draft, headers=headers)
+
+        assert tested.json() == {"ok": True, "code": None}
+        assert added.status_code == 201, added.text
+        assert added.json()["provider_variant"] == "creality_k2"
+        assert added.json()["capabilities"]["can_start"] is True
+
     @pytest.mark.asyncio
     async def test_offers_a_printer_until_it_is_added(
         self, api, superuser_headers, work_engine, home, octoprint

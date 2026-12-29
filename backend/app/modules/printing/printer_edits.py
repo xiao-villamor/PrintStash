@@ -4,14 +4,19 @@ The caller owns commit/rollback. Legacy edits remain accepted, but advance the
 same settings history; credentials stay in the printer row and never in tokens.
 """
 
-
 from sqlalchemy import update
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col, select
 
 from app.core.conditional_edits import parse_if_match
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import LibraryRevision, Printer, PrinterRole, User
+from app.db.models import (
+    LibraryRevision,
+    Printer,
+    PrinterDispatchLease,
+    PrinterRole,
+    User,
+)
 from app.db.scopes import live
 from app.modules.identity import printer_rbac
 from app.schemas.editing import EditingBase, EditPrecondition
@@ -60,3 +65,13 @@ def claim(
         set_committed_value(actor, "is_superuser", authority.is_superuser)
         session.refresh(printer)
         printer_rbac.require_printer_role(session, actor, printer.id, PrinterRole.ADMIN)
+
+
+def require_no_open_start(session: Session, printer: Printer) -> None:
+    """Refuse a new setup while a start is reserved, being sent or uncertain.
+
+    The setup decides whether the answer to that start can mean a running print.
+    Call it after ``claim``, whose row lock the start's own fence waits for.
+    """
+    if session.get(PrinterDispatchLease, printer.id, populate_existing=True):
+        raise OperationError("printer_setup_start_open", kind=ErrorKind.CONFLICT)

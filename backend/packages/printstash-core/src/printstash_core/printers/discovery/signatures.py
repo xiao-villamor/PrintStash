@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..models import ProviderId
 from .models import (
@@ -25,6 +25,11 @@ _PRUSALINK_REALM = re.compile(
 )
 _ULTIMAKER_FIELDS = frozenset({"bed", "heads", "status"})
 _CREALITY_EVIDENCE = frozenset({"nozzleTemp", "bedTemp0", "printProgress", "state"})
+_K2_MODELS = {
+    "F008": "Creality K2 Plus",
+    "F012": "Creality K2 Pro",
+    "F021": "Creality K2",
+}
 
 
 @dataclass(frozen=True)
@@ -151,3 +156,13 @@ def creality(host: str, port: int, frame: str | bytes) -> PrinterSighting | None
         name=label(document.get("hostname")),
         model=model,
     )
+
+
+def named_by_creality(
+    found: PrinterSighting, stock: PrinterSighting | None
+) -> PrinterSighting:
+    """Name a Moonraker by the model code its Creality firmware sends beside it."""
+    model = None if stock is None else _K2_MODELS.get(stock.model or "")
+    if model is None:
+        return found
+    return replace(found, model=model, variant="creality_k2")

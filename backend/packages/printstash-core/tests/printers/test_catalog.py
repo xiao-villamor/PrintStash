@@ -148,6 +148,9 @@ class TestSetupOptions:
     @pytest.mark.parametrize(
         "kind",
         [
+            "creality_k2",
+            "qidi",
+            "anycubic_rinkhals",
             "sovol_sv08",
             "sovol_sv06_ace",
             "sovol_zero",
@@ -163,6 +166,12 @@ class TestSetupOptions:
 
     def test_offers_a_setup_path_for_every_provider(self) -> None:
         assert {option.provider_id for option in SETUP_OPTIONS} == set(ProviderId)
+
+    def test_lists_brands_alphabetically_after_the_generic_setup(self) -> None:
+        generic, *named = [option.label for option in SETUP_OPTIONS]
+
+        assert generic == "Moonraker / Klipper"
+        assert named == sorted(named, key=str.casefold)
 
     def test_describes_providers_without_a_maturity_label(self) -> None:
         texts = [

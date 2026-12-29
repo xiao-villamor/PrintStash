@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from printstash_core.printers.discovery import signatures
+from printstash_core.printers.discovery.models import DiscoveryMethod, PrinterSighting
 from printstash_core.printers.discovery.signatures import Answer
 from printstash_core.printers.models import ProviderId
 
@@ -128,6 +130,23 @@ class TestUltimaker:
         assert signatures.ultimaker(HOST, 80, other) is None
 
 
+MOONRAKER = PrinterSighting(
+    provider_id=ProviderId.MOONRAKER,
+    method=DiscoveryMethod.NETWORK_PROBE,
+    identity=f"{HOST}:7125",
+    host=HOST,
+    port=7125,
+    address=f"http://{HOST}:7125",
+    name="workshop",
+)
+
+
+def stock(model: str) -> PrinterSighting:
+    found = signatures.creality(HOST, 9999, json.dumps({"model": model, "state": 0}))
+    assert found is not None
+    return found
+
+
 class TestCreality:
     def test_recognises_the_unsolicited_status(self):
         found = signatures.creality(
@@ -166,3 +185,25 @@ class TestHostileAnswers:
     )
     def test_reports_nothing(self, read, status, body):
         assert read(HOST, 80, Answer(status, {}, body)) is None
+
+
+class TestNamedByCreality:
+    @pytest.mark.parametrize(
+        ("code", "model"),
+        [
+            pytest.param("F021", "Creality K2", id="k2"),
+            pytest.param("F012", "Creality K2 Pro", id="k2-pro"),
+            pytest.param("F008", "Creality K2 Plus", id="k2-plus"),
+        ],
+    )
+    def test_names_the_k2_that_answers_as_moonraker(self, code, model):
+        named = signatures.named_by_creality(MOONRAKER, stock(code))
+
+        assert named == replace(MOONRAKER, model=model, variant="creality_k2")
+
+    @pytest.mark.parametrize("code", ["F016", "K1C", "F008-X", "k2"])
+    def test_leaves_any_other_model_as_moonraker(self, code):
+        assert signatures.named_by_creality(MOONRAKER, stock(code)) == MOONRAKER
+
+    def test_leaves_a_printer_with_no_creality_socket_as_moonraker(self):
+        assert signatures.named_by_creality(MOONRAKER, None) == MOONRAKER

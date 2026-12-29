@@ -236,6 +236,8 @@ const ERROR_MESSAGES = {
   bambu_file_deletion_unknown: "bambu_file_deletion_unknown",
   start_option_unsupported: "start_option_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",
+  printer_setup_start_open:
+    "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.",
   printer_busy:
     "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
   printer_did_not_answer:

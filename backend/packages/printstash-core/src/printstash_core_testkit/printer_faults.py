@@ -19,6 +19,7 @@ class StartReply(StrEnum):
     LOST_AFTER_START = "lost-after-start"
     LOST_BEFORE_START = "lost-before-start"
     LATE = "late"
+    REFUSED_AFTER_START = "refused-after-start"
 
 
 class ReportFault(StrEnum):

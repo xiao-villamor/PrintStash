@@ -135,6 +135,18 @@ class TestCreateApp:
         assert {k: v["speed"] for k, v in status.items() if "fan" in k} == fans
         assert not any("chamber" in name or "cavity" in name for name in status)
 
+    def test_reports_k2_objects_under_creality_names(self) -> None:
+        with _printer("creality_k2") as (client, _):
+            status = _status(client)
+            components = client.get("/server/info").json()["result"]["components"]
+            spool = client.get("/server/spoolman/spool_id")
+
+        assert status["output_pin fan0"] == {"value": 0.6}
+        assert status["temperature_sensor chamber_temp"] == {"temperature": 33.0}
+        assert "fan" not in status
+        assert "spoolman" not in components
+        assert spool.status_code == 404
+
     def test_reflects_direct_tool_selection(self) -> None:
         with _printer("snapmaker_u1") as (client, state):
             state.active_extruder = "extruder3"

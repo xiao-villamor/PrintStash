@@ -85,6 +85,7 @@ type ChamberSource = Literal[
     "temperature_sensor cavity",
     "heater_generic chamber_temp",
     "heater_generic chamber_heater",
+    "temperature_sensor chamber_temp",
 ]
 
 
@@ -123,7 +124,9 @@ class MockState:
         self.controls = controls
         self.received: list[dict[str, str]] = []
         self.api_key = api_key
-        self.native_spoolman = native_spoolman
+        self.native_spoolman = native_spoolman and (
+            profile is None or profile.has_spoolman
+        )
         self.keeps_history = keeps_history
         self.moonraker_instance_id = moonraker_instance_id
         self.announce_history_start = announce_history_start
@@ -173,6 +176,8 @@ class MockState:
         if profile is MoonrakerProfile.SNAPMAKER_U1:
             self.active_extruder = "extruder2"
             self.chamber_temperatures["temperature_sensor cavity"] = 34.0
+        elif profile is MoonrakerProfile.CREALITY_K2:
+            self.chamber_temperatures["temperature_sensor chamber_temp"] = 33.0
         self.idle_state = "Idle"
         self.ready = True
         self.klipper_connected = True
@@ -824,6 +829,11 @@ def create_app(
         state.start(filename)
         if reply is StartReply.LOST_AFTER_START:
             return lost()
+        if reply is StartReply.REFUSED_AFTER_START:
+            return JSONResponse(
+                {"error": {"code": 400, "message": "No answer from the firmware"}},
+                status_code=400,
+            )
         if reply is StartReply.LATE:
             await asyncio.sleep(state.late_start_s)
         return ok("ok")
