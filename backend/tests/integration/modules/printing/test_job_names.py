@@ -47,6 +47,13 @@ class TestDisplayName:
                 id="chinese",
             ),
             pytest.param(
+                f"cube__vault-f{{own}}-{SHA}.gcode.3mf",
+                None,
+                "花盆.GCODE.3MF",
+                "花盆.gcode.3mf",
+                id="sliced-project-in-capitals",
+            ),
+            pytest.param(
                 f"print-plate-2__vault-f{{own}}-{SHA}.gcode",
                 2,
                 "书架.3mf",

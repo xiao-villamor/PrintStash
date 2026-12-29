@@ -106,8 +106,8 @@ def display_name(job: PrintJob, file: JobFile | None) -> str:
         return reported_name(print_name or job.remote_filename)
     plate = f"-plate-{job.plate_index}" if job.plate_index is not None else ""
     stem, suffix = PurePosixPath(file.name).stem, delivered_suffix(job.remote_filename)
-    if suffix.lower() == ".gcode.3mf":
-        stem = stem.removesuffix(".gcode")
+    if suffix.lower() == ".gcode.3mf" and stem.lower().endswith(".gcode"):
+        stem = PurePosixPath(stem).stem
     return f"{stem}{plate}{suffix}"
 
 
