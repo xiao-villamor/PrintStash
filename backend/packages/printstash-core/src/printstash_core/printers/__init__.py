@@ -10,7 +10,9 @@ from .catalog import (
     catalog_document,
 )
 from .contracts import (
+    CONTROL_CLIENTS,
     ArtifactCaptureClient,
+    LightClient,
     MachineControlClient,
     MessageObserver,
     MessageSource,
@@ -18,6 +20,7 @@ from .contracts import (
     PrintHistoryClient,
     ProviderFactory,
     SnapshotCallback,
+    SpeedProfileClient,
 )
 from .history import (
     HistoryCursor,
@@ -42,6 +45,8 @@ from .models import (
     OctoPrintConfig,
     PrintArtifactFormat,
     PrinterConfig,
+    PrinterControl,
+    PrinterLight,
     PrinterSnapshot,
     PrintSnapshot,
     ProviderCapabilities,
@@ -49,6 +54,7 @@ from .models import (
     ProviderId,
     PrusaLinkConfig,
     Raise3DConfig,
+    SpeedProfile,
     StartRefusal,
     TemperatureSnapshot,
     ToolSnapshot,
@@ -61,6 +67,12 @@ from .registry import ProviderRegistry
 __all__ = [
     "ArtifactCaptureClient",
     "BambuConfig",
+    "CONTROL_CLIENTS",
+    "LightClient",
+    "PrinterControl",
+    "PrinterLight",
+    "SpeedProfile",
+    "SpeedProfileClient",
     "Capability",
     "ConfigField",
     "ConfigValueKind",

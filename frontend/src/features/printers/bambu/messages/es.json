@@ -1,6 +1,6 @@
 {
   "controls.title": "Luz y velocidad",
-  "controls.light": "Luz de la cámara",
+  "light.chamber": "Luz de la cámara",
   "controls.speed": "Velocidad de impresión",
   "controls.waiting": "Esperando a que la impresora informe de su estado.",
   "controls.idle": "La velocidad se puede cambiar mientras la impresora imprime.",

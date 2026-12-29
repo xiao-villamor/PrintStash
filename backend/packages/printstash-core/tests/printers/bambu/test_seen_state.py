@@ -240,7 +240,9 @@ class TestDevice:
             {"node": "work_light", "mode": "flashing"},
             {"node": "chamber_light", "mode": mode},
         ]
-        assert _read({"lights_report": lights})[0]["device"] == {"light_on": on}
+        assert _read({"lights_report": lights})[0]["device"] == {
+            "lights": [{"light": "chamber", "on": on}]
+        }
 
     @pytest.mark.parametrize(
         ("level", "profile"),

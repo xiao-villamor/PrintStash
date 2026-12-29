@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from .models import (
     Capability,
     PrintArtifactFormat,
+    PrinterControl,
     ProviderCapabilities,
     ProviderId,
 )
@@ -57,6 +58,7 @@ class ProviderDefinition:
 
 def _capabilities(
     *supported: Capability,
+    controls: tuple[PrinterControl, ...] = (),
     support_notes: tuple[str, ...] = (),
     requires_ready_before_send: bool = False,
     refuses_start_over_print: bool = False,
@@ -64,6 +66,7 @@ def _capabilities(
 ) -> ProviderCapabilities:
     return ProviderCapabilities(
         supported=frozenset(supported),
+        controls=frozenset(controls),
         support_notes=support_notes,
         requires_ready_before_send=requires_ready_before_send,
         refuses_start_over_print=refuses_start_over_print,
@@ -102,6 +105,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.LIST_FILES,
                 Capability.DELETE_FILE,
                 Capability.MATERIAL_STATE,
+                controls=(PrinterControl.LIGHT, PrinterControl.SPEED_PROFILE),
                 support_notes=(
                     "Raw G-code controls and measured filament consumption are unavailable.",
                 ),
@@ -368,6 +372,11 @@ def catalog_document() -> dict[str, Any]:
                 for capability in Capability
                 if definition.capabilities.supports(capability)
             ],
+            "controls": [
+                control.value
+                for control in PrinterControl
+                if definition.capabilities.offers(control)
+            ],
             "supportNotes": list(definition.capabilities.support_notes),
             "requiresReadyBeforeSend": (
                 definition.capabilities.requires_ready_before_send
@@ -392,6 +401,7 @@ def catalog_document() -> dict[str, Any]:
     return {
         "schemaVersion": 1,
         "capabilities": [capability.value for capability in Capability],
+        "controls": [control.value for control in PrinterControl],
         "printArtifactFormats": [
             artifact_format.value for artifact_format in PrintArtifactFormat
         ],

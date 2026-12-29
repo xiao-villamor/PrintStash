@@ -1,5 +1,6 @@
 import type {
   SharedPrintArtifactFormat,
+  SharedPrinterControl,
   SharedPrinterProviderId,
   SharedPrinterSetupOption,
 } from "@/generated/printer-contracts";
@@ -124,12 +125,16 @@ export interface PrinterCapabilities {
   can_measure_consumption: boolean;
   can_report_material_state?: boolean;
   can_import_history: boolean;
+  controls: readonly PrinterControl[];
   support_notes: string[];
   unsupported_actions: string[];
   accepted_print_formats: PrintArtifactFormat[];
 }
 
 export type PrintArtifactFormat = SharedPrintArtifactFormat;
+
+/** What a person can change on a machine besides its prints and its motion. */
+export type PrinterControl = SharedPrinterControl;
 
 export interface PrinterDiagnosticCheck {
   name: string;
@@ -376,6 +381,10 @@ export type StartOption =
 /** What someone decided about a start. An absent option is the printer's decision. */
 export type StartOptions = Partial<Record<StartOption, boolean>>;
 
+export type PrinterLight = "chamber";
+
+export type PrinterLightState = { light: PrinterLight; on: boolean };
+
 export type SpeedProfile = "silent" | "standard" | "sport" | "ludicrous";
 
 export type CardFolder = "root" | "models" | "timelapse";
@@ -475,7 +484,7 @@ export type PrinterDeviceFacts = {
   firmware?: string;
   wifi_dbm?: number;
   developer_mode?: "on" | "off";
-  light_on?: boolean;
+  lights?: readonly PrinterLightState[];
   speed_profile?: SpeedProfile;
 };
 

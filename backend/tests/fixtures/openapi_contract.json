@@ -33394,6 +33394,13 @@
             "title": "Can Upload",
             "type": "boolean"
           },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterControl"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
           "support_notes": {
             "items": {
               "type": "string"
@@ -33415,7 +33422,8 @@
           "can_resume",
           "can_cancel",
           "can_live_status",
-          "can_upload"
+          "can_upload",
+          "controls"
         ],
         "title": "PrinterCapabilities",
         "type": "object"
@@ -33518,6 +33526,15 @@
         ],
         "title": "PrinterConnectionTest",
         "type": "object"
+      },
+      "PrinterControl": {
+        "description": "What a person can change on a machine besides its prints and its motion.",
+        "enum": [
+          "light",
+          "speed_profile"
+        ],
+        "title": "PrinterControl",
+        "type": "string"
       },
       "PrinterCreate": {
         "additionalProperties": false,
@@ -34350,6 +34367,13 @@
         ],
         "title": "PrinterHeaterHistory",
         "type": "object"
+      },
+      "PrinterLight": {
+        "enum": [
+          "chamber"
+        ],
+        "title": "PrinterLight",
+        "type": "string"
       },
       "PrinterMaterialStateRead": {
         "properties": {
@@ -41345,12 +41369,16 @@
       "SetLight": {
         "additionalProperties": false,
         "properties": {
+          "light": {
+            "$ref": "#/components/schemas/PrinterLight"
+          },
           "on": {
             "title": "On",
             "type": "boolean"
           }
         },
         "required": [
+          "light",
           "on"
         ],
         "title": "SetLight",
@@ -84684,7 +84712,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Turn the chamber light on or off",
+        "summary": "Turn one light of the printer on or off",
         "tags": [
           "printers"
         ]

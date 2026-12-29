@@ -7,9 +7,9 @@ place here. Adding a field is a decision about privacy.
 from __future__ import annotations
 
 from .bambu_ams import AmsModel
-from .bambu_device import DeveloperMode, SpeedProfile, firmware_version, signal_dbm
+from .bambu_device import DeveloperMode, firmware_version, signal_dbm
 from .bambu_faults import FaultCause, FaultPart, FaultSeverity, code_word, fault_code
-from .models import CHAMBER_SENSOR
+from .models import CHAMBER_SENSOR, PrinterLight, SpeedProfile
 from .print_stage import PrintStage
 from .redaction import Every, Flag, Number, OneOf, Reads, Record
 
@@ -59,7 +59,10 @@ STATUS = Record(
                 "firmware": Reads(firmware_version),
                 "wifi_dbm": Number(-120, 0),
                 "developer_mode": OneOf(*DeveloperMode),
-                "light_on": Flag(),
+                "lights": Every(
+                    Record({"light": OneOf(*PrinterLight), "on": Flag()}),
+                    most=len(PrinterLight),
+                ),
                 "speed_profile": OneOf(*SpeedProfile),
             }
         ),

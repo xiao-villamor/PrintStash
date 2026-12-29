@@ -13,7 +13,11 @@ import type { PrinterRead, PrinterSnapshot } from "@/types";
 const printer = aPrinter({ id: 3, provider: "bambu_lan" });
 const printing: PrinterSnapshot = {
   print_stats: { state: "printing" },
-  device: { developer_mode: "on", light_on: false, speed_profile: "standard" },
+  device: {
+    developer_mode: "on",
+    lights: [{ light: "chamber", on: false }],
+    speed_profile: "standard",
+  },
 };
 
 function show(
@@ -43,7 +47,7 @@ describe("MachineControls", () => {
     expect(requestsWithMethod("POST")).toEqual([
       expect.objectContaining({
         url: "/api/v1/printers/3/light",
-        body: JSON.stringify({ on: true }),
+        body: JSON.stringify({ light: "chamber", on: true }),
       }),
     ]);
   });

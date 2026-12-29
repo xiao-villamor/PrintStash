@@ -1,6 +1,6 @@
 {
   "controls.title": "Light and speed",
-  "controls.light": "Chamber light",
+  "light.chamber": "Chamber light",
   "controls.speed": "Print speed",
   "controls.waiting": "Waiting for the printer to report its state.",
   "controls.idle": "The speed can be changed while the printer prints.",

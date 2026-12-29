@@ -81,6 +81,24 @@ class TuningControl(StrEnum):
     FLOW = "flow"
 
 
+class PrinterControl(StrEnum):
+    """What a person can change on a machine besides its prints and its motion."""
+
+    LIGHT = "light"
+    SPEED_PROFILE = "speed_profile"
+
+
+class PrinterLight(StrEnum):
+    CHAMBER = "chamber"
+
+
+class SpeedProfile(StrEnum):
+    SILENT = "silent"
+    STANDARD = "standard"
+    SPORT = "sport"
+    LUDICROUS = "ludicrous"
+
+
 class MachineControlConflict(StrEnum):
     NOT_READY = "printer_not_ready"
     BUSY = "printer_not_idle"
@@ -145,6 +163,7 @@ class ProviderCapabilities:
 
     supported: frozenset[Capability]
     accepted_print_formats: frozenset[PrintArtifactFormat] = frozenset()
+    controls: frozenset[PrinterControl] = frozenset()
     support_notes: tuple[str, ...] = ()
     requires_ready_before_send: bool = False
     refuses_start_over_print: bool = False
@@ -157,6 +176,7 @@ class ProviderCapabilities:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "supported", frozenset(self.supported))
+        object.__setattr__(self, "controls", frozenset(self.controls))
         object.__setattr__(
             self,
             "accepted_print_formats",
@@ -168,6 +188,9 @@ class ProviderCapabilities:
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.supported
+
+    def offers(self, control: PrinterControl) -> bool:
+        return control in self.controls
 
     def accepts_format(self, artifact_format: PrintArtifactFormat) -> bool:
         return artifact_format in self.accepted_print_formats
@@ -242,6 +265,9 @@ class ProviderCapabilities:
     def as_api_dict(self) -> dict[str, object]:
         return {
             **self.action_flags(),
+            "controls": [
+                control.value for control in PrinterControl if self.offers(control)
+            ],
             "support_notes": list(self.support_notes),
             "unsupported_actions": list(self.unsupported_actions),
             "accepted_print_formats": [

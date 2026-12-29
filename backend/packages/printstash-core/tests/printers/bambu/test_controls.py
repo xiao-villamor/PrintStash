@@ -14,8 +14,7 @@ import json
 
 import pytest
 
-from printstash_core.printers.bambu_device import SpeedProfile
-from printstash_core.printers.models import ProviderError
+from printstash_core.printers.models import PrinterLight, ProviderError, SpeedProfile
 
 from .conftest import ScriptedMqttClient, make_client
 
@@ -30,8 +29,8 @@ COMMANDS = {
     "pause": lambda client: client.pause(),
     "resume": lambda client: client.resume(),
     "cancel": lambda client: client.cancel(),
-    "light": lambda client: client.set_light(True),
-    "speed": lambda client: client.set_speed(SpeedProfile.SPORT),
+    "light": lambda client: client.set_light(PrinterLight.CHAMBER, True),
+    "speed": lambda client: client.set_speed_profile(SpeedProfile.SPORT),
 }
 CHANGEABLE = {
     "pause": PRINTING,
@@ -113,7 +112,7 @@ class TestCommand:
     )
     async def test_sends_one_light_command(self, shown, asked, mode):
         wire = ControlSession({"gcode_state": "IDLE", **shown})
-        await _client(wire).set_light(asked)
+        await _client(wire).set_light(PrinterLight.CHAMBER, asked)
         assert wire.sent == [
             {
                 "system": {
@@ -136,7 +135,7 @@ class TestCommand:
     )
     async def test_names_each_speed_by_its_level(self, profile, level):
         wire = ControlSession({"gcode_state": "RUNNING"})
-        await _client(wire).set_speed(SpeedProfile(profile))
+        await _client(wire).set_speed_profile(SpeedProfile(profile))
         assert wire.sent[0]["print"]["param"] == level
 
     @pytest.mark.asyncio

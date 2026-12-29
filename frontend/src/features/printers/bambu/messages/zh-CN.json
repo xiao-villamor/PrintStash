@@ -1,6 +1,6 @@
 {
   "controls.title": "灯光与速度",
-  "controls.light": "机箱灯",
+  "light.chamber": "机箱灯",
   "controls.speed": "打印速度",
   "controls.waiting": "正在等待打印机报告状态。",
   "controls.idle": "打印过程中可以更改速度。",

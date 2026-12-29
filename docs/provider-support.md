@@ -1046,7 +1046,8 @@ needs a confirmation. It is refused if the file changed after you saw the list.
 H2, P2S and X2D printers can store files in their internal memory. PrintStash
 reads only what the printer offers over FTPS, so those files may not appear.
 
-API clients send `POST /api/v1/printers/{printer_id}/light` with `{"on": true}`,
+API clients send `POST /api/v1/printers/{printer_id}/light` with
+`{"light": "chamber", "on": true}`,
 `POST /api/v1/printers/{printer_id}/speed-profile` with `{"profile": "silent"}`,
 and `start_options` such as `{"timelapse": true}` with a start or a queued job.
 `GET /api/v1/printers/{printer_id}/card/{folder}` lists `root`, `models` or

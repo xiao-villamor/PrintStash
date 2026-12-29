@@ -1,9 +1,8 @@
-"""Light, speed and memory card of a Bambu printer, over HTTP.
+"""Memory card of a Bambu printer, over HTTP.
 
-A command that was never sent answers 409 and one that may have arrived answers
-502, because only the first is safe to try again. The card holds files PrintStash
-did not put there, so reading, saving and deleting them needs the printer's admin
-role and a deletion carries the tag of the listing it was decided on.
+The card holds files PrintStash did not put there, so reading, saving and deleting
+them needs the printer's admin role and a deletion carries the tag of the listing it
+was decided on.
 """
 
 from __future__ import annotations
@@ -17,12 +16,7 @@ from tests.factories import build_printer
 from tests.fakes.bambu_printer import ACCESS_CODE, SERIAL, emulated_printer
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
 
-SIGNED_COMMANDS_ONLY = "20000000"
 VIDEO = "video_1.mp4"
-
-
-def _status(**fields):
-    return {"print": {"command": "push_status", "msg": 0, **fields}}
 
 
 def _bambu_row(db_session):
@@ -70,123 +64,6 @@ def cached(db_session, printer):
     db_session.add(row)
     db_session.commit()
     return row
-
-
-class TestSetLight:
-    def test_turns_the_light_on_with_the_control_role(
-        self, client, operator, printer, emulated
-    ):
-        reply = client.post(
-            f"/api/v1/printers/{printer.id}/light", json={"on": True}, headers=operator
-        )
-
-        assert reply.status_code == 200, reply.text
-        assert emulated.panel.light is True
-
-    def test_refuses_a_viewer(self, client, db_session, printer, emulated):
-        viewer = user_headers(db_session, "viewer")
-        grant_printer(db_session, "viewer", printer, PrinterRole.VIEW)
-
-        reply = client.post(
-            f"/api/v1/printers/{printer.id}/light", json={"on": True}, headers=viewer
-        )
-
-        assert reply.status_code == 403
-        assert emulated.wires == []
-
-    @pytest.mark.parametrize(
-        ("report", "refusal"),
-        [
-            (
-                _status(lights_report=[{"node": "chamber_light", "mode": "off"}]),
-                "bambu_state_unknown",
-            ),
-            (
-                _status(gcode_state="IDLE", fun=SIGNED_COMMANDS_ONLY),
-                "bambu_developer_mode_off",
-            ),
-            (_status(gcode_state="IDLE"), "bambu_light_not_reported"),
-        ],
-    )
-    def test_sends_nothing_the_report_does_not_allow(
-        self, client, auth_headers, printer, tmp_path, monkeypatch, report, refusal
-    ):
-        with emulated_printer(monkeypatch, tmp_path, pushall_report=report) as bambu:
-            reply = client.post(
-                f"/api/v1/printers/{printer.id}/light",
-                json={"on": True},
-                headers=auth_headers,
-            )
-
-        assert (reply.status_code, reply.json()["detail"]) == (409, refusal)
-        assert bambu.sent("system") == []
-
-    def test_refuses_another_kind_of_printer(self, client, auth_headers, db_session):
-        other = build_printer(db_session, name="Ender")
-
-        reply = client.post(
-            f"/api/v1/printers/{other.id}/light",
-            json={"on": True},
-            headers=auth_headers,
-        )
-
-        assert (reply.status_code, reply.json()["detail"]) == (
-            409,
-            "operation_not_supported_for_provider",
-        )
-
-
-class TestSetSpeedProfile:
-    def test_changes_the_speed_of_a_print(self, client, operator, printer, emulated):
-        emulated.sim.start("part.gcode")
-
-        reply = client.post(
-            f"/api/v1/printers/{printer.id}/speed-profile",
-            json={"profile": "silent"},
-            headers=operator,
-        )
-
-        assert reply.status_code == 200, reply.text
-        assert emulated.panel.speed_level == 1
-
-    def test_refuses_an_idle_printer(self, client, operator, printer, emulated):
-        reply = client.post(
-            f"/api/v1/printers/{printer.id}/speed-profile",
-            json={"profile": "sport"},
-            headers=operator,
-        )
-
-        assert (reply.status_code, reply.json()["detail"]) == (
-            409,
-            "bambu_not_printing",
-        )
-        assert emulated.sent("print") == []
-
-    def test_reports_a_command_that_may_have_arrived(
-        self, client, operator, printer, tmp_path, monkeypatch
-    ):
-        with emulated_printer(monkeypatch, tmp_path, acknowledge_only=True) as bambu:
-            bambu.sim.start("part.gcode")
-            reply = client.post(
-                f"/api/v1/printers/{printer.id}/speed-profile",
-                json={"profile": "sport"},
-                headers=operator,
-            )
-
-        assert (reply.status_code, reply.json()["detail"]) == (
-            502,
-            "bambu_command_outcome_unknown",
-        )
-        assert len(bambu.sent("print")) == 1
-
-    def test_refuses_a_profile_that_does_not_exist(self, client, operator, printer):
-        reply = client.post(
-            f"/api/v1/printers/{printer.id}/speed-profile",
-            json={"profile": "warp"},
-            headers=operator,
-        )
-
-        assert reply.status_code == 422
 
 
 class TestListCardFolder:
@@ -386,24 +263,18 @@ class TestDeletePrinterFile:
 
 class TestDatabaseConnection:
     @pytest.mark.parametrize(
-        ("method", "path", "body", "asked"),
+        ("method", "path", "asked"),
         [
-            pytest.param("POST", "light", {"on": True}, "set_light", id="light"),
-            pytest.param(
-                "POST", "speed-profile", {"profile": "sport"}, "set_speed", id="speed"
-            ),
-            pytest.param("GET", "card/timelapse", None, "list_folder", id="list"),
+            pytest.param("GET", "card/timelapse", "list_folder", id="list"),
             pytest.param(
                 "DELETE",
                 f"card/timelapse?name={VIDEO}",
-                None,
                 "delete_from_folder",
                 id="delete",
             ),
             pytest.param(
                 "GET",
                 f"card/timelapse/content?name={VIDEO}",
-                None,
                 "open_file",
                 id="download",
             ),
@@ -418,7 +289,6 @@ class TestDatabaseConnection:
         monkeypatch,
         method,
         path,
-        body,
         asked,
     ):
         sessions, idle = [], []
@@ -438,7 +308,6 @@ class TestDatabaseConnection:
         client.request(
             method,
             f"/api/v1/printers/{printer.id}/{path}",
-            json=body,
             headers={**auth_headers, "If-Match": "stale"},
         )
 

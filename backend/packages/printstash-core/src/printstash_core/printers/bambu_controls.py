@@ -10,15 +10,14 @@ from typing import Any
 
 from .bambu_answers import ACTIVE_STATES, IDLE_STATES, Doubt
 from .bambu_device import (
-    CHAMBER_LIGHT,
+    LIGHT_NODES,
     SPEED_LEVELS,
     DeveloperMode,
-    SpeedProfile,
     developer_mode,
-    light_on,
+    reported_lights,
     speed_profile,
 )
-from .models import ProviderError
+from .models import PrinterLight, ProviderError, SpeedProfile
 
 _LEVELS = MappingProxyType({profile: level for level, profile in SPEED_LEVELS.items()})
 
@@ -94,10 +93,10 @@ class Command:
             raise Doubt.CONTROL.outcome()
 
 
-def light_command(sequence_id: str, on: bool) -> Command:
+def light_command(sequence_id: str, light: PrinterLight, on: bool) -> Command:
     def allowed(report: Mapping[str, Any]) -> None:
         require_control(report)
-        if light_on(report) is None:
+        if light not in reported_lights(report):
             raise refuse(ControlRefusal.NO_LIGHT)
 
     return Command(
@@ -105,7 +104,7 @@ def light_command(sequence_id: str, on: bool) -> Command:
             "system": {
                 "sequence_id": sequence_id,
                 "command": "ledctrl",
-                "led_node": CHAMBER_LIGHT,
+                "led_node": LIGHT_NODES[light],
                 "led_mode": "on" if on else "off",
                 "led_on_time": 500,
                 "led_off_time": 500,
@@ -114,7 +113,7 @@ def light_command(sequence_id: str, on: bool) -> Command:
             }
         },
         allowed,
-        lambda report: light_on(report) is on,
+        lambda report: reported_lights(report).get(light) is on,
     )
 
 

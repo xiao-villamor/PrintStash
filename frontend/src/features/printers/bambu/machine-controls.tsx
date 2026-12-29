@@ -8,7 +8,7 @@ import type {
   PrinterCommandReceipt,
   RunPrinterCommand,
 } from "@/features/printers/controls";
-import { setPrinterLight, setPrinterSpeedProfile } from "@/lib/api/printer-card";
+import { setPrinterLight, setPrinterSpeedProfile } from "@/lib/api/printer-controls";
 import { uiMessage } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
@@ -22,7 +22,7 @@ function isSpeedProfile(value: string): value is SpeedProfile {
   return PROFILES.some((profile) => profile === value);
 }
 
-/** The light and the speed of a Bambu Lab printer, as it last reported them. */
+/** The lights and the speed of a Bambu Lab printer, as it last reported them. */
 export default function MachineControls({
   printer,
   snapshot,
@@ -43,8 +43,10 @@ export default function MachineControls({
   const t = useBambuText();
   const speedField = useId();
   const noteId = useId();
-  const { light_on: light, speed_profile: speed } = snapshot.device ?? {};
-  if (!t || (light === undefined && speed === undefined)) return null;
+  const { controls } = printer.capabilities;
+  const lights = (controls.includes("light") && snapshot.device?.lights) || [];
+  const speed = controls.includes("speed_profile") ? snapshot.device?.speed_profile : undefined;
+  if (!t || (lights.length === 0 && speed === undefined)) return null;
   const state = snapshot.print_stats?.state;
   const printing = state === "printing" || state === "paused";
   const known = live && state !== undefined;
@@ -57,19 +59,19 @@ export default function MachineControls({
       <div className="printer-desk-heading">
         <h2>{t("controls.title")}</h2>
       </div>
-      {light !== undefined && (
-        <div className="flex min-h-9 items-center justify-between gap-3 text-sm">
-          <span>{t("controls.light")}</span>
+      {lights.map(({ light, on: lit }) => (
+        <div key={light} className="flex min-h-9 items-center justify-between gap-3 text-sm">
+          <span>{t(`light.${light}`)}</span>
           <Switch
-            checked={light}
-            label={t("controls.light")}
+            checked={lit}
+            label={t(`light.${light}`)}
             stateLabels={{ on: t("choice.on"), off: t("choice.off") }}
             descriptionId={readOnly ? noteId : undefined}
             disabled={locked || !printer.access.can_control}
-            onChange={(on) => void run("light", () => setPrinterLight(printer.id, on), sent)}
+            onChange={(on) => void run("light", () => setPrinterLight(printer.id, light, on), sent)}
           />
         </div>
-      )}
+      ))}
       <CommandReceipt receipt={receipts.light} pending={pending === "light"} />
       {speed !== undefined && (
         <div className="flex min-h-9 items-center justify-between gap-3 text-sm">

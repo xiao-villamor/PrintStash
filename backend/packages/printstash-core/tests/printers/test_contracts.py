@@ -30,10 +30,12 @@ from pathlib import Path
 from typing import Any
 
 from printstash_core.printers import (
+    CONTROL_CLIENTS,
     ArtifactCaptureClient,
     Capability,
     PrintArtifactFormat,
     PrinterClient,
+    PrinterControl,
     PrinterSnapshot,
     ProviderCapabilities,
     SnapshotCallback,
@@ -136,3 +138,8 @@ class TestArtifactCaptureClient:
         # back the bytes of a print they started themselves; merging them would
         # make every provider claim a capability two of them lack.
         assert not isinstance(CompleteClient(), ArtifactCaptureClient)
+
+
+class TestControlClients:
+    def test_every_control_has_a_client_contract(self) -> None:
+        assert set(CONTROL_CLIENTS) == set(PrinterControl)

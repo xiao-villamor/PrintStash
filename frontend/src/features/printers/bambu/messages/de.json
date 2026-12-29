@@ -1,6 +1,6 @@
 {
   "controls.title": "Licht und Geschwindigkeit",
-  "controls.light": "Bauraumlicht",
+  "light.chamber": "Bauraumlicht",
   "controls.speed": "Druckgeschwindigkeit",
   "controls.waiting": "Warten auf den Status des Druckers.",
   "controls.idle": "Die Geschwindigkeit lässt sich ändern, während der Drucker druckt.",

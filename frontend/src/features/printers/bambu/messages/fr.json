@@ -1,6 +1,6 @@
 {
   "controls.title": "Lumière et vitesse",
-  "controls.light": "Lumière de la chambre",
+  "light.chamber": "Lumière de la chambre",
   "controls.speed": "Vitesse d’impression",
   "controls.waiting": "En attente de l’état de l’imprimante.",
   "controls.idle": "La vitesse peut être modifiée pendant une impression.",

@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
+from printstash_core.printers import (
+    MotionAxis,
+    PrintArtifactFormat,
+    PrinterControl,
+    TuningControl,
+)
 from printstash_core.printers.bambu_families import StartBlock
 from printstash_core.printers.bambu_start_options import StartOption
 from printstash_core.printers.catalog import SETUP_OPTIONS
@@ -64,6 +69,7 @@ class PrinterCapabilities(BaseModel):
     can_measure_consumption: bool = False
     can_report_material_state: bool = False
     can_import_history: bool = False
+    controls: list[PrinterControl]
     support_notes: list[str] = Field(default_factory=list)
     unsupported_actions: list[str] = Field(default_factory=list)
     accepted_print_formats: list[PrintArtifactFormat] = Field(default_factory=list)

@@ -1,6 +1,6 @@
 {
   "controls.title": "ライトと速度",
-  "controls.light": "チャンバーライト",
+  "light.chamber": "チャンバーライト",
   "controls.speed": "印刷速度",
   "controls.waiting": "プリンターの状態の報告を待っています。",
   "controls.idle": "速度は印刷中に変更できます。",

@@ -44,6 +44,7 @@ from printstash_core.printers import (
     MoonrakerConfig,
     OctoPrintConfig,
     PrintArtifactFormat,
+    PrinterControl,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
@@ -318,6 +319,14 @@ class TestProviderCapabilities:
             "gcode_text",
             "bgcode_binary",
         ]
+
+    def test_serializes_the_declared_controls_in_a_stable_order(self) -> None:
+        capabilities = ProviderCapabilities(
+            supported=frozenset(),
+            controls=frozenset({PrinterControl.SPEED_PROFILE, PrinterControl.LIGHT}),
+        )
+
+        assert capabilities.as_api_dict()["controls"] == ["light", "speed_profile"]
 
 
 class TestConfigIdentity:

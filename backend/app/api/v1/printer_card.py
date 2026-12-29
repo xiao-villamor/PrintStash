@@ -1,4 +1,4 @@
-"""Light, speed and memory card of a Bambu printer.
+"""Memory card of a Bambu printer.
 
 Every route closes its session before it asks the printer: a slow answer must
 not hold a database connection meanwhile.
@@ -28,7 +28,7 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.printing.printer_refusals import failure_status
 from app.modules.storage.delivery_contracts import content_disposition
-from app.schemas.printer_card import CardFileRead, SetLight, SetSpeedProfile
+from app.schemas.printer_card import CardFileRead
 
 router = APIRouter(prefix="/printers", tags=["printers"])
 
@@ -53,42 +53,6 @@ _CARD_STATUS = {"bambu_ftps_not_found": 404, "bambu_ftps_path_invalid": 422}
 def _failure(exc: ProviderError) -> HTTPException:
     status = _CARD_STATUS.get(exc.action_code) or failure_status(exc.code)
     return HTTPException(status, detail=exc.action_code)
-
-
-@router.post("/{printer_id}/light", summary="Turn the chamber light on or off")
-async def set_light(
-    printer_id: int,
-    payload: SetLight,
-    request: Request,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> dict:
-    _, client = _bambu(request, printer_id, current_user, session, PrinterRole.CONTROL)
-    session.close()
-    try:
-        await client.set_light(payload.on)
-    except ProviderError as exc:
-        raise _failure(exc) from exc
-    return {"ok": True}
-
-
-@router.post(
-    "/{printer_id}/speed-profile", summary="Set the speed of the current print"
-)
-async def set_speed_profile(
-    printer_id: int,
-    payload: SetSpeedProfile,
-    request: Request,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> dict:
-    _, client = _bambu(request, printer_id, current_user, session, PrinterRole.CONTROL)
-    session.close()
-    try:
-        await client.set_speed(payload.profile)
-    except ProviderError as exc:
-        raise _failure(exc) from exc
-    return {"ok": True}
 
 
 @router.get(

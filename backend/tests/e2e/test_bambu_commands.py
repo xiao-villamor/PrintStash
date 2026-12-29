@@ -42,7 +42,9 @@ class TestBambuCommands:
         route = f"/api/v1/printers/{printer.id}"
 
         lit = await api.post(
-            f"{route}/light", json={"on": True}, headers=superuser_headers
+            f"{route}/light",
+            json={"light": "chamber", "on": True},
+            headers=superuser_headers,
         )
         early = await api.post(
             f"{route}/speed-profile",
