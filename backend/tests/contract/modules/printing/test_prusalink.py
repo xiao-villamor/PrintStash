@@ -12,13 +12,16 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from printstash_core_testkit.print_sim import PrintSim
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
+    File,
     FileType,
     Printer,
     PrinterProvider,
@@ -374,6 +377,84 @@ class TestBuddyPrintNames:
             }
         finally:
             running.stop()
+
+
+class TestNamesFromBefore:
+    """PrintStash used to record the 8.3 name, and those records outlive the update."""
+
+    SHORT_NAME = "GEARBR~1.BGC"
+
+    def _finish(
+        self, db_session: Session, recorded: list[dict[str, Any]], *, asked: str
+    ) -> list[tuple[str, PrintJobState]]:
+        """Print ``LONG_NAME`` to its end over these jobs, and say what they became."""
+        app, sim = create_app(
+            total_seconds=10.0,
+            print_seconds=1.5,
+            api_key=API_KEY,
+            storage_path="/usb",
+            stored=[LONG_NAME],
+        )
+        running = start_server(app)
+        try:
+            printer_id, first = _seed(
+                db_session, running.base_url, auth_mode="api_key", remote=asked
+            )
+            started = db_session.get(PrintJob, first)
+            assert started is not None
+            file = db_session.get(File, started.file_id)
+            assert file is not None
+            if recorded:
+                db_session.delete(started)
+                db_session.commit()
+            ids = [
+                build_print_job(db_session, file, printer_id=printer_id, **fields).id
+                for fields in recorded
+            ] or [first]
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(asked)
+
+                async def until_the_plate_is_cleared() -> None:
+                    assert ids[0] is not None
+                    await _wait_job_state(ids[0], PrintJobState.COMPLETED)
+                    sim.state = "standby"
+                    await asyncio.sleep(2.5)
+
+                await _run_hub(printer_id, until_the_plate_is_cleared)
+
+            asyncio.run(_drive())
+            with get_session_factory().session() as s:
+                jobs = s.exec(select(PrintJob).order_by(col(PrintJob.id))).all()
+                return [(job.remote_filename, job.state) for job in jobs]
+        finally:
+            running.stop()
+
+    def test_a_print_under_way_during_the_update_stays_one_job(
+        self, db_session: Session
+    ) -> None:
+        watched: dict[str, Any] = {
+            "remote_filename": self.SHORT_NAME,
+            "source": "external",
+            "state": PrintJobState.PRINTING,
+            "started_at": utcnow(),
+            "provider_job_id": "1",
+        }
+
+        assert self._finish(db_session, [watched], asked=LONG_NAME) == [
+            (LONG_NAME, PrintJobState.COMPLETED)
+        ]
+
+    def test_a_file_listed_before_the_update_completes_its_job(
+        self, db_session: Session
+    ) -> None:
+        assert self._finish(db_session, [], asked=self.SHORT_NAME) == [
+            (LONG_NAME, PrintJobState.COMPLETED)
+        ]
 
 
 class TestCancel:

@@ -866,7 +866,9 @@ These states also count as a print in progress:
 - **OctoPrint:** a cancel that has not finished.
 
 An OctoPrint whose printer is off or not connected yet shows as offline. A queued
-job waits for it, and a direct start is refused with `printer_not_ready`.
+job waits for it, and a direct start is refused with `printer_not_ready`. OctoPrint
+ends a print whose connection is lost, so the job fails, at the latest when the
+printer is connected again.
 
 What happens when the printer does not answer within five seconds, or answers
 with an error, depends on whether the printer itself refuses a start while it
@@ -1002,7 +1004,9 @@ than 500, the sync stops.
 Files on PrusaLink appear under their full names. Prusa's own firmware also
 gives each a short name such as `BRACKE~1.BGC`, which PrintStash uses only when
 the full name is missing. An inventory saved by an older PrintStash can still
-hold short names, so sync the files once before starting one of them.
+show short names until the next sync. You can start such a file, and its job takes
+the full name once the printer reports it. A job that was printing during the update
+also takes the full name, or the folder on OctoPrint.
 
 PrintStash links a listed file to a Library Revision by the first evidence that
 fits:
@@ -1572,6 +1576,8 @@ the file it prints. PrintStash shows it as printing and keeps the job it sent.
 
 The Carbon 2 ends a failed and a cancelled print with the same step.
 PrintStash reads the state of the print itself to record the first as failed.
+If the step arrives first, PrintStash waits up to two seconds for that state and
+then records a cancelled print.
 While the Carbon 2 changes filament during a print, the print stays shown as
 printing. Loading or unloading filament from the printer's menu keeps queued
 prints waiting until it ends.

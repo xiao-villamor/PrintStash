@@ -293,6 +293,25 @@ CC2_FAILS: tuple[dict[str, Any], ...] = (
     {"print_status": {"state": ""}},
 )
 """The pushes of that second, in order. A cancelled print ends at step 2504 too."""
+CC2_FAILS_STEP_FIRST: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}},
+    {"print_status": {"print_duration": 0, "remaining_time_sec": 0}},
+    {"machine_status": {"status": 1}},
+    {"print_status": {"state": "error", "print_duration": 600}},
+    {"print_status": {"state": ""}},
+)
+"""A failure told in the order that the recorded completion has."""
+CC2_STOPS_UNEXPLAINED: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}},
+    {"machine_status": {"status": 1}},
+)
+"""A stop that the printer never gives a reason for."""
+CC2_CANCELS: tuple[dict[str, Any], ...] = (
+    {"machine_status": {"sub_status": 2504}},
+    {"machine_status": {"status": 1}},
+    {"print_status": {"state": "cancelled"}},
+    {"print_status": {"state": ""}},
+)
 
 
 class SimulatedCC2Broker:

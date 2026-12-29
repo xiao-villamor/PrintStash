@@ -215,6 +215,45 @@ class TestStart:
             running.stop()
 
 
+class TestNamesFromBefore:
+    def test_a_print_in_a_folder_during_the_update_stays_one_job(
+        self, db_session: Session
+    ) -> None:
+        """PrintStash used to record such a print without its folder."""
+        remote = f"brackets/{REMOTE}"
+        app, _sim = create_app(
+            total_seconds=10.0, print_seconds=1.5, api_key=API_KEY, stored=[remote]
+        )
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url, remote=REMOTE)
+            job = db_session.get(PrintJob, job_id)
+            assert job is not None
+            job.source, job.state = "external", PrintJobState.PRINTING
+            db_session.add(job)
+            db_session.commit()
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(remote)
+                await _run_hub(
+                    printer_id, lambda: _wait_job_state(job_id, PrintJobState.COMPLETED)
+                )
+
+            asyncio.run(_drive())
+
+            with get_session_factory().session() as s:
+                jobs = s.exec(select(PrintJob)).all()
+                assert [(row.id, row.remote_filename) for row in jobs] == [
+                    (job_id, remote)
+                ]
+        finally:
+            running.stop()
+
+
 class TestLostConnection:
     @pytest.mark.parametrize("push", [True, False], ids=["push", "polling"])
     def test_a_print_cut_off_fails_its_job(
@@ -240,6 +279,35 @@ class TestLostConnection:
                     if not push:
                         await asyncio.sleep(2.5)
                         app.state.link = PrinterLink.OPERATIONAL
+                    await _wait_job_state(job_id, PrintJobState.FAILED)
+
+                await _run_hub(printer_id, body)
+
+            asyncio.run(_drive())
+        finally:
+            running.stop()
+
+
+class TestCutOffWhilePaused:
+    def test_the_job_fails(self, db_session: Session) -> None:
+        """OctoPrint announces no end for a print that was paused."""
+        app, sim = create_app(print_seconds=600, api_key=API_KEY, stored=[REMOTE])
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(REMOTE)
+
+                async def body() -> None:
+                    await _wait_job_state(job_id, PrintJobState.PRINTING)
+                    sim.pause()
+                    await _wait_job_state(job_id, PrintJobState.PAUSED)
+                    app.state.link = PrinterLink.LOST
                     await _wait_job_state(job_id, PrintJobState.FAILED)
 
                 await _run_hub(printer_id, body)

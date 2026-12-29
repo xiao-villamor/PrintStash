@@ -406,6 +406,17 @@ def _selected_dispatch_match(
     return (run.started_at - requested_at).total_seconds()
 
 
+def _recorded_names(filename: str, provider: PrinterProvider) -> set[str]:
+    """The names an attempt of this file can have, in lower case.
+
+    PrintStash used to record an OctoPrint file without its folder.
+    """
+    name = filename.lower()
+    if provider is PrinterProvider.OCTOPRINT:
+        return {name, revision_names.basename(name)}
+    return {name}
+
+
 def _pair_recorded_attempts(
     runs: list[_Run],
     recorded: list[PrintJob | ProductionAttempt],
@@ -458,7 +469,11 @@ def _pair_recorded_attempts(
                     continue
                 elif _id_match(run, job):
                     candidates.append((-2.0, run.index, job))
-        named = by_name.get(run.name, [])
+        named = [
+            job
+            for name in _recorded_names(run.name, provider)
+            for job in by_name.get(name, ())
+        ]
         if run.revision is not None:
             stored_name = run.revision.filename.lower()
             if stored_name != run.name:
@@ -798,7 +813,9 @@ def import_runs(
     revisions = _attributed_revisions(
         session, {run.filename for run in runs}, model_id, sentinel_model_id
     )
-    names = {run.filename.lower() for run in runs}
+    names = {
+        name for run in runs for name in _recorded_names(run.filename, printer.provider)
+    }
     logged_names = names | {
         revision.filename.lower() for revision in revisions.values()
     }

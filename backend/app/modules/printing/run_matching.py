@@ -27,7 +27,7 @@ from functools import cached_property
 from itertools import takewhile
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, or_
+from sqlalchemy import ColumnElement, and_, or_, true
 from sqlmodel import col
 
 from app.core.time import ensure_utc
@@ -399,6 +399,46 @@ def still_matches(
         and _identityless_filename_match_allowed(report.bambu, job)
         and not report.run.contradicts(job)
     )
+
+
+def recorded_under_former_name(
+    report: RunReport,
+    short_filename: str | None,
+    jobs: RecordedJobs,
+    *,
+    first_report: bool,
+) -> PrintJob | None:
+    """The job of this run from when PrintStash named its file in another way.
+
+    PrusaLink jobs had the 8.3 name without a folder, which one file of the top
+    folder has. OctoPrint jobs had no folder. Files in several folders can share that
+    name, so only the printer's latest job is taken, on the first report of a process.
+    """
+    if any(job.remote_filename == report.filename for job in jobs.unfinished):
+        return None
+    folder, _, name = report.filename.rpartition("/")
+    if report.provider is PrinterProvider.PRUSALINK:
+        return next(
+            (
+                job
+                for job in jobs.unfinished
+                if job.remote_filename == short_filename
+                and not report.run.contradicts(job)
+                and (not folder or report.run.names(job))
+            ),
+            None,
+        )
+    if report.provider is not PrinterProvider.OCTOPRINT or not folder:
+        return None
+    latest = next(jobs.newest(true()), None) if first_report else None
+    if (
+        latest is None
+        or latest.source != "external"
+        or latest.remote_filename != name
+        or (latest.finished_at is None) is not report.active
+    ):
+        return None
+    return latest
 
 
 def match_typed_identity(report: RunReport, jobs: RecordedJobs) -> PrintJob | None:

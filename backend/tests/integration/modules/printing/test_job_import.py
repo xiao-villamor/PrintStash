@@ -783,6 +783,22 @@ class TestPrinterWideImport:
         jobs = _printer_attempts(db_session, printer)
         assert sorted(job.provider_job_id for job in jobs) == ["8", "9"]
 
+    def test_recognizes_an_octoprint_run_recorded_without_its_folder(
+        self, db_session, printer
+    ):
+        """PrintStash used to record only the name of a file in a folder."""
+        printer.provider = PrinterProvider.OCTOPRINT
+        db_session.add(printer)
+        db_session.commit()
+        _sync(db_session, printer, [_provider_run(filename="benchy.gcode")])
+
+        [result] = _sync(
+            db_session, printer, [_provider_run(filename="boats/benchy.gcode")]
+        )
+
+        assert result.imported is False
+        assert len(_printer_attempts(db_session, printer)) == 1
+
     def test_attributes_a_run_of_one_library_file(self, db_session, gcode, printer):
         [result] = _sync(db_session, printer, [_provider_run(run_id="9")])
 
