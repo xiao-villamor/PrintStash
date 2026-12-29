@@ -62,9 +62,11 @@ from printstash_core.printers.elegoo_centauri import (
 from printstash_core.printers.history import RunOutcome
 from printstash_core.printers.models import (
     ElegooCentauriConfig,
+    FileRefusal,
     OctoPrintConfig,
     PrinterSnapshot,
     ProviderError,
+    StartRefusal,
 )
 
 HOST = "192.168.1.50"
@@ -1177,6 +1179,167 @@ class TestStart:
             await client.start("cube.gcode")
 
         assert error.value.code == "provider_transport_error"
+
+
+class IndexingPrinter:
+    """A Carbon that answers its start commands and status questions from a script."""
+
+    def __init__(self, model: str, *answers: object) -> None:
+        self.model = model
+        self.starts = 0
+        self.checks: list[Status | Exception] = []
+        self.questions = 0
+        self._answers = list(answers)
+
+    @property
+    def missing(self) -> object:
+        """How this model says that it cannot find the file."""
+        return 1021 if self.model == "elegoo_centauri_carbon_2" else 2
+
+    def answer(self) -> sdcp.ParsedMessage:
+        self.starts += 1
+        answer = self._answers.pop(0) if self._answers else self.missing
+        if isinstance(answer, Exception):
+            raise answer
+        if self.model == "elegoo_centauri_carbon_2" and answer != 0:
+            raise PrinterError(f"CC2 method 1020 returned error_code={answer}")
+        return _start_reply({"Ack": answer})
+
+    def status(self) -> Status:
+        self.questions += 1
+        check = self.checks.pop(0) if self.checks else _status(0, CurrentStatus=[0])
+        if isinstance(check, Exception):
+            raise check
+        return check
+
+    def client(self) -> ElegooCentauriClient:
+        printer = self
+
+        class Connection(FakeConnection):
+            async def start_print(self, filename: str) -> sdcp.ParsedMessage:
+                self._require_control("start_print")
+                return printer.answer()
+
+            async def status(self) -> Status:
+                return printer.status()
+
+        async def connector(enable_control: bool) -> FakeConnection:
+            return Connection(enable_control=enable_control)
+
+        return ElegooCentauriClient(
+            ElegooCentauriConfig(HOST, self.model, ACCESS_CODE), connector=connector
+        )
+
+
+@pytest.mark.parametrize(
+    ("model", "missing"),
+    [("elegoo_centauri_carbon", 2), ("elegoo_centauri_carbon_2", 1021)],
+)
+class TestStartRightAfterAnUpload:
+    @pytest.fixture(autouse=True)
+    def no_waits(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(elegoo_module, "_FILE_VISIBLE_WAIT_S", 0)
+
+    @pytest.mark.asyncio
+    async def test_starts_once_the_printer_sees_the_file(
+        self, model: str, missing: int
+    ) -> None:
+        printer = IndexingPrinter(model, missing, missing, 0)
+
+        assert await printer.client().start("cube.gcode") == {"ok": True}
+        assert printer.starts == 3
+
+    @pytest.mark.asyncio
+    async def test_gives_up_with_a_reason_that_proves_no_start(
+        self, model: str, missing: int
+    ) -> None:
+        printer = IndexingPrinter(model)
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await printer.client().start("cube.gcode")
+
+        assert error.value.code == FileRefusal.NOT_VISIBLE
+        assert printer.starts == 6
+
+    @pytest.mark.asyncio
+    async def test_a_lost_reply_after_a_missing_file_is_uncertain(
+        self, model: str, missing: int
+    ) -> None:
+        printer = IndexingPrinter(model, missing, ConnectionResetError("reset"))
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await printer.client().start("cube.gcode")
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert printer.starts == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("shown", "reason"),
+        [
+            pytest.param(PRINTING_CODE, StartRefusal.BUSY, id="printing"),
+            pytest.param(5, StartRefusal.BUSY, id="paused"),
+            pytest.param(99, StartRefusal.NOT_READY, id="unreadable"),
+        ],
+    )
+    async def test_never_repeats_a_start_on_a_printer_in_use(
+        self, model: str, missing: int, shown: int, reason: StartRefusal
+    ) -> None:
+        printer = IndexingPrinter(model, missing, 0)
+        printer.checks = [_status(shown)]
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await printer.client().start("cube.gcode")
+
+        assert error.value.code == reason
+        assert printer.starts == 1
+
+    @pytest.mark.asyncio
+    async def test_sends_nothing_more_to_a_printer_that_stops_answering(
+        self, model: str, missing: int
+    ) -> None:
+        printer = IndexingPrinter(model, missing, 0)
+        printer.checks = [PrinterError("connection closed")]
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await printer.client().start("cube.gcode")
+
+        assert error.value.code == StartRefusal.NO_ANSWER
+        assert printer.starts == 1
+
+
+class TestStartAnswersThatAreNeverRepeated:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ack", [1, 3, 4, 5, 6, 1021])
+    async def test_an_original_carbon_answer_with_another_meaning(
+        self, ack: int
+    ) -> None:
+        printer = IndexingPrinter("elegoo_centauri_carbon", ack, 0)
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await printer.client().start("cube.gcode")
+
+        assert error.value.code == "dispatch_outcome_unknown"
+        assert printer.starts == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("code", [2, 1003, 1009, 1026, 10210])
+    async def test_a_carbon_2_refusal_with_another_meaning(self, code: int) -> None:
+        printer = IndexingPrinter("elegoo_centauri_carbon_2", code, 0)
+
+        with pytest.raises(ElegooCentauriError, match=f"error_code={code}"):
+            await printer.client().start("cube.gcode")
+
+        assert printer.starts == 1
+
+    @pytest.mark.asyncio
+    async def test_a_first_answer_that_accepts_asks_nothing_else(self) -> None:
+        printer = IndexingPrinter("elegoo_centauri_carbon", 0)
+
+        await printer.client().start("cube.gcode")
+
+        assert printer.starts == 1
+        assert printer.questions == 0
 
 
 class TestPause:

@@ -1038,6 +1038,18 @@ describe("FleetQueuePanel", () => {
     expect(screen.getByText("Print outcome unknown")).toBeVisible();
   });
 
+  it.each([
+    ["printer_file_not_visible", "does not see this file yet"],
+    ["printer_file_list_too_large", "holds too many files"],
+  ])("says why a job refused with %s can be retried", async (error, reason) => {
+    renderQueuePanel({ jobs: [makeJob({ id: 17, state: "failed", error, retryable: true })] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByText(new RegExp(reason))).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
   describe("a job restored from a backup", () => {
     const restored = makeJob({
       id: 16,

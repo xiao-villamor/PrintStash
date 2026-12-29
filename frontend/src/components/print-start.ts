@@ -12,6 +12,8 @@ const REFUSED_BEFORE_START = new Set([
   "printer_not_ready",
   "printer_busy",
   "printer_did_not_answer",
+  "printer_file_not_visible",
+  "printer_file_list_too_large",
   "feed_spool_mapping_conflict",
   "dispatch_interrupted_before_start",
 ]);

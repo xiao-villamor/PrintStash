@@ -8,7 +8,7 @@ import type { updateFleetJob } from "@/lib/api";
 import { useUiLocale } from "@/lib/i18n";
 import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";
-import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
+import { isFileRefusal, queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import type { visibleQueue } from "@/lib/queue-lanes";
 import type { PrintJobRead } from "@/types";
 
@@ -232,6 +232,7 @@ export function QueueSection({
         {job.error === "dispatch_outcome_unknown" && (
           <small>{uiText("Print outcome unknown")}</small>
         )}
+        {job.error && isFileRefusal(job.error) && <small>{knownUiText(job.error)}</small>}
         {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
           <small>{uiText("Spool replaced")}</small>
         )}

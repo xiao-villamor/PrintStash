@@ -17,6 +17,9 @@ for published builds.
   by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
+- PrintStash does not start prints on a stock Creality printer with a CFS
+  connected. The changed Creality, Flashforge and Elegoo starts and the longer
+  wait for Klipper commands have not been tried on a printer.
 - Moonraker manual extrusion is available for the active primary extruder
   once Klipper reports it can extrude. Hardware limits can reduce available
   travel or extrusion below PrintStash's per-command limits. Klipper's

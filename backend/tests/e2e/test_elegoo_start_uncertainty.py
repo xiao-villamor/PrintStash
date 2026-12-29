@@ -20,6 +20,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 
 import httpx
+import printstash_core.printers.elegoo_centauri as elegoo_client
 import pycentauri.cc2 as cc2_transport
 import pycentauri.client as carbon_transport
 import pycentauri.upload as upload_transport
@@ -128,7 +129,7 @@ class Centauri:
 def centauri(
     api, superuser_headers, e2e_db, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Callable]:
-    """Queue one job; the fault applies to the first start command only."""
+    """Queue one job; each fault applies to one start command, in order."""
     monkeypatch.setitem(
         carbon_transport.Printer._request.__kwdefaults__, "timeout", REPLY_TIMEOUT_S
     )
@@ -150,7 +151,7 @@ def centauri(
 
         async def begin(
             variant: str,
-            fault: StartFault | None = None,
+            *faults: StartFault,
             first_push: FirstPush = FirstPush.AT_ONCE,
         ) -> Centauri:
             clock = [0.0]
@@ -162,13 +163,13 @@ def centauri(
             )
             carbon = start_cc1_server(
                 sim,
-                first_start=fault,
+                start_faults=faults,
                 after_answer=after_answer,
                 first_push=first_push,
             )
             stack.callback(carbon.stop)
             monkeypatch.setattr(carbon_transport, "WS_PORT", carbon.port)
-            broker = SimulatedCC2Broker(sim, first_start=fault)
+            broker = SimulatedCC2Broker(sim, start_faults=faults)
 
             async def connect(host: str, *, enable_control: bool = False, **_auth):
                 return await broker.connect(host, enable_control=enable_control)
@@ -295,6 +296,57 @@ class TestQueuedStart:
         assert job.state == PrintJobState.FAILED
         assert job.error == "dispatch_outcome_unknown"
         assert job.start_confirmed_at is None
+        assert printer.holds_printer()
+
+
+@pytest.mark.parametrize("variant", [CARBON, CARBON_2])
+class TestFileNotVisibleYet:
+    @pytest.fixture(autouse=True)
+    def short_waits(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(elegoo_client, "_FILE_VISIBLE_WAIT_S", 0.01)
+
+    @pytest.mark.asyncio
+    async def test_starts_once_when_the_file_shows_up(self, centauri, variant) -> None:
+        printer = await centauri(variant, *[StartFault.FILE_NOT_FOUND] * 2)
+
+        assert await printer.dispatch() == printer.job_id
+
+        assert printer.starts == ["standby"] * 3
+        assert printer.sim.state == "printing"
+        assert printer.job().state == PrintJobState.STARTED
+
+    @pytest.mark.asyncio
+    async def test_frees_the_printer_when_the_file_never_shows_up(
+        self, centauri, variant
+    ) -> None:
+        printer = await centauri(variant, *[StartFault.FILE_NOT_FOUND] * 6)
+        await printer.dispatch()
+        job = printer.job()
+        assert (job.state, job.error, job.retryable) == (
+            PrintJobState.FAILED,
+            "printer_file_not_visible",
+            True,
+        )
+        assert printer.sim.state == "standby"
+        assert not printer.holds_printer()
+
+        retry = await printer.retry()
+        await printer.dispatch()
+
+        assert retry.status_code == 200, retry.text
+        assert printer.starts == ["standby"] * 7
+        assert printer.job().state == PrintJobState.STARTED
+
+    @pytest.mark.asyncio
+    async def test_a_lost_reply_after_the_wait_holds_the_printer(
+        self, centauri, variant
+    ) -> None:
+        printer = await centauri(variant, StartFault.FILE_NOT_FOUND, StartFault.SILENCE)
+
+        await printer.dispatch()
+
+        assert printer.starts == ["standby"] * 2
+        assert printer.job().error == "dispatch_outcome_unknown"
         assert printer.holds_printer()
 
 

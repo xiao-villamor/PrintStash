@@ -10,7 +10,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from printstash_core.printers import PrintStage, ProviderError
+from printstash_core.printers import PrintCommandFailure, PrintStage, ProviderError
 from printstash_core.printers.bambu_controls import ControlRefusal, refuse
 from sqlmodel import Session, col, select
 
@@ -204,6 +204,27 @@ class TestPaused:
         report("paused")
 
         assert notices() == []
+
+    @pytest.mark.parametrize("second", ["pause", "resume"])
+    def test_a_press_refused_during_a_pause_leaves_that_pause_silent(
+        self, press, report, notices, second
+    ) -> None:
+        press("pause")
+        press(second, ProviderError("busy", code=PrintCommandFailure.IN_PROGRESS))
+
+        report("paused")
+
+        assert notices() == []
+
+    def test_a_pause_refused_during_a_resume_silences_nothing(
+        self, press, report, notices
+    ) -> None:
+        press("resume")
+        press("pause", ProviderError("busy", code=PrintCommandFailure.IN_PROGRESS))
+
+        report("paused")
+
+        assert len(notices()) == 1
 
     @pytest.mark.parametrize("seen", [True, False])
     def test_a_pause_after_a_resume_is_news(self, press, report, notices, seen) -> None:

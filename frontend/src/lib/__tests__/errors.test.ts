@@ -43,6 +43,25 @@ describe("getErrorMessage for Bambu refusals", () => {
   });
 });
 
+describe("getErrorMessage for print commands", () => {
+  it.each([
+    ["printer_command_in_progress", "still working"],
+    ["printer_command_unconfirmed", "Look at the printer"],
+  ])("explains %s", (code, words) => {
+    expect(getErrorMessage(code)).toContain(words);
+  });
+});
+
+describe("getErrorMessage for a file the printer could not find", () => {
+  it.each([
+    ["printer_file_not_visible", "does not see this file yet"],
+    ["printer_file_list_too_large", "Delete old files"],
+  ])("explains %s", (code, words) => {
+    expect(getErrorMessage(code)).toContain(words);
+    expect(getErrorMessage(code)).toContain("nothing was started");
+  });
+});
+
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
     expect(new ApiError(401, "not_authenticated", "").isAuthError).toBe(true);

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-from printstash_core.printers import StartRefusal
+from printstash_core.printers import FileRefusal, StartRefusal
 from printstash_core.printers.contracts import ProjectPrintClient
 from sqlmodel import Session, select
 
@@ -240,6 +240,7 @@ async def start_printer_file(
             code,
             kind=ErrorKind.CONFLICT
             if code in StartRefusal
+            or code in FileRefusal
             or code == dispatch_leases.REVISION_UNAVAILABLE
             or code.startswith("feed_")
             else ErrorKind.UPSTREAM,

@@ -6,8 +6,8 @@ pycentauri's request, reply and timeout code over ``SimulatedCC2Broker``, a
 stand-in for the paho client: its connect needs an MQTT registration plus an HTTP
 serial-number bootstrap. ``FakeCentauriConnection`` replaces the whole connection.
 
-``StartFault`` decides what happens to the first start command only, so a test can
-retry it against a printer that answers normally.
+``start_faults`` decides what happens to the first start commands, one fault each,
+so a test can retry against a printer that answers normally afterwards.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from types import SimpleNamespace
@@ -48,11 +48,18 @@ MAINBOARD_ID = "MOCK-CENTAURI-MAINBOARD"
 
 
 class StartFault(Enum):
-    """What the printer does with its first start command."""
+    """What the printer does with one start command."""
 
     CLOSE = auto()
     SILENCE = auto()
     REFUSE = auto()
+    FILE_NOT_FOUND = auto()
+
+
+def _fault_of_next(
+    faults: Sequence[StartFault], starts: Sequence[str]
+) -> StartFault | None:
+    return faults[len(starts)] if len(starts) < len(faults) else None
 
 
 class FirstPush(Enum):
@@ -101,7 +108,7 @@ class RunningCentauriServer:
 def start_cc1_server(
     sim: PrintSim,
     *,
-    first_start: StartFault | None = None,
+    start_faults: Sequence[StartFault] = (),
     after_answer: list[Callable[[], None]] | None = None,
     first_push: FirstPush = FirstPush.AT_ONCE,
     print_counters: dict[str, int] | None = None,
@@ -165,11 +172,13 @@ def start_cc1_server(
             command_data = data.get("Data", {})
             ack = 0
             if cmd == int(sdcp.Cmd.START_PRINT):
-                fault = first_start if not starts else None
+                fault = _fault_of_next(start_faults, starts)
                 sim.progress()
                 starts.append(sim.state)
                 if fault is StartFault.REFUSE:
                     ack = 1
+                elif fault is StartFault.FILE_NOT_FOUND:
+                    ack = 2
                 else:
                     sim.start(command_data["Filename"])
                 if fault is StartFault.CLOSE:
@@ -261,9 +270,14 @@ _CC2_STATUS = {
 class SimulatedCC2Broker:
     """The printer behind the broker: takes each publish and answers its topic."""
 
-    def __init__(self, sim: PrintSim, *, first_start: StartFault | None = None) -> None:
+    def __init__(
+        self,
+        sim: PrintSim,
+        *,
+        start_faults: Sequence[StartFault] = (),
+    ) -> None:
         self.sim = sim
-        self.first_start = first_start
+        self.start_faults = start_faults
         self.starts: list[str] = []
 
     async def connect(self, host: str, *, enable_control: bool = False) -> CC2Printer:
@@ -294,10 +308,12 @@ class SimulatedCC2Broker:
                 "print_status": {"filename": self.sim.filename},
             }
         if method == 1020:
-            fault = self.first_start if not self.starts else None
+            fault = _fault_of_next(self.start_faults, self.starts)
             self.starts.append(self.sim.state)
             if fault is StartFault.REFUSE:
                 return {"error_code": 1010}
+            if fault is StartFault.FILE_NOT_FOUND:
+                return {"error_code": 1021}
             self.sim.start(params["filename"])
             if fault is not None:
                 return None
