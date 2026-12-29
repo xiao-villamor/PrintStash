@@ -267,7 +267,7 @@ function MaterialSlot({
     loaded && slot.source !== "manual" && slot.presence_basis === "declared"
       ? uiText("materials.noSensorReading")
       : null,
-  ].filter((detail) => detail !== null);
+  ].filter(Boolean);
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       <span

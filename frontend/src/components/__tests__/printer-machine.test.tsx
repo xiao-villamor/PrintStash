@@ -113,6 +113,12 @@ describe("MachineMaterials with what a slot holds", () => {
     expect(slotText({})).toBe("Slot 1PLASample Maker");
   });
 
+  it("leaves out a brand the station reports as blank", () => {
+    renderDesk([boxSlot(1, { material_type: "PLA", material_brand: "" })]);
+
+    expect(screen.getByRole("listitem").querySelectorAll("span:empty")).toHaveLength(1);
+  });
+
   it("says when no sensor saw the spool", () => {
     expect(slotText({ presence_basis: "declared" })).toBe("Slot 1PLASample MakerNo sensor reading");
   });
