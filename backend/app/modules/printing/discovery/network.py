@@ -22,6 +22,8 @@ from printstash_core.printers.discovery.interfaces import (
     primary_host,
 )
 
+from app.core.config import PrinterDiscoveryNetwork, settings
+
 LISTEN_SECONDS = 16.0
 _MDNS_SECONDS = 5.0
 _BROADCAST_SECONDS = 3.0
@@ -60,10 +62,13 @@ class SystemNetwork:
         return [interface.host for interface in self._interfaces()]
 
     def mode(self) -> NetworkMode:
+        chosen = settings.printer_discovery_network
+        if chosen is not PrinterDiscoveryNetwork.AUTO:
+            return NetworkMode(chosen.value)
         return network_mode(self._interfaces(), containerised=in_container(os.environ))
 
     def own_range(self) -> IPv4Network | None:
-        if self.mode() is NetworkMode.BRIDGE:
+        if self.mode() is not NetworkMode.LOCAL:
             return None
         host = primary_host(self._interfaces())
         return None if host is None else range_around(host)

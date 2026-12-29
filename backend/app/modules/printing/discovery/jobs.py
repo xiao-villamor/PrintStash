@@ -1,8 +1,9 @@
 """The ``printing.discover`` Job: on a schedule, and when somebody looks for a printer.
 
-The subject says what a search covers. A schedule occurrence listens, and asks a range
-only where the administrator allowed that in the background; ``search/all`` does both;
-``search/<range>`` asks one range that was just allowed.
+The subject says what a search covers. ``search/announcements`` only listens.
+``search/all`` also asks every address of the known ranges, which a schedule occurrence
+does only where the administrator allowed it in the background. ``search/<range>`` asks
+one range that was just allowed.
 """
 
 from __future__ import annotations
@@ -29,23 +30,22 @@ from .search import ProbePlan, SearchPlan, Sightings, search
 
 _PREFIX = "search/"
 EVERYTHING = f"{_PREFIX}all"
+ANNOUNCEMENTS = f"{_PREFIX}announcements"
 _STORE_EVERY_SECONDS = 1.0
 _NAME_SECONDS = 3.0
 
 
-def subject_for(asked: IPv4Network | None) -> str:
-    return EVERYTHING if asked is None else f"{_PREFIX}{asked}"
+def range_subject(asked: IPv4Network) -> str:
+    return f"{_PREFIX}{asked}"
 
 
-def request_search(
-    session: Session, *, asked: IPv4Network | None, owner_user_id: int | None
-) -> str:
+def request_search(session: Session, subject: str, *, owner_user_id: int | None) -> str:
     """Record a search and commit it, or join the same one already under way."""
     try:
         job_id = work_service.request(
             session,
             definition=JobKind.PRINTING_DISCOVER,
-            subject_key=subject_for(asked),
+            subject_key=subject,
             owner_user_id=owner_user_id,
         )
         session.commit()
@@ -75,6 +75,8 @@ async def _addresses_of(names: list[str]) -> dict[str, str]:
 def _plan(
     session: Session, subject: str, own_range: IPv4Network | None, skip: frozenset[str]
 ) -> SearchPlan:
+    if subject == ANNOUNCEMENTS:
+        return SearchPlan(listen=True, probe=None)
     requested = subject.startswith(_PREFIX)
     if requested and subject != EVERYTHING:
         asked = (parse_lan_range(subject.removeprefix(_PREFIX)),)

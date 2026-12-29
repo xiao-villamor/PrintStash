@@ -33,6 +33,7 @@ _COLLECTION_OUTPUT = sys.stdout
 # can't create. `_data/` is gitignored, so this needs no cleanup.
 _TEST_STORAGE_ROOT = owned_storage_root(Path(__file__).parent / "_data", os.environ)
 os.environ["VAULT_DATA_ROOT"] = str(_TEST_STORAGE_ROOT)
+os.environ["VAULT_PRINTER_DISCOVERY_NETWORK"] = "off"
 for _override in (
     "VAULT_DATA_DIR",
     "VAULT_THUMB_DIR",

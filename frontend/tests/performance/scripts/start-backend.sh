@@ -8,6 +8,7 @@ rm -rf "$DATA_ROOT"
 mkdir -p "$DATA_ROOT"
 unset VAULT_DB_URL VAULT_DATA_DIR VAULT_THUMB_DIR VAULT_STAGING_DIR VAULT_BACKUP_DIR
 export VAULT_DATA_ROOT="$DATA_ROOT"
+export VAULT_PRINTER_DISCOVERY_NETWORK=off
 export VAULT_JWT_SECRET="startup-test-secret-at-least-32-bytes"
 export VAULT_SECRETS_KEY="startup-test-secrets-key"
 cd "$BACKEND_DIR"

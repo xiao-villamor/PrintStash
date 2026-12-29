@@ -41,6 +41,7 @@ class NetworkMode(StrEnum):
 
     LOCAL = "local"
     BRIDGE = "bridge"
+    OFF = "off"
 
 
 @dataclass(frozen=True)

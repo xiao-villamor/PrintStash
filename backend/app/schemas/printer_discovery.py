@@ -72,8 +72,11 @@ class DiscoveryRead(BaseModel):
 
 
 class DiscoveryScanCreate(BaseModel):
+    """Listen, and ask every address of the known ranges unless ``listen_only``."""
+
     model_config = ConfigDict(extra="forbid")
 
+    listen_only: bool = False
     range: str | None = Field(
         default=None,
         max_length=18,

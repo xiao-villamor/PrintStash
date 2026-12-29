@@ -68,6 +68,7 @@ def launch(api, root, check_owner, *, delivery):
         "VAULT_BGCODE_EXECUTABLE",
         "VAULT_CAMERA_GATEWAY_URL",
         "VAULT_JWT_SECRET",
+        "VAULT_PRINTER_DISCOVERY_NETWORK",
         "VAULT_SECRETS_KEY",
         "VAULT_RESTART_ENABLED",
         "VAULT_SETUP_MODE",
@@ -97,6 +98,7 @@ def launch(api, root, check_owner, *, delivery):
         if key.upper().startswith("VAULT_") and key not in allowed:
             del ENV[key]
     ENV["VAULT_DATA_ROOT"] = str(root)
+    ENV.setdefault("VAULT_PRINTER_DISCOVERY_NETWORK", "off")
     if ENV.get("VAULT_ANALYTICS_URL") != "duckdb:///analytics.duckdb":
         ENV.pop("VAULT_ANALYTICS_URL", None)
     for name in ("files", "thumbs", "staging", "backups"):

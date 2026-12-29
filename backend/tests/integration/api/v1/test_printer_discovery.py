@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from printstash_core.printers.discovery.interfaces import NetworkMode
 from sqlmodel import select
 
 from app.db.models import DiscoveryRange, Job
@@ -20,7 +21,7 @@ CHOICES = {
 
 @pytest.fixture
 def bridge():
-    fake = FakeNetwork(bridge=True, attached=("172.18.0.0/16",))
+    fake = FakeNetwork(kind=NetworkMode.BRIDGE, attached=("172.18.0.0/16",))
     network.bind(fake)
     return fake
 
@@ -142,6 +143,16 @@ class TestStartScan:
 
         assert (refused.status_code, refused.json()["detail"]) == (422, code)
         assert db_session.exec(select(DiscoveryRange)).all() == []
+        assert db_session.exec(select(Job)).all() == []
+
+    def test_refuses_to_search_where_the_deployment_turned_it_off(
+        self, client, auth_headers, db_session, lan
+    ):
+        lan.kind = NetworkMode.OFF
+
+        refused = client.post(f"{URL}/scan", json={}, headers=auth_headers)
+
+        assert (refused.status_code, refused.json()["detail"]) == (409, "discovery_off")
         assert db_session.exec(select(Job)).all() == []
 
     def test_refuses_a_fifth_range(self, client, auth_headers, bridge):

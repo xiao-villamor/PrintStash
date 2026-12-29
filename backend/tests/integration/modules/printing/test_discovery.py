@@ -12,8 +12,10 @@ from ipaddress import IPv4Network
 import pytest
 from printstash_core.printers import ProviderId
 from printstash_core.printers.discovery import DiscoveryMethod
+from printstash_core.printers.discovery.interfaces import NetworkMode
 from sqlmodel import Session, select
 
+from app.core.config import PrinterDiscoveryNetwork, _overlay
 from app.core.time import utcnow
 from app.db.models import (
     DiscoveredPrinter,
@@ -27,7 +29,12 @@ from app.db.models import (
     ProbeMode,
 )
 from app.modules.printing.discovery import choices, network, store
-from app.modules.printing.discovery.jobs import request_search
+from app.modules.printing.discovery.jobs import (
+    ANNOUNCEMENTS,
+    EVERYTHING,
+    range_subject,
+    request_search,
+)
 from app.modules.printing.discovery.search import MAX_PER_HOST, MAX_SIGHTINGS, Sightings
 from app.modules.work.reconciler import run_pass
 from tests.fakes.discovery_network import FakeNetwork, sighting
@@ -59,7 +66,7 @@ def look(db_session: Session, work_engine):
     def run(asked: str | None = None) -> Job:
         job_id = request_search(
             db_session,
-            asked=None if asked is None else IPv4Network(asked),
+            EVERYTHING if asked is None else range_subject(IPv4Network(asked)),
             owner_user_id=None,
         )
         work_engine.drain()
@@ -101,9 +108,19 @@ class TestSightings:
         assert heard.take() == []
 
 
+class TestSystemNetwork:
+    @pytest.mark.parametrize("chosen", ["local", "bridge", "off"])
+    def test_follows_the_deployment_setting(self, monkeypatch, chosen):
+        monkeypatch.setitem(
+            _overlay, "printer_discovery_network", PrinterDiscoveryNetwork(chosen)
+        )
+
+        assert network.SystemNetwork().mode() is NetworkMode(chosen)
+
+
 class TestSchedule:
     @pytest.fixture(autouse=True)
-    def configured(self, make_system_config, make_user):
+    def configured(self, make_system_config, make_user, lan):
         make_user("owner")
         make_system_config(configured_at=utcnow())
 
@@ -113,6 +130,11 @@ class TestSchedule:
     def test_stops_when_background_search_is_off(self, db_session):
         db_session.add(DiscoverySettings(background_enabled=False))
         db_session.commit()
+
+        assert choices.schedule(db_session) is None
+
+    def test_stops_where_the_deployment_turned_it_off(self, db_session, lan):
+        lan.kind = NetworkMode.OFF
 
         assert choices.schedule(db_session) is None
 
@@ -144,7 +166,7 @@ class TestSchedule:
 
 
 class TestScheduleBeforeSetup:
-    def test_waits_for_the_first_administrator(self, db_session):
+    def test_waits_for_the_first_administrator(self, db_session, lan):
         assert choices.schedule(db_session) is None
 
 
@@ -196,7 +218,7 @@ class TestSearch:
         assert "192.168.1.40" not in lan.probed
 
     def test_says_why_a_bridge_hears_nothing(self, db_session, lan, look):
-        lan.bridge, lan.own = True, None
+        lan.kind, lan.own = NetworkMode.BRIDGE, None
 
         look()
 
@@ -213,7 +235,7 @@ class TestSearch:
         }
 
     def test_searches_an_allowed_range_from_a_bridge(self, db_session, lan, look):
-        lan.bridge, lan.own = True, None
+        lan.kind, lan.own = NetworkMode.BRIDGE, None
         lan.answers = [sighting()]
         choices.remember_range(db_session, IPv4Network(HOME))
         db_session.commit()
@@ -235,9 +257,15 @@ class TestSearch:
         assert failed.reason.value == "socket_unavailable"
 
     def test_joins_a_search_already_waiting(self, db_session, lan):
-        first = request_search(db_session, asked=None, owner_user_id=None)
+        first = request_search(db_session, EVERYTHING, owner_user_id=None)
 
-        assert request_search(db_session, asked=None, owner_user_id=None) == first
+        assert request_search(db_session, EVERYTHING, owner_user_id=None) == first
+
+    def test_only_listens_when_the_panel_opens(self, db_session, lan, work_engine):
+        request_search(db_session, ANNOUNCEMENTS, owner_user_id=None)
+        work_engine.drain()
+
+        assert set(lan.ran) == set(DiscoveryMethod) - {DiscoveryMethod.NETWORK_PROBE}
 
 
 class TestExpiry:

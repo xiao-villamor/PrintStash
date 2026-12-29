@@ -706,6 +706,7 @@ async function main() {
       PLAYWRIGHT_REAL_EXTRA_PORTS: "",
       PLAYWRIGHT_REAL_DATA_DIR: dataRoot,
       VAULT_SETUP_MODE: "trusted_network",
+      VAULT_PRINTER_DISCOVERY_NETWORK: "off",
     },
   });
   backend.stderr.on("data", (chunk) => process.stderr.write(`[backend] ${chunk}`));

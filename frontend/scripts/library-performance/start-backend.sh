@@ -10,6 +10,7 @@ case "$CORPUS" in
 esac
 # This launcher never reads or resets a caller-supplied data root.
 export VAULT_DATA_ROOT="$FRONTEND_DIR/.startup-results/library-acceptance/$CORPUS"
+export VAULT_PRINTER_DISCOVERY_NETWORK=off
 unset VAULT_DB_URL VAULT_DATA_DIR VAULT_THUMB_DIR VAULT_STAGING_DIR VAULT_BACKUP_DIR
 export VAULT_JWT_SECRET="performance-fixture-secret-at-least-32-bytes"
 export VAULT_SECRETS_KEY="performance-fixture-secrets-key"

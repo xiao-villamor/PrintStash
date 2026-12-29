@@ -42,7 +42,7 @@ class FakeNetwork:
     """``answers`` are heard by the detector each one names."""
 
     answers: list[PrinterSighting] = field(default_factory=list)
-    bridge: bool = False
+    kind: NetworkMode = NetworkMode.LOCAL
     own: str | None = None
     attached: tuple[str, ...] = ()
     broken: frozenset[DiscoveryMethod] = frozenset()
@@ -50,7 +50,7 @@ class FakeNetwork:
     ran: list[DiscoveryMethod] = field(default_factory=list)
 
     def mode(self) -> NetworkMode:
-        return NetworkMode.BRIDGE if self.bridge else NetworkMode.LOCAL
+        return self.kind
 
     def own_range(self) -> IPv4Network | None:
         return None if self.own is None else IPv4Network(self.own)

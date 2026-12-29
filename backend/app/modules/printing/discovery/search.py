@@ -121,7 +121,7 @@ async def search(
         (DiscoveryMethod.MDNS, network.browse_mdns),
         (DiscoveryMethod.ELEGOO_BROADCAST, network.call_elegoo),
     )
-    bridged = plan.listen and network.mode() is NetworkMode.BRIDGE
+    bridged = plan.listen and network.mode() is not NetworkMode.LOCAL
     for method, detector in listeners if plan.listen else ():
         if bridged:
             skipped.append(

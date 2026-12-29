@@ -9,6 +9,7 @@ from printstash_core.printers.discovery import (
     parse_lan_range,
     range_around,
 )
+from printstash_core.printers.discovery.interfaces import NetworkMode
 from sqlmodel import Session, select
 
 from app.core.http import get_or_404
@@ -17,7 +18,12 @@ from app.core.time import utcnow
 from app.db.models import DiscoveredPrinter, DiscoveryDetector, Job, JobKind, User
 from app.db.session import get_session
 from app.modules.printing.discovery import choices, network, store
-from app.modules.printing.discovery.jobs import request_search
+from app.modules.printing.discovery.jobs import (
+    ANNOUNCEMENTS,
+    EVERYTHING,
+    range_subject,
+    request_search,
+)
 from app.modules.work.jobs import active_job_predicate
 from app.schemas.printer_discovery import (
     DetectorRead,
@@ -105,13 +111,16 @@ def start_scan(
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> DiscoveryScanAccepted:
-    asked = None
+    if network.current().mode() is NetworkMode.OFF:
+        raise HTTPException(status_code=409, detail="discovery_off")
+    subject = ANNOUNCEMENTS if body.listen_only else EVERYTHING
     if body.range is not None:
         if not choices.may_probe(session, requested=True):
             raise HTTPException(status_code=409, detail="discovery_probe_disabled")
         try:
             asked = parse_lan_range(body.range)
             choices.remember_range(session, asked)
+            subject = range_subject(asked)
         except LanRangeError as exc:
             raise HTTPException(status_code=422, detail=exc.problem.value) from exc
         except choices.RangesFull as exc:
@@ -119,7 +128,7 @@ def start_scan(
                 status_code=409, detail="discovery_ranges_full"
             ) from exc
         session.commit()
-    job_id = request_search(session, asked=asked, owner_user_id=current_user.id)
+    job_id = request_search(session, subject, owner_user_id=current_user.id)
     return DiscoveryScanAccepted(job_id=job_id)
 
 

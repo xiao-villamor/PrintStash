@@ -11436,7 +11436,13 @@
       },
       "DiscoveryScanCreate": {
         "additionalProperties": false,
+        "description": "Listen, and ask every address of the known ranges unless ``listen_only``.",
         "properties": {
+          "listen_only": {
+            "default": false,
+            "title": "Listen Only",
+            "type": "boolean"
+          },
           "range": {
             "anyOf": [
               {
@@ -26794,7 +26800,8 @@
         "description": "Whether announcements from the home network can arrive.",
         "enum": [
           "local",
-          "bridge"
+          "bridge",
+          "off"
         ],
         "title": "NetworkMode",
         "type": "string"
