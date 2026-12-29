@@ -33,6 +33,8 @@ class Quirk(Enum):
     CONFIRMATION_LOST = auto()
     FALSE_FAILURE = auto()
     CUT_UPLOAD = auto()
+    FULL = auto()
+    NO_DRIVE = auto()
     CUT_DOWNLOAD = auto()
     DELETION_ANSWER_LOST = auto()
     ONLY_RESUMED_SESSIONS = auto()
@@ -149,6 +151,9 @@ class _Session(socketserver.StreamRequestHandler):
     def do_stor(self, path: str) -> bool | None:
         card = self.server.card
         received = bytearray()
+        if Quirk.NO_DRIVE in card.quirks:
+            self.reply("553 could not create file")
+            return None
         with self.data() as data:
             if Quirk.ONLY_RESUMED_SESSIONS in card.quirks and not data.session_reused:
                 self.reply("522 session reuse required")
@@ -161,6 +166,10 @@ class _Session(socketserver.StreamRequestHandler):
             card.files[path] = bytes(received)
             if Quirk.SILENT_GOODBYE in card.quirks:
                 time.sleep(0.3)
+        if Quirk.FULL in card.quirks:
+            card.files[path] = bytes(received[: len(received) // 2])
+            self.reply("452 no space left")
+            return None
         if Quirk.CONFIRMATION_LOST in card.quirks:
             return False
         if Quirk.FALSE_FAILURE in card.quirks:

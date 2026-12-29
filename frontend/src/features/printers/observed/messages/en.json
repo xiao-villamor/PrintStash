@@ -123,7 +123,7 @@
   "remedy.provider_authentication_failed": "The printer refused the saved password or key. Enter the current one in the printer settings.",
   "remedy.bambu_access_code": "The printer refused the access code. Read the current one on the printer's screen, in its network settings, and enter it in the printer settings here.",
   "remedy.bambu_serial_mismatch": "Another printer answers at this address. Check the serial number and the address in the printer settings.",
-  "remedy.bambu_developer_mode_off": "PrintStash can watch this printer but not send it prints. To print from PrintStash, turn on LAN Only and Developer Mode on the printer.",
+  "remedy.bambu_developer_mode_off": "PrintStash can watch this printer but not start prints on it. Turn on LAN Only and Developer Mode on the printer, or send the file and start it on the printer’s screen.",
   "remedy.provider_timeout": "The printer took too long to answer. Check its network signal and run the checks again.",
   "remedy.provider_transport_error": "The connection broke before the printer answered. Check that it is on and that the address is right, then run the checks again.",
   "remedy.provider_invalid_response": "The answer is not what this kind of printer sends. Check the connection type and the address.",

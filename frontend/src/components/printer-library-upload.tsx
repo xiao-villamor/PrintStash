@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
+import { startsOnItsScreen } from "@/features/printers/bambu";
 import {
   isSlicedRevision,
   printFormat,
@@ -189,6 +190,9 @@ export function PrinterLibraryUpload({
               </label>
             ))}
         </fieldset>
+        {startsOnItsScreen(printer) && (
+          <p className="text-sm">{uiText("printers.startOnItsScreen")}</p>
+        )}
         {busy && (
           <p role="status" className="text-sm">
             {uiText("Uploading file to printer…")}

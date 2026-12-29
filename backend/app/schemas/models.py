@@ -293,6 +293,10 @@ class ModelPrintJobRead(BaseModel):
     finish_photo_id: int | None = None
     review: PrintReviewRead | None = None
     can_review: bool = False
+    only_sent: bool = Field(
+        default=False,
+        description="The file went to the printer and this job never asked for a print.",
+    )
     started_at: Optional[UtcInstant] = None
     finished_at: Optional[UtcInstant] = None
     created_at: UtcInstant

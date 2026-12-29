@@ -373,6 +373,7 @@
     "app/modules/printing/revision_names.py",
     "app/modules/printing/run_continuity.py",
     "app/modules/printing/run_matching.py",
+    "app/modules/printing/sent_files.py",
     "app/modules/printing/slicer_prints.py",
     "app/modules/printing/slicer_queue.py",
     "app/modules/printing/start_evidence.py",

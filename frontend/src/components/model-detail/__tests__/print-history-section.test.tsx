@@ -82,6 +82,7 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     finish_photo_id: null,
     review: null,
     can_review: false,
+    only_sent: false,
     started_at: FROZEN_NOW,
     finished_at: FROZEN_NOW,
     created_at: FROZEN_NOW,
@@ -240,6 +241,15 @@ describe("PrintHistorySection", () => {
       expect(await screen.findAllByText(/Voron/)).not.toHaveLength(0);
       expect(screen.getByRole("heading", { name: /Print history · 1/ })).toBeVisible();
       expect(screen.getByText("Success")).toBeVisible();
+    });
+
+    it.each([
+      { only_sent: true, notes: 1 },
+      { only_sent: false, notes: 0 },
+    ])("notes a file that only went to the printer: $only_sent", ({ only_sent, notes }) => {
+      renderHistory({ jobs: [aPrintJob({ only_sent })] });
+
+      expect(screen.queryAllByText(/No print start recorded/)).toHaveLength(notes);
     });
 
     it("says so when nothing has been printed", async () => {

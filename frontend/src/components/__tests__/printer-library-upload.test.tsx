@@ -156,6 +156,38 @@ describe("Upload from library", () => {
     expect(screen.getByRole("button", { name: "Upload file" })).toBeEnabled();
   });
 
+  it.each([
+    ["bambu_lan", 1],
+    ["moonraker", 0],
+  ] as const)("says where a file sent to a %s printer is started", (provider, lines) => {
+    renderApp(
+      <PrinterLibraryUpload
+        printer={{ ...printer, provider }}
+        onClose={() => {}}
+        onUploaded={() => {}}
+      />,
+      { routes: routes() },
+    );
+    expect(screen.queryAllByText("Start the print on the printer’s screen.")).toHaveLength(lines);
+  });
+
+  it("says that the memory card is full and keeps the choice", async () => {
+    const user = userEvent.setup();
+    renderApp(files({ ...printer, provider: "bambu_lan" }), {
+      routes: {
+        ...routes(),
+        "POST /api/v1/printers/8/send": json({ detail: "bambu_ftps_storage_full" }, 502),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Upload from library" }));
+    await choose(user);
+    await user.click(screen.getByRole("button", { name: "Upload file" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("no space left for this file");
+    expect(screen.queryByText("Uploaded bracket__saved.gcode")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload file" })).toBeEnabled();
+  });
+
   it("offers upload on a provider without inventory", () => {
     renderApp(
       files(

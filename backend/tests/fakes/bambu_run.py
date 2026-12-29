@@ -40,6 +40,7 @@ class SentJob:
     layers: int = 40
     project: str | None = None
     """The ID its prints share, or None for one of its own."""
+    plate: int = 1
 
     @property
     def file(self) -> str:
@@ -63,6 +64,8 @@ class BambuRun:
     previous: SentJob
     ended: str = "FINISH"
     code: int = 0
+    functions: str | None = None
+    """The ``fun`` field, which carries Developer Mode, or None if not reported."""
     reports: list[dict[str, Any]] = field(default_factory=list)
     listeners: list[Callable[[dict[str, Any]], None]] = field(default_factory=list)
 
@@ -79,6 +82,8 @@ class BambuRun:
             "hms": [],
             **self.previous.names(),
         }
+        if self.functions is not None:
+            self._values["fun"] = self.functions
         self._job = self.previous
         self.full()
 
@@ -89,7 +94,7 @@ class BambuRun:
     def _file(self, job: SentJob, *, ended: bool = False) -> str:
         if self._sends_changes:
             return "" if ended else job.file
-        return "/data/Metadata/plate_1.gcode"
+        return f"/data/Metadata/plate_{job.plate}.gcode"
 
     def _tell(self, **report: Any) -> None:
         self.reports.append({"print": report})
@@ -147,6 +152,34 @@ class BambuRun:
         """A print chosen on the screen, which no ``project_file`` announces."""
         self._job = job
         self.prepare()
+
+    def start_from_card(
+        self, file: str, *, plate: int = 1, title: str | None = None
+    ) -> None:
+        """A file of the memory card, chosen on the screen.
+
+        A P1 or A1 names only the file. An X2 or H2 first tells its address and
+        then shows the project's title, or the file's name when it has none.
+        """
+        name = file.removesuffix(".3mf").removesuffix(".gcode")
+        self._job = SentJob(name, plate=plate)
+        shown = {
+            **self._job.names(),
+            "subtask_name": title or name,
+            "gcode_file": self._file(self._job),
+        }
+        if self._sends_changes:
+            shown |= {"subtask_name": file, "gcode_file": file}
+        else:
+            shown["task_id"] = "7"
+            self._tell(
+                command="project_file",
+                sequence_id="0",
+                param=f"Metadata/plate_{plate}.gcode",
+                url=f"file:///media/usb0/cache/{file}",
+                subtask_name="",
+            )
+        self.change(gcode_state="PREPARE", **shown)
 
     def start_naming_only_the_file(self, job: SentJob) -> None:
         """An A1 prepares a print with its file and leaves out the job name."""

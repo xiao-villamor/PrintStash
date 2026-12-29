@@ -454,6 +454,24 @@ describe("SendToQueue", () => {
     expect(enqueueFleetJob).not.toHaveBeenCalled();
   });
 
+  describe("a file sent without a start", () => {
+    const line = "Start the print on the printer’s screen.";
+
+    it("says where a Bambu print is started until a start is chosen", async () => {
+      renderPanel({ open: true, printers: [{ ...printer, provider: "bambu_lan" }] });
+      expect(screen.getByText(line)).toBeVisible();
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+
+      expect(screen.queryByText(line)).not.toBeInTheDocument();
+    });
+
+    it("says nothing about the screen of another printer", () => {
+      renderPanel({ open: true });
+      expect(screen.queryByText(line)).not.toBeInTheDocument();
+    });
+  });
+
   describe("a printer with a print in the way", () => {
     const reason =
       "Printing or paused: Farm printer. Send without starting, or add the job to the queue to print it afterwards.";

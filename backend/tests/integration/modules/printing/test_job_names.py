@@ -112,8 +112,26 @@ class TestDisplayName:
                     "external_subtask_id": "1501",
                     "external_display_name": f"cube__vault-f{{own}}-{SHA}.gcode.3mf",
                 },
+                "花盆.gcode.3mf",
+                id="an-upload-of-ours-started-on-the-screen",
+            ),
+            pytest.param(
+                "plate_1.gcode",
+                {
+                    "external_task_id": "7",
+                    "external_display_name": f"cube__vault-f{{own}}-{SHA}",
+                },
+                "花盆.gcode.3mf",
+                id="an-upload-of-ours-named-without-its-ending",
+            ),
+            pytest.param(
+                "plate_1.gcode",
+                {
+                    "external_task_id": "7",
+                    "external_display_name": f"cube__vault-f9999-{SHA}.gcode.3mf",
+                },
                 "cube.gcode.3mf",
-                id="an-upload-of-ours-printed-again",
+                id="an-upload-nobody-recognized",
             ),
             pytest.param(
                 f"cube__vault-f{{own}}-{SHA}.gcode.3mf",

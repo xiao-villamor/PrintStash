@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
-from ftplib import FTP, FTP_TLS, error_perm, error_temp
+from ftplib import FTP, FTP_TLS, all_errors, error_perm, error_temp
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -26,6 +26,12 @@ _CONSTRUCTOR_TIMEOUT = -999
 _GOODBYE_SECONDS = 5
 _CONFIRMATION_SECONDS = 90
 DELETION_UNKNOWN = "bambu_file_deletion_unknown"
+_REFUSED_UPLOADS = {
+    "452": "bambu_ftps_storage_full",
+    "552": "bambu_ftps_storage_full",
+    "550": "bambu_ftps_storage_unavailable",
+    "553": "bambu_ftps_storage_unavailable",
+}
 
 
 class CardFolder(StrEnum):
@@ -314,6 +320,20 @@ def _unconfirmed(exc: Exception) -> bool:
     return isinstance(exc, (OSError, EOFError))
 
 
+def _refused_upload(exc: Exception) -> ProviderError | None:
+    """Name the refusals that only make sense for a file being stored."""
+    if not isinstance(exc, (error_perm, error_temp)):
+        return None
+    code = _REFUSED_UPLOADS.get(str(exc)[:3])
+    return None if code is None else ftps_error(code, action_code=code)
+
+
+def _discard(ftp: FTP_TLS, part: str) -> None:
+    """Give back the space of an upload that failed, when the printer allows it."""
+    with suppress(*all_errors):
+        ftp.delete(part)
+
+
 def store_in_cache(
     connect: Callable[[], FTP_TLS],
     disconnect: Callable[[FTP_TLS], None],
@@ -344,6 +364,9 @@ def store_in_cache(
             return
         except Exception as exc:
             if not _unconfirmed(exc):
+                _discard(ftp, part)
+                if (refused := _refused_upload(exc)) is not None:
+                    raise refused from exc
                 raise
             failure = exc
         finally:
@@ -356,6 +379,7 @@ def store_in_cache(
         if _size(ftp, part) == expected:
             ftp.rename(part, final)
         elif not verified or _size(ftp, final) != expected:
+            _discard(ftp, part)
             raise failure
     finally:
         disconnect(ftp)

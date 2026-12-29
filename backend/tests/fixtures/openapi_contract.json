@@ -26129,6 +26129,12 @@
           "metadata": {
             "$ref": "#/components/schemas/PrintJobReportedMetadataRead"
           },
+          "only_sent": {
+            "default": false,
+            "description": "The file went to the printer and this job never asked for a print.",
+            "title": "Only Sent",
+            "type": "boolean"
+          },
           "planned_spools": {
             "items": {
               "$ref": "#/components/schemas/PlannedSpoolRead"
