@@ -2,12 +2,13 @@
 import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { usePrinterResources } from "../../queries";
+import { useFinishPhotoArrival, usePrinterResources } from "../../queries";
 import { aPrinter, aPrintJob } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 
 function Photo({ photographsFinish }: { photographsFinish: boolean }) {
-  const { jobs } = usePrinterResources(4, undefined, { inspection: null, photographsFinish });
+  const { jobs } = usePrinterResources(4, undefined, null);
+  useFinishPhotoArrival(4, photographsFinish);
   return <output aria-label="Photo">{jobs.map((job) => job.finish_photo_id ?? "none")}</output>;
 }
 

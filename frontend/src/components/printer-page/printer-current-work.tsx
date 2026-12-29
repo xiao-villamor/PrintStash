@@ -12,6 +12,7 @@ import { formatDuration, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { knownUiText, uiText } from "@/lib/locale";
+import { cn } from "@/lib/utils";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
 import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
@@ -174,8 +175,9 @@ export function PrinterCurrentWork({
 }) {
   const { access, capabilities, provider } = printer;
   const bambu = provider === "bambu_lan";
-  const lastTitle = last && identifyPrintJob(last, inventory).title;
-  const lastPhoto = last ? finishPhotoOf(last, last.printer_id, lastTitle ?? "") : null;
+  const finished = !bambu && !activeState ? last : undefined;
+  const lastTitle = finished && identifyPrintJob(finished, inventory).title;
+  const lastPhoto = finished ? finishPhotoOf(finished, finished.printer_id, lastTitle ?? "") : null;
   const browseFiles = capabilities.can_list_files && (
     <Button variant="outline" size="xs" onClick={() => tabs.open("files")}>
       {uiText("Browse files")}
@@ -194,7 +196,7 @@ export function PrinterCurrentWork({
         </span>
       </div>
       <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
+        <div className={cn("min-w-0", finished && "grow basis-64")}>
           <p className="break-words text-base font-semibold">
             {activeState
               ? (running?.title ?? uiText("Print name not reported"))
@@ -205,9 +207,9 @@ export function PrinterCurrentWork({
           {running && running.title !== running.filename && (
             <p className="break-all text-xs text-muted-foreground">{running.filename}</p>
           )}
-          {!bambu && !activeState && last && (
+          {finished && (
             <p className="break-words text-xs text-muted-foreground">
-              {uiText("Last job")} · {lastTitle} · {knownUiText(last.state)}
+              {uiText("Last job")} · {lastTitle} · {knownUiText(finished.state)}
             </p>
           )}
         </div>
@@ -231,10 +233,15 @@ export function PrinterCurrentWork({
           )}
         </div>
       </div>
-      {!bambu && !activeState && last && (lastPhoto || last.can_review || last.review) && (
+      {finished && (lastPhoto || finished.can_review || finished.review) && (
         <div className="printer-current-work-row flex flex-wrap items-center gap-3">
           <PrintPhoto photo={lastPhoto} className="w-32" />
-          <PrintReviewControl key={last.id} job={last} modelId={last.model_id} variant="prompt" />
+          <PrintReviewControl
+            key={finished.id}
+            job={finished}
+            modelId={finished.model_id}
+            variant="prompt"
+          />
         </div>
       )}
       <CommandReceipt receipt={commands.receipts.job} pending={commands.pending === "job"} />

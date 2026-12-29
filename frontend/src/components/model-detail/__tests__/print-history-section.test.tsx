@@ -228,6 +228,25 @@ describe("PrintHistorySection", () => {
       expect(row.getByRole("button", { name: "Did it come out well?" })).toBeVisible();
     });
 
+    it("states the cause of a badly judged print once", async () => {
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            failure_category: "layer_shift",
+            review: {
+              verdict: "bad",
+              failure_category: "layer_shift",
+              reviewed_at: FROZEN_NOW,
+            },
+            can_review: true,
+          }),
+        ],
+      });
+
+      const row = within(await screen.findByRole("article"));
+      expect(row.getAllByRole("button", { name: /Layer shift/ })).toHaveLength(1);
+    });
+
     it("leaves a print without a photo as it was", async () => {
       renderHistory({ jobs: [aPrintJob()] });
 

@@ -688,10 +688,19 @@ export function PrintHistorySection({
                     key={job.id}
                     className="flex flex-wrap items-start gap-3 border-t border-border px-3.5 py-3 text-sm first:border-t-0"
                   >
-                    <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
-                      <span aria-hidden className={`size-2 shrink-0 rounded-full ${outcomeDot}`} />
-                      {job.state === "completed" ? uiText("Success") : present.label}
-                    </Badge>
+                    <div className="flex flex-col items-start gap-2">
+                      <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
+                        <span
+                          aria-hidden
+                          className={`size-2 shrink-0 rounded-full ${outcomeDot}`}
+                        />
+                        {job.state === "completed" ? uiText("Success") : present.label}
+                      </Badge>
+                      <PrintPhoto
+                        photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
+                        className="w-24"
+                      />
+                    </div>
                     <div className="flex min-w-0 flex-1 basis-52 flex-col gap-1 wrap-anywhere">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="break-words">
@@ -746,8 +755,10 @@ export function PrintHistorySection({
                       />
                       {job.production_cost && <PrintJobCost cost={job.production_cost} />}
                       <PrintJobSpools planned={job.planned_spools} reported={job.reported_spools} />
-                      <PrintReviewControl job={job} modelId={modelId} variant="compact" />
-                      {job.failure_category && (
+                      <div className="self-start empty:hidden">
+                        <PrintReviewControl job={job} modelId={modelId} variant="compact" />
+                      </div>
+                      {job.failure_category && !job.review && (
                         <PrintFailureCategoryControl
                           jobId={job.id}
                           category={job.failure_category}
@@ -760,10 +771,6 @@ export function PrintHistorySection({
                         </p>
                       )}
                     </div>
-                    <PrintPhoto
-                      photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
-                      className="w-28"
-                    />
                   </article>
                 );
               })

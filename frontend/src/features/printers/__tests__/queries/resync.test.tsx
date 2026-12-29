@@ -16,10 +16,7 @@ class Socket implements EventSocket {
 }
 
 function History() {
-  const { jobs } = usePrinterResources(4, undefined, {
-    inspection: null,
-    photographsFinish: false,
-  });
+  const { jobs } = usePrinterResources(4, undefined, null);
   return <output aria-label="History">{jobs.map((job) => job.state).join(",")}</output>;
 }
 

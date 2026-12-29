@@ -127,7 +127,7 @@ export function PrintReviewControl({
     <>
       {review ? (
         <Button
-          className="h-auto min-h-6 max-w-full self-start whitespace-normal py-0.5 text-left"
+          className="h-auto min-h-6 max-w-full whitespace-normal py-0.5 text-left"
           size="xs"
           variant="outline"
           ref={control}
@@ -138,13 +138,7 @@ export function PrintReviewControl({
           <Pencil aria-hidden className="size-3" />
         </Button>
       ) : variant === "compact" ? (
-        <Button
-          ref={control}
-          className="self-start"
-          size="xs"
-          variant="outline"
-          onClick={() => edit(null)}
-        >
+        <Button ref={control} size="xs" variant="outline" onClick={() => edit(null)}>
           {uiText("Did it come out well?")}
         </Button>
       ) : (

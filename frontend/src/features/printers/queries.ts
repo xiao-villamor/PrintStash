@@ -222,6 +222,16 @@ function awaitsFinishPhoto(jobs: readonly PrintJobRead[] | undefined, now: numbe
   );
 }
 
+/** Reads the jobs again until the photo of a print that just ended is there. */
+export function useFinishPhotoArrival(id: number, photographsFinish: boolean) {
+  useQuery({
+    ...printerJobsOptions(id),
+    enabled: photographsFinish,
+    refetchInterval: ({ state }) =>
+      awaitsFinishPhoto(state.data, Date.now()) ? PHOTO_REFRESH_MS : false,
+  });
+}
+
 export function printerFilesOptions(id: number) {
   return queryOptions({
     queryKey: printerKeys.files(id),
@@ -248,10 +258,7 @@ export function printerConfigOptions(id: number) {
 export function usePrinterResources(
   id: number,
   initialPrinter: PrinterRead | undefined,
-  {
-    inspection,
-    photographsFinish,
-  }: { inspection: "config" | "diagnostics" | null; photographsFinish: boolean },
+  inspection: "config" | "diagnostics" | null,
 ) {
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
   const [initialSession] = useState(session);
@@ -269,12 +276,7 @@ export function usePrinterResources(
     (detail.error.status === 403 || detail.error.status === 404);
   const allowed = enabled && !accessDenied;
   const printer = allowed ? (detail.data ?? null) : null;
-  const jobs = useQuery({
-    ...printerJobsOptions(id),
-    enabled: allowed,
-    refetchInterval: ({ state }) =>
-      photographsFinish && awaitsFinishPhoto(state.data, Date.now()) ? PHOTO_REFRESH_MS : false,
-  });
+  const jobs = useQuery({ ...printerJobsOptions(id), enabled: allowed });
   const files = useQuery({ ...printerFilesOptions(id), enabled: allowed });
   const canAdmin = allowed && Boolean(printer?.access.can_admin);
   const diagnostics = useQuery({
