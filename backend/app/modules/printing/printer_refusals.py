@@ -49,9 +49,13 @@ def require_startable(printer: Printer) -> None:
 
 
 def reports_an_error(printer: Printer) -> bool:
-    """Whether an error a person must clear is all that keeps this printer from work."""
+    """Whether an error a person must clear is all that keeps this printer from work.
+
+    ``last_error`` says why PrintStash cannot talk to it, which nobody clears there.
+    """
     return (
         printer.status is PrinterStatus.ERROR
+        and printer.last_error is None
         and not printer.drain_mode
         and start_block_of(printer) is None
     )
