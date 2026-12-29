@@ -49,6 +49,7 @@ from app.modules.printing.printer_reports import (
 from app.modules.printing.start_evidence import (
     RunAge,
     confirmed_start_owns_run,
+    last_run_before,
     proves_own_run,
     recorded_run_age,
     reported_run_age,
@@ -56,11 +57,18 @@ from app.modules.printing.start_evidence import (
 
 OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
 _ACTIVE_REPORT_STATES = ("printing", "paused")
+_RESTING_STATES = ("standby", "idle", "ready")
 _UNFINISHED_JOB_STATES = (
     PrintJobState.UPLOADING,
     PrintJobState.STARTED,
     *OBSERVED_ACTIVE_JOB_STATES,
 )
+
+NEXT_RUN_NAMED_FOR = timedelta(minutes=5)
+"""How long a Bambu printer can name an accepted print and still show the last one.
+
+The longest wait in a published recording is three and a half minutes.
+"""
 
 PendingStart = tuple[int, datetime]
 StartIntent = Callable[[PrintJob], bool]
@@ -113,6 +121,7 @@ class RunReport:
     pending_invalidated: bool
     pending_terminal: bool
     resume_active: bool
+    first_seen_over: bool
 
     @classmethod
     def from_print_stats(
@@ -142,6 +151,7 @@ class RunReport:
             is True,
             pending_terminal=print_stats.get("_moonraker_pending_terminal") is True,
             resume_active=print_stats.get("_moonraker_resume_active") is True,
+            first_seen_over=print_stats.get("run_first_seen_over") is True,
         )
 
     @property
@@ -326,6 +336,42 @@ def _can_resume_moonraker_job(job: PrintJob, report: RunReport) -> bool:
         and confirmed is not None
         and ensure_utc(requested) <= ensure_utc(confirmed) <= ensure_utc(now)
         and (reported.started_at is None or proves_own_run(job, reported, before=now))
+    )
+
+
+def may_show_the_run_before(job: PrintJob, report: RunReport) -> bool:
+    """Whether a result under ``job``'s name can be how the print before it ended.
+
+    A Bambu printer names the next print minutes before it begins it. Seen from
+    the start of a connection, that looks like a print which ran and ended while
+    nobody was listening. It matters only for a sent job never seen printing.
+    """
+    return (
+        report.bambu
+        and report.first_seen_over
+        and not report.active
+        and job.state in (PrintJobState.UPLOADING, PrintJobState.STARTED)
+        and job.start_requested_at is not None
+    )
+
+
+def too_soon_to_end(job: PrintJob, report: RunReport, estimated_s: int | None) -> bool:
+    """Whether ``job`` was sent too recently for this result to be its own.
+
+    A completed print took its time. Half the slicer's estimate leaves room for
+    the fastest speed profile, which is 1.66 times the normal one. A failure can
+    come at any moment, so it waits only while the printer may still show the
+    print before, and only when that one did not end well.
+    """
+    assert job.start_requested_at is not None
+    since = ensure_utc(report.observed_at) - ensure_utc(job.start_requested_at)
+    if report.state == "complete":
+        return since < max(
+            NEXT_RUN_NAMED_FOR, timedelta(seconds=(estimated_s or 0) / 2)
+        )
+    before = last_run_before(job)
+    return since < NEXT_RUN_NAMED_FOR and (
+        before is None or before.state not in ("complete", *_RESTING_STATES)
     )
 
 

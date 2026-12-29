@@ -57,6 +57,7 @@ from app.modules.printing import (
     run_matching,
     spool_consumption,
 )
+from app.modules.printing.costing import job_metadata
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.jobs import wake_dispatch_after_commit
@@ -260,6 +261,8 @@ def _reconcile_report(
         if isinstance(decision, Matched)
         else (None, None)
     )
+    if job is not None and _belongs_to_the_run_before(session, job, report):
+        return None
     if (
         report.run.started_at is not None
         or job is None
@@ -336,6 +339,17 @@ def _reconcile_report(
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
+
+
+def _belongs_to_the_run_before(
+    session: Session, job: PrintJob, report: RunReport
+) -> bool:
+    if not run_matching.may_show_the_run_before(job, report):
+        return False
+    metadata = job_metadata(session, job)
+    return run_matching.too_soon_to_end(
+        job, report, metadata.estimated_time_s if metadata is not None else None
+    )
 
 
 def _indexed_candidates(

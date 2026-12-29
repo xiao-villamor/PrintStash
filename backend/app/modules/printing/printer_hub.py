@@ -183,6 +183,7 @@ def _merge_frame(
                 *PRINT_COUNTER_FIELDS,
                 "external_nozzle_diameter",
                 "remaining_minutes",
+                "run_first_seen_over",
             )
             if "speed_factor" in snapshot.get("gcode_move", {}):
                 changes["gcode_move"] = {

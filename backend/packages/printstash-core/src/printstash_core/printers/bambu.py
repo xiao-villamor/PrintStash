@@ -780,6 +780,8 @@ class BambuClient:
             print_stats["filename"] = str(filename)
         if shown.artifact_path is not None:
             print_stats["external_artifact_path"] = shown.artifact_path
+        if not shown.seen_to_begin:
+            print_stats["run_first_seen_over"] = True
         if "mc_remaining_time" in print_report or full_status:
             print_stats["remaining_minutes"] = telemetry_counter(
                 print_report.get("mc_remaining_time")
