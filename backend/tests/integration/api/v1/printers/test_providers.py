@@ -1301,6 +1301,18 @@ class TestBambuPrinter:
         ]
         assert db_session.exec(select(Printer)).all() == []
 
+    def test_connection_test_names_a_malformed_address(
+        self, client: TestClient, auth_headers
+    ):
+        answer = client.post(
+            "/api/v1/printers/connection-test",
+            json={"name": "Voron", "moonraker_url": "http://[printer.invalid"},
+            headers=auth_headers,
+        )
+
+        assert answer.status_code == 200
+        assert answer.json() == {"ok": False, "code": "printer_host_unresolved"}
+
     def test_connection_test_is_refused_to_another_user(
         self, client: TestClient, user_headers
     ):

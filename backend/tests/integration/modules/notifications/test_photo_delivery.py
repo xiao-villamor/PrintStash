@@ -28,6 +28,7 @@ from app.db.models import (
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.notifications import notifications, photo_delivery
+from app.modules.printing import print_photos
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
 from tests.factories import build_stored_print_photo, jpeg_bytes
@@ -276,7 +277,7 @@ class TestDeliveredPhoto:
         )
 
         announce()
-        notifications.deliver(_delivery(db_session).id)
+        notifications.deliver(_delivery(db_session).id, print_photos.read_original)
 
         assert receiver.pictured == [True]
         delivery = _delivery(db_session)

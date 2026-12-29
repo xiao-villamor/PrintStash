@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { PrinterDiscovery } from "@/lib/api/printer-discovery";
 
+import { NetworkGuide } from "./network-guide";
 import { RANGE_EXAMPLE, discoveryText as t } from "./text";
 
 /** Ask every address of a range, always by hand: first which range, then again at will. */
@@ -50,6 +51,12 @@ export function NetworkSearch({
     >
       <p className="text-xs text-muted-foreground">
         {t(network_mode === "bridge" ? "bridge" : "askRange")}
+        {network_mode === "bridge" && (
+          <>
+            {" "}
+            <NetworkGuide />
+          </>
+        )}
       </p>
       <div className="flex items-center gap-2">
         <Input

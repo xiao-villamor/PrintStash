@@ -202,10 +202,14 @@ def owned_keys(
     ]
 
 
-def read_photo(photo: PrintPhoto) -> PhotoContent:
+def read_original(job_id: int, filename: str) -> bytes:
     backend = get_backend()
+    return backend.read_bytes(backend.print_photo_key(job_id, filename))
+
+
+def read_photo(photo: PrintPhoto) -> PhotoContent:
     try:
-        data = backend.read_bytes(backend.print_photo_key(photo.job_id, photo.filename))
+        data = read_original(photo.job_id, photo.filename)
     except FileNotFoundError as exc:
         raise OperationError("print_photo_blob_missing", kind=ErrorKind.GONE) from exc
     return PhotoContent(data, photo.content_type.value)

@@ -23,6 +23,7 @@ import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 
+import { NetworkGuide } from "./network-guide";
 import { useLivePrinterDiscovery, useSaveDiscoverySettings, useStartDiscovery } from "./queries";
 import { RANGE_EXAMPLE, discoveryText as t } from "./text";
 
@@ -57,7 +58,15 @@ function DetectorsCard({ discovery }: { discovery: PrinterDiscovery }) {
     <SettingsCard
       id="discovery-detectors"
       title={t("detectors")}
-      description={t(discovery.network_mode === "bridge" ? "networkBridge" : "networkLocal")}
+      description={
+        discovery.network_mode === "bridge" ? (
+          <>
+            {t("networkBridge")} <NetworkGuide />
+          </>
+        ) : (
+          t("networkLocal")
+        )
+      }
       action={
         <Button
           size="sm"

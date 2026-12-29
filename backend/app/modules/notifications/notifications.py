@@ -552,7 +552,9 @@ async def _send_one(item: Dict[str, Any]) -> None:
     )
 
 
-def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
+def _claim_delivery(
+    delivery_id: int, read_photo: photo_delivery.PhotoReader
+) -> Dict[str, Any] | None:
     """Claim one delivery for its Job: PENDING (or its own stale SENDING) -> SENDING.
 
     The Job's active-subject claim makes it the only sender of this delivery,
@@ -620,16 +622,16 @@ def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
             "target": channel.target,
             "config": config,
             "context": context,
-            "photo": photo_delivery.load(photo),
+            "photo": photo_delivery.load(photo, read_photo),
             "attempts": delivery.attempts,
         }
 
 
-def deliver(delivery_id: int) -> bool:
+def deliver(delivery_id: int, read_photo: photo_delivery.PhotoReader) -> bool:
     """Send one delivery now. ``False`` when it was not pending."""
     from app.modules.work.async_steps import run_async
 
-    item = _claim_delivery(delivery_id)
+    item = _claim_delivery(delivery_id, read_photo)
     if item is None:
         return False
     run_async(_send_one(item))
@@ -689,11 +691,6 @@ class DeliverySource:
         return due
 
 
-def _deliver_step(ctx) -> None:
-    delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
-    ctx.update(result={"sent": deliver(delivery_id)})
-
-
 def _cancel_delivery(session: Session, subject: str) -> None:
     delivery = session.get(NotificationDelivery, int(subject.rsplit("/", 1)[1]))
     if delivery is not None and delivery.status in {
@@ -709,10 +706,14 @@ def _channel_partition(subject: str) -> str:
     return subject.split("/", 2)[1]
 
 
-def definitions():
+def definitions(read_photo: photo_delivery.PhotoReader):
     from app.db.models import LaneName
     from app.modules.work.contracts import JobDefinition, Step
     from app.modules.work.sources import fixed, scheduled
+
+    def deliver_step(ctx) -> None:
+        delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
+        ctx.update(result={"sent": deliver(delivery_id, read_photo)})
 
     return [
         scheduled(
@@ -724,7 +725,7 @@ def definitions():
         JobDefinition(
             name=JobKind.NOTIFICATIONS_DELIVER,
             lane=LaneName.NOTIFY,
-            steps=(Step(f"{JobKind.NOTIFICATIONS_DELIVER.value}.send", _deliver_step),),
+            steps=(Step(f"{JobKind.NOTIFICATIONS_DELIVER.value}.send", deliver_step),),
             source=DeliverySource(),
             cancel=_cancel_delivery,
             partition=_channel_partition,

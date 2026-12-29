@@ -9405,6 +9405,7 @@
   "printerDiscovery.detectors": "查找打印机的方式",
   "printerDiscovery.networkLocal": "PrintStash 位于您的网络中，可以收到打印机广播。",
   "printerDiscovery.networkBridge": "Docker 的默认网络会屏蔽打印机广播。只能使用地址搜索。",
+  "printerDiscovery.networkGuide": "了解主机网络",
   "printerDiscovery.searchNow": "立即搜索",
   "printerDiscovery.method.bambu_announcements": "Bambu Lab 广播（测试版）",
   "printerDiscovery.method.mdns": "OctoPrint 和 Klipper 广播",

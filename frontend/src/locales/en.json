@@ -9528,6 +9528,7 @@
   "printerDiscovery.detectors": "Ways to find printers",
   "printerDiscovery.networkLocal": "PrintStash is on your network and hears printer announcements.",
   "printerDiscovery.networkBridge": "Docker’s default network hides printer announcements. Only the address search works.",
+  "printerDiscovery.networkGuide": "About host networking",
   "printerDiscovery.searchNow": "Search now",
   "printerDiscovery.method.bambu_announcements": "Bambu Lab announcements (beta)",
   "printerDiscovery.method.mdns": "OctoPrint and Klipper announcements",

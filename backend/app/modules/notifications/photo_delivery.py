@@ -5,6 +5,7 @@ then leaves without it. The photo is looked up when the delivery is sent, so a
 retry carries a photo that arrived late, and one that was deleted is not sent.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -24,7 +25,6 @@ from app.db.models import (
     PrintPhotoKind,
 )
 from app.modules.notifications.notification_renderers import NotificationPhoto
-from app.modules.storage.storage_backend.runtime import get_backend
 
 logger = get_logger(__name__)
 
@@ -34,9 +34,12 @@ _ENDINGS = frozenset(
 )
 
 
+PhotoReader = Callable[[int, str], bytes]
+
+
 @dataclass(frozen=True)
 class StoredPhoto:
-    key: str
+    job_id: int
     filename: str
     content_type: str
 
@@ -108,19 +111,24 @@ def resolve(
         }
         return described, None
     return described, StoredPhoto(
-        get_backend().print_photo_key(photo.job_id, photo.filename),
+        photo.job_id,
         photo.filename,
         photo.content_type.value,
     )
 
 
-def load(photo: StoredPhoto | None) -> NotificationPhoto | None:
+def load(photo: StoredPhoto | None, read: PhotoReader) -> NotificationPhoto | None:
     """The image itself, or ``None`` when storage cannot give it."""
     if photo is None:
         return None
     try:
-        content = get_backend().read_bytes(photo.key)
+        content = read(photo.job_id, photo.filename)
     except Exception as exc:  # noqa: BLE001 — the text must leave without it
-        logger.warning("notification photo %s is unreadable", photo.key, exc_info=exc)
+        logger.warning(
+            "notification photo %s of print %s is unreadable",
+            photo.filename,
+            photo.job_id,
+            exc_info=exc,
+        )
         return None
     return NotificationPhoto(content, photo.content_type, photo.filename)

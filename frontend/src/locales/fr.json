@@ -9528,6 +9528,7 @@
   "printerDiscovery.detectors": "Moyens de trouver des imprimantes",
   "printerDiscovery.networkLocal": "PrintStash est sur votre réseau et reçoit les annonces des imprimantes.",
   "printerDiscovery.networkBridge": "Le réseau par défaut de Docker masque les annonces des imprimantes. Seule la recherche par adresse fonctionne.",
+  "printerDiscovery.networkGuide": "À propos du réseau de l’hôte",
   "printerDiscovery.searchNow": "Rechercher maintenant",
   "printerDiscovery.method.bambu_announcements": "Annonces Bambu Lab (bêta)",
   "printerDiscovery.method.mdns": "Annonces OctoPrint et Klipper",

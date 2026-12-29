@@ -53,7 +53,11 @@ secret, or command override is needed.
    not select them for a new installation. Confirm the image is
    `ghcr.io/xiao-villamor/printstash:latest` before installing.
 2. Keep **Network** on `bridge` and the **WebUI port** at `3000`, or choose another
-   free host port.
+   free host port. PrintStash then finds printers by asking each address of a
+   range you allow. To hear their announcements and use `.local` names, set
+   **Network** to `host`: the WebUI stays on port `3000`, and ports `8000` and
+   `1984` must be free too. See
+   [printer discovery and host networking](../docs/deployment.md#printer-discovery-and-host-networking).
 3. Keep **Appdata** at `/mnt/user/appdata/printstash`, or choose a dedicated
    persistent folder. It maps to `/data` inside the container and holds the
    SQLite database, managed files, thumbnails, staging files, backups, and
@@ -168,8 +172,8 @@ not visible unless it is also mounted inside the container.
 - **WebUI shows a 502:** the single container supervises both nginx and the API.
   Check its logs and health status; no `api` network alias is needed.
 - **A printer stays offline:** keep **Network** on `bridge` and enter the
-  printer's IP address, not a `.local` name, which does not resolve inside the
-  container. Run the printer's **Diagnostics** for the exact reason; see
+  printer's IP address, not a `.local` name, which resolves only with **Network**
+  on `host`. Run the printer's **Diagnostics** for the exact reason; see
   [connecting to printers](../docs/deployment.md#connecting-to-printers).
 
 The default [Compose file](../docker-compose.yml) is an alternative for

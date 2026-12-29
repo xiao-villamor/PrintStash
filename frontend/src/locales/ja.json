@@ -9405,6 +9405,7 @@
   "printerDiscovery.detectors": "プリンターを見つける方法",
   "printerDiscovery.networkLocal": "PrintStash はネットワーク上にあり、プリンターの通知を受信できます。",
   "printerDiscovery.networkBridge": "Docker の既定のネットワークではプリンターの通知が届きません。アドレス検索のみ使えます。",
+  "printerDiscovery.networkGuide": "ホストネットワークについて",
   "printerDiscovery.searchNow": "今すぐ検索",
   "printerDiscovery.method.bambu_announcements": "Bambu Lab の通知 (ベータ)",
   "printerDiscovery.method.mdns": "OctoPrint と Klipper の通知",
