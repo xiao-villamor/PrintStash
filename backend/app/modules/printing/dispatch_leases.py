@@ -50,6 +50,11 @@ from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
 START_OBSERVATION_MAX_AGE = timedelta(minutes=1)
+NEXT_RUN_NAMED_FOR = timedelta(minutes=5)
+"""How long a Bambu printer can name an accepted print and still show the last one.
+
+The longest wait in a published recording is three and a half minutes.
+"""
 INTERRUPTED_BEFORE_START = "dispatch_interrupted_before_start"
 REVISION_UNAVAILABLE = "revision_unavailable"
 _ON_THE_BED = (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)

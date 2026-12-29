@@ -293,9 +293,7 @@ def _reconcile_report(
             job, report, filename_reported=watched is None
         ):
             return None
-    if job is not None and (
-        job.finished_at is not None or job.state in PRINT_JOB.ends
-    ):
+    if job is not None and (job.finished_at is not None or job.state in PRINT_JOB.ends):
         if watched is not None and run_matching.starts_after_unnamed_cancellation(
             job, report
         ):

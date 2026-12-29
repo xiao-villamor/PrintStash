@@ -39,6 +39,7 @@ from app.db.models import (
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.modules.printing import dispatch_leases
+from app.modules.printing.dispatch_leases import NEXT_RUN_NAMED_FOR
 from app.modules.printing.printer_reports import (
     CLOCK_TOLERANCE,
     TERMINAL_REPORT_STATES,
@@ -63,12 +64,6 @@ _UNFINISHED_JOB_STATES = (
     PrintJobState.STARTED,
     *OBSERVED_ACTIVE_JOB_STATES,
 )
-
-NEXT_RUN_NAMED_FOR = timedelta(minutes=5)
-"""How long a Bambu printer can name an accepted print and still show the last one.
-
-The longest wait in a published recording is three and a half minutes.
-"""
 
 PendingStart = tuple[int, datetime]
 StartIntent = Callable[[PrintJob], bool]

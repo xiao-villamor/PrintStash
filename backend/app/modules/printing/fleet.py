@@ -118,14 +118,22 @@ def _occupies_its_printer(now: datetime) -> ColumnElement[bool]:
     acknowledges the start. Until the first progress report arrives the printer
     still looks ready. A start that never shows up stops counting once a report
     could no longer be matched to it, so it cannot reserve the printer forever.
+    A Bambu printer can take minutes to show it.
     """
     state = col(PrintJob.state)
+    confirmed_at = col(PrintJob.start_confirmed_at)
+    bambu_ids = select(Printer.id).where(Printer.provider == PrinterProvider.BAMBU_LAN)
     return or_(
         state == PrintJobState.UPLOADING,
         and_(
             state == PrintJobState.STARTED,
-            col(PrintJob.start_confirmed_at)
-            >= now - dispatch_leases.START_OBSERVATION_MAX_AGE,
+            or_(
+                confirmed_at >= now - dispatch_leases.START_OBSERVATION_MAX_AGE,
+                and_(
+                    confirmed_at >= now - dispatch_leases.NEXT_RUN_NAMED_FOR,
+                    col(PrintJob.printer_id).in_(bambu_ids),
+                ),
+            ),
         ),
         and_(
             col(PrintJob.dispatch_claimed_at).is_not(None),
