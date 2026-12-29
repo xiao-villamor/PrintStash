@@ -1108,7 +1108,7 @@ class PrinterHub:
             )
             try:
                 await finish_in_thread(
-                    self._mark_status_db, printer_id, status, error, interval, now
+                    self._mark_status_db, printer_id, status, error, interval
                 )
             except Exception:
                 logger.exception(
@@ -1123,14 +1123,10 @@ class PrinterHub:
         status: PrinterStatus,
         error: str | None,
         interval: Interval | None = None,
-        asked_at: float | None = None,
     ) -> None:
         with self._session_factory.session() as session:
             p = spool_consumption.lock_printer(session, printer_id)
             if p is None or p.deleted_at is not None:
-                return
-            newest = self._last_status_write.get(printer_id)
-            if asked_at is not None and newest is not None and newest[2] > asked_at:
                 return
             prev_status = p.status
             now = utcnow()
