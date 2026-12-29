@@ -10,7 +10,7 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from ftplib import FTP_TLS, error_perm, error_reply, error_temp
 from functools import partial
 from importlib import import_module
@@ -1294,6 +1294,19 @@ class BambuClient:
         self._check("emergency_stop")
         raise NotImplementedError
 
+    def _shown_by(
+        self, body: dict[str, Any], failure: dict[str, Any]
+    ) -> Iterator[dict[str, Any]]:
+        """What one report says, after the held failure that it brings to an end."""
+        shown = self._run_start.follow(body["print"])
+        if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
+            yield failure
+        normalized = self._normalize_shown(
+            shown, full_status=self._is_full_status(body), hold_failure=True
+        )
+        if normalized:
+            yield normalized
+
     async def subscribe_status(
         self,
         on_status: LegacyStatusCallback,
@@ -1366,7 +1379,7 @@ class BambuClient:
                 connection_error.append(exc)
             loop.call_soon_threadsafe(connected.set)
 
-        def hear(message: Any) -> None:
+        def on_message(_client: Any, _userdata: Any, message: Any) -> None:
             try:
                 body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
@@ -1383,32 +1396,17 @@ class BambuClient:
             with interpreting:
                 try:
                     if shows_status:
-                        interpret(body, steps)
+                        for status in self._shown_by(body, failure):
+                            steps.append(partial(tell, status))
                 finally:
                     reports.put(*steps)
                     if self._run_ending.held_for(time.monotonic()) is not None:
                         loop.call_soon_threadsafe(watch_failure)
 
-        def interpret(body: dict[str, Any], steps: list[Step]) -> None:
-            shown = self._run_start.follow(body["print"])
-            if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
-                steps.append(partial(tell, failure))
-            normalized = self._normalize_shown(
-                shown, full_status=self._is_full_status(body), hold_failure=True
-            )
-            if normalized:
-                steps.append(partial(tell, normalized))
-
-        def on_message(_client: Any, _userdata: Any, message: Any) -> None:
-            try:
-                hear(message)
-            except Exception as exc:  # noqa: BLE001 - it would end paho's thread unseen
-                self._logger.warning("bambu report unreadable: %s", type(exc).__name__)
-
         client = self._mqtt_client()
         client.on_connect = on_connect
         client.on_disconnect = on_disconnect
-        client.on_message = on_message
+        client.on_message = reports.outlive_errors(on_message)
         applying = asyncio.create_task(reports.run())
         try:
             try:

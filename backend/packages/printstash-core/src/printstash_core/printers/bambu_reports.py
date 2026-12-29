@@ -38,6 +38,17 @@ class OrderedReports:
         self._room = threading.Semaphore(WAITING_REPORTS)
         self._closed = threading.Event()
 
+    def outlive_errors[**P](self, hear: Callable[P, None]) -> Callable[P, None]:
+        """Keep the network thread, which paho ends unseen when ``hear`` raises."""
+
+        def guarded(*args: P.args, **kwargs: P.kwargs) -> None:
+            try:
+                hear(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - a printer can send anything
+                self._logger.warning("bambu report unreadable: %s", type(exc).__name__)
+
+        return guarded
+
     def wait_for_room(self) -> bool:
         """Take the place of one heard report. False when nobody wants it now."""
         self._room.acquire()
