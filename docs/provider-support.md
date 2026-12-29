@@ -917,8 +917,9 @@ Releasing the bed needs the print role on the printer. You can change the
 setting on the printer's page.
 
 A print can also start and end at the printer while PrintStash is off or
-disconnected. Moonraker, OctoPrint and Elegoo Centauri keep a history that tells
-PrintStash about it afterwards. The printer's last print then holds the bed too,
+disconnected. Moonraker, OctoPrint, Elegoo Centauri, UltiMaker and stock Creality
+printers keep a history that tells PrintStash about it afterwards. The printer's
+last print then holds the bed too, where the queue can print,
 unless something shows that the bed was cleared: a print that began later, or a
 bed released on this printer after that print ended. Older prints in the history
 never hold it. PrusaLink gives PrintStash no history, so such a print does not hold
