@@ -115,7 +115,7 @@ class TestReceipts:
             "/server/files/upload", files={"file": ("other.gcode", BYTES)}
         )
 
-        assert sent.status_code == 200
+        assert sent.status_code == 201
 
 
 class TestMachine:
@@ -153,7 +153,10 @@ class TestMachine:
         printer.post("/emulator/pause")
 
         assert _start(printer) == 200
-        assert [status for status, _ in _history(printer)] == ["cancelled"]
+        assert [status for status, _ in _history(printer)] == [
+            "in_progress",
+            "cancelled",
+        ]
 
     def test_tells_the_time_of_printing_from_the_whole(
         self, printer: TestClient
@@ -175,9 +178,7 @@ class TestMachine:
 
 class TestReports:
     def test_say_that_it_prints_before_the_history_does(self) -> None:
-        app, _ = create_app(
-            print_seconds=600, controls=True, announce_history_start=True
-        )
+        app, _ = create_app(print_seconds=600, controls=True)
         printer = TestClient(app)
         _upload(printer)
         with printer.websocket_connect("/websocket") as line:

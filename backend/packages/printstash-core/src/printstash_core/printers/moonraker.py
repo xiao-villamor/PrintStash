@@ -55,8 +55,11 @@ from .moonraker_objects import (
 )
 from .moonraker_runs import (
     HistoryEntryError,
+    IdleTracker,
     RunTracker,
+    ShutdownTracker,
     history_start,
+    may_still_print,
     run_from_history_job,
 )
 from .moonraker_spoolman import (
@@ -137,7 +140,7 @@ class _KlipperUnavailable(MoonrakerError):
 
 
 _GCODE_FILES_PATH = "/server/files/list?root=gcodes"
-_SD_BUSY = re.compile(r'"message":\s*"SD busy"')
+_SD_BUSY = re.compile(r"""(["'])message\1:\s*(["'])SD busy\2""")
 
 _PRE_SEND_ERRORS = (
     httpx.PoolTimeout,
@@ -194,8 +197,12 @@ _PRINT_COMMAND_TIMEOUT = 120.0
 _STATION_READ_TIMEOUT = 5.0
 _LANE_READ_TIMEOUT = 2.0
 _IDLE_PING_S = 60.0
+_IDLE_CONFIRMATION_S = 30.0
 _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
+_UNSEEN_END_READS = 5
+_UNSEEN_END_RETRY_S = 0.3
+_KLIPPER_NOT_READY = frozenset({"startup", "shutdown", "error"})
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
 _UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
 _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
@@ -428,7 +435,7 @@ class MoonrakerClient:
             status_result.get("status"), dict
         ):
             live_status = variant.normalize(
-                ObjectCounts().reduce(status_result["status"])
+                ObjectCounts().reduce(ShutdownTracker().read(status_result["status"]))
             )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
@@ -443,13 +450,24 @@ class MoonrakerClient:
         return status
 
     async def _shown_print(self) -> tuple[str | None, str | None]:
-        """The state and file Klipper shows now, each None when it is missing."""
-        status = await self._query_objects({"print_stats": ["state", "filename"]})
+        """The state and file Klipper shows now, each None when it is missing.
+
+        ``print_stats`` keeps its last state while Klipper is not ready, so the
+        state is then Klipper's own.
+        """
+        status = await self._query_objects(
+            {"print_stats": ["state", "filename"], "webhooks": ["state"]}
+        )
         result = status.get("result")
         objects = result.get("status") if isinstance(result, Mapping) else None
-        stats = objects.get("print_stats") if isinstance(objects, Mapping) else None
-        shown = stats if isinstance(stats, Mapping) else {}
-        state, filename = shown.get("state"), shown.get("filename")
+        shown = objects if isinstance(objects, Mapping) else {}
+        stats = shown.get("print_stats")
+        stats = stats if isinstance(stats, Mapping) else {}
+        webhooks = shown.get("webhooks")
+        webhooks = webhooks if isinstance(webhooks, Mapping) else {}
+        state, filename = stats.get("state"), stats.get("filename")
+        if webhooks.get("state") in _KLIPPER_NOT_READY:
+            state = webhooks["state"]
         return (
             state.lower() if isinstance(state, str) and state else None,
             filename if isinstance(filename, str) and filename else None,
@@ -472,6 +490,14 @@ class MoonrakerClient:
             name.lstrip("/").casefold() for name in (remote_filename, filename)
         )
         return ours != shown
+
+    async def _may_print(self, filename: object) -> bool:
+        """Whether Klipper shows this file unfinished, or does not say."""
+        try:
+            state, shown = await self._shown_print()
+        except MoonrakerError:
+            return True
+        return state in _UNFINISHED_PRINT_STATES and shown in (None, filename)
 
     async def last_run(self) -> LastRun:
         """The newest history job, whatever Klipper's own status still shows.
@@ -916,7 +942,11 @@ class MoonrakerClient:
         return await self._request("POST", "/printer/emergency_stop")
 
     async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
-        """Finished runs that started after ``since``, oldest first."""
+        """Finished runs that started after ``since``, oldest first.
+
+        A print outlives a Moonraker that restarts, but its history job does not.
+        That job is left out while Klipper shows the print or does not answer.
+        """
         if limit <= 0:
             raise ValueError("history limit must be positive")
         params: dict[str, Any] = {"limit": limit, "order": "asc"}
@@ -927,10 +957,18 @@ class MoonrakerClient:
         jobs = result.get("jobs") if isinstance(result, Mapping) else None
         if not isinstance(jobs, list):
             raise MoonrakerError("invalid Moonraker history: expected a job list")
+        if not all(isinstance(job, Mapping) for job in jobs):
+            raise MoonrakerError("invalid Moonraker history: expected job objects")
+        newest = max(jobs, key=lambda job: history_start(job) or 0.0, default=None)
+        outlived = (
+            newest is not None
+            and may_still_print(newest)
+            and await self._may_print(newest.get("filename"))
+        )
         runs: list[tuple[float, ProviderRun]] = []
         for job in jobs:
-            if not isinstance(job, Mapping):
-                raise MoonrakerError("invalid Moonraker history: expected job objects")
+            if outlived and job is newest:
+                continue
             try:
                 run = run_from_history_job(job)
             except HistoryEntryError as exc:
@@ -1001,12 +1039,8 @@ class MoonrakerClient:
                             "id": request_id,
                         }
                         await websocket.send(json.dumps(identify_payload))
-                        identify_raw = await asyncio.wait_for(
-                            websocket.recv(), timeout=self.timeout
-                        )
-                        identify_response = cast(
-                            dict[str, Any], json.loads(identify_raw)
-                        )
+                        async with asyncio.timeout(self.timeout):
+                            identify_response = await _next_reply(websocket)
                         if (
                             identify_response.get("id") != request_id
                             or "error" in identify_response
@@ -1228,6 +1262,14 @@ class MoonrakerClient:
         await self.subscribe(convert, stop_event=stop_event)
 
 
+async def _next_reply(websocket: _WebSocket) -> dict[str, Any]:
+    """The next message that answers a request, past the notifications before it."""
+    while True:
+        message = cast(dict[str, Any], json.loads(await websocket.recv()))
+        if "method" not in message:
+            return message
+
+
 class _StatusSubscription:
     """One connection's status subscription, renewed when Klipper restarts.
 
@@ -1251,6 +1293,8 @@ class _StatusSubscription:
         self._runs = RunTracker()
         self._variant = VariantStatus(client.config.variant)
         self._objects = ObjectCounts()
+        self._shutdown = ShutdownTracker()
+        self._idle = IdleTracker()
         self._station = StationTracker()
         self._lane_pace = LanePace()
         self._outage: tuple[str, float] | None = None
@@ -1259,6 +1303,8 @@ class _StatusSubscription:
         self._outage = None
         self._variant = VariantStatus(self._client.config.variant)
         self._objects = ObjectCounts()
+        self._shutdown = ShutdownTracker()
+        self._idle = IdleTracker()
         self._station.announce(await self._client.listed_objects())
         if self._station.may_have_qidi_box:
             self._station.qidi_filaments = await self._client.qidi_filaments()
@@ -1301,8 +1347,10 @@ class _StatusSubscription:
         match message.get("method"):
             case "notify_status_update":
                 if isinstance(first, Mapping):
-                    self._runs.observe_status(first)
-                    await self._report(first)
+                    status = self._shutdown.read(first)
+                    await self._report_unseen_end(status)
+                    self._runs.observe_status(status)
+                    await self._report(status)
             case "notify_history_changed":
                 if isinstance(first, Mapping):
                     self._runs.observe_history_job(first.get("job"))
@@ -1329,10 +1377,30 @@ class _StatusSubscription:
         status = result.get("status") if isinstance(result, Mapping) else None
         if not isinstance(status, Mapping) or not status:
             return
+        status = self._shutdown.read(status)
         self._runs.observe_status(status)
         if self._runs.has_file:
             self._runs.observe_history_job(await self._client.latest_history_job())
         await self._report(status)
+
+    async def _report_unseen_end(self, status: Mapping[str, Any]) -> None:
+        """Say how a print ended when the macro that ended it also cleared it.
+
+        Klipper reports only its last state, so the end is in the history alone,
+        and Moonraker closes that job a moment after it sends this delta.
+        """
+        run = self._runs.lost_run(status)
+        if run is None:
+            return
+        for attempt in range(_UNSEEN_END_READS):
+            if attempt:
+                await asyncio.sleep(_UNSEEN_END_RETRY_S)
+            job = await self._client.latest_history_job()
+            if job is None:
+                return
+            if (state := run.ending_in(job)) is not None:
+                await self._on_status({"print_stats": {"state": state}})
+                return
 
     async def _read_lanes(self) -> None:
         try:
@@ -1343,8 +1411,9 @@ class _StatusSubscription:
         self._lane_pace.read(asyncio.get_running_loop().time(), understood=understood)
 
     async def _report(self, status: Mapping[str, Any]) -> None:
-        shared = self._objects.reduce(status)
         now = asyncio.get_running_loop().time()
+        status = self._idle.confirm(status, now, every=_IDLE_CONFIRMATION_S)
+        shared = self._objects.reduce(status)
         self._lane_pace.observe(status, now)
         if self._station.reads_lanes and self._lane_pace.due(now):
             await self._read_lanes()

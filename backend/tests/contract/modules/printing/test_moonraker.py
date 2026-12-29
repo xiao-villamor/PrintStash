@@ -582,11 +582,11 @@ class TestEmulator:
             pytest.param(
                 {"heater_generic chamber": 35.5}, TemperatureSnapshot(35.5), id="heater"
             ),
-            pytest.param({}, None, id="no-sensor"),
+            pytest.param({}, TemperatureSnapshot(None), id="no-sensor"),
         ],
     )
     async def test_polls_optional_chamber_temperature(
-        self, readings: dict[ChamberSource, float], expected: TemperatureSnapshot | None
+        self, readings: dict[ChamberSource, float], expected: TemperatureSnapshot
     ) -> None:
         app, state = create_app()
         state.chamber_temperatures.update(readings)
@@ -658,9 +658,7 @@ class TestEmulator:
 
     @pytest.mark.asyncio
     async def test_opt_in_emulator_reports_one_run_identity(self) -> None:
-        app, _ = create_app(
-            native_spoolman=False, announce_history_start=True, print_seconds=1.5
-        )
+        app, _ = create_app(native_spoolman=False, print_seconds=1.5)
         server = start_server(app)
         idle = asyncio.Event()
         stop = asyncio.Event()

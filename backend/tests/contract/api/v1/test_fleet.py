@@ -33,7 +33,7 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
 )
 from tests.factories import a_gcode_artifact, build_printer
-from tests.fakes.mock_printer import create_app
+from tests.fakes.mock_printer import MockState, create_app
 from tests.fakes.server import start_server
 
 
@@ -97,7 +97,9 @@ async def _wait_job_state(
 STOP_DRAIN_TIMEOUT_S = 30.0
 
 
-async def _stop_hub_tasks(tasks: list[asyncio.Task[None]], stop: asyncio.Event) -> None:
+async def _stop_hub_tasks(
+    tasks: list[asyncio.Task[None]], stop: asyncio.Event, *devices: MockState
+) -> None:
     """Let the workers finish rather than leaking their in-flight `to_thread` writes.
 
     `_run_printer` writes job state through `asyncio.to_thread`, and cancelling a
@@ -114,8 +116,13 @@ async def _stop_hub_tasks(tasks: list[asyncio.Task[None]], stop: asyncio.Event) 
     into a database the next test is about to truncate is how an unrelated test
     fails. A worker that has not returned 30s after `stop` is a worker ignoring
     `stop`, which is worth a red test rather than a quiet cancel.
+
+    An idle Klipper reports nothing, so one last change on each device gives its
+    worker a message to wake up for.
     """
     stop.set()
+    for device in devices:
+        device.heater_targets["heater_bed"] = 30.0
     _done, pending = await asyncio.wait(tasks, timeout=STOP_DRAIN_TIMEOUT_S)
     if not pending:
         return
@@ -186,8 +193,8 @@ class TestPrinter:
         # PrinterHub complete correctly over two real emulators concurrently;
         # `test_draining_printer_is_skipped_by_least_busy_routing` below covers
         # least_busy itself.
-        app_a, _sim_a = create_app(total_mm=500.0, total_seconds=6.0, print_seconds=1.0)
-        app_b, _sim_b = create_app(total_mm=500.0, total_seconds=6.0, print_seconds=1.0)
+        app_a, sim_a = create_app(total_mm=500.0, total_seconds=6.0, print_seconds=1.0)
+        app_b, sim_b = create_app(total_mm=500.0, total_seconds=6.0, print_seconds=1.0)
         running_a = start_server(app_a)
         running_b = start_server(app_b)
         try:
@@ -260,7 +267,7 @@ class TestPrinter:
                             _wait_job_state(job2["id"], PrintJobState.COMPLETED),
                         )
                     finally:
-                        await _stop_hub_tasks(tasks, stop)
+                        await _stop_hub_tasks(tasks, stop, sim_a, sim_b)
 
                     return first, second
 

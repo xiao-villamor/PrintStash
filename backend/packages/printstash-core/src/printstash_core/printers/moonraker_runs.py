@@ -40,7 +40,9 @@ _OUTCOMES = {
     "interrupted": RunOutcome.FAILED,
 }
 IN_PROGRESS = "in_progress"
+_ENDED_BY_MOONRAKER = frozenset({"interrupted", "server_exit"})
 _ACTIVE_PRINT_STATES = frozenset({"printing", "paused"})
+_SHOWN_ENDINGS = {"completed": "complete", "cancelled": "cancelled", "error": "error"}
 _FINISHED_PRINT_STATES = frozenset({"complete", "cancelled", "error"})
 _ENERGY_UNITS = {"kwh": 1.0, "wh": 0.001}
 # The auxiliary field Moonraker's ``spoolman`` component registers for the
@@ -88,6 +90,12 @@ def _number(value: object) -> float | None:
     return float(value) if isfinite(value) and value >= 0 else None
 
 
+def _measured(value: object, *, ended: bool) -> float | None:
+    """A finished job's measurement. Moonraker stores zeros until the job ends."""
+    number = _number(value)
+    return None if number == 0 and not ended else number
+
+
 def _instant(value: object) -> datetime | None:
     seconds = _number(value)
     return None if seconds is None else datetime.fromtimestamp(seconds, tz=UTC)
@@ -96,6 +104,11 @@ def _instant(value: object) -> datetime | None:
 def history_start(job: Mapping[str, Any]) -> float | None:
     """When a history job started, in epoch seconds on the printer's clock."""
     return _number(job.get("start_time"))
+
+
+def may_still_print(job: Mapping[str, Any]) -> bool:
+    """Whether Moonraker stopped, and not the print, when this history job ended."""
+    return job.get("status") in _ENDED_BY_MOONRAKER
 
 
 def _energy_fields(auxiliary: object) -> tuple[RunEnergyField, ...]:
@@ -161,6 +174,7 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
             f"Moonraker history job for {filename!r} has no start_time"
         )
     finished_at = _instant(job.get("end_time"))
+    ended = finished_at is not None
     if finished_at is not None and finished_at < started_at:
         finished_at = None
     job_id = job.get("job_id")
@@ -172,9 +186,9 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         status=status,
         run_id=str(job_id) if job_id not in (None, "") else None,
         finished_at=finished_at,
-        print_duration_s=_number(job.get("print_duration")),
-        total_duration_s=_number(job.get("total_duration")),
-        filament_used_mm=_number(job.get("filament_used")),
+        print_duration_s=_measured(job.get("print_duration"), ended=ended),
+        total_duration_s=_measured(job.get("total_duration"), ended=ended),
+        filament_used_mm=_measured(job.get("filament_used"), ended=ended),
         energy_kwh=fields[0].energy_kwh if len(fields) == 1 else None,
         energy_fields=fields,
         spools=_run_spools(job.get("auxiliary_data")),
@@ -193,6 +207,82 @@ class _AnnouncedRun:
             other.run_id,
             other.started_at,
         )
+
+    def ending_in(self, job: Mapping[str, Any]) -> str | None:
+        """The state ``print_stats`` shows for the end this history job records."""
+        if (str(job.get("job_id")), _number(job.get("start_time"))) != (
+            self.run_id,
+            self.started_at,
+        ):
+            return None
+        return _SHOWN_ENDINGS.get(str(job.get("status")))
+
+
+class IdleTracker:
+    """Repeats an unchanged standby now and then, which Klipper never does.
+
+    Klipper reports only changes, so any later report of the same subscription
+    says that the printer is as idle as it was. What else decides whether it rests
+    is repeated with it, so nothing that contradicts it is lost.
+    """
+
+    _STATES = ("print_stats", "webhooks", "idle_timeout")
+
+    def __init__(self) -> None:
+        self._states: dict[str, object] = {}
+        self._told_at = 0.0
+
+    def confirm(
+        self, status: Mapping[str, Any], now: float, *, every: float
+    ) -> Mapping[str, Any]:
+        for name in self._STATES:
+            fields = status.get(name)
+            if isinstance(fields, Mapping) and "state" in fields:
+                self._states[name] = fields["state"]
+                self._told_at = now
+        if self._states.get("print_stats") != "standby" or now - self._told_at < every:
+            return status
+        self._told_at = now
+        confirmed = {
+            name: {"state": state, **(status.get(name) or {})}
+            for name, state in self._states.items()
+        }
+        return {**status, **confirmed}
+
+
+class ShutdownTracker:
+    """Ends the print that a halted Klipper still shows as unfinished.
+
+    An emergency stop, a heater fault or a lost board halts Klipper for good, and
+    only ``webhooks`` says so. ``print_stats`` keeps the file and stays at
+    ``paused`` or ``printing`` until somebody restarts the firmware. Feed it every
+    status delta of one connection to Klipper.
+    """
+
+    def __init__(self) -> None:
+        self._shutdown = False
+        self._reason: object = None
+        self._print_state: object = None
+
+    def read(self, status: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The delta, with the interrupted print reported as failed."""
+        webhooks, stats = status.get("webhooks"), status.get("print_stats")
+        told = False
+        if isinstance(webhooks, Mapping):
+            if "state" in webhooks:
+                self._shutdown, told = webhooks["state"] == "shutdown", True
+            self._reason = webhooks.get("state_message", self._reason)
+        if isinstance(stats, Mapping) and "state" in stats:
+            self._print_state, told = stats["state"], True
+        if (
+            not told
+            or not self._shutdown
+            or self._print_state not in _ACTIVE_PRINT_STATES
+        ):
+            return status
+        shown = stats if isinstance(stats, Mapping) else {}
+        halted = {"state": "error", "message": self._reason}
+        return {**status, "print_stats": {**shown, **halted}}
 
 
 class RunTracker:
@@ -215,6 +305,16 @@ class RunTracker:
         self._print_has_run = False
         self._elapsed = 0.0
         self._reported: tuple[str | None, float | None] = (None, None)
+
+    def lost_run(self, status: Mapping[str, Any]) -> _AnnouncedRun | None:
+        """The run whose print this delta clears before showing how it ended."""
+        print_stats = status.get("print_stats")
+        cleared = (
+            isinstance(print_stats, Mapping) and print_stats.get("state") == "standby"
+        )
+        if not cleared or self._state not in _ACTIVE_PRINT_STATES:
+            return None
+        return self._run if self._current()[0] is not None else None
 
     def observe_status(self, status: Mapping[str, Any]) -> None:
         print_stats = status.get("print_stats")

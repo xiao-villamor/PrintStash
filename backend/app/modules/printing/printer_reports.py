@@ -51,6 +51,7 @@ _WEBHOOK_STATE_MAP: Dict[str, PrinterStatus] = {
     "shutdown": PrinterStatus.OFFLINE,
     "error": PrinterStatus.ERROR,
 }
+_KLIPPER_NOT_READY = frozenset({"startup", "shutdown", "error"})
 
 
 NO_ACTIVE_JOB_STATES = frozenset({"idle", "ready", "standby"})
@@ -66,21 +67,17 @@ def derive_printer_status(
 ) -> tuple[str, PrinterStatus]:
     """Derive coarse printer status from snapshot data.
 
-    Prefer `print_stats.state` because it reflects active print lifecycle.
-    Fall back to `webhooks.state` for idle/ready/offline/error states when
-    Moonraker does not populate print_stats.
+    `print_stats.state` reflects the print, and Klipper keeps its last value
+    while it is starting, in error or shut down. Only `webhooks.state` then says
+    what the printer can do. It also stands in for a missing `print_stats`.
     """
     print_state = str(snapshot.get("print_stats", {}).get("state") or "").lower()
-    if print_state:
+    klipper = str(snapshot.get("webhooks", {}).get("state") or "").lower()
+    if print_state and klipper not in _KLIPPER_NOT_READY:
         return print_state, _STATE_MAP.get(print_state, PrinterStatus.UNKNOWN)
-
-    webhook_state = str(snapshot.get("webhooks", {}).get("state") or "").lower()
-    if webhook_state:
-        return webhook_state, _WEBHOOK_STATE_MAP.get(
-            webhook_state, PrinterStatus.UNKNOWN
-        )
-
-    return "", PrinterStatus.UNKNOWN
+    return print_state or klipper, _WEBHOOK_STATE_MAP.get(
+        klipper, PrinterStatus.UNKNOWN
+    )
 
 
 def names_job_state(

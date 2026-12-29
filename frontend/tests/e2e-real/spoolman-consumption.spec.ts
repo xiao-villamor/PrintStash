@@ -39,7 +39,6 @@ async function startConsumptionEmulator() {
       "--no-native-spoolman",
       "--moonraker-instance-id",
       randomUUID().replaceAll("-", ""),
-      "--announce-history-start",
       "--uncertain-spoolman-use",
     ],
     { cwd, stdio: ["ignore", "pipe", "pipe"] },

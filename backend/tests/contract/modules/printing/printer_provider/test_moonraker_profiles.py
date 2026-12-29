@@ -185,7 +185,8 @@ class TestCreateApp:
             observed = _status(client, **dict.fromkeys(objects, "speed"))
 
         assert initial == observed
-        assert set(initial) == expected
+        present = {name for name in initial if initial[name]["speed"] is not None}
+        assert present == expected
 
     @pytest.mark.parametrize(
         ("profile", "temperature"),
@@ -237,9 +238,9 @@ class TestToolControl:
             "fan": {"speed": 0.6},
             "fan_generic e3_fan": {"speed": 0.4},
             "temperature_sensor cavity": {"temperature": 34},
+            "extruder0": {},
         }
         assert changed == {
-            **initial,
             "toolhead": {"extruder": "extruder3"},
             "fan": {"speed": 0.4},
         }
@@ -303,7 +304,7 @@ class TestChamberControl:
             ).raise_for_status()
             removed = _next_change(ws, changed)
 
-        assert initial == {}
+        assert initial == {source: {"temperature": None}}
         assert changed == observed == {source: {"temperature": temperature}}
         assert removed == {source: {"temperature": None}}
         assert state.chamber_temperatures == {}
@@ -319,10 +320,16 @@ class TestChamberControl:
 
             status = _status(
                 client,
-                **{"temperature_sensor cavity": "", "temperature_sensor chamber": ""},
+                **{
+                    "temperature_sensor cavity": "temperature",
+                    "temperature_sensor chamber": "temperature",
+                },
             )
 
-        assert status == {"temperature_sensor chamber": {"temperature": 32.5}}
+        assert status == {
+            "temperature_sensor cavity": {"temperature": None},
+            "temperature_sensor chamber": {"temperature": 32.5},
+        }
 
     @pytest.mark.parametrize(
         ("source", "temperature"),

@@ -915,8 +915,7 @@ def _enter_state(
 def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) -> bool:
     changed = False
     if (
-        job.production_rates is not None
-        and new_state in (PrintJobState.FAILED, PrintJobState.CANCELLED)
+        new_state in (PrintJobState.FAILED, PrintJobState.CANCELLED)
         and not 0 < progress < 1
     ):
         progress = job.progress
