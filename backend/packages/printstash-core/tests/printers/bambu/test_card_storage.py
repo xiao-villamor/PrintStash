@@ -267,7 +267,7 @@ class TestOpenFile:
         card.download = CONTENT
         opened = await _client(card).open_file(CardFolder.ROOT, "cube.3mf")
         next(opened.chunks)
-        opened.chunks.close()
+        opened.close()
         assert card.calls[-1] == ("close",)
 
     @pytest.mark.asyncio

@@ -22,6 +22,7 @@ _CACHE = "cache"
 _MOST_ENTRIES = 20000
 _MOST_FOLDERS = 512
 _BLOCK = 64 * 1024
+_CONSTRUCTOR_TIMEOUT = -999
 _GOODBYE_SECONDS = 5
 _CONFIRMATION_SECONDS = 90
 DELETION_UNKNOWN = "bambu_file_deletion_unknown"
@@ -63,17 +64,19 @@ class CardFile:
 class CardDownload:
     size: int | None
     chunks: Iterator[bytes]
+    close: Callable[[], None]
 
 
 def ftps_error(
     detail: str, *, action_code: str, retryable: bool = False
 ) -> ProviderError:
-    """A failed transfer. ``action_code`` is what the application shows."""
+    """A failed transfer.
+
+    A failed login keeps the coarse transport code the API expects.
+    ``action_code`` is the precise reason the application shows.
+    """
     return ProviderError(
         detail,
-        # FTPS login failures are transport/authentication failures at the
-        # provider seam. Keep the coarse compatibility code expected by
-        # the API while retaining the precise actionable reason below.
         code=(
             "provider_transport_error"
             if action_code == "bambu_ftps_authentication_failed"
@@ -115,21 +118,35 @@ def folder_path(folder: CardFolder, name: str) -> str:
     return f"{place.path}/{name}" if place.path else name
 
 
+class _DataSocket(ssl.SSLSocket):
+    """A data connection whose TLS goodbye the printer may never answer.
+
+    The reply on the control connection says whether the transfer is complete,
+    so a missing goodbye is not a failure and is not waited for.
+    """
+
+    def unwrap(self) -> socket.socket:
+        self.settimeout(_GOODBYE_SECONDS)
+        with suppress(OSError):
+            return super().unwrap()
+        return self
+
+
 class _ImplicitFTP_TLS(FTP_TLS):
     """``ftplib`` variant for Bambu's implicit-TLS port 990."""
 
-    _prot_p: bool  # FTP_TLS tracks the negotiated PROT mode on the connection.
+    _prot_p: bool
 
     def connect(
         self,
         host: str = "",
         port: int = 0,
-        timeout: Any = -999,
+        timeout: Any = _CONSTRUCTOR_TIMEOUT,
         source_address: tuple[str, int] | None = None,
     ) -> str:
         self.host = host
         self.port = port
-        if timeout != -999:  # ftplib sentinel: retain the constructor timeout
+        if timeout != _CONSTRUCTOR_TIMEOUT:
             self.timeout = timeout
         self.source_address = source_address
         self.sock = socket.create_connection(
@@ -144,14 +161,17 @@ class _ImplicitFTP_TLS(FTP_TLS):
     def ntransfercmd(
         self, cmd: str, rest: int | str | None = None
     ) -> tuple[socket.socket, int | None]:
-        # Some printer firmware accepts a protected data socket only when it
-        # resumes the TLS session used to authenticate the control connection.
+        """Open a data connection that resumes the session of the control one.
+
+        Some printer firmware accepts no other protected data connection.
+        """
         data, size = FTP.ntransfercmd(self, cmd, rest)
         if not self._prot_p:
             return data, size
         try:
             if not isinstance(self.sock, ssl.SSLSocket):
                 raise OSError("Missing FTPS control connection")
+            self.context.sslsocket_class = _DataSocket
             protected = self.context.wrap_socket(
                 data, server_hostname=self.host, session=self.sock.session
             )
@@ -168,25 +188,14 @@ class _ImplicitFTP_TLS(FTP_TLS):
         callback: Callable[[bytes], object] | None = None,
         rest: int | str | None = None,
     ) -> str:
-        """Send a file, then wait longer for the answer than for one block.
+        """Send a file and give the printer time to confirm it.
 
-        Some printers never answer the TLS goodbye of the data connection, and
-        some confirm a complete file only after more than 30 seconds.
+        Some confirm a complete file only after more than 30 seconds.
         """
-        self.voidcmd("TYPE I")
-        with self.transfercmd(cmd, rest) as data:
-            while block := fp.read(blocksize):
-                data.sendall(block)
-                if callback is not None:
-                    callback(block)
-            if isinstance(data, ssl.SSLSocket):
-                data.settimeout(_GOODBYE_SECONDS)
-                with suppress(OSError):
-                    data.unwrap()
         assert self.sock is not None
         self.sock.settimeout(_CONFIRMATION_SECONDS)
         try:
-            return self.voidresp()
+            return super().storbinary(cmd, fp, blocksize, callback, rest)
         finally:
             self.sock.settimeout(self.timeout)
 
@@ -263,12 +272,16 @@ def delete_once(ftp: FTP_TLS, path: str) -> None:
 def open_download(ftp: FTP_TLS, path: str) -> CardDownload:
     """Start a transfer that the caller reads block by block.
 
-    The connection closes with the iterator. A transfer that ends early raises,
-    so a short file is never taken for a whole one.
+    The connection closes with the iterator, or with ``close`` when nobody reads
+    it. A transfer that ends early raises, so a short file never looks whole.
     """
     ftp.voidcmd("TYPE I")
     size = ftp.size(path)
     data = ftp.transfercmd(f"RETR {path}")
+
+    def close() -> None:
+        data.close()
+        ftp.close()
 
     def chunks() -> Iterator[bytes]:
         received = 0
@@ -282,10 +295,9 @@ def open_download(ftp: FTP_TLS, path: str) -> CardDownload:
                     action_code="bambu_ftps_size_mismatch",
                 )
         finally:
-            data.close()
-            ftp.close()
+            close()
 
-    return CardDownload(size, chunks())
+    return CardDownload(size, chunks(), close)
 
 
 def _size(ftp: FTP_TLS, path: str) -> int | None:
