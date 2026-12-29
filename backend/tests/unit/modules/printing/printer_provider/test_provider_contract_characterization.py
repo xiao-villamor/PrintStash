@@ -120,7 +120,7 @@ class TestQueryStatus:
                             "nozzle_diameter_mm": 0.4,
                         }
                     ],
-                    "faults": {"active": []},
+                    "faults": {"active": [], "maintenance": []},
                 }
             }
         }
@@ -332,7 +332,7 @@ class TestCaptureArtifact:
     def test_bambu_project_request_exposes_current_capture_hint_shape(self) -> None:
         provider = BambuLanProvider("192.0.2.10", "TEST-SERIAL", "test-code")
 
-        assert provider._normalize_project_request(
+        assert provider._normalize_status(
             {
                 "print": {
                     "command": "project_file",

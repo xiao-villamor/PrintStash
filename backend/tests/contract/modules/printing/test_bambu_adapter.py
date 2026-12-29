@@ -98,6 +98,23 @@ class TestStart:
         assert built[0].tls_configured is True
 
 
+class TestStartProject:
+    def test_the_printer_names_the_project_it_was_sent(self) -> None:
+        provider, _built = _provider(
+            PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+        )
+
+        async def _run() -> dict[str, Any]:
+            await provider.start_project("cube.gcode.3mf", 1, "1742")
+            return (await provider.query_status())["result"]["status"]["print_stats"]
+
+        shown = asyncio.run(_run())
+
+        assert shown["state"] == "printing"
+        assert shown["external_subtask_id"] == "1742"
+        assert shown["external_display_name"] == "cube.gcode"
+
+
 class TestSubscribeStatus:
     def test_status_subscription_bootstraps_once_per_mqtt_session(
         self,

@@ -1297,7 +1297,7 @@ Safety rules:
   Developer Mode, choose **Resume routing**, then retry the job.
 - A print cancelled at the printer is recorded as cancelled. The printer can report
   a failure first and name the cancellation seconds later, so PrintStash waits up
-  to 10 seconds before it records a failure that has no error code. A failure with
+  to 20 seconds before it records a failure that has no error code. A failure with
   a code is recorded at once.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
@@ -1572,6 +1572,32 @@ can replay local status changes without a printer. The testkit keeps selected
 measurements, replaces identifying data and uses synthetic names, times and
 credentials. A replay verifies the client against those inputs. Physical
 validation is tracked [separately](#hardware-validation-log).
+
+### Bambu Lab
+
+`backend/tests/fakes/bambu_run.py` plays one job from start to end as a printer
+reports it, and `mock_bambu.py` carries it over the emulated MQTT connection. The
+messages are written for the tests, with invented values. No recording is copied.
+A P1 or A1 sends one full report and then only changes. An X1, P2 or H2 repeats
+everything, with the old values nothing has replaced yet.
+
+| Behaviour | Evidence |
+| --- | --- |
+| Changes only, pause and stop | [P1S pause and stop](https://github.com/sirmeili/rollcall/tree/bdc8a43f5557ce0d7d29092d267a67c598921072/server/tests/printer/reports) from Bambu Studio |
+| `project_file` names the next job while the state is still the old one, then `PREPARE` with the new IDs and `RUNNING` | [P1S 01.10.00.00 message logs](https://github.com/Rdiger-36/HaspelSync/issues/146) |
+| `PREPARE` and `RUNNING` with the file name and no job name | [A1 01.06.00.00 log](https://github.com/maziggy/bambuddy/issues/1078) |
+| The new name in a status that still says `FINISH`, for 48 to 210 seconds | H2D and H2D Pro 01.01.00.00: [first report](https://github.com/maziggy/bambuddy/issues/1078), [log with three starts](https://github.com/maziggy/bambuddy/issues/1157) |
+| `PREPARE`, then `FINISH` with code `0500-4008` and no print | The same H2D Pro log. Bambu's text for the code is "Starting task failed" |
+| `FINISH` to `RUNNING` without `PREPARE`, with the old layer in the first report | [H2S 01.02.00.00](https://github.com/maziggy/bambuddy/issues/3317) |
+| A stop reports `FAILED` first and its code 4 to 8 seconds later, then repeats the code in every report | [H2D stop](https://github.com/persano/bamboo-network-plugin/issues/32) and [H2D 01.03.00.00 log](https://github.com/maziggy/bambuddy/issues/1078) |
+| A code left from before a start is still in the first `RUNNING` reports | The H2D Pro log above |
+| A start without Developer Mode is repeated with `err_code` and no `result` | [Refused start](https://github.com/hapo31/pi_wedge/issues/10). Bambu publishes no text for this code |
+| `result` `FAIL` with the reason `ERROR STATE` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72) |
+| `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
+
+The A1 mini follows the P1S messages, and the X1C and P2S follow the H2 ones. Only
+single reports of those three were found, not a whole job. Trays, nozzles and
+AMS numbers were compared with [one report per model](https://github.com/greghesp/ha-bambulab/tree/f68d1d3a58fb8f871b51065f0c412b3b0df71194/custom_components/bambu_lab/pybambu/mock_data).
 
 ### Flashforge
 

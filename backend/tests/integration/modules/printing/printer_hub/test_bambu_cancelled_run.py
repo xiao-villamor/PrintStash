@@ -8,6 +8,7 @@ the model. A person who changed their mind must not appear there.
 import asyncio
 
 import pytest
+from printstash_core.printers.bambu_run_state import RunEnding
 from sqlmodel import select
 
 from app.db.models import (
@@ -46,6 +47,7 @@ async def _reported(reports):
     provider = BambuLanProvider(
         "127.0.0.1", "01P00A000000001", "12345678", mqtt_client_factory=factory
     )
+    provider._run_ending = RunEnding(grace=0.2)
     seen, stop = [], asyncio.Event()
 
     async def collect(status):
