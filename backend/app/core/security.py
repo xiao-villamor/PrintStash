@@ -20,7 +20,7 @@ from app.modules.identity.auth import (
     api_key_is_active,
     find_scoped_api_key,
     get_user_by_id,
-    note_scoped_api_key_use,
+    note_api_key_use,
     verify_access_token,
 )
 
@@ -179,7 +179,7 @@ def _scoped_key_payload(request: Request, credential: str) -> dict:
             "scoped_api_key_id": record.id,
             "scoped_api_key_operation": operation,
         }
-        note_scoped_api_key_use(session, record)
+        note_api_key_use(session, record)
         return payload
 
 

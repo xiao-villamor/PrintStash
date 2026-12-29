@@ -17394,6 +17394,7 @@
           "printing.energy_retention",
           "printing.energy",
           "printing.settle",
+          "printing.slicer_queue",
           "printing.backfill",
           "search.caption",
           "search.caption_queue",
@@ -22525,7 +22526,7 @@
           "native_context": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/OrcaNativeContext"
+                "$ref": "#/components/schemas/StoredNativeContext"
               },
               {
                 "type": "null"
@@ -26958,68 +26959,6 @@
           }
         },
         "title": "OrcaFilamentContext",
-        "type": "object"
-      },
-      "OrcaNativeContext": {
-        "additionalProperties": false,
-        "description": "One normalized source of truth for an Orca export.",
-        "properties": {
-          "classification": {
-            "enum": [
-              "single_object",
-              "multi_object",
-              "unknown"
-            ],
-            "title": "Classification",
-            "type": "string"
-          },
-          "field_sources": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "maxProperties": 128,
-            "title": "Field Sources",
-            "type": "object"
-          },
-          "filaments": {
-            "items": {
-              "$ref": "#/components/schemas/OrcaFilamentContext"
-            },
-            "maxItems": 32,
-            "title": "Filaments",
-            "type": "array"
-          },
-          "print_stats": {
-            "$ref": "#/components/schemas/OrcaPrintStatsContext"
-          },
-          "printer": {
-            "$ref": "#/components/schemas/OrcaPrinterContext"
-          },
-          "process": {
-            "$ref": "#/components/schemas/OrcaProcessContext"
-          },
-          "slicer": {
-            "$ref": "#/components/schemas/OrcaSlicerContext"
-          },
-          "source": {
-            "$ref": "#/components/schemas/OrcaSourceContext"
-          },
-          "version": {
-            "const": 1,
-            "title": "Version",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "version",
-          "classification",
-          "source",
-          "slicer",
-          "printer",
-          "process",
-          "print_stats"
-        ],
-        "title": "OrcaNativeContext",
         "type": "object"
       },
       "OrcaObjectLabel": {
@@ -42573,6 +42512,14 @@
         "title": "SourceImageRead",
         "type": "object"
       },
+      "SourceMatch": {
+        "description": "Why sliced G-code was not filed under its source Model.",
+        "enum": [
+          "ambiguous"
+        ],
+        "title": "SourceMatch",
+        "type": "string"
+      },
       "SpoolConsumptionPage": {
         "properties": {
           "items": {
@@ -44045,6 +43992,78 @@
           "state"
         ],
         "title": "StorageWriteStateRead",
+        "type": "object"
+      },
+      "StoredNativeContext": {
+        "additionalProperties": false,
+        "description": "The context a Revision keeps, with what the server concluded from it.",
+        "properties": {
+          "classification": {
+            "enum": [
+              "single_object",
+              "multi_object",
+              "unknown"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "field_sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 128,
+            "title": "Field Sources",
+            "type": "object"
+          },
+          "filaments": {
+            "items": {
+              "$ref": "#/components/schemas/OrcaFilamentContext"
+            },
+            "maxItems": 32,
+            "title": "Filaments",
+            "type": "array"
+          },
+          "print_stats": {
+            "$ref": "#/components/schemas/OrcaPrintStatsContext"
+          },
+          "printer": {
+            "$ref": "#/components/schemas/OrcaPrinterContext"
+          },
+          "process": {
+            "$ref": "#/components/schemas/OrcaProcessContext"
+          },
+          "slicer": {
+            "$ref": "#/components/schemas/OrcaSlicerContext"
+          },
+          "source": {
+            "$ref": "#/components/schemas/OrcaSourceContext"
+          },
+          "source_match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceMatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "classification",
+          "source",
+          "slicer",
+          "printer",
+          "process",
+          "print_stats"
+        ],
+        "title": "StoredNativeContext",
         "type": "object"
       },
       "SubjectChoice": {

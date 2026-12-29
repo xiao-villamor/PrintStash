@@ -29,7 +29,7 @@ from app.db.models import (
     Model,
 )
 from app.db.scopes import live
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 from tests._env import use_local_storage
 from tests.factories import bearer, build_design_version
 from tests.integration.api.v1._ingest_assertions import completed_job
@@ -288,7 +288,7 @@ class TestIngestOrcaNativeContext:
 
         assert revision["metadata"][
             "native_context"
-        ] == OrcaNativeContext.model_validate(single_context).model_dump(mode="json")
+        ] == StoredNativeContext.model_validate(single_context).model_dump(mode="json")
 
     def test_accepts_a_gcode_3mf_container(
         self,

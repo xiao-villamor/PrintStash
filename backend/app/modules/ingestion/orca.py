@@ -39,6 +39,7 @@ class SourceResolution:
     status: str
     model: Model | None = None
     design_version_ids: tuple[int, ...] = ()
+    candidates: tuple[Model, ...] = ()
 
 
 def parse_native_context(value: str | None) -> OrcaNativeContext | None:
@@ -90,7 +91,7 @@ def resolve_source_model(
     if not editable:
         return SourceResolution("not_found")
     if len(editable) > 1:
-        return SourceResolution("ambiguous")
+        return SourceResolution("ambiguous", candidates=tuple(editable))
     versions = session.exec(
         select(col(File.design_version_id))
         .where(

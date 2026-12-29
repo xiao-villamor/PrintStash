@@ -414,6 +414,13 @@ def authenticate_api_key(
     return result[0] if result is not None else None
 
 
+def find_api_key(session: Session, credential: str) -> ApiKey | None:
+    """The key a client that sends no username means, whatever its access."""
+    return session.exec(
+        select(ApiKey).where(ApiKey.key_hash == token_digest(credential))
+    ).first()
+
+
 def find_scoped_api_key(session: Session, credential: str) -> ApiKey | None:
     return session.exec(
         select(ApiKey)
@@ -422,7 +429,7 @@ def find_scoped_api_key(session: Session, credential: str) -> ApiKey | None:
     ).first()
 
 
-def note_scoped_api_key_use(session: Session, record: ApiKey) -> None:
+def note_api_key_use(session: Session, record: ApiKey) -> None:
     now = utcnow().replace(tzinfo=None)
     cutoff = now - timedelta(minutes=5)
     previous = record.last_used_at

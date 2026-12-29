@@ -147,3 +147,33 @@ def read_sliced_plate_identities(path: Path) -> tuple[SlicedPlateIdentity, ...]:
             if sum(other.number == entry.number for other in result) == 1
             and sum(other.name == entry.name for other in result) == 1
         )
+
+
+def read_sliced_object_names(path: Path, plate_index: int | None) -> tuple[str, ...]:
+    """Name each printed object instance of one plate, or of every sliced plate."""
+    with (
+        preview_capacity(),
+        _open_archive(
+            path,
+            archive_cap=settings.three_mf_preview_max_archive_mb * 1024 * 1024,
+            entry_cap=settings.three_mf_preview_max_entries,
+            central_cap=settings.three_mf_preview_max_central_directory_mb
+            * 1024
+            * 1024,
+        ) as archive,
+    ):
+        sliced = _xml(archive, _SLICE_INFO)
+    if sliced is None:
+        return ()
+    names: list[str] = []
+    for plate in sliced.findall("plate")[:_MAX_PLATES]:
+        fields = _fields(plate)
+        if fields is None or (
+            plate_index is not None and fields.get("index") != str(plate_index)
+        ):
+            continue
+        for item in plate.findall("object"):
+            name = item.get("name")
+            if item.get("skipped") != "true" and name and len(name) <= _MAX_NAME:
+                names.append(name)
+    return tuple(names)
