@@ -908,10 +908,14 @@ def match_run(
 
 
 def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
-    """Whether a report matched to a finished job only repeats that job's outcome."""
+    """Whether a report matched to a finished job only repeats that job's outcome.
+
+    A printer can go on printing for a while after PrintStash cancelled its run.
+    """
     return (
         not report.active
         or confirms_cancelled_start(job, report)
+        or (job.state is PrintJobState.CANCELLED and report.run.names(job))
         or (
             report.run.started_at is not None
             and job.provider_started_at is not None
