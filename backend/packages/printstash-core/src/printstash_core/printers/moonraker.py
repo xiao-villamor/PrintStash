@@ -23,7 +23,7 @@ from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import http_client, printer_websocket
 from .history import HistoryPage, LastRun, ProviderRun
-from .material_stations import STATION_STATUS_KEY, StationTracker
+from .material_stations import STATION_STATUS_KEY, StationTracker, StationUnread
 from .models import (
     CHAMBER_HEATER,
     CHAMBER_SENSOR,
@@ -435,6 +435,7 @@ class MoonrakerClient:
             )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
+            live_status[STATION_STATUS_KEY] = StationUnread()
             tracker = RunTracker()
             tracker.observe_status(live_status)
             if tracker.has_file:
@@ -558,7 +559,12 @@ class MoonrakerClient:
         ]
 
     async def query_snapshot(self) -> PrinterSnapshot:
-        return PrinterSnapshot.from_legacy_payload(await self.query_status())
+        report = await self.query_status()
+        result = report.get("result")
+        status = result.get("status") if isinstance(result, dict) else None
+        if isinstance(status, dict):
+            status.pop(STATION_STATUS_KEY, None)
+        return PrinterSnapshot.from_legacy_payload(report)
 
     async def query_configfile(self) -> dict[str, Any]:
         return await self._request("GET", "/printer/objects/query?configfile")
@@ -1359,11 +1365,10 @@ class _StatusSubscription:
 
     async def _read_lanes(self) -> None:
         try:
-            understood = self._station.hear_lanes(await self._client.lane_data())
+            reading = self._station.hear_lanes(await self._client.lane_data())
         except MoonrakerError:
-            self._station.lose_lanes()
-            understood = False
-        self._lane_pace.read(asyncio.get_running_loop().time(), understood=understood)
+            reading = self._station.lose_lanes()
+        self._lane_pace.read(asyncio.get_running_loop().time(), reading)
 
     async def _report(self, status: Mapping[str, Any]) -> None:
         shared = self._objects.reduce(status)

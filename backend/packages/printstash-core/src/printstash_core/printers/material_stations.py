@@ -24,6 +24,7 @@ from .moonraker_lanes import (
     LANE_CHANGER,
     LANE_OBJECT_FIELDS,
     LANE_OBJECT_PREFIX,
+    LaneReading,
     lane_material_slots,
 )
 from .qidi_box import QIDI_BOX_OBJECTS, QidiFilaments, qidi_box_material_slots
@@ -119,21 +120,28 @@ class StationTracker:
         self.qidi_filaments: QidiFilaments | None = None
 
     def announce(self, names: Collection[str] | None) -> None:
-        """Start over with the objects the printer lists, or ``None`` if unread."""
-        listed = frozenset(names or ())
-        self._announced = names is not None
+        """Start over with the objects the printer lists, or ``None`` if unread.
+
+        Without a list every station is asked for, since Klipper answers nothing
+        for an object it lacks. Only a list can prove that there is no station.
+        """
+        listed = None if names is None else frozenset(names)
+        self._announced = listed is not None
         self._ready = False
         self._reported = False
-        self._readers = tuple(row for row in _READERS if row.needs in listed)
+        self._readers = tuple(
+            row for row in _READERS if listed is None or row.needs in listed
+        )
         self._objects = {
             name: fields
             for reader in self._readers
             for name, fields in reader.objects.items()
-            if name in listed
+            if listed is None or name in listed
         }
-        lanes = sorted(name for name in listed if name.startswith(LANE_OBJECT_PREFIX))
-        self._lane_changer = LANE_CHANGER in listed or bool(lanes)
-        if self.reads_lanes:
+        known = listed or frozenset()
+        lanes = sorted(name for name in known if name.startswith(LANE_OBJECT_PREFIX))
+        self._lane_changer = LANE_CHANGER in known or bool(lanes)
+        if not self._readers:
             self._objects = {
                 name: LANE_OBJECT_FIELDS for name in lanes[:MAX_STATION_SLOTS]
             }
@@ -143,7 +151,7 @@ class StationTracker:
 
     @property
     def objects(self) -> Mapping[str, list[str] | None]:
-        """What to subscribe to: only objects this printer listed."""
+        """What to subscribe to: no object this printer left out of its list."""
         return self._objects
 
     @property
@@ -152,14 +160,14 @@ class StationTracker:
 
     @property
     def reads_lanes(self) -> bool:
-        """Whether ``lane_data`` is the only place this printer can name a station."""
-        return self._announced and not self._readers
+        """Whether ``lane_data`` may be the only place that names a station."""
+        return not self._announced or not self._readers
 
-    def hear_lanes(self, written: object | None) -> bool:
+    def hear_lanes(self, written: object | None) -> LaneReading:
         """Take the lanes as written, or ``None`` when nobody wrote any.
 
         A lane changer clears the list while it starts, so its missing lanes are
-        unread, not gone. Returns whether the list was understood.
+        unread, not gone.
         """
         if written is None or written == {}:
             self._lanes = StationUnread() if self._lane_changer else NoStation()
@@ -173,12 +181,19 @@ class StationTracker:
                     MaterialStation.MOONRAKER_LANES, tuple(slots)
                 )
         self._reported = False
-        return not isinstance(self._lanes, StationUnread)
+        match self._lanes:
+            case StationSlots():
+                return LaneReading.WRITTEN
+            case NoStation():
+                return LaneReading.ABSENT
+            case StationUnread():
+                return LaneReading.UNREAD
 
-    def lose_lanes(self) -> None:
+    def lose_lanes(self) -> LaneReading:
         """The list could not be read."""
         self._lanes = StationUnread()
         self._reported = False
+        return LaneReading.UNREAD
 
     def absorb(self, frame: Mapping[str, Any]) -> dict[str, Any]:
         """Take the station's objects out of a frame and add what they now say."""
@@ -213,4 +228,6 @@ class StationTracker:
             if len(slots) > MAX_STATION_SLOTS:
                 return StationUnread()
             return StationSlots(reader.station, tuple(slots))
-        return self._lanes if self._announced and self._ready else StationUnread()
+        if not self._ready or (not self._announced and self._lanes == NoStation()):
+            return StationUnread()
+        return self._lanes

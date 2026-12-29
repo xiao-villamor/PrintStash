@@ -23,8 +23,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from .station_slots import (
+    MAX_NUMBER_DIGITS,
     PresenceBasis,
     Slot,
+    StationUnreadable,
     entry,
     reported_color,
     reported_name,
@@ -45,7 +47,8 @@ QIDI_BOX_OBJECTS: dict[str, list[str] | None] = {
 
 QIDI_FILAMENTS_PATH = "/server/files/config/officiall_filas_list.cfg"
 
-_FILAMENT_SECTION = re.compile(r"fila(\d+)")
+_NUMBER = re.compile(rf"\d{{1,{MAX_NUMBER_DIGITS}}}")
+_FILAMENT_SECTION = re.compile(rf"fila({_NUMBER.pattern})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +76,7 @@ def parse_qidi_filaments(text: str) -> QidiFilaments | None:
         return {
             int(key): value
             for key, value in parser.items(section)
-            if key.isdecimal() and value
+            if _NUMBER.fullmatch(key) and value
         }
 
     materials = {
@@ -158,9 +161,10 @@ def _external_spool(controller: Mapping[str, Any]) -> list[Slot]:
 def qidi_box_material_slots(
     status: Mapping[str, Any], filaments: QidiFilaments | None = None
 ) -> list[Slot] | None:
-    """Return the slots of every Box, ``[]`` for an unsupported layout, or ``None``.
+    """Return the slots of every Box, or ``None`` without a QIDI Box controller.
 
-    ``None`` means the printer reports no QIDI Box controller at all.
+    A controller that counts no Box has none connected. Any other layout it does
+    not explain raises ``StationUnreadable``.
     """
     controller = status.get("multi_color_controller")
     if not isinstance(controller, Mapping) or all(
@@ -168,12 +172,12 @@ def qidi_box_material_slots(
     ):
         return None
     box, count = controller.get("box"), controller.get("box_count")
-    if (
-        type(count) is not int
-        or not 0 < count <= _MAX_BOXES
-        or not isinstance(box, Mapping)
-    ):
+    if type(count) is not int or not 0 <= count <= _MAX_BOXES:
+        raise StationUnreadable("qidi_box_count")
+    if count == 0:
         return _external_spool(controller)
+    if not isinstance(box, Mapping):
+        raise StationUnreadable("qidi_box_slots")
     saved = status.get("save_variables")
     variables = saved.get("variables") if isinstance(saved, Mapping) else None
     if not isinstance(variables, Mapping):

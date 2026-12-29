@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 import pytest
 
-from printstash_core.printers.moonraker_lanes import LanePace, lane_material_slots
+from printstash_core.printers.moonraker_lanes import (
+    LanePace,
+    LaneReading,
+    lane_material_slots,
+)
 from printstash_core.printers.station_slots import StationUnreadable
 
 _AFC = {
@@ -134,6 +139,9 @@ class TestLaneMaterialSlots:
             pytest.param({"T0": {"lane": "left", "material": "PLA"}}, id="named-lane"),
             pytest.param({"T0": {"lane": -1}}, id="negative-lane"),
             pytest.param({"T0": {"lane": True}}, id="flag-lane"),
+            pytest.param({"T0": {"lane": 10**9}}, id="huge-lane"),
+            pytest.param({"T0": {"lane": "9" * 5000}}, id="endless-lane"),
+            pytest.param({"T" + "9" * 5000: {}}, id="endless-key"),
             pytest.param({"left": {"material": "PLA"}}, id="unnumbered-key"),
             pytest.param(
                 {"T0": _AFC["T0"], "lane0": _HAPPY_HARE["lane0"]}, id="two-writers"
@@ -158,7 +166,7 @@ class TestLanePace:
     def test_waits_for_a_change_to_settle(self) -> None:
         pace = LanePace()
         pace.observe(_lane("PLA"), 0)
-        pace.read(0, understood=True)
+        pace.read(0, LaneReading.WRITTEN)
         pace.observe(_lane("PETG"), 10)
 
         assert [pace.due(now) for now in (10, 11.9, 12)] == [False, False, True]
@@ -168,7 +176,7 @@ class TestLanePace:
         pace.observe(_lane("PLA"), 0)
         pace.observe(_lane("PETG"), 10)
 
-        pace.read(12, understood=True)
+        pace.read(12, LaneReading.WRITTEN)
 
         assert not pace.due(3600)
 
@@ -179,7 +187,7 @@ class TestLanePace:
         self, frame: dict[str, Any]
     ) -> None:
         pace = LanePace()
-        pace.read(0, understood=True)
+        pace.read(0, LaneReading.WRITTEN)
 
         pace.observe(frame, 1)
 
@@ -187,7 +195,7 @@ class TestLanePace:
 
     def test_reads_once_a_minute_while_printing(self) -> None:
         pace = LanePace()
-        pace.read(0, understood=True)
+        pace.read(0, LaneReading.WRITTEN)
         pace.observe(_PRINTING, 1)
 
         assert [pace.due(now) for now in (59, 60)] == [False, True]
@@ -195,15 +203,57 @@ class TestLanePace:
     def test_a_change_while_printing_keeps_to_the_minute(self) -> None:
         pace = LanePace()
         pace.observe({**_PRINTING, **_lane("PLA")}, 0)
-        pace.read(0, understood=True)
+        pace.read(0, LaneReading.WRITTEN)
         pace.observe(_lane("PETG"), 5)
 
         assert [pace.due(now) for now in (30, 60)] == [False, True]
 
+    def test_asks_ever_less_while_nobody_writes_lanes(self) -> None:
+        pace = LanePace()
+        pace.read(0, LaneReading.ABSENT)
+        pace.observe(_PRINTING, 1)
+        reads = []
+        for now in range(0, 10 * 3600, 30):
+            if pace.due(now):
+                reads.append(now)
+                pace.read(now, LaneReading.ABSENT)
+
+        assert reads[:4] == [60, 180, 420, 900]
+        assert [late - early for early, late in pairwise(reads[-3:])] == [3600, 3600]
+
+    def test_follows_late_lanes_once_a_minute(self) -> None:
+        pace = LanePace()
+        pace.observe(_PRINTING, 0)
+        pace.read(0, LaneReading.ABSENT)
+        pace.read(120, LaneReading.WRITTEN)
+
+        assert [pace.due(now) for now in (179, 180)] == [False, True]
+
+    def test_a_new_print_asks_within_a_minute_again(self) -> None:
+        pace = LanePace()
+        pace.observe(_PRINTING, 0)
+        for now in (60, 180, 420):
+            pace.read(now, LaneReading.ABSENT)
+
+        pace.observe(_IDLE, 430)
+        pace.observe(_PRINTING, 440)
+
+        assert [pace.due(now) for now in (479, 480)] == [False, True]
+
+    def test_a_pause_does_not_restart_the_wait(self) -> None:
+        pace = LanePace()
+        pace.observe(_PRINTING, 0)
+        pace.read(0, LaneReading.ABSENT)
+
+        pace.observe({"print_stats": {"state": "paused"}}, 10)
+        pace.observe(_PRINTING, 20)
+
+        assert [pace.due(now) for now in (60, 120)] == [False, True]
+
     def test_stops_when_the_print_ends(self) -> None:
         pace = LanePace()
         pace.observe(_PRINTING, 0)
-        pace.read(0, understood=True)
+        pace.read(0, LaneReading.WRITTEN)
 
         pace.observe({"print_stats": {"state": "complete"}}, 30)
 
@@ -211,6 +261,6 @@ class TestLanePace:
 
     def test_tries_an_unreadable_list_again_after_a_minute(self) -> None:
         pace = LanePace()
-        pace.read(0, understood=False)
+        pace.read(0, LaneReading.UNREAD)
 
         assert [pace.due(now) for now in (59, 60)] == [False, True]

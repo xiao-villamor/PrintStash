@@ -6,13 +6,24 @@ leave its slots beside the new one's.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
+import httpx
 import pytest
+from printstash_core.printers.models import MoonrakerConfig
+from printstash_core.printers.moonraker import MoonrakerClient
 from printstash_core_testkit.mock_material_stations import StationScene
+from printstash_core_testkit.mock_printer import create_app
 from sqlmodel import Session, select
 
-from app.db.models import Printer, PrinterMaterialSlot, PrinterStatus
+from app.db.models import (
+    MaterialSource,
+    Printer,
+    PrinterMaterialSlot,
+    PrinterProvider,
+    PrinterStatus,
+)
 from app.modules.printing.materials import read_material_state
 from app.modules.printing.printer_hub import PrinterHub
 from app.schemas.materials import MaterialSlotRead
@@ -40,6 +51,14 @@ def _recorded(session: Session, printer: Printer) -> list[MaterialSlotRead]:
     session.expire_all()
     assert printer.id is not None
     return read_material_state(session, printer.id).slots
+
+
+def _station_staleness(session: Session, printer: Printer) -> set[bool]:
+    return {
+        slot.stale
+        for slot in _recorded(session, printer)
+        if slot.source is MaterialSource.HAPPY_HARE
+    }
 
 
 def _facts(slot: MaterialSlotRead) -> tuple[Any, ...]:
@@ -140,6 +159,56 @@ class TestMaterialStations:
         station_frame(printer, {"mmu": {"num_gates": 8}})
 
         assert {slot.stale for slot in _recorded(db_session, printer)} == {False}
+
+    def test_a_new_connection_keeps_the_slots_stale_until_the_station_answers(
+        self,
+        hub: PrinterHub,
+        station_frame: StationFrames,
+        printer: Printer,
+        db_session: Session,
+    ) -> None:
+        _connect(station_frame, printer, StationScene.HAPPY_HARE)
+        app, _ = create_app(station=StationScene.HAPPY_HARE)
+
+        async def reconnect() -> None:
+            client = MoonrakerClient(
+                MoonrakerConfig("http://workshop"),
+                http_client_factory=lambda: httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app)
+                ),
+            )
+            reply = await client.query_status()
+            await client.aclose()
+            assert printer.id is not None
+            hub._status_connections[printer.id] = connection = object()
+            await hub._handle_status(
+                printer.id,
+                reply["result"]["status"],
+                is_bootstrap=True,
+                provider=PrinterProvider.MOONRAKER,
+                connection=connection,
+            )
+
+        asyncio.run(reconnect())
+        waiting = _station_staleness(db_session, printer)
+        _connect(station_frame, printer, StationScene.HAPPY_HARE)
+
+        answered = _station_staleness(db_session, printer)
+        assert (waiting, answered) == ({True}, {False})
+
+    def test_records_a_report_with_values_the_database_refuses(
+        self, station_frame: StationFrames, printer: Printer, db_session: Session
+    ) -> None:
+        _connect(station_frame, printer, StationScene.HAPPY_HARE)
+
+        station_frame(
+            printer,
+            {"mmu": {"gate_spool_id": [2**70] * 8, "gate_material": ["AB\ud800S"] * 8}},
+        )
+
+        slots = _recorded(db_session, printer)
+        assert {slot.material_type for slot in slots} == {"ABS", None}
+        assert {slot.external_spool_id for slot in slots} == {None}
 
     def test_a_replaced_station_leaves_no_slots(
         self, station_frame: StationFrames, printer: Printer, db_session: Session

@@ -984,7 +984,7 @@ class PrinterHub:
         if not begin_mutating_operation():
             return
         try:
-            applied = await asyncio.to_thread(
+            await asyncio.to_thread(
                 record_station_report,
                 self._session_factory,
                 printer_id,
@@ -996,7 +996,7 @@ class PrinterHub:
                 "printer hub: material-station sync failed for %s", printer_id
             )
         else:
-            if applied and connection is not None:
+            if connection is not None:
                 self._station_reports[printer_id] = (connection, report)
         finally:
             end_mutating_operation()

@@ -9,6 +9,7 @@ from printstash_core.printers.qidi_box import (
     parse_qidi_filaments,
     qidi_box_material_slots,
 )
+from printstash_core.printers.station_slots import StationUnreadable
 
 _FILAMENTS = QidiFilaments(
     materials={3: "PLA", 8: "PETG"},
@@ -96,15 +97,20 @@ class TestQidiBoxSlots:
         "controller",
         [
             pytest.param({"box_count": 5, "box": {"box0_is_online": 1}}, id="five"),
+            pytest.param({"box_count": -1, "box": {}}, id="negative"),
             pytest.param({"box_count": "1", "box": {}}, id="textual-count"),
-            pytest.param({"box_count": 0}, id="none"),
+            pytest.param({"box": {"box0_is_online": 1}}, id="no-count"),
             pytest.param({"box_count": 1, "box": "offline"}, id="malformed"),
         ],
     )
-    def test_an_unsupported_layout_claims_no_slots(
-        self, controller: dict[str, object]
-    ) -> None:
-        assert qidi_box_material_slots({"multi_color_controller": controller}) == []
+    def test_refuses_an_unsupported_layout(self, controller: dict[str, object]) -> None:
+        with pytest.raises(StationUnreadable):
+            qidi_box_material_slots({"multi_color_controller": controller})
+
+    def test_a_controller_without_boxes_has_no_slots(self) -> None:
+        assert (
+            qidi_box_material_slots({"multi_color_controller": {"box_count": 0}}) == []
+        )
 
     @pytest.mark.parametrize(
         "status",
@@ -309,6 +315,15 @@ class TestParseQidiFilaments:
         )
 
         assert filaments == QidiFilaments({3: "PLA"}, {1: "QIDI"}, {2: "#1F6FEB"})
+
+    def test_leaves_out_an_impossible_number(self) -> None:
+        digits = "9" * 5000
+        filaments = parse_qidi_filaments(
+            f"[fila{digits}]\ntype = PLA\n[fila3]\ntype = PETG\n"
+            f"[vendor_list]\n{digits} = Sample\n1 = QIDI\n"
+        )
+
+        assert filaments == QidiFilaments({3: "PETG"}, {1: "QIDI"}, {})
 
     def test_refuses_text_that_is_no_list(self) -> None:
         assert parse_qidi_filaments("<html>not found</html>") is None
