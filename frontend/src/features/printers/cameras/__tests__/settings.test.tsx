@@ -31,6 +31,7 @@ function catalog(override: Partial<CameraCatalog> = {}): CameraCatalog {
     role: "manage",
     can_configure_source: true,
     gateway_configured: false,
+    chamber_available: false,
     sources_enabled: true,
     cameras: [bed],
     ...override,
@@ -203,8 +204,21 @@ describe("CameraSettings", () => {
       });
     });
 
-    it("explains the busy Bambu chamber without asking for a URL", async () => {
+    it("does not offer the chamber camera on a model that has none", async () => {
       renderApp(<CameraSettings printer={3} provider="bambu_lan" catalog={catalog()} />);
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      expect(within(dialog).queryByRole("radio", { name: "Bambu chamber camera" })).toBeNull();
+    });
+
+    it("explains the busy Bambu chamber without asking for a URL", async () => {
+      renderApp(
+        <CameraSettings
+          printer={3}
+          provider="bambu_lan"
+          catalog={catalog({ chamber_available: true })}
+        />,
+      );
       await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
       const dialog = screen.getByRole("dialog", { name: "Add camera" });
       await userEvent.click(within(dialog).getByRole("radio", { name: "Bambu chamber camera" }));

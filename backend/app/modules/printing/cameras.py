@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from printstash_core.networking.url_safety import UnsafeUrlError, normalize_http_url
+from printstash_core.printers.bambu_families import BuiltInCamera, family_of
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import update
 from sqlmodel import Session, col, select
@@ -125,6 +126,7 @@ def catalog(session: Session, user: User, printer_id: int) -> CameraCatalog:
         printer_name=printer.name,
         can_configure_source=user.is_superuser,
         gateway_configured=bool(settings.camera_gateway_url),
+        chamber_available=_has_chamber_feed(printer),
         sources_enabled=bool(settings.camera_allowed_networks.strip()),
         cameras=[_read(row) for row in rows],
     )
@@ -329,6 +331,14 @@ async def prepare_source(
     return _validate_source(source), edit_version
 
 
+def _has_chamber_feed(printer: Printer) -> bool:
+    """Whether the printer serves chamber images; an unlisted model may."""
+    if printer.provider != PrinterProvider.BAMBU_LAN:
+        return False
+    family = family_of(printer.bambu_serial or "")
+    return family is None or family.camera is BuiltInCamera.CHAMBER_JPEG
+
+
 def _chamber_source(printer: Printer) -> CameraSource:
     if (
         printer.provider != PrinterProvider.BAMBU_LAN
@@ -337,6 +347,8 @@ def _chamber_source(printer: Printer) -> CameraSource:
         or not printer.bambu_access_code
     ):
         raise _error("camera_bambu_required", ErrorKind.INVALID)
+    if not _has_chamber_feed(printer):
+        raise _error("camera_chamber_unsupported", ErrorKind.INVALID)
     host = printer.bambu_host
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"

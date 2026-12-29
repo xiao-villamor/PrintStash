@@ -197,7 +197,7 @@ class TestSendToPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
@@ -454,7 +454,7 @@ class TestSendToPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 

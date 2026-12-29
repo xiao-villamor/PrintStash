@@ -17,13 +17,22 @@ from typing import Any
 from urllib.parse import quote, unquote, urlparse
 from uuid import uuid4
 
+from .bambu_answers import (
+    IDLE_STATES,
+    rejected_command,
+    settle_unanswered_start,
+    unanswered_command,
+)
+from .bambu_families import family_capabilities, family_of, start_block
 from .bambu_feeds import (
     ProjectFeeds,
     ams_units,
+    firmware_choice,
     hex_bits,
     project_feed_payload,
     tray_state,
 )
+from .bambu_run_state import RunEnding, cancelled_at_the_printer
 from .catalog import PROVIDER_DEFINITIONS
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import dial_host, dial_host_async
@@ -249,8 +258,11 @@ class BambuClient:
         ftps_client_factory: Callable[[], FTP_TLS] | None = None,
         sequence_id_factory: Callable[[], str] | None = None,
         logger: logging.Logger | None = None,
+        answer_timeout: float = 10.0,
     ) -> None:
         self.config = config
+        self.capabilities = family_capabilities(config.serial, type(self).capabilities)
+        self.answer_timeout = answer_timeout
         self.host = config.host
         self.serial = config.serial
         self.access_code = config.access_code
@@ -261,6 +273,7 @@ class BambuClient:
         self._request_topic = f"device/{self.serial}/request"
         self._report_topic = f"device/{self.serial}/report"
         self._material_slots: dict[str, dict[str, Any]] = {}
+        self._run_ending = RunEnding()
 
     def _next_sequence_id(self) -> str:
         if self._sequence_id_factory is not None:
@@ -335,10 +348,18 @@ class BambuClient:
         payload: dict[str, Any],
         *,
         accepts: Callable[[dict[str, Any]], bool],
-        timeout: float = 10.0,
+        timeout: float | None = None,
         before_start: Callable[[dict[str, Any]], None] | None = None,
+        acknowledges: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
+        """Return the accepted answer.
+
+        A command that was only acknowledged returns that acknowledgement, and a
+        start returns the printer's new full report instead.
+        """
+        timeout = self.answer_timeout if timeout is None else timeout
         response: dict[str, Any] = {}
+        acknowledgement: dict[str, Any] = {}
         connected = threading.Event()
         received = threading.Event()
         connection_error: list[str] = []
@@ -376,13 +397,16 @@ class BambuClient:
             except UnicodeDecodeError, ValueError:
                 return
             if (
-                isinstance(body, dict)
-                and getattr(message, "retain", False) is not True
-                and waiting_for is not None
-                and waiting_for(body)
+                not isinstance(body, dict)
+                or getattr(message, "retain", False) is True
+                or waiting_for is None
             ):
+                return
+            if waiting_for(body):
                 response.update(body)
                 received.set()
+            elif acknowledges is not None and acknowledges(body):
+                acknowledgement.update(body)
 
         # A new one-shot client has no outbox. Disabling reconnect prevents
         # paho from replaying an unacknowledged QoS 1 start after a socket loss.
@@ -427,9 +451,16 @@ class BambuClient:
                     raise ProviderError("feed_state_unknown", code="feed_state_unknown")
                 start_published = True
             publish(payload)
-            if not received.wait(timeout) or not response:
-                raise ProviderError("bambu_response_timeout", code="provider_timeout")
-            return response
+            if received.wait(timeout) and response:
+                return response
+            if acknowledgement and before_start is None:
+                return acknowledgement
+            if acknowledgement and not disconnected.is_set():
+                waiting_for = self._is_full_status
+                publish(self._pushall())
+                if received.wait(timeout) and response:
+                    return response
+            raise ProviderError("bambu_response_timeout", code="provider_timeout")
         except Exception as exc:
             if start_published:
                 raise ProviderError(
@@ -465,7 +496,7 @@ class BambuClient:
     @classmethod
     def _require_idle(cls, report: dict[str, Any]) -> None:
         state = str(report.get("gcode_state", "")).lower()
-        if state in {"idle", "finish", "failed"}:
+        if state in IDLE_STATES:
             return
         occupied = cls._STATE_TO_MOONRAKER.get(state) in {"printing", "paused"}
         refusal = StartRefusal.BUSY if occupied else StartRefusal.NOT_READY
@@ -480,27 +511,39 @@ class BambuClient:
         request = payload.get("print", {})
         sequence_id = str(request.get("sequence_id", ""))
         command = request.get("command")
+        shown_before: dict[str, Any] = {}
 
-        def accepts(body: dict[str, Any]) -> bool:
+        def acknowledges(body: dict[str, Any]) -> bool:
             report = body.get("print")
             return bool(
                 isinstance(report, dict)
                 and report.get("command") == command
                 and str(report.get("sequence_id", "")) == sequence_id
-                and "result" in report
             )
+
+        def accepts(body: dict[str, Any]) -> bool:
+            return acknowledges(body) and "result" in body["print"]
+
+        def gate(report: dict[str, Any]) -> None:
+            shown_before.update(report)
+            if before_start is not None:
+                before_start(report)
 
         try:
             response = await asyncio.to_thread(
-                self._mqtt_request, payload, accepts=accepts, before_start=before_start
+                self._mqtt_request,
+                payload,
+                accepts=accepts,
+                before_start=None if before_start is None else gate,
+                acknowledges=acknowledges,
             )
             report = response.get("print", {})
-            if str(report.get("result", "")).lower() != "success":
-                reason = report.get("reason") or "unknown reason"
-                raise ProviderError(
-                    f"bambu command rejected by printer: {reason}",
-                    code="provider_command_rejected",
-                )
+            if "result" not in report:
+                if before_start is None:
+                    raise unanswered_command()
+                settle_unanswered_start(shown_before, report, request.get("subtask_id"))
+            elif str(report["result"]).lower() != "success":
+                raise rejected_command(report)
             return {"ok": True}
         except ProviderError:
             raise
@@ -802,6 +845,8 @@ class BambuClient:
         )
 
     def _check(self, method: str) -> None:
+        if method == "start" and (block := start_block(self.serial)) is not None:
+            raise ProviderError(block.value, code=block.value)
         capability = self._METHOD_CAPABILITY.get(method)
         if capability is not None and not self.capabilities.supports(capability):
             raise ProviderError(
@@ -813,9 +858,10 @@ class BambuClient:
         print_report = report.get("print", {})
         status: dict[str, Any] = {}
         print_stats: dict[str, Any] = {}
-        if print_report.get("gcode_state") not in (None, ""):
-            raw_state = str(print_report["gcode_state"]).lower()
-            print_stats["state"] = self._STATE_TO_MOONRAKER.get(raw_state, raw_state)
+        error = print_report.get("print_error")
+        run_state = self._run_ending.follow(print_report.get("gcode_state"), error)
+        if run_state is not None:
+            print_stats["state"] = self._STATE_TO_MOONRAKER.get(run_state, run_state)
         gcode_file = print_report.get("gcode_file")
         filename = (
             Path(str(gcode_file).replace("\\", "/")).name
@@ -845,7 +891,9 @@ class BambuClient:
         if chamber is not None:
             status[CHAMBER_SENSOR] = {"temperature": chamber}
         if "print_error" in print_report:
-            print_stats["message"] = print_report.get("print_error") or ""
+            print_stats["message"] = (
+                "" if cancelled_at_the_printer(error) else error or ""
+            )
         if print_stats:
             status["print_stats"] = print_stats
         percent = print_report.get("mc_percent")
@@ -1191,6 +1239,8 @@ class BambuClient:
     ) -> dict[str, Any]:
         """Start the selected toolpath in an uploaded SD-card project."""
         self._check("start")
+        family = family_of(self.serial)
+        assert family is not None
         if not _cache_component(
             remote_filename
         ) or not remote_filename.lower().endswith(".3mf"):
@@ -1203,8 +1253,8 @@ class BambuClient:
             "subtask_id": subtask_id,
             "task_id": subtask_id,
             "project_id": subtask_id,
-            "ams_mapping2": [],
-            "url": f"file:///sdcard/cache/{quote(remote_filename, safe='')}",
+            "subtask_name": Path(remote_filename).stem,
+            "url": f"{family.start_address}{quote(remote_filename, safe='')}",
             "param": f"Metadata/plate_{plate_index}.gcode",
         }
         replaced: dict[str, str] = {}
@@ -1212,10 +1262,12 @@ class BambuClient:
 
         def gate(report: dict[str, Any]) -> None:
             self._require_idle(report)
-            if feeds is not None:
-                slots = {
-                    slot["slot_key"]: slot for slot in self._normalize_ams_slots(report)
-                }
+            slots = {
+                slot["slot_key"]: slot for slot in self._normalize_ams_slots(report)
+            }
+            if feeds is None:
+                request.update(firmware_choice(report, slots))
+            else:
                 mapping, swaps = project_feed_payload(self.serial, report, feeds, slots)
                 for assignment in feeds.assignments:
                     slot = slots[assignment.slot_key]

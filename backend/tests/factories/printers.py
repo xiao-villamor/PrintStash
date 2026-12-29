@@ -55,7 +55,7 @@ _PROVIDER_FIELDS: dict[PrinterProvider, dict[str, Any]] = {
     },
     PrinterProvider.BAMBU_LAN: {
         "bambu_host": "printer.invalid",
-        "bambu_serial": "FAKESERIAL0001",
+        "bambu_serial": "01P00A000000001",
         "bambu_access_code": "00000000",
     },
     PrinterProvider.PRUSALINK: {

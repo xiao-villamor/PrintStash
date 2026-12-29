@@ -1,4 +1,13 @@
 {
+  "bambu_several_nozzles_unsupported": "PrintStash todavía no puede iniciar impresiones en impresoras Bambu Lab con varias boquillas.",
+  "bambu_model_unknown": "PrintStash no reconoce este modelo de Bambu Lab y no puede iniciar impresiones en él. Comprueba el número de serie.",
+  "bambu_commands_unauthorized": "La impresora rechazó la orden. Activa LAN Only y Developer Mode en la impresora y vuelve a intentarlo.",
+  "bambu_command_not_accepted": "La impresora no aceptó la orden. Comprueba que LAN Only y Developer Mode están activados y vuelve a intentarlo.",
+  "bambuSetup.serialHint": "Aparece en la información del dispositivo, en la impresora.",
+  "bambuSetup.codeHint": "Aparece en los ajustes de red de la impresora.",
+  "bambuSetup.developerMode": "Para imprimir desde PrintStash, activa LAN Only y Developer Mode en la impresora. Para verla no hacen falta.",
+  "bambuSetup.cloudCost": "Con ellos activados, Bambu Cloud y Bambu Handy dejan de funcionar con esta impresora.",
+  "camera_chamber_unsupported": "Este modelo no ofrece la cámara interior. Usa go2rtc con su transmisión RTSP.",
   "spoolman.write.help": "Desactivado de forma predeterminada. Si se activa, PrintStash solo puede enviar el consumo medido cuando verifica que Moonraker no lo registra.",
   "spoolman.write.requiresSaved": "Guarda una dirección de Spoolman antes de activar esta opción.",
   "spoolman.write.confirmTitle": "¿Activar el registro de consumo?",

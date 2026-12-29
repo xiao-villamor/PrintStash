@@ -44,6 +44,7 @@ from app.modules.printing import (
     job_names,
     materials,
     print_spools,
+    printer_refusals,
     production_attempts,
     production_costing,
     spool_reservations,
@@ -59,7 +60,6 @@ from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
     TransferReceipt,
-    project_subtask_id,
     reproducibility_payload,
     transfer_artifact,
 )
@@ -223,6 +223,8 @@ async def _admit_send(
     backend_provider: Callable[[], StorageBackend],
 ) -> _AdmittedSend:
     printer = require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
+    if payload.start_print:
+        printer_refusals.require_startable(printer)
     authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
     provider = provider_builder(printer)
     if not provider.capabilities.can_upload or (
@@ -463,7 +465,7 @@ def _commit_leased_upload(
         session.rollback()
         raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
     if transfer.native_project and payload.start_print:
-        job.provider_job_id = project_subtask_id(session, printer_id)
+        job.provider_job_id = dispatch_leases.project_subtask_id(session, printer_id)
     print_spools.stage_plan(
         session, job, transfer.spool_plan, selection_target=selection
     )

@@ -1,5 +1,6 @@
 """Database fence shared by all PrintStash paths that talk to a printer to dispatch."""
 
+import secrets
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -92,6 +93,27 @@ def acquire(session: Session, printer_id: int, job_id: int) -> bool:
             raise
         return False
     return True
+
+
+def project_subtask_id(session: Session, printer_id: int) -> str:
+    """Allocate below the firmware's int32 clamp while holding the printer lease."""
+    while True:
+        identity = str(secrets.randbelow(2**31 - 2) + 1)
+        if (
+            session.exec(
+                select(PrintJob.id)
+                .where(
+                    PrintJob.printer_id == printer_id,
+                    or_(
+                        col(PrintJob.provider_job_id) == identity,
+                        col(PrintJob.external_subtask_id) == identity,
+                    ),
+                )
+                .limit(1)
+            ).first()
+            is None
+        ):
+            return identity
 
 
 def stranded_attempts(now: datetime):

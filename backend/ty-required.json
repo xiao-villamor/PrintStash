@@ -342,6 +342,7 @@
     "app/modules/printing/printer_jobs.py",
     "app/modules/printing/printer_names.py",
     "app/modules/printing/printer_provider.py",
+    "app/modules/printing/printer_refusals.py",
     "app/modules/printing/printer_registration.py",
     "app/modules/printing/queue_page.py",
     "app/modules/printing/remote_start.py",

@@ -92,6 +92,7 @@ export interface PrinterRead extends EditingBase {
   model_name?: string | null;
   detected_model?: string | null;
   capabilities: PrinterCapabilities;
+  start_block?: "bambu_several_nozzles_unsupported" | "bambu_model_unknown" | null;
   access: PrinterAccess;
   notes: string | null;
   group: string | null;

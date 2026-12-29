@@ -202,6 +202,11 @@ export function PrinterCurrentWork({
           {running && running.title !== running.filename && (
             <p className="break-all text-xs text-muted-foreground">{running.filename}</p>
           )}
+          {!activeState && printer.start_block && (
+            <p className="break-words text-xs text-muted-foreground">
+              {knownUiText(printer.start_block)}
+            </p>
+          )}
           {!bambu && !activeState && last && (
             <p className="break-words text-xs text-muted-foreground">
               {uiText("Last job")} · {identifyPrintJob(last, inventory).title} ·{" "}

@@ -2171,6 +2171,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       role: null,
       can_configure_source: false,
       gateway_configured: false,
+      chamber_available: false,
       sources_enabled: true,
       cameras: [],
     });

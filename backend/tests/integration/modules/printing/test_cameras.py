@@ -323,6 +323,41 @@ class TestBambuChamber:
 
         assert _code(refused) == "camera_invalid_transcode"
 
+    @pytest.mark.parametrize(
+        ("serial", "available"),
+        [
+            pytest.param("01P00A000000001", True, id="P1S"),
+            pytest.param("ZZZ00A000000001", True, id="unlisted-model"),
+            pytest.param("00M00A000000001", False, id="X1C"),
+            pytest.param("22E00A000000001", False, id="P2S"),
+        ],
+    )
+    def test_offers_the_chamber_only_where_the_model_may_serve_it(
+        self, db_session: Session, admin, make_printer, serial: str, available: bool
+    ) -> None:
+        printer = make_printer(
+            "Bambu", provider=PrinterProvider.BAMBU_LAN, bambu_serial=serial
+        )
+
+        shown = cameras.catalog(db_session, admin, printer.id)
+
+        assert shown.chamber_available is available
+
+    @pytest.mark.asyncio
+    async def test_refuses_the_chamber_of_a_model_that_streams_rtsp(
+        self, db_session: Session, admin, make_printer
+    ) -> None:
+        printer = make_printer(
+            "X1", provider=PrinterProvider.BAMBU_LAN, bambu_serial="00M00A000000001"
+        )
+
+        with pytest.raises(OperationError) as refused:
+            await cameras.prepare_source(
+                db_session, admin, printer.id, _source(CameraKind.BAMBU_CHAMBER)
+            )
+
+        assert _code(refused) == "camera_chamber_unsupported"
+
     @pytest.mark.asyncio
     async def test_requires_a_bambu_printer(
         self, db_session: Session, admin, make_printer

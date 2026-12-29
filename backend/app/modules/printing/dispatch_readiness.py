@@ -13,6 +13,7 @@ from printstash_core.printers import (
     ProviderError,
     StartRefusal,
 )
+from printstash_core.printers.bambu_answers import CommandRefusal
 
 from app.modules.printing.printer_provider import (
     StatusClient,
@@ -82,6 +83,7 @@ def proves_no_start(code: str) -> bool:
     return (
         code in {_REFUSED_BY_THE_PRINTER, "provider_storage_changed"}
         or code in StartRefusal
+        or code in CommandRefusal
     )
 
 

@@ -45,6 +45,7 @@ from printstash_core.printers import (
     TuningControl,
     UltiMakerConfig,
 )
+from printstash_core.printers.bambu_families import family_of
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS, SETUP_OPTIONS
 from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core.printers.dialing import use_local_names
@@ -855,14 +856,6 @@ def build_provider_registry() -> PrinterProviderRegistry:
     return PrinterProviderRegistry(PROVIDERS)
 
 
-_BAMBU_SERIAL_MODEL_PREFIXES: dict[str, str] = {
-    "00M": "Bambu Lab P1P",
-    "01S": "Bambu Lab X1",
-    "01P": "Bambu Lab X1 Carbon",
-    "030": "Bambu Lab A1 mini",
-    "039": "Bambu Lab A1",
-}
-
 _PROVIDER_VARIANT_MODEL_NAMES = {
     option.variant: option.label for option in SETUP_OPTIONS if option.variant
 }
@@ -872,7 +865,8 @@ def detect_printer_model(printer: Printer) -> Optional[str]:
     if printer.provider_variant in _PROVIDER_VARIANT_MODEL_NAMES:
         return _PROVIDER_VARIANT_MODEL_NAMES[printer.provider_variant]
     if printer.provider == PrinterProvider.BAMBU_LAN and printer.bambu_serial:
-        return _BAMBU_SERIAL_MODEL_PREFIXES.get(printer.bambu_serial[:3].upper())
+        family = family_of(printer.bambu_serial)
+        return None if family is None else family.name
     return None
 
 

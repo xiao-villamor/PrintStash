@@ -68,6 +68,7 @@ from app.modules.printing import (
     feed_assignments,
     materials,
     print_spools,
+    printer_refusals,
     production_attempts,
     restored_jobs,
     spool_reservations,
@@ -634,7 +635,9 @@ def choose_printer(
             return printer, materials.CONFIRMATION_REQUIRED
         if available:
             return printer, None
-        return printer, _not_ready_reason([printer], snapshot, "printer_unavailable")
+        return printer, _not_ready_reason(
+            [printer], snapshot, printer_refusals.waiting_reason(printer)
+        )
     if strategy == RoutingStrategy.DEFAULT:
         printer = next((row for row in printers if row.is_default), None)
         if printer is None:

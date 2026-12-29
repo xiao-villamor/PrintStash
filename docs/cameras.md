@@ -22,7 +22,7 @@ camera grant can open the printer's direct link to see its camera workspace.
 | HTTP snapshot | HTTP(S) JPEG or PNG, with optional Basic or Digest | Yes | |
 | MJPEG | HTTP(S) multipart JPEG, with optional Basic or Digest | First JPEG | MJPEG passthrough |
 | Moonraker webcam | A camera from `server.webcams.list` | Advertised snapshot or first MJPEG frame | Advertised MJPEG |
-| Bambu chamber | A1, A1 mini, P1P, P1S over TLS on port 6000 | Yes | |
+| Bambu chamber | A1, A1 mini, A2L, P1P, P1S over TLS on port 6000 | Yes | |
 | go2rtc gateway | RTSP, RTSPS, RTSPX, RTMP, HTTP MJPEG/JPEG/HLS, ONVIF, HomeKit, and FFmpeg network inputs | JPEG | MJPEG when provided by the camera or requested as the transcode |
 
 Use the HTTP or MJPEG source for a known OctoPrint snapshot or stream URL.
@@ -32,7 +32,8 @@ frozen at import. Reimport a webcam to update its advertised endpoints.
 PrintStash sends the Moonraker API key to the discovery API only.
 
 The Bambu chamber source uses the printer's saved LAN hostname, serial number,
-and access code. Some printers admit one chamber viewer at a time. Close Bambu
+and access code. PrintStash offers it only on these models and on models it does
+not recognize. Some printers admit one chamber viewer at a time. Close Bambu
 Studio live view if the chamber returns no image. Use go2rtc for the LAN RTSP
 feed on Bambu X1, H2 and P2 models that expose it. The input format for Bambu
 TLS models with a certificate go2rtc cannot verify is

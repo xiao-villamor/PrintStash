@@ -1,4 +1,13 @@
 {
+  "bambu_several_nozzles_unsupported": "PrintStash 暂时无法在多喷嘴的 Bambu Lab 打印机上启动打印。",
+  "bambu_model_unknown": "PrintStash 无法识别此 Bambu Lab 型号，因此无法在其上启动打印。请检查序列号。",
+  "bambu_commands_unauthorized": "打印机拒绝了该命令。请在打印机上开启仅局域网模式和开发者模式，然后重试。",
+  "bambu_command_not_accepted": "打印机未接受该命令。请确认仅局域网模式和开发者模式已开启，然后重试。",
+  "bambuSetup.serialHint": "可在打印机的设备信息中查看。",
+  "bambuSetup.codeHint": "可在打印机的网络设置中查看。",
+  "bambuSetup.developerMode": "要从 PrintStash 打印，请在打印机上开启仅局域网模式和开发者模式。仅查看状态则不需要。",
+  "bambuSetup.cloudCost": "开启后，此打印机将无法使用 Bambu Cloud 和 Bambu Handy。",
+  "camera_chamber_unsupported": "此型号不提供腔体摄像头画面。请通过 go2rtc 使用其 RTSP 流。",
   "spoolman.write.help": "默认关闭。开启后，只有确认 Moonraker 未跟踪用量时，PrintStash 才能发送实测用量。",
   "spoolman.write.requiresSaved": "开启前请先保存 Spoolman 地址。",
   "spoolman.write.confirmTitle": "开启用量回写？",

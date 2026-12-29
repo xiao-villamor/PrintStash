@@ -5092,6 +5092,10 @@
             "title": "Can Configure Source",
             "type": "boolean"
           },
+          "chamber_available": {
+            "title": "Chamber Available",
+            "type": "boolean"
+          },
           "gateway_configured": {
             "title": "Gateway Configured",
             "type": "boolean"
@@ -5113,6 +5117,7 @@
           "role",
           "can_configure_source",
           "gateway_configured",
+          "chamber_available",
           "sources_enabled",
           "cameras"
         ],
@@ -34419,6 +34424,16 @@
             ],
             "title": "Raise3D Url"
           },
+          "start_block": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StartBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/PrinterStatus"
           },
@@ -45270,6 +45285,15 @@
         ],
         "title": "StartAtTime",
         "type": "object"
+      },
+      "StartBlock": {
+        "description": "Why PrintStash never starts a print on a printer.",
+        "enum": [
+          "bambu_several_nozzles_unsupported",
+          "bambu_model_unknown"
+        ],
+        "title": "StartBlock",
+        "type": "string"
       },
       "StartMode": {
         "description": "When a queued print may start; no mode means as soon as possible.",

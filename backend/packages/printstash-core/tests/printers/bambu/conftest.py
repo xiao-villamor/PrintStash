@@ -18,7 +18,7 @@ lifecycle — refusal, timeout, malformed payload, clean shutdown — without a
 broker.
 
 The credentials are the documented Bambu LAN-mode constants (`bblp` and the
-printer's access code); `test-code` and `TEST-SERIAL` are obviously-fake stand-ins.
+printer's access code); `test-code` and the serial are obviously-fake stand-ins.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.models import BambuConfig
 
 HOST = "192.0.2.10"
-SERIAL = "TEST-SERIAL"
+SERIAL = "01P00A000000001"
 ACCESS_CODE = "test-code"
 REPORT_TOPIC = f"device/{SERIAL}/report"
 REQUEST_TOPIC = f"device/{SERIAL}/request"

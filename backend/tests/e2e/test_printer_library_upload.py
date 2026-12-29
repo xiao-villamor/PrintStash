@@ -112,7 +112,7 @@ def bambu_cache(e2e_db, monkeypatch):
         e2e_db,
         provider="bambu_lan",
         bambu_host="127.0.0.1",
-        bambu_serial="TEST",
+        bambu_serial="01P00A000000001",
         bambu_access_code="test-code",
     )
     return printer, ftp, clients, sim

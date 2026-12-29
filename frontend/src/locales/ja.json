@@ -1,4 +1,13 @@
 {
+  "bambu_several_nozzles_unsupported": "PrintStash は、複数ノズルの Bambu Lab プリンターではまだ印刷を開始できません。",
+  "bambu_model_unknown": "PrintStash はこの Bambu Lab の機種を認識できないため、印刷を開始できません。シリアル番号を確認してください。",
+  "bambu_commands_unauthorized": "プリンターがコマンドを拒否しました。プリンターで LAN Only と Developer Mode を有効にして、もう一度お試しください。",
+  "bambu_command_not_accepted": "プリンターがコマンドを受け付けませんでした。LAN Only と Developer Mode が有効か確認して、もう一度お試しください。",
+  "bambuSetup.serialHint": "プリンターのデバイス情報に表示されます。",
+  "bambuSetup.codeHint": "プリンターのネットワーク設定に表示されます。",
+  "bambuSetup.developerMode": "PrintStash から印刷するには、プリンターで LAN Only と Developer Mode を有効にします。状態の確認だけなら不要です。",
+  "bambuSetup.cloudCost": "有効にすると、このプリンターでは Bambu Cloud と Bambu Handy が使えなくなります。",
+  "camera_chamber_unsupported": "この機種には庫内カメラの映像がありません。RTSP ストリームを go2rtc で使用してください。",
   "spoolman.write.help": "既定では無効です。有効にすると、Moonraker が記録していないと確認できた場合に限り、PrintStash は実測消費量を送信できます。",
   "spoolman.write.requiresSaved": "有効にする前に Spoolman のアドレスを保存してください。",
   "spoolman.write.confirmTitle": "消費量の書き戻しを有効にしますか？",
