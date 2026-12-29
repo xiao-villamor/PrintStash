@@ -50,6 +50,7 @@ from app.modules.printing import (
     feed_changes,
     finish_photos,
     history_sync,
+    interrupted_runs,
     needs_you,
     print_results,
     production_attempts,
@@ -317,7 +318,9 @@ def _reconcile_report(
             return None
         if report.provider in MONITORING_PROVIDERS:
             _stage_disappeared_jobs(session, report.printer_id, superseded=True)
-        job = _record_external_run(session, report)
+        job = interrupted_runs.resume(session, report) or _record_external_run(
+            session, report
+        )
     assert job.id is not None
     job_id = job.id
     watched_live = memory.watched_job_id(report.printer_id) == job_id

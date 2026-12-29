@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
 
@@ -44,6 +44,7 @@ _ENDED_BY_MOONRAKER = frozenset({"interrupted", "server_exit"})
 _ACTIVE_PRINT_STATES = frozenset({"printing", "paused"})
 _SHOWN_ENDINGS = {"completed": "complete", "cancelled": "cancelled", "error": "error"}
 _FINISHED_PRINT_STATES = frozenset({"complete", "cancelled", "error"})
+_CLOCK_CHANGE = timedelta(minutes=1)
 _ENERGY_UNITS = {"kwh": 1.0, "wh": 0.001}
 # The auxiliary field Moonraker's ``spoolman`` component registers for the
 # spools a run used; any other provider may report the same field.
@@ -155,6 +156,26 @@ def _energy_fields(auxiliary: object, *, ended: bool) -> tuple[RunEnergyField, .
     return tuple(result)
 
 
+def _corrected_start(
+    job: Mapping[str, Any], started_at: datetime, finished_at: datetime | None
+) -> datetime | None:
+    """When a run began, if the printer's clock was changed before it ended.
+
+    Klipper measures ``total_duration``, pauses included, without the clock. A
+    run whose times are further apart than that, or in the wrong order, was
+    dated by two clocks. One whose times are closer proves nothing: firmware
+    that resumes a print after a power cut restores the time from before it.
+    """
+    elapsed = _number(job.get("total_duration"))
+    if finished_at is None or not elapsed or not _number(job.get("print_duration")):
+        return None
+    lasted = timedelta(seconds=elapsed)
+    dated = finished_at - started_at
+    if timedelta(0) <= dated <= lasted + _CLOCK_CHANGE:
+        return None
+    return finished_at - lasted
+
+
 def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
     """One finished run, or None for a run still in progress or unknown.
 
@@ -173,8 +194,9 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         raise HistoryEntryError(
             f"Moonraker history job for {filename!r} has no start_time"
         )
-    finished_at = _instant(job.get("end_time"))
-    if finished_at is not None and finished_at < started_at:
+    finished_at = _instant(job.get("end_time") or None)
+    corrected_start = _corrected_start(job, started_at, finished_at)
+    if finished_at is not None and finished_at < (corrected_start or started_at):
         finished_at = None
     ended = finished_at is not None
     job_id = job.get("job_id")
@@ -193,6 +215,7 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         energy_fields=fields,
         spools=_run_spools(job.get("auxiliary_data")),
         cut_short=may_still_print(job),
+        corrected_start=corrected_start,
     )
 
 

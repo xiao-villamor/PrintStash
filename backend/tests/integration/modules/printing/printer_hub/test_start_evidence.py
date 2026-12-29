@@ -281,6 +281,33 @@ class TestEveryPrintIsCountedOnce:
         ]
         assert db_session.get(PrinterDispatchLease, machine.printer_id) is None
 
+    @pytest.mark.parametrize("verified_spool", [False, True], ids=["plain", "spool"])
+    @pytest.mark.parametrize("seen", [True, False], ids=["seen", "unseen"])
+    def test_a_clock_set_back_between_two_prints_adds_no_attempt(
+        self, db_session: Session, artifact: File, seen: bool, verified_spool: bool
+    ) -> None:
+        """Its host booted without the time, so today's print looks the older one."""
+        machine = _machine(db_session)
+        machine.clock = -timedelta(days=3)
+        job, requested = _dispatch(
+            db_session, machine, artifact, verified_spool=verified_spool
+        )
+        assert job.id is not None
+        dispatch_leases.confirm_start(db_session, job.id, requested)
+        db_session.commit()
+        if seen:
+            machine.report("printing", TODAY, timedelta(seconds=30))
+
+        _let_the_print_run(db_session, machine)
+        machine.import_history()
+
+        db_session.refresh(job)
+        assert (job.state, job.provider_job_id) == (PrintJobState.COMPLETED, TODAY)
+        assert sorted(row.provider_job_id or "" for row in _completed(db_session)) == [
+            YESTERDAY,
+            TODAY,
+        ]
+
     def test_a_finished_run_in_history_settles_a_pending_start(
         self, db_session: Session, artifact: File
     ) -> None:

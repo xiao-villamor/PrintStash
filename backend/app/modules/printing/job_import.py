@@ -83,6 +83,7 @@ from app.modules.printing.start_evidence import (
     last_run_before,
     proves_own_run,
     recorded_run_age,
+    runs_since,
 )
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
@@ -136,6 +137,7 @@ class _Run:
     revision: LibraryRevision | None
     state: PrintJobState
     started_at: datetime
+    began_at: datetime
     finished_at: datetime | None
 
     @property
@@ -159,8 +161,8 @@ class _Run:
 
     @property
     def midpoint(self) -> datetime:
-        end = self.finished_at or self.started_at
-        return self.started_at + (end - self.started_at) / 2
+        end = self.finished_at or self.began_at
+        return self.began_at + (end - self.began_at) / 2
 
 
 @dataclass(frozen=True)
@@ -219,8 +221,13 @@ def _can_own_unseen_run(job: PrintJob) -> bool:
 
 
 def _distance_from_last_run(run: _Run, job: PrintJob) -> float:
-    """How long after the run before ``job`` this one began, on one clock."""
+    """How far behind the run before ``job`` this one is, by the printer's count.
+
+    Without a count, by how long after it began, on one clock.
+    """
     before = last_run_before(job)
+    if before is not None and (runs := runs_since(before, run.run.run_id)):
+        return float(runs)
     began = epoch_instant(before.started_at) if before is not None else None
     return (run.started_at - (began or datetime.min)).total_seconds()
 
@@ -239,7 +246,7 @@ def _distance_from_command(run: _Run, job: PrintJob) -> float | None:
         closed is not None and run.midpoint > closed + CLOCK_TOLERANCE
     ):
         return None
-    return abs((requested - run.started_at).total_seconds())
+    return abs((requested - run.began_at).total_seconds())
 
 
 def _ended_before(run: _Run, start: datetime) -> bool:
@@ -265,7 +272,7 @@ def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
     if job.error == dispatch_leases.OUTCOME_UNKNOWN:
         if _ended_before(run, requested):
             return None
-        distance = abs(requested - run.started_at)
+        distance = abs(requested - run.began_at)
         return distance.total_seconds() if distance <= _LOST_START_WINDOW else None
     return _distance_from_command(run, job)
 
@@ -300,7 +307,7 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
         dispatched = _naive(job.dispatch_claimed_at or job.created_at)
         if _ended_before(run, _naive(job.start_requested_at or dispatched)):
             return None
-        distance = abs(dispatched - run.started_at)
+        distance = abs(dispatched - run.began_at)
         return distance.total_seconds() if distance <= CLOCK_TOLERANCE else None
     if (
         isinstance(job, PrintJob)
@@ -323,7 +330,7 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
     if start - CLOCK_TOLERANCE <= run.midpoint and (
         end is None or run.midpoint <= end + CLOCK_TOLERANCE
     ):
-        return abs((start - run.started_at).total_seconds())
+        return abs((start - run.began_at).total_seconds())
     return None
 
 
@@ -385,7 +392,7 @@ def _matches_observed_terminal(run: _Run, job: PrintJob) -> bool:
         and job.started_at is not None
         and job.finished_at is not None
         and run.finished_at is not None
-        and run.started_at <= job.finished_at
+        and run.began_at <= job.finished_at
         and abs(run.finished_at - job.finished_at) <= CLOCK_TOLERANCE
     )
 
@@ -532,9 +539,9 @@ def _pair_recorded_attempts(
         run = min(
             remaining,
             key=lambda run: (
-                abs(run.started_at - when)
+                abs(run.began_at - when)
                 if when is not None
-                else run.started_at - datetime.min
+                else run.began_at - datetime.min
             ),
         )
         pairs[run.index] = job
@@ -703,7 +710,7 @@ def _complete_recorded(
             or job.finished_at is None
             or (unseen_ending and run.finished_at is not None)
         ):
-            job.finished_at = run.finished_at or run.started_at
+            job.finished_at = run.finished_at or run.began_at
         if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
         dispatch_leases.release(session, job.id)
@@ -770,6 +777,7 @@ def _select_runs(
                 revision=revision,
                 state=_STATES[reported.outcome],
                 started_at=started_at,
+                began_at=_naive(reported.began_at),
                 finished_at=_naive(reported.finished_at)
                 if reported.finished_at
                 else None,
@@ -825,7 +833,7 @@ def import_runs(
 
     # Filenames compare in Python: SQLite's lower() folds ASCII only. An
     # attempt that finished before the oldest reported run cannot be one.
-    oldest = min((run.started_at for run in selected), default=None)
+    oldest = min((min(run.started_at, run.began_at) for run in selected), default=None)
     provider_ids = {run.run.run_id for run in selected if run.run.run_id is not None}
     stable_ids = (
         provider_ids if printer.provider is PrinterProvider.ULTIMAKER else set()
@@ -978,7 +986,7 @@ def import_runs(
             assert recorded_job.id is not None
             recorded_reports[recorded_job.id] = report
         elif report:
-            new_reports[run.started_at, reported.run_id] = report
+            new_reports[run.began_at, reported.run_id] = report
         if recorded_job is not None:
             assert recorded_job.id is not None
             end_observed = (
@@ -1041,7 +1049,7 @@ def import_runs(
             source="printer_history",
             provider_job_id=reported.run_id,
             provider_started_at=run.started_at,
-            started_at=run.started_at,
+            started_at=run.began_at,
             finished_at=run.finished_at,
             progress=1.0 if run.state is PrintJobState.COMPLETED else 0.0,
             actual_duration_s=reported.observed_duration_s,

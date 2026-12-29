@@ -671,6 +671,50 @@ class TestRevisionNames:
         ] == [(captured.id, archive.id)]
 
 
+class TestClockChangedDuringARun:
+    """The start is three days old, because the host booted without the time."""
+
+    RUN = ProviderRun(
+        filename="Benchy.gcode",
+        started_at=datetime.fromtimestamp(FIRST_START - 3 * 86400, tz=UTC),
+        corrected_start=datetime.fromtimestamp(FIRST_START, tz=UTC),
+        finished_at=datetime.fromtimestamp(FIRST_END, tz=UTC),
+        outcome=RunOutcome.COMPLETED,
+        status="completed",
+        run_id="000001",
+        print_duration_s=540.0,
+        total_duration_s=600.0,
+    )
+
+    def test_a_new_attempt_spans_the_print(self, gcode, printer, db_session):
+        for _ in range(2):
+            _sync(db_session, printer, [self.RUN])
+
+        [attempt] = db_session.exec(select(ProductionAttempt)).all()
+        assert (attempt.started_at, attempt.finished_at) == (
+            _instant(FIRST_START),
+            _instant(FIRST_END),
+        )
+        assert attempt.provider_started_at == _instant(FIRST_START - 3 * 86400)
+
+    def test_the_print_seen_live_is_the_same_one(
+        self, gcode, printer, make_print_job, db_session
+    ):
+        seen = make_print_job(
+            gcode,
+            printer=printer,
+            remote_filename="Benchy.gcode",
+            state=PrintJobState.COMPLETED,
+            source="external",
+            started_at=_instant(FIRST_START + 2),
+            finished_at=_instant(FIRST_END + 3),
+        )
+
+        _sync(db_session, printer, [self.RUN])
+
+        assert [job.id for job in _printer_attempts(db_session, printer)] == [seen.id]
+
+
 class TestStatistics:
     def test_counts_each_imported_reprint(self, db_session, gcode, printer):
         _import(

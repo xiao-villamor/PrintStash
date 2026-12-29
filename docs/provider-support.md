@@ -950,7 +950,7 @@ What identifies a print depends on the provider:
 
 | Provider | Identifies the last print by | What PrintStash cannot tell |
 | --- | --- | --- |
-| Moonraker | Its newest history entry: job ID and start time | A change to the printer's clock between two prints |
+| Moonraker | Its newest history entry: job ID and start time | A print dated before the last one, if it was not seen in progress |
 | Bambu | The start time the printer reports | A report that arrives before the printer updates that time |
 | PrusaLink | Job ID | Prints it never saw, because PrusaLink keeps no history |
 | Elegoo Centauri | Task ID | The order of older history entries when the clock is wrong |
@@ -972,9 +972,12 @@ printed, or as failed or cancelled if its start was accepted, so the print count
 once.
 
 If the printer's clock is moved back between two prints, or runs more than a day
-ahead, and PrintStash did not see the second print in progress, that print is
-recorded separately and its job stays open. Resolve the job before you send the
-same file again. Until then, later jobs for that file can also stay open.
+ahead, and PrintStash did not see the second print in progress, its job stays
+open. On Moonraker with the clock moved back, **Import from printer** on the
+Model finds that print and closes the job, because Moonraker numbers its prints
+in order. Otherwise the print is recorded separately. Resolve the job before you
+send the same file again. Until then, later jobs for that file can also stay
+open.
 
 When the reply to a start was lost and the printer then reports that print,
 PrintStash does not record it as a print started elsewhere. On Moonraker,
@@ -1789,7 +1792,18 @@ at these commits. Every value is invented, and nothing here was tried on a print
 | Always | The WebSocket reports only the fields that changed, every 0.25 seconds. A cancel drops the progress to 0 and keeps the file. A pause shows before its macro answers. History lists a print from its start, with zeros and no end. |
 | `MockState.shut_down` | Klipper halts and `print_stats` goes on showing the print as paused. Only `webhooks` tells, as [a dashboard for generic Klipper](https://github.com/luke-kearney/klippyface/issues/36) and [one for the U1](https://github.com/bloodf/u1control/pull/286) report. |
 | `MockState.restart_moonraker` | History ends as `server_exit` or `interrupted` while Klipper prints on, as [a K1C owner](https://github.com/Arksine/moonraker/pull/1102) found. |
+| `MockState.cut_power` | Klipper and Moonraker both stop in the middle of a print and come back idle. |
+| `MockState.legacy_history` | After a crash the history job stays `in_progress`, as Moonraker 0.8 leaves it. |
+| `MockState.clock_error` | The start and end in the history follow a wrong clock, which can be corrected during the print. |
+| `MockState.recover` | The same file prints on under a new history job, with its elapsed time restored, as in the Klipper of [Creality](https://github.com/CrealityOfficial/K1_Series_Klipper/blob/e09f36e6ada60e5467b0bef731a96263b5d8095b/klippy/extras/print_stats.py) and [Snapmaker](https://github.com/Snapmaker/u1-klipper/blob/ec74215dee209a47fcde0f5db42894fd1d4f2532/klippy/extras/print_stats.py). |
 | `cancel_clears_file` | The cancel macro also runs `SDCARD_RESET_FILE`, so the status goes from printing to standby. [Rinkhals](https://github.com/rinkhals-community/Rinkhals/blob/257d3f6eec77e84a99b07a327b0cebfe5721ed86/files/4-apps/home/rinkhals/apps/40-moonraker/kobra.py) shows a cancel the same way. |
+
+When a print's own end G-code restarts Klipper, for example with `SAVE_CONFIG`,
+Klipper never says that the print completed. PrintStash then reads the rest of
+the file from the printer. If no movement and no other macro is left, the job
+completes. A restart any earlier, or a file it cannot read, fails the job.
+PrintStash must be watching the print: the printer's history does not say where
+in the file Klipper stopped.
 
 When Klipper shuts down, PrintStash fails the running job with the reason that
 Klipper gives, shows the printer as offline and refuses to start a print until
@@ -1864,6 +1878,23 @@ A print sent from the Library that history reports as completed marks its
 Revision as known good, as a live report does, if **Auto-mark known good on
 successful print** is on and nobody gave the Revision a failed or archived
 verdict. A print that PrintStash did not send never marks its Revision.
+
+Moonraker 0.8 and earlier leave a print `in_progress` in their history after a
+crash or a power cut. PrintStash records it as failed by a power loss once a
+later print follows it, or once Klipper is idle.
+
+If the printer's clock is corrected during a print, as on a host that starts
+without the right time, PrintStash works out the start from the end and the
+duration that Klipper measured.
+
+A print that a Creality or Snapmaker printer resumes after a power cut stays one
+job, with an attempt for each part. PrintStash recognizes it by the elapsed time
+that these printers restore. The last attempt's duration and filament therefore
+include the earlier parts. The print stays two jobs when nothing links its parts:
+when the printer counts from zero or prints a generated file, as QIDI and the
+`plr-klipper` plugin do, when the printer sat idle after the cut for longer than
+it had printed, or when the job had a verified spool selection. This was not
+tried on a printer.
 
 A print cancelled in PrintStash ends at once, and its duration and filament are
 added when the printer reports how it ended. The report must carry the identity

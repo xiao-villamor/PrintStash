@@ -2258,6 +2258,89 @@ class TestHistoryOfARunningPrint:
         assert await self._read(jobs, shown) == ["000002"]
 
 
+class TestOpenHistoryJob:
+    """Moonraker 0.8 never closes the job of a print it lost."""
+
+    @pytest.fixture(autouse=True)
+    def _no_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(moonraker, "_OPEN_JOB_RECHECK_S", 0.0)
+
+    async def _read(
+        self,
+        listed: list[dict[str, Any]],
+        latest: list[dict[str, Any] | None],
+        *,
+        state: str = "standby",
+        limit: int = 10,
+    ) -> list[tuple[str | None, str]]:
+        answers = iter(latest)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/totals":
+                return httpx.Response(404)
+            if request.url.path == "/printer/objects/query":
+                shown = {"print_stats": {"state": state, "filename": ""}}
+                return httpx.Response(200, json={"result": {"status": shown}})
+            if request.url.params["order"] == "asc":
+                return httpx.Response(200, json={"result": {"jobs": listed}})
+            newest = next(answers)
+            if newest is None:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"result": {"jobs": [newest]}})
+
+        client = _client(handler)
+        try:
+            page = await client.print_history(since=None, limit=limit)
+        finally:
+            await client.aclose()
+        return [(run.run_id, run.status) for run in page.runs]
+
+    LOST = _history_job("000002", status="in_progress", end=None)
+    CLOSED = _history_job("000002")
+    LATER = _history_job("000003", status="in_progress", end=None)
+
+    @pytest.mark.asyncio
+    async def test_is_over_once_klipper_rests(self) -> None:
+        runs = await self._read([self.LOST], [self.LOST, self.LOST])
+
+        assert runs == [("000002", "interrupted")]
+
+    @pytest.mark.asyncio
+    async def test_is_over_behind_a_later_job(self) -> None:
+        """The later one began earlier by a clock that was set back."""
+        later = {**self.LATER, "start_time": self.LOST["start_time"] - 3600}
+
+        runs = await self._read([self.LOST, later], [later], state="printing")
+
+        assert runs == [("000002", "interrupted")]
+
+    @pytest.mark.asyncio
+    async def test_is_over_at_the_end_of_a_page_before_a_later_job(self) -> None:
+        runs = await self._read([self.LOST], [self.LATER], state="printing", limit=1)
+
+        assert runs == [("000002", "interrupted")]
+
+    @pytest.mark.parametrize("state", ["printing", "paused", "complete", "error"])
+    @pytest.mark.asyncio
+    async def test_waits_while_klipper_shows_a_print(self, state: str) -> None:
+        assert await self._read([self.LOST], [self.LOST], state=state) == []
+
+    @pytest.mark.parametrize(
+        "latest",
+        [
+            pytest.param([LOST, CLOSED], id="closed-a-moment-later"),
+            pytest.param([LATER], id="a-print-began-meanwhile"),
+            pytest.param([None, None], id="history-unreadable"),
+            pytest.param([LOST, None], id="history-lost"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_waits_for_the_next_reading(
+        self, latest: list[dict[str, Any] | None]
+    ) -> None:
+        assert await self._read([self.LOST], latest) == []
+
+
 class TestInvalidHistory:
     @pytest.mark.parametrize(
         ("result", "message"),

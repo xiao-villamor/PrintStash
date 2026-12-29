@@ -97,6 +97,10 @@ class ProviderRun:
     are deleted and PrusaLink's counter wraps. ``started_at`` and the filename
     always travel with it.
 
+    ``corrected_start`` is set when the printer's clock was changed during the
+    run, as on a host that boots without the time. It is when the run began on
+    the clock that dated its end; ``started_at`` still names the run.
+
     ``status`` keeps the provider's own word for the outcome (for example
     ``klippy_shutdown``) for diagnostics; ``outcome`` is what consumers use.
     """
@@ -118,12 +122,18 @@ class ProviderRun:
     energy_fields: tuple[RunEnergyField, ...] = ()
     # The printer stopped recording here, and the print may have gone on.
     cut_short: bool = False
+    corrected_start: datetime | None = None
+
+    @property
+    def began_at(self) -> datetime:
+        return self.corrected_start or self.started_at
 
     def without_end(self) -> Self:
         """The run without the facts that only its end could settle."""
         return replace(
             self,
             finished_at=None,
+            corrected_start=None,
             print_duration_s=None,
             total_duration_s=None,
             filament_used_mm=None,
@@ -136,10 +146,15 @@ class ProviderRun:
             raise ValueError("run filename must not be empty")
         if self.started_at.tzinfo is None:
             raise ValueError("run start must be timezone-aware")
+        if self.corrected_start is not None:
+            if self.corrected_start.tzinfo is None:
+                raise ValueError("corrected run start must be timezone-aware")
+            if self.finished_at is None:
+                raise ValueError("only a run's end can correct its start")
         if self.finished_at is not None:
             if self.finished_at.tzinfo is None:
                 raise ValueError("run end must be timezone-aware")
-            if self.finished_at < self.started_at:
+            if self.finished_at < self.began_at:
                 raise ValueError("run must not end before it starts")
         if self.run_id is not None and not self.run_id.strip():
             raise ValueError("run id must not be blank")
