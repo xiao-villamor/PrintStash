@@ -5,6 +5,7 @@ whose filament station PrintStash cannot direct.
 """
 
 import asyncio
+from datetime import datetime
 
 import httpx
 import pytest
@@ -14,8 +15,9 @@ from printstash_core_testkit.mock_creality import create_app
 from pydantic import SecretStr
 
 from app.core.config import settings
-from app.db.models import PrinterProvider, PrintJob, PrintJobState
+from app.db.models import Printer, PrinterProvider, PrintJob, PrintJobState
 from app.main import app
+from app.modules.printing import history_sync
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import build_provider_registry
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -185,6 +187,63 @@ class TestCrealityLan:
         assert (await cancelling).status_code == 200
         cancelled = await observed_job(api, superuser_headers, printer_id, "cancelled")
         assert cancelled["id"] == first["id"]
+
+
+class TestHistory:
+    """The printer's own history completes what PrintStash saw, and adds no copy."""
+
+    @pytest.fixture
+    def sync(self, e2e_db, work_engine):
+        """Read the history from before the emulator's fixed dates."""
+
+        def run(printer_id: int) -> None:
+            printer = e2e_db.get(Printer, printer_id)
+            printer.created_at = datetime(2023, 1, 1)
+            e2e_db.add(printer)
+            e2e_db.commit()
+            history_sync.request_for(printer_id)
+            work_engine.drain()
+
+        return run
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["finish"], indirect=True)
+    async def test_a_watched_print_is_not_recorded_twice(
+        self, api, superuser_headers, monitor, sync
+    ):
+        device, printer_id = monitor
+        first = await observed_job(api, superuser_headers, printer_id, "printing")
+        while device.advance():
+            pass
+        await observed_job(api, superuser_headers, printer_id, "completed")
+        device.printed(
+            "demo0.gcode", 1700000000, seconds=1972, millimetres=3984, finished=True
+        )
+
+        await asyncio.to_thread(sync, printer_id)
+
+        assert device.history_requests >= 1
+        job = await observed_job(api, superuser_headers, printer_id, "completed")
+        assert (job["id"], job["provider_job_id"]) == (first["id"], "123")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["finish"], indirect=True)
+    async def test_a_print_that_ended_out_of_sight_gets_its_result(
+        self, api, superuser_headers, e2e_db, monitor, sync
+    ):
+        device, printer_id = monitor
+        first = await observed_job(api, superuser_headers, printer_id, "printing")
+        await app.state.printer_hub.stop_all()
+        while device.advance():
+            pass
+        device.printed(
+            "demo0.gcode", 1700000000, seconds=1972, millimetres=3984, finished=True
+        )
+
+        await asyncio.to_thread(sync, printer_id)
+
+        job = await observed_job(api, superuser_headers, printer_id, "completed")
+        assert (job["id"], job["actual_duration_s"]) == (first["id"], 1972)
 
 
 class TestQueuedStart:

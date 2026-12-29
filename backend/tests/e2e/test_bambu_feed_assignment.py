@@ -196,11 +196,12 @@ class TestBambuFeedAssignment:
 
         trays[0]["remain"] = 76
         report["print"].update(
-            gcode_state="FINISH",
             gcode_file=started["remote_filename"],
             subtask_id=starts[0]["subtask_id"],
         )
-        await publish_to_routing()
+        for state in ("RUNNING", "FINISH"):
+            report["print"]["gcode_state"] = state
+            await publish_to_routing()
         history = await api.get(
             f"/api/v1/printers/{printer.id}/jobs", headers=superuser_headers
         )

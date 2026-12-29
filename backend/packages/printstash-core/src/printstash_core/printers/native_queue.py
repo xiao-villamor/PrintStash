@@ -41,6 +41,7 @@ type NativeConfig = (
 
 
 _FLASHFORGE_START_S = 15
+_FLASHFORGE_AT_REST = frozenset({"standby", "complete", "cancelled"})
 _DUET_CONTROL_S = 10
 _DUET_DEADLINE_S = 90
 _POLL_S = 0.5
@@ -304,6 +305,7 @@ async def _flashforge(
     path: Path | None,
 ) -> None:
     origin = monitor_address(config.base_url, "flashforge")
+    client = FlashForgeClient.from_config(config, transport=transport)
     auth = {"serialNumber": config.serial, "checkCode": config.check_code}
     if path is not None:
         headers = {
@@ -323,6 +325,11 @@ async def _flashforge(
                 ),
             )
     else:
+        if (
+            action is _Action.CANCEL
+            and (await client.query_snapshot()).state in _FLASHFORGE_AT_REST
+        ):
+            raise _rejected()
         if action == _Action.START:
             endpoint = "/printGcode"
             data = {**auth, "fileName": name, "levelingBeforePrint": True}
@@ -345,7 +352,6 @@ async def _flashforge(
         raise _invalid()
     if action is _Action.UPLOAD:
         return
-    client = FlashForgeClient.from_config(config, transport=transport)
     if action is _Action.START:
         await _flashforge_printing(client, name)
         return

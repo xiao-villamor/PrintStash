@@ -8,6 +8,7 @@ import socket
 import pytest
 from zeroconf import (
     DNSAddress,
+    DNSIncoming,
     DNSOutgoing,
     DNSPointer,
     DNSRecord,
@@ -16,17 +17,20 @@ from zeroconf import (
 )
 
 from printstash_core.printers.discovery import mdns
-from printstash_core.printers.discovery.models import PrinterSighting
+from printstash_core.printers.discovery.models import DiscoveryMethod, PrinterSighting
 from printstash_core.printers.models import ProviderId
 from printstash_core_testkit.mock_announcements import (
     UdpResponder,
     dns_answers,
+    prusa_connect_server,
+    prusa_printer,
     prusalink_on_a_pi,
 )
 
 SOURCE = "127.0.0.1"
 OCTOPRINT = "_octoprint._tcp.local."
 MOONRAKER = "_moonraker._tcp.local."
+PRUSALINK = "_prusalink._tcp.local."
 IN = 1
 
 
@@ -74,6 +78,34 @@ class TestServiceAnswers:
             "127.0.0.1:7125",
             "http://127.0.0.1:7125",
         )
+
+    def test_reads_a_prusa_printer_that_describes_nothing(self):
+        answer = packet(service(PRUSALINK, "shelf-mk4", 80, b""))
+
+        (found,) = mdns.ServiceAnswers().read(answer, SOURCE)
+
+        assert found == PrinterSighting(
+            provider_id=ProviderId.PRUSALINK,
+            method=DiscoveryMethod.MDNS,
+            identity="127.0.0.1:80",
+            host=SOURCE,
+            port=80,
+            address="http://127.0.0.1",
+            name="shelf-mk4",
+        )
+
+    def test_reads_a_prusalink_with_a_base_path(self):
+        answer = packet(service(PRUSALINK, "PrusaLink at pi", 80, text(path="/mk3/")))
+
+        (found,) = mdns.ServiceAnswers().read(answer, SOURCE)
+
+        assert found.address == "http://127.0.0.1/mk3"
+
+    def test_does_not_take_a_prusa_connect_server_for_a_printer(self):
+        answers = mdns.ServiceAnswers()
+
+        assert answers.read(packet(prusa_connect_server()), SOURCE) == []
+        assert answers.unanswered() == []
 
     def test_waits_for_a_description_sent_later(self):
         pointer, *rest = service(MOONRAKER, "voron", 7125, text(uuid="x"))
@@ -176,3 +208,60 @@ class TestBrowseMdns:
         assert {(item.provider_id, item.address, item.name) for item in found} == {
             (ProviderId.PRUSALINK, "http://127.0.0.1", "PrusaLink at shelf-pi")
         }
+
+    @pytest.mark.asyncio
+    async def test_a_name_that_cannot_be_asked_for_stops_no_search(self):
+        name = b"\xff" * 40
+        pointer = packet(
+            [DNSPointer(PRUSALINK, 12, IN, 120, f"{'x' * len(name)}.{PRUSALINK}")]
+        )
+        damaged = pointer.replace(b"x" * len(name), name)
+        found: list[PrinterSighting] = []
+        printer = prusa_printer("shelf-mk4")
+
+        def reply(question: bytes) -> bytes | None:
+            asked = DNSIncoming(question).questions
+            first = asked[0].name == PRUSALINK and len(responder.questions) < 4
+            return damaged if first else printer(question)
+
+        with UdpResponder(reply) as responder:
+            await mdns.browse_mdns(
+                found.append,
+                seconds=2.3,
+                interfaces=[SOURCE],
+                group=(SOURCE, responder.port),
+            )
+
+        assert [item.name for item in found] == ["shelf-mk4"]
+
+    @pytest.mark.asyncio
+    async def test_a_prusa_printer_is_asked_one_question_at_a_time(self):
+        found: list[PrinterSighting] = []
+
+        with UdpResponder(prusa_printer("shelf-mk4")) as responder:
+            await mdns.browse_mdns(
+                found.append,
+                seconds=1.3,
+                interfaces=[SOURCE],
+                group=(SOURCE, responder.port),
+            )
+
+        assert {(item.provider_id, item.address, item.name) for item in found} == {
+            (ProviderId.PRUSALINK, "http://127.0.0.1", "shelf-mk4")
+        }
+
+    @pytest.mark.asyncio
+    async def test_other_services_still_share_one_packet(self):
+        with UdpResponder(lambda asked: None) as responder:
+            await mdns.browse_mdns(
+                lambda _: None,
+                seconds=0.2,
+                interfaces=[SOURCE],
+                group=(SOURCE, responder.port),
+            )
+            asked = [
+                {question.name for question in DNSIncoming(data).questions}
+                for data in responder.questions
+            ]
+
+        assert sorted(asked, key=len) == [{PRUSALINK}, {OCTOPRINT, MOONRAKER}]

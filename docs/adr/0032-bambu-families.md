@@ -46,3 +46,17 @@ A new connection has not seen that change. `FINISH` under the new name can mean 
 - A failure can come at any moment, so it waits five minutes at most, and only if the run before did not end well.
 
 The cost is a late answer: a print finished sooner than that during a lost connection closes when the time is up. A start that the printer silently dropped closes as completed after that time, as it did before. The code of a failed start prevents that when the printer still shows it.
+
+A start can also be given up while the printer rests, with no change of state. The job ends as failed only when the printer accepted it on this connection and then shows a new code for a start that failed or a file it could not read. Time alone does not close it: a printer that waits looks the same as one that dropped the start, and a person who retries could print it twice. A code that was already there before the start does not count either.
+
+## Go on with a print only when it cannot be a new one
+
+After a power cut a printer can rest with no name, so the job ends as vanished. The print may then go on. Some printers do something else that looks alike: they print the file left on the card again, from the start. The name is the same in both, and in one A1 mini recording the resumed print came back under its file name instead of the name it was sent with. [Run continuity](../../backend/app/modules/printing/run_continuity.py) decides with the layer:
+
+- A new print starts at the first layer. A run that this connection saw begin further on, no more than one layer behind the last one recorded, is the vanished print, and its job opens again. Until the run prints a layer nothing is recorded, so a new print of the same file is recorded a few minutes late.
+- A run already under way when PrintStash connects could have started from nothing. Only the same IDs join it to a vanished job.
+- A cut in the first two layers, another file, other IDs, a later print or a bed that somebody declared clear make it another job.
+
+A job that is still open can lose its IDs in a cut, or get them some reports after a start at the screen. It stays one job while the connection holds. After a lost connection it does only when a print begun in that time could not have come so far: less than half the time the printer itself gives to the part already printed.
+
+When none of this can tell, two jobs are recorded. Two prints joined into one would hide a real print, its result and its filament. This leaves duplicates when a long cut also loses the IDs of a print started at the printer, and when an X1, P2 or H2 loses them, because those name the plate and not the file. No recording shows whether IDs survive a cut.

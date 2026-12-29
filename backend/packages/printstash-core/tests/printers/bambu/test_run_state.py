@@ -195,3 +195,13 @@ class TestLeavesFailure:
 
         assert not ending.leaves_failure(state)
         assert ending.held_for(100) == FAILURE_GRACE_S
+
+
+class TestNextRun:
+    def test_does_not_inherit_the_cancellation_of_the_last_one(self):
+        ending = RunEnding()
+        ending.follow("FAILED", CANCELLED, now=0)
+
+        ending.next_run()
+
+        assert ending.follow("FAILED", UNREADABLE, now=1) == "failed"

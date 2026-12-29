@@ -106,7 +106,9 @@ def _search(ctx: JobContext) -> None:
 
     sightings = Sightings()
 
-    def keep_new() -> int:
+    found: set[store.Key] = set()
+
+    def keep_new() -> bool:
         """Store what arrived, so the open dialog fills while the search runs."""
         arrived = [
             item
@@ -119,22 +121,21 @@ def _search(ctx: JobContext) -> None:
             with sessions.scoped_session() as session:
                 store.record(session, arrived, now=utcnow())
                 session.commit()
-        return len(arrived)
+        found.update((item.provider_id.value, item.identity) for item in arrived)
+        return bool(arrived)
 
-    found = 0
     running = start_async(search(plan, lan, sightings.report))
     try:
         while not running.done():
             wait([running], timeout=_STORE_EVERY_SECONDS)
-            if arrived := keep_new():
-                found += arrived
-                ctx.update(result={"found": found})
+            if keep_new():
+                ctx.update(result={"found": len(found)})
             if ctx.cancelled():
                 return
     finally:
         running.cancel()
     results = running.result()
-    found += keep_new()
+    keep_new()
     with sessions.scoped_session() as session:
         store.settle(
             session,
@@ -145,7 +146,7 @@ def _search(ctx: JobContext) -> None:
             now=utcnow(),
         )
         session.commit()
-    ctx.update(result={"found": found})
+    ctx.update(result={"found": len(found)})
 
 
 def definitions() -> list[JobDefinition]:

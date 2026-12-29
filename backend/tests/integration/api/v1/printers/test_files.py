@@ -570,9 +570,15 @@ class TestPrinterFiles:
                 assert row.size_bytes == 1
             assert not reader.exec(select(WorkFence)).all()
 
-    @pytest.mark.parametrize("offset", [-1, 0])
+    @pytest.mark.parametrize(
+        ("offset", "status"),
+        [
+            pytest.param(-1, 200, id="in-time"),
+            pytest.param(0, 504, id="out-of-time"),
+        ],
+    )
     def test_expires_an_inventory_on_the_deadline(
-        self, client, auth_headers, db_session, monkeypatch, offset
+        self, client, auth_headers, db_session, monkeypatch, offset, status
     ):
         pid = build_printer(db_session).id
         now = utcnow()
@@ -587,7 +593,9 @@ class TestPrinterFiles:
         response = client.post(
             f"/api/v1/printers/{pid}/files/sync", headers=auth_headers
         )
-        assert response.status_code == (200 if offset < 0 else 409)
+        assert response.status_code == status, response.text
+        if offset == 0:
+            assert response.json()["detail"] == "printer_file_list_timeout"
         with Session(db_session.get_bind()) as reader:
             rows = reader.exec(select(PrinterFile)).all()
             assert [r.remote_filename for r in rows] == (

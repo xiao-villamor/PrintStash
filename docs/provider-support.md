@@ -23,7 +23,7 @@ unchanged.
 | OctoPrint | Last print of each local file | Local slicer data when available |
 | Elegoo Centauri Carbon and Carbon 2 | Task history while idle | No measured grams from the task list |
 | Flashforge | Live observation only | A positive single-nozzle job weight is an estimate on the 5M family and AD5X |
-| Creality LAN | Live observation only | Firmware-reported length in mm, with no assumed material or density |
+| Creality LAN | Print history while idle | Firmware-reported length in mm, with no assumed material or density |
 | Duet 3 SBC | Live observation only | Requested extrusion and planned length cannot establish consumption |
 | UltiMaker | Local print history with an explicit result | Lifetime print-core counters do not identify per-job usage |
 | Raise3D | Live observation only | No measured filament in the monitored responses |
@@ -79,6 +79,9 @@ you added the printer. Other older jobs require a separate history import.
   stopping each show a state of their own first, for up to 75 seconds on the
   recorded printers. A pause or resume counts as taken once that state shows. A
   cancel is confirmed when the printer has stopped.
+  The [printer's own history](#printer-history) supplies the prints that
+  PrintStash did not see. It does not tell a cancelled print from a failed one,
+  so both are recorded as failed.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
   A print stays under way while the board cancels it or runs its closing macro,
@@ -89,7 +92,10 @@ you added the printer. Other older jobs require a separate history import.
   reported elapsed time, which may include pauses. Explicit offsets are
   converted to UTC. PrintStash assumes UTC for legacy timestamps without an
   offset. Check the printer clock if your history appears shifted. A scan
-  exceeding 5,000 records reports an incomplete history.
+  exceeding 5,000 records reports an incomplete history. A paused print says who
+  paused it when the printer does: the print file, a person at its display, its flow
+  sensor, the printer itself or an app. The printer does not say why it paused by
+  itself. Not tried on a printer.
 - **Raise3D** uses the left nozzle for the main reading and keeps the right
   nozzle separately when present. RaiseTouch reports progress as a percentage.
   The countdown uses estimated total seconds and elapsed seconds. An explicit
@@ -104,14 +110,19 @@ printer yet.
 | Detector | Finds | Evidence it accepts | Networking |
 | --- | --- | --- | --- |
 | Bambu Lab announcements (beta) | Bambu Lab printers | The SSDP `NOTIFY` a printer repeats on UDP `2021` and `1990`, when its `Location` is the address that sent it | Host, `macvlan` or `ipvlan` |
-| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, PrusaLink on a Raspberry Pi, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
+| OctoPrint, Klipper and Prusa announcements | OctoPrint with its Discovery plugin, Moonraker with `[zeroconf]`, Prusa printers and PrusaLink on a Raspberry Pi | Answers to a multicast DNS question for `_octoprint._tcp`, `_moonraker._tcp` and `_prusalink._tcp` | Host, `macvlan` or `ipvlan` |
 | Elegoo broadcast (beta) | Centauri Carbon and Carbon 2 | Answers to one broadcast on UDP `3000` and `52700` | Host, `macvlan` or `ipvlan` |
 | Address search | Moonraker, OctoPrint, PrusaLink, UltiMaker, stock Creality, Centauri Carbon and Carbon 2 | A known answer to a read without credentials on TCP `80`, `5000`, `7125` and `9999`, and UDP `3000` and `52700` | Any |
 
 Duet, Flashforge and Raise3D have no answer that identifies them without a login,
 so add them by hand. An address search does not find PrusaLink on a Raspberry Pi
 either, because its login prompt does not name the program. It is found by its
-announcement, which it makes under OctoPrint's service for older slicers.
+announcement, which it also makes under OctoPrint's service for older slicers.
+
+A Prusa printer that announces itself and also answers an address search is offered
+once, under the network name it has. Its password is asked only after you choose it.
+A Prusa Connect server that you host yourself uses the same service, so PrintStash
+recognises it and leaves it out.
 
 A stock Creality printer that also runs Moonraker is offered
 as Moonraker. A K2, K2 Pro or K2 Plus that also names its model on port `9999` is
@@ -282,6 +293,9 @@ stays a fault. Neither has been tried on a printer.
 The notice for a paused print names the cause the printer gives with its stage.
 Without one, the notice carries the code of the active print error, and its
 cause when Bambu publishes what the code means.
+
+[Elegoo Centauri](#elegoo-centauri-carbon) printers show their steps, faults and
+upkeep in the same places, and a paused UltiMaker says who paused it.
 
 Some models, such as the A1, end a print without reporting that they unload the
 filament. PrintStash then reads the end from two signs together: every layer is
@@ -1124,8 +1138,10 @@ Current behavior:
   macro ends, so PrintStash waits up to 120 seconds. Until then it refuses other
   controls for that printer, except the emergency stop, and starts no print on
   it. Without an answer it says that the command is unconfirmed and never repeats
-  it: look at the printer. The proxy in the PrintStash image waits longer than
-  that. Behind your own reverse proxy, allow at least 150 seconds for a response
+  it: look at the printer. Every control of any printer is answered within
+  130 seconds, including the wait for an earlier one. The proxy in the PrintStash
+  image waits longer. Behind your own reverse proxy, allow at least 150 seconds
+  for a response
 - skip one object of a print that runs or is paused, for Control operators. It
   needs `[exclude_object]` in the Klipper configuration and a file whose slicer
   labels its objects. Skipping cannot be undone. The last object left cannot be
@@ -1618,6 +1634,27 @@ other tools count too. When the printer has no room, PrintStash reports a
 connection error and sends nothing. Close another client, or restart the printer
 if the error stays. None of this has been tried on a printer by this project.
 
+The printer page says what the printer does inside a print: homing, levelling the
+bed, heating, and on a Carbon 2 also loading or unloading filament. When a print
+stops, it shows the fault in words with Elegoo's code, and a notice for a paused
+print names it, unless the pause was sent from PrintStash. A code that Elegoo does
+not explain shows as a fault with its number. A worn air filter (`109`) shows under **Maintenance**. Some things differ:
+
+- Elegoo also uses `109` for filament that ran out on a Carbon 2 without a Canvas.
+  PrintStash reads it that way when the print stopped and the sensor in the tool head
+  sees no filament.
+- A Carbon 2 also raises `1211`, filament ran out, while a Canvas changes colour
+  by itself. PrintStash shows it only when the print is paused or has ended.
+- Elegoo gives its codes no severity. PrintStash shows the two about its cloud
+  (`2002`, `2003`) as a notice, because they stop no local print.
+- The Carbon only gives the number of its last print error, of which Elegoo
+  explains five: a damaged or unreadable file, and a file for another printer. The
+  codes on its screen are not in the status that PrintStash reads.
+- Elegoo's own sources disagree about the Carbon's steps `23` to `26`, so they show
+  no step.
+
+None of this has been tried on a printer.
+
 Both models keep a task history. PrintStash reads it only while the printer is
 not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
 task's ID tells a reprint apart from the previous run.
@@ -1677,6 +1714,9 @@ everything, with the old values nothing has replaced yet.
 | A start without Developer Mode is repeated with `err_code` and no `result` | [Refused start](https://github.com/hapo31/pi_wedge/issues/10). Bambu publishes no text for this code |
 | `result` `FAIL` with the reason `ERROR STATE` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72) |
 | `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
+| A print resumed after a power cut under its file name, first paused and then running | [A1 mini 01.08.01.00 log](https://github.com/kainpl/bamdude/issues/115). The layer went on from 25 to 26. The log does not show the IDs |
+| A file left on the card printed again from the start after a power cycle | [Owner's report from several A1](https://github.com/maziggy/bambuddy/issues/1542) |
+| A start given up while the state stays the same | No recording. The simulator uses the code of the H2D Pro log |
 
 The A1 mini follows the P1S messages, and the X1C and P2S follow the H2 ones. Only
 single reports of those three were found, not a whole job. Trays, nozzles and
@@ -1695,11 +1735,14 @@ is stored.
 | Carbon refuses a sixth connection with HTTP 500 | [Owner's report](https://github.com/elegooofficial/CentauriCarbon/issues/30), firmware 1.4.49 |
 | Carbon 2 messages at the end of a completed print | [Capture of one print](https://github.com/spooler-v2/spooler-v2/pull/66), firmware 02.01.01.13. The failed ending is built from the same report's description of the firmware |
 | Carbon 2 registration, its refusal and the states of a print | [Protocol notes](https://github.com/danielcherubini/elegoo-homeassistant/blob/5db6c8a2c0f06f33afc750cee1b870a49e95c91a/docs/CC2_PROTOCOL.md) |
-| Carbon 2 stays in its printing state while a Canvas swaps filament | [Owner's notes](https://github.com/runnane/elegoo-web/blob/8b80bbd07d3a903eece133dade1712eb7036edab/.github/lessons-learned.md), firmware 01.03.01.89 |
+| Carbon 2 stays in its printing state while a Canvas swaps filament | [Owner's notes](https://github.com/runnane/elegoo-web/blob/8b80bbd07d3a903eece133dade1712eb7036edab/.github/lessons-learned.md), firmware 01.03.01.89. The notes also list code `1211` during a normal swap |
 | Carbon answers command 324 with its Canvas, also during a print | [Owner's report](https://github.com/bjan/pycentauri/issues/2), one printer on firmware 1.4.46 and 1.4.49 |
 | Carbon says in its status whether a Canvas is connected | [A client that reads it](https://github.com/spooler-v2/spooler-v2/blob/f4db9976a91dcca47b468e5536cc9f92172744fa/printers/cc1.py#L230). Only a status without a Canvas was found recorded |
 | Carbon 2 pushes the whole Canvas after each change | [Published messages](https://github.com/spooler-v2/spooler-v2/tree/f4db9976a91dcca47b468e5536cc9f92172744fa), firmware 02.01.01.13 |
 | Slot states 0 to 2, and the Canvas commands of both models | [Elegoo's SDK](https://github.com/ELEGOO-3D/elegoo-link/blob/ec2d2269b588608a1b9ccb4ff9627ddb758ea482/include/types/printer.h#L402) |
+| Names of the steps, and the list of codes in the Carbon 2 status | [elegoo-link](https://github.com/elegooofficial/elegoo-link/tree/ec2d2269b588608a1b9ccb4ff9627ddb758ea482), Elegoo's SDK, and the [Carbon firmware source](https://github.com/elegooofficial/CentauriCarbon/tree/e5c8dac7f8689a9a45e4153b80c6a6e3617f2b26) |
+| Meaning of the Carbon 2 codes | [Error page](https://wiki.elegoo.com/en/centauri-carbon-2-combo#error-code) on Elegoo's wiki, read in December 2026. It names no firmware, and has [one page](https://wiki.elegoo.com/en/centauri-carbon-2-combo/errorcode-109) and [another](https://wiki.elegoo.com/en/centauri-carbon-2-combo/errorcode109) for `109` |
+| Meaning of the Carbon print errors | [SDCP V3.0.0](https://github.com/cbd-tech/SDCP-Smart-Device-Control-Protocol-V3.0.0) |
 
 ### Flashforge
 
@@ -1759,17 +1802,21 @@ or of a plugin that changes these answers.
 ### Announcements
 
 The Bambu Lab packet follows [published captures](https://gist.github.com/Alex-Schaefer/72a9e2491a42da2ef99fb87601955cc3).
-PrusaLink's services follow its source. Published answers of a Centauri Carbon 2
+PrusaLink's services on a Raspberry Pi follow its source. The Prusa printer follows
+the [firmware source](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/mdns/mdns.c), whose
+responder ignores a question from an ordinary port unless it comes alone, and
+describes the service without any field. The Prusa Connect server follows its
+[announcement](https://github.com/prusa3d/prusa-connect/blob/34c5a2f4e18190470ebcb434b6a689e392c9c2a1/internal/discovery/announcer.go). Published answers of a Centauri Carbon 2
 were not found again for this comparison.
 
 ### Creality
 
 Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
-the initial WebSocket greeting and subsequent changes, and sends only the answer
-to a heartbeat. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
+the initial WebSocket greeting and subsequent changes. It sends only the answer
+to a heartbeat and, while the printer is idle, a request for its history. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
 drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
 and start a file, and `--cfs` connects a CFS that describes its slots when asked.
-Those three are synthetic. The shape of the CFS answer follows the
+`--history` lists a finished, a stopped and an unresolved print. Those four are synthetic. The shape of the CFS answer follows the
 [K2 Pro recording](https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k2-pro-cfs/events.ndjson),
 firmware 1.0.0, and a
 [sample with several units](https://github.com/bloodf/crealitycontrol/blob/d202650a03f6cf221c6298ef29d56904d753362c/tests/fixtures/multi_cfs_sample.json).
@@ -1789,6 +1836,15 @@ pause, resume or stop shows state 6, 8 or 7 before its result, as in the
 | `k1`, `ender-ke`, `hi` | Selected fields from [K1 and Ender diagnostics](https://github.com/3dg1luk43/ha_creality_ws/issues/47) and the [Hi diagnostic](https://github.com/user-attachments/files/24818923/CREALITY.DIAGNOSTIC.DATA.json). These are snapshots. |
 | `k3` | [K3 completion sequence](https://github.com/user-attachments/files/34208660/k3-print-finish.json) including a progress reversal and terminal counters |
 
+| Print history | Evidence |
+| --- | --- |
+| Request and list of entries | [K2 Pro recording](https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k2-pro-cfs/scenarios/benchy-print-command/events.ndjson), where an idle printer answers and requests sent during a print get no answer |
+| Finished and stopped prints, zeros while one is running, 50 entries | [K1 family diagnostic](https://github.com/3dg1luk43/ha_creality_ws/issues/33) |
+| Meaning and units of the start, time used, filament and result | [Filament tracker](https://github.com/Anto5314/filament-tracker), which records result `0` as stopped |
+
+No history answer was found from a K3, a Hi or an Ender-3 V3 KE, nor one that
+tells a cancel from a failure or says whether the time used includes pauses.
+
 ### Duet, UltiMaker and Raise3D
 
 - **Duet** uses an [MB6HC idle sample](https://github.com/DanalEstes/DuetWebAPI/issues/2#issuecomment-750845479)
@@ -1803,11 +1859,17 @@ pause, resume or stop shows state 6, 8 or 7 before its result, as in the
   and unresolved history records are synthetic. Pause, resume and abort take the
   object that [Cura 4.0](https://github.com/Ultimaker/Cura/blob/00e22d6c112bb5e750d115876b9b4d1cdc777c44/plugins/UM3NetworkPrinting/src/LegacyUM3PrinterOutputController.py#L32-L34)
   sent. The [published schema](https://gist.github.com/SimonIT/ea672554e9d642b517202125b10d3b37)
-  shows a bare string instead, which owners report as refused.
+  shows a bare string instead, which owners report as refused. It also lists who can
+  start a pause: the file, the display, the flow sensor, the printer or an app. It
+  names no firmware, and no answer from a printer was found.
 - **Raise3D** uses [a published running job and heater readings](https://github.com/ptro46/kore.io.raise3d/blob/c37ac8620e999322f870a335312ba8e8e61ecc40/README.md)
   and the [RaiseTouch login format](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/user/user.md). Pause, completion,
   stop and expired-session transitions are synthetic. Refusals and the busy state
   after a control follow the [published job calls](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/set_job.md).
+  Its [job list](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/create_job.md)
+  names files and job IDs, and the [job details](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/get_job_info.md)
+  add the time printed. Neither says when a job started or how it ended, so
+  PrintStash does not read past prints from it.
 
 ### Moonraker model profiles
 
@@ -1891,8 +1953,8 @@ secrets.
 
 ## Printer History
 
-Moonraker, OctoPrint, Elegoo Centauri and UltiMaker printers keep a record of
-finished runs. PrintStash reads it in the **Printer history sync** background
+Moonraker, OctoPrint, Elegoo Centauri, UltiMaker and stock Creality printers
+keep a record of finished runs. PrintStash reads it in the **Printer history sync** background
 Job when a printer comes online, when one of its prints ends, and hourly. Each
 finished run becomes one attempt, so a run the printer finished while
 PrintStash was stopped or unreachable still counts in Statistics. A run whose
@@ -1903,7 +1965,17 @@ letter case, or as the plain `.gcode` of the only stored `.gcode.3mf` with that
 name. Importing history into one Model accepts several archives with the name if
 they all belong to that Model, and takes the newest.
 The first read of a printer starts when it was added to PrintStash, so older
-history does not appear in Statistics at once.
+history does not appear in Statistics at once. Runs are dated by the printer's
+clock. If it runs ahead, PrintStash reads what the printer has and continues
+from the present. If it runs behind, a run can seem older than the last one read
+and stay out.
+
+A stock Creality printer is read over a separate connection and only while it is
+idle. One recorded K1 family printer listed its last 50 prints, so older ones may
+be gone after a long absence. An entry without a start, a duration or a known
+result is left out. The end of a run is its start plus the time the printer
+reports as used. PrintStash records the filament length without a weight. This
+has not been tried on a printer.
 
 On Moonraker, PrintStash resumes from the timestamp and job ID together.
 When several prints start within the same stored microsecond, each distinct

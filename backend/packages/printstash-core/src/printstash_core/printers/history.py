@@ -1,7 +1,8 @@
 """Finished print runs as a printer keeps them in its own history.
 
 A provider that keeps a record of its runs (Moonraker's job history, the
-Centauri Carbon's task list, OctoPrint's per-file print record) translates it
+Centauri Carbon's task list, OctoPrint's per-file print record, the history of
+a stock Creality printer) translates it
 into :class:`ProviderRun` values. Consumers never see the wire shape, so one
 importer serves every provider that declares ``Capability.PRINT_HISTORY``.
 

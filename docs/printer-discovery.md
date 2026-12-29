@@ -64,8 +64,8 @@ installation.
 
 ## What PrintStash sends
 
-- A few multicast DNS questions, one Elegoo broadcast and nothing to Bambu Lab
-  printers, which announce themselves.
+- A few multicast DNS questions for OctoPrint, Moonraker and PrusaLink, one Elegoo
+  broadcast and nothing to Bambu Lab printers, which announce themselves.
 - In an address search, a few plain reads to each address: TCP ports `80`,
   `5000`, `7125` and `9999`, UDP ports `3000` and `52700`.
 - Never a password, a key or a printer command. It follows no redirects.
@@ -83,6 +83,10 @@ A printer leaves the list after three searches without an answer, or after a wee
   Docker's default network, enter it by hand.
 - **Another subnet or VLAN**: announcements stay inside one network. Add the range
   in Settings and run an address search.
+- **Prusa printers with PrusaLink inside**: turn on PrusaLink in the printer's
+  network settings. It announces itself since firmware 6.0.0, under the network name
+  the printer has. With older firmware, use an address search. Not tried on a
+  printer.
 - **PrusaLink on a Raspberry Pi**: only its announcement is recognised, so an
   address search does not find it. Behind Docker's default network, enter it by hand.
 - **Duet, Flashforge and Raise3D**: enter them by hand.

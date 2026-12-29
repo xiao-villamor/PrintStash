@@ -15,6 +15,9 @@
 - **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
 - **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
 - **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
+- **Why a print stopped.** Elegoo Centauri and UltiMaker printers say what paused or stopped the print. Not tried on a printer.
+- **Prusa printers on your network.** **Add printer** finds them. Not tried on a printer.
+- **Creality prints made while PrintStash was off.** Stock Creality printers get them back with their result, duration and filament length. Not tried on a printer. [Creality history](docs/provider-support.md#creality)
 - **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
 - **Bambu filament in Spoolman.** A print you send to a Bambu Lab printer deducts the slicer's weight from each spool you chose, and a stopped print deducts only what it used. If the AMS moves to a backup tray, PrintStash asks which spool was in it. If consumption write-back is already on, this starts with the update. Not tested on a printer. [How it is worked out](docs/provider-support.md#bambu-lab-printers)
 - **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
@@ -41,14 +44,18 @@
 - **Starts that did not happen.** A Flashforge start counts only once the printer shows the file printing, an Elegoo start waits until the printer sees the file it just received, and stock Creality printers stay connected and list large file stores. A stock Creality printer with a CFS is never started, because PrintStash cannot choose its slot. None of this has been tried on a printer.
 - **Print results.** Each printer's client was checked against recordings that owners of these printers have published. None of these changes has been tried on a printer by us.
   - **Bambu Lab.** A print just sent no longer closes with the result of the previous one, a start that fails before printing is no longer recorded as completed, and the queue keeps the printer reserved until the new print shows.
+  - **Bambu Lab after a power cut.** A print that goes on continues its job when the reports prove it is the same print. A print whose IDs arrive late stays one job, and a start the printer gives up on while idle is shown as failed.
   - **Klipper.** An emergency stop or heater fault ends the job with Klipper's reason, and nothing starts until Klipper is ready. Restarting Moonraker during a print no longer fails or duplicates the job.
   - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
   - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
   - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.
   - **Creality LAN and Duet.** A cancelled print stays one job and ends when the printer has stopped. Duet starts are confirmed and running prints can be cancelled.
-  - **UltiMaker.** Pause, resume and cancel work.
+  - **UltiMaker.** Pause, resume and cancel work. A print that takes a while to stop is no longer recorded twice.
   - **Raise3D.** A start waits, without uploading, until the printer leaves the screen of its last print.
-  - **Flashforge.** The printer stays online in states PrintStash does not know.
+  - **Flashforge.** The printer stays online in states PrintStash does not know. A cancel is refused when nothing is printing.
+- **Printer controls.** Every control answers within 130 seconds, before a proxy with a limit of 150 seconds gives up.
+- **PrusaLink files.** Syncing many folders logs in once, and a sync that runs out of time says so.
+- **Printer clocks.** Prints are no longer hidden after a printer's clock that ran ahead is corrected.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.

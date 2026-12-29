@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .bambu_answers import ACTIVE_STATES, IDLE_STATES
+from .models import telemetry_counter
 
 _IDS = ("subtask_id", "task_id")
 _TITLE = "subtask_name"
@@ -23,6 +24,9 @@ _UNASSIGNED = frozenset({"", "0"})
 _PRINTING = frozenset({"running", "pause"})
 _RESULTS = frozenset({"finish", "failed"})
 _START_FAILED = 0x05004008
+_UNREADABLE_FILE = 0x05004003
+_NEVER_BEGAN = frozenset({str(_START_FAILED), str(_UNREADABLE_FILE)})
+_POSITION = ("mc_percent", "layer_num", "total_layer_num", "mc_remaining_time")
 _PROJECT = ".3mf"
 
 
@@ -32,11 +36,18 @@ class ShownRun:
 
     ``seen_to_begin`` is false while this connection has only seen the run over.
     The state can then belong to the run before it.
+
+    ``first_layer`` is the first layer of a run this connection saw begin: 0
+    until it prints one, and None for a run that was already under way. A new
+    print starts at the first, and one resumed after a power cut further on.
+    ``over_at_once`` marks a run that ended without the printer leaving its rest.
     """
 
     report: dict[str, Any]
     artifact_path: str | None = None
     seen_to_begin: bool = True
+    first_layer: int | None = None
+    over_at_once: bool = False
 
 
 def _names(report: Mapping[str, Any]) -> dict[str, str]:
@@ -127,7 +138,8 @@ class RunStart:
 
     A run begins when the printer leaves a resting state. One that ends without
     ever printing is reported as failed, also when the printer says ``FINISH``.
-    So is one first seen over with the code of a start that failed.
+    So is one first seen over with the code of a start that failed, and an
+    accepted one when such a code appears while the printer still rests.
     Reports can come from two threads.
     """
 
@@ -139,6 +151,9 @@ class RunStart:
         self._next_path: str | None = None
         self._printed = True
         self._followed = False
+        self._error: str | None = None
+        self._rest_layer: int | None = None
+        self._first_layer: int | None = None
 
     def follow(self, report: dict[str, Any]) -> ShownRun:
         with self._lock:
@@ -149,9 +164,14 @@ class RunStart:
             path = _requested_path(report) if requested else None
             if state is None:
                 state = self._state
+            error, self._error = (
+                self._error,
+                str(report.get("print_error", self._error)),
+            )
             if state in ACTIVE_STATES:
                 return self._active(report, state, path)
-            return self._resting(report, state, path)
+            gave_up = self._error != error and self._error in _NEVER_BEGAN
+            return self._resting(report, state, path, gave_up=gave_up)
 
     def _request(self, request: Mapping[str, Any]) -> ShownRun:
         names, path = _names(request), _requested_path(request)
@@ -166,11 +186,22 @@ class RunStart:
     def _active(self, report: dict[str, Any], state: str, path: str | None) -> ShownRun:
         self._followed = True
         if self._state not in ACTIVE_STATES:
+            self._first_layer = 0 if self._state in IDLE_STATES else None
             report, path = self._begin(report, path)
+        if state in _PRINTING:
+            self._reach(telemetry_counter(report.get("layer_num")))
         self._printed = self._printed or state in _PRINTING
         self._state = state
         self._shown |= _names(report)
-        return ShownRun(report, path)
+        return ShownRun(report, path, first_layer=self._first_layer)
+
+    def _reach(self, layer: int | None) -> None:
+        """Take the first layer that is not left over from before the run."""
+        if layer is None or self._first_layer != 0:
+            return
+        if layer != self._rest_layer:
+            self._first_layer = layer
+            self._rest_layer = 0
 
     def _begin(
         self, report: dict[str, Any], path: str | None
@@ -196,15 +227,26 @@ class RunStart:
         return {**report, **missing}, path or accepted_path
 
     def _resting(
-        self, report: dict[str, Any], state: str | None, path: str | None
+        self,
+        report: dict[str, Any],
+        state: str | None,
+        path: str | None,
+        *,
+        gave_up: bool,
     ) -> ShownRun:
         rested = self._state in IDLE_STATES
         ended = state in _RESULTS and self._state != state
-        if rested and self._names_next(report):
+        self._rest_layer = telemetry_counter(report.get("layer_num", self._rest_layer))
+        names_next = rested and self._names_next(report)
+        if names_next:
             self._name_next(_names(report))
-            if not ended:
-                self._state = state
-                return self._over(_unnamed(report))
+        if rested and not ended and gave_up and self._next is not None:
+            self._state = state
+            return self._give_up(report, self._next)
+        if names_next and not ended:
+            self._state = state
+            return self._over(_unnamed(report))
+        over_at_once = False
         if (
             rested
             and ended
@@ -212,9 +254,23 @@ class RunStart:
             and not _contradict(self._next, _names(report))
         ):
             report, path = self._begin(report, path)
+            over_at_once = True
         self._state = state
         self._shown |= _names(report)
-        return self._over(report, path)
+        return self._over(report, path, over_at_once=over_at_once)
+
+    def _give_up(self, report: dict[str, Any], names: dict[str, str]) -> ShownRun:
+        """Tell the end of the accepted run while the printer shows the last one."""
+        path = self._next_path
+        self._next = self._next_path = None
+        rest = {
+            name: value
+            for name, value in _unnamed(report).items()
+            if name not in _POSITION
+        }
+        return ShownRun(
+            {**rest, **names, "gcode_state": "FAILED"}, path, over_at_once=True
+        )
 
     def _name_next(self, names: dict[str, str]) -> None:
         if self._next is None or _contradict(self._next, names):
@@ -233,9 +289,20 @@ class RunStart:
             for name, value in identity.items()
         )
 
-    def _over(self, report: dict[str, Any], path: str | None = None) -> ShownRun:
+    def _over(
+        self,
+        report: dict[str, Any],
+        path: str | None = None,
+        *,
+        over_at_once: bool = False,
+    ) -> ShownRun:
         if not self._followed and _failed_to_start(report):
             self._printed = False
         if not self._printed and _state(report) == "finish":
             report = {**report, "gcode_state": "FAILED"}
-        return ShownRun(report, path, self._followed or self._state not in _RESULTS)
+        return ShownRun(
+            report,
+            path,
+            self._followed or self._state not in _RESULTS,
+            over_at_once=over_at_once,
+        )

@@ -10,21 +10,31 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from ipaddress import IPv4Network
 
 import httpx
 import pytest
-from printstash_core.printers.discovery import Report
+from printstash_core.printers.discovery import PrinterSighting, Report
 from printstash_core.printers.discovery.interfaces import NetworkMode
+from printstash_core.printers.discovery.mdns import browse_mdns
 from printstash_core.printers.discovery.probe import probe_hosts
-from printstash_core_testkit import mock_creality, mock_octoprint, mock_printer
+from printstash_core_testkit import (
+    mock_creality,
+    mock_octoprint,
+    mock_printer,
+    mock_prusalink,
+)
+from printstash_core_testkit.mock_announcements import UdpResponder, prusa_printer
 
 from app.modules.printing.discovery import network
 from tests.fakes.server import RunningServer, start_server
 
 URL = "/api/v1/printer-discovery"
 KEY = "octoprint-key"
-VORON, OCTOPI = "192.168.1.40", "192.168.1.41"
+PASSWORD = "printer-password"
+VORON, OCTOPI, MK4 = "192.168.1.40", "192.168.1.41", "192.168.1.42"
+LOOPBACK = "127.0.0.1"
 
 
 class BridgedNetwork(network.SystemNetwork):
@@ -79,7 +89,104 @@ def k2() -> Iterator[RunningServer]:
     moonraker.stop()
 
 
+class PrusaHome(BridgedNetwork):
+    """A home network where one Prusa printer both announces itself and answers."""
+
+    def __init__(self, routes: dict[tuple[str, int], int], responder: int) -> None:
+        super().__init__(routes)
+        self.responder = responder
+
+    def mode(self) -> NetworkMode:
+        return NetworkMode.LOCAL
+
+    def own_range(self) -> IPv4Network:
+        return IPv4Network("192.168.1.0/24")
+
+    def _hosts(self) -> list[str]:
+        return [LOOPBACK]
+
+    async def hear_bambu(self, report: Report) -> None:
+        return None
+
+    async def call_elegoo(self, report: Report) -> None:
+        return None
+
+    async def browse_mdns(self, report: Report) -> None:
+        def at_home(seen: PrinterSighting) -> None:
+            report(
+                replace(
+                    seen,
+                    host=MK4,
+                    identity=seen.identity.replace(LOOPBACK, MK4),
+                    address=seen.address.replace(LOOPBACK, MK4),
+                )
+            )
+
+        await browse_mdns(
+            at_home,
+            seconds=1.3,
+            interfaces=self._hosts(),
+            group=(LOOPBACK, self.responder),
+        )
+
+
+@pytest.fixture
+def mk4() -> Iterator[RunningServer]:
+    app = mock_prusalink.create_app(
+        auth_mode="digest", username="maker", password=PASSWORD, storage_path="/usb"
+    )[0]
+    server = start_server(app)
+    with UdpResponder(prusa_printer("shelf-mk4")) as responder:
+        network.bind(PrusaHome({(MK4, 80): server.port}, responder.port))
+        yield server
+    server.stop()
+
+
 class TestPrinterDiscovery:
+    @pytest.mark.asyncio
+    async def test_offers_a_prusa_printer_once_before_its_password_is_known(
+        self, api, superuser_headers, work_engine, mk4
+    ):
+        headers = superuser_headers
+        started = await api.post(f"{URL}/scan", json={}, headers=headers)
+        assert started.status_code == 202, started.text
+        work_engine.drain()
+
+        (found,) = (await api.get(URL, headers=headers)).json()["printers"]
+        assert (found["provider"], found["name"], found["address"]) == (
+            "prusalink",
+            "shelf-mk4",
+            f"http://{MK4}",
+        )
+
+        draft = {
+            "name": found["name"],
+            "provider": found["provider"],
+            "prusalink_url": mk4.base_url,
+            "prusalink_auth_mode": "digest",
+            "prusalink_username": "maker",
+        }
+        results = [
+            (
+                await api.post(
+                    "/api/v1/printers/connection-test",
+                    json=draft | {"prusalink_password": password},
+                    headers=headers,
+                )
+            ).json()["ok"]
+            for password in ("wrong", PASSWORD)
+        ]
+        added = await api.post(
+            "/api/v1/printers",
+            json=draft
+            | {"prusalink_url": found["address"], "prusalink_password": PASSWORD},
+            headers=headers,
+        )
+
+        assert results == [False, True]
+        assert added.status_code == 201, added.text
+        assert (await api.get(URL, headers=headers)).json()["printers"] == []
+
     @pytest.mark.asyncio
     async def test_adds_a_found_k2_with_its_own_setup(
         self, api, superuser_headers, work_engine, k2

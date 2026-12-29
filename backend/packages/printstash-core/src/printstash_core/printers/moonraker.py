@@ -62,6 +62,7 @@ from .moonraker_runs import (
     ShutdownTracker,
     history_start,
     may_still_print,
+    newest_job,
     run_from_history_job,
 )
 from .moonraker_skipping import skip_object
@@ -933,7 +934,7 @@ class MoonrakerClient:
             raise MoonrakerError("invalid Moonraker history: expected a job list")
         if not all(isinstance(job, Mapping) for job in jobs):
             raise MoonrakerError("invalid Moonraker history: expected job objects")
-        newest = max(jobs, key=lambda job: history_start(job) or 0.0, default=None)
+        newest = newest_job(jobs)
         outlived = (
             newest is not None
             and may_still_print(newest)
