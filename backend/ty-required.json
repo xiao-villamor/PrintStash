@@ -82,6 +82,7 @@
     "app/db/analytics_capture.py",
     "app/db/analytics_failure_capture_v1.py",
     "app/db/analytics_metadata_capture_v1.py",
+    "app/db/analytics_review_capture_v1.py",
     "app/db/analytics_statistics_capture_v2.py",
     "app/db/browser_edit_contracts_v1.py",
     "app/db/collection_edit_contracts_v1.py",

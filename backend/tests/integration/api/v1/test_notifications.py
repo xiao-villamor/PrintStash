@@ -354,6 +354,19 @@ class TestUpdateChannel:
 
         assert response.json()["include_photo"] is False
 
+    def test_photo_choice_advances_the_edit_version(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        channel = _create(client, auth_headers, include_photo=True).json()
+
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel['id']}",
+            headers=auth_headers,
+            json={"include_photo": False},
+        )
+
+        assert response.json()["edit_version"] == channel["edit_version"] + 1
+
     def test_another_edit_keeps_the_photo_choice(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
