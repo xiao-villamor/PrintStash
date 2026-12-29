@@ -1919,8 +1919,8 @@ they all belong to that Model, and takes the newest.
 The first read of a printer starts when it was added to PrintStash, so older
 history does not appear in Statistics at once. Runs are dated by the printer's
 clock. If it runs ahead, PrintStash reads what the printer has and continues
-from the present. If it runs behind, a run can seem older than the last one read
-and stay out.
+from the newest print that is not dated ahead. If it runs behind, a run can seem
+older than the last one read and stay out.
 
 A stock Creality printer is read over a separate connection and only while it is
 idle. One recorded K1 family printer listed its last 50 prints, so older ones may

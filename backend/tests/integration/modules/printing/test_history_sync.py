@@ -80,6 +80,14 @@ class _History:
         )
 
 
+class _FailsEverySecondRead(_History):
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        page = await super().print_history(since=since, limit=limit)
+        if len(self.asked) % 2 == 0:
+            raise ProviderError("timed out", code="provider_timeout")
+        return page
+
+
 def _requested(session: Session, printer: Printer) -> PrinterHistorySync:
     assert history_sync.request(session, printer)
     session.commit()
@@ -326,7 +334,7 @@ class TestSync:
         history = _History(runs=[ahead])
         _sync(db_session, printer, history)
         sync = db_session.get_one(PrinterHistorySync, printer.id)
-        assert sync.cursor == sync.attempted_at
+        assert sync.cursor == printer.created_at
 
         corrected = _run(utcnow() + timedelta(minutes=1), filename="corrected.gcode")
         history.runs.insert(0, corrected)
@@ -337,6 +345,54 @@ class TestSync:
             "corrected.gcode",
             "ahead.gcode",
         ]
+
+    def test_a_clock_running_ahead_keeps_the_print_under_way(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        history = _History(runs=[_run(utcnow() + timedelta(days=30))])
+        under_way = _run(utcnow() - timedelta(minutes=10), filename="under-way.gcode")
+        _sync(db_session, printer, history)
+
+        history.runs.insert(0, under_way)
+        report = _sync(db_session, printer, history)
+
+        assert report.imported == 1
+
+    def test_a_position_left_in_the_future_is_given_up(
+        self, db_session, printer
+    ) -> None:
+        sync = _requested(db_session, printer)
+        sync.cursor = utcnow() + timedelta(days=30)
+        db_session.add(sync)
+        db_session.commit()
+        hidden = _run(utcnow() - timedelta(hours=1), filename="hidden.gcode")
+        history = _History(runs=[hidden])
+
+        reports = [_sync(db_session, printer, history) for _ in range(3)]
+
+        assert [report.read for report in reports] == [0, 1, 0]
+        assert [job.remote_filename for job in _attempts(db_session, printer)] == [
+            "hidden.gcode"
+        ]
+
+    def test_a_backlog_dated_ahead_advances_through_failed_reads(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        _requested(db_session, printer)
+        start = utcnow() + timedelta(days=30)
+        history = _FailsEverySecondRead(
+            runs=[
+                replace(_run(start + timedelta(hours=hour)), run_id=f"{hour}")
+                for hour in range(3)
+            ]
+        )
+
+        for _ in range(3):
+            _sync(db_session, printer, history)
+
+        assert len(_attempts(db_session, printer)) == 3
 
     def test_a_long_backlog_dated_ahead_ends(
         self, db_session, printer, monkeypatch

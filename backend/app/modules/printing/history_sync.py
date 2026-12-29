@@ -13,8 +13,8 @@ read again after :data:`RESYNC_INTERVAL` as a backstop. The first read of a
 printer starts at the moment it was added to PrintStash, so years of earlier
 history do not appear in Statistics at once; the per-Model import still
 reaches older runs on request. A printer whose clock runs ahead dates its runs
-in the future: once they are all read, the next read starts at the present, or
-every print after the clock is corrected would stay hidden.
+in the future: once they are all read, the next read starts at the newest run
+that is not, or every print after the clock is corrected would stay hidden.
 """
 
 from __future__ import annotations
@@ -246,12 +246,13 @@ def _finish(
         if sync is None:
             return report
         sync.attempted_at = attempted_at
-        if cursor is not None and cursor.since is not None:
-            since, run_id = cursor.since.astimezone(UTC), cursor.run_id
-            if report.complete and since > attempted_at:
-                since, run_id = attempted_at, None
-            sync.cursor = since.replace(tzinfo=None)
-            sync.cursor_run_id = run_id
+        if cursor is not None:
+            sync.cursor = (
+                cursor.since.astimezone(UTC).replace(tzinfo=None)
+                if cursor.since is not None
+                else None
+            )
+            sync.cursor_run_id = cursor.run_id
         if report.printer_total_runs is not None:
             sync.printer_total_runs = report.printer_total_runs
         sync.last_error = report.error
@@ -275,6 +276,10 @@ def _finish(
             recorded,
         )
     return replace(report, recorded_runs=recorded)
+
+
+def _is_after(cursor: HistoryCursor, moment: datetime) -> bool:
+    return cursor.since is not None and cursor.since > moment
 
 
 def sync_printer(printer_id: int, build_client) -> SyncReport:
@@ -308,6 +313,7 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
     read = imported = updated = 0
     total: int | None = None
     cursor: HistoryCursor | None = None
+    present = HistoryCursor(None) if _is_after(position, attempted_at) else position
     complete = False
     try:
         scan = HistoryCursor(None) if watched else position
@@ -354,9 +360,13 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
                 imported += sum(result.imported for result in results)
                 updated += sum(result.updated for result in results)
                 cursor = scan
+                if past := [run for run in runs if run.started_at <= attempted_at]:
+                    present = present.advance(past)
             if page.complete:
                 complete = True
                 break
+        if complete and _is_after(cursor or position, attempted_at):
+            cursor = present
     except Exception as exc:  # noqa: BLE001 - recorded on the sync, read again later
         # Runs imported before the failure keep their cursor; the rest are
         # read again by the next request or the resync interval, never in a
