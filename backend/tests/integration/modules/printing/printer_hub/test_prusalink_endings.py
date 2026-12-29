@@ -51,7 +51,7 @@ async def _answer(
     )
 
 
-def _jobs(session: Session, printer: Printer) -> list[PrintJob]:
+def _printer_history(session: Session, printer: Printer) -> list[PrintJob]:
     session.expire_all()
     return list(
         session.exec(
@@ -97,7 +97,7 @@ class TestEndSeenAfterReconnecting:
         await _answer(hub, printer, state)
         await _answer(hub, printer, "IDLE")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert (job.state, job.progress, job.error) == (outcome, progress, None)
         assert job.finished_at is not None
 
@@ -108,7 +108,7 @@ class TestEndSeenAfterReconnecting:
 
         await _answer(PrinterHub(hub.bus), printer, "FINISHED")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert job.state is PrintJobState.COMPLETED
 
     @pytest.mark.parametrize("state", ["FINISHED", "STOPPED", "ERROR"])
@@ -118,14 +118,14 @@ class TestEndSeenAfterReconnecting:
         """Another print could have come and gone meanwhile."""
         await _answer(hub, printer, "PRINTING", job_id=7)
         await hub._provider_offline(printer.id, "connection_lost")
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         job.updated_at -= timedelta(minutes=5)
         db_session.commit()
         later(timedelta(minutes=5))
 
         await _answer(hub, printer, state)
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert job.error == PROVIDER_JOB_DISAPPEARED
         assert job.progress == 0.5
         assert job.finished_at is not None
@@ -135,7 +135,7 @@ class TestEndSeenAfterReconnecting:
     ):
         """Its progress can stand still for longer than the gap may last."""
         await _answer(hub, printer, "PRINTING", job_id=7)
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         job.updated_at -= timedelta(hours=1)
         db_session.commit()
         await _answer(hub, printer, "PRINTING", job_id=7)
@@ -144,7 +144,7 @@ class TestEndSeenAfterReconnecting:
 
         await _answer(hub, printer, "FINISHED")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert job.state is PrintJobState.COMPLETED
 
     async def test_two_open_jobs_share_no_result(
@@ -159,7 +159,7 @@ class TestEndSeenAfterReconnecting:
 
         await _answer(hub, printer, "FINISHED")
 
-        assert [job.error for job in _jobs(db_session, printer)] == [
+        assert [job.error for job in _printer_history(db_session, printer)] == [
             PROVIDER_JOB_DISAPPEARED
         ] * 2
 
@@ -169,7 +169,7 @@ class TestEndSeenAfterReconnecting:
 
         await _answer(hub, printer, "IDLE")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert job.error == PROVIDER_JOB_DISAPPEARED
 
     async def test_attention_leaves_the_print_open(self, hub, printer, db_session):
@@ -179,7 +179,7 @@ class TestEndSeenAfterReconnecting:
 
         await _answer(hub, printer, "ATTENTION")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert job.state is PrintJobState.PRINTING
 
 
@@ -190,7 +190,7 @@ class TestErrorAtThePrinter:
 
         await _answer(hub, printer, "ERROR")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert (job.state, job.progress, job.error) == (
             PrintJobState.FAILED,
             0.5,
@@ -204,7 +204,7 @@ class TestErrorAtThePrinter:
         await _answer(hub, printer, "ERROR")
         await _answer(hub, printer, "IDLE")
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert (job.state, job.error) == (PrintJobState.FAILED, None)
 
     async def test_leaves_a_print_the_printer_still_has(self, hub, printer, db_session):
@@ -212,7 +212,7 @@ class TestErrorAtThePrinter:
 
         await _answer(hub, printer, "ERROR", job_id=7)
 
-        [job] = _jobs(db_session, printer)
+        [job] = _printer_history(db_session, printer)
         assert job.state is PrintJobState.PRINTING
 
     async def test_on_an_empty_printer_makes_no_job(self, hub, printer, db_session):
@@ -220,4 +220,4 @@ class TestErrorAtThePrinter:
 
         await _answer(hub, printer, "ERROR")
 
-        assert _jobs(db_session, printer) == []
+        assert _printer_history(db_session, printer) == []
