@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
 
+from .bambu_start_options import StartOption
 from .models import Capability, ProviderCapabilities
 
 _MAKER = "Bambu Lab "
@@ -29,6 +30,12 @@ class AmsKind(IntEnum):
 
     STANDARD = 1
     LITE = 2
+    PRO_2 = 3
+
+
+_ANY_MODEL = frozenset({StartOption.BED_LEVELLING, StartOption.TIMELAPSE})
+_FLOW_SENSOR = _ANY_MODEL | {StartOption.FLOW_CALIBRATION}
+_LIDAR = _FLOW_SENSOR | {StartOption.FIRST_LAYER_INSPECTION}
 
 
 class StartBlock(StrEnum):
@@ -47,6 +54,7 @@ class BambuFamily:
     camera: BuiltInCamera
     assignable_ams: AmsKind | None = None
     several_nozzles: bool = False
+    start_options: frozenset[StartOption] = _ANY_MODEL
 
     @property
     def name(self) -> str:
@@ -61,6 +69,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.RTSP,
         AmsKind.STANDARD,
+        start_options=_LIDAR,
     ),
     BambuFamily(
         "00W",
@@ -69,6 +78,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.RTSP,
         AmsKind.STANDARD,
+        start_options=_LIDAR,
     ),
     BambuFamily(
         "03W",
@@ -77,6 +87,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.RTSP,
         AmsKind.STANDARD,
+        start_options=_LIDAR,
     ),
     BambuFamily(
         "01S",
@@ -101,6 +112,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
         AmsKind.LITE,
+        start_options=_FLOW_SENSOR,
     ),
     BambuFamily(
         "039",
@@ -109,6 +121,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
         AmsKind.LITE,
+        start_options=_FLOW_SENSOR,
     ),
     BambuFamily(
         "26A",
@@ -117,8 +130,24 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
     ),
-    BambuFamily("22E", "P2S", ("N7",), StartAddress.STORAGE, BuiltInCamera.RTSP),
-    BambuFamily("093", "H2S", ("O1S",), StartAddress.STORAGE, BuiltInCamera.RTSP),
+    BambuFamily(
+        "22E",
+        "P2S",
+        ("N7",),
+        StartAddress.STORAGE,
+        BuiltInCamera.RTSP,
+        AmsKind.PRO_2,
+        start_options=_FLOW_SENSOR,
+    ),
+    BambuFamily(
+        "093",
+        "H2S",
+        ("O1S",),
+        StartAddress.STORAGE,
+        BuiltInCamera.RTSP,
+        AmsKind.PRO_2,
+        start_options=_FLOW_SENSOR,
+    ),
     BambuFamily(
         "094",
         "H2D",
@@ -195,6 +224,14 @@ def start_block(serial: str) -> StartBlock | None:
     if family is None:
         return StartBlock.UNKNOWN_MODEL
     return StartBlock.SEVERAL_NOZZLES if family.several_nozzles else None
+
+
+def start_options(serial: str) -> frozenset[StartOption]:
+    """The options a person can choose when this printer starts a project."""
+    family = family_of(serial)
+    if family is None or family.several_nozzles:
+        return frozenset()
+    return family.start_options
 
 
 def family_capabilities(

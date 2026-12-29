@@ -1,10 +1,12 @@
 """Feed addresses and evidence for the single-nozzle Bambu LAN start protocol."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from .bambu_families import AmsKind, family_of
+from .bambu_start_options import StartOption
 from .models import ProviderError
 
 _UNREPORTED_AMS = 0
@@ -23,9 +25,12 @@ class FeedAssignment:
 
 @dataclass(frozen=True)
 class ProjectFeeds:
+    """What someone chose for one project: its feeds and the start options."""
+
     used_filament_count: int | None
     project_filament_count: int | None
     assignments: tuple[FeedAssignment, ...] = ()
+    options: Mapping[StartOption, bool] = field(default_factory=dict)
 
 
 def supported_printer(serial: str) -> bool:

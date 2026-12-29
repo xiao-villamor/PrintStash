@@ -5,17 +5,37 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from enum import StrEnum
+from types import MappingProxyType
 
 from .bambu_feeds import hex_bits
+from .models import telemetry_counter
 
 _FIRMWARE = re.compile(r"0\d(?:\.\d\d){3}")
 _SIGNAL = re.compile(r"(-\d{1,3})\s*dBm")
 _SIGNATURE_REQUIRED = 0x20000000
+CHAMBER_LIGHT = "chamber_light"
 
 
 class DeveloperMode(StrEnum):
     ON = "on"
     OFF = "off"
+
+
+class SpeedProfile(StrEnum):
+    SILENT = "silent"
+    STANDARD = "standard"
+    SPORT = "sport"
+    LUDICROUS = "ludicrous"
+
+
+SPEED_LEVELS = MappingProxyType(
+    {
+        1: SpeedProfile.SILENT,
+        2: SpeedProfile.STANDARD,
+        3: SpeedProfile.SPORT,
+        4: SpeedProfile.LUDICROUS,
+    }
+)
 
 
 def firmware_version(value: object) -> str | None:
@@ -26,6 +46,20 @@ def firmware_version(value: object) -> str | None:
 def signal_dbm(value: object) -> int | None:
     found = _SIGNAL.fullmatch(value) if isinstance(value, str) else None
     return None if found is None else int(found[1])
+
+
+def light_on(report: Mapping[str, object]) -> bool | None:
+    """Whether the chamber light is on, or None when the report does not say."""
+    lights = report.get("lights_report")
+    for light in lights if isinstance(lights, list) else ():
+        if isinstance(light, dict) and light.get("node") == CHAMBER_LIGHT:
+            return {"on": True, "off": False}.get(str(light.get("mode")))
+    return None
+
+
+def speed_profile(report: Mapping[str, object]) -> SpeedProfile | None:
+    level = telemetry_counter(report.get("spd_lvl"))
+    return None if level is None else SPEED_LEVELS.get(level)
 
 
 def version_request(sequence_id: str) -> dict[str, object]:
@@ -46,16 +80,28 @@ def reported_firmware(body: Mapping[str, object]) -> dict[str, object]:
     return {}
 
 
+def developer_mode(report: Mapping[str, object]) -> DeveloperMode | None:
+    """The mode the report shows, or None on firmware that does not say."""
+    functions = hex_bits(report.get("fun"))
+    if functions is None:
+        return None
+    locked = bool(functions & _SIGNATURE_REQUIRED)
+    return DeveloperMode.OFF if locked else DeveloperMode.ON
+
+
 def reported_device(report: Mapping[str, object]) -> dict[str, object]:
     """The ``device`` section of a status report, or nothing."""
     device: dict[str, object] = {}
     signal = signal_dbm(report.get("wifi_signal"))
     if signal is not None:
         device["wifi_dbm"] = signal
-    functions = hex_bits(report.get("fun"))
-    if functions is not None:
-        locked = bool(functions & _SIGNATURE_REQUIRED)
-        device["developer_mode"] = (
-            DeveloperMode.OFF if locked else DeveloperMode.ON
-        ).value
+    mode = developer_mode(report)
+    if mode is not None:
+        device["developer_mode"] = mode.value
+    light = light_on(report)
+    if light is not None:
+        device["light_on"] = light
+    speed = speed_profile(report)
+    if speed is not None:
+        device["speed_profile"] = speed.value
     return {"device": device} if device else {}

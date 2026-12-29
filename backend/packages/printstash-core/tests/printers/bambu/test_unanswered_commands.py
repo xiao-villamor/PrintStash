@@ -6,8 +6,7 @@ repeats project requests on the same topic without a result. Reading that as
 follow. So nothing started only when the printer still shows the idle run it had
 before the command. Every other answer keeps the outcome open.
 
-Pause, resume and cancel have no such check, so without a result their outcome
-is unknown: a person who reads "not accepted" may act on a cancel that worked.
+`test_controls.py` covers the other commands, which have their own check.
 """
 
 import json
@@ -148,26 +147,3 @@ class TestStart:
         with pytest.raises(ProviderError) as unknown:
             await _client(wire).start("cube.gcode")
         assert unknown.value.code == "dispatch_outcome_unknown"
-
-
-class TestRunningPrintCommands:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("command", ["pause", "resume", "cancel"])
-    @pytest.mark.parametrize(
-        "answers",
-        [
-            pytest.param(({},), id="acknowledged-without-result"),
-            pytest.param((), id="no-acknowledgement"),
-        ],
-    )
-    async def test_leaves_the_outcome_open_without_a_result(self, command, answers):
-        with pytest.raises(ProviderError) as unknown:
-            await getattr(_client(QuietPrinter(answers=answers)), command)()
-        assert unknown.value.code == "bambu_command_outcome_unknown"
-
-    @pytest.mark.asyncio
-    async def test_never_sends_the_command_twice(self):
-        wire = QuietPrinter()
-        with pytest.raises(ProviderError):
-            await _client(wire).cancel()
-        assert wire.commands == ["stop"]

@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Any
 
 from .bambu_feeds import hex_bits
 from .models import ProviderError
 
 IDLE_STATES = frozenset({"idle", "finish", "failed"})
-_ACTIVE_STATES = frozenset({"prepare", "slicing", "running", "pause"})
+ACTIVE_STATES = frozenset({"prepare", "slicing", "running", "pause"})
 COMMAND_OUTCOME_UNKNOWN = "bambu_command_outcome_unknown"
 _UNSIGNED_COMMAND = "verify failed"
 _SIGNATURE_REQUIRED = 0x20000000
@@ -30,6 +30,23 @@ class CommandRefusal(StrEnum):
 
     UNAUTHORIZED = "bambu_commands_unauthorized"
     NOT_ACCEPTED = "bambu_command_not_accepted"
+
+
+class Doubt(Enum):
+    """What to say when a command cannot be sent or settled safely.
+
+    The first code means it was never sent. The second means it was sent once
+    and may have been carried out, so it is not sent again.
+    """
+
+    START = ("feed_state_unknown", "dispatch_outcome_unknown")
+    CONTROL = ("bambu_state_unknown", COMMAND_OUTCOME_UNKNOWN)
+
+    def state(self) -> ProviderError:
+        return ProviderError(self.value[0], code=self.value[0])
+
+    def outcome(self) -> ProviderError:
+        return ProviderError(self.value[1], code=self.value[1])
 
 
 def _refused(refusal: CommandRefusal) -> ProviderError:
@@ -54,11 +71,6 @@ def rejected_command(answer: Mapping[str, Any]) -> ProviderError:
     )
 
 
-def unanswered_command() -> ProviderError:
-    """A sent command without a result may or may not have been carried out."""
-    return ProviderError(COMMAND_OUTCOME_UNKNOWN, code=COMMAND_OUTCOME_UNKNOWN)
-
-
 def settle_unanswered_start(
     before: Mapping[str, Any], after: Mapping[str, Any], subtask_id: str | None
 ) -> None:
@@ -71,7 +83,7 @@ def settle_unanswered_start(
         str(after.get("subtask_id")),
         str(after.get("task_id")),
     }
-    if named and _state(after) in _ACTIVE_STATES:
+    if named and _state(after) in ACTIVE_STATES:
         return
     unchanged = all(before.get(field) == after.get(field) for field in _RUN_FIELDS)
     if named or not unchanged or _state(after) not in IDLE_STATES:

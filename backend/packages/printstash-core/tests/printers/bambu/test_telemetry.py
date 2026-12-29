@@ -17,7 +17,7 @@ class TestNormalizeStatus:
         assert "gcode_move" not in make_client()._normalize_status(report)
 
     def test_leaves_absent_readings_untouched_on_deltas(self) -> None:
-        report = {"print": {**DELTA, "gcode_state": "RUNNING", "spd_lvl": 3}}
+        report = {"print": {**DELTA, "gcode_state": "RUNNING"}}
 
         status = make_client()._normalize_status(report)
 
