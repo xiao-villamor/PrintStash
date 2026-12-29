@@ -7450,7 +7450,7 @@
   "An assigned feed has a different material.": "指定的料槽中装有其他材料。",
   "An assigned feed has a different color.": "指定的料槽中装有其他颜色。",
   "An assigned AMS unit is missing.": "找不到指定的 AMS 单元。",
-  "feed_mapping_unsupported": "PrintStash 无法选择这台打印机的耗材槽位。请在打印机上开始打印。",
+  "feed_mapping_unsupported": "PrintStash 无法选择这台打印机的耗材料槽。请在打印机上开始打印。",
   "Current feed information is unavailable.": "无法获取当前料槽信息。",
   "Filament {value1}": "耗材 {value1}",
   "{value1} g estimated": "估计 {value1} 克",
