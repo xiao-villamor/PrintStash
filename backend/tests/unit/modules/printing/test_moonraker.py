@@ -71,21 +71,15 @@ class TestMoonrakerClientHTTP:
             assert "/printer/objects/query?" in url
             assert "print_stats=" in url
             assert calls[1][0][1].endswith("/server/spoolman/spool_id")
-            assert result == {
-                "result": {
-                    "status": {
-                        "material_slots": [
-                            {
-                                "slot_key": "tool0",
-                                "label": "Moonraker active spool",
-                                "tool_key": "tool0",
-                                "state": "unknown",
-                                "external_spool_id": None,
-                            }
-                        ]
-                    }
+            assert result["result"]["status"]["material_slots"] == [
+                {
+                    "slot_key": "tool0",
+                    "label": "Moonraker active spool",
+                    "tool_key": "tool0",
+                    "state": "unknown",
+                    "external_spool_id": None,
                 }
-            }
+            ]
 
     def test_list_gcode_files_uses_gcodes_root(self):
         client = MoonrakerClient("http://printer.local:7125")

@@ -21,9 +21,9 @@ from uuid import uuid4
 
 from .bambu_ams import AmsReader
 from .bambu_answers import (
+    Answers,
     IDLE_STATES,
     Doubt,
-    rejected_command,
     require_unsigned_commands,
     settle_unanswered_start,
 )
@@ -136,10 +136,6 @@ def _decode_message(payload: bytes) -> object:
             for key in rounded:
                 report[key] = exact[key]
     return body
-
-
-def _succeeded(answer: Mapping[str, Any]) -> bool:
-    return str(answer.get("result")).lower() == "success"
 
 
 class BambuClient:
@@ -467,25 +463,8 @@ class BambuClient:
         With ``proven``, only a refusal is believed. Success takes a report that
         shows it.
         """
-        [(root, request)] = payload.items()
+        answers = Answers(payload, proven)
         shown_before: dict[str, Any] = {}
-
-        def acknowledges(body: dict[str, Any]) -> bool:
-            report = body.get(root)
-            return bool(
-                isinstance(report, dict)
-                and report.get("command") == request["command"]
-                and str(report.get("sequence_id", "")) == request["sequence_id"]
-            )
-
-        def accepts(body: dict[str, Any]) -> bool:
-            answered = acknowledges(body) and "result" in body[root]
-            if proven is None:
-                return answered
-            if answered:
-                return not _succeeded(body[root])
-            report = body.get("print")
-            return isinstance(report, dict) and proven(report)
 
         def read_first(report: dict[str, Any]) -> bool:
             shown_before.update(report)
@@ -495,16 +474,12 @@ class BambuClient:
             response = await asyncio.to_thread(
                 self._mqtt_request,
                 payload,
-                accepts=accepts,
+                accepts=answers.accepts,
                 gate=read_first,
                 doubt=doubt,
-                acknowledges=acknowledges,
+                acknowledges=answers.acknowledges,
             )
-            answer = response.get(root, {})
-            if "result" in answer:
-                if not _succeeded(answer):
-                    raise rejected_command(answer)
-            elif response:
+            if response and not answers.settled(response):
                 settle(shown_before, response["print"])
             return {"ok": True}
         except ProviderError:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import Enum, StrEnum
 from typing import Any
 
@@ -70,6 +70,51 @@ def rejected_command(answer: Mapping[str, Any]) -> ProviderError:
         f"bambu command rejected by printer: {reason}",
         code="provider_command_rejected",
     )
+
+
+class Answers:
+    """Which messages answer one command.
+
+    With ``proven``, only a refusal is believed. Success takes a report that shows it.
+    """
+
+    def __init__(
+        self,
+        payload: Mapping[str, dict[str, Any]],
+        proven: Callable[[dict[str, Any]], bool] | None,
+    ) -> None:
+        [(self._root, self._request)] = payload.items()
+        self._proven = proven
+
+    def acknowledges(self, body: Mapping[str, Any]) -> bool:
+        report = body.get(self._root)
+        return (
+            isinstance(report, dict)
+            and report.get("command") == self._request["command"]
+            and str(report.get("sequence_id", "")) == self._request["sequence_id"]
+        )
+
+    def accepts(self, body: Mapping[str, Any]) -> bool:
+        answered = self.acknowledges(body) and "result" in body[self._root]
+        if self._proven is None:
+            return answered
+        if answered:
+            return not self._succeeded(body[self._root])
+        report = body.get("print")
+        return isinstance(report, dict) and self._proven(report)
+
+    def settled(self, body: Mapping[str, Any]) -> bool:
+        """Whether the printer said it did it. Raises when it refused."""
+        answer = body.get(self._root, {})
+        if "result" not in answer:
+            return False
+        if not self._succeeded(answer):
+            raise rejected_command(answer)
+        return True
+
+    @staticmethod
+    def _succeeded(answer: Mapping[str, Any]) -> bool:
+        return str(answer["result"]).lower() == "success"
 
 
 def settle_unanswered_start(
