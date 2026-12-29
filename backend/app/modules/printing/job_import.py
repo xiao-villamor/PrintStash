@@ -360,6 +360,22 @@ def watched_ultimaker_ids(session: Session, printer_id: int) -> set[str]:
     }
 
 
+def _facts_about(run: _Run, recorded: PrintJob | ProductionAttempt | None) -> _Run:
+    """What the run adds to its attempt.
+
+    A record that was cut short measured only a part of a print that PrintStash
+    saw end.
+    """
+    if (
+        recorded is None
+        or not run.run.cut_short
+        or recorded.state not in production_attempts.TERMINAL
+        or recorded.error in _OPERATIONAL_FAILURES
+    ):
+        return run
+    return replace(run, run=run.run.without_end(), finished_at=None)
+
+
 def _matches_observed_terminal(run: _Run, job: PrintJob) -> bool:
     if job.state is PrintJobState.FAILED and job.error in _OPERATIONAL_FAILURES:
         return False
@@ -928,8 +944,9 @@ def import_runs(
     new_reports: dict[tuple[datetime, str | None], tuple[ReportedSpool, ...]] = {}
     profiles = None
     for run in selected:
-        reported = run.run
         recorded_job = pairs.get(run.index)
+        run = _facts_about(run, recorded_job)
+        reported = run.run
         if (
             printer.provider is PrinterProvider.ULTIMAKER
             and recorded_job is not None

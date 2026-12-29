@@ -111,7 +111,7 @@ def may_still_print(job: Mapping[str, Any]) -> bool:
     return job.get("status") in _ENDED_BY_MOONRAKER
 
 
-def _energy_fields(auxiliary: object) -> tuple[RunEnergyField, ...]:
+def _energy_fields(auxiliary: object, *, ended: bool) -> tuple[RunEnergyField, ...]:
     """Wh describes a dimension, not whether the host subtracted its baseline."""
     if not isinstance(auxiliary, list):
         return ()
@@ -135,7 +135,7 @@ def _energy_fields(auxiliary: object) -> tuple[RunEnergyField, ...]:
             continue
         unit = unit.strip()
         factor = _ENERGY_UNITS.get(unit.lower())
-        value = _number(item.get("value"))
+        value = _measured(item.get("value"), ended=ended)
         if factor is None or value is None:
             continue
         strategy = item.get("strategy")
@@ -174,11 +174,11 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
             f"Moonraker history job for {filename!r} has no start_time"
         )
     finished_at = _instant(job.get("end_time"))
-    ended = finished_at is not None
     if finished_at is not None and finished_at < started_at:
         finished_at = None
+    ended = finished_at is not None
     job_id = job.get("job_id")
-    fields = _energy_fields(job.get("auxiliary_data"))
+    fields = _energy_fields(job.get("auxiliary_data"), ended=ended)
     return ProviderRun(
         filename=filename,
         started_at=started_at,
@@ -192,17 +192,18 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         energy_kwh=fields[0].energy_kwh if len(fields) == 1 else None,
         energy_fields=fields,
         spools=_run_spools(job.get("auxiliary_data")),
+        cut_short=may_still_print(job),
     )
 
 
 @dataclass(frozen=True)
-class _AnnouncedRun:
+class AnnouncedRun:
     run_id: str
     filename: str
     started_at: float | None
     in_progress: bool
 
-    def is_run(self, other: _AnnouncedRun | None) -> bool:
+    def is_run(self, other: AnnouncedRun | None) -> bool:
         return other is not None and (self.run_id, self.started_at) == (
             other.run_id,
             other.started_at,
@@ -300,13 +301,13 @@ class RunTracker:
     def __init__(self) -> None:
         self._state: str | None = None
         self._filename: str | None = None
-        self._run: _AnnouncedRun | None = None
-        self._next: _AnnouncedRun | None = None
+        self._run: AnnouncedRun | None = None
+        self._next: AnnouncedRun | None = None
         self._print_has_run = False
         self._elapsed = 0.0
         self._reported: tuple[str | None, float | None] = (None, None)
 
-    def lost_run(self, status: Mapping[str, Any]) -> _AnnouncedRun | None:
+    def lost_run(self, status: Mapping[str, Any]) -> AnnouncedRun | None:
         """The run whose print this delta clears before showing how it ended."""
         print_stats = status.get("print_stats")
         cleared = (
@@ -355,7 +356,7 @@ class RunTracker:
         filename = job.get("filename")
         if job_id in (None, "") or not isinstance(filename, str):
             return
-        run = _AnnouncedRun(
+        run = AnnouncedRun(
             run_id=str(job_id),
             filename=filename,
             started_at=_number(job.get("start_time")),

@@ -45,17 +45,17 @@ from .models import (
     TuningControl,
     telemetry_counter,
 )
+from .moonraker_errors import MoonrakerError
 from .moonraker_lanes import LANE_NAMESPACE, LanePace
 from .moonraker_objects import (
     EXCLUDE_OBJECT_OBJECTS,
     PRINT_OBJECTS_QUERY,
     ObjectCounts,
-    UnprovenSkips,
     print_objects,
     run_start,
-    skip_script,
 )
 from .moonraker_runs import (
+    AnnouncedRun,
     HistoryEntryError,
     IdleTracker,
     RunTracker,
@@ -64,6 +64,7 @@ from .moonraker_runs import (
     may_still_print,
     run_from_history_job,
 )
+from .moonraker_skipping import skip_object
 from .moonraker_spoolman import (
     InvalidSpoolmanResponse,
     SpoolmanComponentAbsent,
@@ -79,21 +80,6 @@ from .moonraker_variants import VariantStatus, has_spoolman, start_may_have_begu
 from .qidi_box import QIDI_FILAMENTS_PATH, QidiFilaments, parse_qidi_filaments
 
 
-class MoonrakerError(RuntimeError):
-    """Raised when a Moonraker request fails."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        status_code: int | None = None,
-        invalid_response: bool = False,
-    ) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.invalid_response = invalid_response
-
-
 class _InvalidResponse(MoonrakerError):
     code = "provider_invalid_response"
 
@@ -103,13 +89,6 @@ class _InvalidResponse(MoonrakerError):
 
 class _StartOutcomeUnknown(MoonrakerError):
     code = "dispatch_outcome_unknown"
-
-    def __init__(self) -> None:
-        super().__init__(self.code)
-
-
-class _CommandOutcomeUnknown(MoonrakerError):
-    code = "printer_command_outcome_unknown"
 
     def __init__(self) -> None:
         super().__init__(self.code)
@@ -204,7 +183,9 @@ _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
 _UNSEEN_END_READS = 5
 _UNSEEN_END_RETRY_S = 0.3
+_UNSEEN_END_TIMEOUT = 5.0
 _KLIPPER_NOT_READY = frozenset({"startup", "shutdown", "error"})
+_NOT_READY = "not_ready"
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
 _UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
 _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
@@ -217,7 +198,6 @@ _COMMAND_LOCKS: WeakValueDictionary[
 ] = WeakValueDictionary()
 
 _PRINT_COMMANDS_RUNNING: dict[str, object] = {}
-_UNPROVEN_SKIPS: dict[str, UnprovenSkips] = {}
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -456,8 +436,9 @@ class MoonrakerClient:
     async def _shown_print(self) -> tuple[str | None, str | None]:
         """The state and file Klipper shows now, each None when it is missing.
 
-        ``print_stats`` keeps its last state while Klipper is not ready, so the
-        state is then Klipper's own.
+        ``print_stats`` keeps its last state while Klipper is not ready, and a
+        failed print shares the word "error" with a Klipper that did not start,
+        so the state is then a word of its own.
         """
         status = await self._query_objects(
             {"print_stats": ["state", "filename"], "webhooks": ["state"]}
@@ -471,7 +452,7 @@ class MoonrakerClient:
         webhooks = webhooks if isinstance(webhooks, Mapping) else {}
         state, filename = stats.get("state"), stats.get("filename")
         if webhooks.get("state") in _KLIPPER_NOT_READY:
-            state = webhooks["state"]
+            state = _NOT_READY
         return (
             state.lower() if isinstance(state, str) and state else None,
             filename if isinstance(filename, str) and filename else None,
@@ -919,53 +900,17 @@ class MoonrakerClient:
     async def skip_object(
         self, name: str, filename: str, started_at: datetime | None
     ) -> dict[str, Any]:
-        """Leave out one object of one run of ``filename``, which is final.
-
-        Klipper neither checks the name nor keeps one object for itself, so both
-        are decided here, on a new reading and on the skips it does not show yet.
-        Only the reading that follows proves the skip, whatever the command answered.
-        """
+        """Leave out one object of one run of ``filename``, which is final."""
         async with self._command_lock():
-            shown = await self.print_objects()
-            if not shown.is_run(filename, started_at):
-                raise MachineControlError(MachineControlConflict.PRINT_CHANGED)
-            wanted = shown.named(name)
-            if wanted is None:
-                raise MachineControlError(MachineControlConflict.OBJECT_NOT_FOUND)
-            if wanted.skipped:
-                return {"result": "ok"}
-            if shown.left == 1:
-                raise MachineControlError(MachineControlConflict.LAST_OBJECT)
-            unproven = self._unproven_skips(shown) | {name}
-            if shown.left <= len(unproven):
-                raise MachineControlError(MachineControlConflict.SKIP_UNPROVEN)
-            script = skip_script(name)
-            if script is None:
-                raise MachineControlError(MachineControlConflict.OBJECT_NAME_UNSAFE)
-            _UNPROVEN_SKIPS[self.base_url] = UnprovenSkips(
-                shown.filename, shown.started_at, unproven
+            return await skip_object(
+                self.base_url,
+                name,
+                filename,
+                started_at,
+                read=self.print_objects,
+                send=self._send_gcode,
+                logger=self._logger,
             )
-            try:
-                await self._send_gcode(script)
-            except MoonrakerError as exc:
-                self._logger.info("moonraker skip object unanswered: %s", exc)
-            try:
-                proof = await self.print_objects()
-            except (MoonrakerError, MachineControlError) as exc:
-                raise _CommandOutcomeUnknown() from exc
-            after = proof.named(name)
-            if after is None or not after.skipped:
-                raise _CommandOutcomeUnknown()
-            self._unproven_skips(proof)
-            return {"result": "ok"}
-
-    def _unproven_skips(self, shown: PrintObjects) -> frozenset[str]:
-        """The names sent and not shown as skipped, kept only while there are any."""
-        kept = _UNPROVEN_SKIPS.get(self.base_url)
-        names = frozenset() if kept is None else kept.within(shown)
-        if not names:
-            _UNPROVEN_SKIPS.pop(self.base_url, None)
-        return names
 
     async def emergency_stop(self) -> dict[str, Any]:
         return await self._request("POST", "/printer/emergency_stop")
@@ -1421,15 +1366,24 @@ class _StatusSubscription:
         run = self._runs.lost_run(status)
         if run is None:
             return
+        try:
+            async with asyncio.timeout(_UNSEEN_END_TIMEOUT):
+                state = await self._ending_in_history(run)
+        except TimeoutError:
+            return
+        if state is not None:
+            await self._on_status({"print_stats": {"state": state}})
+
+    async def _ending_in_history(self, run: AnnouncedRun) -> str | None:
         for attempt in range(_UNSEEN_END_READS):
             if attempt:
                 await asyncio.sleep(_UNSEEN_END_RETRY_S)
             job = await self._client.latest_history_job()
             if job is None:
-                return
+                return None
             if (state := run.ending_in(job)) is not None:
-                await self._on_status({"print_stats": {"state": state}})
-                return
+                return state
+        return None
 
     async def _read_lanes(self) -> None:
         try:
