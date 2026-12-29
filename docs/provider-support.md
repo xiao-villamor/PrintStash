@@ -114,7 +114,7 @@ protocol tests use emulators. Physical firmware compatibility remains unverified
 
 | Integration | Queue delivery | Controls |
 | --- | --- | --- |
-| Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled | Pause, continue, cancel |
+| Flashforge Adventurer 5M and 5M Pro | Upload with automatic start disabled, then request the named file with leveling enabled. The start counts once the printer shows that file printing, within 15 seconds. | Pause, continue, cancel |
 | Creality K1 family, stock LAN | HTTP upload on port 80, then look up the exact file and start over WebSocket on port 9999 | Pause, resume, stop |
 | Duet 3 SBC in FFF mode | Upload to `0:/gcodes` through DSF, then start with M32 | M25, M24, M0 |
 | UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
@@ -143,6 +143,11 @@ VAULT_NATIVE_PRINTER_QUEUES='{"flashforge:7:http://forge.local:8898":"enabled","
 Remove an entry and recreate the services to disable dispatch. A changed
 address requires a new entry. Keep the existing connection available until
 outstanding jobs and holds have been resolved.
+
+A Flashforge printer can accept a start and not carry it out. If it does not show
+the file printing in time, the outcome is uncertain: check the printer, then
+resolve the job. The 15 seconds have not been measured on a printer. A model that
+reports leveling as another state may need longer.
 
 On a stock Creality printer, PrintStash reads the file list (up to 16 MiB) before
 the start. A busy printer, a missing file, a longer list or a printer that stops
