@@ -18,7 +18,7 @@ import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { upcomingStart } from "@/features/printers/start-schedule";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
-import { knownUiText, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useId, useMemo, useRef, useState } from "react";
@@ -42,6 +42,7 @@ import {
   type PrinterCreate,
   type PrinterStatus,
 } from "@/types";
+import { useObservedText } from "@/features/printers/observed";
 import { FLEET_LIVE_REFRESH_MS, usePrinterCatalogCommands } from "@/features/printers/queries";
 import { useFleetSpoolLevels, useFleetSummary, usePrinters } from "@/lib/queries";
 import { toast } from "@/lib/toast";
@@ -84,9 +85,10 @@ import {
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { formatNumber } from "@/lib/format";
+import { FleetCardJob } from "@/components/fleet-card-job";
 import { FleetSupplies } from "@/components/fleet-card-supplies";
+import { FleetMetrics } from "@/components/fleet-metrics";
 import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
-import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
   Camera,
@@ -448,36 +450,14 @@ export function PrintersPage() {
                 aria-label={uiText("Fleet summary")}
                 className="@container/fleet flex flex-wrap items-center justify-between gap-3"
               >
-                <div className="grid w-full grid-cols-2 overflow-hidden rounded-lg border border-border bg-card @md/fleet:flex @md/fleet:w-auto [&>*]:border-border @max-md/fleet:[&>*:nth-child(even)]:border-l @max-md/fleet:[&>*:nth-child(n+3)]:border-t @md/fleet:[&>*:not(:first-child)]:border-l">
-                  <FleetMetric
-                    label={uiText("Ready")}
-                    tone="ready"
-                    value={readyCount}
-                    selected={healthFilter === "ready"}
-                    onClick={() => setHealthFilter(healthFilter === "ready" ? null : "ready")}
-                  />
-                  <FleetMetric
-                    label={uiText("Active jobs")}
-                    tone="active"
-                    value={summary?.active_jobs}
-                    onClick={canSeeQueue ? () => openQueue("active") : undefined}
-                  />
-                  <FleetMetric
-                    label={uiText("Queued jobs")}
-                    tone="queued"
-                    value={summary?.queued_jobs}
-                    onClick={canSeeQueue ? () => openQueue("queued") : undefined}
-                  />
-                  <FleetMetric
-                    label={uiText("Needs attention")}
-                    tone="attention"
-                    value={attentionCount}
-                    selected={healthFilter === "attention"}
-                    onClick={() =>
-                      setHealthFilter(healthFilter === "attention" ? null : "attention")
-                    }
-                  />
-                </div>
+                <FleetMetrics
+                  readyCount={readyCount}
+                  attentionCount={attentionCount}
+                  summary={summary}
+                  healthFilter={healthFilter}
+                  onHealthFilter={setHealthFilter}
+                  openQueue={canSeeQueue ? openQueue : undefined}
+                />
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3 @max-[24rem]/fleet:w-full">
                   <Button
                     type="button"
@@ -722,51 +702,6 @@ function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) 
   );
 }
 
-const FLEET_METRIC_COLORS = {
-  ready: "text-success",
-  active: "text-primary",
-  queued: "text-foreground",
-  attention: "text-warning",
-};
-
-function FleetMetric({
-  label,
-  tone,
-  value,
-  onClick,
-  selected,
-}: {
-  label: string;
-  tone: keyof typeof FLEET_METRIC_COLORS;
-  value: number | undefined;
-  onClick?: () => void;
-  selected?: boolean;
-}) {
-  const contents = (
-    <>
-      <span
-        className={`font-mono text-xl font-semibold leading-none tabular-nums ${value ? FLEET_METRIC_COLORS[tone] : "text-muted-foreground"}`}
-      >
-        {value === undefined ? "—" : formatNumber(value)}
-      </span>
-      <span className="text-xs text-muted-foreground">{label}</span>
-    </>
-  );
-  const classes = "flex min-w-26 flex-col items-start gap-0.5 px-4 py-2.5 text-left";
-  return onClick ? (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={`${classes} ${selected ? "bg-accent text-accent-foreground" : "bg-card text-card-foreground"} hover:bg-muted hover:text-foreground focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-transform duration-press active:scale-[0.98] motion-reduce:transition-none`}
-    >
-      {contents}
-    </button>
-  ) : (
-    <div className={`${classes} bg-card text-card-foreground`}>{contents}</div>
-  );
-}
-
 function FleetPrinterCard({
   printer,
   row,
@@ -797,7 +732,6 @@ function FleetPrinterCard({
   const monitoring = isMonitoringOnly(printer);
   const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
   const hold = routingHold(printer, row);
-  const progress = row?.progress == null ? null : row.progress * 100;
   const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedFeeds(row).length === 0;
   const model = printer.model_name || printer.detected_model;
   const Heading = grouped ? "h3" : "h2";
@@ -893,32 +827,7 @@ function FleetPrinterCard({
               </div>
               <div className="@container/printer-details">
                 <div className="flex flex-col gap-3 @min-[18rem]/printer-details:flex-row @min-[18rem]/printer-details:items-start">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex min-h-5 items-center justify-between gap-2">
-                      <span className="min-w-0 wrap-anywhere text-muted-foreground">
-                        {uiText("Current job")}
-                      </span>
-                      {progress !== null && (
-                        <span className="shrink-0 font-mono text-sm font-semibold tabular-nums">
-                          {formatNumber(progress, { maximumFractionDigits: 0 })}%
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className="min-h-[2lh] line-clamp-2 wrap-anywhere text-sm font-semibold"
-                      title={row?.current_job_name ?? undefined}
-                    >
-                      {row?.current_job_name ??
-                        (row?.current_job_id != null
-                          ? knownUiText(status)
-                          : row
-                            ? uiText("No active print")
-                            : "—")}
-                    </p>
-                    <div className="h-1.5">
-                      {progress !== null && <PrinterProgress value={progress} />}
-                    </div>
-                  </div>
+                  <FleetCardJob row={row} status={status} />
                   {row?.telemetry && <FleetTelemetryReadings telemetry={row.telemetry} />}
                 </div>
               </div>
@@ -1385,6 +1294,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [err, setErr] = useState<string | null>(null);
+  const explain = useObservedText();
   const [found, setFound] = useState<DiscoveredPrinter | null>(null);
   const [editingFound, setEditingFound] = useState(false);
   const [untested, setUntested] = useState(false);
@@ -1438,7 +1348,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
       if ((found || payload.octoprint_key_request) && !skipTest) {
         const test = await testPrinterConnection(payload);
         if (!test.ok) {
-          setErr(connectionProblem(test.code));
+          setErr(connectionProblem(test.code, payload.provider ?? "moonraker", explain));
           setUntested(true);
           return;
         }

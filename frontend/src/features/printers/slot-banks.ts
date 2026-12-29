@@ -1,14 +1,33 @@
 import { uiText } from "@/lib/locale";
 import type { MaterialSlotRead } from "@/types";
 
+const AMS_LETTERS = "ABCDEFGH";
+const FIRST_SINGLE_SPOOL_AMS = 128;
+
+/** “A” to “H” for an AMS of four trays and “HT-A” for one spool, as the printer names them. */
+function amsName(unit: string): string {
+  const number = Number(unit);
+  if (AMS_LETTERS[number]) return AMS_LETTERS[number];
+  const single = AMS_LETTERS[number - FIRST_SINGLE_SPOOL_AMS];
+  return single ? `HT-${single}` : unit;
+}
+
+/** “A1” to “D4”, the name a tray has on the printer's own screen. */
+export function amsTrayName(unit: string, position: string): string {
+  const name = amsName(unit);
+  if (name.startsWith("HT-")) return name;
+  return AMS_LETTERS.includes(name) ? `${name}${Number(position) + 1}` : `${name}-${position}`;
+}
+
 interface BankPosition {
   bank: string;
+  unit: string;
   name: string;
   position: string;
   label: string;
 }
 
-interface SlotBank extends Pick<BankPosition, "bank" | "name"> {
+interface SlotBank extends Pick<BankPosition, "bank" | "unit" | "name"> {
   slots: Array<Pick<BankPosition, "position" | "label"> & { slot: MaterialSlotRead }>;
 }
 
@@ -26,13 +45,15 @@ function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | nu
     case "bambu_ams":
       return {
         bank,
-        name: uiText("AMS {value1}", { value1: unit }),
+        unit,
+        name: uiText("AMS {value1}", { value1: amsName(unit) }),
         position,
-        label: uiText("Tray {value1}", { value1: position }),
+        label: amsTrayName(unit, position),
       };
     case "qidi_box":
       return {
         bank,
+        unit,
         name: uiText("QIDI Box {value1}", { value1: String(Number(unit) + 1) }),
         position,
         label: uiText("Slot {value1}", { value1: position }),
@@ -40,6 +61,7 @@ function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | nu
     case "creality_cfs":
       return {
         bank,
+        unit,
         name: uiText("CFS {value1}", { value1: unit }),
         position,
         label: uiText("Slot {value1}", { value1: position }),
@@ -64,7 +86,8 @@ export function groupSlots(slots: readonly MaterialSlotRead[]): SlotBanks {
   for (const slot of slots) {
     const place = bankPosition(slot);
     if (place) {
-      const bank = banks.get(place.bank) ?? { bank: place.bank, name: place.name, slots: [] };
+      const { bank: key, unit, name } = place;
+      const bank = banks.get(key) ?? { bank: key, unit, name, slots: [] };
       bank.slots.push({ position: place.position, label: place.label, slot });
       banks.set(place.bank, bank);
     } else if (

@@ -12,6 +12,8 @@
 - **Share a collection.** Visitors browse it from a link without an account and, if you allow it, ask you for a print. Answer in **Requests**. A new notification event, off by default, tells you when a request arrives. [Sharing](docs/sharing.md)
 - **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
 - **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
+- **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
+- **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. AMS trays are named A1 to D4.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
 

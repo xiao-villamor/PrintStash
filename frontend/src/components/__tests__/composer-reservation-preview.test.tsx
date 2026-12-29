@@ -52,7 +52,7 @@ function renderForecast(data: ReservationPreview) {
 
 describe("composer reservation review", () => {
   it.each([
-    { printerId: 7, text: "Load the replacement on Workshop · AMS 1 · Tray 2" },
+    { printerId: 7, text: "Load the replacement on Workshop · AMS A2" },
     { printerId: null, text: "Load the replacement once a printer is assigned." },
   ])(
     "guides the loading change with no recommendation (printer $printerId)",

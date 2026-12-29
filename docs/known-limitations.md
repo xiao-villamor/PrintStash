@@ -58,8 +58,7 @@ for published builds.
 - Behind Docker's default network PrintStash hears no printer announcements and
   cannot use `.local` names. Bambu Lab printers then need
   [host networking](deployment.md#printer-discovery-and-host-networking) or
-  manual entry. Bambu Lab and Elegoo discovery is beta and unconfirmed on
-  hardware.
+  manual entry. Bambu Lab and Elegoo discovery is unconfirmed on hardware.
 - [Read-only LAN integrations](provider-support.md#read-only-lan-integrations)
   support monitoring and Statistics. They cannot dispatch jobs or control
   printers. Their coverage comes from emulators and public protocol data.
@@ -472,6 +471,9 @@ for published builds.
 
 - Material comparison trims whitespace and ignores case, but deliberately does
   not guess aliases such as `PLA+` and `PLA`.
+- Bambu print stages, faults, AMS readings and RTSP cameras follow what others
+  have documented and have not been tried on hardware. The message log lives in
+  memory and starts empty after a restart.
 - Bambu AMS state depends on the fields exposed by the installed firmware.
   Moonraker's active Spoolman spool is tracked configuration, not physical
   detection. Other providers require manual feed state.

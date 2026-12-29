@@ -25,11 +25,8 @@ from typing import Any
 import pytest
 
 import printstash_core.printers.bambu as bambu_module
-from printstash_core.printers.bambu import (
-    _BAMBU_CA_CERTIFICATES,
-    BambuClient,
-    _ImplicitFTP_TLS,
-)
+from printstash_core.printers.bambu import BambuClient, _ImplicitFTP_TLS
+from printstash_core.printers.bambu_certificates import BAMBU_CA_CERTIFICATES
 from printstash_core.printers.models import ProviderError
 
 from .conftest import (
@@ -75,10 +72,10 @@ def peer(common_name: str) -> Any:
 
 class TestBambuCaCertificates:
     def test_pins_exactly_the_three_certificate_bambu_chain(self) -> None:
-        assert _BAMBU_CA_CERTIFICATES.count("-----BEGIN CERTIFICATE-----") == 3
+        assert BAMBU_CA_CERTIFICATES.count("-----BEGIN CERTIFICATE-----") == 3
 
     def test_pins_the_bundle_byte_for_byte(self) -> None:
-        digest = hashlib.sha256(_BAMBU_CA_CERTIFICATES.encode()).hexdigest()
+        digest = hashlib.sha256(BAMBU_CA_CERTIFICATES.encode()).hexdigest()
 
         # A characterization hash, not a value to update when it fails. The
         # bundle is a trust root: if it changed, someone must say why.
@@ -110,7 +107,7 @@ class TestMqttClient:
 
         make_client(mqtt_client_factory=lambda: mqtt)._mqtt_client()
 
-        assert context.cadata == _BAMBU_CA_CERTIFICATES
+        assert context.cadata == BAMBU_CA_CERTIFICATES
         assert mqtt.context is context
 
     def test_allows_legacy_bambu_ca_extensions(self) -> None:
@@ -173,7 +170,7 @@ class TestValidateMqttPeer:
 
         # The whole point of the manual check: without it, any LAN device with a
         # Bambu-signed certificate could collect this printer's access code.
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
 
     def test_rejects_a_client_whose_tls_socket_is_gone(self) -> None:
         class Disconnected:
@@ -193,7 +190,7 @@ class TestValidateMqttPeer:
         with pytest.raises(ProviderError) as error:
             make_client()._validate_mqtt_peer(Anonymous())
 
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
 
 
 class TestConnectionFailed:
@@ -313,7 +310,7 @@ class TestMqttRequest:
                 {"print": {"command": "pause"}}, accepts=lambda _body: True
             )
 
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
         assert [call[0] for call in wire.calls] == [
             "connect",
             "loop_start",

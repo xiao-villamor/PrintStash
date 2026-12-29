@@ -2547,8 +2547,8 @@ describe("SendToButtons sliced archives", () => {
       });
     });
     expect(await screen.findByText("Filament feeds")).toBeVisible();
-    const ams = await screen.findByRole("region", { name: "AMS 0" });
-    expect(within(ams).getByRole("listitem")).toHaveTextContent("Tray 1ABS");
+    const ams = await screen.findByRole("region", { name: "AMS A" });
+    expect(within(ams).getByRole("listitem")).toHaveTextContent("A2ABS");
   });
 
   it("compares a spool with the selected plate estimate", async () => {

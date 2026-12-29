@@ -73,6 +73,7 @@ from app.modules.identity.auth import (
     verify_access_token,
 )
 from app.modules.printing import (
+    connection_checks,
     dispatch,
     dispatch_leases,
     feed_assignments,
@@ -81,7 +82,6 @@ from app.modules.printing import (
     materials,
     observations,
     octoprint_keys,
-    printer_address,
     printer_edits,
     printer_inspection,
     printer_registration,
@@ -106,7 +106,6 @@ from app.modules.printing.printer_provider import (
     can_schedule_printer,
     detect_printer_model,
     get_provider_client,
-    provider_diagnostic_summary,
 )
 from app.modules.printing.printer_refusals import start_block_of
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -141,8 +140,6 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/printers", tags=["printers"])
-
-_DIAGNOSTIC_CHECK_TIMEOUT_SECONDS = 5.0
 
 _PRINTER_CONNECTION_FIELDS = frozenset(
     {"provider", *PrinterConnectionFields.model_fields}
@@ -366,59 +363,6 @@ def _printer_file_reads(
     return out
 
 
-async def _diagnostic_check(
-    name: str,
-    action: Callable[[], Awaitable[object]],
-    *,
-    timeout: float | None = None,
-) -> dict[str, object]:
-    timeout = timeout or _DIAGNOSTIC_CHECK_TIMEOUT_SECONDS
-    try:
-        await asyncio.wait_for(action(), timeout=timeout)
-        return {"name": name, "ok": True}
-    except asyncio.TimeoutError:
-        return {
-            "name": name,
-            "ok": False,
-            "code": "provider_timeout",
-            "detail": f"timed out after {timeout:.0f}s",
-        }
-    except ProviderError as exc:
-        return {
-            "name": name,
-            "ok": False,
-            "code": exc.code,
-            "detail": exc.detail,
-        }
-
-
-async def _connection_checks(request: Request, p: Printer) -> list[dict[str, object]]:
-    """Try a connection step by step, stopping where a later step says nothing more.
-
-    An address that does not resolve fails every later check with a generic transport
-    error, so the operator would not see the reason they can act on.
-    """
-    try:
-        provider = _provider_client(request, p)
-    except ProviderError as exc:
-        return [
-            {
-                "name": "configuration",
-                "ok": False,
-                "code": exc.code,
-                "detail": exc.detail,
-            }
-        ]
-    address = await _diagnostic_check(
-        "address", lambda: printer_address.check_printer_address(p)
-    )
-    checks: list[dict[str, object]] = [{"name": "configuration", "ok": True}, address]
-    if address["ok"]:
-        checks.append(await _diagnostic_check("provider_info", provider.info))
-        checks.append(await _diagnostic_check("live_status", provider.query_status))
-    return checks
-
-
 # ---------------------------------------------------------------------------
 # Printer CRUD
 # ---------------------------------------------------------------------------
@@ -500,43 +444,6 @@ def farm_dashboard(
     }
 
 
-@router.get(
-    "/{printer_id}/diagnostics",
-    summary="Check provider configuration and connectivity",
-    description=(
-        "Returns the provider's capabilities, unsupported actions and notes, and "
-        "live configuration/connectivity checks without exposing stored secrets."
-    ),
-)
-async def printer_diagnostics(
-    printer_id: int,
-    request: Request,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> dict:
-    printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.ADMIN
-    )
-    # `require_printer_role` above selects `live(Printer)` and raises the same 404,
-    # so a trashed printer never reaches here. It owns that check; repeating it
-    # here only produced a statement no request could execute.
-    p = get_or_404(session, Printer, printer_id, "printer_not_found")
-
-    summary = provider_diagnostic_summary(
-        p.provider, registry=request.app.state.printer_provider_registry, printer=p
-    )
-    checks = await _connection_checks(request, p)
-    return {
-        "printer_id": p.id,
-        "provider": p.provider.value,
-        "capabilities": summary["capabilities"],
-        "unsupported_actions": summary["unsupported_actions"],
-        "notes": summary["notes"],
-        "checks": checks,
-        "ok": all(bool(check["ok"]) for check in checks),
-    }
-
-
 @router.post(
     "/connection-test",
     response_model=PrinterConnectionTest,
@@ -556,7 +463,9 @@ async def test_new_printer_connection(
                 payload.octoprint_key_request,
                 payload.octoprint_url or "",
             )
-    checks = await _connection_checks(request, printer)
+    checks = await connection_checks.check_connection(
+        printer, request.app.state.printer_provider_registry
+    )
     failed = next((check for check in checks if not check["ok"]), None)
     if failed is None:
         return PrinterConnectionTest(ok=True, code=None)

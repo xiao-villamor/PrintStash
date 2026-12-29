@@ -5,6 +5,9 @@ repeats project requests on the same topic without a result. Reading that as
 "nothing started" could hide a print that is running, and a second start would
 follow. So nothing started only when the printer still shows the idle run it had
 before the command. Every other answer keeps the outcome open.
+
+Pause, resume and cancel have no such check, so without a result their outcome
+is unknown: a person who reads "not accepted" may act on a cancel that worked.
 """
 
 import json
@@ -147,15 +150,24 @@ class TestStart:
         assert unknown.value.code == "dispatch_outcome_unknown"
 
 
-class TestPause:
+class TestRunningPrintCommands:
     @pytest.mark.asyncio
-    async def test_says_not_accepted_when_the_answer_has_no_result(self):
-        with pytest.raises(ProviderError) as refused:
-            await _client(QuietPrinter()).pause()
-        assert refused.value.code == "bambu_command_not_accepted"
+    @pytest.mark.parametrize("command", ["pause", "resume", "cancel"])
+    @pytest.mark.parametrize(
+        "answers",
+        [
+            pytest.param(({},), id="acknowledged-without-result"),
+            pytest.param((), id="no-acknowledgement"),
+        ],
+    )
+    async def test_leaves_the_outcome_open_without_a_result(self, command, answers):
+        with pytest.raises(ProviderError) as unknown:
+            await getattr(_client(QuietPrinter(answers=answers)), command)()
+        assert unknown.value.code == "bambu_command_outcome_unknown"
 
     @pytest.mark.asyncio
-    async def test_says_nothing_answered_when_there_is_no_acknowledgement(self):
-        with pytest.raises(ProviderError) as timeout:
-            await _client(QuietPrinter(answers=())).pause()
-        assert timeout.value.code == "provider_timeout"
+    async def test_never_sends_the_command_twice(self):
+        wire = QuietPrinter()
+        with pytest.raises(ProviderError):
+            await _client(wire).cancel()
+        assert wire.commands == ["stop"]

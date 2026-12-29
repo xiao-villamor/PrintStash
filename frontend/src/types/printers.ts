@@ -158,6 +158,24 @@ export interface PrinterDiagnostics {
   ok: boolean;
 }
 
+/** Something a printer said, without what identifies it. `withheld` counts what was left out. */
+export interface PrinterMessage {
+  at: string;
+  kind: "message" | "status" | "problem";
+  content: ProviderJsonObject | null;
+  withheld: number;
+  problem: string | null;
+}
+
+/** `heard_here` is false when another process listens to the printer. */
+export interface PrinterMessages {
+  heard_here: boolean;
+  messages: PrinterMessage[];
+}
+
+/** A report written to be sent to someone else. Shown and copied as the server wrote it. */
+export type PrinterDiagnosticReport = ProviderJsonObject & { format: string };
+
 export interface MoonrakerConfigRead {
   printer_id: number;
   server_info: ProviderJsonObject;
@@ -369,6 +387,74 @@ export interface DashboardGroup {
 export type PrinterAxis = "x" | "y" | "z";
 export type PrinterTuning = "fan" | "speed" | "flow";
 
+/** What the printer does inside a print. A `paused_` stage says why it stopped. */
+export type PrintStage =
+  | "bed_leveling"
+  | "bed_heating"
+  | "bed_cooling"
+  | "vibration_calibration"
+  | "flow_calibration"
+  | "sensor_calibration"
+  | "temperature_check"
+  | "bed_scanning"
+  | "first_layer_inspection"
+  | "homing"
+  | "nozzle_cleaning"
+  | "hotend_heating"
+  | "hotend_cooling"
+  | "chamber_heating"
+  | "chamber_cooling"
+  | "filament_change"
+  | "filament_loading"
+  | "filament_unloading"
+  | "final_filament_unloading"
+  | "preparing"
+  | "paused_by_user"
+  | "paused_by_file"
+  | "paused_filament_runout"
+  | "paused_cover_open"
+  | "paused_nozzle_temperature"
+  | "paused_bed_temperature"
+  | "paused_chamber_temperature"
+  | "paused_skipped_step"
+  | "paused_ams_disconnected"
+  | "paused_fan"
+  | "paused_nozzle_covered"
+  | "paused_cutter"
+  | "paused_first_layer"
+  | "paused_nozzle_clogged";
+
+export type FaultSeverity = "fatal" | "serious" | "common" | "notice";
+export type FaultPart = "motion" | "mainboard" | "ams" | "toolhead" | "camera";
+export type FaultCause = "bed_temperature_sensor" | "filament_not_fed" | "filament_runout";
+
+export type PrinterFault = {
+  code: string;
+  severity: FaultSeverity | null;
+  part: FaultPart | null;
+  cause: FaultCause | null;
+};
+
+export type AmsModel = "ams" | "ams_lite" | "ams_2_pro" | "ams_ht" | "ams_3h" | "ams_3p";
+
+/** The condition of one AMS. `dryness` is the printer's own grade, 1 humid to 5 dry. */
+export type MaterialUnitCondition = {
+  unit: string;
+  name: string;
+  model: AmsModel | null;
+  humidity_percent: number | null;
+  dryness: number | null;
+  temperature: number | null;
+  drying_minutes: number | null;
+};
+
+/** Facts a printer reports about itself. An absent one is unknown. */
+export type PrinterDeviceFacts = {
+  firmware?: string;
+  wifi_dbm?: number;
+  developer_mode?: "on" | "off";
+};
+
 export interface PrinterSnapshot {
   print_stats?: {
     state?: string;
@@ -382,7 +468,11 @@ export interface PrinterSnapshot {
     external_current_layer?: number | null;
     external_total_layers?: number | null;
     message?: string;
+    stage?: PrintStage | null;
   };
+  faults?: { active: readonly PrinterFault[] };
+  material_units?: { units: readonly MaterialUnitCondition[] };
+  device?: PrinterDeviceFacts;
   virtual_sdcard?: {
     progress?: number | null;
     file_position?: number;

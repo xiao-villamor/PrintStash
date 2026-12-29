@@ -1,0 +1,294 @@
+"""What a Bambu printer says it is doing, what is wrong and what it is.
+
+Reports carry only what changed, so every reading below arrives in pieces. The
+stage matters beyond the screen: once the filament is unloaded at the end of a
+print the bed drops, and a photo of the finished piece has to come before.
+"""
+
+import pytest
+
+from printstash_core.printers import PrintStage, reported_stage
+
+from .conftest import SERIAL, ScriptedMqttClient, collector, make_client
+
+FINAL = PrintStage.FINAL_FILAMENT_UNLOADING
+
+
+def _read(*reports):
+    client = make_client()
+    return [client._normalize_status({"print": report}) for report in reports]
+
+
+def _stage(*reports):
+    return reported_stage(_read(*reports)[-1].get("print_stats", {}))
+
+
+def _faults(*reports):
+    return _read(*reports)[-1]["faults"]["active"]
+
+
+def _units(*reports):
+    return _read(*reports)[-1]["material_units"]["units"]
+
+
+class TestStage:
+    @pytest.mark.parametrize(
+        ("number", "stage"),
+        [
+            (1, PrintStage.BED_LEVELING),
+            (4, PrintStage.FILAMENT_CHANGE),
+            (10, PrintStage.FIRST_LAYER_INSPECTION),
+            (22, PrintStage.FILAMENT_UNLOADING),
+            ("14", PrintStage.NOZZLE_CLEANING),
+        ],
+    )
+    def test_names_the_step_of_a_running_print(self, number, stage):
+        assert _stage({"gcode_state": "RUNNING", "stg_cur": number}) is stage
+
+    @pytest.mark.parametrize(
+        ("number", "stage"),
+        [
+            (5, PrintStage.PAUSED_BY_FILE),
+            (6, PrintStage.PAUSED_FILAMENT_RUNOUT),
+            (16, PrintStage.PAUSED_BY_USER),
+            (17, PrintStage.PAUSED_COVER_OPEN),
+            (35, PrintStage.PAUSED_NOZZLE_CLOGGED),
+        ],
+    )
+    def test_names_the_reason_of_a_pause(self, number, stage):
+        assert _stage({"stg_cur": number}, {"gcode_state": "PAUSE"}) is stage
+
+    @pytest.mark.parametrize(
+        "progress",
+        [{"mc_percent": 100}, {"layer_num": 240, "total_layer_num": 240}],
+        ids=["percent", "layers"],
+    )
+    def test_tells_the_last_unloading_from_the_ones_during_a_print(self, progress):
+        started = {"gcode_state": "RUNNING", "stg_cur": 0}
+
+        assert _stage(started, progress, {"stg_cur": 22}) is FINAL
+
+    def test_an_unloading_before_the_last_layer_is_an_ordinary_one(self):
+        report = {"gcode_state": "RUNNING", "layer_num": 12, "total_layer_num": 240}
+
+        assert _stage(report, {"stg_cur": 22}) is PrintStage.FILAMENT_UNLOADING
+
+    def test_the_progress_of_the_last_print_does_not_end_the_next_one(self):
+        assert (
+            _stage(
+                {"gcode_state": "RUNNING", "mc_percent": 100, "stg_cur": 22},
+                {"gcode_state": "FINISH"},
+                {"gcode_state": "PREPARE"},
+                {"stg_cur": 22},
+            )
+            is PrintStage.FILAMENT_UNLOADING
+        )
+
+    @pytest.mark.parametrize("number", [0, -1, 255, 9999, "soon", None])
+    def test_has_no_stage_while_the_printer_names_none_it_knows(self, number):
+        status = _read({"gcode_state": "RUNNING", "stg_cur": number})[0]
+
+        assert status["print_stats"]["stage"] is None
+
+    @pytest.mark.parametrize("state", ["FINISH", "FAILED", "IDLE"])
+    def test_forgets_the_stage_when_the_print_is_over(self, state):
+        assert (
+            _stage({"gcode_state": "RUNNING", "stg_cur": 4}, {"gcode_state": state})
+            is None
+        )
+
+    def test_a_pause_reason_does_not_outlive_the_pause(self):
+        assert (
+            _stage({"gcode_state": "PAUSE", "stg_cur": 6}, {"gcode_state": "RUNNING"})
+            is None
+        )
+
+    def test_says_nothing_for_a_printer_that_never_reports_stages(self):
+        assert _read({"gcode_state": "RUNNING"})[0]["print_stats"] == {
+            "state": "printing"
+        }
+
+
+class TestFaults:
+    def test_reads_every_field_of_a_health_message(self):
+        assert _faults({"hms": [{"attr": 0x03000100, "code": 0x00010007}]}) == [
+            {
+                "code": "0300_0100_0001_0007",
+                "severity": "fatal",
+                "part": "motion",
+                "cause": "bed_temperature_sensor",
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        ("error", "code", "cause"),
+        [
+            (0x07008011, "0700_8011", "filament_runout"),
+            (0x18008006, "1800_8006", "filament_not_fed"),
+            (0x07018042, "0701_8042", None),
+        ],
+    )
+    def test_reads_the_error_of_the_print_as_a_code(self, error, code, cause):
+        assert _faults({"print_error": error}) == [
+            {"code": code, "severity": None, "part": "ams", "cause": cause}
+        ]
+
+    def test_keeps_a_health_message_until_the_printer_withdraws_it(self):
+        message = {"hms": [{"attr": 0x07000200, "code": 0x00020003}]}
+
+        assert [
+            len(_faults(message, {"print_error": 0})),
+            len(_faults(message, {"hms": []})),
+        ] == [1, 0]
+
+    @pytest.mark.parametrize(
+        "report",
+        [
+            {"print_error": 0x0300400C},
+            {"print_error": 0},
+            {"hms": [{"attr": 0x0C000300, "code": 0x0003000B}]},
+            {"hms": ["broken", {"attr": "x"}, {}]},
+        ],
+        ids=["cancelled by a person", "cleared", "routine inspection", "malformed"],
+    )
+    def test_routine_reports_are_not_faults(self, report):
+        assert _faults(report) == []
+
+    def test_says_nothing_when_the_report_does_not_speak_of_faults(self):
+        assert "faults" not in _read({"mc_percent": 4})[0]
+
+
+class TestAms:
+    def test_reads_the_condition_of_a_unit(self):
+        unit = {
+            "id": "1",
+            "info": "1003",
+            "humidity": "4",
+            "humidity_raw": "31",
+            "temp": "24.5",
+            "dry_time": 95,
+            "tray": [],
+        }
+
+        assert _units({"ams": {"ams": [unit]}}) == [
+            {
+                "unit": "1",
+                "name": "B",
+                "model": "ams_2_pro",
+                "humidity_percent": 31,
+                "dryness": 4,
+                "temperature": 24.5,
+                "drying_minutes": 95,
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        ("unit", "tray", "name"),
+        [
+            ("0", "0", "A1"),
+            ("3", "3", "D4"),
+            ("128", "0", "HT-A"),
+            ("135", "0", "HT-H"),
+            ("16", "0", "16-0"),
+        ],
+    )
+    def test_names_a_tray_as_the_printer_does(self, unit, tray, name):
+        report = {"ams": {"ams": [{"id": unit, "tray": [{"id": tray}]}]}}
+
+        assert _read(report)[0]["material_slots"][0]["label"] == name
+
+    def test_a_partial_report_keeps_what_it_does_not_repeat(self):
+        first = {"ams": {"ams": [{"id": "0", "humidity_raw": "31", "temp": "24"}]}}
+
+        unit = _units(first, {"ams": {"ams": [{"id": "0", "temp": "25"}]}})[0]
+
+        assert (unit["humidity_percent"], unit["temperature"]) == (31, 25)
+
+    def test_a_complete_report_drops_a_unit_that_was_unplugged(self):
+        both = {"ams": {"ams": [{"id": "0"}, {"id": "1"}]}}
+        one = {
+            "command": "push_status",
+            "gcode_state": "IDLE",
+            "ams": {"ams": [{"id": "0"}]},
+        }
+
+        assert [unit["name"] for unit in _units(both, one)] == ["A"]
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [("humidity", "0"), ("humidity_raw", "0"), ("temp", "0.0"), ("info", "zz")],
+    )
+    def test_a_reading_the_unit_does_not_have_stays_unknown(self, field, value):
+        unit = _units({"ams": {"ams": [{"id": "0", field: value}]}})[0]
+
+        assert {
+            value for key, value in unit.items() if key not in ("unit", "name")
+        } == {None}
+
+
+class TestDevice:
+    @pytest.mark.parametrize(
+        ("functions", "mode"),
+        [("3EC1AFFF9CFF", "off"), ("41AFFF9CFF", "off"), ("1", "on")],
+    )
+    def test_reads_whether_commands_need_a_signature(self, functions, mode):
+        assert _read({"fun": functions})[0]["device"] == {"developer_mode": mode}
+
+    def test_reads_the_strength_of_the_wireless_signal(self):
+        assert _read({"wifi_signal": "-52dBm"})[0]["device"] == {"wifi_dbm": -52}
+
+    @pytest.mark.parametrize(
+        "report", [{"wifi_signal": "strong"}, {"fun": "zz"}, {"fun": None}, {}]
+    )
+    def test_says_nothing_about_what_it_cannot_read(self, report):
+        assert "device" not in _read(report)[0]
+
+    @pytest.mark.asyncio
+    async def test_reads_the_firmware_from_the_answer_to_the_version_request(self):
+        version = {"name": "ota", "sw_ver": "01.09.01.00", "sn": SERIAL}
+        seen = []
+        wire = ScriptedMqttClient(
+            messages=[
+                {"info": {"command": "get_version", "module": [version]}},
+                {"print": {"gcode_state": "IDLE"}},
+            ]
+        )
+
+        await make_client(mqtt_client_factory=lambda: wire).subscribe_status(
+            collector(seen)
+        )
+
+        assert seen[0] == {"device": {"firmware": "01.09.01.00"}}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("version", ["10.10.10.10", "192.0.2.10", "newest", None])
+    async def test_a_version_that_is_not_one_is_not_shown(self, version):
+        seen = []
+        module = {"name": "ota", "sw_ver": version}
+        wire = ScriptedMqttClient(
+            messages=[
+                {"info": {"module": [module]}},
+                {"print": {"gcode_state": "IDLE"}},
+            ]
+        )
+
+        await make_client(mqtt_client_factory=lambda: wire).subscribe_status(
+            collector(seen)
+        )
+
+        assert [status for status in seen if "device" in status] == []
+
+
+class TestMessages:
+    @pytest.mark.asyncio
+    async def test_an_observer_sees_every_message_as_it_came(self):
+        report = {"print": {"gcode_state": "IDLE"}}
+        answer = {"info": {"command": "get_version"}}
+        wire = ScriptedMqttClient(messages=[answer, b"not json", report])
+        client = make_client(mqtt_client_factory=lambda: wire)
+        seen = []
+        client.observe_messages(seen.append)
+
+        await client.subscribe_status(collector([]))
+
+        assert seen == [answer, report]

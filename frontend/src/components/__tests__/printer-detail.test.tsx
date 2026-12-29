@@ -257,7 +257,7 @@ describe("PrinterDetailPage", () => {
       expect(screen.queryByText(note)).not.toBeInTheDocument();
       await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
       expect(
-        within(screen.getByRole("region", { name: "Provider support" })).getByText(note),
+        within(await screen.findByRole("region", { name: "Provider support" })).getByText(note),
       ).toBeVisible();
     });
 
@@ -2773,6 +2773,34 @@ describe("PrinterDetailPage", () => {
       expect(machine.queryByText("SD card")).not.toBeInTheDocument();
     });
 
+    it("shows what the printer does inside the active print", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
+      await pushSnapshot({ print_stats: { state: "printing", stage: "bed_leveling" } });
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(await job.findByText("Leveling the bed")).toBeVisible();
+      await pushUpdate({ print_stats: { stage: null } });
+      expect(job.queryByText("Leveling the bed")).not.toBeInTheDocument();
+    });
+
+    it("promises no end while the print is paused", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
+      await pushSnapshot({ print_stats: { state: "printing", remaining_minutes: 37 } });
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(await job.findByText("Finishes")).toBeVisible();
+      await pushUpdate({ print_stats: { state: "paused" } });
+      expect(job.queryByText("Finishes")).not.toBeInTheDocument();
+    });
+
+    it("leads from a printer that never connected to its connection checks", async () => {
+      renderPrinter({
+        printer: aPrinter({ id: 4, provider: "bambu_lan", status: "offline", last_seen_at: null }),
+      });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Why does it not connect?" }),
+      );
+      expect(await screen.findByRole("region", { name: "Connection checks" })).toBeVisible();
+    });
+
     it("shows the Bambu time estimate only during the active job", async () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
       await pushSnapshot({ print_stats: { state: "printing", remaining_minutes: 37 } });
@@ -3070,13 +3098,13 @@ describe("PrinterDetailPage", () => {
         routes: { "GET /api/v1/printers/4/material-state": json({ tools: [], slots }) },
       });
 
-      const bank = await screen.findByRole("region", { name: "AMS 0" });
+      const bank = await screen.findByRole("region", { name: "AMS A" });
       expect(within(bank).getAllByRole("listitem")).toHaveLength(4);
       expect(within(bank).getByText("PLA")).toBeVisible();
       expect(within(bank).getByLabelText("#4169E1")).toHaveStyle({ backgroundColor: "#4169E1" });
       expect(within(bank).getByText("unknown")).toBeVisible();
       expect(within(bank).queryByText("External spool")).not.toBeInTheDocument();
-      expect(screen.getByRole("region", { name: "AMS 2" })).toBeVisible();
+      expect(screen.getByRole("region", { name: "AMS C" })).toBeVisible();
       expect(screen.getByText("External spool")).toBeVisible();
     });
 

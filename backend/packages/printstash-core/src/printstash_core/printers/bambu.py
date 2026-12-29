@@ -17,13 +17,17 @@ from typing import Any
 from urllib.parse import quote, unquote, urlparse
 from uuid import uuid4
 
+from .bambu_ams import AmsReader, tray_name
 from .bambu_answers import (
     IDLE_STATES,
     rejected_command,
     settle_unanswered_start,
     unanswered_command,
 )
+from .bambu_certificates import BAMBU_CA_CERTIFICATES
+from .bambu_device import reported_device, reported_firmware, version_request
 from .bambu_families import family_capabilities, family_of, start_block
+from .bambu_faults import FaultReader
 from .bambu_feeds import (
     ProjectFeeds,
     ams_units,
@@ -33,8 +37,9 @@ from .bambu_feeds import (
     tray_state,
 )
 from .bambu_run_state import RunEnding, cancelled_at_the_printer
+from .bambu_stage import StageReader
 from .catalog import PROVIDER_DEFINITIONS
-from .contracts import PrinterClient, SnapshotCallback
+from .contracts import MessageObserver, PrinterClient, SnapshotCallback
 from .dialing import dial_host, dial_host_async
 from .models import (
     CHAMBER_SENSOR,
@@ -93,77 +98,6 @@ def _cache_component(name: str) -> bool:
         and "/" not in name
         and "\\" not in name
     )
-
-
-# MQTT connects by LAN address while the leaf certificate identifies the
-# printer by serial. The Bambu CA chain verifies the handshake; the serial is
-# checked explicitly immediately after connection.
-_BAMBU_CA_CERTIFICATES = """-----BEGIN CERTIFICATE-----
-MIIFfzCCA2egAwIBAgIUXtzR6tRiL/RHBRXOoyFU0+XrliowDQYJKoZIhvcNAQEL
-BQAwRjELMAkGA1UEBhMCQ04xITAfBgNVBAoMGEJCTCBUZWNobm9sb2dpZXMgQ28u
-IEx0ZDEUMBIGA1UEAwwLQkJMIENBMiBSU0EwIBcNMjUwNjE3MDEzODA4WhgPMjA1
-MDA2MTcwMTM4MDhaMEYxCzAJBgNVBAYTAkNOMSEwHwYDVQQKDBhCQkwgVGVjaG5v
-bG9naWVzIENvLiBMdGQxFDASBgNVBAMMC0JCTCBDQTIgUlNBMIICIjANBgkqhkiG
-9w0BAQEFAAOCAg8AMIICCgKCAgEAo4550G4c42gTKzQqixwKT089RizIdZpyOcGA
-679rPaOdWsMqVwnYPP2FpMqXKkjFbedE+SpGloi2NKCuiPNVRbq9PHOOZwTs7YLo
-bOwf53FJuO6vRFpzFfX1tlc9zlFqJvZnYO9NgHpMysidocWcgrDN/SIDywgPB5CV
-bYg3Vvzua9fwZx9e5KT9xd5IpTqdTrWS47jQOVKLhdQCbJFIlMrblOwLBAx+fHok
-wqh6tkI6Ktuyyjw8Dysebi1ndWjKtZ2mW47r8xZ/J+z3EZqcyJMY6MRtx/zb1jBF
-uHtkjrb5Kv1DMzSKlkaNJIbvC+Mk+hI97W+SjLSRuIdC7+oJUzWaSzgu9cjXCVfm
-q8t4IL/35hP69PK95LgLectIrP96CYAT/aVMG19FrFW0QWEyfT+kzG4jkumfPbHq
-Y2nNkEN0+tjj3h4WdzrWgQEojK/lhfcRFVkts74+aZoMpQP+vmL17CKmSzXk5o/e
-K21xgxJdzMbdztfTpibiXk0abfOpN+1VR+3NYa+bROAKNyGaReEGsyW2bjcjNx51
-5Vqzj3SVxhMSp5vfF9E4A1jE99M/l9jQDM6RzkT0lMccGAd5tUSdNvDlrqtQaQiK
-v/ZsXPgXLTWfOpvaLNEgwdMgZMuhjpkwvAZyoYfeF9kyydjDh7bvrX//cz/VopAU
-lxUtQtMCAwEAAaNjMGEwHQYDVR0OBBYEFNVJgQad1sNTN0jxVkwbJ/XM1an1MB8G
-A1UdIwQYMBaAFNVJgQad1sNTN0jxVkwbJ/XM1an1MA8GA1UdEwEB/wQFMAMBAf8w
-DgYDVR0PAQH/BAQDAgEGMA0GCSqGSIb3DQEBCwUAA4ICAQBFZDKMJfp/N4gBeFHh
-MiFehaUyMS6e9mzrTfMLJLJoj6Jopa9V9jIfcCEBGZuRThqFcATV+UdFHSINpUcH
-upcCYnazTRC4dn1hnxnQ1ojQcHxdGp9xGw/YclAKD97d8bPShfBMT1to9zbMK7T5
-L8zgqg01YIOKjQk0Hcd0+0iUr6m8zQ5P8Rl3QXqAyeWgqmYQrrjTWwPsgdfHNXKX
-vDrx7/cqry5lKU802hUplKMBxelv4W8407Ytj1lfJOwvxqxxsFU5jSwcUG3zo2vk
-QtjRs8m5BKup5K1OPYkkPu7Ld89X0XpU073/dNDG11uxb1eDKrtNP6vZuZjNE2Pq
-8HCoI1EtP+ItyqtUMvHi6Z2zsmlA25broVioeUKxjlIecpQ9JR/FhDu9CWNF/nDW
-LSORNaMMzgsMSzI+HCiUhqN+qMIvVP6rzGTJzwqz/lc5Lf+ZPCnGA9WJTT4uPIhf
-ufbZmnUJ35WuWKHxovDsqBh88zQ9sZ+ei4Hi4vVzOhUgfG3aLoSQEYqRoqaboANh
-wCwzyuW2Rv54u5QSBbd6Gx1OpvsWmLPWd2/iL2kISl5wfmLGVydvSJa+rbOfuAy7
-ycVQacVDQCAnbhoVrQy7+454QsKSW3ZV6BcyRrorewCyCYgd7nyxflxHZTBEykXX
-haGNe/KFNvJBMOIuIUzknRRmiQ==
------END CERTIFICATE-----
------BEGIN CERTIFICATE-----
-MIIB8zCCAZmgAwIBAgIUe61jGQ4RzIC8k+sNuqbI/CaNqPIwCgYIKoZIzj0EAwIw
-RjELMAkGA1UEBhMCQ04xITAfBgNVBAoMGEJCTCBUZWNobm9sb2dpZXMgQ28uIEx0
-ZDEUMBIGA1UEAwwLQkJMIENBMiBFQ0MwIBcNMjUwNjE3MDEzODM1WhgPMjA1MDA2
-MTcwMTM4MzVaMEYxCzAJBgNVBAYTAkNOMSEwHwYDVQQKDBhCQkwgVGVjaG5vbG9n
-aWVzIENvLiBMdGQxFDASBgNVBAMMC0JCTCBDQTIgRUNDMFkwEwYHKoZIzj0CAQYI
-KoZIzj0DAQcDQgAEpKTF7wRSty4DXpGJzgCPwRh8ghLlxUC3qJbyEgLqTvJgbiwY
-APPHK7kVbVmerkqhHOT4QeWRlTG3dOQGLA2VpaNjMGEwHQYDVR0OBBYEFKuRpsjY
-REOyIKH7HwOE6jhGBd6NMB8GA1UdIwQYMBaAFKuRpsjYREOyIKH7HwOE6jhGBd6N
-MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0gA
-MEUCIErBiUm3VdtP3rz4kb8aLpI5p+BzL7M9vElBGWWJxpHMAiEA3r5tJWVGwuxi
-YCrB1c40KYFRFyahGrhOJZAj/YhRdnU=
------END CERTIFICATE-----
------BEGIN CERTIFICATE-----
-MIIDZTCCAk2gAwIBAgIUV1FckwXElyek1onFnQ9kL7Bk4N8wDQYJKoZIhvcNAQEL
-BQAwQjELMAkGA1UEBhMCQ04xIjAgBgNVBAoMGUJCTCBUZWNobm9sb2dpZXMgQ28u
-LCBMdGQxDzANBgNVBAMMBkJCTCBDQTAeFw0yMjA0MDQwMzQyMTFaFw0zMjA0MDEw
-MzQyMTFaMEIxCzAJBgNVBAYTAkNOMSIwIAYDVQQKDBlCQkwgVGVjaG5vbG9naWVz
-IENvLiwgTHRkMQ8wDQYDVQQDDAZCQkwgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IB
-DwAwggEKAoIBAQDL3pnDdxGOk5Z6vugiT4dpM0ju+3Xatxz09UY7mbj4tkIdby4H
-oeEdiYSZjc5LJngJuCHwtEbBJt1BriRdSVrF6M9D2UaBDyamEo0dxwSaVxZiDVWC
-eeCPdELpFZdEhSNTaT4O7zgvcnFsfHMa/0vMAkvE7i0qp3mjEzYLfz60axcDoJLk
-p7n6xKXI+cJbA4IlToFjpSldPmC+ynOo7YAOsXt7AYKY6Glz0BwUVzSJxU+/+VFy
-/QrmYGNwlrQtdREHeRi0SNK32x1+bOndfJP0sojuIrDjKsdCLye5CSZIvqnbowwW
-1jRwZgTBR29Zp2nzCoxJYcU9TSQp/4KZuWNVAgMBAAGjUzBRMB0GA1UdDgQWBBSP
-NEJo3GdOj8QinsV8SeWr3US+HjAfBgNVHSMEGDAWgBSPNEJo3GdOj8QinsV8SeWr
-3US+HjAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQABlBIT5ZeG
-fgcK1LOh1CN9sTzxMCLbtTPFF1NGGA13mApu6j1h5YELbSKcUqfXzMnVeAb06Htu
-3CoCoe+wj7LONTFO++vBm2/if6Jt/DUw1CAEcNyqeh6ES0NX8LJRVSe0qdTxPJuA
-BdOoo96iX89rRPoxeed1cpq5hZwbeka3+CJGV76itWp35Up5rmmUqrlyQOr/Wax6
-itosIzG0MfhgUzU51A2P/hSnD3NDMXv+wUY/AvqgIL7u7fbDKnku1GzEKIkfH8hm
-Rs6d8SCU89xyrwzQ0PR853irHas3WrHVqab3P+qNwR0YirL0Qk7Xt/q3O1griNg2
-Blbjg3obpHo9
------END CERTIFICATE-----"""
 
 
 class _ImplicitFTP_TLS(FTP_TLS):
@@ -274,6 +208,14 @@ class BambuClient:
         self._report_topic = f"device/{self.serial}/report"
         self._material_slots: dict[str, dict[str, Any]] = {}
         self._run_ending = RunEnding()
+        self._stage = StageReader()
+        self._faults = FaultReader()
+        self._ams = AmsReader()
+        self._message_observer: MessageObserver | None = None
+
+    def observe_messages(self, observer: MessageObserver) -> None:
+        """Show every message of this printer to ``observer``, from any thread."""
+        self._message_observer = observer
 
     def _next_sequence_id(self) -> str:
         if self._sequence_id_factory is not None:
@@ -302,7 +244,7 @@ class BambuClient:
         context = ssl.create_default_context()
         # Bambu's CA certificates omit the Key Usage extension required by strict mode.
         context.verify_flags &= ~ssl.VERIFY_X509_STRICT
-        context.load_verify_locations(cadata=_BAMBU_CA_CERTIFICATES)
+        context.load_verify_locations(cadata=BAMBU_CA_CERTIFICATES)
         context.check_hostname = False
         client.tls_set_context(context)
         # Paho would otherwise compare the LAN IP to the serial-number CN.
@@ -333,7 +275,7 @@ class BambuClient:
         if self.serial not in common_names:
             raise ProviderError(
                 "bambu MQTT certificate identity mismatch",
-                code="provider_authentication_failed",
+                code="bambu_serial_mismatch",
             )
 
     @staticmethod
@@ -342,6 +284,13 @@ class BambuClient:
         if isinstance(is_failure, bool):
             return is_failure
         return reason_code != 0
+
+    @staticmethod
+    def _refused(reason_code: object) -> ProviderError:
+        return ProviderError(
+            f"mqtt connection refused: {reason_code}",
+            code="provider_authentication_failed",
+        )
 
     def _mqtt_request(
         self,
@@ -354,15 +303,15 @@ class BambuClient:
     ) -> dict[str, Any]:
         """Return the accepted answer.
 
-        A command that was only acknowledged returns that acknowledgement, and a
-        start returns the printer's new full report instead.
+        A start that was only acknowledged returns the printer's new full report
+        instead. Any other command without a result raises an unknown outcome.
         """
         timeout = self.answer_timeout if timeout is None else timeout
         response: dict[str, Any] = {}
         acknowledgement: dict[str, Any] = {}
         connected = threading.Event()
         received = threading.Event()
-        connection_error: list[str] = []
+        connection_error: list[ProviderError] = []
         disconnected = threading.Event()
         waiting_for: Callable[[dict[str, Any]], bool] | None = (
             accepts if before_start is None else None
@@ -381,14 +330,14 @@ class BambuClient:
             _properties: Any = None,
         ) -> None:
             if self._connection_failed(reason_code):
-                connection_error.append(f"mqtt connection refused: {reason_code}")
+                connection_error.append(self._refused(reason_code))
                 connected.set()
                 return
             try:
                 self._validate_mqtt_peer(client)
                 client.subscribe(self._report_topic, qos=1)
             except ProviderError as exc:
-                connection_error.append(exc.detail)
+                connection_error.append(exc)
             connected.set()
 
         def on_message(_client: Any, _userdata: Any, message: Any) -> None:
@@ -396,6 +345,8 @@ class BambuClient:
                 body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
                 return
+            if isinstance(body, dict) and self._message_observer is not None:
+                self._message_observer(body)
             if (
                 not isinstance(body, dict)
                 or getattr(message, "retain", False) is True
@@ -435,9 +386,7 @@ class BambuClient:
                     "bambu_mqtt_connect_timeout", code="provider_timeout"
                 )
             if connection_error:
-                raise ProviderError(
-                    connection_error[0], code="provider_authentication_failed"
-                )
+                raise connection_error[0]
             if before_start is not None:
                 waiting_for = self._is_full_status
                 publish(self._pushall())
@@ -453,13 +402,17 @@ class BambuClient:
             publish(payload)
             if received.wait(timeout) and response:
                 return response
-            if acknowledgement and before_start is None:
-                return acknowledgement
-            if acknowledgement and not disconnected.is_set():
+            if (
+                acknowledgement
+                and before_start is not None
+                and not disconnected.is_set()
+            ):
                 waiting_for = self._is_full_status
                 publish(self._pushall())
                 if received.wait(timeout) and response:
                     return response
+            if acknowledges is not None:
+                raise unanswered_command()
             raise ProviderError("bambu_response_timeout", code="provider_timeout")
         except Exception as exc:
             if start_published:
@@ -539,8 +492,6 @@ class BambuClient:
             )
             report = response.get("print", {})
             if "result" not in report:
-                if before_start is None:
-                    raise unanswered_command()
                 settle_unanswered_start(shown_before, report, request.get("subtask_id"))
             elif str(report["result"]).lower() != "success":
                 raise rejected_command(report)
@@ -857,7 +808,7 @@ class BambuClient:
     def _normalize_status(self, report: dict[str, Any]) -> dict[str, Any]:
         print_report = report.get("print", {})
         status: dict[str, Any] = {}
-        print_stats: dict[str, Any] = {}
+        print_stats: dict[str, Any] = dict(self._stage.follow(print_report))
         error = print_report.get("print_error")
         run_state = self._run_ending.follow(print_report.get("gcode_state"), error)
         if run_state is not None:
@@ -946,6 +897,9 @@ class BambuClient:
             ]
         if print_stats:
             status["print_stats"] = print_stats
+        status |= self._faults.follow(print_report)
+        status |= reported_device(print_report)
+        status |= self._ams.follow(print_report, complete=full_status)
         if isinstance(print_report, dict) and (
             "ams" in print_report or "vt_tray" in print_report
         ):
@@ -1046,7 +1000,7 @@ class BambuClient:
                     slots.append(
                         {
                             "slot_key": f"ams:{unit_id}:{tray_id}",
-                            "label": f"AMS {unit_id} tray {tray_id}",
+                            "label": tray_name(unit_id, tray_id),
                             "tool_key": "tool0",
                             **tray_state(tray, physically_present=present),
                         }
@@ -1330,7 +1284,7 @@ class BambuClient:
         connected = asyncio.Event()
         first_status = asyncio.Event()
         disconnected = asyncio.Event()
-        connection_error: list[str] = []
+        connection_error: list[ProviderError] = []
 
         async def dispatch(status: dict[str, Any]) -> None:
             if not disconnected.is_set():
@@ -1347,25 +1301,21 @@ class BambuClient:
             _properties: Any = None,
         ) -> None:
             if self._connection_failed(reason_code):
-                connection_error.append(f"mqtt connection refused: {reason_code}")
+                connection_error.append(self._refused(reason_code))
                 loop.call_soon_threadsafe(connected.set)
                 return
             try:
                 self._validate_mqtt_peer(client)
                 client.subscribe(self._report_topic, qos=1)
-                payload = {
-                    "pushing": {
-                        "sequence_id": self._next_sequence_id(),
-                        "command": "pushall",
-                        "version": 1,
-                        "push_target": 1,
-                    }
-                }
-                client.publish(
-                    self._request_topic, json.dumps(payload), qos=1, retain=False
-                )
+                for request in (
+                    self._pushall(),
+                    version_request(self._next_sequence_id()),
+                ):
+                    client.publish(
+                        self._request_topic, json.dumps(request), qos=1, retain=False
+                    )
             except ProviderError as exc:
-                connection_error.append(exc.detail)
+                connection_error.append(exc)
             loop.call_soon_threadsafe(connected.set)
 
         def on_message(_client: Any, _userdata: Any, message: Any) -> None:
@@ -1373,7 +1323,14 @@ class BambuClient:
                 body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
                 return
-            if not isinstance(body, dict) or not isinstance(body.get("print"), dict):
+            if not isinstance(body, dict):
+                return
+            if self._message_observer is not None:
+                self._message_observer(body)
+            firmware = reported_firmware(body)
+            if firmware:
+                asyncio.run_coroutine_threadsafe(dispatch(firmware), loop)
+            if not isinstance(body.get("print"), dict):
                 return
             # Bambu can put project_file capture hints on the report topic,
             # which is the only topic this persistent session subscribes to.
@@ -1410,9 +1367,7 @@ class BambuClient:
                     "bambu_mqtt_connect_timeout", code="provider_timeout"
                 ) from None
             if connection_error:
-                raise ProviderError(
-                    connection_error[0], code="provider_authentication_failed"
-                )
+                raise connection_error[0]
             if stop_event is None:
                 await asyncio.wait_for(first_status.wait(), timeout=10.0)
                 return

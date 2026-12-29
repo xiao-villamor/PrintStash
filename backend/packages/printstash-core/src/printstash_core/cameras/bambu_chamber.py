@@ -6,11 +6,7 @@ import struct
 from functools import lru_cache
 
 from printstash_core.networking.url_safety import PinnedTarget
-
-# The existing Bambu provider owns the manufacturer's trust roots.
-from printstash_core.printers.bambu import (
-    _BAMBU_CA_CERTIFICATES,  # pyright: ignore[reportPrivateUsage]
-)
+from printstash_core.printers.bambu_certificates import BAMBU_CA_CERTIFICATES
 
 
 @lru_cache(maxsize=1)
@@ -18,7 +14,7 @@ def _tls_context() -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_flags &= ~ssl.VERIFY_X509_STRICT
-    context.load_verify_locations(cadata=_BAMBU_CA_CERTIFICATES)
+    context.load_verify_locations(cadata=BAMBU_CA_CERTIFICATES)
     return context
 
 

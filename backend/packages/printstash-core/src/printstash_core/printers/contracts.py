@@ -20,6 +20,7 @@ from .models import (
 )
 
 SnapshotCallback = Callable[[PrinterSnapshot], Awaitable[None]]
+MessageObserver = Callable[[Mapping[str, object]], None]
 
 
 @runtime_checkable
@@ -62,6 +63,13 @@ class PrinterClient(Protocol):
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None: ...
+
+
+@runtime_checkable
+class MessageSource(Protocol):
+    """A printer whose raw messages say more than the status read from them."""
+
+    def observe_messages(self, observer: MessageObserver) -> None: ...
 
 
 @runtime_checkable

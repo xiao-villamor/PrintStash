@@ -35,6 +35,7 @@ from app.schemas.printer_cameras import (
 )
 
 SNAPSHOT = "http://192.168.10.2/image"
+GATEWAY_URL = "http://127.0.0.1:1984"
 
 
 def _code(error: pytest.ExceptionInfo[OperationError]) -> str:
@@ -324,17 +325,26 @@ class TestBambuChamber:
         assert _code(refused) == "camera_invalid_transcode"
 
     @pytest.mark.parametrize(
-        ("serial", "available"),
+        ("serial", "gateway", "available"),
         [
-            pytest.param("01P00A000000001", True, id="P1S"),
-            pytest.param("ZZZ00A000000001", True, id="unlisted-model"),
-            pytest.param("00M00A000000001", False, id="X1C"),
-            pytest.param("22E00A000000001", False, id="P2S"),
+            pytest.param("01P00A000000001", "", True, id="P1S"),
+            pytest.param("ZZZ00A000000001", "", True, id="unlisted-model"),
+            pytest.param("00M00A000000001", "", False, id="X1C-without-go2rtc"),
+            pytest.param("00M00A000000001", GATEWAY_URL, True, id="X1C"),
+            pytest.param("22E00A000000001", GATEWAY_URL, True, id="P2S"),
         ],
     )
-    def test_offers_the_chamber_only_where_the_model_may_serve_it(
-        self, db_session: Session, admin, make_printer, serial: str, available: bool
+    def test_offers_the_built_in_camera_only_where_it_can_be_read(
+        self,
+        db_session: Session,
+        admin,
+        make_printer,
+        monkeypatch: pytest.MonkeyPatch,
+        serial: str,
+        gateway: str,
+        available: bool,
     ) -> None:
+        monkeypatch.setitem(_overlay, "camera_gateway_url", gateway)
         printer = make_printer(
             "Bambu", provider=PrinterProvider.BAMBU_LAN, bambu_serial=serial
         )
@@ -344,9 +354,53 @@ class TestBambuChamber:
         assert shown.chamber_available is available
 
     @pytest.mark.asyncio
-    async def test_refuses_the_chamber_of_a_model_that_streams_rtsp(
-        self, db_session: Session, admin, make_printer
+    async def test_reads_an_rtsp_camera_with_the_saved_connection(
+        self, db_session: Session, admin, make_printer, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setitem(_overlay, "camera_gateway_url", GATEWAY_URL)
+        printer = make_printer(
+            "X1",
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_host="192.0.2.10",
+            bambu_serial="00M00A000000001",
+            bambu_access_code="31415926",
+        )
+
+        source, _ = await cameras.prepare_source(
+            db_session, admin, printer.id, _source(CameraKind.BAMBU_CHAMBER)
+        )
+
+        assert (source.url, json.loads(source.credential or "")) == (
+            "rtspx://192.0.2.10:322/streaming/live/1",
+            ["basic", "bblp", "31415926"],
+        )
+        assert (source.through_gateway, source.can_live) == (True, True)
+
+    @pytest.mark.asyncio
+    async def test_stores_no_address_or_code_for_an_rtsp_camera(
+        self, db_session: Session, admin, make_printer, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "camera_gateway_url", GATEWAY_URL)
+        printer = make_printer(
+            "X1", provider=PrinterProvider.BAMBU_LAN, bambu_serial="00M00A000000001"
+        )
+        payload = CameraCreate(name="Inside", kind=CameraKind.BAMBU_CHAMBER)
+        source, version = await cameras.prepare_source(
+            db_session, admin, printer.id, payload
+        )
+
+        shown = cameras.create(db_session, admin, printer.id, payload, source, version)
+
+        saved = db_session.get(PrinterCamera, shown.id)
+        assert saved is not None
+        assert (saved.url, saved.stream_url, saved.credential) == (None, None, None)
+        assert shown.can_live is True
+
+    @pytest.mark.asyncio
+    async def test_an_rtsp_camera_needs_go2rtc(
+        self, db_session: Session, admin, make_printer, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "camera_gateway_url", "")
         printer = make_printer(
             "X1", provider=PrinterProvider.BAMBU_LAN, bambu_serial="00M00A000000001"
         )
@@ -356,7 +410,7 @@ class TestBambuChamber:
                 db_session, admin, printer.id, _source(CameraKind.BAMBU_CHAMBER)
             )
 
-        assert _code(refused) == "camera_chamber_unsupported"
+        assert _code(refused) == "camera_gateway_unconfigured"
 
     @pytest.mark.asyncio
     async def test_requires_a_bambu_printer(
