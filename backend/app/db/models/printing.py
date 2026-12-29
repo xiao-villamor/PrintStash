@@ -158,6 +158,7 @@ class Printer(SQLModel, table=True):
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
     )
     edit_epoch: ClassVar[Mapped[str]]
+    dispatch_grant: ClassVar[Mapped[str | None]]
     name: str = Field(max_length=128)
     provider: PrinterProvider = Field(
         default=PrinterProvider.MOONRAKER,
@@ -254,9 +255,36 @@ class Printer(SQLModel, table=True):
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class PrinterDispatchGrant(SQLModel, table=True):
+    """A superuser's permission to send files and commands to one printer.
+
+    It holds for the connection it was given for: ``connection_digest``
+    recognises that address and credential, and anything else needs a new grant.
+    """
+
+    __tablename__ = "printer_dispatch_grants"
+    __audit_exclude__: ClassVar[bool] = True
+
+    printer_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("printers.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    address: str = Field(max_length=512)
+    connection_digest: str = Field(max_length=64)
+    granted_by: int | None = Field(foreign_key="users.id", ondelete="SET NULL")
+    granted_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
 # Read the settings version and database history together, without per-row queries.
 Printer.edit_epoch = column_property(
     select(LibraryRevision.epoch).where(LibraryRevision.id == 1).scalar_subquery()
+)
+Printer.dispatch_grant = column_property(
+    select(PrinterDispatchGrant.connection_digest)
+    .where(PrinterDispatchGrant.printer_id == Printer.id)
+    .correlate_except(PrinterDispatchGrant)
+    .scalar_subquery()
 )
 
 

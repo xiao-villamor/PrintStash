@@ -20,6 +20,7 @@ from printstash_core.printers.bambu_answers import (
 )
 from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 
+from app.modules.printing.native_dispatch import DISPATCH_NOT_ALLOWED
 from app.modules.printing.printer_provider import (
     StatusClient,
     query_dispatch_snapshot,
@@ -88,6 +89,7 @@ def proves_no_start(code: str) -> bool:
     return (
         code
         in {
+            DISPATCH_NOT_ALLOWED,
             REFUSED_BY_THE_PRINTER,
             "provider_storage_changed",
             START_OPTION_UNSUPPORTED,

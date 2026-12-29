@@ -3,7 +3,9 @@ import { memo, useCallback, useMemo } from "react";
 import { PrinterSettings } from "@/components/printer-settings/printer-settings";
 import type { PrinterSettingsCompanion } from "@/components/printer-settings/printer-settings-nav";
 import { CameraSettings } from "@/features/printers/cameras";
+import { PrinterDispatchGrantSettings } from "@/features/printers/dispatch-grant";
 import { PrinterFailureAlertSettings } from "@/features/printers/failure-alerts";
+import { needsDispatchGrant } from "@/lib/printer-providers";
 import type { PrinterRead } from "@/types";
 import type { PrinterCameras } from "./use-printer-cameras";
 import type { PrinterTabs } from "./use-printer-tabs";
@@ -25,12 +27,20 @@ export function PrinterSettingsTab({
 }) {
   const openDiagnostics = useCallback(() => open("diagnostics"), [open]);
   const openMaintenance = useCallback(() => open("maintenance"), [open]);
-  const { id, provider } = printer;
+  const { id, name, provider } = printer;
   const isAdmin = printer.access.can_admin;
   const isOpen = active === "settings";
   const cameraCatalog = isOpen && canManage ? catalog : undefined;
   const companions = useMemo<PrinterSettingsCompanion[]>(
     () => [
+      ...(isOpen && isAdmin && needsDispatchGrant(provider)
+        ? [
+            {
+              id: "dispatchGrant" as const,
+              content: <PrinterDispatchGrantSettings printer={{ id, name, provider }} />,
+            },
+          ]
+        : []),
       ...(cameraCatalog
         ? [
             {
@@ -48,7 +58,7 @@ export function PrinterSettingsTab({
           ]
         : []),
     ],
-    [cameraCatalog, id, isAdmin, isOpen, provider],
+    [cameraCatalog, id, isAdmin, isOpen, name, provider],
   );
   if (!isAdmin) {
     return (

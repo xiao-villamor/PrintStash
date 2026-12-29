@@ -166,7 +166,11 @@ def create_app(*, allow_writes: bool = False) -> tuple[FastAPI, Raise3DDevice]:
 
     @app.get("/health")
     async def health() -> dict[str, int]:
-        return {"requests": device.requests, "logins": device.logins}
+        return {
+            "requests": device.requests,
+            "logins": device.logins,
+            "starts": device.starts,
+        }
 
     @app.post("/emulator/state")
     async def state(status: Scenario) -> dict[str, str]:
@@ -180,6 +184,13 @@ def create_app(*, allow_writes: bool = False) -> tuple[FastAPI, Raise3DDevice]:
 
 def printing_device() -> FastAPI:
     return create_app()[0]
+
+
+def idle_device() -> FastAPI:
+    """A printer that waits and accepts a file, a start and the controls."""
+    app, device = create_app(allow_writes=True)
+    device.status = "idle"
+    return app
 
 
 def main() -> None:

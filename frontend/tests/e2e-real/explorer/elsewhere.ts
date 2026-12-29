@@ -57,6 +57,7 @@ export const ELSEWHERE = {
     "previewDashboardImport",
     "importDashboard",
   ),
+  "dispatch-grant": of("printer settings", "allowDispatch", "withdrawDispatch"),
   energy: of(
     "energy",
     "createEnergyConnection",

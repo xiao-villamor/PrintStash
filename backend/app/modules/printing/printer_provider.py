@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import (
     Any,
@@ -65,7 +66,12 @@ from app.modules.printing.elegoo_centauri import (
     ElegooCentauriError,
 )
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
-from app.modules.printing.native_dispatch import authorization, effective_capabilities
+from app.modules.printing.native_dispatch import (
+    GrantSource,
+    authorization,
+    effective_capabilities,
+    require_standing_grant,
+)
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
 
@@ -279,6 +285,7 @@ class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClie
     def __init__(self, client: Client) -> None:
         self.client = client
         self.native_queue: NativeQueue | None = None
+        self.confirm_grant: Callable[[], None] | None = None
 
     @contextmanager
     def _operation(self, method: str | None = None) -> Generator[None]:
@@ -347,6 +354,8 @@ class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClie
     async def start(self, remote_filename: str) -> dict[str, JsonValue]:
         with self._operation("start"):
             if self.native_queue is not None:
+                if self.confirm_grant is not None:
+                    await asyncio.to_thread(self.confirm_grant)
                 await self.native_queue.start(remote_filename)
                 return {"result": "ok"}
             return await self.client.start(remote_filename)
@@ -845,7 +854,12 @@ class PrinterProviderRegistry(ProviderRegistry):
                 ),
             )
         ):
-            client.native_queue = NativeQueue(config, permission)
+            client.native_queue = NativeQueue(config, permission.pairing)
+            if permission.source is GrantSource.PRINTER:
+                assert printer.id is not None and printer.dispatch_grant is not None
+                client.confirm_grant = partial(
+                    require_standing_grant, printer.id, printer.dispatch_grant
+                )
             client.capabilities = effective_capabilities(printer, client.capabilities)
         return client
 

@@ -104,6 +104,32 @@
         "title": "AccountingItem",
         "type": "object"
       },
+      "ActionEvidence": {
+        "description": "How far one action has been tried, on the least tried of the machines.",
+        "properties": {
+          "action": {
+            "enum": [
+              "live_status",
+              "upload",
+              "start",
+              "pause",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/EvidenceLevel"
+          }
+        },
+        "required": [
+          "action",
+          "level"
+        ],
+        "title": "ActionEvidence",
+        "type": "object"
+      },
       "ActiveBedMesh": {
         "properties": {
           "mesh_max": {
@@ -12070,6 +12096,76 @@
         "title": "DismissInsight",
         "type": "object"
       },
+      "DispatchGrantRead": {
+        "description": "``address`` is null while the saved connection is incomplete.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ActionEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "machines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Machines",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DispatchGrantState"
+          }
+        },
+        "required": [
+          "state",
+          "address",
+          "machines",
+          "evidence"
+        ],
+        "title": "DispatchGrantRead",
+        "type": "object"
+      },
+      "DispatchGrantState": {
+        "description": "Whether PrintStash may send to a printer, and what decides it.",
+        "enum": [
+          "off",
+          "granted",
+          "connection_changed",
+          "enabled_by_server",
+          "needs_server"
+        ],
+        "title": "DispatchGrantState",
+        "type": "string"
+      },
+      "DispatchGrantWrite": {
+        "additionalProperties": false,
+        "description": "``address`` is the one the superuser saw when allowing commands.",
+        "properties": {
+          "address": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "DispatchGrantWrite",
+        "type": "object"
+      },
       "DispatchOutcomeResolution": {
         "properties": {
           "resolution": {
@@ -13366,6 +13462,16 @@
         ],
         "title": "EpisodeRead",
         "type": "object"
+      },
+      "EvidenceLevel": {
+        "description": "Who has seen an action work, from the weakest claim to the strongest.",
+        "enum": [
+          "emulator_only",
+          "user_report",
+          "hardware_validated"
+        ],
+        "title": "EvidenceLevel",
+        "type": "string"
       },
       "ExecutorRead": {
         "properties": {
@@ -83243,6 +83349,160 @@
           }
         ],
         "summary": "Check provider configuration and connectivity",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/dispatch-grant": {
+      "delete": {
+        "operationId": "withdraw_dispatch_api_v1_printers__printer_id__dispatch_grant_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchGrantRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Withdraw Dispatch",
+        "tags": [
+          "printers"
+        ]
+      },
+      "get": {
+        "operationId": "read_dispatch_grant_api_v1_printers__printer_id__dispatch_grant_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchGrantRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Dispatch Grant",
+        "tags": [
+          "printers"
+        ]
+      },
+      "put": {
+        "description": "Asks the printer for a reading and its model first. The permission holds for the saved address and credential, and changing either ends it.",
+        "operationId": "allow_dispatch_api_v1_printers__printer_id__dispatch_grant_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchGrantWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchGrantRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Allow Dispatch",
         "tags": [
           "printers"
         ]

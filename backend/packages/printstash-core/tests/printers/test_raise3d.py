@@ -119,6 +119,13 @@ class TestRaise3DClient:
         assert TOKEN not in caplog.text
         assert PASSWORD not in caplog.text
 
+    async def test_answers_without_a_model(self) -> None:
+        wire = Wire()
+
+        assert await wire.client().model_code() is None
+
+        assert wire.requests
+
     async def test_distinguishes_nozzles(self) -> None:
         wire = Wire()
         wire.data[LEFT].update(

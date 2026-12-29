@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from typing import Any, Self
 
@@ -233,6 +234,14 @@ def _normalize(
     }
 
 
+def _product_code(pid: object) -> str | None:
+    if type(pid) is int and 0 <= pid <= 0xFFFF:
+        return f"{pid:04x}"
+    if isinstance(pid, str) and re.fullmatch(r"[0-9a-fA-F]{1,4}", pid):
+        return pid.lower().zfill(4)
+    return None
+
+
 class FlashForgeClient(PollingMonitor):
     def __init__(
         self,
@@ -267,7 +276,7 @@ class FlashForgeClient(PollingMonitor):
             http_client_factory=http_client_factory,
         )
 
-    async def _status(self) -> dict[str, Any]:
+    async def _read(self) -> Mapping[str, object]:
         config = self._require_config(FlashForgeConfig)
         try:
             address = flashforge_address(config.base_url)
@@ -291,4 +300,10 @@ class FlashForgeClient(PollingMonitor):
             raise ProviderError(
                 "flashforge_transport_error", code="provider_transport_error"
             ) from None
-        return _normalize(_detail(response), config)
+        return _detail(response)
+
+    async def _status(self) -> dict[str, Any]:
+        return _normalize(await self._read(), self._require_config(FlashForgeConfig))
+
+    async def model_code(self) -> str | None:
+        return _product_code((await self._read()).get("pid"))

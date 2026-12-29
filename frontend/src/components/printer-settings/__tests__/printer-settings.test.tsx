@@ -68,6 +68,33 @@ describe("PrinterSettings", () => {
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
   });
 
+  it("unlocks scheduling when sending is allowed, without losing an edit", async () => {
+    const watched = aFlashforgePrinter();
+    const { rerender } = showSettings({}, watched);
+    await userEvent.type(screen.getByLabelText("Notes"), "Vent fan");
+    expect(screen.queryByText("Scheduling & release")).toBeNull();
+
+    rerender(
+      <PrinterSettings
+        canEdit
+        printer={{
+          ...watched,
+          operator_release_required: true,
+          capabilities: { ...watched.capabilities, can_upload: true, can_start: true },
+        }}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Scheduling & release" })).toBeVisible();
+    expect(screen.getByLabelText("Notes")).toHaveValue("Vent fan");
+    expect(screen.getByRole("switch", { name: "Require operator release" })).toBeChecked();
+    expect(
+      within(screen.getByRole("navigation", { name: "Settings sections" })).getAllByRole("img", {
+        name: "Unsaved changes",
+      }),
+    ).toHaveLength(1);
+  });
+
   it("keeps the save bar after the cards that save by themselves", () => {
     renderApp(
       <PrinterSettings

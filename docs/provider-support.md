@@ -36,7 +36,7 @@ spool only on [Bambu Lab printers](#bambu-lab-printers), which measure nothing.
 ## Read-only LAN integrations
 
 By default these connections monitor prints started at the printer or by another client.
-Unless you [enable a native queue](#native-lan-queues-beta), PrintStash omits them from queue destinations and sends no file uploads,
+Unless you [allow sending to the printer](#native-lan-queues), PrintStash omits them from queue destinations and sends no file uploads,
 print commands, heater settings or motion commands. Configure the printer on
 a trusted local network. Use an address reachable from the PrintStash server,
 with no path, query or embedded credentials. Only a superuser can change the
@@ -107,12 +107,12 @@ not name the program. A stock Creality printer that also runs Moonraker is offer
 as Moonraker. A K2, K2 Pro or K2 Plus that also names its model on port `9999` is
 offered with the [Creality K2 family](#creality-k2-family) setup.
 
-## Native LAN queues (beta)
+## Native LAN queues
 
-Enable dispatch only for a trusted printer on an isolated LAN. Anyone with
-print access to the selected printer can send sliced G-code and control the
-current print. Verify the model, material and nozzle before dispatch. The
-protocol tests use emulators. Physical firmware compatibility remains unverified.
+PrintStash only watches these printers until somebody allows it to send. Allow
+it for a trusted printer on an isolated LAN. Anyone with print access to the
+printer can then send sliced G-code and control the current print. None of this
+has been tried on a printer, only on emulators.
 
 | Integration | Queue delivery | Controls |
 | --- | --- | --- |
@@ -122,29 +122,99 @@ protocol tests use emulators. Physical firmware compatibility remains unverified
 | UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
 | Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job | Pause, resume, stop |
 
+Other models of these brands stay read-only.
+
+### Allow sending from the printer's settings
+
+A superuser can do this for Creality, Flashforge, Duet and Raise3D.
+
 1. Register the connection above. Check that the live reading matches the machine.
-2. Set `VAULT_NATIVE_PRINTER_QUEUES` in the server environment or Compose
+2. Open the printer's **Settings → Sending and control** and turn on
+   **Allow PrintStash to send and control**. PrintStash asks the printer first
+   and saves nothing if it does not answer. Creality and Flashforge also say
+   which model they are, and a model outside the table is refused. Duet and
+   Raise3D do not say it, so check the model yourself.
+3. Queue a text G-code file sliced for that printer. Material station mapping,
+   binary G-code, remote file management and console commands are not supported.
+4. Watch the first print. If a start cannot be confirmed, check the device
+   before resolving the uncertain job. After a managed print ends, remove
+   the part and release the bed before the next queued print.
+
+The permission belongs to the connection that was allowed. After a change of
+address, serial number, password or check code, PrintStash stops sending until a
+superuser allows it again. The same happens after restoring a backup on a server
+that does not have the original encryption key.
+
+Turning it off stops new starts, including one whose file is still uploading. It
+does not stop a print in progress, and PrintStash can no longer pause or cancel
+that print. Resolve outstanding jobs and holds first.
+
+### Allow sending from the server
+
+UltiMaker needs this route, because its pairing is saved on the server. It also
+works for the other four, and the printer's settings then show that the server
+enabled it. Here PrintStash does not check the model.
+
+1. Set `VAULT_NATIVE_PRINTER_QUEUES` in the server environment or Compose
    `.env` file. Use a single JSON object with the integration name, printer
    ID from its page URL, and the exact saved address. Include only the
    printers you want to enable. Replace the sample credentials with the
    ID and key from an approved UltiMaker pairing. Keep this file private.
 
 ```dotenv
-VAULT_NATIVE_PRINTER_QUEUES='{"flashforge:7:http://forge.local:8898":"enabled","creality_lan:8:ws://k1.local:9999":"enabled","duet:9:http://duet.local":"enabled","ultimaker:10:http://um.local":"pairing-id:pairing-key","raise3d:11:http://pro2.local:10800":"enabled"}'
+VAULT_NATIVE_PRINTER_QUEUES='{"ultimaker:10:http://um.local":"pairing-id:pairing-key","flashforge:7:http://forge.local:8898":"enabled","creality_lan:8:ws://k1.local:9999":"enabled","duet:9:http://duet.local":"enabled","raise3d:11:http://pro2.local:10800":"enabled"}'
 ```
 
-3. Recreate the API and any workers with the same setting. Open Fleet and
-   select the printer as a destination for a text G-code job. Use a file
-   sliced for that printer. Material station mapping, binary G-code,
-   remote file management and arbitrary console commands are outside this beta.
-4. Watch the first print. If a start cannot be confirmed, check the device
-   before resolving the uncertain job. After a managed print ends, remove
-   the part and release the bed before the next queued print. Statistics
-   use the live outcomes and history sources described above.
+2. Recreate the API and any workers with the same setting.
 
-Remove an entry and recreate the services to disable dispatch. A changed
-address requires a new entry. Keep the existing connection available until
-outstanding jobs and holds have been resolved.
+Remove an entry and recreate the services to disable it. A changed address
+requires a new entry.
+
+## What has been tried
+
+"Emulator" means that automated tests pass against a program imitating the
+printer. "User report" means that somebody told us it works. "Real printer" has
+an entry in the [validation log](#hardware-validation-log). "No" means that
+PrintStash does not offer the action.
+
+<!-- evidence:start -->
+
+| Printer or connection | Status | Send | Start | Pause | Resume | Cancel |
+| --- | --- | --- | --- | --- | --- | --- |
+| Moonraker / Klipper | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Neptune 4 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol SV08 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol SV06 ACE family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol Zero | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Snapmaker U1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| RatRig with RatOS | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Voron with Moonraker | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| PrusaLink | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| OctoPrint | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Centauri Carbon | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Centauri Carbon 2 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Bambu LAN | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K1 Max | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K1C | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K2 | Emulator | No | No | No | No | No |
+| Creality K2 Pro | Emulator | No | No | No | No | No |
+| Creality K2 Plus | Emulator | No | No | No | No | No |
+| Creality K3 | Emulator | No | No | No | No | No |
+| Creality Hi | Emulator | No | No | No | No | No |
+| Creality Ender-3 V3 KE | Emulator | No | No | No | No | No |
+| Duet 3 SBC | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Flashforge Adventurer 5M | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Flashforge Adventurer 5M Pro | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Flashforge AD5X | Emulator | No | No | No | No | No |
+| Flashforge Creator 5 | Emulator | No | No | No | No | No |
+| Flashforge Creator 5 Pro | Emulator | No | No | No | No | No |
+| UltiMaker 3 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| UltiMaker 3 Extended | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| UltiMaker S5 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Raise3D Pro2 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+
+<!-- evidence:end -->
 
 ## Sliced G-code archives (since 0.16.0)
 

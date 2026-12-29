@@ -807,3 +807,25 @@ class TestCrealityCommands:
         with pytest.raises(ProviderError):
             await creality_lan.start_listed_file(URL, "demo.gcode")
         assert all(command["method"] == "get" for command in device.commands)
+
+
+@pytest.mark.asyncio
+class TestCrealityModelCode:
+    @pytest.mark.parametrize(
+        ("model", "code"),
+        [
+            pytest.param("K1 Max", "K1 Max", id="named"),
+            pytest.param("F008", "F008", id="coded"),
+            pytest.param(7, None, id="malformed"),
+        ],
+    )
+    async def test_reads_the_reported_model(
+        self, model: object, code: str | None
+    ) -> None:
+        assert await client({"state": 0, "model": model}).model_code() == code
+
+    async def test_reports_an_unreachable_printer(self) -> None:
+        with pytest.raises(ProviderError) as caught:
+            await client(OSError()).model_code()
+
+        assert caught.value.code == "provider_transport_error"
