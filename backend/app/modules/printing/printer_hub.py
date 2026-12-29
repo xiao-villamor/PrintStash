@@ -1101,6 +1101,10 @@ class PrinterHub:
         error: str | None,
         idle_session: idle.IdleSession | None = None,
     ) -> None:
+        """Write a status that is new or due; one that failed is due at once.
+
+        A failed write still counts as the newest, so an older one stays out.
+        """
         now = time.monotonic()
         last = self._last_status_write.get(printer_id)
         if (
@@ -1126,7 +1130,6 @@ class PrinterHub:
                 )
             except Exception:
                 if self._last_status_write.get(printer_id) is write:
-                    # Older writes stay out, and the next report writes at once.
                     self._last_status_write[printer_id] = (status, error, -math.inf)
                 logger.exception(
                     "printer hub: failed to mark status for %s", printer_id
