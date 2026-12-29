@@ -11,13 +11,14 @@ spool Moonraker's Spoolman component reported for the run.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from printstash_core_testkit import mock_ultimaker
-from sqlmodel import select
+from printstash_core_testkit import mock_creality, mock_ultimaker
+from sqlmodel import col, select
 
 from app.core.time import utcnow
 from app.db.models import PrinterProvider, PrinterStatus, PrintJob
@@ -82,6 +83,68 @@ class TestPrinterHistorySync:
         ).all()
         assert len({job.provider_job_id for job in jobs}) == len(jobs) == 6
         assert all(job.file_id == artifact.id for job in jobs)
+
+    @pytest.mark.asyncio
+    async def test_recovers_creality_prints_once(
+        self, api, superuser_headers, e2e_db, work_engine
+    ):
+        artifact = a_gcode_artifact(e2e_db, "Bracket")
+        emulator, device = mock_creality.create_app("k2-plus")
+        yesterday = int((utcnow() - timedelta(days=1)).replace(tzinfo=UTC).timestamp())
+        device.printed(
+            "earlier.gcode",
+            yesterday - 5 * 86400,
+            seconds=600,
+            millimetres=900,
+            finished=True,
+        )
+        device.printed(
+            artifact.original_filename,
+            yesterday,
+            seconds=5400,
+            millimetres=8120.5,
+            finished=True,
+        )
+        device.printed("clip.gcode", yesterday + 7200, seconds=240, millimetres=310.25)
+        device.printed("lid.gcode", yesterday + 10800)
+        server = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                name="Workshop K1C",
+                provider=PrinterProvider.CREALITY_LAN,
+                creality_url=f"ws://127.0.0.1:{server.port}",
+                created_at=utcnow() - timedelta(days=2),
+            )
+            for _ in range(2):
+                history_sync.request_for(printer.id)
+                await asyncio.to_thread(work_engine.drain)
+            response = await api.get(
+                f"/api/v1/models/stats/prints/printers/{printer.id}",
+                headers=superuser_headers,
+                params={"period": "7d"},
+            )
+        finally:
+            server.stop()
+
+        assert response.status_code == 200, response.text
+        totals = response.json()["totals"]
+        assert (totals["completed"], totals["cancelled"], totals["failed"]) == (1, 0, 1)
+        assert device.history_requests == 2
+        assert device.commands == 0
+        e2e_db.expire_all()
+        finished, stopped = e2e_db.exec(
+            select(PrintJob)
+            .where(PrintJob.printer_id == printer.id)
+            .order_by(col(PrintJob.started_at))
+        ).all()
+        assert (finished.file_id, finished.actual_duration_s) == (artifact.id, 5400)
+        assert (finished.filament_used_mm, finished.filament_used_g) == (8120.5, None)
+        assert finished.finished_at - finished.started_at == timedelta(seconds=5400)
+        assert (stopped.remote_filename, stopped.actual_duration_s) == (
+            "clip.gcode",
+            240,
+        )
 
     @pytest.mark.asyncio
     async def test_recovers_ultimaker_outcomes_once(

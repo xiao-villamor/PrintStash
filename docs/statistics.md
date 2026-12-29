@@ -9,7 +9,7 @@ have a chart or a public endpoint.
 
 All [printer integrations](provider-support.md#which-printers-contribute-to-statistics)
 can contribute observed print outcomes. After a gap, Moonraker, OctoPrint,
-Elegoo Centauri and UltiMaker can recover runs from printer history.
+Elegoo Centauri, UltiMaker and Creality LAN can recover runs from printer history.
 Coverage varies by firmware. An unknown result on a read-only monitor
 stays out of the outcome counts until the printer supplies a result.
 

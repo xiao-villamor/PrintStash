@@ -95,10 +95,13 @@ for published builds.
   support monitoring and Statistics. They cannot dispatch jobs or control
   printers. Their coverage comes from emulators and public protocol data.
 - Printer history sync recovers missed jobs on Moonraker, OctoPrint,
-  Elegoo Centauri and UltiMaker. For Bambu LAN, PrusaLink, Flashforge,
-  Creality LAN, Duet 3 SBC and Raise3D, a run that starts and ends while
-  PrintStash is away is not recorded. OctoPrint keeps only the
-  latest run of each file and reports a cancel as a failure. Runs a printer
+  Elegoo Centauri, UltiMaker and Creality LAN. For Bambu LAN, PrusaLink,
+  Flashforge, Duet 3 SBC and Raise3D, a run that starts and ends while
+  PrintStash is away is not recorded. The published Raise3D job calls give no
+  start time or outcome. OctoPrint keeps only the
+  latest run of each file and reports a cancel as a failure. Creality LAN also
+  reports a cancel as a failure and answers only while idle. Its history has not
+  been tried on a printer. Runs a printer
   only counts carry no file, time or outcome; the difference is logged, not
   recorded. Statistics has no separate energy chart yet; measured energy
   appears in a run's production cost.

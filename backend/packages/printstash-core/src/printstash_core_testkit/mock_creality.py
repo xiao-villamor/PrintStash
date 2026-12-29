@@ -9,6 +9,9 @@ transitional state at once, and the state they lead to when the test advances.
 listings, ``cfs`` connects a filament station, ``heartbeat_seconds`` closes a
 connection whose last heartbeat got no answer, and ``drops_hurried_starts`` loses a
 start whose connection closes right behind it.
+
+``history`` lets it answer a history request with its prints, the newest first. A
+request during a print gets no answer, and neither does any request without it.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from .printer_traces import CREALITY_TRACES
 
 _ROOT_THAT_CLOSES = "/usr/data/"
+_GCODE_ROOT = "/usr/data/printer_data/gcodes"
 _HURRIED_S = 0.1
 _START_STEP_S = 0.05
 
@@ -42,9 +46,11 @@ class CrealityDevice:
     heartbeats_answered: int = 0
     dropped: int = 0
     drops_hurried_starts: bool = False
+    history: list[dict[str, object]] | None = None
+    history_requests: int = 0
     starts: list[str] = field(default_factory=list)
     controls: list[str] = field(default_factory=list)
-    broadcasts: list[dict[str, object]] = field(default_factory=list)
+    broadcasts: list[dict[str, object] | str] = field(default_factory=list)
 
     def advance(self) -> bool:
         if self.position >= len(self.frames) - 1:
@@ -113,6 +119,59 @@ class CrealityDevice:
             }
         )
 
+    def printed(
+        self,
+        name: str,
+        started_at: int,
+        *,
+        seconds: int = 0,
+        millimetres: float = 0,
+        finished: bool = False,
+    ) -> None:
+        """Add one print to the history. A row keeps its zeros until the print ends."""
+        self.history = [
+            {
+                "id": started_at,
+                "filename": f"{_GCODE_ROOT}/{name}",
+                "size": 204800,
+                "ctime": started_at - 60,
+                "starttime": started_at,
+                "startway": 1,
+                "usagetime": seconds,
+                "usagematerial": millimetres,
+                "printfinish": int(finished),
+                "thumbnail": f"/usr/data/creality/userdata/history/humbnail/{started_at}.png",
+                "filemd5": f"{started_at:032x}",
+            },
+            *(self.history or []),
+        ]
+
+    def load_history(self) -> None:
+        """A finished print, a stopped one and one whose end was never recorded."""
+        self.printed(
+            "bracket.gcode", 1700100000, seconds=5400, millimetres=8120.5, finished=True
+        )
+        self.printed("clip.gcode", 1700200000, seconds=240, millimetres=310.25)
+        self.printed("lid.gcode", 1700300000)
+
+    def _list_history(self) -> None:
+        self.history_requests += 1
+        if self.history is None or self.greeting(self.position).get("state") not in (
+            0,
+            2,
+            3,
+            4,
+        ):
+            return
+        self.broadcasts.append(
+            {
+                "totalJob": len(self.history),
+                "totalUsageTime": 86400,
+                "totalUsageMaterial": 120000,
+                "historyList": self.history,
+            }
+        )
+
     async def begin(self, path: str) -> None:
         self.starts.append(path)
         self._then(
@@ -131,6 +190,9 @@ class CrealityDevice:
         params = command["params"]
         if self.files is not None and params.get("reqGcodeFile"):
             self.list_files()
+            return None
+        if params.get("reqHistory"):
+            self._list_history()
             return None
         path = str(params.get("opGcodeFile", "")).removeprefix("printprt:")
         if path in (self.files or ()):
@@ -186,7 +248,10 @@ def create_app(trace: str = "finish") -> tuple[FastAPI, CrealityDevice]:
         while True:
             while heard < len(device.broadcasts):
                 heard += 1
-                await socket.send_json(device.broadcasts[heard - 1])
+                message = device.broadcasts[heard - 1]
+                await socket.send_text(
+                    message if isinstance(message, str) else json.dumps(message)
+                )
             while sent < device.position:
                 sent += 1
                 await socket.send_json(device.frames[sent])
@@ -236,12 +301,15 @@ def main() -> None:
     parser.add_argument("--trace", choices=CREALITY_TRACES, default="finish")
     parser.add_argument("--file", action="append", help="printer path it can start")
     parser.add_argument("--cfs", action="store_true")
+    parser.add_argument("--history", action="store_true", help="keep three past prints")
     parser.add_argument("--heartbeat", type=float, help="seconds between heartbeats")
     args = parser.parse_args()
     app, device = create_app(args.trace)
     device.files = args.file
     device.cfs = args.cfs
     device.heartbeat_seconds = args.heartbeat
+    if args.history:
+        device.load_history()
     uvicorn.run(app, host=args.host, port=args.port, ws="wsproto")
 
 

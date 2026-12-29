@@ -23,7 +23,7 @@ unchanged.
 | OctoPrint | Last print of each local file | Local slicer data when available |
 | Elegoo Centauri Carbon and Carbon 2 | Task history while idle | No measured grams from the task list |
 | Flashforge | Live observation only | A positive single-nozzle job weight is an estimate on the 5M family and AD5X |
-| Creality LAN | Live observation only | Firmware-reported length in mm, with no assumed material or density |
+| Creality LAN | Print history while idle | Firmware-reported length in mm, with no assumed material or density |
 | Duet 3 SBC | Live observation only | Requested extrusion and planned length cannot establish consumption |
 | UltiMaker | Local print history with an explicit result | Lifetime print-core counters do not identify per-job usage |
 | Raise3D | Live observation only | No measured filament in the monitored responses |
@@ -79,6 +79,9 @@ you added the printer. Other older jobs require a separate history import.
   stopping each show a state of their own first, for up to 75 seconds on the
   recorded printers. A pause or resume counts as taken once that state shows. A
   cancel is confirmed when the printer has stopped.
+  The [printer's own history](#printer-history) supplies the prints that
+  PrintStash did not see. It does not tell a cancelled print from a failed one,
+  so both are recorded as failed.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
   A print stays under way while the board cancels it or runs its closing macro,
@@ -1770,10 +1773,11 @@ were not found again for this comparison.
 ### Creality
 
 Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
-the initial WebSocket greeting and subsequent changes, and sends only the answer
-to a heartbeat. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
+the initial WebSocket greeting and subsequent changes. It sends only the answer
+to a heartbeat and, while the printer is idle, a request for its history. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
 drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
-and start a file, and `--cfs` reports a connected CFS. Those three are synthetic.
+and start a file, and `--cfs` reports a connected CFS. `--history` lists a
+finished, a stopped and an unresolved print. Those four are synthetic.
 Every client receives every message, including file lists it did not ask for, as in
 the [K3 recordings](https://github.com/HoffmanEngineering/printlog-bridge/issues/87).
 A start gets no reply and shows as state 9 first, as in the K2 Pro recording. A
@@ -1787,6 +1791,15 @@ pause, resume or stop shows state 6, 8 or 7 before its result, as in the
 | `k2`, `k2-plus` | [K2 start and stop](https://github.com/sairaph/creality-k2-mcp/blob/25f789cc64b077db30c93f1742c44c9565b8585e/internal/printerstate/testdata/ws9999_screen_start_stop_20261006.jsonl) and [K2 Plus readings](https://github.com/DaviBe92/k2-websocket-re/blob/bc33fd2bdf4d8564907bbdc5da3fa16c3c4362de/readme.md) |
 | `k1`, `ender-ke`, `hi` | Selected fields from [K1 and Ender diagnostics](https://github.com/3dg1luk43/ha_creality_ws/issues/47) and the [Hi diagnostic](https://github.com/user-attachments/files/24818923/CREALITY.DIAGNOSTIC.DATA.json). These are snapshots. |
 | `k3` | [K3 completion sequence](https://github.com/user-attachments/files/34208660/k3-print-finish.json) including a progress reversal and terminal counters |
+
+| Print history | Evidence |
+| --- | --- |
+| Request and list of entries | [K2 Pro recording](https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k2-pro-cfs/scenarios/benchy-print-command/events.ndjson), where an idle printer answers and requests sent during a print get no answer |
+| Finished and stopped prints, zeros while one is running, 50 entries | [K1 family diagnostic](https://github.com/3dg1luk43/ha_creality_ws/issues/33) |
+| Meaning and units of the start, time used, filament and result | [Filament tracker](https://github.com/Anto5314/filament-tracker), which records result `0` as stopped |
+
+No history answer was found from a K3, a Hi or an Ender-3 V3 KE, nor one that
+tells a cancel from a failure or says whether the time used includes pauses.
 
 ### Duet, UltiMaker and Raise3D
 
@@ -1809,6 +1822,10 @@ pause, resume or stop shows state 6, 8 or 7 before its result, as in the
   and the [RaiseTouch login format](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/user/user.md). Pause, completion,
   stop and expired-session transitions are synthetic. Refusals and the busy state
   after a control follow the [published job calls](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/set_job.md).
+  Its [job list](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/create_job.md)
+  names files and job IDs, and the [job details](https://github.com/Cobular/Raise3d/blob/ce54c696db85f74533bf6aa6b0ca93ff46d7c6f7/raise3d-client/docs/job/get_job_info.md)
+  add the time printed. Neither says when a job started or how it ended, so
+  PrintStash does not read past prints from it.
 
 ### Moonraker model profiles
 
@@ -1888,8 +1905,8 @@ secrets.
 
 ## Printer History
 
-Moonraker, OctoPrint, Elegoo Centauri and UltiMaker printers keep a record of
-finished runs. PrintStash reads it in the **Printer history sync** background
+Moonraker, OctoPrint, Elegoo Centauri, UltiMaker and stock Creality printers
+keep a record of finished runs. PrintStash reads it in the **Printer history sync** background
 Job when a printer comes online, when one of its prints ends, and hourly. Each
 finished run becomes one attempt, so a run the printer finished while
 PrintStash was stopped or unreachable still counts in Statistics. A run whose
@@ -1900,7 +1917,17 @@ letter case, or as the plain `.gcode` of the only stored `.gcode.3mf` with that
 name. Importing history into one Model accepts several archives with the name if
 they all belong to that Model, and takes the newest.
 The first read of a printer starts when it was added to PrintStash, so older
-history does not appear in Statistics at once.
+history does not appear in Statistics at once. Runs are dated by the printer's
+clock. If it runs ahead, PrintStash reads what the printer has and continues
+from the present. If it runs behind, a run can seem older than the last one read
+and stay out.
+
+A stock Creality printer is read over a separate connection and only while it is
+idle. One recorded K1 family printer listed its last 50 prints, so older ones may
+be gone after a long absence. An entry without a start, a duration or a known
+result is left out. The end of a run is its start plus the time the printer
+reports as used. PrintStash records the filament length without a weight. This
+has not been tried on a printer.
 
 On Moonraker, PrintStash resumes from the timestamp and job ID together.
 When several prints start within the same stored microsecond, each distinct

@@ -644,11 +644,16 @@ def _attributed_revisions(
     return found
 
 
-def _grams(session: Session, job: PrintJob, used_mm: float) -> float | None:
-    if used_mm == 0:
-        return 0.0
-    material = print_results.material_type_for_file(session, job.file_id)
-    return filament_svc.mm_to_grams(used_mm, material)
+def _grams(
+    provider: PrinterProvider, used_mm: float | None, material: str | None
+) -> float | None:
+    """The weight of a reported length, unless the material is only assumed.
+
+    Creality names no material with its length, live or in its history.
+    """
+    if used_mm is None or provider is PrinterProvider.CREALITY_LAN:
+        return None
+    return filament_svc.mm_to_grams(used_mm, material) if used_mm else 0.0
 
 
 def _complete_recorded(
@@ -740,7 +745,11 @@ def _complete_recorded(
             changed = True
         elif job.filament_used_mm is None:
             job.filament_used_mm = used_mm
-            job.filament_used_g = _grams(session, job, used_mm)
+            job.filament_used_g = _grams(
+                printer.provider,
+                used_mm,
+                print_results.material_type_for_file(session, job.file_id),
+            )
             changed = True
     if unresolved and job.state is PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
@@ -1063,10 +1072,8 @@ def import_runs(
             progress=1.0 if run.state is PrintJobState.COMPLETED else 0.0,
             actual_duration_s=reported.observed_duration_s,
             filament_used_mm=used_mm,
-            filament_used_g=(
-                filament_svc.mm_to_grams(used_mm, md.material_type if md else None)
-                if used_mm
-                else (0.0 if used_mm == 0 else None)
+            filament_used_g=_grams(
+                printer.provider, used_mm, md.material_type if md else None
             ),
             energy_kwh=reported.energy_kwh,
             artifact_evidence="vault" if run.file_id is not None else "metadata_only",

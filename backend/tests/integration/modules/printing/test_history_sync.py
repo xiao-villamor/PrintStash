@@ -318,6 +318,41 @@ class TestSync:
         assert (again.read, again.imported) == (0, 0)
         assert history.asked[-1] == (start + timedelta(hours=1)).replace(tzinfo=UTC)
 
+    def test_a_clock_running_ahead_hides_no_later_run(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        ahead = _run(utcnow() + timedelta(days=30), filename="ahead.gcode")
+        history = _History(runs=[ahead])
+        _sync(db_session, printer, history)
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert sync.cursor == sync.attempted_at
+
+        corrected = _run(utcnow() + timedelta(minutes=1), filename="corrected.gcode")
+        history.runs.insert(0, corrected)
+        again = _sync(db_session, printer, history)
+
+        assert (again.imported, again.error) == (1, None)
+        assert [job.remote_filename for job in _attempts(db_session, printer)] == [
+            "corrected.gcode",
+            "ahead.gcode",
+        ]
+
+    def test_a_long_backlog_dated_ahead_ends(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        monkeypatch.setattr(history_sync, "MAX_PAGES", 1)
+        _requested(db_session, printer)
+        start = utcnow() + timedelta(days=30)
+        history = _History(runs=[_run(start + timedelta(hours=h)) for h in range(3)])
+
+        reports = [_sync(db_session, printer, history) for _ in range(3)]
+
+        assert [report.imported for report in reports] == [1, 1, 1]
+        assert reports[-1].complete
+        assert _pending(db_session) == []
+
     def test_a_long_backlog_continues_in_the_next_job(
         self, db_session, printer, monkeypatch
     ) -> None:

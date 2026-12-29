@@ -12,7 +12,9 @@ printer comes online and when one of its prints ends, and every printer is
 read again after :data:`RESYNC_INTERVAL` as a backstop. The first read of a
 printer starts at the moment it was added to PrintStash, so years of earlier
 history do not appear in Statistics at once; the per-Model import still
-reaches older runs on request.
+reaches older runs on request. A printer whose clock runs ahead dates its runs
+in the future: once they are all read, the next read starts at the present, or
+every print after the clock is corrected would stay hidden.
 """
 
 from __future__ import annotations
@@ -245,8 +247,11 @@ def _finish(
             return report
         sync.attempted_at = attempted_at
         if cursor is not None and cursor.since is not None:
-            sync.cursor = cursor.since.astimezone(UTC).replace(tzinfo=None)
-            sync.cursor_run_id = cursor.run_id
+            since, run_id = cursor.since.astimezone(UTC), cursor.run_id
+            if report.complete and since > attempted_at:
+                since, run_id = attempted_at, None
+            sync.cursor = since.replace(tzinfo=None)
+            sync.cursor_run_id = run_id
         if report.printer_total_runs is not None:
             sync.printer_total_runs = report.printer_total_runs
         sync.last_error = report.error

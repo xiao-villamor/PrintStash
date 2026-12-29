@@ -269,11 +269,15 @@ class BaseProvider:
 
 
 type _HistoryClient = (
-    MoonrakerClient | OctoPrintClient | ElegooCentauriClient | UltiMakerClient
+    MoonrakerClient
+    | OctoPrintClient
+    | ElegooCentauriClient
+    | UltiMakerClient
+    | CrealityLanClient
 )
 
 
-type _MonitorClient = CrealityLanClient | DuetClient | FlashForgeClient | Raise3DClient
+type _MonitorClient = DuetClient | FlashForgeClient | Raise3DClient
 
 
 class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient | _MonitorClient](
@@ -669,7 +673,7 @@ class ElegooCentauriProvider(_HistoryProvider[ElegooCentauriClient]):
 
 
 @register
-class CrealityLanProvider(DelegatingProvider[CrealityLanClient]):
+class CrealityLanProvider(_HistoryProvider[CrealityLanClient]):
     provider = PrinterProvider.CREALITY_LAN
     capabilities = PROVIDER_DEFINITIONS[ProviderId.CREALITY_LAN].capabilities
     client_error = ProviderError
