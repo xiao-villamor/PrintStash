@@ -24,7 +24,9 @@ from app.db.models import (
     PrintJobState,
     RoutingStrategy,
     ScheduleHoldReason,
+    SpoolReservationPlan,
     StartMode,
+    StockReason,
     User,
 )
 from app.modules.printing import fleet, printer_jobs, restored_jobs, start_schedule
@@ -47,10 +49,14 @@ from app.schemas.print_start import (
 )
 from tests.factories import (
     a_gcode_artifact,
+    build_material_requirement,
+    build_material_slot,
     build_metadata,
     build_print_job,
     build_printer,
+    build_printer_maintenance_window,
     build_printer_profile,
+    build_printer_tool,
     build_user,
 )
 from tests.factories.energy_tariffs import (
@@ -378,6 +384,15 @@ class TestClaim:
             pytest.param("least_busy", "bed", "bed_release_required", id="any-bed"),
             pytest.param("manual", "drain", "printer_unavailable", id="drained"),
             pytest.param("manual", "role", "printer_access_revoked", id="role-lost"),
+            pytest.param(
+                "manual", "maintenance", "printer_unavailable", id="maintenance"
+            ),
+            pytest.param(
+                "manual",
+                "material",
+                "material_mismatch_confirmation_required",
+                id="other-material",
+            ),
         ],
     )
     def test_checks_the_printer_again_when_the_time_comes(
@@ -399,6 +414,12 @@ class TestClaim:
                 state=PrintJobState.COMPLETED,
                 operator_gate_state="pending",
             )
+        if obstacle == "maintenance":
+            build_printer_maintenance_window(db_session, printer)
+        if obstacle == "material":
+            build_material_requirement(db_session, two_hour_print, material_type="PLA")
+            build_printer_tool(db_session, printer)
+            build_material_slot(db_session, printer, material_type="PETG")
         asker = build_user(db_session, "asker") if obstacle == "role" else None
         job = build_print_job(
             db_session,
@@ -412,6 +433,26 @@ class TestClaim:
         assert claimed_id() is None
         db_session.refresh(job)
         assert (job.state, job.blocked_reason) == (PrintJobState.QUEUED, reason)
+
+    def test_a_print_whose_spool_is_in_doubt_does_not_start_at_its_hour(
+        self, db_session: Session, two_hour_print: File, printer: Printer
+    ) -> None:
+        job = build_print_job(
+            db_session,
+            two_hour_print,
+            printer=printer,
+            spool_selection_target="fixture",
+            **scheduled(utcnow().replace(tzinfo=None) - HOUR),
+        )
+        assert claimed_id() == job.id
+        db_session.add(
+            SpoolReservationPlan(
+                job_id=job.id, identities={}, hold_reason=StockReason.REVIEW_REQUIRED
+            )
+        )
+        db_session.commit()
+
+        assert claimed_id() is None
 
 
 @pytest.mark.usefixtures("evening")

@@ -402,6 +402,29 @@ class TestRefusals:
             "part.gcode",
         )
 
+    def test_offers_no_retry_for_a_key_that_stays_refused(
+        self, requested, db_session
+    ) -> None:
+        requested.send()
+        db_session.get_one(ApiKey, requested.key.id).revoked_at = utcnow()
+        db_session.commit()
+
+        requested.settle()
+
+        assert jobs.get(requested.queue_job().id).retryable is False
+
+    def test_offers_a_retry_when_someone_can_fix_the_cause(
+        self, requested, db_session
+    ) -> None:
+        requested.send()
+        permission = db_session.get_one(PrinterPermission, requested.permission.id)
+        permission.role = PrinterRole.VIEW
+        db_session.commit()
+
+        requested.settle()
+
+        assert jobs.get(requested.queue_job().id).retryable is True
+
     def test_a_retry_asks_again(self, requested, db_session) -> None:
         requested.send()
         permission = db_session.get_one(PrinterPermission, requested.permission.id)

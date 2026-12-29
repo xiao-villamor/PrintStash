@@ -253,6 +253,20 @@ describe("LibraryReadyResults", () => {
     );
   });
 
+  it("opens the composer on the plate it listed", async () => {
+    renderLibrary("/?ready=any", {
+      ...answers({ ready: aPrintablePage([{ ...clip, plate_index: 2 }]) }),
+      "GET /api/v1/models/1": json(
+        aModel({ files: [aRevision({ id: 7, original_filename: "clip.gcode.3mf" })] }),
+      ),
+      "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/files/7/gcode-plates": json({ plates: [1, 2, 3] }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Print Cable clip on Voron" }));
+    const composer = await screen.findByRole("dialog");
+    expect(await within(composer).findByRole("radio", { name: /Plate 02/ })).toBeChecked();
+  });
+
   it("keeps an open composer when its Model leaves the list", async () => {
     const app = renderLibrary("/?ready=any", {
       ...answers({ ready: aPrintablePage([clip]) }),
