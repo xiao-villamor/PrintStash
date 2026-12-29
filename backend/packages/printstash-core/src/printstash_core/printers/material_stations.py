@@ -39,6 +39,7 @@ class MaterialStation(StrEnum):
     SNAPMAKER_U1 = "snapmaker_u1"
     HAPPY_HARE = "happy_hare"
     MOONRAKER_LANES = "moonraker_lanes"
+    FLASHFORGE_STATION = "flashforge_station"
 
 
 @dataclass(frozen=True, slots=True)

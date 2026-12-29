@@ -9,6 +9,7 @@ import httpx
 
 from ..filament import total_slicer_grams
 from .dialing import http_client
+from .flashforge_station import flashforge_station_status
 from .models import (
     CHAMBER_SENSOR,
     FlashForgeConfig,
@@ -228,6 +229,7 @@ def _normalize(
             "target": telemetry_number(detail.get("platTargetTemp")),
         },
         **_hotends(detail),
+        **flashforge_station_status(detail),
         "gcode_move": {"speed_factor": _override(detail)},
         "fan": {"speed": fan / 100 if fan is not None and 0 <= fan <= 100 else None},
     }

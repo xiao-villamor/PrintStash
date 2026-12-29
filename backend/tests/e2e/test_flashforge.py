@@ -11,6 +11,27 @@ from tests.e2e._native_monitors import observed_job, read
 from tests.fakes.server import start_server
 
 
+async def _slots_once(api, headers, printer_id, states):
+    """The slots of the printer's page, once they are in these states."""
+    async with asyncio.timeout(10):
+        while True:
+            state = await read(api, headers, f"printers/{printer_id}/material-state")
+            slots = state["slots"]
+            if [slot["state"] for slot in slots] == states:
+                return slots
+            await asyncio.sleep(0.05)
+
+
+async def _feed_once(api, headers, printer_id):
+    """The feed of the live status, stored just after the slots."""
+    async with asyncio.timeout(10):
+        while True:
+            live = await read(api, headers, f"printers/{printer_id}/status")
+            if feed := live["snapshot"].get("material_feed"):
+                return feed
+            await asyncio.sleep(0.05)
+
+
 @pytest_asyncio.fixture
 async def monitor(api, superuser_headers, request):
     emulator, device = create_app(getattr(request, "param", "5m"))
@@ -125,3 +146,55 @@ class TestFlashForge:
             while device.requests < 2:
                 await asyncio.sleep(0.05)
         assert await read(api, superuser_headers, f"printers/{printer_id}/jobs") == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("monitor", "states", "first", "in_use"),
+        [
+            pytest.param(
+                "ad5x-station",
+                ["loaded"] * 4,
+                ("PLA", "#1F6FEB"),
+                "flashforge_station:0:2",
+                id="ad5x",
+            ),
+            pytest.param(
+                "creator5-station",
+                ["loaded", "empty", "loaded", "loaded"],
+                ("PLA", "#1F6FEB"),
+                "flashforge_station:0:3",
+                id="creator-5",
+            ),
+        ],
+        indirect=["monitor"],
+    )
+    async def test_shows_what_the_station_holds(
+        self, api, superuser_headers, monitor, states, first, in_use
+    ):
+        _, printer_id = monitor
+
+        slots = await _slots_once(api, superuser_headers, printer_id, states)
+
+        assert (slots[0]["material_type"], slots[0]["color_hex"]) == first
+        feed = await _feed_once(api, superuser_headers, printer_id)
+        assert feed == {"slot_key": in_use}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("monitor", ["ad5x-station"], indirect=True)
+    async def test_follows_the_station_as_it_changes(
+        self, api, superuser_headers, monitor
+    ):
+        device, printer_id = monitor
+        await _slots_once(api, superuser_headers, printer_id, ["loaded"] * 4)
+
+        device.advance()
+        slots = await _slots_once(
+            api,
+            superuser_headers,
+            printer_id,
+            ["loaded", "loaded", "empty", "unknown"],
+        )
+        assert [slot["material_type"] for slot in slots] == ["PLA", None, None, None]
+
+        device.advance()
+        assert await _slots_once(api, superuser_headers, printer_id, []) == []

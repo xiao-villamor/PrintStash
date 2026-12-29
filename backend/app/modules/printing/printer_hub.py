@@ -906,7 +906,7 @@ class PrinterHub:
                 end_mutating_operation()
         report = status.get(STATION_STATUS_KEY)
         if isinstance(report, (StationSlots, NoStation, StationUnread)):
-            await self._sync_station(printer_id, report, connection)
+            await self._sync_station(printer_id, report, provider, connection)
 
     def _clear_live_print(self, printer_id: int) -> None:
         self.live_print_observations.pop(printer_id, None)
@@ -956,7 +956,11 @@ class PrinterHub:
         )
 
     async def _sync_station(
-        self, printer_id: int, report: StationReport, connection: object | None
+        self,
+        printer_id: int,
+        report: StationReport,
+        provider: PrinterProvider | None,
+        connection: object | None,
     ) -> None:
         reported = self._station_reports.get(printer_id)
         if (
@@ -970,7 +974,11 @@ class PrinterHub:
             return
         try:
             applied = await asyncio.to_thread(
-                record_station_report, self._session_factory, printer_id, report
+                record_station_report,
+                self._session_factory,
+                printer_id,
+                report,
+                provider=provider,
             )
         except Exception:
             logger.exception(

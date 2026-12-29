@@ -93,6 +93,7 @@ _STATIONS = [
     (MaterialSource.SNAPMAKER_U1, "snapmaker_u1:0:1"),
     (MaterialSource.HAPPY_HARE, "happy_hare:0:0"),
     (MaterialSource.MOONRAKER_LANES, "moonraker_lanes:0:0"),
+    (MaterialSource.FLASHFORGE_STATION, "flashforge_station:0:1"),
 ]
 
 

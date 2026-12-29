@@ -477,6 +477,7 @@ class MaterialSource(str, Enum):
     SNAPMAKER_U1 = "snapmaker_u1"
     HAPPY_HARE = "happy_hare"
     MOONRAKER_LANES = "moonraker_lanes"
+    FLASHFORGE_STATION = "flashforge_station"
 
 
 class MaterialPresenceBasis(str, Enum):

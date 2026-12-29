@@ -72,16 +72,20 @@ def record_material_report(
 
 
 def record_station_report(
-    session_factory: SessionFactory, printer_id: int, report: StationReport
+    session_factory: SessionFactory,
+    printer_id: int,
+    report: StationReport,
+    *,
+    provider: PrinterProvider | None = None,
 ) -> bool:
-    """Record what one Klipper printer said about its material station.
+    """Record what one printer said about its material station.
 
     A printer has one station, so the slots of any other one leave with this
     report. An unread station keeps its slots without a current observation,
     which every reader treats as stale.
     """
     with session_factory.session() as session:
-        printer = _reporting_printer(session, printer_id, PrinterProvider.MOONRAKER)
+        printer = _reporting_printer(session, printer_id, provider)
         if printer is None:
             return False
         rows = session.exec(

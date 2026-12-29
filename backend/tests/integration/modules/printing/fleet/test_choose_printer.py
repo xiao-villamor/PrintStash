@@ -426,6 +426,7 @@ class TestCompatibilityRank:
             MaterialSource.SNAPMAKER_U1,
             MaterialSource.HAPPY_HARE,
             MaterialSource.MOONRAKER_LANES,
+            MaterialSource.FLASHFORGE_STATION,
         ],
     )
     @pytest.mark.parametrize("material", ["PLA", "ABS"])
