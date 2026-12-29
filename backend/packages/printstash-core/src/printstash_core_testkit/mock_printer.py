@@ -38,8 +38,12 @@ stays up: it keeps each WebSocket open, forgets its subscription and announces b
 ``MockState.shut_down`` halts Klipper as M112 or a heater fault does: ``webhooks`` says so,
 and ``print_stats`` goes on showing the interrupted print as paused, with its file.
 ``MockState.restart_moonraker`` closes each WebSocket and the history job while Klipper goes
-on printing. ``cancel_clears_file`` ends a cancel with ``SDCARD_RESET_FILE``, as some
-macros do, so ``print_stats`` never says that the print was cancelled.
+on printing. ``MockState.cut_power`` takes both away in the middle of a print and boots them
+idle, and ``recover`` prints on from there as Creality's and Snapmaker's Klipper do, with the
+elapsed time restored under a new history job. ``legacy_history`` leaves the job of a crash
+``in_progress`` for good, as Moonraker did before 0.9. ``clock_error`` is how many seconds the
+printer's clock is off, and may change during a print. ``cancel_clears_file`` ends a cancel
+with ``SDCARD_RESET_FILE``, as some macros do, so ``print_stats`` never says that the print was cancelled.
 
 The WebSocket reports what changed since the last report, and nothing when nothing did.
 A Klipper object that the printer lacks is answered with null in each field asked for.
@@ -74,6 +78,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import (
     FastAPI,
+    Header,
     HTTPException,
     Query,
     Request,
@@ -179,6 +184,8 @@ class MockState:
         self.late_start_s = late_start_s
         self.macro_seconds = macro_seconds
         self.cancel_clears_file = cancel_clears_file
+        self.legacy_history = False
+        self.clock_error = 0.0
         self.report_faults = set(report_faults)
 
         self.files: list[dict] = [
@@ -265,6 +272,20 @@ class MockState:
 
     # -- simulation ---------------------------------------------------------
 
+    def _clock(self) -> float:
+        """The time as the printer has it."""
+        return time.time() + self.clock_error
+
+    def _file_position(self, progress: float) -> tuple[int, int]:
+        """The start of the line that is running, and the size of the file."""
+        content = self.file_contents.get(self.sim.filename)
+        if not content:
+            return int(progress * 1000), 1000
+        reached = int(progress * len(content))
+        if reached >= len(content):
+            return len(content), len(content)
+        return content.rfind(b"\n", 0, reached) + 1, len(content)
+
     def advance(self, print_seconds: float) -> None:
         """Move the clock of the print, in seconds of the print itself."""
         self._skipped += print_seconds / self.sim.speed
@@ -310,7 +331,7 @@ class MockState:
         self.sim.start(filename)
         self.excluded = []
         self.on_bed = self.file_contents.get(filename, b"")
-        self._job_started_at = time.time()
+        self._job_started_at = self._clock()
         self._job_spool_ids = []
         self._track_spool()
         self._job_open = True
@@ -362,6 +383,17 @@ class MockState:
         if self.sim.is_active():
             self._record_history("interrupted" if crashed else "server_exit")
         self.moonraker_restarts += 1
+
+    def cut_power(self) -> None:
+        """Lose the host in the middle of a print, and boot it with nothing to print."""
+        self.restart_moonraker(crashed=True)
+        self.stop_klipper()
+        self.start_klipper()
+
+    def recover(self, filename: str, elapsed: float) -> None:
+        """Print the rest of a file whose first ``elapsed`` seconds are done."""
+        self.start(filename)
+        self.sim.seek(elapsed / self.sim.total_seconds)
 
     def stop_klipper(self) -> None:
         """Take Klipper away while Moonraker keeps its own connections open."""
@@ -479,13 +511,16 @@ class MockState:
         """End the open history job. Moonraker ends each one only once."""
         if not self._job_open:
             return
+        crashed = status == "interrupted"
+        if crashed and self.legacy_history:
+            status = "in_progress"
         job = self._history_job(status)
-        if status != "interrupted":
+        if not crashed:
             job |= {
                 "filament_used": self.sim.filament_used(),
                 "print_duration": self._printed(),
                 "total_duration": self.sim.elapsed(),
-                "end_time": time.time(),
+                "end_time": self._clock(),
             }
         self._job_open = False
         self._job_id += 1
@@ -549,6 +584,7 @@ class MockState:
         if was_printing and self.sim.state == "complete":
             self._record_history("completed")
         elapsed = self.sim.elapsed()
+        file_position, file_size = self._file_position(progress)
 
         filament_used = self.sim.filament_used()
         active = self.sim.is_active()
@@ -570,8 +606,8 @@ class MockState:
             },
             "virtual_sdcard": {
                 "progress": 0.0 if cancelled else progress,
-                "file_position": 0 if cancelled else int(progress * 1000),
-                "file_size": 0 if cancelled else 1000,
+                "file_position": 0 if cancelled else file_position,
+                "file_size": 0 if cancelled else file_size,
             },
             "heater_bed": {
                 "temperature": max(bed_target, 25.0),
@@ -898,10 +934,23 @@ def create_app(
         return Response(state.config_files[path], media_type="application/octet-stream")
 
     @app.get("/server/files/gcodes/{remote:path}")
-    async def download_file(remote: str) -> Response:
+    async def download_file(
+        remote: str, requested: str | None = Header(None, alias="Range")
+    ) -> Response:
         content = state.file_contents.get(remote)
         if content is None:
             return not_found()
+        if requested is not None:
+            first, _, last = requested.removeprefix("bytes=").partition("-")
+            start, end = int(first), min(int(last) + 1, len(content))
+            if start >= len(content):
+                return Response(status_code=416)
+            return Response(
+                content[start:end],
+                status_code=206,
+                media_type="application/octet-stream",
+                headers={"Content-Range": f"bytes {start}-{end - 1}/{len(content)}"},
+            )
         return Response(content, media_type="application/octet-stream")
 
     @app.delete("/server/files/gcodes/{remote:path}")
