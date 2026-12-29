@@ -38,7 +38,6 @@ from app.db.models import (
     PrintBatch,
     Printer,
     PrinterDispatchLease,
-    PrinterMaintenanceWindow,
     PrinterMaterialSlot,
     PrinterProvider,
     PrinterRole,
@@ -76,6 +75,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.maintenance_windows import active_maintenance_ids
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -266,24 +266,6 @@ def build_routing_snapshot(
         nozzle_by_file=nozzle_by_file,
         artifact_formats_by_file=artifact_formats_by_file,
     )
-
-
-def active_maintenance_ids(
-    session: Session, printer_ids: Collection[int], now: datetime
-) -> frozenset[int]:
-    if not printer_ids:
-        return frozenset()
-    query = (
-        select(PrinterMaintenanceWindow.printer_id)
-        .distinct()
-        .where(
-            col(PrinterMaintenanceWindow.printer_id).in_(printer_ids),
-            live(PrinterMaintenanceWindow),
-            PrinterMaintenanceWindow.starts_at <= now,
-            PrinterMaintenanceWindow.ends_at > now,
-        )
-    )
-    return frozenset(session.exec(query))
 
 
 def _active_maintenance(session: Session, printer_id: int) -> bool:

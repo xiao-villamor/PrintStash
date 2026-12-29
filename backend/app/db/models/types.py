@@ -542,6 +542,10 @@ class NotificationTarget(str, Enum):
     DISCORD = "discord"
     TELEGRAM = "telegram"
     NTFY = "ntfy"
+    BARK = "bark"
+    WECOM = "wecom"
+    FEISHU = "feishu"
+    DINGTALK = "dingtalk"
 
 
 class NotificationDeliveryStatus(str, Enum):
@@ -561,6 +565,7 @@ class NotificationFailure(str, Enum):
     RENDER_FAILED = "render_failed"  # the channel's config cannot build a message
     BLOCKED_HOST = "blocked_host"  # the target resolves to a non-public address
     HTTP = "http"  # the receiver answered with a non-2xx status
+    REFUSED = "refused"
     TIMEOUT = "timeout"
     UNREACHABLE = "unreachable"  # the connection could not be opened
     TRANSPORT = "transport"  # any other failure while sending

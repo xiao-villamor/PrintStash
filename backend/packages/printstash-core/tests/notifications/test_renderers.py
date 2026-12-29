@@ -33,11 +33,13 @@ render time rather than failing as a bad request later.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 from email.header import decode_header, make_header
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -49,19 +51,30 @@ from printstash_core.notifications import (
     RenderError,
     event_label,
     render,
+    render_bark,
+    render_dingtalk,
     render_discord,
+    render_feishu,
     render_ntfy,
     render_telegram,
     render_webhook,
+    render_wecom,
     summary_lines,
 )
-from printstash_core.notifications.renderers import TELEGRAM_API_BASE, _fmt_duration
+from printstash_core.notifications.renderers import (
+    TELEGRAM_API_BASE,
+    WECOM_TEXT_BYTES,
+    _fmt_duration,
+)
 
 MODEL_URL = "https://www.printables.com/model/123-benchy"
 # Obviously fake channel credentials.
 WEBHOOK_SECRET = "not-a-real-secret"
 BOT_TOKEN = "123:ABC"
 NTFY_TOKEN = "not-a-real-token"
+ROBOT_SECRET = "not-a-real-robot-secret"
+JOB_URL = "https://stash.example/printers/3?tab=jobs&job=42"
+SENT_AT = 1782036000.5
 
 
 def _context(**overrides: Any) -> dict[str, Any]:
@@ -82,6 +95,11 @@ def _context(**overrides: Any) -> dict[str, Any]:
     }
     context.update(overrides)
     return context
+
+
+def _json(request: OutboundRequest) -> dict[str, Any]:
+    assert request.json is not None
+    return request.json
 
 
 def _decoded_header(value: str) -> str:
@@ -181,6 +199,10 @@ class TestNotificationTarget:
             "discord",
             "telegram",
             "ntfy",
+            "bark",
+            "wecom",
+            "feishu",
+            "dingtalk",
         }
 
     def test_has_a_renderer_for_every_target(self) -> None:
@@ -569,6 +591,171 @@ class TestRenderNtfy:
             render_ntfy(_context(), {})
 
 
+class TestRenderBark:
+    def _payload(self, config: dict[str, Any] | None = None, **context: Any) -> Any:
+        request = render_bark(
+            _context(**context), {"device_key": "not-a-real-key", **(config or {})}
+        )
+        return _json(request)
+
+    def test_pushes_to_the_public_server_by_default(self) -> None:
+        request = render_bark(_context(), {"device_key": "not-a-real-key"})
+
+        assert request.url == "https://api.day.app/push"
+
+    def test_keeps_the_device_key_out_of_the_address(self) -> None:
+        request = render_bark(_context(), {"device_key": "not-a-real-key"})
+
+        assert "not-a-real-key" not in request.url
+        assert _json(request)["device_key"] == "not-a-real-key"
+
+    def test_pushes_to_a_self_hosted_server(self) -> None:
+        request = render_bark(
+            _context(), {"device_key": "k", "server_url": "https://bark.example/"}
+        )
+
+        assert request.url == "https://bark.example/push"
+
+    def test_says_what_happened(self) -> None:
+        payload = self._payload()
+
+        assert payload["title"] == "Print completed — Ender 3"
+        assert "File: benchy.gcode" in payload["body"].splitlines()
+        assert payload["group"] == "PrintStash"
+
+    def test_opens_the_print_when_tapped(self) -> None:
+        assert self._payload(job_url=JOB_URL)["url"] == JOB_URL
+
+    @pytest.mark.parametrize(
+        ("event", "level"),
+        [
+            ("print_failed", "timeSensitive"),
+            ("print_failure_suspected", "timeSensitive"),
+            ("printer_offline", "timeSensitive"),
+            ("printer_needs_you", "timeSensitive"),
+            ("print_completed", "active"),
+        ],
+    )
+    def test_breaks_through_a_focus_mode_only_for_trouble(
+        self, event: str, level: str
+    ) -> None:
+        assert self._payload(event=event)["level"] == level
+
+    def test_carries_no_link_without_a_web_address(self) -> None:
+        assert "url" not in self._payload(model_url="javascript:alert(1)")
+
+    def test_never_sends_an_empty_body(self) -> None:
+        request = render_bark({"event": "printer_offline"}, {"device_key": "k"})
+
+        assert _json(request)["body"] == "Printer offline"
+
+
+class TestRenderWecom:
+    def _text(self, **context: Any) -> str:
+        request = render_wecom(_context(**context), {"url": "https://wecom.test/x"})
+        assert _json(request)["msgtype"] == "text"
+        return _json(request)["text"]["content"]
+
+    def test_says_what_happened(self) -> None:
+        lines = self._text(job_url=JOB_URL).splitlines()
+
+        assert lines[0] == "PrintStash: Print completed — Ender 3"
+        assert "File: benchy.gcode" in lines
+        assert f"Open print: {JOB_URL}" in lines
+
+    @pytest.mark.parametrize("name", ["<@all>.gcode", "<<@all>.gcode"])
+    def test_a_file_name_cannot_mention_the_group(self, name: str) -> None:
+        assert "<@" not in self._text(filename=name)
+
+    def test_a_long_text_is_cut_before_its_links(self) -> None:
+        text = self._text(error="盘" * 2000, job_url=JOB_URL)
+
+        assert len(text.encode()) <= WECOM_TEXT_BYTES
+        assert f"Open print: {JOB_URL}" in text
+
+
+class TestRenderFeishu:
+    def test_says_what_happened(self) -> None:
+        request = render_feishu(
+            _context(job_url=JOB_URL), {"url": "https://feishu.test/x"}
+        )
+
+        post = _json(request)["content"]["post"]["zh_cn"]
+        assert _json(request)["msg_type"] == "post"
+        assert post["title"] == "PrintStash: Print completed — Ender 3"
+        assert [{"tag": "text", "text": "File: benchy.gcode"}] in post["content"]
+        assert [{"tag": "a", "text": "Open print", "href": JOB_URL}] in post["content"]
+
+    def test_signs_with_the_robot_secret(self) -> None:
+        request = render_feishu(
+            _context(),
+            {"url": "https://feishu.test/x", "secret": ROBOT_SECRET},
+            now=SENT_AT,
+        )
+
+        expected = hmac.new(
+            f"1782036000\n{ROBOT_SECRET}".encode(), b"", hashlib.sha256
+        ).digest()
+        assert _json(request)["timestamp"] == "1782036000"
+        assert _json(request)["sign"] == base64.b64encode(expected).decode()
+
+    def test_never_sends_the_secret(self) -> None:
+        request = render_feishu(
+            _context(), {"url": "https://feishu.test/x", "secret": ROBOT_SECRET}
+        )
+
+        assert ROBOT_SECRET not in str(request)
+
+    @pytest.mark.parametrize("secret", [None, "", "  "])
+    def test_sends_no_signature_without_a_secret(self, secret: str | None) -> None:
+        request = render_feishu(
+            _context(), {"url": "https://feishu.test/x", "secret": secret}
+        )
+
+        assert _json(request).keys() == {"msg_type", "content"}
+
+
+class TestRenderDingtalk:
+    URL = "https://dingtalk.test/robot/send?access_token=not-a-real-token"
+
+    def test_says_what_happened(self) -> None:
+        request = render_dingtalk(_context(job_url=JOB_URL), {"url": self.URL})
+
+        lines = _json(request)["text"]["content"].splitlines()
+        assert _json(request)["msgtype"] == "text"
+        assert lines[0] == "PrintStash: Print completed — Ender 3"
+        assert f"Open print: {JOB_URL}" in lines
+
+    def test_signs_with_the_robot_secret(self) -> None:
+        request = render_dingtalk(
+            _context(), {"url": self.URL, "secret": ROBOT_SECRET}, now=SENT_AT
+        )
+
+        expected = hmac.new(
+            ROBOT_SECRET.encode(),
+            f"1782036000500\n{ROBOT_SECRET}".encode(),
+            hashlib.sha256,
+        ).digest()
+        assert parse_qs(urlsplit(request.url).query) == {
+            "access_token": ["not-a-real-token"],
+            "timestamp": ["1782036000500"],
+            "sign": [base64.b64encode(expected).decode()],
+        }
+
+    def test_never_sends_the_secret(self) -> None:
+        request = render_dingtalk(_context(), {"url": self.URL, "secret": ROBOT_SECRET})
+
+        assert ROBOT_SECRET not in str(request)
+
+    @pytest.mark.parametrize("secret", [None, "", "  "])
+    def test_keeps_the_address_as_it_is_without_a_secret(
+        self, secret: str | None
+    ) -> None:
+        request = render_dingtalk(_context(), {"url": self.URL, "secret": secret})
+
+        assert request.url == self.URL
+
+
 class TestRender:
     @pytest.mark.parametrize("target", list(NotificationTarget))
     def test_dispatches_to_the_renderer_for_the_target(
@@ -579,6 +766,10 @@ class TestRender:
             NotificationTarget.DISCORD: {"url": "https://discord.test/hook"},
             NotificationTarget.TELEGRAM: {"bot_token": "t", "chat_id": "c"},
             NotificationTarget.NTFY: {"topic": "my3d"},
+            NotificationTarget.BARK: {"device_key": "k"},
+            NotificationTarget.WECOM: {"url": "https://wecom.test/hook"},
+            NotificationTarget.FEISHU: {"url": "https://feishu.test/hook"},
+            NotificationTarget.DINGTALK: {"url": "https://dingtalk.test/hook"},
         }[target]
 
         request = render(target, _context(), config)
@@ -592,6 +783,10 @@ class TestRender:
             (NotificationTarget.DISCORD, {}),
             (NotificationTarget.TELEGRAM, {"bot_token": "t"}),
             (NotificationTarget.NTFY, {}),
+            (NotificationTarget.BARK, {}),
+            (NotificationTarget.WECOM, {}),
+            (NotificationTarget.FEISHU, {"secret": "s"}),
+            (NotificationTarget.DINGTALK, {"secret": "s"}),
         ],
     )
     def test_refuses_a_channel_missing_a_required_setting(

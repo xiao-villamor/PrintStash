@@ -42,6 +42,10 @@ class NotificationTarget(str, Enum):
     DISCORD = "discord"
     TELEGRAM = "telegram"
     NTFY = "ntfy"
+    BARK = "bark"
+    WECOM = "wecom"
+    FEISHU = "feishu"
+    DINGTALK = "dingtalk"
 
 
 class RenderError(ValueError):

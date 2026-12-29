@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.core.url_safety import PinnedTarget
@@ -45,6 +46,16 @@ TARGET_CONFIG: dict[NotificationTarget, dict[str, str]] = {
     },
     NotificationTarget.TELEGRAM: {"bot_token": "bot-token", "chat_id": "123456"},
     NotificationTarget.NTFY: {"topic": "printstash"},
+    NotificationTarget.BARK: {"device_key": "device-key"},
+    NotificationTarget.WECOM: {"url": "https://wecom.example.test/send?key=robot-key"},
+    NotificationTarget.FEISHU: {
+        "url": "https://feishu.example.test/hook/robot-key",
+        "secret": "robot-secret",
+    },
+    NotificationTarget.DINGTALK: {
+        "url": "https://dingtalk.example.test/send?access_token=robot-key",
+        "secret": "robot-secret",
+    },
 }
 
 
@@ -215,6 +226,38 @@ class TestCreateChannel:
         assert body["config"]["url"] == MASK
         assert WEBHOOK_URL not in str(body)
 
+    @pytest.mark.parametrize(
+        ("target", "secrets"),
+        [
+            (NotificationTarget.BARK, {"device_key"}),
+            (NotificationTarget.WECOM, {"url"}),
+            (NotificationTarget.FEISHU, {"url", "secret"}),
+            (NotificationTarget.DINGTALK, {"url", "secret"}),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    def test_never_returns_what_lets_someone_post_to_a_group(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        target: NotificationTarget,
+        secrets: set[str],
+    ) -> None:
+        body = _create(
+            client, auth_headers, target=target.value, config=TARGET_CONFIG[target]
+        ).json()
+
+        assert body["config"] == dict.fromkeys(secrets, MASK)
+        stored = (
+            db_session.connection()
+            .execute(text("SELECT config_json FROM notification_channels"))
+            .scalar_one()
+        )
+        assert {
+            value for value in TARGET_CONFIG[target].values() if value in stored
+        } == set()
+
     def test_reports_secret_presence_as_a_flag(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -277,6 +320,27 @@ class TestCreateChannel:
 
         assert response.status_code == 400, response.text
         assert missing in response.json()["detail"]
+
+    @pytest.mark.parametrize(
+        ("target", "config"),
+        [
+            (NotificationTarget.BARK, {"device_key": "k", "server_url": "ftp://b"}),
+            (NotificationTarget.WECOM, {"url": "ftp://b"}),
+            (NotificationTarget.FEISHU, {"url": "ftp://b"}),
+            (NotificationTarget.DINGTALK, {"url": "ftp://b"}),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    def test_rejects_an_address_that_is_not_http_for_every_group_robot(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        target: NotificationTarget,
+        config: dict[str, str],
+    ) -> None:
+        response = _create(client, auth_headers, target=target.value, config=config)
+
+        assert response.status_code == 400, response.text
 
     def test_rejects_a_config_url_that_is_not_http(
         self, client: TestClient, auth_headers: dict[str, str]

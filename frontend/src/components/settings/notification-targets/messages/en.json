@@ -1,0 +1,17 @@
+{
+  "bark": "Bark",
+  "wecom": "WeCom",
+  "feishu": "Feishu",
+  "dingtalk": "DingTalk",
+  "device_key": "Device key",
+  "device_key.hint": "The Bark app shows a test address. The key is the part after the server.",
+  "server": "Server URL (optional)",
+  "server.hint": "Leave it empty to use Bark's own server.",
+  "robot_url": "Robot webhook URL",
+  "robot_url.hint": "Add a custom robot to the group and paste the address it gives you.",
+  "robot_secret.hint": "Fill it in if the robot verifies signatures. If it filters by keyword, use PrintStash as the keyword.",
+  "photo.none": "PrintStash can't send photos to {target}, so this channel sends only text.",
+  "photo.after_text": "{target} shows the photo as a second message.",
+  "status.sent": "Delivered",
+  "status.pending": "Pending"
+}

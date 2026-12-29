@@ -1144,7 +1144,7 @@
   "Watching gives near-real-time updates on local folders. Network folders (NAS over NFS/SMB) don't deliver file events, so they fall back to the schedule above.": "Watching gives near-real-time updates on local folders. Network folders (NAS over NFS/SMB) don't deliver file events, so they fall back to the schedule above.",
   "Add a mounted folder or connect remote storage to index existing models without copying them into the Vault.": "Add a mounted folder or connect remote storage to index existing models without copying them into the Vault.",
   "Add a channel to start receiving print and printer alerts.": "Add a channel to start receiving print and printer alerts.",
-  "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.": "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.",
+  "Send print and printer alerts to the apps you use.": "Send print and printer alerts to the apps you use.",
   "Only an administrator can manage notification channels.": "Only an administrator can manage notification channels.",
   "Track filament inventory and per-print consumption with a self-hosted Spoolman instance. Off by default.": "Track filament inventory and per-print consumption with a self-hosted Spoolman instance. Off by default.",
   "Only an administrator can configure Spoolman.": "Only an administrator can configure Spoolman.",

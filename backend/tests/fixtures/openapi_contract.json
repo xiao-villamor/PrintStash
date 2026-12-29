@@ -6449,6 +6449,7 @@
           "provider": {
             "enum": [
               "makerworld",
+              "makerworld_cn",
               "printables",
               "thingiverse",
               "myminifactory",
@@ -27939,6 +27940,7 @@
           "render_failed",
           "blocked_host",
           "http",
+          "refused",
           "timeout",
           "unreachable",
           "transport",
@@ -27987,7 +27989,11 @@
           "webhook",
           "discord",
           "telegram",
-          "ntfy"
+          "ntfy",
+          "bark",
+          "wecom",
+          "feishu",
+          "dingtalk"
         ],
         "title": "NotificationTarget",
         "type": "string"

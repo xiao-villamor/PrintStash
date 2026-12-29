@@ -103,16 +103,20 @@ def collection_id(url: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _makerworld_site(hostname: str) -> str | None:
+    if hostname == "makerworld.com" or hostname.endswith(".makerworld.com"):
+        return "makerworld"
+    if hostname in {"makerworld.com.cn", "www.makerworld.com.cn"}:
+        return "makerworld_cn"
+    return None
+
+
 def classify_collection(url: str) -> str | None:
     """Return the provider name for a known collection URL, else ``None``."""
     hostname = host(url)
     if hostname in PRINTABLES_HOSTS and collection_id(url):
         return "printables"
-    if (
-        hostname == "makerworld.com" or hostname.endswith(".makerworld.com")
-    ) and collection_id(url):
-        return "makerworld"
-    return None
+    return _makerworld_site(hostname) if collection_id(url) else None
 
 
 def classify_page(url: str) -> str | None:
@@ -120,10 +124,9 @@ def classify_page(url: str) -> str | None:
     hostname = host(url)
     if hostname in PRINTABLES_HOSTS and printables_id(url):
         return "printables"
-    if (
-        hostname == "makerworld.com" or hostname.endswith(".makerworld.com")
-    ) and makerworld_id(url):
-        return "makerworld"
+    makerworld = _makerworld_site(hostname)
+    if makerworld and makerworld_id(url):
+        return makerworld
     if hostname in THINGIVERSE_HOSTS and thingiverse_id(url):
         return "thingiverse"
     return None

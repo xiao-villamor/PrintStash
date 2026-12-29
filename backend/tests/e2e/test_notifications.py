@@ -31,6 +31,7 @@ from app.db.models import (
 from app.modules.notifications import notifications
 from tests.e2e._jobs import settle
 from tests.factories import build_file, build_model, build_print_job, build_printer
+from tests.fakes.provider_targets import ROBOT_SECRET
 
 NOTIF_BASE = "/api/v1/notifications"
 COMPLETED = NotificationEventType.PRINT_COMPLETED.value
@@ -167,6 +168,67 @@ class TestNotificationDelivery:
 
         ntfy = fakes.recorder.for_target("ntfy")[0]
         assert b"Voron" in (ntfy.body or b"") or "Voron" in str(ntfy.headers)
+
+    @pytest.mark.asyncio
+    async def test_every_chinese_channel_accepts_a_real_print(
+        self, api, fakes, superuser_headers, e2e_db
+    ):
+        """A print with a Chinese name reaches Bark and three signed or plain robots."""
+        await _enable(api, superuser_headers)
+        configs = {
+            "bark": {"device_key": "k", "server_url": fakes.bark_server},
+            "wecom": {"url": fakes.robot_url("wecom")},
+            "feishu": {"url": fakes.robot_url("feishu"), "secret": ROBOT_SECRET},
+            "dingtalk": {"url": fakes.robot_url("dingtalk"), "secret": ROBOT_SECRET},
+        }
+        for target, config in configs.items():
+            await _create_channel(
+                api, superuser_headers, name=target, target=target, config=config
+            )
+        printer_id, job = _seed_completed_job(
+            e2e_db, filename="小船_v2.gcode", printer_name="打印机一号"
+        )
+
+        notifications.enqueue_for_event(
+            e2e_db,
+            NotificationEventType.PRINT_COMPLETED,
+            printer_id=printer_id,
+            job=job,
+        )
+        e2e_db.commit()
+        settle()
+
+        e2e_db.expire_all()
+        deliveries = e2e_db.exec(select(NotificationDelivery)).all()
+        assert [(d.status, d.last_failure) for d in deliveries] == [
+            (NotificationDeliveryStatus.SENT, None)
+        ] * 4
+        assert {
+            target: "小船_v2.gcode" in str(fakes.recorder.for_target(target)[0].json)
+            for target in configs
+        } == dict.fromkeys(configs, True)
+
+    @pytest.mark.asyncio
+    async def test_a_wrong_robot_secret_is_reported_as_a_refusal(
+        self, api, fakes, superuser_headers
+    ):
+        channel = await _create_channel(
+            api,
+            superuser_headers,
+            name="robot",
+            target="dingtalk",
+            config={"url": fakes.robot_url("dingtalk"), "secret": "wrong"},
+        )
+
+        response = await api.post(
+            f"{NOTIF_BASE}/channels/{channel['id']}/test", headers=superuser_headers
+        )
+
+        assert response.json() == {
+            "ok": False,
+            "failure": "refused",
+            "http_status": None,
+        }
 
     @pytest.mark.asyncio
     async def test_telegram_filename_with_underscore_is_accepted(

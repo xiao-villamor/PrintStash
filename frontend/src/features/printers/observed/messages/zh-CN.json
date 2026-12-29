@@ -41,7 +41,7 @@
   "fault.motion": "运动系统报告了问题。",
   "fault.mainboard": "主板报告了问题。",
   "fault.ams": "AMS 报告了问题。",
-  "fault.toolhead": "打印头报告了问题。",
+  "fault.toolhead": "工具头报告了问题。",
   "fault.camera": "摄像头报告了问题。",
   "fault.printer": "打印机报告了问题。",
   "severity.fatal": "致命",

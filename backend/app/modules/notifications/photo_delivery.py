@@ -24,7 +24,10 @@ from app.db.models import (
     PrintPhoto,
     PrintPhotoKind,
 )
-from app.modules.notifications.notification_renderers import NotificationPhoto
+from app.modules.notifications.notification_renderers import (
+    NotificationPhoto,
+    takes_photo,
+)
 
 logger = get_logger(__name__)
 
@@ -35,6 +38,11 @@ _ENDINGS = frozenset(
 
 
 PhotoReader = Callable[[int, str], bytes]
+
+
+def carries(channel: NotificationChannel) -> bool:
+    """Whether this channel's messages come with a photo."""
+    return channel.include_photo and takes_photo(channel.target)
 
 
 @dataclass(frozen=True)
@@ -92,7 +100,7 @@ def resolve(
     finish photo. A webhook receives what describes the photo, never its bytes.
     """
     described = {key: value for key, value in context.items() if key != "photo_id"}
-    if not channel.include_photo:
+    if not carries(channel):
         return described, None
     photo = _photo(session, delivery, context.get("photo_id"))
     if photo is None:

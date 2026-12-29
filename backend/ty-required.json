@@ -363,6 +363,7 @@
     "app/modules/printing/start_evidence.py",
     "app/modules/printing/start_schedule.py",
     "app/modules/printing/kept_printers.py",
+    "app/modules/printing/maintenance_windows.py",
     "app/modules/printing/needs_you.py",
     "app/modules/search/__init__.py",
     "app/modules/search/access.py",

@@ -6,6 +6,7 @@ import { MarketplaceDownloadError, readMarketplaceFile } from "./marketplace-dow
 
 export const SOURCE_IMAGE_HOSTS: Record<SourceProviderCode, readonly string[]> = {
   makerworld: ["makerworld.bblmw.com"],
+  makerworld_cn: ["makerworld.bblmw.cn"],
   printables: ["media.printables.com", "media.prusaprinters.org"],
   thingiverse: ["cdn.thingiverse.com", "resize.thingiverse.com"],
   myminifactory: ["images.myminifactory.com", "images2.myminifactory.com", "cdn.myminifactory.com"],
@@ -43,6 +44,7 @@ export function readSourceGalleryInMainWorld(provider: SourceProviderCode): stri
   }
   const selectors: Record<SourceProviderCode, string> = {
     makerworld: ".swiper-fade .swiper-slide img",
+    makerworld_cn: ".swiper-fade .swiper-slide img",
     printables: '[class*="model-detail"] [class*="gallery"] img, [class*="model-gallery"] img',
     thingiverse: '[class*="CarouselThumbnails__carouselThumb"] img',
     myminifactory: '.slick-slide:not(.slick-cloned) img[alt$=" image"]',

@@ -2,7 +2,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const FEATURE_CATALOGS = ["src/features/printers/observed/messages"];
+const FEATURE_CATALOGS = [
+  "src/components/settings/notification-targets/messages",
+  "src/features/printers/observed/messages",
+];
 
 function canonicalLocale(value) {
   try {

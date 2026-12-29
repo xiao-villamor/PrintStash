@@ -1,6 +1,6 @@
 # PrintStash
 
-This Manifest V3 Chrome, Edge and Firefox extension recognizes individual MakerWorld, Printables, Thingiverse, MyMiniFactory,
+This Manifest V3 Chrome, Edge and Firefox extension recognizes individual MakerWorld, MakerWorld China, Printables, Thingiverse, MyMiniFactory,
 Cults, Thangs, Creality Cloud and MakerOnline publications, Printables collections,
 and direct model/archive file
 URLs, then sends them to the Pending Imports inbox of a self-hosted PrintStash
@@ -280,7 +280,10 @@ metadata such as title, description, creator, and license). It never includes
 raw HTML or JSON-LD, cookies, session headers, or signed download URLs.
 MakerWorld cookies and credentials never leave the browser and are not stored
 by PrintStash. MakerWorld collections are not supported; capture their model
-pages individually. On Printables, the extension can use the signed-in page to
+pages individually. MakerWorld China (`makerworld.com.cn`) is a separate site
+with its own accounts and models, so PrintStash records it as its own source.
+Capture there follows the same steps and has not been checked against the live
+site: if it cannot read a page, attach a downloaded file. On Printables, the extension can use the signed-in page to
 let the user select files and transfer those bytes directly; server-side
 resolution remains available for the limited public fields and choices its
 supported endpoints expose. Direct URL capture uses PrintStash's SSRF

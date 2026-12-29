@@ -1144,7 +1144,7 @@
   "Watching gives near-real-time updates on local folders. Network folders (NAS over NFS/SMB) don't deliver file events, so they fall back to the schedule above.": "La vigilancia actualiza casi en tiempo real las carpetas locales. Las carpetas de red no emiten eventos y usan la programación indicada.",
   "Add a mounted folder or connect remote storage to index existing models without copying them into the Vault.": "Añade una carpeta montada o conecta almacenamiento remoto para indexar modelos existentes sin copiarlos a la bóveda.",
   "Add a channel to start receiving print and printer alerts.": "Añade un canal para recibir alertas de impresiones e impresoras.",
-  "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.": "Envía alertas por webhook, Discord, Telegram o ntfy sobre impresiones e impresoras.",
+  "Send print and printer alerts to the apps you use.": "Envía las alertas de impresiones e impresoras a las aplicaciones que usas.",
   "Only an administrator can manage notification channels.": "Solo un administrador puede gestionar canales de notificación.",
   "Track filament inventory and per-print consumption with a self-hosted Spoolman instance. Off by default.": "Controla inventario y consumo de filamento con una instancia propia de Spoolman. Desactivado por defecto.",
   "Only an administrator can configure Spoolman.": "Solo un administrador puede configurar Spoolman.",

@@ -34,10 +34,10 @@ from app.modules.printing import job_names, start_schedule
 from app.modules.printing.energy import bindings as energy_bindings
 from app.modules.printing.failure_alerts.alerts import printers_with_alerts
 from app.modules.printing.fleet import (
-    active_maintenance_ids,
     effective_physical_slots,
     effective_tools,
 )
+from app.modules.printing.maintenance_windows import active_maintenance_ids
 from app.modules.printing.queue_page import visible_jobs
 from app.schemas.fleet import FleetPrinterTelemetry
 

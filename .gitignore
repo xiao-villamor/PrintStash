@@ -159,6 +159,7 @@ screenshots/gif-frames/
 !/docs/adr/0031-arranged-3mf-exports.md
 !/docs/adr/0032-bambu-families.md
 !/docs/adr/0033-printer-condition.md
+!/docs/adr/0034-services-in-china.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md
@@ -182,6 +183,7 @@ screenshots/gif-frames/
 !/docs/minio-migration.md
 !/docs/multipart-builds.md
 !/docs/model-previews.md
+!/docs/notifications.md
 !/docs/orcaslicer.md
 !/docs/provider-support.md
 !/docs/ready-to-print.md
@@ -198,6 +200,8 @@ screenshots/gif-frames/
 !/docs/storage-capacity.md
 !/docs/storage-data-safety.md
 !/docs/storage-migration.md
+!/docs/zh-cn.md
+!/docs/zh-cn-print-terms.md
 !/docs/storage-providers.md
 !/docs/vault-maintenance-and-capture.md
 !/docs/webgpu-preview.md

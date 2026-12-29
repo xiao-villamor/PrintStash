@@ -24,12 +24,15 @@ from app.db.models import (
     JobKind,
     LaneName,
     LibrarySourceKind,
+    NotificationFailure,
+    NotificationTarget,
 )
 from app.modules.printing.connection_problems import ConnectionProblem
 from tests.paths import REPO_ROOT
 
 MODELS_TS = REPO_ROOT / "frontend/src/types/models.ts"
 CONFIG_TS = REPO_ROOT / "frontend/src/types/config.ts"
+NOTIFICATIONS_TS = REPO_ROOT / "frontend/src/types/notifications.ts"
 PRINTERS_TS = REPO_ROOT / "frontend/src/types/printers.ts"
 OBSERVED = REPO_ROOT / "frontend/src/features/printers/observed/messages/en.json"
 
@@ -69,6 +72,12 @@ class TestUnions:
     )
     def test_lists_exactly_what_a_printer_reports(self, enum: type[Enum]) -> None:
         assert _union(enum.__name__, PRINTERS_TS) == {member.value for member in enum}
+
+    @pytest.mark.parametrize("enum", [NotificationTarget, NotificationFailure], ids=str)
+    def test_lists_exactly_what_a_channel_can_be(self, enum: type[Enum]) -> None:
+        assert _union(enum.__name__, NOTIFICATIONS_TS) == {
+            member.value for member in enum
+        }
 
     def test_every_connection_problem_has_its_advice(self) -> None:
         advice = {key for key in json.loads(OBSERVED.read_text()) if "remedy." in key}

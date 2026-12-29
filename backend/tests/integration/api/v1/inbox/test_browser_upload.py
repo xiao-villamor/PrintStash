@@ -95,6 +95,22 @@ class TestCaptureBrowserUpload:
         assert manifest["schema_version"] == 2
         assert manifest["source"] == capture_source()
 
+    def test_stages_a_design_from_makerworld_china(
+        self, client: TestClient, user_headers, staging
+    ) -> None:
+        url = "https://makerworld.com.cn/zh/models/1234-widget"
+        source = capture_source(provider="makerworld_cn", canonical_url=url)
+
+        response = client.post(
+            "/api/v1/inbox/browser-upload",
+            headers=user_headers("browser-china"),
+            data={"source_url": url, "capture_source": json.dumps(source)},
+            files=FILE,
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["manifest"]["source"] == source
+
     def test_records_the_uploaded_file_in_the_manifest(
         self, client: TestClient, user_headers, staging
     ) -> None:

@@ -1,6 +1,14 @@
 import type { EditingBase } from "./editing";
 
-export type NotificationTarget = "webhook" | "discord" | "telegram" | "ntfy";
+export type NotificationTarget =
+  | "webhook"
+  | "discord"
+  | "telegram"
+  | "ntfy"
+  | "bark"
+  | "wecom"
+  | "feishu"
+  | "dingtalk";
 
 export type NotificationEvent =
   | "analytics_insight"
@@ -80,7 +88,8 @@ export type NotificationFailure =
   | "unreachable"
   | "transport"
   | "cancelled"
-  | "insight_subscription_withdrawn";
+  | "insight_subscription_withdrawn"
+  | "refused";
 
 export interface NotificationTestResult {
   ok: boolean;

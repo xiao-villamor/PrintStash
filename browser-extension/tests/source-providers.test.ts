@@ -33,6 +33,11 @@ describe("sourcePublication", () => {
       id: "1087625",
     },
     {
+      label: "MakerWorld China",
+      url: "https://makerworld.com.cn/zh/models/1087625-xie-jia",
+      id: "1087625",
+    },
+    {
       label: "Printables",
       url: "https://www.printables.com/model/949852-latch/files",
       id: "949852",

@@ -41,6 +41,11 @@ const TECHNICAL = new Set([
   "https://ntfy.sh",
   "my-printer-alerts",
   "tk_…",
+  "https://api.day.app",
+  "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
+  "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+  "https://oapi.dingtalk.com/robot/send?access_token=…",
+  "SEC…",
 ]);
 const ATTRIBUTES = new Set([
   "title",

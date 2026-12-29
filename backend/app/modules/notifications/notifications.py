@@ -73,6 +73,10 @@ _SECRET_CONFIG_KEYS: Dict[NotificationTarget, set] = {
     NotificationTarget.DISCORD: {"url"},
     NotificationTarget.TELEGRAM: {"bot_token"},
     NotificationTarget.NTFY: {"token"},
+    NotificationTarget.BARK: {"device_key"},
+    NotificationTarget.WECOM: {"url"},
+    NotificationTarget.FEISHU: {"url", "secret"},
+    NotificationTarget.DINGTALK: {"url", "secret"},
 }
 
 # Backoff (seconds) applied *after* attempt N fails, indexed by N-1. When a
@@ -310,7 +314,7 @@ def enqueue_for_event(
                 status=NotificationDeliveryStatus.PENDING,
                 next_retry_at=(
                     now + photo_delivery.WAIT_FOR_PHOTO
-                    if photo_owed and channel.include_photo
+                    if photo_owed and photo_delivery.carries(channel)
                     else now
                 ),
             )
@@ -353,6 +357,13 @@ def _http_failure(resp: httpx.Response, *, subject: str) -> SendFailure:
         (resp.text or "")[:200],
     )
     return SendFailure(NotificationFailure.HTTP, resp.status_code)
+
+
+def _refused_failure(refusal: renderers.Refusal, *, subject: str) -> SendFailure:
+    logger.warning(
+        "notification %s was refused by its receiver: code %s", subject, refusal.code
+    )
+    return SendFailure(NotificationFailure.REFUSED)
 
 
 def _send_exception_failure(exc: Exception, *, subject: str) -> SendFailure:
@@ -503,7 +514,11 @@ def _payload(req: renderers.OutboundRequest) -> _Payload:
 
 
 async def _transmit(
-    req: renderers.OutboundRequest, headers: Dict[str, str], *, subject: str
+    receiver: NotificationTarget,
+    req: renderers.OutboundRequest,
+    headers: Dict[str, str],
+    *,
+    subject: str,
 ) -> SendAttempt:
     """Send one request behind the SSRF guard.
 
@@ -524,7 +539,12 @@ async def _transmit(
     except Exception as exc:  # noqa: BLE001 — network boundary
         return SendAttempt(_send_exception_failure(exc, subject=subject))
     if 200 <= resp.status_code < 300:
-        return SendAttempt(None)
+        refusal = renderers.read_refusal(receiver, resp.content)
+        if refusal is None:
+            return SendAttempt(None)
+        return SendAttempt(
+            _refused_failure(refusal, subject=subject), retry_after=refusal.retry_after
+        )
     return SendAttempt(
         _http_failure(resp, subject=subject),
         retry_after=(
@@ -567,12 +587,26 @@ async def _send_one(item: Dict[str, Any]) -> None:
     attempt: Optional[SendAttempt] = None
     if pictured is not None:
         attempt = await _transmit(
-            pictured, {**identity, **pictured.headers}, subject=f"{subject} photo"
+            item["target"],
+            pictured,
+            {**identity, **pictured.headers},
+            subject=f"{subject} photo",
         )
         if attempt.failure is not None and attempt.retry_after is None:
             attempt = None
     if attempt is None:
-        attempt = await _transmit(req, {**identity, **req.headers}, subject=subject)
+        attempt = await _transmit(
+            item["target"], req, {**identity, **req.headers}, subject=subject
+        )
+        separate = (
+            renderers.photo_message(item["target"], req, item["photo"])
+            if attempt.failure is None and item["photo"] is not None
+            else None
+        )
+        if separate is not None:
+            await _transmit(
+                item["target"], separate, separate.headers, subject=f"{subject} photo"
+            )
     await asyncio.to_thread(
         _record_result,
         delivery_id,
@@ -877,12 +911,20 @@ _REQUIRED_CONFIG_FIELDS: Dict[NotificationTarget, List[str]] = {
     NotificationTarget.DISCORD: ["url"],
     NotificationTarget.TELEGRAM: ["bot_token", "chat_id"],
     NotificationTarget.NTFY: ["topic"],
+    NotificationTarget.BARK: ["device_key"],
+    NotificationTarget.WECOM: ["url"],
+    NotificationTarget.FEISHU: ["url"],
+    NotificationTarget.DINGTALK: ["url"],
 }
 # Config keys that, when present, must be http(s) URLs.
 _URL_CONFIG_FIELDS: Dict[NotificationTarget, List[str]] = {
     NotificationTarget.WEBHOOK: ["url"],
     NotificationTarget.DISCORD: ["url"],
     NotificationTarget.NTFY: ["server_url"],
+    NotificationTarget.BARK: ["server_url"],
+    NotificationTarget.WECOM: ["url"],
+    NotificationTarget.FEISHU: ["url"],
+    NotificationTarget.DINGTALK: ["url"],
 }
 
 
@@ -1106,7 +1148,7 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
         req = renderers.render(loaded["target"], context, loaded["config"])
     except renderers.RenderError as exc:
         return await _finish_test(channel_id, _render_failure(exc, subject=subject))
-    attempt = await _transmit(req, req.headers, subject=subject)
+    attempt = await _transmit(loaded["target"], req, req.headers, subject=subject)
     return await _finish_test(channel_id, attempt.failure)
 
 

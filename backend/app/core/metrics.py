@@ -245,7 +245,15 @@ def record_artifact_upload_bytes(mode: str, count: int, *, bypassed_api: bool) -
 
 
 _CAPTURE_PROVIDERS = frozenset(
-    {"myminifactory", "cults", "makerworld", "printables", "thingiverse", "unknown"}
+    {
+        "myminifactory",
+        "cults",
+        "makerworld",
+        "makerworld_cn",
+        "printables",
+        "thingiverse",
+        "unknown",
+    }
 )
 _CAPTURE_TRANSPORTS = frozenset(
     {"provider_api", "browser_upload", "upload_slots", "unknown"}
