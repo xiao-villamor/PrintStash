@@ -351,7 +351,7 @@ class TestNormalizeStatus:
         assert status["material_slots"] == [
             {
                 "slot_key": "ams:0:0",
-                "label": "AMS 0 tray 0",
+                "label": "A1",
                 "tool_key": "tool0",
                 "state": "loaded",
                 "material_type": "PLA",
@@ -359,7 +359,7 @@ class TestNormalizeStatus:
             },
             {
                 "slot_key": "ams:0:1",
-                "label": "AMS 0 tray 1",
+                "label": "A2",
                 "tool_key": "tool0",
                 "state": "empty",
                 "material_type": None,

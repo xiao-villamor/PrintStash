@@ -119,7 +119,7 @@ class TestSubscribeStatus:
         asyncio.run(_run())
         assert len(built) == 1
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
         assert built[0].published == [
             {
                 "pushing": {
@@ -128,7 +128,13 @@ class TestSubscribeStatus:
                     "version": 1,
                     "sequence_id": built[0].published[0]["pushing"]["sequence_id"],
                 }
-            }
+            },
+            {
+                "info": {
+                    "command": "get_version",
+                    "sequence_id": built[0].published[1]["info"]["sequence_id"],
+                }
+            },
         ]
 
     def test_project_file_report_preserves_external_capture_hint(self) -> None:
@@ -169,7 +175,7 @@ class TestSubscribeStatus:
 
         asyncio.run(_run())
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
 
 
 class TestResume:
