@@ -1,9 +1,9 @@
 """Store what the print loop needs: discovery, slicer jobs, start times and requests.
 
 New tables hold discovered printers, OctoPrint key requests, prints asked for by a
-slicer and print requests. ``print_jobs`` gains its start time and ``share_links``
-can point at a collection. Existing rows keep their meaning: jobs start as soon as
-possible and links still open one model.
+slicer, print requests and 3MF exports of a Multipart Model. ``print_jobs`` gains
+its start time and ``share_links`` can point at a collection. Existing rows keep
+their meaning: jobs start as soon as possible and links still open one model.
 
 A downgrade removes what the previous release cannot read: the new kinds of Job,
 their cursors and notifications, and the links that open a collection. A print that
@@ -12,7 +12,7 @@ which the previous release holds as well.
 
 Revision ID: af7786d70197
 Revises: 39a518949a92
-Create Date: 2026-12-28 16:13:01.853657
+Create Date: 2026-12-28 16:46:42.476919
 
 """
 
@@ -253,6 +253,56 @@ def upgrade() -> None:
             )
 
         op.create_table(
+            "multipart_exports",
+            sa.Column("id", sa.String(length=64), nullable=False),
+            sa.Column("owner_user_id", sa.Integer(), nullable=False),
+            sa.Column("multipart_model_id", sa.Integer(), nullable=False),
+            sa.Column("job_id", sa.String(), nullable=True),
+            sa.Column("name", sa.String(length=255), nullable=False),
+            sa.Column("request_json", sa.Text(), nullable=False),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.Column("expires_at", sa.DateTime(), nullable=False),
+            sa.ForeignKeyConstraint(
+                ["job_id"],
+                ["jobs.id"],
+                name=op.f("fk_multipart_exports_job_id_jobs"),
+                ondelete="SET NULL",
+            ),
+            sa.ForeignKeyConstraint(
+                ["multipart_model_id"],
+                ["multipart_models.id"],
+                name=op.f("fk_multipart_exports_multipart_model_id_multipart_models"),
+                ondelete="CASCADE",
+            ),
+            sa.ForeignKeyConstraint(
+                ["owner_user_id"],
+                ["users.id"],
+                name=op.f("fk_multipart_exports_owner_user_id_users"),
+                ondelete="CASCADE",
+            ),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_multipart_exports")),
+        )
+        with op.batch_alter_table("multipart_exports", schema=None) as batch_op:
+            batch_op.create_index(
+                batch_op.f("ix_multipart_exports_expires_at"),
+                ["expires_at"],
+                unique=False,
+            )
+            batch_op.create_index(
+                batch_op.f("ix_multipart_exports_job_id"), ["job_id"], unique=False
+            )
+            batch_op.create_index(
+                batch_op.f("ix_multipart_exports_multipart_model_id"),
+                ["multipart_model_id"],
+                unique=False,
+            )
+            batch_op.create_index(
+                "ix_multipart_exports_owner_created",
+                ["owner_user_id", "created_at"],
+                unique=False,
+            )
+
+        op.create_table(
             "print_requests",
             sa.Column("id", sa.Integer(), nullable=False),
             sa.Column("share_link_id", sa.Integer(), nullable=False),
@@ -350,14 +400,14 @@ def upgrade() -> None:
             )
             batch_op.create_check_constraint(
                 batch_op.f("ck_derivative_group_regenerations_definition_values"),
-                "definition IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+                "definition IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
             )
 
         with op.batch_alter_table("jobs", schema=None) as batch_op:
             batch_op.drop_constraint(batch_op.f("ck_jobs_kind_values"), type_="check")
             batch_op.create_check_constraint(
                 batch_op.f("ck_jobs_kind_values"),
-                "kind IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+                "kind IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
             )
 
         with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
@@ -427,7 +477,7 @@ def upgrade() -> None:
             )
             batch_op.create_check_constraint(
                 batch_op.f("ck_reconcile_cursors_source_values"),
-                "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
+                "source IN ('administration.audit', 'analytics.project', 'analytics.telemetry', 'analytics.telemetry_summary', 'analytics.insights', 'backups.automatic', 'backups.create', 'backups.retry_destination', 'backups.trash_gc', 'derivatives.canonical_3mf', 'derivatives.gcode', 'derivatives.mesh', 'derivatives.previews', 'derivatives.project_conversion', 'derivatives.plates', 'derivatives.project_profile', 'derivatives.toolpath', 'derivatives.viewer_mesh', 'derivatives.viewer_stl', 'identity.retention', 'inference.model_download', 'ingestion.archive_inspect', 'ingestion.archive_selection', 'ingestion.artifact_upload', 'ingestion.collection', 'ingestion.inbox_import', 'ingestion.inbox_resolve', 'ingestion.inbox_retention', 'ingestion.library_import', 'ingestion.upload', 'ingestion.upload_recovery', 'ingestion.url', 'ingestion.url_selection', 'ingestion.samples', 'ingestion.scratch_cleanup', 'library.export_cleanup', 'library.multipart_export', 'notifications.deliver', 'notifications.retention', 'printing.dispatch', 'printing.history_sync', 'printing.energy_retention', 'printing.energy', 'printing.settle', 'printing.slicer_queue', 'printing.backfill', 'printing.discover', 'search.caption', 'search.caption_queue', 'search.expand', 'search.generation', 'search.index', 'search.project', 'search.repair', 'sharing.request_retention', 'similarity.analyze', 'similarity.verify', 'sources.scan', 'storage.inventory', 'storage.migrate', 'work.housekeeping')",
             )
 
         with op.batch_alter_table("share_links", schema=None) as batch_op:
@@ -436,7 +486,7 @@ def upgrade() -> None:
                 sa.Column(
                     "include_descendants",
                     sa.Boolean(),
-                    server_default=sa.text("0"),
+                    server_default=sa.text("false"),
                     nullable=False,
                 )
             )
@@ -444,7 +494,7 @@ def upgrade() -> None:
                 sa.Column(
                     "allow_requests",
                     sa.Boolean(),
-                    server_default=sa.text("0"),
+                    server_default=sa.text("false"),
                     nullable=False,
                 )
             )
@@ -494,7 +544,7 @@ def downgrade() -> None:
     op.execute("DELETE FROM share_links WHERE collection_id IS NOT NULL")
     op.execute(
         "DELETE FROM reconcile_cursors "
-        "WHERE source IN ('printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+        "WHERE source IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
     )
     op.execute(
         "DELETE FROM notification_deliveries "
@@ -502,11 +552,11 @@ def downgrade() -> None:
     )
     op.execute(
         "DELETE FROM jobs "
-        "WHERE kind IN ('printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+        "WHERE kind IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
     )
     op.execute(
         "DELETE FROM derivative_group_regenerations "
-        "WHERE definition IN ('printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
+        "WHERE definition IN ('library.export_cleanup', 'library.multipart_export', 'printing.slicer_queue', 'printing.discover', 'sharing.request_retention')"
     )
     with _preserve_sqlite_triggers():
         with op.batch_alter_table("share_links", schema=None) as batch_op:
@@ -623,6 +673,13 @@ def downgrade() -> None:
             batch_op.drop_index(batch_op.f("ix_print_requests_closed_at"))
 
         op.drop_table("print_requests")
+        with op.batch_alter_table("multipart_exports", schema=None) as batch_op:
+            batch_op.drop_index("ix_multipart_exports_owner_created")
+            batch_op.drop_index(batch_op.f("ix_multipart_exports_multipart_model_id"))
+            batch_op.drop_index(batch_op.f("ix_multipart_exports_job_id"))
+            batch_op.drop_index(batch_op.f("ix_multipart_exports_expires_at"))
+
+        op.drop_table("multipart_exports")
         with op.batch_alter_table("slicer_print_requests", schema=None) as batch_op:
             batch_op.drop_index(
                 "ix_slicer_print_requests_waiting",

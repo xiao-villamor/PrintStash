@@ -1,5 +1,6 @@
 "use client";
 
+import { MultipartExportDownload } from "@/components/multipart-export-download";
 import { Button } from "@/components/ui/button";
 import { JobRetry } from "@/components/job-retry";
 import { StagedInputRecovery } from "@/components/staged-input-recovery";
@@ -87,6 +88,14 @@ export function TaskList({
   );
 }
 
+function withoutProgress(task: TaskItem): boolean {
+  return (
+    task.jobKind === "backups.create" ||
+    task.jobKind === "backups.automatic" ||
+    task.jobKind === "library.multipart_export"
+  );
+}
+
 function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void }) {
   useUiLocale();
   const { user } = useAuth();
@@ -156,6 +165,9 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               {uiText("Open Multipart Model")}
             </Link>
           )}
+          {task.status === "completed" && task.multipartExport && (
+            <MultipartExportDownload file={task.multipartExport} />
+          )}
           {task.importedDocuments?.map((document) => (
             <Link
               key={document.document_id}
@@ -208,8 +220,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             task.total == null &&
             !task.archiveUploading &&
             task.similarityRunId === undefined &&
-            task.jobKind !== "backups.create" &&
-            task.jobKind !== "backups.automatic" && (
+            !withoutProgress(task) && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {task.jobId || task.jobIds?.length
                   ? uiText("Discovering total… Safe to close this view.")
@@ -218,8 +229,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             )}
           {task.jobReason !== "derivative_group_disabled" &&
             (task.similarityRunId === undefined || task.status === "completed") &&
-            task.jobKind !== "backups.create" &&
-            task.jobKind !== "backups.automatic" && (
+            !withoutProgress(task) && (
               <div
                 role="progressbar"
                 aria-label={uiText("Progress")}

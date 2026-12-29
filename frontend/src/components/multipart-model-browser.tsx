@@ -1,5 +1,6 @@
 "use client";
 
+import { MultipartExportAction } from "@/components/multipart-export-action";
 import { ReadFailure } from "@/components/read-failure";
 import type { EditingBase } from "@/types/editing";
 
@@ -1429,12 +1430,11 @@ function MultipartDetail({ id }: { id: number }) {
           </div>
         ) : (
           <div className="flex w-full flex-wrap items-center gap-2 @min-[40rem]/multipart:w-auto">
+            <MultipartExportAction set={model} className="h-11 @min-[40rem]/multipart:h-9" />
             {canEdit && (
-              <>
-                <Button asChild size="sm" className="h-11 @min-[40rem]/multipart:h-9">
-                  <Link href={`/builds?multipart=${model.id}`}>{t("build.create")}</Link>
-                </Button>
-              </>
+              <Button asChild size="sm" className="h-11 @min-[40rem]/multipart:h-9">
+                <Link href={`/builds?multipart=${model.id}`}>{t("build.create")}</Link>
+              </Button>
             )}
           </div>
         )}

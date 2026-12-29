@@ -329,6 +329,8 @@ class JobKind(StrEnum):
     INGESTION_URL_SELECTION = "ingestion.url_selection"
     INGESTION_SAMPLES = "ingestion.samples"
     INGESTION_SCRATCH_CLEANUP = "ingestion.scratch_cleanup"
+    LIBRARY_EXPORT_CLEANUP = "library.export_cleanup"
+    LIBRARY_MULTIPART_EXPORT = "library.multipart_export"
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"

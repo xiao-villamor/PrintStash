@@ -30,7 +30,8 @@ POST_V2_IGNORED_FIELDS = {
 # Columns added after the released v6 contract that no library listing reads.
 # v6's UPDATE triggers compare an explicit column list, so these never advance
 # the browse revision. Feed holds and spool selection provenance belong to
-# fleet and printing. The command timestamps record dispatch evidence.
+# fleet and printing. The command timestamps record dispatch evidence, and the
+# start columns say when the dispatcher may take the job.
 POST_V6_TELEMETRY_FIELDS = {
     "printers": {
         "creality_url",
@@ -48,7 +49,10 @@ POST_V6_TELEMETRY_FIELDS = {
         "hold_reason_before_restore",
         "spool_selection_target",
         "last_run_before_start",
+        "latest_start_at",
+        "scheduled_start_at",
         "start_confirmed_at",
+        "start_mode",
         "start_requested_at",
     },
 }

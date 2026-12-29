@@ -15,7 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    false,
+    text,
     true,
 )
 from sqlalchemy.orm import Mapped, column_property
@@ -277,10 +277,12 @@ class ShareLink(SQLModel, table=True):
         ),
     )
     include_descendants: bool = Field(
-        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=text("false")),
     )
     allow_requests: bool = Field(
-        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=text("false")),
     )
     token_hash: str = Field(max_length=64, unique=True, index=True)
 

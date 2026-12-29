@@ -96,6 +96,8 @@ const JOB_LABELS = {
   "ingestion.url_selection": "Model page imports",
   "ingestion.samples": "Sample collection",
   "ingestion.scratch_cleanup": "Temporary import files",
+  "library.export_cleanup": "multipart.export.cleanupWork",
+  "library.multipart_export": "multipart.export.work",
   "notifications.deliver": "Notifications",
   "notifications.retention": "Notification history retention",
   "printing.dispatch": "Sending prints to printers",

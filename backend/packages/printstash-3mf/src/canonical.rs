@@ -14,11 +14,11 @@ use std::fmt::{self, Write as _};
 use std::io::{self, Read, Seek, Write};
 
 use zip::result::ZipError;
-use zip::write::SimpleFileOptions;
+use zip::write::{SimpleFileOptions, StreamWriter};
 
 use crate::contract::{CORE_NS, MODEL_RELATIONSHIP, RELATIONSHIPS_NS};
 use crate::scene::{Affine, IDENTITY};
-use crate::{Budget, Control, ReadError, Reason, Scene};
+use crate::{Budget, Control, ReadError, Reason, Resource, Scene};
 
 /// Why a package could not be written. The caller discards any bytes the
 /// sink already received.
@@ -162,49 +162,18 @@ pub fn write_scene(
     // facet before it becomes a scene.
     control.check()?;
 
-    let mut zip = zip::ZipWriter::new_stream(output);
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .compression_level(Some(COMPRESSION_LEVEL));
-    zip.start_file("[Content_Types].xml", options)?;
-    zip.write_all(TYPES.as_bytes())?;
-    zip.start_file(RELATIONSHIPS, options)?;
-    write!(
-        zip,
-        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{RELATIONSHIPS_NS}"><Relationship Id="rel0" Type="{MODEL_RELATIONSHIP}" Target="/{MODEL_PATH}"/></Relationships>"#
-    )?;
-
-    zip.start_file(MODEL_PATH, options)?;
-    let mut xml = Xml {
-        sink: &mut zip,
-        written: 0,
-        limit: budget.max_xml_bytes(),
-        line: String::new(),
-        scratch: String::new(),
-    };
-    xml.text(format_args!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><model xmlns="{CORE_NS}" unit="millimeter" xml:lang="en-US"><resources>"#
-    ))?;
+    let mut zip = open_package(output)?;
+    let mut xml = open_model(&mut zip, budget)?;
     for (resource, id) in scene.resources().iter().zip(1..) {
         let kind = resource.object_type().code();
-        xml.text(format_args!(
-            r#"<object id="{id}" type="{kind}"><mesh><vertices>"#
-        ))?;
-        for vertex in resource.vertices() {
-            control.tick()?;
-            xml.vertex(vertex, coordinates)?;
-        }
-        xml.text(format_args!("</vertices><triangles>"))?;
-        for [a, b, c] in resource.triangles() {
-            control.tick()?;
-            xml.text(format_args!(r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#))?;
-        }
-        xml.text(format_args!("</triangles></mesh></object>"))?;
+        xml.text(format_args!(r#"<object id="{id}" type="{kind}">"#))?;
+        xml.mesh(resource, coordinates, control)?;
+        xml.text(format_args!("</object>"))?;
     }
     xml.text(format_args!("</resources><build>"))?;
     for (&resource, transform) in scene.instance_resources().iter().zip(scene.transforms()) {
         control.tick()?;
-        xml.item(resource as usize + 1, transform)?;
+        xml.placement("item", resource as usize + 1, transform)?;
     }
     xml.text(format_args!("</build></model>"))?;
     control.check()?;
@@ -216,8 +185,43 @@ pub fn write_scene(
     })
 }
 
+/// Start a package: every part but the model, in their fixed order.
+pub(crate) fn open_package<W: Write>(output: W) -> Result<zip::ZipWriter<StreamWriter<W>>> {
+    let mut zip = zip::ZipWriter::new_stream(output);
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(COMPRESSION_LEVEL));
+    zip.start_file("[Content_Types].xml", options)?;
+    zip.write_all(TYPES.as_bytes())?;
+    zip.start_file(RELATIONSHIPS, options)?;
+    write!(
+        zip,
+        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{RELATIONSHIPS_NS}"><Relationship Id="rel0" Type="{MODEL_RELATIONSHIP}" Target="/{MODEL_PATH}"/></Relationships>"#
+    )?;
+    zip.start_file(MODEL_PATH, options)?;
+    Ok(zip)
+}
+
+/// Start the model part, up to and including `<resources>`.
+pub(crate) fn open_model<W: Write + Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    budget: Budget,
+) -> Result<Xml<'_, W>> {
+    let mut xml = Xml {
+        sink: zip,
+        written: 0,
+        limit: budget.max_xml_bytes(),
+        line: String::new(),
+        scratch: String::new(),
+    };
+    xml.text(format_args!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><model xmlns="{CORE_NS}" unit="millimeter" xml:lang="en-US"><resources>"#
+    ))?;
+    Ok(xml)
+}
+
 /// The model part's writer: counts what it writes against the XML ceiling.
-struct Xml<'a, W: Write + Seek> {
+pub(crate) struct Xml<'a, W: Write + Seek> {
     sink: &'a mut zip::ZipWriter<W>,
     written: u64,
     limit: u64,
@@ -226,7 +230,7 @@ struct Xml<'a, W: Write + Seek> {
 }
 
 impl<W: Write + Seek> Xml<'_, W> {
-    fn text(&mut self, text: fmt::Arguments<'_>) -> Result<()> {
+    pub(crate) fn text(&mut self, text: fmt::Arguments<'_>) -> Result<()> {
         self.line.clear();
         self.line
             .write_fmt(text)
@@ -256,9 +260,29 @@ impl<W: Write + Seek> Xml<'_, W> {
         self.flush_line()
     }
 
-    fn item(&mut self, id: usize, transform: &Affine) -> Result<()> {
+    pub(crate) fn mesh(
+        &mut self,
+        resource: &Resource,
+        coordinates: Coordinates,
+        control: &Control,
+    ) -> Result<()> {
+        self.text(format_args!("<mesh><vertices>"))?;
+        for vertex in resource.vertices() {
+            control.tick()?;
+            self.vertex(vertex, coordinates)?;
+        }
+        self.text(format_args!("</vertices><triangles>"))?;
+        for [a, b, c] in resource.triangles() {
+            control.tick()?;
+            self.text(format_args!(r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#))?;
+        }
+        self.text(format_args!("</triangles></mesh>"))
+    }
+
+    /// An `item` or `component`: one placement of the object `id`.
+    pub(crate) fn placement(&mut self, tag: &str, id: usize, transform: &Affine) -> Result<()> {
         self.line.clear();
-        write!(self.line, r#"<item objectid="{id}""#).expect("a String accepts text");
+        write!(self.line, r#"<{tag} objectid="{id}""#).expect("a String accepts text");
         if *transform != IDENTITY {
             self.line.push_str(r#" transform=""#);
             // Core spells the matrix by rows of the transposed 4x3 form:

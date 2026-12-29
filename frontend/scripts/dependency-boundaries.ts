@@ -110,6 +110,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "multipart",
     "printable",
     "printable-text",
+    "multipart-export",
     "provenance",
     "publish-design-version",
     "mutations",

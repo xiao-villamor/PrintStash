@@ -50,6 +50,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.ingestion.artifact_uploads import handoff
     from app.modules.ingestion.inbox import jobs as inbox_jobs
     from app.modules.ingestion.library_transfer import jobs as library_transfer_jobs
+    from app.modules.library.multipart_export import jobs as export_jobs
     from app.modules.notifications import notifications
     from app.modules.printing import attempt_backfill, slicer_queue
     from app.modules.printing import jobs as printing_jobs
@@ -92,6 +93,7 @@ def definitions() -> list[JobDefinition]:
         telemetry_jobs.definition(),
         thermal_jobs.definition(),
         *storage_jobs.definitions(),
+        *export_jobs.definitions(),
         *notifications.definitions(),
         *printing_jobs.definitions(),
         slicer_queue.definition(),

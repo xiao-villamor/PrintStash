@@ -9,7 +9,7 @@ use crate::contract::MAX_ARCHIVE_BYTES;
 use crate::measure::resource_integral;
 use crate::scene::{ObjectType, single_mesh};
 use crate::topology::{Closure, Edges};
-use crate::{Budget, Control, Interruption, ReadError, Reason};
+use crate::{Budget, Control, Interruption, ReadError, Reason, Scene};
 
 type Facet = [[f64; 3]; 3];
 const INVALID: ExportError = ExportError::InvalidStl;
@@ -114,6 +114,36 @@ pub fn export_stl(
     budget: Budget,
     control: &Control,
 ) -> Result<Written> {
+    let (vertices, faces, coordinates) = indexed(source, budget, control)?;
+    let _vertices = control.charge_for::<[f64; 3]>(vertices.len())?;
+    let _faces = control.charge_for::<[u32; 3]>(faces.len())?;
+    let is_model = if faces.len() < 4 {
+        false
+    } else {
+        let edges = Edges::new(&faces, control)?;
+        edges.closure() == Closure::Closed
+            && matches!(resource_integral(&vertices, &faces, &edges, control)?, Ok((value, _)) if value > 0.0)
+    };
+    let object_type = if is_model {
+        ObjectType::Model
+    } else {
+        ObjectType::Surface
+    };
+    let scene = single_mesh(object_type, vertices, faces);
+    write_scene(&scene, coordinates, output, budget, control)
+}
+
+/// Read an STL as a scene of one mesh placed once, with the precision its
+/// coordinates were stored in. An STL declares no object type, so the mesh is
+/// a `model` whether or not it closes; [`export_stl`] tells the two apart.
+pub fn read_stl(source: &[u8], budget: Budget, control: &Control) -> Result<(Scene, Coordinates)> {
+    let (vertices, faces, coordinates) = indexed(source, budget, control)?;
+    Ok((single_mesh(ObjectType::Model, vertices, faces), coordinates))
+}
+
+type Indexed = (Vec<[f64; 3]>, Vec<[u32; 3]>, Coordinates);
+
+fn indexed(source: &[u8], budget: Budget, control: &Control) -> Result<Indexed> {
     control.check()?;
     if source.len() as u64 > MAX_ARCHIVE_BYTES {
         return Err(ReadError::from(Reason::ArchiveResourceLimit).into());
@@ -178,24 +208,11 @@ pub fn export_stl(
     }
     drop(index);
     drop(map_memory);
+    vertices.shrink_to_fit();
     control.check()?;
-
-    let is_model = if faces.len() < 4 {
-        false
-    } else {
-        let edges = Edges::new(&faces, control)?;
-        edges.closure() == Closure::Closed
-            && matches!(resource_integral(&vertices, &faces, &edges, control)?, Ok((value, _)) if value > 0.0)
-    };
-    let object_type = if is_model {
-        ObjectType::Model
-    } else {
-        ObjectType::Surface
-    };
     let coordinates = match stl {
         Stl::Binary(_) => Coordinates::Float32,
         Stl::Ascii(_) => Coordinates::Float64,
     };
-    let scene = single_mesh(object_type, vertices, faces);
-    write_scene(&scene, coordinates, output, budget, control)
+    Ok((vertices, faces, coordinates))
 }

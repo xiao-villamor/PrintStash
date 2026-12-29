@@ -290,15 +290,18 @@ fn welded_volume(
     Ok((volume, count))
 }
 
-/// Measure a scene under one operation's resources.
-///
-/// Placed geometry is never materialised for extremes or per-resource
-/// volume; the global step allocates the welded scene only when requested,
-/// within its face budget, and reports a memory ceiling as
-/// [`NotEvaluated::MemoryLimit`] rather than failing the measurement.
-pub fn measure(scene: &Scene, topology: Topology, control: &Control) -> Result<Measurement> {
+/// The placed scene's axis-aligned bounds in millimetres, as [`measure`]
+/// reports them, without its volume work.
+pub fn bounds(scene: &Scene, control: &Control) -> Result<([f64; 3], [f64; 3])> {
     let _scene = control.charge(scene.footprint_bytes())?;
-    let referenced = Referenced::new(scene, control)?;
+    extremes(scene, &Referenced::new(scene, control)?, control)
+}
+
+fn extremes(
+    scene: &Scene,
+    referenced: &Referenced<'_>,
+    control: &Control,
+) -> Result<([f64; 3], [f64; 3])> {
     let mut minimum = [f64::INFINITY; 3];
     let mut maximum = [f64::NEG_INFINITY; 3];
     for (&at, t) in scene.instance_resources().iter().zip(scene.transforms()) {
@@ -322,6 +325,19 @@ pub fn measure(scene: &Scene, topology: Topology, control: &Control) -> Result<M
     if (0..3).any(|axis| !(maximum[axis] - minimum[axis]).is_finite()) {
         return Err(Reason::NumericRange.into());
     }
+    Ok((minimum, maximum))
+}
+
+/// Measure a scene under one operation's resources.
+///
+/// Placed geometry is never materialised for extremes or per-resource
+/// volume; the global step allocates the welded scene only when requested,
+/// within its face budget, and reports a memory ceiling as
+/// [`NotEvaluated::MemoryLimit`] rather than failing the measurement.
+pub fn measure(scene: &Scene, topology: Topology, control: &Control) -> Result<Measurement> {
+    let _scene = control.charge(scene.footprint_bytes())?;
+    let referenced = Referenced::new(scene, control)?;
+    let (minimum, maximum) = extremes(scene, &referenced, control)?;
     let mut volume = resource_volume(scene, control)?;
     let mut welded_vertices = None;
     if let (Volume::TopologyRequired, Topology::Global(budget)) = (volume, topology) {
