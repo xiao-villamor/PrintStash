@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import html
 import json
+import time
 from collections.abc import Callable
 from email.header import Header
 from typing import Any, cast
+from urllib.parse import quote_plus, urlsplit
 
 from .contracts import (
     NotificationEventType,
@@ -20,6 +23,8 @@ from .contracts import (
 # Kept configurable so consumers and contract tests can route Telegram traffic
 # through an egress proxy or fake Bot API.
 TELEGRAM_API_BASE = "https://api.telegram.org"
+BARK_SERVER = "https://api.day.app"
+WECOM_TEXT_BYTES = 2048
 
 NotificationContext = dict[str, Any]
 NotificationConfig = dict[str, Any]
@@ -55,6 +60,13 @@ _EVENT_NTFY: dict[NotificationEventType, tuple[str, str]] = {
     NotificationEventType.PRINT_FAILURE_SUSPECTED: ("high", "warning"),
     NotificationEventType.PRINTER_OFFLINE: ("high", "satellite"),
 }
+_BARK_TIME_SENSITIVE = frozenset(
+    {
+        NotificationEventType.PRINT_FAILED,
+        NotificationEventType.PRINT_FAILURE_SUSPECTED,
+        NotificationEventType.PRINTER_OFFLINE,
+    }
+)
 _EVENT_EMOJI: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_COMPLETED: "✅",
     NotificationEventType.PRINT_FAILED: "❌",
@@ -302,11 +314,150 @@ def render_ntfy(
     )
 
 
+def _links(context: NotificationContext) -> list[tuple[str, str]]:
+    return [
+        (label, url)
+        for label, url in (
+            ("Open print", _http_link(context, "job_url")),
+            ("View model", _http_link(context, "model_url")),
+        )
+        if url is not None
+    ]
+
+
+def render_bark(
+    context: NotificationContext,
+    config: NotificationConfig,
+) -> OutboundRequest:
+    """Render a Bark push, which opens the print when it is tapped."""
+    payload = {
+        "device_key": _require(config, "device_key", "bark"),
+        "title": _title(context),
+        "body": "\n".join(summary_lines(context)) or event_label(context),
+        "group": "PrintStash",
+        "level": (
+            "timeSensitive"
+            if _event_type(context) in _BARK_TIME_SENSITIVE
+            else "active"
+        ),
+    }
+    links = _links(context)
+    if links:
+        payload["url"] = links[0][1]
+    server = (config.get("server_url") or BARK_SERVER).rstrip("/")
+    return OutboundRequest(
+        method="POST",
+        url=f"{server}/push",
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        json=payload,
+    )
+
+
+def _robot_title(context: NotificationContext) -> str:
+    return f"PrintStash: {_title(context)}"
+
+
+def _robot_text(context: NotificationContext) -> str:
+    return "\n".join([_robot_title(context), *summary_lines(context)])
+
+
+def _robot_links(context: NotificationContext) -> str:
+    return "".join(f"\n{label}: {url}" for label, url in _links(context))
+
+
+def render_wecom(
+    context: NotificationContext,
+    config: NotificationConfig,
+) -> OutboundRequest:
+    """Render a WeCom group robot message as plain text.
+
+    Text also reaches members who read the group in WeChat. WeCom turns
+    ``<@name>`` into a mention, so a file or model name must not carry one.
+    """
+    links = _robot_links(context)
+    text = _robot_text(context).replace("<@", "< @").encode()
+    room = max(0, WECOM_TEXT_BYTES - len(links.encode()))
+    content = text[:room].decode(errors="ignore") + links
+    return OutboundRequest(
+        method="POST",
+        url=_require(config, "url", "wecom"),
+        headers={"Content-Type": "application/json"},
+        json={"msgtype": "text", "text": {"content": content}},
+    )
+
+
+def _signature(key: str, message: str) -> str:
+    digest = hmac.new(key.encode(), message.encode(), hashlib.sha256).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def render_feishu(
+    context: NotificationContext,
+    config: NotificationConfig,
+    *,
+    now: float | None = None,
+) -> OutboundRequest:
+    """Render a Feishu or Lark group robot message, signed when it has a secret."""
+    url = _require(config, "url", "feishu")
+    lines: list[list[dict[str, str]]] = [
+        [{"tag": "text", "text": line}] for line in summary_lines(context)
+    ]
+    lines.extend(
+        [{"tag": "a", "text": label, "href": link}] for label, link in _links(context)
+    )
+    payload: dict[str, Any] = {
+        "msg_type": "post",
+        "content": {
+            "post": {"zh_cn": {"title": _robot_title(context), "content": lines}}
+        },
+    }
+    secret = str(config.get("secret") or "").strip()
+    if secret:
+        timestamp = str(int(time.time() if now is None else now))
+        payload["timestamp"] = timestamp
+        payload["sign"] = _signature(f"{timestamp}\n{secret}", "")
+    return OutboundRequest(
+        method="POST",
+        url=url,
+        headers={"Content-Type": "application/json"},
+        json=payload,
+    )
+
+
+def render_dingtalk(
+    context: NotificationContext,
+    config: NotificationConfig,
+    *,
+    now: float | None = None,
+) -> OutboundRequest:
+    """Render a DingTalk group robot message, signed when it has a secret."""
+    url = _require(config, "url", "dingtalk")
+    secret = str(config.get("secret") or "").strip()
+    if secret:
+        timestamp = str(int((time.time() if now is None else now) * 1000))
+        sign = quote_plus(_signature(secret, f"{timestamp}\n{secret}"))
+        joint = "&" if urlsplit(url).query else "?"
+        url = f"{url}{joint}timestamp={timestamp}&sign={sign}"
+    return OutboundRequest(
+        method="POST",
+        url=url,
+        headers={"Content-Type": "application/json"},
+        json={
+            "msgtype": "text",
+            "text": {"content": _robot_text(context) + _robot_links(context)},
+        },
+    )
+
+
 RENDERERS: dict[NotificationTarget, Renderer] = {
     NotificationTarget.WEBHOOK: render_webhook,
     NotificationTarget.DISCORD: render_discord,
     NotificationTarget.TELEGRAM: render_telegram,
     NotificationTarget.NTFY: render_ntfy,
+    NotificationTarget.BARK: render_bark,
+    NotificationTarget.WECOM: render_wecom,
+    NotificationTarget.FEISHU: render_feishu,
+    NotificationTarget.DINGTALK: render_dingtalk,
 }
 
 

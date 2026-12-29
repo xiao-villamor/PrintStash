@@ -3,9 +3,14 @@
 Each target carries an image differently, and some deployments carry none: a
 self-hosted ntfy without an attachment cache refuses the request. The caller
 keeps the original text request and sends it when the one built here fails.
+
+WeCom has no message with both, so its picture follows the text on its own. Bark
+and the Feishu and DingTalk robots take a picture only from a public address or
+an app upload, which a self-hosted PrintStash does not have.
 """
 
 import base64
+import hashlib
 import json
 from dataclasses import dataclass, replace
 from typing import Any, assert_never, cast
@@ -13,6 +18,7 @@ from typing import Any, assert_never, cast
 from .contracts import NotificationTarget, OutboundRequest
 
 TELEGRAM_CAPTION_LIMIT = 1024
+WECOM_IMAGE_BYTES = 2 * 1024 * 1024
 _MESSAGE_TYPE = "content-type"
 
 
@@ -95,10 +101,50 @@ def attach_photo(
             return _telegram(request, photo)
         case NotificationTarget.NTFY:
             return _ntfy(request, photo)
-        case NotificationTarget.WEBHOOK:
+        case (
+            NotificationTarget.WEBHOOK
+            | NotificationTarget.BARK
+            | NotificationTarget.WECOM
+            | NotificationTarget.FEISHU
+            | NotificationTarget.DINGTALK
+        ):
             return None
         case _:
             assert_never(target)
 
 
-__all__ = ["TELEGRAM_CAPTION_LIMIT", "NotificationPhoto", "attach_photo"]
+def takes_photo(target: NotificationTarget) -> bool:
+    """Whether a channel of this target can show, or describe, a photo."""
+    return target not in {
+        NotificationTarget.BARK,
+        NotificationTarget.FEISHU,
+        NotificationTarget.DINGTALK,
+    }
+
+
+def photo_message(
+    target: NotificationTarget, request: OutboundRequest, photo: NotificationPhoto
+) -> OutboundRequest | None:
+    """A second message with only the photo, for a target that needs one."""
+    if target is not NotificationTarget.WECOM or len(photo.content) > WECOM_IMAGE_BYTES:
+        return None
+    return replace(
+        request,
+        json={
+            "msgtype": "image",
+            "image": {
+                "base64": base64.b64encode(photo.content).decode("ascii"),
+                "md5": hashlib.md5(photo.content, usedforsecurity=False).hexdigest(),
+            },
+        },
+    )
+
+
+__all__ = [
+    "TELEGRAM_CAPTION_LIMIT",
+    "WECOM_IMAGE_BYTES",
+    "NotificationPhoto",
+    "attach_photo",
+    "photo_message",
+    "takes_photo",
+]

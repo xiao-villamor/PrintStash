@@ -27895,6 +27895,7 @@
           "render_failed",
           "blocked_host",
           "http",
+          "refused",
           "timeout",
           "unreachable",
           "transport",
@@ -27943,7 +27944,11 @@
           "webhook",
           "discord",
           "telegram",
-          "ntfy"
+          "ntfy",
+          "bark",
+          "wecom",
+          "feishu",
+          "dingtalk"
         ],
         "title": "NotificationTarget",
         "type": "string"

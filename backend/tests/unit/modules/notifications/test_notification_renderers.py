@@ -231,6 +231,10 @@ class TestRaises:
             (NotificationTarget.DISCORD, {}),
             (NotificationTarget.TELEGRAM, {"bot_token": "t"}),  # missing chat_id
             (NotificationTarget.NTFY, {}),
+            (NotificationTarget.BARK, {}),
+            (NotificationTarget.WECOM, {}),
+            (NotificationTarget.FEISHU, {}),
+            (NotificationTarget.DINGTALK, {}),
         ],
     )
     def test_missing_required_config_raises(self, target, config):
