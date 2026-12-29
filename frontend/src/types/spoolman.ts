@@ -111,7 +111,6 @@ export interface SpoolmanConsumptionReceipt extends EditingBase {
   printer_name: string;
   spool_id: number;
   grams: number;
-  /** The printer measured the grams, or they come from the slicer. */
   basis: "measured" | "estimated";
   state: "applied" | "needs_review" | "reconciled";
   reason: SpoolmanConsumptionReason;

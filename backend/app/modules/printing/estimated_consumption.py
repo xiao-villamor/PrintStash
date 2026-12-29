@@ -427,13 +427,17 @@ def _current_client() -> SpoolmanClient | None:
 
 
 def _charge(ctx: JobContext) -> None:
+    """Send what a print owes, one spool at a time.
+
+    Each spool is read first, so a Spoolman that is down fails the step before
+    the claim uses up the only request that spool gets.
+    """
     attempt_id = _attempt_id(ctx.subject_key)
     _weigh_stopped_print(attempt_id)
     charged = 0
     for spool_id in _waiting_spools(attempt_id):
         client = _current_client()
         if client is not None:
-            # Asking first keeps a stopped Spoolman from using up the one request.
             run_async(client.get_spool(spool_id))
         charge = _claim(attempt_id, spool_id)
         if charge is None:

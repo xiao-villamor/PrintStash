@@ -64,7 +64,12 @@ class SpoolConsumptionBasis(StrEnum):
     MEASURED = "measured"
     """The length the printer reported for the run. One receipt covers the print."""
     ESTIMATED = "estimated"
-    """The slicer's weight, for a printer that measures nothing. One per spool."""
+    """The slicer's weight, for a printer that measures nothing. One per spool.
+
+    It belongs to one execution of its job. For a print that stopped early it
+    keeps the last layer and the planned grams of each filament the spool feeds,
+    until its grams are worked out from the toolpath.
+    """
 
 
 class SpoolConsumptionReceipt(SQLModel, table=True):
@@ -137,12 +142,9 @@ class SpoolConsumptionReceipt(SQLModel, table=True):
             server_default=SpoolConsumptionBasis.MEASURED.value,
         ),
     )
-    # The execution an estimate belongs to. A retry reuses the job, not this.
     production_attempt_id: int | None = Field(
         default=None, foreign_key="production_attempts.id", ondelete="SET NULL"
     )
-    # A print that stopped early: its last layer, and the planned grams of each
-    # filament this spool feeds, from which the grams are worked out again.
     stopped_layer: int | None = None
     planned_tools_g: dict[str, float] | None = Field(
         default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
