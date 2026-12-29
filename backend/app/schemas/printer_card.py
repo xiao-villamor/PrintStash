@@ -1,19 +1,6 @@
-"""Light, speed and the memory card of a Bambu printer."""
+"""The memory card of a Bambu printer."""
 
-from printstash_core.printers.bambu_device import SpeedProfile
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
-
-
-class SetLight(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    on: StrictBool
-
-
-class SetSpeedProfile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    profile: SpeedProfile
+from pydantic import BaseModel, Field
 
 
 class CardFileRead(BaseModel):

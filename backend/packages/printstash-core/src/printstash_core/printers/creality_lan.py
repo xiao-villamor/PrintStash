@@ -409,6 +409,21 @@ class CrealityLanClient(MonitoringClient):
         async with aclosing(self._stream()) as stream:
             return {"result": {"status": await anext(stream)}}
 
+    async def model_code(self) -> str | None:
+        try:
+            async with (
+                asyncio.timeout(self._timeout),
+                self._connection(self._timeout) as socket,
+            ):
+                greeting = await _receive(socket)
+        except TimeoutError:
+            raise ProviderError("creality_timeout", code="provider_timeout") from None
+        except WebSocketException, OSError, ValueError:
+            raise ProviderError(
+                "creality_transport_error", code="provider_transport_error"
+            ) from None
+        return _identifier(greeting.get("model"))
+
     async def subscribe_status(
         self,
         on_status: Callable[[dict[str, Any]], Awaitable[None]],

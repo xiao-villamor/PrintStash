@@ -19,6 +19,11 @@ export const SHARED_PRINTER_CONTRACT = {
     "material_state",
     "print_history"
   ],
+  "controls": [
+    "light",
+    "speed_profile",
+    "skip_object"
+  ],
   "printArtifactFormats": [
     "gcode_text",
     "bgcode_binary"
@@ -42,6 +47,9 @@ export const SHARED_PRINTER_CONTRACT = {
         "printer_config",
         "material_state",
         "print_history"
+      ],
+      "controls": [
+        "skip_object"
       ],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
@@ -81,6 +89,10 @@ export const SHARED_PRINTER_CONTRACT = {
         "list_files",
         "delete_file",
         "material_state"
+      ],
+      "controls": [
+        "light",
+        "speed_profile"
       ],
       "supportNotes": [
         "Raw G-code controls and measured filament consumption are unavailable."
@@ -123,6 +135,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "delete_file",
         "server_info"
       ],
+      "controls": [],
       "supportNotes": [
         "Raw G-code controls and measured filament consumption are unavailable."
       ],
@@ -179,6 +192,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "print_history"
       ],
+      "controls": [],
       "supportNotes": [
         "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
         "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
@@ -233,6 +247,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "print_history"
       ],
+      "controls": [],
       "supportNotes": [
         "Raw G-code controls and measured filament consumption are unavailable.",
         "Print history keeps only the latest run of each file, and counts a cancel as a failure."
@@ -261,6 +276,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -290,6 +306,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -307,6 +324,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -331,6 +349,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "live_status",
         "print_history"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -348,6 +367,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "capabilities": [
         "live_status"
       ],
+      "controls": [],
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
       "refusesStartOverPrint": false,
@@ -377,81 +397,11 @@ export const SHARED_PRINTER_CONTRACT = {
       "description": "Generic Klipper printer using Moonraker."
     },
     {
-      "value": "elegoo_neptune4",
+      "value": "anycubic_rinkhals",
       "provider": "moonraker",
-      "variant": "elegoo_neptune4",
-      "label": "Elegoo Neptune 4 family",
-      "description": "Neptune 4, Pro, Plus, or Max using its Moonraker service."
-    },
-    {
-      "value": "sovol_sv08",
-      "provider": "moonraker",
-      "variant": "sovol_sv08",
-      "label": "Sovol SV08 family",
-      "description": "SV08 and SV08 MAX using Moonraker."
-    },
-    {
-      "value": "sovol_sv06_ace",
-      "provider": "moonraker",
-      "variant": "sovol_sv06_ace",
-      "label": "Sovol SV06 ACE family",
-      "description": "SV06 ACE and SV06 Plus ACE using Moonraker."
-    },
-    {
-      "value": "sovol_zero",
-      "provider": "moonraker",
-      "variant": "sovol_zero",
-      "label": "Sovol Zero",
-      "description": "Connect to the Sovol Zero Moonraker service."
-    },
-    {
-      "value": "snapmaker_u1",
-      "provider": "moonraker",
-      "variant": "snapmaker_u1",
-      "label": "Snapmaker U1",
-      "description": "Moonraker connection with total filament use across tools."
-    },
-    {
-      "value": "ratrig_ratos",
-      "provider": "moonraker",
-      "variant": "ratrig_ratos",
-      "label": "RatRig with RatOS",
-      "description": "Connect to Moonraker on a RatOS printer."
-    },
-    {
-      "value": "voron_moonraker",
-      "provider": "moonraker",
-      "variant": "voron_moonraker",
-      "label": "Voron with Moonraker",
-      "description": "Requires a running Moonraker service."
-    },
-    {
-      "value": "prusalink",
-      "provider": "prusalink",
-      "variant": null,
-      "label": "PrusaLink",
-      "description": "Local Prusa FDM connection."
-    },
-    {
-      "value": "octoprint",
-      "provider": "octoprint",
-      "variant": null,
-      "label": "OctoPrint",
-      "description": "Local OctoPrint/OctoPi instance using an API key."
-    },
-    {
-      "value": "elegoo_centauri_carbon",
-      "provider": "elegoo_centauri",
-      "variant": "elegoo_centauri_carbon",
-      "label": "Elegoo Centauri Carbon",
-      "description": "Local SDCP monitoring, controls and file upload."
-    },
-    {
-      "value": "elegoo_centauri_carbon_2",
-      "provider": "elegoo_centauri",
-      "variant": "elegoo_centauri_carbon_2",
-      "label": "Elegoo Centauri Carbon 2",
-      "description": "Local MQTT monitoring and controls; enable LAN Only on printer first."
+      "variant": "anycubic_rinkhals",
+      "label": "Anycubic with Rinkhals",
+      "description": "Kobra printers with Rinkhals installed. Stock firmware cannot connect."
     },
     {
       "value": "bambu_lan",
@@ -459,6 +409,13 @@ export const SHARED_PRINTER_CONTRACT = {
       "variant": null,
       "label": "Bambu LAN",
       "description": "Local-network connection using serial and access code."
+    },
+    {
+      "value": "creality_k2",
+      "provider": "moonraker",
+      "variant": "creality_k2",
+      "label": "Creality K2 family",
+      "description": "K2, K2 Pro and K2 Plus with stock firmware, no root. Port 7125 or 4408."
     },
     {
       "value": "creality_lan",
@@ -475,11 +432,95 @@ export const SHARED_PRINTER_CONTRACT = {
       "description": "Local monitoring through Duet Software Framework in SBC mode."
     },
     {
+      "value": "elegoo_centauri_carbon",
+      "provider": "elegoo_centauri",
+      "variant": "elegoo_centauri_carbon",
+      "label": "Elegoo Centauri Carbon",
+      "description": "Local SDCP monitoring, controls and file upload."
+    },
+    {
+      "value": "elegoo_centauri_carbon_2",
+      "provider": "elegoo_centauri",
+      "variant": "elegoo_centauri_carbon_2",
+      "label": "Elegoo Centauri Carbon 2",
+      "description": "Local MQTT monitoring and controls; enable LAN Only on printer first."
+    },
+    {
+      "value": "elegoo_neptune4",
+      "provider": "moonraker",
+      "variant": "elegoo_neptune4",
+      "label": "Elegoo Neptune 4 family",
+      "description": "Neptune 4, Pro, Plus, or Max using its Moonraker service."
+    },
+    {
       "value": "flashforge",
       "provider": "flashforge",
       "variant": null,
       "label": "Flashforge",
       "description": "Local monitoring for Adventurer 5M, 5M Pro, AD5X, Creator 5 and Creator 5 Pro."
+    },
+    {
+      "value": "octoprint",
+      "provider": "octoprint",
+      "variant": null,
+      "label": "OctoPrint",
+      "description": "Local OctoPrint/OctoPi instance using an API key."
+    },
+    {
+      "value": "prusalink",
+      "provider": "prusalink",
+      "variant": null,
+      "label": "PrusaLink",
+      "description": "Local Prusa FDM connection."
+    },
+    {
+      "value": "qidi",
+      "provider": "moonraker",
+      "variant": "qidi",
+      "label": "QIDI",
+      "description": "QIDI printers with stock firmware. Choose the printer model below."
+    },
+    {
+      "value": "raise3d",
+      "provider": "raise3d",
+      "variant": null,
+      "label": "Raise3D",
+      "description": "Local monitoring for Pro2 with the RaiseTouch developer API enabled."
+    },
+    {
+      "value": "ratrig_ratos",
+      "provider": "moonraker",
+      "variant": "ratrig_ratos",
+      "label": "RatRig with RatOS",
+      "description": "Connect to Moonraker on a RatOS printer."
+    },
+    {
+      "value": "snapmaker_u1",
+      "provider": "moonraker",
+      "variant": "snapmaker_u1",
+      "label": "Snapmaker U1",
+      "description": "Moonraker connection with total filament use across tools."
+    },
+    {
+      "value": "sovol_sv06_ace",
+      "provider": "moonraker",
+      "variant": "sovol_sv06_ace",
+      "label": "Sovol SV06 ACE family",
+      "description": "SV06 ACE and SV06 Plus ACE using Moonraker."
+    },
+    {
+      "value": "sovol_sv08",
+      "provider": "moonraker",
+      "variant": "sovol_sv08",
+      "label": "Sovol SV08 family",
+      "description": "SV08 and SV08 MAX using Moonraker."
+    },
+    {
+      "value": "sovol_zero",
+      "provider": "moonraker",
+      "variant": "sovol_zero",
+      "label": "Sovol Zero",
+      "description": "Connect to the Sovol Zero Moonraker service."
     },
     {
       "value": "ultimaker",
@@ -489,16 +530,17 @@ export const SHARED_PRINTER_CONTRACT = {
       "description": "Local monitoring for UltiMaker 3, 3 Extended and S5."
     },
     {
-      "value": "raise3d",
-      "provider": "raise3d",
-      "variant": null,
-      "label": "Raise3D",
-      "description": "Local monitoring for Pro2 with the RaiseTouch developer API enabled."
+      "value": "voron_moonraker",
+      "provider": "moonraker",
+      "variant": "voron_moonraker",
+      "label": "Voron with Moonraker",
+      "description": "Requires a running Moonraker service."
     }
   ]
 } as const;
 
 export type SharedPrinterProviderId = keyof typeof SHARED_PRINTER_CONTRACT.providers;
 export type SharedPrinterCapability = (typeof SHARED_PRINTER_CONTRACT.capabilities)[number];
+export type SharedPrinterControl = (typeof SHARED_PRINTER_CONTRACT.controls)[number];
 export type SharedPrintArtifactFormat = (typeof SHARED_PRINTER_CONTRACT.printArtifactFormats)[number];
 export type SharedPrinterSetupOption = (typeof SHARED_PRINTER_CONTRACT.setupOptions)[number];

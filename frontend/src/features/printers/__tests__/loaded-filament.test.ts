@@ -9,7 +9,7 @@ import type { MaterialSlotRead } from "@/types";
 const petg = { toolIndex: 0, materialType: "PETG", colorHex: "#000000" };
 
 const slot = (position: string, over: Partial<MaterialSlotRead> = {}) =>
-  aMaterialSlot({ slot_key: `creality_cfs:1:${position}`, ...over });
+  aMaterialSlot({ slot_key: `ams:0:${position}`, source: "bambu_ams", ...over });
 const blackPetg = slot("A", { material_type: "PETG", color_hex: "#000000" });
 const whitePetg = slot("B", { material_type: "PETG", color_hex: "#FFFFFF" });
 const pla = slot("C", { material_type: "PLA", color_hex: "#000000" });
@@ -48,12 +48,43 @@ describe("loadedFilament", () => {
   });
 
   it.each([
-    ["spools without a material, as a QIDI Box reports", [slot("A"), empty]],
+    ["spools without a material", [slot("A"), empty]],
     ["only unknown slots", [unknown]],
     ["the needed material in a stale report", [{ ...blackPetg, stale: true }]],
     ["an empty slot in a stale report", [{ ...empty, stale: true }]],
   ])("stays unconfirmed with %s", (_case, slots) => {
     expect(loadedFilament(petg, slots)).toBe("unconfirmed");
+  });
+
+  it("takes a person's word for a slot", () => {
+    expect(loadedFilament(petg, [{ ...blackPetg, source: "manual" }])).toBe("reported");
+  });
+
+  describe.each([
+    "creality_cfs",
+    "qidi_box",
+    "snapmaker_u1",
+    "happy_hare",
+    "moonraker_lanes",
+    "flashforge_station",
+  ] satisfies MaterialSlotRead["source"][])("with a %s station", (source) => {
+    it.each([
+      ["the needed material", blackPetg],
+      ["another material", pla],
+      ["an empty slot", empty],
+    ])("stays unconfirmed with %s", (_case, held) => {
+      expect(loadedFilament(petg, [{ ...held, source }])).toBe("unconfirmed");
+    });
+  });
+
+  it("finds a person's spool beside a station", () => {
+    const station = { ...pla, source: "creality_cfs" as const };
+    expect(loadedFilament(petg, [station, { ...blackPetg, source: "manual" }])).toBe("reported");
+  });
+
+  it("does not call a filament missing while a station may hold it", () => {
+    const station = { ...blackPetg, source: "snapmaker_u1" as const };
+    expect(loadedFilament(petg, [station, { ...empty, source: "manual" }])).toBe("unconfirmed");
   });
 
   describe("on a printer with several fed tools", () => {

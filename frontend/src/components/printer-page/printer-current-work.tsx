@@ -14,11 +14,12 @@ import {
   PrintStageLine,
   useObservedText,
 } from "@/features/printers/observed";
+import { SkipObject, SkippedObjects } from "@/features/printers/objects";
 import { finiteReading } from "@/features/printers/telemetry";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
-import { knownUiText, uiText } from "@/lib/locale";
+import { knownUiText, uiMessage, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -164,6 +165,22 @@ function PrintProgress({
   );
 }
 
+function LastPrint({
+  job,
+  photo,
+}: {
+  job: NonNullable<PrinterWork["last"]>;
+  photo: ReturnType<typeof finishPhotoOf>;
+}) {
+  if (!photo && !job.can_review && !job.review) return null;
+  return (
+    <div className="printer-current-work-row flex flex-wrap items-center gap-3">
+      <PrintPhoto photo={photo} className="w-32" />
+      <PrintReviewControl key={job.id} job={job} modelId={job.model_id} variant="prompt" />
+    </div>
+  );
+}
+
 /**
  * The job on the machine, the one before it and the one after, with what may be done now.
  * Progress uses whichever clocks and counters the provider reports.
@@ -227,6 +244,7 @@ export function PrinterCurrentWork({
             </p>
           )}
           {activeState && <PrintStageLine snapshot={telemetry.snapshot} />}
+          {activeState && <SkippedObjects snapshot={telemetry.snapshot} />}
           {finished && (
             <p className="break-words text-xs text-muted-foreground">
               {uiText("Last job")} · {lastTitle} · {knownUiText(finished.state)}
@@ -234,6 +252,16 @@ export function PrinterCurrentWork({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <SkipObject
+            printer={printer}
+            snapshot={telemetry.snapshot}
+            printing={activeState !== null}
+            disabled={!availability.connected || commands.busy}
+            sending={commands.pending === "skip-object"}
+            run={(command, report) =>
+              void commands.run("skip-object", command, uiMessage("Object skipped"), report)
+            }
+          />
           {activeState ? (
             <PrintControls
               capabilities={capabilities}
@@ -253,17 +281,7 @@ export function PrinterCurrentWork({
           )}
         </div>
       </div>
-      {finished && (lastPhoto || finished.can_review || finished.review) && (
-        <div className="printer-current-work-row flex flex-wrap items-center gap-3">
-          <PrintPhoto photo={lastPhoto} className="w-32" />
-          <PrintReviewControl
-            key={finished.id}
-            job={finished}
-            modelId={finished.model_id}
-            variant="prompt"
-          />
-        </div>
-      )}
+      {finished && <LastPrint job={finished} photo={lastPhoto} />}
       {activeState && availability.readOnly && (
         <p className="break-words text-xs text-muted-foreground">
           {knownUiText("bambu_developer_mode_off")}

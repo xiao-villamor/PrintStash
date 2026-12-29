@@ -8,20 +8,29 @@ valid.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 
-from sqlmodel import Session, select
+from printstash_core.printers.material_stations import (
+    StationReport,
+    StationSlots,
+    StationUnread,
+)
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
+    MaterialPresenceBasis,
     MaterialSlotState,
     MaterialSource,
+    Printer,
     PrinterMaterialSlot,
     PrinterProvider,
     PrinterTool,
 )
 from app.db.session import SessionFactory
 from app.modules.printing import spool_consumption
+from app.modules.printing.materials import STATION_SOURCES
 from app.modules.printing.printer_reports import reported_text
 
 
@@ -32,24 +41,17 @@ def record_material_report(
     tools: list[object] | None = None,
     *,
     provider: PrinterProvider | None = None,
-    source: MaterialSource | None = None,
 ) -> bool:
     """Record one provider report, or return False when it does not apply."""
     with session_factory.session() as session:
-        printer = spool_consumption.lock_printer(session, printer_id)
-        if (
-            printer is None
-            or printer.deleted_at is not None
-            or not printer.provider_material_sync_enabled
-            or (provider is not None and printer.provider != provider)
-        ):
+        printer = _reporting_printer(session, printer_id, provider)
+        if printer is None:
             return False
-        if source is None:
-            source = (
-                MaterialSource.BAMBU_AMS
-                if printer.provider == PrinterProvider.BAMBU_LAN
-                else MaterialSource.MOONRAKER_SPOOLMAN
-            )
+        source = (
+            MaterialSource.BAMBU_AMS
+            if printer.provider == PrinterProvider.BAMBU_LAN
+            else MaterialSource.MOONRAKER_SPOOLMAN
+        )
         existing = {
             row.slot_key: row
             for row in session.exec(
@@ -69,12 +71,78 @@ def record_material_report(
         return True
 
 
+def record_station_report(
+    session_factory: SessionFactory,
+    printer_id: int,
+    report: StationReport,
+    *,
+    provider: PrinterProvider | None = None,
+) -> bool:
+    """Record what one printer said about its material station.
+
+    A printer has one station, so the slots of any other one leave with this
+    report. An unread station keeps its slots without a current observation,
+    which every reader treats as stale.
+    """
+    with session_factory.session() as session:
+        printer = _reporting_printer(session, printer_id, provider)
+        if printer is None:
+            return False
+        rows = session.exec(
+            select(PrinterMaterialSlot).where(
+                PrinterMaterialSlot.printer_id == printer_id,
+                col(PrinterMaterialSlot.source).in_(STATION_SOURCES),
+            )
+        ).all()
+        now = utcnow()
+        facts_changed = False
+        if isinstance(report, StationUnread):
+            for row in rows:
+                facts_changed |= row.observed_at is not None
+                row.observed_at = None
+                session.add(row)
+        else:
+            source, slots = (
+                (MaterialSource(report.station.value), list(report.slots))
+                if isinstance(report, StationSlots)
+                else (None, [])
+            )
+            for row in rows:
+                if row.source != source:
+                    facts_changed = True
+                    session.delete(row)
+            if source is not None:
+                existing = {row.slot_key: row for row in rows if row.source == source}
+                facts_changed |= _record_slots(
+                    session, printer_id, source, existing, slots, now
+                )
+        if facts_changed:
+            printer.updated_at = now
+        session.commit()
+        return True
+
+
+def _reporting_printer(
+    session: Session, printer_id: int, provider: PrinterProvider | None
+) -> Printer | None:
+    """The locked printer, or None when a report may not be recorded for it."""
+    printer = spool_consumption.lock_printer(session, printer_id)
+    if (
+        printer is None
+        or printer.deleted_at is not None
+        or not printer.provider_material_sync_enabled
+        or (provider is not None and printer.provider != provider)
+    ):
+        return None
+    return printer
+
+
 def _record_slots(
     session: Session,
     printer_id: int,
     source: MaterialSource,
     existing: dict[str, PrinterMaterialSlot],
-    slots: list[object],
+    slots: Sequence[object],
     now: datetime,
 ) -> bool:
     facts_changed = False
@@ -82,8 +150,10 @@ def _record_slots(
     for item in slots:
         if not isinstance(item, dict):
             continue
-        if source in (MaterialSource.MOONRAKER_SPOOLMAN, MaterialSource.QIDI_BOX):
-            item = _spool_reference(item, source)
+        if source == MaterialSource.MOONRAKER_SPOOLMAN:
+            item = _spool_reference(item)
+        elif source in STATION_SOURCES:
+            item = {**item, "spool_id": _external_number(item)}
         slot_key = str(item.get("slot_key") or "").strip()
         if not slot_key:
             continue
@@ -112,15 +182,18 @@ def _record_slots(
     return facts_changed
 
 
-def _spool_reference(item: dict, source: MaterialSource) -> dict:
-    """Keep only the spool number a Klipper printer can vouch for."""
+def _external_number(item: dict) -> int | None:
     number = item.get("external_spool_id")
+    return number if type(number) is int and number > 0 else None
+
+
+def _spool_reference(item: dict) -> dict:
+    """Keep only the spool number Moonraker can vouch for."""
     return {
         "slot_key": item.get("slot_key"),
         "label": item.get("label"),
         "tool_key": item.get("tool_key"),
-        "state": item.get("state") if source == MaterialSource.QIDI_BOX else None,
-        "spool_id": number if type(number) is int and number > 0 else None,
+        "spool_id": _external_number(item),
     }
 
 
@@ -132,6 +205,9 @@ def _fill_slot(row: PrinterMaterialSlot, slot_key: str, item: dict) -> None:
         MaterialSlotState(raw_state)
         if raw_state in {state.value for state in MaterialSlotState}
         else MaterialSlotState.UNKNOWN
+    )
+    row.presence_basis = MaterialPresenceBasis(
+        item.get("presence_basis", MaterialPresenceBasis.UNKNOWN)
     )
     row.material_type = (
         str(item["material_type"]).strip() if item.get("material_type") else None

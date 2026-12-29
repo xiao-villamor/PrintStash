@@ -8,8 +8,8 @@ import { aMaterialSlot } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { MaterialSlotRead } from "@/types";
 
-const cfs = (position: string, over: Partial<MaterialSlotRead> = {}) =>
-  aMaterialSlot({ slot_key: `creality_cfs:1:${position}`, ...over });
+const spool = (position: string, over: Partial<MaterialSlotRead> = {}) =>
+  aMaterialSlot({ slot_key: `holder-${position}`, source: "manual", ...over });
 const ready = (materialType: string | null): FilamentNeedsRead => ({
   status: "ready",
   scope: "file",
@@ -33,7 +33,7 @@ async function show(read: FilamentNeedsRead, slots: MaterialSlotRead[]) {
 
 describe("FilamentNeeds", () => {
   it("stays silent about a material the printer reports", async () => {
-    await show(ready("PLA"), [cfs("A", { material_type: "PLA" })]);
+    await show(ready("PLA"), [spool("A", { material_type: "PLA" })]);
     expect(screen.getByRole("listitem")).toHaveTextContent(/^Filament 11PLA$/);
   });
 
@@ -48,10 +48,16 @@ describe("FilamentNeeds", () => {
     expect(screen.getAllByText("Loaded material not confirmed.")).toHaveLength(1);
   });
 
+  it("calls no filament missing when only a station names another material", async () => {
+    await show(ready("PETG"), [aMaterialSlot({ source: "creality_cfs", material_type: "PLA" })]);
+    expect(screen.getByRole("listitem")).toHaveTextContent(/^Filament 11PETG$/);
+    expect(screen.getByText("Loaded material not confirmed.")).toBeVisible();
+  });
+
   it("marks the one filament a tool cannot confirm", async () => {
     const slots = [
-      cfs("A", { material_type: "PLA", tool_key: "tool0" }),
-      cfs("B", { material_type: "PLA", tool_key: "tool1" }),
+      spool("A", { material_type: "PLA", tool_key: "tool0" }),
+      spool("B", { material_type: "PLA", tool_key: "tool1" }),
     ];
     const need = { materialType: "PLA", colorHex: null, weightG: null };
     const read: FilamentNeedsRead = {
@@ -70,7 +76,7 @@ describe("FilamentNeeds", () => {
   });
 
   it("names a filament whose material the file leaves out", async () => {
-    await show(ready(null), [cfs("A", { material_type: "PLA" })]);
+    await show(ready(null), [spool("A", { material_type: "PLA" })]);
     expect(screen.getByRole("listitem")).toHaveTextContent(/^Filament 11Material unknown$/);
   });
 

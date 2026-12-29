@@ -205,3 +205,23 @@ class TestDecryptSecret:
         db_session.refresh(printer)
 
         assert printer.api_key == "legacy-secret"
+
+
+class TestSecretDigest:
+    def test_repeats_for_the_same_value(self) -> None:
+        digest = secrets_mod.secret_digest("check-code")
+
+        assert digest == secrets_mod.secret_digest("check-code")
+        assert len(digest) == 64
+        assert "check-code" not in digest
+        assert digest != secrets_mod.secret_digest("check-codf")
+
+    def test_changes_with_the_installation_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "secrets_key", "this-installation")
+        before = secrets_mod.secret_digest("check-code")
+
+        monkeypatch.setitem(_overlay, "secrets_key", "another-installation")
+
+        assert secrets_mod.secret_digest("check-code") != before

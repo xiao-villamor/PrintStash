@@ -194,7 +194,7 @@
   white-space: normal;
 }
 .print-task-dialog {
-  height: min(62rem, calc(100dvh - 2rem));
+  height: min(63rem, calc(100dvh - 2rem));
 }
 .queue-compose-body {
   scrollbar-gutter: stable;

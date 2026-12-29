@@ -8,6 +8,7 @@ from datetime import datetime
 from hashlib import sha256
 from math import isfinite
 
+from printstash_core.printers.material_stations import MaterialStation
 from sqlalchemy import Row, null, union_all, update
 from sqlalchemy.orm import Bundle
 from sqlmodel import Session, col, select
@@ -20,6 +21,7 @@ from app.db.models import (
     File,
     FilePlateMaterialRequirement,
     LibraryRevision,
+    MaterialPresenceBasis,
     MaterialSlotState,
     MaterialSource,
     Metadata,
@@ -72,13 +74,18 @@ class MaterialStateError(Exception):
         self.code = code
 
 
-_DISPLAY_ONLY_SOURCES = frozenset(
-    {
-        MaterialSource.MOONRAKER_SPOOLMAN,
-        MaterialSource.QIDI_BOX,
-        MaterialSource.CREALITY_CFS,
-    }
-)
+STATION_SOURCES = frozenset(MaterialSource(row.value) for row in MaterialStation)
+"""The stations a printer describes by itself.
+
+PrintStash shows them and cannot direct them, so no compatibility, routing or
+start decision reads their slots.
+"""
+_DISPLAY_ONLY_SOURCES = STATION_SOURCES | {MaterialSource.MOONRAKER_SPOOLMAN}
+"""Sources whose spool number points into an inventory PrintStash cannot identify.
+
+Legacy Moonraker rows may still contain fields joined by such a number, so only
+a station's own description of its slots is shown.
+"""
 
 
 def _provider_stale(provider_current: bool, observed_at: datetime | None) -> bool:
@@ -86,11 +93,7 @@ def _provider_stale(provider_current: bool, observed_at: datetime | None) -> boo
 
 
 def _confidence(source: MaterialSource) -> str:
-    if source in (
-        MaterialSource.BAMBU_AMS,
-        MaterialSource.QIDI_BOX,
-        MaterialSource.CREALITY_CFS,
-    ):
+    if source == MaterialSource.BAMBU_AMS or source in STATION_SOURCES:
         return "provider_reported"
     if source == MaterialSource.MOONRAKER_SPOOLMAN:
         return "externally_tracked"
@@ -144,6 +147,7 @@ def read_material_states(
         col(PrinterMaterialSlot.label),
         col(PrinterMaterialSlot.tool_key),
         col(PrinterMaterialSlot.state),
+        col(PrinterMaterialSlot.presence_basis),
         col(PrinterMaterialSlot.source),
         col(PrinterMaterialSlot.material_type),
         col(PrinterMaterialSlot.material_brand),
@@ -231,28 +235,21 @@ def _material_state(snapshot: Sequence[Row]) -> PrinterMaterialStateRead:
     ]
     slots: list[MaterialSlotRead] = []
     for row in visible:
-        # Legacy Moonraker rows may still contain fields joined by an unverified
-        # number. The number remains a reference in the reporting printer's feed.
-        # A QIDI Box sensor proves occupancy, but its FilaMan number is likewise
-        # only a reference into an inventory PrintStash cannot identify.
-        external = row.source in (
-            MaterialSource.MOONRAKER_SPOOLMAN,
-            MaterialSource.QIDI_BOX,
-        )
+        tracked = row.source == MaterialSource.MOONRAKER_SPOOLMAN
+        external = row.source in _DISPLAY_ONLY_SOURCES
         number = row.spool_id
         slots.append(
             MaterialSlotRead(
                 slot_key=row.slot_key,
                 label=row.label,
                 tool_key=row.tool_key,
-                state=MaterialSlotState.UNKNOWN
-                if row.source == MaterialSource.MOONRAKER_SPOOLMAN
-                else row.state,
+                state=MaterialSlotState.UNKNOWN if tracked else row.state,
+                presence_basis=row.presence_basis,
                 source=row.source,
                 confidence=_confidence(row.source),  # type: ignore[arg-type]
-                material_type=None if external else row.material_type,
-                material_brand=None if external else row.material_brand,
-                color_hex=None if external else row.color_hex,
+                material_type=None if tracked else row.material_type,
+                material_brand=None if tracked else row.material_brand,
+                color_hex=None if tracked else row.color_hex,
                 tray_uuid=None if external else row.tray_uuid,
                 tray_info_idx=None if external else row.tray_info_idx,
                 remain_percent=None if external else row.remain_percent,
@@ -544,6 +541,7 @@ def _stage_manual_state(
             tool_key=item.tool_key,
             state=item.state,
             source=MaterialSource.MANUAL,
+            presence_basis=MaterialPresenceBasis.DECLARED,
             material_type=item.material_type.strip() if item.material_type else None,
             material_brand=item.material_brand.strip() if item.material_brand else None,
             color_hex=item.color_hex,
@@ -569,6 +567,7 @@ def _stage_manual_state(
                     "label": replacement.label,
                     "tool_key": replacement.tool_key,
                     "state": replacement.state,
+                    "presence_basis": replacement.presence_basis,
                     "material_type": replacement.material_type,
                     "material_brand": replacement.material_brand,
                     "color_hex": replacement.color_hex,

@@ -27,8 +27,19 @@ for published builds.
 - Moonraker manual extrusion is available for the active primary extruder
   once Klipper reports it can extrude. Hardware limits can reduce available
   travel or extrusion below PrintStash's per-command limits. Klipper's
-  part-cooling control requires a configured `fan`. Operate the printer from
-  a single application during manual motion.
+  part-cooling control requires a configured `fan`, or a setup that names
+  the printer's own fan. Operate the printer from a single application during
+  manual motion.
+- The Creality K2, QIDI and Rinkhals setups have not been tried on a printer.
+- The two Elegoo Centauri Carbon setups cannot be exchanged. Add the printer again.
+- The slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge
+  station and Moonraker lanes are display only and have not been tried on a
+  printer. PrintStash does not choose or check filament from them.
+- Telemetry history records only the active nozzle of a printer with several.
+- Skipping an object needs `[exclude_object]` and a file with labelled objects.
+  Bambu Lab is not supported yet.
+- Sending to Creality, Flashforge, Duet, UltiMaker and Raise3D has only been
+  tried with emulators. See [what has been tried](provider-support.md#what-has-been-tried).
 - Moonraker's file manager defines visibility for its `config` root, including
   entries exposed through device-side links. PrintStash filters to permitted
   relative paths and existing text files, then applies Moonraker's access

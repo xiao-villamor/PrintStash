@@ -55,7 +55,8 @@ Cancel print, Bed is empty and Print again ask first. In a group, each member
 acts with their own connected Telegram.
 
 In a private chat, five keys stay under the messages. The word a key sends
-disappears, so the chat keeps only the answers:
+disappears and each answer takes the place of the last one, so the chat keeps its
+notices and what you looked at last:
 
 | Key | What it shows |
 | --- | --- |
@@ -68,10 +69,18 @@ disappears, so the chat keeps only the answers:
 Statistics and Camera change the keys to their topics or printers. **Back**
 returns to the five.
 
-Write a printer's name, or how it starts, to open that printer. While something
-prints, the last list or printer you opened updates itself every minute for an
-hour. In a group, write the commands instead, such as `/status` or `/status Voron`.
-Telegram offers them in the language of each phone.
+Write a printer's name, or how it starts, to open that printer. If several fit,
+the bot asks which one. While something prints, the last list or printer you opened
+updates itself every minute for an hour. A slow camera does not hold the answer:
+the photo appears a moment later.
+
+In a group, write the commands instead, such as `/status` or `/status Voron`.
+Telegram offers them in the language of each phone. With several bots in the group,
+add the name of yours, as in `/status@your_bot`, or Telegram may give the command to
+another one. In a group with topics, the bot answers in the topic you wrote in.
+
+Connecting a chat or a group again keeps the events, printers and photos you chose
+for it.
 
 A private chat uses the language you choose in PrintStash and changes with it.
 Groups use the language of the administrator who set up the bot.

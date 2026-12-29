@@ -1288,7 +1288,7 @@ test.describe("printer routes", () => {
     await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
     const sections = page.getByRole("navigation", { name: "Settings sections" });
     await expect(sections.getByRole("button", { name: "Identity & routing" })).toBeVisible();
-    const save = page.locator("form").getByRole("button", { name: "Save changes", exact: true });
+    const save = page.getByRole("button", { name: "Save changes", exact: true });
     await expect(save).toBeInViewport();
     const printerName = page.getByLabel("Name");
     await printerName.fill("Workshop printer");

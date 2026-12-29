@@ -426,16 +426,32 @@ class TestCompatibilityRank:
             == 1
         )
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            MaterialSource.QIDI_BOX,
+            MaterialSource.CREALITY_CFS,
+            MaterialSource.SNAPMAKER_U1,
+            MaterialSource.HAPPY_HARE,
+            MaterialSource.MOONRAKER_LANES,
+            MaterialSource.FLASHFORGE_STATION,
+        ],
+    )
     @pytest.mark.parametrize("material", ["PLA", "ABS"])
-    def test_ranks_cfs_material_as_unproven(
-        self, db_session: Session, printer: Printer, pla_artifact: File, material: str
+    def test_ranks_station_material_as_unproven(
+        self,
+        db_session: Session,
+        printer: Printer,
+        pla_artifact: File,
+        material: str,
+        source: MaterialSource,
     ) -> None:
         build_printer_tool(db_session, printer)
         build_material_slot(
             db_session,
             printer,
-            source=MaterialSource.CREALITY_CFS,
-            slot_key="creality_cfs:1:A",
+            source=source,
+            slot_key="station-slot",
             material_type=material,
         )
 

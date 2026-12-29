@@ -21,9 +21,9 @@ from websockets.exceptions import WebSocketException
 
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
-from .creality_cfs import CREALITY_CFS_OBJECTS, creality_cfs_report
 from .dialing import http_client, printer_websocket
 from .history import HistoryPage, LastRun, ProviderRun
+from .material_stations import STATION_STATUS_KEY, StationTracker, StationUnread
 from .models import (
     CHAMBER_HEATER,
     CHAMBER_SENSOR,
@@ -35,13 +35,25 @@ from .models import (
     PrintArtifactFormat,
     PrintCommandFailure,
     PrinterConfig,
+    PrinterControl,
     PrinterSnapshot,
+    PrintObjects,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
     StartRefusal,
     TuningControl,
     telemetry_counter,
+)
+from .moonraker_lanes import LANE_NAMESPACE, LanePace
+from .moonraker_objects import (
+    EXCLUDE_OBJECT_OBJECTS,
+    PRINT_OBJECTS_QUERY,
+    ObjectCounts,
+    UnprovenSkips,
+    print_objects,
+    run_start,
+    skip_script,
 )
 from .moonraker_runs import (
     HistoryEntryError,
@@ -60,8 +72,8 @@ from .moonraker_spoolman import (
     native_spoolman_status,
     spoolman_component,
 )
-from .moonraker_variants import VariantStatus
-from .qidi_box import QIDI_BOX_OBJECTS
+from .moonraker_variants import VariantStatus, has_spoolman, start_may_have_begun
+from .qidi_box import QIDI_FILAMENTS_PATH, QidiFilaments, parse_qidi_filaments
 
 
 class MoonrakerError(RuntimeError):
@@ -88,6 +100,13 @@ class _InvalidResponse(MoonrakerError):
 
 class _StartOutcomeUnknown(MoonrakerError):
     code = "dispatch_outcome_unknown"
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
+class _CommandOutcomeUnknown(MoonrakerError):
+    code = "printer_command_outcome_unknown"
 
     def __init__(self) -> None:
         super().__init__(self.code)
@@ -158,9 +177,7 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "fan": ["speed"],  # Optional Klipper object; absent hardware returns no speed.
     "idle_timeout": ["state"],
     "webhooks": ["state", "state_message"],
-    # Optional QIDI Box objects; Klipper omits objects a printer lacks.
-    **QIDI_BOX_OBJECTS,
-    **CREALITY_CFS_OBJECTS,
+    **EXCLUDE_OBJECT_OBJECTS,
 }
 
 _BED_MEASUREMENT_OBJECTS = {
@@ -176,6 +193,8 @@ _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
 _LAST_RUN_TIMEOUT = 4.5
 _PRINT_COMMAND_TIMEOUT = 120.0
+_STATION_READ_TIMEOUT = 5.0
+_LANE_READ_TIMEOUT = 2.0
 _IDLE_PING_S = 60.0
 _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
@@ -191,6 +210,7 @@ _COMMAND_LOCKS: WeakValueDictionary[
 ] = WeakValueDictionary()
 
 _PRINT_COMMANDS_RUNNING: dict[str, object] = {}
+_UNPROVEN_SKIPS: dict[str, UnprovenSkips] = {}
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -207,6 +227,7 @@ def _gcode_decimal(value: float) -> str:
 MOONRAKER_CAPABILITIES = ProviderCapabilities(
     supported=frozenset(Capability),
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
+    controls=frozenset({PrinterControl.SKIP_OBJECT}),
 )
 
 
@@ -391,26 +412,30 @@ class MoonrakerClient:
         )
         return await self._request("GET", f"/printer/objects/query?{params}")
 
-    async def query_status(self) -> dict[str, Any]:
-        variant = VariantStatus(self.config.variant)
-        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+    async def _active_spool_id(self) -> object:
+        if not has_spoolman(self.config.variant):
+            return None
         try:
             spool = await self._request("GET", "/server/spoolman/spool_id")
         except MoonrakerError:
-            spool_id = None
-        else:
-            result = spool.get("result")
-            spool_id = result.get("spool_id") if isinstance(result, Mapping) else result
-        material_slots = self.spoolman_material_slots(spool_id)
+            return None
+        result = spool.get("result")
+        return result.get("spool_id") if isinstance(result, Mapping) else result
+
+    async def query_status(self) -> dict[str, Any]:
+        variant = VariantStatus(self.config.variant)
+        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+        material_slots = self.spoolman_material_slots(await self._active_spool_id())
         status_result = status.get("result")
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
         ):
             live_status = variant.normalize(
-                _without_cfs_identity(status_result["status"])
+                ObjectCounts().reduce(status_result["status"])
             )
             status_result["status"] = live_status
             live_status["material_slots"] = material_slots
+            live_status[STATION_STATUS_KEY] = StationUnread()
             tracker = RunTracker()
             tracker.observe_status(live_status)
             if tracker.has_file:
@@ -534,7 +559,12 @@ class MoonrakerClient:
         ]
 
     async def query_snapshot(self) -> PrinterSnapshot:
-        return PrinterSnapshot.from_legacy_payload(await self.query_status())
+        report = await self.query_status()
+        result = report.get("result")
+        status = result.get("status") if isinstance(result, dict) else None
+        if isinstance(status, dict):
+            status.pop(STATION_STATUS_KEY, None)
+        return PrinterSnapshot.from_legacy_payload(report)
 
     async def query_configfile(self) -> dict[str, Any]:
         return await self._request("GET", "/printer/objects/query?configfile")
@@ -608,6 +638,8 @@ class MoonrakerClient:
             except MoonrakerError as error:
                 if isinstance(error.__cause__, _PRE_SEND_ERRORS):
                     raise
+                if start_may_have_begun(self.config.variant, error.status_code):
+                    raise _StartOutcomeUnknown() from error
                 if error.status_code == 400 and _SD_BUSY.search(str(error)):
                     if await self._prints_another_file(remote_filename):
                         raise _AlreadyPrinting(str(error), status_code=400) from error
@@ -696,9 +728,12 @@ class MoonrakerClient:
         return lock
 
     async def _machine_state(self, *, idle: bool) -> PrinterSnapshot:
-        return self._validate_machine_state(
-            await self._query_objects(SUBSCRIPTIONS), idle=idle
-        )
+        variant = VariantStatus(self.config.variant)
+        report = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+        result = report.get("result")
+        if isinstance(result, dict) and isinstance(result.get("status"), dict):
+            result["status"] = variant.normalize(result["status"])
+        return self._validate_machine_state(report, idle=idle)
 
     @staticmethod
     def _validate_machine_state(
@@ -840,6 +875,71 @@ class MoonrakerClient:
             if factor is None or factor <= 0:
                 raise MachineControlError(MachineControlConflict.UNAVAILABLE)
             return await self._send_gcode(f"{command} S{_gcode_decimal(percent)}")
+
+    async def print_objects(self) -> PrintObjects:
+        """The objects of the current print, as Klipper shows them now."""
+        report = await self._query_objects(PRINT_OBJECTS_QUERY)
+        snapshot = self._validate_machine_state(report, idle=False)
+        if snapshot.state not in _UNFINISHED_PRINT_STATES:
+            raise MachineControlError(MachineControlConflict.NOT_PRINTING)
+        filename = snapshot.print.filename
+        if not filename:
+            raise MachineControlError(MachineControlConflict.UNAVAILABLE)
+        reading = report["result"]["status"].get("exclude_object")
+        return PrintObjects(
+            filename, print_objects(reading), run_start(snapshot.print.total_duration)
+        )
+
+    async def skip_object(
+        self, name: str, filename: str, started_at: datetime | None
+    ) -> dict[str, Any]:
+        """Leave out one object of one run of ``filename``, which is final.
+
+        Klipper neither checks the name nor keeps one object for itself, so both
+        are decided here, on a new reading and on the skips it does not show yet.
+        Only the reading that follows proves the skip, whatever the command answered.
+        """
+        async with self._command_lock():
+            shown = await self.print_objects()
+            if not shown.is_run(filename, started_at):
+                raise MachineControlError(MachineControlConflict.PRINT_CHANGED)
+            wanted = shown.named(name)
+            if wanted is None:
+                raise MachineControlError(MachineControlConflict.OBJECT_NOT_FOUND)
+            if wanted.skipped:
+                return {"result": "ok"}
+            if shown.left == 1:
+                raise MachineControlError(MachineControlConflict.LAST_OBJECT)
+            unproven = self._unproven_skips(shown) | {name}
+            if shown.left <= len(unproven):
+                raise MachineControlError(MachineControlConflict.SKIP_UNPROVEN)
+            script = skip_script(name)
+            if script is None:
+                raise MachineControlError(MachineControlConflict.OBJECT_NAME_UNSAFE)
+            _UNPROVEN_SKIPS[self.base_url] = UnprovenSkips(
+                shown.filename, shown.started_at, unproven
+            )
+            try:
+                await self._send_gcode(script)
+            except MoonrakerError as exc:
+                self._logger.info("moonraker skip object unanswered: %s", exc)
+            try:
+                proof = await self.print_objects()
+            except (MoonrakerError, MachineControlError) as exc:
+                raise _CommandOutcomeUnknown() from exc
+            after = proof.named(name)
+            if after is None or not after.skipped:
+                raise _CommandOutcomeUnknown()
+            self._unproven_skips(proof)
+            return {"result": "ok"}
+
+    def _unproven_skips(self, shown: PrintObjects) -> frozenset[str]:
+        """The names sent and not shown as skipped, kept only while there are any."""
+        kept = _UNPROVEN_SKIPS.get(self.base_url)
+        names = frozenset() if kept is None else kept.within(shown)
+        if not names:
+            _UNPROVEN_SKIPS.pop(self.base_url, None)
+        return names
 
     async def emergency_stop(self) -> dict[str, Any]:
         return await self._request("POST", "/printer/emergency_stop")
@@ -1014,6 +1114,52 @@ class MoonrakerClient:
     async def printer_objects(self) -> dict[str, Any]:
         return await self._request("GET", "/printer/objects/list")
 
+    async def listed_objects(self) -> list[str] | None:
+        """The names of the printer's Klipper objects, or None when unavailable."""
+        try:
+            data = await self._request(
+                "GET", "/printer/objects/list", timeout=_STATION_READ_TIMEOUT
+            )
+        except MoonrakerError:
+            return None
+        result = data.get("result")
+        objects = result.get("objects") if isinstance(result, Mapping) else None
+        if not isinstance(objects, list):
+            return None
+        return [name for name in objects if isinstance(name, str)]
+
+    async def qidi_filaments(self) -> QidiFilaments | None:
+        """What the numbers saved for a QIDI Box slot stand for, if it says."""
+        try:
+            data = await self._request(
+                "GET", QIDI_FILAMENTS_PATH, timeout=_STATION_READ_TIMEOUT
+            )
+        except MoonrakerError:
+            return None
+        text = data.get("raw")
+        return parse_qidi_filaments(text) if isinstance(text, str) else None
+
+    async def lane_data(self) -> object | None:
+        """The ``lane_data`` namespace as written, or None when nobody wrote it.
+
+        A live subscription waits for this reading, so it gives up early.
+        """
+        try:
+            data = await self._request(
+                "GET",
+                "/server/database/item",
+                params={"namespace": LANE_NAMESPACE},
+                timeout=_LANE_READ_TIMEOUT,
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            return None
+        result = data.get("result")
+        if not isinstance(result, Mapping) or "value" not in result:
+            raise _InvalidResponse("invalid Moonraker database response")
+        return result["value"]
+
     async def temperature_store(self) -> dict[str, Any]:
         return await self._request("GET", "/server/temperature_store")
 
@@ -1105,19 +1251,10 @@ class MoonrakerClient:
         stop_event: asyncio.Event | None = None,
     ) -> None:
         async def convert(status: dict[str, Any]) -> None:
+            status.pop(STATION_STATUS_KEY, None)
             await on_snapshot(PrinterSnapshot.from_legacy_payload(status))
 
         await self.subscribe(convert, stop_event=stop_event)
-
-
-def _without_cfs_identity(status: Mapping[str, Any]) -> dict[str, Any]:
-    """Replace the raw CFS object with its report, so no serial or RFID record leaves."""
-    shared = dict(status)
-    if "box" in shared:
-        report = creality_cfs_report(shared.pop("box"))
-        if report:
-            shared["box"] = report
-    return shared
 
 
 class _StatusSubscription:
@@ -1142,18 +1279,33 @@ class _StatusSubscription:
         self._request_id = 0
         self._runs = RunTracker()
         self._variant = VariantStatus(client.config.variant)
+        self._objects = ObjectCounts()
+        self._station = StationTracker()
+        self._lane_pace = LanePace()
         self._outage: tuple[str, float] | None = None
 
     async def request(self) -> None:
         self._outage = None
         self._variant = VariantStatus(self._client.config.variant)
+        self._objects = ObjectCounts()
+        self._station.announce(await self._client.listed_objects())
+        if self._station.may_have_qidi_box:
+            self._station.qidi_filaments = await self._client.qidi_filaments()
+        self._lane_pace = LanePace()
+        if self._station.reads_lanes:
+            await self._read_lanes()
         self._request_id = next(self._request_ids)
         await self._websocket.send(
             json.dumps(
                 {
                     "jsonrpc": "2.0",
                     "method": "printer.objects.subscribe",
-                    "params": {"objects": self._variant.objects(SUBSCRIPTIONS)},
+                    "params": {
+                        "objects": {
+                            **self._variant.objects(SUBSCRIPTIONS),
+                            **self._station.objects,
+                        }
+                    },
                     "id": self._request_id,
                 }
             )
@@ -1211,8 +1363,24 @@ class _StatusSubscription:
             self._runs.observe_history_job(await self._client.latest_history_job())
         await self._report(status)
 
+    async def _read_lanes(self) -> None:
+        try:
+            reading = self._station.hear_lanes(await self._client.lane_data())
+        except MoonrakerError:
+            reading = self._station.lose_lanes()
+        self._lane_pace.read(asyncio.get_running_loop().time(), reading)
+
     async def _report(self, status: Mapping[str, Any]) -> None:
-        await self._on_status(_subscription_status(status, self._runs, self._variant))
+        shared = self._objects.reduce(status)
+        now = asyncio.get_running_loop().time()
+        self._lane_pace.observe(status, now)
+        if self._station.reads_lanes and self._lane_pace.due(now):
+            await self._read_lanes()
+        await self._on_status(
+            _subscription_status(
+                self._station.absorb(shared), self._runs, self._variant
+            )
+        )
 
     def _begin_outage(self, reason: str) -> None:
         if self._outage is None:
@@ -1226,7 +1394,7 @@ def _subscription_status(
     frame: Mapping[str, Any], runs: RunTracker, variant: VariantStatus
 ) -> dict[str, Any]:
     """Attach a changed run identity to the status delta it belongs to."""
-    status = variant.normalize(_without_cfs_identity(frame))
+    status = variant.normalize(dict(frame))
     run = runs.changed()
     if run is None:
         return status

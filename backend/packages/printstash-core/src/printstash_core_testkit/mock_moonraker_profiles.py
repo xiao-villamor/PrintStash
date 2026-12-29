@@ -20,6 +20,12 @@ class MoonrakerProfile(StrEnum):
     SOVOL_SV06_ACE = "sovol_sv06_ace"
     SOVOL_SV06_PLUS_ACE = "sovol_sv06_plus_ace"
     SOVOL_ZERO = "sovol_zero"
+    CREALITY_K2 = "creality_k2"
+
+    @property
+    def has_spoolman(self) -> bool:
+        """Whether its Moonraker is configured with the Spoolman component."""
+        return self is not MoonrakerProfile.CREALITY_K2
 
     def readings(self, active_extruder: str) -> dict[str, dict[str, float | bool]]:
         match self:
@@ -59,5 +65,17 @@ class MoonrakerProfile(StrEnum):
                         "speed": 0.8,
                         "temperature": 32.0,
                         "target": 30.0,
+                    },
+                }
+            case MoonrakerProfile.CREALITY_K2:
+                return {
+                    "extruder": tool_reading(215, 215),
+                    "output_pin fan0": {"value": 0.6},
+                    "output_pin fan1": {"value": 0.3},
+                    "output_pin fan2": {"value": 0.1},
+                    "temperature_fan chamber_fan": {
+                        "speed": 0.0,
+                        "temperature": 33.0,
+                        "target": 35.0,
                     },
                 }

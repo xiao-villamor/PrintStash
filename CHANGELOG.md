@@ -19,6 +19,12 @@
 - **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
 - **Bambu filament in Spoolman.** A print you send to a Bambu Lab printer deducts the slicer's weight from each spool you chose, and a stopped print deducts only what it used. If the AMS moves to a backup tray, PrintStash asks which spool was in it. If consumption write-back is already on, this starts with the update. Not tested on a printer. [How it is worked out](docs/provider-support.md#bambu-lab-printers)
 - **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
+- **Creality K2, QIDI and Anycubic with Rinkhals.** Add them by name. Change the setup of a Moonraker printer in its Settings and keep its history. Not tried on a printer. [Printer setups](docs/provider-support.md#creality-k2-family)
+- **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
+- **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
+- **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
+- **More material stations.** The printer page shows the slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
@@ -26,7 +32,9 @@
 
 ### Fixed
 
+- **Notifications after a network cut.** A notification sent while the network was down is tried again later. Before, PrintStash discarded it if it could not look up the address.
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
+- **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.
 - **Bambu Lab readings.** The chamber shows its real temperature, or none on models without a sensor, instead of a constant 5 °C, and the upgrade removes that value from past prints. A cancellation that arrives seconds after the failure is no longer announced as a failure, so a failure without a code can take up to 10 seconds to appear. Normal AMS trays can be assigned while an AMS HT is connected. The notice of a paused print has the printer's error code, the A1 is photographed before it moves the bed, and an AMS lite on an A2L goes by its name. None of this has been tried on a printer.
 - **Files for another printer.** The queue sends a file only to a printer it was sliced for, and says so while it waits. If you choose another of your printers, PrintStash asks first.
 - **Prints started at the printer.** The queue waits for that part too before it starts the next print, when the printer waits for its bed. Adding a printer now asks about this. [Waiting for the bed](docs/provider-support.md#waiting-for-the-bed)

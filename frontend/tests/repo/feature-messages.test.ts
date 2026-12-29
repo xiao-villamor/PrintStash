@@ -10,6 +10,7 @@ const DIRECTORIES = [
   "src/components/settings/notification-targets/messages",
   "src/components/settings/telegram/messages",
   "src/features/printers/bambu/messages",
+  "src/features/printers/objects/messages",
   "src/features/printers/observed/messages",
 ];
 const CATALOGS = DIRECTORIES.flatMap((directory) =>

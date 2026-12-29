@@ -1275,7 +1275,7 @@ def _load_dispatch_context(
         authority = None
         if claim is None and job.requested_by is not None:
             authority = dispatch_leases.DispatchAuthority.capture(
-                job.printer_id, session.get(User, job.requested_by)
+                printer, session.get(User, job.requested_by)
             )
         return DispatchContext(
             printer=printer,

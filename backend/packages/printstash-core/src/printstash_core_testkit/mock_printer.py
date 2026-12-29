@@ -19,7 +19,10 @@ Run standalone::
 ``--profile`` gives each tool and fan fixed readings. With ``--controls``, POST
 ``/emulator/tool?index=3`` to select T3 on the U1. POST ``/emulator/chamber``
 with the Klipper object name as ``source`` and a ``temperature`` in Celsius
-to add a reading. Omit the temperature to remove that source.
+to add a reading. Omit the temperature to remove that source. POST a JSON list
+of names to ``/emulator/objects`` to have the prints that follow announce them, as
+a slicer that labels its objects does. ``?ignore_skips=true`` answers each skip and
+carries out none.
 
 Register the printer with ``moonraker_url=http://HOST:PORT`` and (if testing
 Spoolman) the Spoolman base URL ``http://HOST:PORT/spoolman``.
@@ -53,6 +56,7 @@ import argparse
 import asyncio
 import json
 import math
+import shlex
 import time
 from collections.abc import Collection, Mapping, Sequence
 from hashlib import sha256
@@ -71,6 +75,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
+from .mock_material_stations import StationScene
 from .mock_moonraker_profiles import MoonrakerProfile, tool_reading
 from .print_sim import PrintSim
 from .printer_faults import ReportFault, ReportFeed, StartReply
@@ -86,6 +91,7 @@ type ChamberSource = Literal[
     "temperature_sensor cavity",
     "heater_generic chamber_temp",
     "heater_generic chamber_heater",
+    "temperature_sensor chamber_temp",
 ]
 
 
@@ -114,8 +120,13 @@ class MockState:
         spool_grams: Sequence[float] = (1000.0,),
         controls: bool = False,
         profile: MoonrakerProfile | None = None,
+        objects: Sequence[str] | None = None,
+        station: StationScene | None = None,
     ) -> None:
         self._skipped = 0.0
+        self.objects = None if objects is None else list(objects)
+        self.excluded: list[str] = []
+        self.ignore_skips = False
         self.sim = PrintSim(
             total_mm=total_mm,
             total_seconds=total_seconds,
@@ -125,7 +136,9 @@ class MockState:
         self.controls = controls
         self.received: list[dict[str, str]] = []
         self.api_key = api_key
-        self.native_spoolman = native_spoolman
+        self.native_spoolman = native_spoolman and (
+            profile is None or profile.has_spoolman
+        )
         self.keeps_history = keeps_history
         self.moonraker_instance_id = moonraker_instance_id
         self.announce_history_start = announce_history_start
@@ -148,6 +161,13 @@ class MockState:
             "includes/disposable.cfg": b"# Disposable emulator configuration\r\n\r\n",
             "includes/read-only.conf": b"# Read-only emulator configuration\n",
         }
+        self.station: dict[str, dict[str, Any]] = {}
+        self.lane_data: dict[str, dict[str, Any]] | None = None
+        self.lane_reads = 0
+        if station is not None:
+            self.station = station.objects()
+            self.lane_data = station.lane_data()
+            self.config_files |= station.config_files()
         self.config_read_only = False
         self.config_read_only_files = {"includes/read-only.conf"}
         self.config_save_unconfirmed = False
@@ -176,6 +196,8 @@ class MockState:
         if profile is MoonrakerProfile.SNAPMAKER_U1:
             self.active_extruder = "extruder2"
             self.chamber_temperatures["temperature_sensor cavity"] = 34.0
+        elif profile is MoonrakerProfile.CREALITY_K2:
+            self.chamber_temperatures["temperature_sensor chamber_temp"] = 33.0
         self.idle_state = "Idle"
         self.ready = True
         self.klipper_connected = True
@@ -254,6 +276,7 @@ class MockState:
         if self.sim.is_active():
             self._record_unfinished("cancelled")
         self.sim.start(filename)
+        self.excluded = []
         self.on_bed = self.file_contents.get(filename, b"")
         self._job_started_at = time.time()
         self._job_spool_ids = []
@@ -303,6 +326,8 @@ class MockState:
         if not self.ready:
             raise ValueError("Printer is not ready")
         match script.split():
+            case ["EXCLUDE_OBJECT", *_] if self.objects is not None:
+                self._exclude(script)
             case ["G28", *axes] if set(axes) <= set("XYZ"):
                 for axis in axes or "XYZ":
                     index = "XYZ".index(axis)
@@ -330,6 +355,30 @@ class MockState:
                 self.extrude_factor = flow
             case _:
                 raise ValueError("Unsupported G-code")
+
+    def _exclude(self, script: str) -> None:
+        """Skip a name in capitals and without asking whether it exists, as Klipper does."""
+        parameters = dict(part.split("=", 1) for part in shlex.split(script)[1:])
+        name = parameters["NAME"].upper()
+        if not self.ignore_skips and name not in self.excluded:
+            self.excluded = [*self.excluded, name]
+
+    def _object_reading(self, names: Sequence[str]) -> dict[str, Any]:
+        """What Klipper's ``exclude_object`` shows, laid out ten to a row."""
+        announced = [name.upper() for name in names] if self.sim.filename else []
+        left = [name for name in announced if name not in self.excluded]
+        return {
+            "objects": [
+                {
+                    "name": name,
+                    "center": [20.0 + 20 * (index % 10), 20.0 + 20 * (index // 10)],
+                    "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+                }
+                for index, name in enumerate(announced)
+            ],
+            "excluded_objects": self.excluded.copy(),
+            "current_object": left[0] if left and self.sim.is_active() else None,
+        }
 
     @staticmethod
     def _gcode_value(parameter: str, name: str) -> float:
@@ -486,10 +535,16 @@ class MockState:
                 "extrude_factor": self.extrude_factor,
             },
             "idle_timeout": {"state": self.idle_state},
+            **(
+                {"exclude_object": self._object_reading(self.objects)}
+                if self.objects is not None
+                else {}
+            ),
             "webhooks": {
                 "state": "ready" if self.ready else "shutdown",
                 "state_message": "Printer is ready" if self.ready else "Emergency stop",
             },
+            **self.station,
         }
         if objects is None:
             return status
@@ -538,6 +593,12 @@ def _add_controls(app: FastAPI, state: MockState) -> None:
             state.chamber_temperatures.pop(source, None)
         else:
             state.chamber_temperatures[source] = temperature
+        return seen()
+
+    @app.post("/emulator/objects")
+    async def objects(names: list[str], ignore_skips: bool = False) -> dict[str, Any]:
+        state.objects = names
+        state.ignore_skips = ignore_skips
         return seen()
 
     @app.post("/emulator/advance")
@@ -600,6 +661,8 @@ def create_app(
     spool_grams: Sequence[float] = (1000.0,),
     controls: bool = False,
     profile: str | None = None,
+    objects: Sequence[str] | None = None,
+    station: str | None = None,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -619,6 +682,8 @@ def create_app(
         spool_grams=spool_grams,
         controls=controls,
         profile=MoonrakerProfile(profile) if profile is not None else None,
+        objects=objects,
+        station=StationScene(station) if station is not None else None,
     )
     app = FastAPI()
 
@@ -676,16 +741,21 @@ def create_app(
         )
 
     @app.get("/server/database/item")
-    async def database_item(namespace: str, key: str) -> JSONResponse:
-        if (
-            namespace != "moonraker"
-            or key != "instance_id"
-            or state.moonraker_instance_id is None
-        ):
+    async def database_item(namespace: str, key: str | None = None) -> JSONResponse:
+        """One item, or the whole namespace without a key; 404 for an unwritten one."""
+        written: dict[str, dict[str, Any] | None] = {
+            "moonraker": {"instance_id": state.moonraker_instance_id}
+            if state.moonraker_instance_id is not None
+            else None,
+            "lane_data": state.lane_data,
+        }
+        if namespace == "lane_data":
+            state.lane_reads += 1
+        items = written.get(namespace)
+        if items is None or (key is not None and key not in items):
             return not_found()
-        return ok(
-            {"namespace": namespace, "key": key, "value": state.moonraker_instance_id}
-        )
+        value = items if key is None else items[key]
+        return ok({"namespace": namespace, "key": key, "value": value})
 
     @app.get("/server/config")
     async def server_config() -> JSONResponse:
@@ -829,6 +899,11 @@ def create_app(
         state.start(filename)
         if reply is StartReply.LOST_AFTER_START:
             return lost()
+        if reply is StartReply.REFUSED_AFTER_START:
+            return JSONResponse(
+                {"error": {"code": 400, "message": "No answer from the firmware"}},
+                status_code=400,
+            )
         if reply is StartReply.LATE:
             await asyncio.sleep(state.late_start_s)
         return ok("ok")
@@ -1136,6 +1211,11 @@ def main() -> None:
     parser.add_argument("--print-seconds", type=float, default=5.0)
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--profile", choices=list(MoonrakerProfile))
+    parser.add_argument(
+        "--station",
+        choices=list(StationScene),
+        help="The material station the printer has, with what its slots hold.",
+    )
     parser.add_argument("--no-native-spoolman", action="store_true")
     parser.add_argument(
         "--no-history",
@@ -1229,6 +1309,7 @@ def main() -> None:
             spool_grams=args.spool_grams or (1000.0,),
             controls=args.controls,
             profile=args.profile,
+            station=args.station,
         )
         if args.camera:
             from .mock_camera import add_camera

@@ -20,6 +20,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from .station_slots import reported_text
+
 _UNITS = ("T1", "T2", "T3", "T4")
 _POSITIONS = ("A", "B", "C", "D")
 _ABSENT = frozenset({"", "-1", "none"})
@@ -31,7 +33,7 @@ CREALITY_CFS_OBJECTS: dict[str, list[str] | None] = {
 
 
 def _reported(value: object) -> str | None:
-    text = value.strip() if isinstance(value, str) else ""
+    text = reported_text(value)
     return None if text.lower() in _ABSENT else text
 
 

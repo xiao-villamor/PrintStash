@@ -1,17 +1,5 @@
-import type { CardFileRead, CardFolder, PrinterFileRead, SpeedProfile } from "@/types/printers";
-import { downloadAuthenticatedFile, jsonHeaders, requestApi, type GetJsonOptions } from "./request";
-
-function command(path: string, body: { on: boolean } | { profile: SpeedProfile }): Promise<void> {
-  return requestApi(path, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) });
-}
-
-export function setPrinterLight(id: number, on: boolean): Promise<void> {
-  return command(`/api/v1/printers/${id}/light`, { on });
-}
-
-export function setPrinterSpeedProfile(id: number, profile: SpeedProfile): Promise<void> {
-  return command(`/api/v1/printers/${id}/speed-profile`, { profile });
-}
+import type { CardFileRead, CardFolder, PrinterFileRead } from "@/types/printers";
+import { downloadAuthenticatedFile, requestApi, type GetJsonOptions } from "./request";
 
 function cardFile(id: number, folder: CardFolder, name: string, part = "") {
   return `/api/v1/printers/${id}/card/${folder}${part}?${new URLSearchParams({ name })}`;

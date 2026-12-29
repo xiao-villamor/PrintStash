@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from math import ceil, isfinite
@@ -98,6 +99,68 @@ class TuningControl(StrEnum):
     FLOW = "flow"
 
 
+class PrinterControl(StrEnum):
+    """What a person can change on a machine besides its prints and its motion."""
+
+    LIGHT = "light"
+    SPEED_PROFILE = "speed_profile"
+    SKIP_OBJECT = "skip_object"
+
+
+class PrinterLight(StrEnum):
+    CHAMBER = "chamber"
+    CHAMBER_2 = "chamber_2"
+
+
+class SpeedProfile(StrEnum):
+    SILENT = "silent"
+    STANDARD = "standard"
+    SPORT = "sport"
+    LUDICROUS = "ludicrous"
+
+
+_SAME_START = timedelta(seconds=30)
+
+
+@dataclass(frozen=True)
+class PrintObject:
+    """One of the parts that a print announces, by the printer's own name."""
+
+    name: str
+    center: tuple[float, float] | None
+    skipped: bool
+    printing: bool
+
+
+@dataclass(frozen=True)
+class PrintObjects:
+    """The parts of the print that is on the printer now.
+
+    ``started_at`` tells one run of a file from the next. It is worked out from the
+    time the printer says it has been printing, so two readings of one run differ a
+    little.
+    """
+
+    filename: str
+    objects: tuple[PrintObject, ...]
+    started_at: datetime | None = None
+
+    def is_run(self, filename: str, started_at: datetime | None) -> bool:
+        """Whether this is that run. A time nobody knows does not tell them apart."""
+        if self.filename != filename:
+            return False
+        if self.started_at is None or started_at is None:
+            return True
+        return abs(self.started_at - started_at) <= _SAME_START
+
+    def named(self, name: str) -> PrintObject | None:
+        return next((entry for entry in self.objects if entry.name == name), None)
+
+    @property
+    def left(self) -> int:
+        return sum(not entry.skipped for entry in self.objects)
+
+
 class MachineControlConflict(StrEnum):
     NOT_READY = "printer_not_ready"
     BUSY = "printer_not_idle"
@@ -108,6 +171,12 @@ class MachineControlConflict(StrEnum):
     FAN_UNAVAILABLE = "part_cooling_fan_unavailable"
     BED_AXES_NOT_HOMED = "bed_measurement_axes_not_homed"
     BED_MEASUREMENT_UNSUPPORTED = "bed_measurement_unsupported"
+    NOT_PRINTING = "printer_not_printing"
+    PRINT_CHANGED = "print_changed"
+    OBJECT_NOT_FOUND = "print_object_not_found"
+    LAST_OBJECT = "print_object_last"
+    OBJECT_NAME_UNSAFE = "print_object_name_unsafe"
+    SKIP_UNPROVEN = "print_object_skip_unproven"
 
 
 class MachineControlError(RuntimeError):
@@ -162,6 +231,7 @@ class ProviderCapabilities:
 
     supported: frozenset[Capability]
     accepted_print_formats: frozenset[PrintArtifactFormat] = frozenset()
+    controls: frozenset[PrinterControl] = frozenset()
     support_notes: tuple[str, ...] = ()
     requires_ready_before_send: bool = False
     refuses_start_over_print: bool = False
@@ -174,6 +244,7 @@ class ProviderCapabilities:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "supported", frozenset(self.supported))
+        object.__setattr__(self, "controls", frozenset(self.controls))
         object.__setattr__(
             self,
             "accepted_print_formats",
@@ -185,6 +256,9 @@ class ProviderCapabilities:
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.supported
+
+    def offers(self, control: PrinterControl) -> bool:
+        return control in self.controls
 
     def accepts_format(self, artifact_format: PrintArtifactFormat) -> bool:
         return artifact_format in self.accepted_print_formats
@@ -259,6 +333,9 @@ class ProviderCapabilities:
     def as_api_dict(self) -> dict[str, object]:
         return {
             **self.action_flags(),
+            "controls": [
+                control.value for control in PrinterControl if self.offers(control)
+            ],
             "support_notes": list(self.support_notes),
             "unsupported_actions": list(self.unsupported_actions),
             "accepted_print_formats": [

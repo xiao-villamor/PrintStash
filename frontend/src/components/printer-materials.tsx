@@ -12,7 +12,7 @@ import "./printer-detail-content.css";
 
 import { usePrinterMaterials } from "@/features/printers/materials";
 import {
-  filamanSpoolReference,
+  stationSpoolReference,
   spoolDisplayColor,
   spoolIdentityLabel,
   DEFAULT_FILAMENT_HEX,
@@ -101,6 +101,10 @@ const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
   "bambu_ams",
   "qidi_box",
   "creality_cfs",
+  "snapmaker_u1",
+  "happy_hare",
+  "moonraker_lanes",
+  "flashforge_station",
 ]);
 
 function sourceLabel(slot: MaterialSlotRead): string {
@@ -122,10 +126,12 @@ export function PrinterMaterials({
   printer,
   actionsHost,
   inWorkspace = false,
+  slotInUse,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
   inWorkspace?: boolean;
+  slotInUse?: string | null;
 }) {
   return (
     <MaterialEditor
@@ -133,6 +139,7 @@ export function PrinterMaterials({
       printer={printer}
       actionsHost={actionsHost}
       inWorkspace={inWorkspace}
+      slotInUse={slotInUse}
     />
   );
 }
@@ -140,10 +147,12 @@ function MaterialEditor({
   printer,
   actionsHost,
   inWorkspace = false,
+  slotInUse,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
   inWorkspace?: boolean;
+  slotInUse?: string | null;
 }) {
   useUiLocale();
   const nozzleId = useId();
@@ -537,6 +546,7 @@ function MaterialEditor({
           }}
           reportsMaterials
           heading={uiText("Provider state")}
+          slotInUse={slotInUse}
         />
       )}
       <div className="printer-reference-list">
@@ -557,7 +567,7 @@ function MaterialEditor({
                           uiText("Unknown")
                         : slotStateLabel(slot.state)}
                       {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
-                      {filamanSpoolReference(slot) && ` · ${filamanSpoolReference(slot)}`}
+                      {stationSpoolReference(slot) && ` · ${stationSpoolReference(slot)}`}
                       {slot.observed_at && (
                         <>
                           {" · "}

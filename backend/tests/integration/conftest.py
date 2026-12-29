@@ -81,6 +81,7 @@ from tests.factories.protocols import (
     MakePassageVector,
     MakePrinter,
     MakePrinterCamera,
+    MakePrinterDispatchGrant,
     MakePrinterFile,
     MakePrinterMaintenanceLog,
     MakePrinterMaintenanceWindow,
@@ -284,6 +285,12 @@ def tag_file(db_session: Session) -> TagFile:
 def make_printer(db_session: Session) -> MakePrinter:
     """A configured, ready printer. Name the provider and its credentials follow."""
     return _bound(factories.build_printer, db_session)
+
+
+@pytest.fixture
+def make_printer_dispatch_grant(db_session: Session) -> MakePrinterDispatchGrant:
+    """Permission to send to a printer at the connection it has now."""
+    return _bound(factories.build_printer_dispatch_grant, db_session)
 
 
 @pytest.fixture
@@ -671,6 +678,7 @@ __all__ = [
     "MakeTelegramPairing",
     "MakePrinterCamera",
     "MakePrinter",
+    "MakePrinterDispatchGrant",
     "MakeDiscoveredPrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
@@ -738,6 +746,7 @@ __all__ = [
     "make_print_photo",
     "make_printer_camera",
     "make_printer",
+    "make_printer_dispatch_grant",
     "make_printer_file",
     "make_provenance_source",
     "make_share_link",

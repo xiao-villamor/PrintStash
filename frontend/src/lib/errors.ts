@@ -242,8 +242,17 @@ const ERROR_MESSAGES = {
   bambu_printing: "bambu_printing",
   bambu_light_not_reported: "bambu_light_not_reported",
   bambu_file_deletion_unknown: "bambu_file_deletion_unknown",
+  printer_not_printing: "printer_not_printing",
+  print_changed: "print_changed",
+  print_object_not_found: "print_object_not_found",
+  print_object_last: "print_object_last",
+  print_object_name_unsafe: "print_object_name_unsafe",
+  print_object_skip_unproven: "print_object_skip_unproven",
+  printer_command_outcome_unknown: "printer_command_outcome_unknown",
   start_option_unsupported: "start_option_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",
+  printer_setup_start_open:
+    "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.",
   printer_busy:
     "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
   printer_did_not_answer:
@@ -262,6 +271,12 @@ const ERROR_MESSAGES = {
   part_cooling_fan_unavailable: "The printer did not report a controllable part cooling fan.",
   operation_not_supported_for_provider: "This action is unavailable for the printer integration.",
   provider_invalid_response: "The provider sent an invalid response. Try again later.",
+  dispatch_model_unsupported: "dispatchGrant.refused.unsupported",
+  dispatch_model_unknown: "dispatchGrant.refused.unknown",
+  dispatch_connection_changed: "dispatchGrant.refused.changed",
+  dispatch_not_allowed: "dispatchGrant.refused.withdrawn",
+  dispatch_grant_not_applicable: "dispatchGrant.refused.notApplicable",
+  dispatch_needs_server_pairing: "dispatchGrant.needsServer",
   provider_transport_error:
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",

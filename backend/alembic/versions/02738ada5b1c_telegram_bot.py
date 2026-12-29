@@ -1,8 +1,8 @@
 """Add the Telegram bot, its linked chats, their pairing codes and its buttons.
 
 Revision ID: 02738ada5b1c
-Revises: ba2855d3e7e3
-Create Date: 2026-12-29 08:05:05.848646
+Revises: 39130261b4b6
+Create Date: 2026-12-29 11:23:44.605825
 
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "02738ada5b1c"
-down_revision: Union[str, Sequence[str], None] = "ba2855d3e7e3"
+down_revision: Union[str, Sequence[str], None] = "39130261b4b6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -78,6 +78,7 @@ from app.db.models import (
     OwnedStorageObject,
     PassageVector,
     Printer,
+    PrinterDispatchGrant,
     PrinterFailureSettings,
     PrinterFile,
     PrinterMaintenanceLog,
@@ -308,6 +309,10 @@ class MakePrinter(Protocol):
         trashed: bool | datetime = False,
         **overrides: Any,
     ) -> Printer: ...
+
+
+class MakePrinterDispatchGrant(Protocol):
+    def __call__(self, printer: Printer, **overrides: Any) -> PrinterDispatchGrant: ...
 
 
 class MakeDiscoveredPrinter(Protocol):
@@ -706,6 +711,7 @@ __all__ = [
     "MakeTelegramPairing",
     "MakePrinterCamera",
     "MakePrinter",
+    "MakePrinterDispatchGrant",
     "MakeDiscoveredPrinter",
     "MakeOctoPrintKeyRequest",
     "MakePrinterFile",

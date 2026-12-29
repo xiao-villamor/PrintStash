@@ -1,0 +1,17 @@
+{
+  "action": "Skip object",
+  "counted": "{skipped} of {count} objects skipped",
+  "title": "Skip an object",
+  "hint": "The printer leaves this object unfinished and goes on with the others.",
+  "loading": "Reading the objects from the printer…",
+  "empty": "The printer lists no objects for this print.",
+  "legend": "Objects of this print",
+  "position": "X {x} · Y {y} mm",
+  "printing": "Printing now",
+  "skipped": "Skipped",
+  "last": "Only one object is left. To stop it, cancel the print.",
+  "choose": "Skip…",
+  "confirmTitle": "Skip “{name}”?",
+  "confirmBody": "The printer will not go on with this object. This cannot be undone.",
+  "confirm": "Skip object"
+}

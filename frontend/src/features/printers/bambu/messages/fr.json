@@ -1,7 +1,9 @@
 {
   "controls.title": "Lumière et vitesse",
-  "controls.light": "Lumière de la chambre",
+  "light.chamber": "Lumière de la chambre",
+  "light.chamber_2": "Deuxième lumière de la chambre",
   "controls.speed": "Vitesse d’impression",
+  "controls.speed_locked": "Activez Developer Mode sur l’imprimante pour changer la vitesse.",
   "controls.waiting": "En attente de l’état de l’imprimante.",
   "controls.idle": "La vitesse peut être modifiée pendant une impression.",
   "speed.silent": "Silencieuse",

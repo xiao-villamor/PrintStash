@@ -67,6 +67,11 @@ from app.modules.notifications import bot_chats
 from app.modules.printing import cameras, print_photos
 from app.modules.printing.failure_alerts.alerts import open_alerts
 from app.modules.printing.failure_alerts.watches import WatchSource
+from app.modules.printing.native_dispatch import (
+    Authorization,
+    GrantSource,
+    authorization,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.telegram import buttons as telegram_buttons
 from app.modules.telegram import links as telegram_links
@@ -556,6 +561,17 @@ class TestBuildPrintJob:
         # A job whose model does not own its file is unreachable in production and
         # makes every read path that joins the two return nothing.
         assert job.model_id == model.id
+
+
+class TestBuildPrinterDispatchGrant:
+    def test_allows_the_connection_it_was_built_for(self, db_session: Session) -> None:
+        printer = factories.build_printer(
+            db_session, provider=PrinterProvider.FLASHFORGE
+        )
+
+        factories.build_printer_dispatch_grant(db_session, printer)
+
+        assert authorization(printer) == Authorization(GrantSource.PRINTER)
 
 
 class TestBuildDiscoveredPrinter:

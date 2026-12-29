@@ -49,7 +49,10 @@ function namedByModel(label: string): { name: string; place: string } | null {
 }
 
 function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPosition | null {
-  const [, unit, position] = /^(?:ams|qidi_box|creality_cfs):([^:]+):([^:]+)$/.exec(slot_key) ?? [];
+  const [, unit, position] =
+    /^(?:ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes|flashforge_station):([^:]+):([^:]+)$/.exec(
+      slot_key,
+    ) ?? [];
   if (!unit || !position) return null;
   const bank = `${source}:${unit}`;
   switch (source) {
@@ -81,10 +84,53 @@ function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPositi
         position,
         label: uiText("Slot {value1}", { value1: position }),
       };
+    case "snapmaker_u1":
+      return {
+        bank,
+        unit,
+        name: uiText("materials.toolheads"),
+        position,
+        label: uiText("materials.toolhead", { number: position }),
+      };
+    case "happy_hare":
+      return {
+        bank,
+        unit,
+        name: uiText("materials.multiMaterialUnit"),
+        position,
+        label: uiText("materials.gate", { number: position }),
+      };
+    case "moonraker_lanes":
+      return {
+        bank,
+        unit,
+        name: uiText("materials.filamentLanes"),
+        position,
+        label: uiText("materials.lane", { number: position }),
+      };
+    case "flashforge_station":
+      return {
+        bank,
+        unit,
+        name: uiText("materials.materialStation"),
+        position,
+        label: uiText("Slot {value1}", { value1: position }),
+      };
     case "manual":
     case "moonraker_spoolman":
       return null;
   }
+}
+
+/** An input beside the banks. Only a Bambu printer can have two, numbered as it does. */
+export function externalSpoolLabel(
+  slot: Pick<MaterialSlotRead, "slot_key">,
+  inputs: number,
+): string {
+  if (inputs === 1 && slot.slot_key !== "external:254") return uiText("External spool");
+  return uiText("External spool {value1}", {
+    value1: slot.slot_key === "external:254" ? "254" : "255",
+  });
 }
 
 /** Slots worth showing: a Moonraker row only carries its spool reference. */
@@ -106,8 +152,9 @@ export function groupSlots(slots: readonly MaterialSlotRead[]): SlotBanks {
       bank.slots.push({ position: place.position, label: place.label, slot });
       banks.set(place.bank, bank);
     } else if (
-      slot.source === "bambu_ams" &&
-      (slot.slot_key === "external" || slot.slot_key === "external:254")
+      slot.slot_key === "qidi_box:external" ||
+      (slot.source === "bambu_ams" &&
+        (slot.slot_key === "external" || slot.slot_key === "external:254"))
     ) {
       external.push(slot);
     } else {

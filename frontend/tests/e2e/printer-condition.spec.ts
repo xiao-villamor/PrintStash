@@ -3,6 +3,7 @@
  * does not connect, without knowing its codes. Every address and serial is made up.
  */
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import type { PrinterSnapshot } from "@/types";
 import { useMockApi } from "./_setup";
 
 useMockApi();
@@ -43,6 +44,12 @@ async function openPrinter(page: Page, name: string, tab = "status") {
 
 async function keepCapture(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
+}
+
+async function sendSnapshot(page: Page, data: PrinterSnapshot) {
+  await page.routeWebSocket(/\/api\/v1\/printers\/3\/ws\?/, (socket) => {
+    socket.send(JSON.stringify({ type: "snapshot", data }));
+  });
 }
 
 function amsUnit(unit: number) {
@@ -107,6 +114,7 @@ test.describe("Printer condition", () => {
                 },
                 { code: "0C00_0100_0001_0001", severity: "notice", part: "camera", cause: null },
               ],
+              maintenance: [],
             },
             material_units: { units: [0, 1, 2, 3].map(amsUnit) },
             device: { firmware: "01.08.02.00", wifi_dbm: -67, developer_mode: "off" },
@@ -131,10 +139,55 @@ test.describe("Printer condition", () => {
     );
     const facts = page.getByRole("region", { name: "This printer" });
     await expect(facts).toContainText("01.08.02.00");
-    await expect(facts).toContainText("Off: PrintStash can only watch");
+    await expect(facts).toContainText("Off: no control over prints");
     await keepCapture(page, info, "printing-with-faults");
     await facts.scrollIntoViewIfNeeded();
     await keepCapture(page, info, "four-ams-units");
+  });
+
+  test("reads both nozzles of a printer that has two", async ({ page }, info) => {
+    await showBambu(page, { name: "Two nozzles", status: "printing", model_name: "Bambu Lab H2D" });
+    await sendSnapshot(page, {
+      print_stats: { state: "printing", filename: "bracket.gcode.3mf" },
+      extruder: { temperature: 218, target: 220 },
+      heater_bed: { temperature: 60, target: 60 },
+      "temperature_sensor nozzle T0": { side: "right", temperature: null, target: null },
+      "temperature_sensor nozzle T1": { side: "left", temperature: 218, target: 220 },
+      toolhead: { extruder: "extruder1" },
+    });
+    await openPrinter(page, "Two nozzles");
+
+    const nozzles = page.getByRole("region", { name: "Temperatures" }).getByRole("list", {
+      name: "Nozzles",
+    });
+    await expect(nozzles.getByRole("listitem")).toHaveText([
+      "Left nozzleActive218 °CTarget 220 °C",
+      "Right nozzleUnavailable",
+    ]);
+    await keepCapture(page, info, "two-nozzles");
+  });
+
+  test("reads the upkeep a printer asks for apart from its faults", async ({ page }, info) => {
+    await showBambu(page, { name: "Needs care", status: "ready" });
+    await sendSnapshot(page, {
+      print_stats: { state: "standby" },
+      faults: {
+        active: [{ code: HEALTH_CODE, severity: "serious", part: "motion", cause: null }],
+        maintenance: [
+          { code: "0501_0400_0003_0002", task: "lubricate_lead_screws" },
+          { code: "2900_0000_0003_0001", task: "replace_air_filter" },
+        ],
+      },
+    });
+    await openPrinter(page, "Needs care");
+
+    const upkeep = page.getByRole("region", { name: "Maintenance", exact: true });
+    await expect(upkeep.getByRole("listitem")).toHaveCount(2);
+    await expect(upkeep).toContainText("Lubricate the lead screws.");
+    const faults = page.getByRole("list", { name: "Reported by the printer" });
+    await expect(faults.getByRole("listitem")).toHaveCount(1);
+    await expect(faults).toContainText("The motion system reports a problem.");
+    await keepCapture(page, info, "maintenance-beside-a-fault");
   });
 
   test("finds out why a printer never connected", async ({ page }, info) => {

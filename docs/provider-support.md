@@ -36,7 +36,7 @@ spool only on [Bambu Lab printers](#bambu-lab-printers), which measure nothing.
 ## Read-only LAN integrations
 
 By default these connections monitor prints started at the printer or by another client.
-Unless you [enable a native queue](#native-lan-queues-beta), PrintStash omits them from queue destinations and sends no file uploads,
+Unless you [allow sending to the printer](#native-lan-queues), PrintStash omits them from queue destinations and sends no file uploads,
 print commands, heater settings or motion commands. Configure the printer on
 a trusted local network. Use an address reachable from the PrintStash server,
 with no path, query or embedded credentials. Only a superuser can change the
@@ -68,7 +68,10 @@ you added the printer. Other older jobs require a separate history import.
   printing. Creator 5 models can report four nozzle temperatures. A valid
   tool selection identifies the active nozzle. AD5X material slots share one
   nozzle. Negative chamber readings on Creator 5 are unavailable readings.
-- **Creality LAN** keeps the last reported fields across partial updates and
+- **Creality LAN** sends files only to a K1, K1 Max or K1C that somebody
+  [allowed](#native-lan-queues). To send files and control a K2, K2 Pro or K2 Plus,
+  add it with the [Creality K2 family](#creality-k2-family) setup instead.
+  Creality LAN keeps the last reported fields across partial updates and
   answers the printer's heartbeat, without which it can close the connection.
   At a new print, PrintStash can read one additional greeting to confirm
   counters omitted by the firmware. Print progress can fall after reaching
@@ -103,14 +106,15 @@ printer yet.
 Duet, Flashforge and Raise3D have no answer that identifies them without a login,
 so add them by hand. So is PrusaLink on a Raspberry Pi, whose login prompt does
 not name the program. A stock Creality printer that also runs Moonraker is offered
-as Moonraker.
+as Moonraker. A K2, K2 Pro or K2 Plus that also names its model on port `9999` is
+offered with the [Creality K2 family](#creality-k2-family) setup.
 
-## Native LAN queues (beta)
+## Native LAN queues
 
-Enable dispatch only for a trusted printer on an isolated LAN. Anyone with
-print access to the selected printer can send sliced G-code and control the
-current print. Verify the model, material and nozzle before dispatch. The
-protocol tests use emulators. Physical firmware compatibility remains unverified.
+PrintStash only watches these printers until somebody allows it to send. Allow
+it for a trusted printer on an isolated LAN. Anyone with print access to the
+printer can then send sliced G-code and control the current print. None of this
+has been tried on a printer, only on emulators.
 
 | Integration | Queue delivery | Controls |
 | --- | --- | --- |
@@ -120,29 +124,102 @@ protocol tests use emulators. Physical firmware compatibility remains unverified
 | UltiMaker 3, 3 Extended and S5 | Submit the file and start together using paired Digest credentials. Use the queue or select **Start after upload**. Upload alone is rejected. | Pause, print, abort |
 | Raise3D Pro2 with RaiseTouch | Upload to Local, then create the job | Pause, resume, stop |
 
+Other models of these brands stay read-only.
+
+### Allow sending from the printer's settings
+
+A superuser can do this for Creality, Flashforge, Duet and Raise3D.
+
 1. Register the connection above. Check that the live reading matches the machine.
-2. Set `VAULT_NATIVE_PRINTER_QUEUES` in the server environment or Compose
+2. Open the printer's **Settings → Sending and control** and turn on
+   **Allow PrintStash to send and control**. PrintStash asks the printer first
+   and saves nothing if it does not answer. Creality and Flashforge also say
+   which model they are, and a model outside the table is refused. Duet and
+   Raise3D do not say it, so check the model yourself.
+3. Queue a text G-code file sliced for that printer. Material station mapping,
+   binary G-code, remote file management and console commands are not supported.
+4. Watch the first print. If a start cannot be confirmed, check the device
+   before resolving the uncertain job. After a managed print ends, remove
+   the part and release the bed before the next queued print.
+
+The permission belongs to the connection that was allowed. After a change of
+address, serial number, password or check code, PrintStash stops sending until a
+superuser allows it again. The same happens after restoring a backup on a server
+that does not have the original encryption key.
+
+Turning it off stops new starts, including one whose file is still uploading. It
+does not stop a print in progress, and PrintStash can no longer pause or cancel
+that print. Resolve outstanding jobs and holds first.
+
+### Allow sending from the server
+
+UltiMaker needs this route, because its pairing is saved on the server. It also
+works for the other four, and the printer's settings then show that the server
+enabled it. Here PrintStash does not check the model.
+
+1. Set `VAULT_NATIVE_PRINTER_QUEUES` in the server environment or Compose
    `.env` file. Use a single JSON object with the integration name, printer
    ID from its page URL, and the exact saved address. Include only the
    printers you want to enable. Replace the sample credentials with the
    ID and key from an approved UltiMaker pairing. Keep this file private.
 
 ```dotenv
-VAULT_NATIVE_PRINTER_QUEUES='{"flashforge:7:http://forge.local:8898":"enabled","creality_lan:8:ws://k1.local:9999":"enabled","duet:9:http://duet.local":"enabled","ultimaker:10:http://um.local":"pairing-id:pairing-key","raise3d:11:http://pro2.local:10800":"enabled"}'
+VAULT_NATIVE_PRINTER_QUEUES='{"ultimaker:10:http://um.local":"pairing-id:pairing-key","flashforge:7:http://forge.local:8898":"enabled","creality_lan:8:ws://k1.local:9999":"enabled","duet:9:http://duet.local":"enabled","raise3d:11:http://pro2.local:10800":"enabled"}'
 ```
 
-3. Recreate the API and any workers with the same setting. Open Fleet and
-   select the printer as a destination for a text G-code job. Use a file
-   sliced for that printer. Material station mapping, binary G-code,
-   remote file management and arbitrary console commands are outside this beta.
-4. Watch the first print. If a start cannot be confirmed, check the device
-   before resolving the uncertain job. After a managed print ends, remove
-   the part and release the bed before the next queued print. Statistics
-   use the live outcomes and history sources described above.
+2. Recreate the API and any workers with the same setting.
 
-Remove an entry and recreate the services to disable dispatch. A changed
-address requires a new entry. Keep the existing connection available until
-outstanding jobs and holds have been resolved.
+Remove an entry and recreate the services to disable it. A changed address
+requires a new entry.
+
+## What has been tried
+
+"Emulator" means that automated tests pass against a program imitating the
+printer. "User report" means that somebody told us it works. "Real printer" has
+an entry in the [validation log](#hardware-validation-log). "No" means that
+PrintStash does not offer the action.
+
+<!-- evidence:start -->
+
+| Printer or connection | Status | Send | Start | Pause | Resume | Cancel |
+| --- | --- | --- | --- | --- | --- | --- |
+| Moonraker / Klipper | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Anycubic with Rinkhals | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Bambu LAN | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K2 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Centauri Carbon | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Centauri Carbon 2 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Neptune 4 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| OctoPrint | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| PrusaLink | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| QIDI | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| RatRig with RatOS | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Snapmaker U1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol SV06 ACE family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol SV08 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol Zero | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Voron with Moonraker | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K1 Max | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K1C | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K2 with Creality LAN | Emulator | No | No | No | No | No |
+| Creality K2 Pro with Creality LAN | Emulator | No | No | No | No | No |
+| Creality K2 Plus with Creality LAN | Emulator | No | No | No | No | No |
+| Creality K3 | Emulator | No | No | No | No | No |
+| Creality Hi | Emulator | No | No | No | No | No |
+| Creality Ender-3 V3 KE | Emulator | No | No | No | No | No |
+| Duet 3 SBC | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Flashforge Adventurer 5M | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Flashforge Adventurer 5M Pro | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Flashforge AD5X | Emulator | No | No | No | No | No |
+| Flashforge Creator 5 | Emulator | No | No | No | No | No |
+| Flashforge Creator 5 Pro | Emulator | No | No | No | No | No |
+| UltiMaker 3 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| UltiMaker 3 Extended | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| UltiMaker S5 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Raise3D Pro2 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+
+<!-- evidence:end -->
 
 A Flashforge printer can accept a start and not carry it out. If it does not show
 the file printing in time, the outcome is uncertain: check the printer, then
@@ -176,6 +253,18 @@ Mode is on. A common fault has a short explanation. Any other shows the part it
 is about and its code, with a link to Bambu Lab's page. A fact the printer does not report reads as
 **Not reported**. This follows the messages others have documented and has not
 been tried on a real Bambu printer.
+
+On a model with two nozzles, **Temperatures** shows the reading and the target
+of each, left and right, and which one is active when the printer reports it. A
+missing reading shows **Unavailable**. The curve and the telemetry history follow
+the active nozzle only. Other printers that report several tools, such as the
+Snapmaker U1, show each of their nozzles in the same place.
+
+Requests for upkeep, such as lubricating the lead screws or changing the air
+filter, are listed under **Maintenance**, apart from the faults. They stay until
+someone confirms them on the printer. PrintStash moves a message there only when
+Bambu publishes its code with a text that asks for upkeep. Any other code
+stays a fault. Neither has been tried on a printer.
 
 The notice for a paused print names the cause the printer gives with its stage.
 Without one, the notice carries the code of the active print error, and its
@@ -232,14 +321,26 @@ Bambu `.3mf` files, and refuses them.
   manual feed. It supplies no material, color or automatic spool selection.
   The material-state API exposes this number as `external_spool_id` and
   reports the physical state as `unknown`, including for older observations.
-- Moonraker on a QIDI printer with one QIDI Box reports whether each of the
-  four Box slots holds a spool. The Box must be online, otherwise its slots
-  read as unknown. When FilaMan records a spool number for a loaded slot in
-  `save_variables` (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that
-  number as an unverified reference: FilaMan may use a different inventory. The API
-  reports it as `external_spool_id`. A Box slot reports no material or color.
-  It plays no part in compatibility checks, routing or spool selection, and
-  it is not mapped to a slicer tool. Other Box layouts report no slots.
+- Moonraker on a QIDI printer reports the slots of up to four QIDI Boxes. A slot
+  reads as loaded or empty when the Box and its filament switch agree, and as
+  unknown when they differ or the Box is offline. A loaded slot shows the
+  material, brand and color saved on the printer. Older firmware saves numbers,
+  which PrintStash looks up in the printer's own filament list
+  (`officiall_filas_list.cfg`); without that list they stay unknown. The external
+  spool appears with what was entered on the printer and an unknown state. When
+  FilaMan records a spool number for a slot of the first Box in `save_variables`
+  (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that number as an
+  unverified reference: FilaMan may use a different inventory. The API reports it
+  as `external_spool_id`.
+- Moonraker on a printer with Happy Hare reports each gate, with its material,
+  brand and color. An Anycubic ACE under Rinkhals publishes the same report and
+  appears the same way, as a **Multi-material unit**. A gate reads as unknown
+  when Happy Hare doesn't know its state. The report doesn't say whether a sensor
+  or a person set it. The spool number appears, unverified, only when Happy Hare
+  uses Spoolman.
+- Moonraker on a Snapmaker U1 reports the spool of each toolhead, with its
+  material, brand and color. A toolhead that no sensor confirms and that has no
+  official tag shows **No sensor reading**.
 - Moonraker on a Creality K2 with a CFS reports the slots of each connected
   unit as **CFS 1** to **CFS 4**, slots A to D. A slot reads as loaded when
   the CFS reports an RFID tag or an untagged spool. It then shows the material
@@ -256,6 +357,33 @@ Bambu `.3mf` files, and refuses them.
   can start such a file. PrintStash does not keep the CFS serial number or RFID
   data, and does not show the external spool holder. This reader and the refusal
   follow a K2 capture and have not yet been tried on a live printer.
+- Moonraker on any other Klipper printer shows the lanes that AFC or a community
+  firmware writes to Moonraker's `lane_data`, as **Filament lanes**. The list
+  records what was entered, not what a sensor sees, so every lane reads as
+  unknown beside its material, brand, color and spool number. AFC lists a lane
+  once for each virtual tool; lanes with the same spool number appear once.
+  PrintStash reads the list when it connects and after a lane changes, and at
+  most once a minute during a print. While the list is empty it asks less and
+  less often during a print, down to once an hour. It shows no new lanes when
+  two programs write different data for the same lane.
+- Flashforge AD5X, Creator 5 and Creator 5 Pro report the slots of their
+  **Material station**, with the material and color entered at the printer or in
+  the slicer. A slot is loaded or empty when the printer says so, and unknown
+  when it says nothing. The answer doesn't say whether a sensor saw the
+  filament. The slot the printer names as current reads **In use**. A printer
+  that reports no connected station, such as an Adventurer 5M, shows no slots.
+  The slots play no part in compatibility checks, routing or spool selection.
+  An answer PrintStash cannot read leaves the last slots marked as stale.
+  Field meanings come from
+  [Flashforge's slicer source](https://github.com/FlashForge/Orca-Flashforge/blob/c45cc8216c184574c36873314ae7caea67c7a1ad/src/slic3r/GUI/FlashForge/FlashNetwork.h#L397-L418)
+  and the [published recordings](#flashforge). This reader has not been tried on
+  a printer.
+- The slots of a QIDI Box, a Happy Hare or ACE unit, a Snapmaker U1 and written
+  lanes play no part in compatibility checks, routing or spool selection, and
+  aren't mapped to a slicer tool. A report PrintStash cannot read leaves the
+  last slots marked as stale. PrintStash reads up to 64 slots and changes
+  nothing on the printer. These readers follow the published interfaces and
+  have not been tried on a printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 **Prepare print** lists the filaments the print needs beside the slots of the
@@ -269,7 +397,11 @@ mark which filaments it uses lists every filament set up in the slicer.
 | No message | A slot holds the material, or the printer reports no slots. |
 | Different color | A slot holds the material, but every report of it names another color. |
 | Not found | At least one slot names its material and none matches, or every slot is empty. |
-| Not confirmed | No slot names its material, as with a QIDI Box, or the report is out of date. |
+| Not confirmed | No slot names its material, or the report is out of date. |
+
+Only manual feeds and Bambu feeds count here. The slots of any other material
+station, such as a CFS or a QIDI Box, are shown but prove nothing: with those
+alone the material reads as not confirmed, whatever the station names.
 
 The list follows the printer while the dialog is open. It is a reading aid: it
 doesn't choose a slot, change the print or stop it. The compatibility check
@@ -766,6 +898,11 @@ While the printer has not answered a start, **Resolve** in the queue does not
 close the job, because a second print could then reach the same printer. If no
 answer arrives within 30 minutes, the job moves to **Recent** as uncertain.
 
+Rinkhals answers HTTP 400 when it stops waiting for an Anycubic printer to
+begin, and the print may still start. With the **Anycubic with Rinkhals** setup,
+a 400 after a start is therefore uncertain too. Every other Moonraker setup
+treats it as a refusal.
+
 Check the printer and its history. If the job still needs review, use
 **Resolve print outcome** in the queue’s **Recent** view and report
 **Printed** or **Did not print**. Check older transport failures before
@@ -886,7 +1023,8 @@ Changes made directly on the printer may remain invisible until the next sync.
 
 The **Sovol SV08 family** (SV08 and SV08 MAX), **Sovol SV06 ACE family**
 (SV06 ACE and SV06 Plus ACE), **Sovol Zero**, **Snapmaker U1**, **RatRig
-with RatOS** and **Voron with Moonraker** presets use the same local API.
+with RatOS**, **Voron with Moonraker**, [**Creality K2 family**](#creality-k2-family),
+[**QIDI**](#qidi) and [**Anycubic with Rinkhals**](#anycubic-with-rinkhals) presets use the same local API.
 Enter the reachable Moonraker URL, typically `http://printer.local:7125`,
 and its API key if required. The ACE preset is specific to the ACE models.
 RatRig and Voron require an existing Moonraker installation.
@@ -932,6 +1070,10 @@ Current behavior:
   it. Without an answer it says that the command is unconfirmed and never repeats
   it: look at the printer. The proxy in the PrintStash image waits longer than
   that. Behind your own reverse proxy, allow at least 150 seconds for a response
+- skip one object of a print that runs or is paused, for Control operators. It
+  needs `[exclude_object]` in the Klipper configuration and a file whose slicer
+  labels its objects. Skipping cannot be undone. The last object left cannot be
+  skipped: cancel the print instead. Not tried on a printer
 - sync remote G-code file inventory
 - start an already-present remote G-code file
 - import matching print-history entries into a model's print history
@@ -973,6 +1115,118 @@ the saved bytes by reading them back. If an external edit is detected, review
 the printer's version beside the draft. If a save cannot be confirmed, reread
 the printer file before retrying. Structured configuration reported by Moonraker
 is available under **Reported configuration**. Saving never restarts firmware.
+
+### Creality K2 family
+
+For the K2, K2 Pro and K2 Plus with stock firmware. Root access is not needed.
+Not tried on a printer.
+
+1. Choose **Creality K2 family** in **Printers → Add printer**.
+2. Enter `http://<printer IP>:7125`. If it does not answer, use port `4408`.
+   Port 80 is Creality's own server and does not work. After switching the
+   printer on, allow it two minutes to answer.
+3. Leave the API key blank.
+
+This setup reads the chamber and the part cooling fan under the names Creality's
+published configuration gives them. A reading the printer does not report stays
+blank. It does not ask for a Spoolman spool, because the stock firmware has no
+Spoolman component. If you added one, use **Moonraker / Klipper**.
+
+What does not work, or needs care:
+
+- The part cooling fan never runs below the printer's own minimum, so the reading
+  can be higher than the percentage you set. In quiet mode it can also be lower.
+- After a start the printer tests itself for several minutes. **Cancel** does
+  not stop that test. Stop it on the printer's screen.
+- Resuming reheats and purges, which can take more than a minute. PrintStash
+  waits up to two minutes. If it says the command is not confirmed, look at the
+  printer before pressing **Resume** again.
+- With a CFS, PrintStash shows the slots and does not choose one, so it refuses
+  a file with several filaments. For a file with one, check the filament on the
+  printer's screen before you start.
+
+### QIDI
+
+For QIDI printers with stock firmware, at `http://<printer IP>:7125` with no API
+key. Choose the printer model yourself: every QIDI printer reports the same name.
+Published reports confirm the port on a Plus 5. The Q1 Pro, Q2, Plus 4, Max 4 and
+series 3 are expected to work the same way. Not tried on a printer.
+
+This setup reads the printer like **Moonraker / Klipper**. The model only
+selects its image. [Material and tool state](#material-and-tool-state) describes
+the QIDI Box.
+
+### Anycubic with Rinkhals
+
+Stock Anycubic firmware does not offer Moonraker.
+[Rinkhals](https://github.com/rinkhals-community/Rinkhals) adds it to the
+Kobra 2 Pro, 3, 3 V2, 3 Max, S1 and S1 Max. It cannot be installed on the
+Kobra X, and its documentation does not list the Kobra 4. Not tried on a printer.
+
+1. Install Rinkhals by following its own guide.
+2. Turn on LAN mode on the printer. Without it, a print sent to the printer does
+   not appear on its screen.
+3. Choose **Anycubic with Rinkhals** in **Printers → Add printer** and enter
+   `http://<printer IP>:7125` with no API key.
+
+What does not work, or needs care:
+
+- Rinkhals accepts five connected programs at once. PrintStash uses one, and
+  each open Mainsail or slicer window can use another.
+- A start whose result is unknown stays reserved, as described in
+  [Uncertain print starts](#uncertain-print-starts). Look at the printer first.
+- Starting a large file straight after sending it can fail with code 10111. Wait
+  until the printer has finished reading the file.
+- PrintStash does not choose the slot of an ACE unit. Check the filament on the
+  printer's screen before you start a print.
+
+### Changing the setup of an added printer
+
+A printer added as **Moonraker / Klipper** can take its own setup later, and go
+back. Open the printer, choose **Settings**, and under **Connection** pick the
+setup in **Integration**. Then choose **Save changes**. Print history and the
+printer's file list are kept, and the new setup applies at once, also during a
+print.
+
+- Only a PrintStash administrator can change it.
+- The list holds the Moonraker setups. A printer on another connection, such as
+  Bambu Lab or PrusaLink, does not show the field. For the two Elegoo Centauri
+  Carbon setups, add the printer again.
+- PrintStash refuses the change while a print start is being sent or its outcome
+  is unknown. Wait for it, or choose **Resolve print outcome** in the queue.
+- A start that had already failed is not judged again. After you choose
+  **Anycubic with Rinkhals**, look at the printer before you retry such a print.
+
+### Community firmware
+
+Most of these replace or extend the stock firmware and bring their own
+Moonraker. The last two rows are printers whose maker already uses Klipper. Add
+them all as **Moonraker / Klipper**. None has been tried with PrintStash.
+
+| Firmware | Printers | Address | Know before you connect |
+| --- | --- | --- | --- |
+| [COSMOS](https://github.com/OpenCentauri/cosmos) | Elegoo Centauri Carbon, Carbon 2 and Centauri 2 | `http://<printer IP>` (port 80) | Port 7125 does not answer. The Elegoo setups are for stock firmware |
+| [Z-Mod](https://github.com/ghzserg/zmod) | Flashforge Adventurer 5M, 5M Pro, AD5X and Creator 5 | `http://<printer IP>:7125` | Its published files do not say whether print history is on |
+| [Forge-X](https://github.com/DrA1ex/ff5m) | Flashforge Adventurer 5M and 5M Pro | `http://<printer IP>:7125` | By default it accepts commands from any address without a key. Keep it on a trusted network |
+| [Reforge](https://github.com/Klipper4FlashForge/firmware) | Flashforge Creator 5 and Creator 5 Pro | `http://<printer IP>:7125` | It removes port 8898, so the **Flashforge** setup stops working. It does not announce itself, so use an address search |
+| [Kiln OS](https://github.com/kilnos-labs/kiln-os) | Flashforge AD5X | `http://<printer IP>:7125` | Other printers are still in testing there |
+| FLSUN | S1, T1 and Speeder Pad | Not published. Try `http://<printer IP>:7125`, Moonraker's default | Nothing published confirms that the stock firmware accepts other devices |
+| [Phrozen Arco](https://github.com/phrozen3d/Phrozen_ARCO), stock | Phrozen Arco | `http://<printer IP>:7125` | Moonraker runs on the printer. Nothing published confirms that it accepts other devices |
+
+- **401 or "Unauthorized"**: COSMOS, Reforge and Kiln OS trust private home
+  ranges only. From another network, such as Tailscale, add the address of
+  PrintStash to `trusted_clients` in the printer's `moonraker.conf`, or enter an
+  API key.
+- **No camera image**: these firmwares can announce a camera address without the
+  printer's own address, and PrintStash then looks for it on the wrong port. Add
+  the full address by hand, as described in [Cameras](cameras.md).
+- **No Spoolman number**: COSMOS, Z-Mod and the others leave Spoolman out until
+  you add it to `moonraker.conf`.
+- **Material units** (Canvas, IFS and similar): PrintStash does not choose a slot.
+  Check the filament on the printer's screen before you start a print.
+- [CC2 Community](https://github.com/Neme77/centauri-carbon-2-community) for the
+  Carbon 2 is different. Its port 7125 is a read-only bridge for accessories and
+  not a Moonraker. Keep the **Elegoo Centauri Carbon 2** setup.
 
 ## Bambu LAN
 
@@ -1067,7 +1321,7 @@ printer the first time you use each one.
 
 | Action | Where | When PrintStash sends it | Status |
 | --- | --- | --- | --- |
-| Turn the chamber light on or off | Printer page, **Status** | The printer reports a light | Implemented, not tested on a printer |
+| Turn each chamber light on or off | Printer page, **Status** | The printer reports the light | Implemented, not tested on a printer |
 | Set the speed to Silent, Standard, Sport or Ludicrous | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
 | Pause, resume, cancel | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
 | Choose start options | Prepare print, Add to queue, **Files → Start** | With the start | Implemented, not tested on a printer |
@@ -1081,8 +1335,14 @@ nothing and says so. It also sends nothing when the printer already shows what
 you asked for. Each command is sent once. If the printer does not confirm it,
 the outcome is unknown: look at the printer before you try again.
 
-Without Developer Mode the controls stay visible, closed, and say why. Firmware
-that does not report Developer Mode accepts or refuses the command itself.
+Without Developer Mode the controls of the print stay visible, closed, and say
+why. The light stays open: PrintStash sends its command and the printer accepts it
+or not. If nothing confirms the change, PrintStash says so. Firmware that does not
+report Developer Mode accepts or refuses each command itself.
+
+A printer that reports two chamber lights, as the H2 series does, has one switch
+for each. That the light works without Developer Mode comes from public descriptions
+of the protocol and was not tried on a printer.
 
 **Start options.** Each option is **Printer decides**, **On** or **Off**.
 **Printer decides** sends nothing about it. The dialogs offer options only for a
@@ -1105,7 +1365,8 @@ needs a confirmation. It is refused if the file changed after you saw the list.
 H2, P2S and X2D printers can store files in their internal memory. PrintStash
 reads only what the printer offers over FTPS, so those files may not appear.
 
-API clients send `POST /api/v1/printers/{printer_id}/light` with `{"on": true}`,
+API clients send `POST /api/v1/printers/{printer_id}/light` with
+`{"light": "chamber", "on": true}` (`chamber_2` is the second light),
 `POST /api/v1/printers/{printer_id}/speed-profile` with `{"profile": "silent"}`,
 and `start_options` such as `{"timelapse": true}` with a start or a queued job.
 `GET /api/v1/printers/{printer_id}/card/{folder}` lists `root`, `models` or
@@ -1291,9 +1552,10 @@ blank when the device supplies no reliable values.
 
 File inventory/deletion, raw G-code, and measured consumption are not
 advertised. Original Carbon file-list probes can terminate
-its printer daemon when sent with an empty payload; Carbon 2's documented
-file-list request does not answer on validated firmware. PrintStash therefore
-never probes those operations.
+its printer daemon when sent with an empty payload, so PrintStash never sends
+them. The Carbon 2 does answer its documented file-list request: other projects
+published replies from firmware 02.01.00.00. PrintStash does not use that
+request yet, so it cannot show the files on a Carbon 2.
 
 Upload is advertised for both models, but only CC1's path has any real-world
 confirmation. A community report (PR #62) first exercised `pycentauri` 0.9.1's
@@ -1326,6 +1588,7 @@ start that way. Those answers are synthetic.
 | Trace | Evidence |
 | --- | --- |
 | `5m`, `5m-pro`, `creator5-pro-example` | Synthetic demonstrations of the local status format |
+| `ad5x-station`, `creator5-station` | Synthetic material stations. The `ad5x-station` sequence loads four slots, then leaves one empty and one undescribed, then disconnects the station. The shape follows the [AD5X](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [Creator 5](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) recordings |
 | `5m-start`, `5m-pro-ready` | Reconstructed [start observation](https://github.com/KeganHollern/waybar-flashforge/blob/26dfc4aa025d9e2033014e99d83132d9828d7208/README.md#L48-L59) and partial [Pro idle response](https://github.com/nvs161023/tridi-project/blob/788e1629c58b60e8e6f0defbfcf11f33c07c563f/PROJECT.md#L8623-L8637) |
 | `ad5x`, `ad5x-finish` | [Running job](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [paired printing and completion readings](https://github.com/tombanbury-cyber/hass_flashforge/blob/c8b4abed9b0059bd05f42b745342a4d7e8560c99/tests/http_response.py#L132-L268) with the same estimated weight |
 | `creator5-printing`, `creator5` | Separate [printing](https://github.com/fisromildojr/favo3d_vigia/blob/977fa18ac3aa23975bdb5a7bc2d0d185d0d95a9d/tests/captures/creator5_api.json) and [completed](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) samples with four toolheads |
@@ -1362,13 +1625,20 @@ and start a file, and `--cfs` reports a connected CFS. Those three are synthetic
 
 ### Moonraker model profiles
 
-Use `printstash_core_testkit.mock_printer --profile` with `snapmaker_u1`,
+Use `printstash_core_testkit.mock_printer --profile` with `creality_k2`, `snapmaker_u1`,
 `sovol_sv08`, `sovol_sv08_max`, `sovol_sv06_ace`, `sovol_sv06_plus_ace` or
 `sovol_zero`. The profiles use synthetic temperatures with object names
 from the [U1 configuration](https://github.com/Snapmaker/u1-klipper/blob/ec74215dee209a47fcde0f5db42894fd1d4f2532/lava/printer.cfg#L614-L1198), [Sovol configurations](https://github.com/Sovol3d/SV08/blob/a60644875f8c756d20b3828c9416518b414b5491/home/sovol/printer_data/config/printer.cfg)
 and the optional chamber definitions for [SV08 MAX](https://github.com/Sovol3d/SV08MAX/blob/68c28ea4ef5a81279d69c0e7d3b6433f0945192b/home/sovol/printer_data/config/chamber_hot.cfg) and
 [Zero](https://github.com/Sovol3d/SOVOL-ZERO/blob/d745b00b87eab492a1917b6f16550f740fa1cffe/sovol/printer_data/config/chamber_hot.cfg). The history tests reproduce the fractional timestamps and
 floating-point totals of the [SV06 ACE sample database](https://github.com/Sovol3d/SV06-ACE/blob/b8b1275a258dddbeda2ec964e4beb953ce1d6583/sovol/printer_data/database/moonraker-sql.db).
+
+The `creality_k2` profile takes its object names from
+[Creality's K2 configurations](https://github.com/CrealityOfficial/K2_Series_Klipper/tree/bc0a52078ace1e4d82995e396b38457b9f441024)
+and the missing `fan` object and Spoolman component from a
+[published K2 capture](https://github.com/sairaph/creality-k2-mcp/tree/25f789cc64b077db30c93f1742c44c9565b8585e/internal/moonraker/testdata).
+`--start-reply` can start the print and answer 400, as
+[Rinkhals](https://github.com/rinkhals-community/Rinkhals/tree/257d3f6/files/4-apps/home/rinkhals/apps/40-moonraker) does when it stops waiting.
 
 ## Hardware Validation Log
 

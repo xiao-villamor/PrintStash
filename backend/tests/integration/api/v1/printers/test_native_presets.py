@@ -96,6 +96,9 @@ class TestPrinterPresets:
             ("snapmaker_u1", "Snapmaker U1"),
             ("ratrig_ratos", "RatRig with RatOS"),
             ("voron_moonraker", "Voron with Moonraker"),
+            ("creality_k2", "Creality K2 family"),
+            ("qidi", "QIDI"),
+            ("anycubic_rinkhals", "Anycubic with Rinkhals"),
         ],
     )
     def test_persists_the_selected_variant(
@@ -118,6 +121,20 @@ class TestPrinterPresets:
         assert saved["capabilities"]["can_upload"] is True
         assert saved["has_api_key"] is True
 
+    @pytest.mark.parametrize("variant", ["creality_k2", "qidi", "anycubic_rinkhals"])
+    def test_gives_a_generic_printer_a_named_setup(self, client, auth_headers, variant):
+        created = client.post("/api/v1/printers", headers=auth_headers, json=MOONRAKER)
+        url = f"/api/v1/printers/{created.json()['id']}"
+
+        changed = client.patch(
+            url, headers=auth_headers, json={"provider_variant": variant}
+        )
+
+        assert changed.status_code == 200, changed.text
+        saved = client.get(url, headers=auth_headers).json()
+        assert saved["provider_variant"] == variant
+        assert saved["moonraker_url"] == MOONRAKER["moonraker_url"]
+
     def test_preserves_an_explicit_model(self, client, auth_headers):
         response = client.post(
             "/api/v1/printers",
@@ -131,8 +148,9 @@ class TestPrinterPresets:
         assert response.status_code == 201
         assert response.json()["model_name"] == "Sovol SV08 MAX"
 
-    def test_rejects_nonmatching_variants(self, client, auth_headers):
-        extra = {"provider_variant": "snapmaker_u1"}
+    @pytest.mark.parametrize("variant", ["snapmaker_u1", "creality_k2"])
+    def test_rejects_nonmatching_variants(self, client, auth_headers, variant):
+        extra = {"provider_variant": variant}
         response = client.post(
             "/api/v1/printers", headers=auth_headers, json={**DUET, **extra}
         )

@@ -12,7 +12,7 @@ export function RadioOption({ children, ...input }: RadioOptionProps) {
         type="radio"
         className="mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       />
-      <span className="min-w-0 wrap-anywhere">{children}</span>
+      <span className="min-w-0 grow wrap-anywhere">{children}</span>
     </label>
   );
 }

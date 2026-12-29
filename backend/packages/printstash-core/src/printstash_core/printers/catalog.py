@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from .models import (
     Capability,
     PrintArtifactFormat,
+    PrinterControl,
     ProviderCapabilities,
     ProviderId,
 )
@@ -57,6 +58,7 @@ class ProviderDefinition:
 
 def _capabilities(
     *supported: Capability,
+    controls: tuple[PrinterControl, ...] = (),
     support_notes: tuple[str, ...] = (),
     requires_ready_before_send: bool = False,
     refuses_start_over_print: bool = False,
@@ -64,6 +66,7 @@ def _capabilities(
 ) -> ProviderCapabilities:
     return ProviderCapabilities(
         supported=frozenset(supported),
+        controls=frozenset(controls),
         support_notes=support_notes,
         requires_ready_before_send=requires_ready_before_send,
         refuses_start_over_print=refuses_start_over_print,
@@ -86,6 +89,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
             provider_id=ProviderId.MOONRAKER,
             capabilities=_capabilities(
                 *Capability,
+                controls=(PrinterControl.SKIP_OBJECT,),
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),
             ),
             config_fields=(
@@ -102,6 +106,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.LIST_FILES,
                 Capability.DELETE_FILE,
                 Capability.MATERIAL_STATE,
+                controls=(PrinterControl.LIGHT, PrinterControl.SPEED_PROFILE),
                 support_notes=(
                     "Raw G-code controls and measured filament consumption are unavailable.",
                 ),
@@ -243,65 +248,36 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
         description="Generic Klipper printer using Moonraker.",
     ),
     SetupOption(
-        kind="elegoo_neptune4",
+        kind="anycubic_rinkhals",
         provider_id=ProviderId.MOONRAKER,
-        variant="elegoo_neptune4",
-        label="Elegoo Neptune 4 family",
-        description="Neptune 4, Pro, Plus, or Max using its Moonraker service.",
+        variant="anycubic_rinkhals",
+        label="Anycubic with Rinkhals",
+        description="Kobra printers with Rinkhals installed. Stock firmware cannot connect.",
     ),
     SetupOption(
-        kind="sovol_sv08",
+        kind="bambu_lan",
+        provider_id=ProviderId.BAMBU_LAN,
+        label="Bambu LAN",
+        description="Local-network connection using serial and access code.",
+    ),
+    SetupOption(
+        kind="creality_k2",
         provider_id=ProviderId.MOONRAKER,
-        variant="sovol_sv08",
-        label="Sovol SV08 family",
-        description="SV08 and SV08 MAX using Moonraker.",
+        variant="creality_k2",
+        label="Creality K2 family",
+        description="K2, K2 Pro and K2 Plus with stock firmware, no root. Port 7125 or 4408.",
     ),
     SetupOption(
-        kind="sovol_sv06_ace",
-        provider_id=ProviderId.MOONRAKER,
-        variant="sovol_sv06_ace",
-        label="Sovol SV06 ACE family",
-        description="SV06 ACE and SV06 Plus ACE using Moonraker.",
+        kind="creality_lan",
+        provider_id=ProviderId.CREALITY_LAN,
+        label="Creality LAN",
+        description="Local monitoring with stock firmware for K1, K1 Max, K1C, K2, K2 Pro, K2 Plus, K3, Hi and Ender-3 V3 KE.",
     ),
     SetupOption(
-        kind="sovol_zero",
-        provider_id=ProviderId.MOONRAKER,
-        variant="sovol_zero",
-        label="Sovol Zero",
-        description="Connect to the Sovol Zero Moonraker service.",
-    ),
-    SetupOption(
-        kind="snapmaker_u1",
-        provider_id=ProviderId.MOONRAKER,
-        variant="snapmaker_u1",
-        label="Snapmaker U1",
-        description="Moonraker connection with total filament use across tools.",
-    ),
-    SetupOption(
-        kind="ratrig_ratos",
-        provider_id=ProviderId.MOONRAKER,
-        variant="ratrig_ratos",
-        label="RatRig with RatOS",
-        description="Connect to Moonraker on a RatOS printer.",
-    ),
-    SetupOption(
-        kind="voron_moonraker",
-        provider_id=ProviderId.MOONRAKER,
-        variant="voron_moonraker",
-        label="Voron with Moonraker",
-        description="Requires a running Moonraker service.",
-    ),
-    SetupOption(
-        kind="prusalink",
-        provider_id=ProviderId.PRUSALINK,
-        label="PrusaLink",
-        description="Local Prusa FDM connection.",
-    ),
-    SetupOption(
-        kind="octoprint",
-        provider_id=ProviderId.OCTOPRINT,
-        label="OctoPrint",
-        description="Local OctoPrint/OctoPi instance using an API key.",
+        kind="duet",
+        provider_id=ProviderId.DUET,
+        label="Duet 3 SBC",
+        description="Local monitoring through Duet Software Framework in SBC mode.",
     ),
     SetupOption(
         kind="elegoo_centauri_carbon",
@@ -318,22 +294,11 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
         description="Local MQTT monitoring and controls; enable LAN Only on printer first.",
     ),
     SetupOption(
-        kind="bambu_lan",
-        provider_id=ProviderId.BAMBU_LAN,
-        label="Bambu LAN",
-        description="Local-network connection using serial and access code.",
-    ),
-    SetupOption(
-        kind="creality_lan",
-        provider_id=ProviderId.CREALITY_LAN,
-        label="Creality LAN",
-        description="Local monitoring with stock firmware for K1, K1 Max, K1C, K2, K2 Pro, K2 Plus, K3, Hi and Ender-3 V3 KE.",
-    ),
-    SetupOption(
-        kind="duet",
-        provider_id=ProviderId.DUET,
-        label="Duet 3 SBC",
-        description="Local monitoring through Duet Software Framework in SBC mode.",
+        kind="elegoo_neptune4",
+        provider_id=ProviderId.MOONRAKER,
+        variant="elegoo_neptune4",
+        label="Elegoo Neptune 4 family",
+        description="Neptune 4, Pro, Plus, or Max using its Moonraker service.",
     ),
     SetupOption(
         kind="flashforge",
@@ -342,16 +307,77 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
         description="Local monitoring for Adventurer 5M, 5M Pro, AD5X, Creator 5 and Creator 5 Pro.",
     ),
     SetupOption(
-        kind="ultimaker",
-        provider_id=ProviderId.ULTIMAKER,
-        label="UltiMaker",
-        description="Local monitoring for UltiMaker 3, 3 Extended and S5.",
+        kind="octoprint",
+        provider_id=ProviderId.OCTOPRINT,
+        label="OctoPrint",
+        description="Local OctoPrint/OctoPi instance using an API key.",
+    ),
+    SetupOption(
+        kind="prusalink",
+        provider_id=ProviderId.PRUSALINK,
+        label="PrusaLink",
+        description="Local Prusa FDM connection.",
+    ),
+    SetupOption(
+        kind="qidi",
+        provider_id=ProviderId.MOONRAKER,
+        variant="qidi",
+        label="QIDI",
+        description="QIDI printers with stock firmware. Choose the printer model below.",
     ),
     SetupOption(
         kind="raise3d",
         provider_id=ProviderId.RAISE3D,
         label="Raise3D",
         description="Local monitoring for Pro2 with the RaiseTouch developer API enabled.",
+    ),
+    SetupOption(
+        kind="ratrig_ratos",
+        provider_id=ProviderId.MOONRAKER,
+        variant="ratrig_ratos",
+        label="RatRig with RatOS",
+        description="Connect to Moonraker on a RatOS printer.",
+    ),
+    SetupOption(
+        kind="snapmaker_u1",
+        provider_id=ProviderId.MOONRAKER,
+        variant="snapmaker_u1",
+        label="Snapmaker U1",
+        description="Moonraker connection with total filament use across tools.",
+    ),
+    SetupOption(
+        kind="sovol_sv06_ace",
+        provider_id=ProviderId.MOONRAKER,
+        variant="sovol_sv06_ace",
+        label="Sovol SV06 ACE family",
+        description="SV06 ACE and SV06 Plus ACE using Moonraker.",
+    ),
+    SetupOption(
+        kind="sovol_sv08",
+        provider_id=ProviderId.MOONRAKER,
+        variant="sovol_sv08",
+        label="Sovol SV08 family",
+        description="SV08 and SV08 MAX using Moonraker.",
+    ),
+    SetupOption(
+        kind="sovol_zero",
+        provider_id=ProviderId.MOONRAKER,
+        variant="sovol_zero",
+        label="Sovol Zero",
+        description="Connect to the Sovol Zero Moonraker service.",
+    ),
+    SetupOption(
+        kind="ultimaker",
+        provider_id=ProviderId.ULTIMAKER,
+        label="UltiMaker",
+        description="Local monitoring for UltiMaker 3, 3 Extended and S5.",
+    ),
+    SetupOption(
+        kind="voron_moonraker",
+        provider_id=ProviderId.MOONRAKER,
+        variant="voron_moonraker",
+        label="Voron with Moonraker",
+        description="Requires a running Moonraker service.",
     ),
 )
 
@@ -367,6 +393,11 @@ def catalog_document() -> dict[str, Any]:
                 capability.value
                 for capability in Capability
                 if definition.capabilities.supports(capability)
+            ],
+            "controls": [
+                control.value
+                for control in PrinterControl
+                if definition.capabilities.offers(control)
             ],
             "supportNotes": list(definition.capabilities.support_notes),
             "requiresReadyBeforeSend": (
@@ -392,6 +423,7 @@ def catalog_document() -> dict[str, Any]:
     return {
         "schemaVersion": 1,
         "capabilities": [capability.value for capability in Capability],
+        "controls": [control.value for control in PrinterControl],
         "printArtifactFormats": [
             artifact_format.value for artifact_format in PrintArtifactFormat
         ],

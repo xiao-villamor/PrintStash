@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { BACKEND, PYTHON } from "../harness/prepared";
+import type { Installation } from "../harness/installation";
 import type { Page } from "../helpers";
 import { expect, test as base } from "../installations/fixtures";
 import { collapseNavigationSidebar } from "../util";
@@ -8,8 +9,21 @@ import { OPERATOR } from "./workshop";
 export type Device = "flashforge" | "creality" | "duet" | "ultimaker" | "raise3d";
 export type Endpoint = { origin: string; url: string; stop: () => Promise<void> };
 
-type Scenario = Device | "protected_duet";
-export type Monitor = { page: Page; startDevice: (device: Scenario) => Promise<Endpoint> };
+type Scenario = Device | "protected_duet" | "idle_raise3d";
+export type Monitor = {
+  installation: Installation;
+  page: Page;
+  startDevice: (device: Scenario) => Promise<Endpoint>;
+};
+
+const FACTORIES = {
+  protected_duet: "duet:protected_device",
+  idle_raise3d: "raise3d:idle_device",
+} as const;
+
+function isFactory(device: Scenario): device is keyof typeof FACTORIES {
+  return Object.hasOwn(FACTORIES, device);
+}
 
 export const test = base.extend<{ monitor: Monitor; recordTelemetry: boolean }>({
   recordTelemetry: [false, { option: true }],
@@ -28,8 +42,7 @@ export const test = base.extend<{ monitor: Monitor; recordTelemetry: boolean }>(
     const stops = new Set<Endpoint["stop"]>();
 
     async function start(device: Scenario) {
-      const factory =
-        device === "protected_duet" ? "duet:protected_device" : `${device}:printing_device`;
+      const factory = isFactory(device) ? FACTORIES[device] : `${device}:printing_device`;
       const child = spawn(
         PYTHON,
         [
@@ -77,7 +90,7 @@ export const test = base.extend<{ monitor: Monitor; recordTelemetry: boolean }>(
     }
 
     try {
-      await use({ page, startDevice: start });
+      await use({ installation, page, startDevice: start });
     } finally {
       await Promise.all([...stops].map((stop) => stop()));
     }

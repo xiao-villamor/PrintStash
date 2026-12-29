@@ -10,15 +10,14 @@ from typing import Any
 
 from .bambu_answers import ACTIVE_STATES, IDLE_STATES, Doubt
 from .bambu_device import (
-    CHAMBER_LIGHT,
+    LIGHT_NODES,
     SPEED_LEVELS,
     DeveloperMode,
-    SpeedProfile,
     developer_mode,
-    light_on,
+    reported_lights,
     speed_profile,
 )
-from .models import ProviderError
+from .models import PrinterLight, ProviderError, SpeedProfile
 
 _LEVELS = MappingProxyType({profile: level for level, profile in SPEED_LEVELS.items()})
 
@@ -76,12 +75,14 @@ class Command:
     """One command, the report that allows it and the report that proves it.
 
     ``shown`` reads the asked value back. A printer that already shows it is
-    sent nothing.
+    sent nothing. An ``immediate`` one changes at once, so a report has to show it
+    even after the printer says it did it. The others can take as long as a move.
     """
 
     payload: dict[str, Any]
     allowed: Callable[[Mapping[str, Any]], None]
     shown: Callable[[Mapping[str, Any]], bool]
+    immediate: bool = False
 
     def wanted(self, report: Mapping[str, Any]) -> bool:
         """Whether to send it. Raises a refusal when the report forbids it."""
@@ -94,10 +95,12 @@ class Command:
             raise Doubt.CONTROL.outcome()
 
 
-def light_command(sequence_id: str, on: bool) -> Command:
+def light_command(sequence_id: str, light: PrinterLight, on: bool) -> Command:
+    """Switch one light. Without Developer Mode the printer has the last word."""
+
     def allowed(report: Mapping[str, Any]) -> None:
-        require_control(report)
-        if light_on(report) is None:
+        _state(report)
+        if light not in reported_lights(report):
             raise refuse(ControlRefusal.NO_LIGHT)
 
     return Command(
@@ -105,7 +108,7 @@ def light_command(sequence_id: str, on: bool) -> Command:
             "system": {
                 "sequence_id": sequence_id,
                 "command": "ledctrl",
-                "led_node": CHAMBER_LIGHT,
+                "led_node": LIGHT_NODES[light],
                 "led_mode": "on" if on else "off",
                 "led_on_time": 500,
                 "led_off_time": 500,
@@ -114,7 +117,8 @@ def light_command(sequence_id: str, on: bool) -> Command:
             }
         },
         allowed,
-        lambda report: light_on(report) is on,
+        lambda report: reported_lights(report).get(light) is on,
+        immediate=True,
     )
 
 
@@ -122,12 +126,15 @@ def _print_command(
     sequence_id: str,
     command: str,
     shown: Callable[[Mapping[str, Any]], bool],
+    *,
+    immediate: bool = False,
     **fields: str,
 ) -> Command:
     return Command(
         {"print": {"sequence_id": sequence_id, "command": command, **fields}},
         require_active,
         shown,
+        immediate,
     )
 
 
@@ -136,6 +143,7 @@ def speed_command(sequence_id: str, profile: SpeedProfile) -> Command:
         sequence_id,
         "print_speed",
         lambda report: speed_profile(report) is profile,
+        immediate=True,
         param=str(_LEVELS[profile]),
     )
 

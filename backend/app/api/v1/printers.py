@@ -646,6 +646,10 @@ async def update_printer(
         name: getattr(p, name)
         for name in payload.model_fields_set & _PRINTER_CONNECTION_FIELDS
     }
+    if connection.get("provider_variant", payload.provider_variant) != (
+        payload.provider_variant
+    ):
+        printer_edits.require_no_open_start(session, p)
     if payload.provider is not None and payload.provider != p.provider:
         p.provider_variant = None
         p.provider = payload.provider
@@ -677,7 +681,11 @@ async def update_printer(
         p.cost_profile_id = payload.cost_profile_id
     if connection:
         _validate_provider_config(p)
-    if any(getattr(p, name) != old for name, old in connection.items()):
+    changed = {name for name, old in connection.items() if getattr(p, name) != old}
+    same_machine = (
+        {"provider_variant"} if p.provider is PrinterProvider.MOONRAKER else set()
+    )
+    if changed - same_machine:
         retire_inventory(session, printer_id)
     p.detected_model = detect_printer_model(p)
     p.updated_at = utcnow()

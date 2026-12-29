@@ -2,7 +2,7 @@
 
 Telegram holds each question for updates open until something happens, so this is
 a live connection like a printer's, not a Job. The reasoning is in
-docs/adr/0036-telegram-bot.md.
+docs/adr/0037-telegram-bot.md.
 """
 
 import asyncio
