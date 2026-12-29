@@ -1633,6 +1633,21 @@ and the missing `fan` object and Spoolman component from a
 `--start-reply` can start the print and answer 400, as
 [Rinkhals](https://github.com/rinkhals-community/Rinkhals/tree/257d3f6/files/4-apps/home/rinkhals/apps/40-moonraker) does when it stops waiting.
 
+The emulator follows [Klipper](https://github.com/Klipper3d/klipper/tree/57330fa0a5b9e7d8ea73984a616f0a9f91470476/klippy)
+and [Moonraker](https://github.com/Arksine/moonraker/tree/44c800f5b01becb9d98e45ce5defc83baa16139f/moonraker)
+at these commits. Every value is invented, and nothing here was tried on a printer.
+
+| Emulator scene | Observed behavior it follows |
+| --- | --- |
+| Always | The WebSocket reports only the fields that changed, every 0.25 seconds. A cancel drops the progress to 0 and keeps the file. A pause shows before its macro answers. History lists a print from its start, with zeros and no end. |
+| `MockState.shut_down` | Klipper halts and `print_stats` goes on showing the print as paused. Only `webhooks` tells, as [a dashboard for generic Klipper](https://github.com/luke-kearney/klippyface/issues/36) and [one for the U1](https://github.com/bloodf/u1control/pull/286) report. |
+| `MockState.restart_moonraker` | History ends as `server_exit` or `interrupted` while Klipper prints on, as [a K1C owner](https://github.com/Arksine/moonraker/pull/1102) found. |
+| `cancel_clears_file` | The cancel macro also runs `SDCARD_RESET_FILE`, so the status goes from printing to standby. [Rinkhals](https://github.com/rinkhals-community/Rinkhals/blob/257d3f6eec77e84a99b07a327b0cebfe5721ed86/files/4-apps/home/rinkhals/apps/40-moonraker/kobra.py) shows a cancel the same way. |
+
+When Klipper shuts down, PrintStash fails the running job with the reason that
+Klipper gives, shows the printer as offline and refuses to start a print until
+Klipper is ready again.
+
 ## Hardware Validation Log
 
 Automated tests cover protocol logic against mocked transports; they don't
