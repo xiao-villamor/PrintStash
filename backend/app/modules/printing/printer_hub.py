@@ -49,6 +49,7 @@ from app.modules.printing import (
     dispatch_leases,
     finish_photos,
     history_sync,
+    history_wait,
     spool_consumption,
 )
 from app.modules.printing.energy import idle
@@ -593,7 +594,7 @@ class PrinterHub:
         if printer_id in self._history_requested or not begin_mutating_operation():
             return
         try:
-            await asyncio.to_thread(history_sync.mark_unread, printer_id)
+            await asyncio.to_thread(history_wait.mark_unread, printer_id)
         finally:
             end_mutating_operation()
 

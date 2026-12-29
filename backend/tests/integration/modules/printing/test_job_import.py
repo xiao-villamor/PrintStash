@@ -1335,6 +1335,27 @@ class TestBedOfTheLastRun:
             OperatorGateState.PENDING,
         ]
 
+    def test_a_newer_run_already_released_still_takes_it(
+        self, db_session, printer, recorded
+    ):
+        _sync(db_session, printer, [_provider_run()])
+        recorded(
+            printer,
+            SECOND_START,
+            SECOND_END,
+            provider_started_at=_instant(SECOND_START),
+            operator_gate_state=OperatorGateState.RELEASED,
+            operator_decided_at=_instant(SECOND_END - 60),
+        )
+        newest = _provider_run(SECOND_START, SECOND_END, filename="mystery.gcode")
+
+        _sync(db_session, printer, [newest])
+
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.RELEASED,
+        ]
+
     def test_a_newer_run_leaves_the_hold_of_a_print_printstash_sent(
         self, db_session, printer, recorded
     ):

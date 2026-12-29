@@ -348,6 +348,21 @@ class TestStart:
         finally:
             work_bootstrap.stop()
 
+    def test_a_status_from_a_backup_starts_no_print(
+        self, started, work_engine, db_session: Session
+    ) -> None:
+        """The backup may be older than the part that is on the bed now."""
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, operator_release_required=True
+        )
+        build_history_sync(db_session, printer)
+        assert fleet.printers_ready_for_work(db_session, [stored_id(printer)])
+
+        work_bootstrap.after_restore()
+
+        db_session.expire_all()
+        assert not fleet.printers_ready_for_work(db_session, [stored_id(printer)])
+
     def test_reconciles_every_definition_with_work_to_find_once(
         self, started, work_engine
     ) -> None:

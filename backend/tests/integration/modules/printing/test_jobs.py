@@ -39,8 +39,8 @@ from app.db.models import (
     StockReason,
     WorkPriority,
 )
+from app.modules.printing import dispatch_wake, printer_jobs
 from app.modules.printing import jobs as dispatch_jobs
-from app.modules.printing import printer_jobs
 from app.modules.printing.printer_provider import ProviderError
 from app.modules.work.sources import idle_window, mark_idle
 from tests.factories import a_gcode_artifact, build_print_job, build_printer
@@ -271,7 +271,7 @@ class TestWakeDispatch:
         monkeypatch.setattr(work, "nudge", lambda name, **_: nudged.append(name))
         mark_idle(JobKind.PRINTING_DISPATCH, seconds=30)
 
-        dispatch_jobs.wake_dispatch()
+        dispatch_wake.wake_dispatch()
 
         db_session.expire_all()
         assert idle_window(db_session, JobKind.PRINTING_DISPATCH) is None
@@ -283,7 +283,7 @@ class TestWakeDispatch:
         nudged: list[str] = []
         monkeypatch.setattr(work, "nudge", lambda name, **_: nudged.append(name))
 
-        dispatch_jobs.wake_dispatch()
+        dispatch_wake.wake_dispatch()
 
         assert db_session.get(ReconcileCursor, JobKind.PRINTING_DISPATCH) is None
         assert nudged == [JobKind.PRINTING_DISPATCH]

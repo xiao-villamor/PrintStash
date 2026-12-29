@@ -61,7 +61,7 @@ from app.modules.printing import (
     spool_reservations,
     start_schedule,
 )
-from app.modules.printing.jobs import wake_dispatch
+from app.modules.printing.dispatch_wake import wake_dispatch
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
