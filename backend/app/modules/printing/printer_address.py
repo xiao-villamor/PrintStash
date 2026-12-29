@@ -60,6 +60,17 @@ def printer_hostname(printer: Printer) -> str:
     return hostname
 
 
+def printer_port(printer: Printer) -> int | None:
+    """Return the port of a configured URL, or ``None`` for a bare host."""
+
+    address = urlsplit(str(getattr(printer, _ADDRESS_FIELD[printer.provider]) or ""))
+    if address.scheme == "https":
+        return address.port or 443
+    if address.scheme in ("http", "ws"):
+        return address.port or 80
+    return None
+
+
 async def _system_resolve(host: str) -> object:
     return await asyncio.get_running_loop().getaddrinfo(
         host, None, type=socket.SOCK_STREAM

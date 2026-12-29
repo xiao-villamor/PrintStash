@@ -88,6 +88,9 @@ unless noted.
 | **OctoPrint / OctoPi** | Any printer connected to OctoPrint, including Marlin printers such as the Ender 3 and Prusa MK3 | Remote files; history from each file's latest run |
 | **Elegoo Centauri** | Centauri Carbon and Carbon 2 | Upload and print history. No file listing. Carbon 2 upload unconfirmed on hardware |
 
+PrintStash can [find printers on your network](docs/printer-discovery.md) and fill in
+their address.
+
 Automated tests run against emulators and are not printer certification, so
 supervise the first print on a new printer or firmware. Check the [printer guide](https://www.printstash.org/en/docs/guides/printers/)
 for setup, firmware limits, and unsupported actions.

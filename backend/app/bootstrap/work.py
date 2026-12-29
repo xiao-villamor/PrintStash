@@ -53,6 +53,7 @@ def definitions() -> list[JobDefinition]:
     from app.modules.notifications import notifications
     from app.modules.printing import attempt_backfill, slicer_queue
     from app.modules.printing import jobs as printing_jobs
+    from app.modules.printing.discovery import jobs as discovery_jobs
     from app.modules.printing.energy import jobs as energy_jobs
     from app.modules.printing.expenses import jobs as settlement_jobs
     from app.modules.sources import external_library
@@ -95,6 +96,7 @@ def definitions() -> list[JobDefinition]:
         slicer_queue.definition(),
         settlement_jobs.definition(),
         *energy_jobs.definitions(),
+        *discovery_jobs.definitions(),
         attempt_backfill.definition(),
         *identity_jobs.definitions(),
     ]

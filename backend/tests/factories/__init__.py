@@ -145,6 +145,7 @@ from tests.factories.ops import (
     build_work_fence,
 )
 from tests.factories.printers import (
+    build_discovered_printer,
     build_material_requirement,
     build_material_slot,
     build_notification_delivery,
@@ -290,6 +291,7 @@ __all__ = [
     "build_notification_channel",
     "build_restore_marker",
     "build_print_job",
+    "build_discovered_printer",
     "build_printer",
     "build_printer_file",
     "build_printer_tool",

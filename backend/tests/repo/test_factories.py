@@ -496,6 +496,20 @@ class TestBuildPrintJob:
         assert job.model_id == model.id
 
 
+class TestBuildDiscoveredPrinter:
+    def test_is_offered_until_it_is_added(self, db_session: Session) -> None:
+        from app.modules.printing.discovery import store
+
+        found = factories.build_discovered_printer(db_session)
+        assert store.candidates(db_session) == [found]
+
+        factories.build_printer(
+            db_session, moonraker_url=f"http://{found.host}:{found.port}"
+        )
+
+        assert store.candidates(db_session) == []
+
+
 class TestBuildPrinterFile:
     @pytest.mark.parametrize("plate", [None, 10])
     def test_preserves_selected_plate(self, db_session: Session, plate) -> None:

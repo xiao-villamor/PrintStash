@@ -649,6 +649,7 @@ export type JobKind =
   | "printing.backfill"
   | "printing.slicer_queue"
   | "printing.energy_retention"
+  | "printing.discover"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"

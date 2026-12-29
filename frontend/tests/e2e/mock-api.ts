@@ -2222,6 +2222,23 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/printer-discovery" && req.method === "GET") {
+    sendJson(res, {
+      network_mode: "off",
+      own_range: null,
+      suggested_range: null,
+      settings: {
+        background_enabled: true,
+        cadence: "hourly",
+        probe_mode: "on_demand",
+        ranges: [],
+      },
+      detectors: [],
+      active_job_id: null,
+      printers: [],
+    });
+    return;
+  }
   if (url.pathname === "/api/v1/printers/dashboard") {
     sendJson(res, {
       total_printers: 1,
