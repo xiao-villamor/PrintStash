@@ -121,6 +121,7 @@ class SyncWrite:
     filename: str
     state: str
     written_at: float
+    printed_out: bool
 
 
 @dataclass
@@ -146,6 +147,13 @@ class RunMemory:
         ):
             return None
         return cached[1]
+
+    def just_printed_out(self, printer_id: int, print_stats: dict[str, object]) -> bool:
+        """Whether this report is the first to say every layer is done."""
+        previous = self.last_writes.get(printer_id)
+        return finish_photos.printed_out(print_stats) and not (
+            previous is not None and previous.printed_out
+        )
 
     def confirms_result(
         self, job: PrintJob, report: RunReport, *, filename_reported: bool
@@ -308,6 +316,7 @@ def _reconcile_report(
         usage,
         pending_start=pending_start,
         watched_live=watched_live,
+        printed_out=memory.just_printed_out(report.printer_id, print_stats),
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -703,6 +712,7 @@ def _apply_report(
     *,
     pending_start: PendingStart | None,
     watched_live: bool,
+    printed_out: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
@@ -736,6 +746,13 @@ def _apply_report(
         if just_finished
         else None
     )
+    if (
+        printed_out
+        and watched_live
+        and new_state is PrintJobState.PRINTING
+        and finish_photos.request(session, job, printer)
+    ):
+        changed = True
     if changed and not just_finished and job.state != PrintJobState.UPLOADING:
         dispatch_leases.release(session, job.id)
     if changed:

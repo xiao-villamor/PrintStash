@@ -43,7 +43,12 @@ from app.db.models.types import MONITORING_PROVIDERS
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.notifications import notifications
-from app.modules.printing import dispatch_leases, history_sync, spool_consumption
+from app.modules.printing import (
+    dispatch_leases,
+    finish_photos,
+    history_sync,
+    spool_consumption,
+)
 from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.external_artifacts import capture_external_artifact
@@ -1118,6 +1123,7 @@ class PrinterHub:
             and last.filename == (filename or "")
             and last.state == ms_state
             and now - last.written_at < _JOB_PROGRESS_WRITE_INTERVAL_S
+            and not self._runs.just_printed_out(printer_id, print_stats)
             and not print_stats.get("external_artifact_path")
         ):
             return None
@@ -1133,7 +1139,7 @@ class PrinterHub:
             )
             self._job_sync_breakers.pop(printer_id, None)
             self._runs.last_writes[printer_id] = SyncWrite(
-                filename or "", ms_state, now
+                filename or "", ms_state, now, finish_photos.printed_out(print_stats)
             )
             return reconciled
         except Exception:

@@ -48,7 +48,7 @@ class PrintPhoto(SQLModel, table=True):
 
 
 class PrintPhotoRequest(SQLModel, table=True):
-    """A finished print whose photo nobody has taken, or given up on, yet."""
+    """A print at its end whose photo nobody has taken, or given up on, yet."""
 
     __tablename__ = "print_photo_requests"
 
