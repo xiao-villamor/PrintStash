@@ -16,6 +16,8 @@ A printer without Developer Mode can acknowledge a start and ignore it. It also 
 
 Only an idle printer that still shows the exact run it had before the command proves that nothing started. The run's own identity with an active state proves the start. Anything else, including no answer, stays an unknown outcome and keeps the lease. The start is never sent twice.
 
+Pausing, resuming and cancelling have no such proof: the report that would show the change can come later. Without a result their outcome is reported as unknown, never as refused, because a person may act on "not accepted" while the print has already stopped. They are never sent twice either.
+
 A printer that begins later than this check still appears, as a print started outside PrintStash.
 
 ## Stop the queue at the printer, not at the job

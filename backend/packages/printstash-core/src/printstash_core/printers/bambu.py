@@ -354,8 +354,8 @@ class BambuClient:
     ) -> dict[str, Any]:
         """Return the accepted answer.
 
-        A command that was only acknowledged returns that acknowledgement, and a
-        start returns the printer's new full report instead.
+        A start that was only acknowledged returns the printer's new full report
+        instead. Any other command without a result raises an unknown outcome.
         """
         timeout = self.answer_timeout if timeout is None else timeout
         response: dict[str, Any] = {}
@@ -453,13 +453,17 @@ class BambuClient:
             publish(payload)
             if received.wait(timeout) and response:
                 return response
-            if acknowledgement and before_start is None:
-                return acknowledgement
-            if acknowledgement and not disconnected.is_set():
+            if (
+                acknowledgement
+                and before_start is not None
+                and not disconnected.is_set()
+            ):
                 waiting_for = self._is_full_status
                 publish(self._pushall())
                 if received.wait(timeout) and response:
                     return response
+            if acknowledges is not None:
+                raise unanswered_command()
             raise ProviderError("bambu_response_timeout", code="provider_timeout")
         except Exception as exc:
             if start_published:
@@ -539,8 +543,6 @@ class BambuClient:
             )
             report = response.get("print", {})
             if "result" not in report:
-                if before_start is None:
-                    raise unanswered_command()
                 settle_unanswered_start(shown_before, report, request.get("subtask_id"))
             elif str(report["result"]).lower() != "success":
                 raise rejected_command(report)

@@ -11,6 +11,7 @@ from .models import ProviderError
 
 IDLE_STATES = frozenset({"idle", "finish", "failed"})
 _ACTIVE_STATES = frozenset({"prepare", "slicing", "running", "pause"})
+COMMAND_OUTCOME_UNKNOWN = "bambu_command_outcome_unknown"
 _UNSIGNED_COMMAND = "verify failed"
 _SIGNATURE_REQUIRED = 0x20000000
 _RUN_FIELDS = (
@@ -54,7 +55,8 @@ def rejected_command(answer: Mapping[str, Any]) -> ProviderError:
 
 
 def unanswered_command() -> ProviderError:
-    return _refused(CommandRefusal.NOT_ACCEPTED)
+    """A sent command without a result may or may not have been carried out."""
+    return ProviderError(COMMAND_OUTCOME_UNKNOWN, code=COMMAND_OUTCOME_UNKNOWN)
 
 
 def settle_unanswered_start(

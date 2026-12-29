@@ -3,6 +3,7 @@
   "bambu_model_unknown": "PrintStash no reconoce este modelo de Bambu Lab y no puede iniciar impresiones en él. Comprueba el número de serie.",
   "bambu_commands_unauthorized": "La impresora rechazó la orden. Activa LAN Only y Developer Mode en la impresora y vuelve a intentarlo.",
   "bambu_command_not_accepted": "La impresora no aceptó la orden. Comprueba que LAN Only y Developer Mode están activados y vuelve a intentarlo.",
+  "bambu_command_outcome_unknown": "La impresora no confirmó la orden. Comprueba la impresora antes de volver a intentarlo.",
   "bambuSetup.serialHint": "Aparece en la información del dispositivo, en la impresora.",
   "bambuSetup.codeHint": "Aparece en los ajustes de red de la impresora.",
   "bambuSetup.developerMode": "Para imprimir desde PrintStash, activa LAN Only y Developer Mode en la impresora. Para verla no hacen falta.",
