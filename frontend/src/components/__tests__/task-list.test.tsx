@@ -12,6 +12,7 @@ import { TaskList } from "@/components/task-list";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { setLocale, uiMessage } from "@/lib/locale";
 import { clearCompletedTasks, createTask, listTasks, type TaskItem } from "@/lib/task-center";
+import { watchDownloads } from "@/test-support/downloads";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 function task(overrides: Partial<TaskItem> = {}): TaskItem {
@@ -158,6 +159,57 @@ describe("TaskList", () => {
     expect(screen.getByText("Snapshotting database · continues in background")).toBeVisible();
     expect(screen.queryByText("Discovering total… Safe to close this view.")).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("names the step of an export instead of a made-up percentage", () => {
+    renderTaskList([
+      task({
+        status: "running",
+        jobKind: "library.multipart_export",
+        jobId: "export-1",
+        stage: "archiving",
+      }),
+    ]);
+
+    expect(screen.getByText("Writing the 3MF…")).toBeVisible();
+    expect(screen.queryByText("Discovering total… Safe to close this view.")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  describe("a finished 3MF export", () => {
+    const finished = task({
+      status: "completed",
+      jobKind: "library.multipart_export",
+      multipartExport: { id: "abc", filename: "Rover.3mf", sizeBytes: 2048, leftOut: [] },
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function download(answer: Response) {
+      renderApp(<TaskList tasks={[finished]} onClear={() => {}} />, {
+        routes: { "GET /api/v1/multipart-exports/abc/file": answer },
+      });
+      return userEvent.click(screen.getByRole("button", { name: "Download Rover.3mf" }));
+    }
+
+    it("downloads from the list", async () => {
+      const saved = watchDownloads();
+      await download(new Response("3mf"));
+
+      await waitFor(() => expect(saved.map(({ name }) => name)).toEqual(["Rover.3mf"]));
+    });
+
+    it("says when the file is no longer kept", async () => {
+      await download(json({ detail: "multipart_export_expired" }, 410));
+
+      expect(
+        await screen.findByText("This export is no longer kept. Export the set again."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download Rover.3mf" })).toBeEnabled();
+    });
   });
 
   it("exposes the ZIP import percentage on its progress bar", () => {

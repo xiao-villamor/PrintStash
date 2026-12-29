@@ -104,6 +104,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "moves",
     "editing",
     "multipart",
+    "multipart-export",
     "provenance",
     "publish-design-version",
     "mutations",

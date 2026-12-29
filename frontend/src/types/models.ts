@@ -1,4 +1,5 @@
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
+import type { LeftOutPieces } from "./multipart-exports";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
 import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
@@ -939,6 +940,9 @@ export interface IngestJobResult {
   namespace?: string | null;
   run_id?: string | null;
   outcome?: "running" | "completed" | "partial" | "failed" | null;
+  export_id?: string;
+  filename?: string;
+  left_out?: LeftOutPieces[];
 }
 
 export interface ArchiveEntry {

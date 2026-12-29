@@ -11,6 +11,7 @@ import { listJobs } from "@/lib/api/jobs";
 import { getSimilarityRun } from "@/lib/api/similarity";
 import { isEventSocketOpen, subscribeEvents } from "@/lib/events";
 import type { JobState, JobStatus } from "@/types";
+import type { LeftOutPieces } from "@/types/multipart-exports";
 import type { SimilarityRun } from "@/types/similarity";
 import { uiText, knownUiText, uiMessage, type MessageDescriptor } from "./locale";
 
@@ -67,12 +68,34 @@ export function listingLocation(currentItem: string): string {
   return `${folder} · ${uiText("counts.listedFolders", { count: Number(count) })}`;
 }
 
+export function multipartExportTitle(name: string): MessageDescriptor {
+  return uiMessage("multipart.export.task", { name });
+}
+
+function multipartExportOf(job: JobStatus): MultipartExportFile | undefined {
+  const { export_id: id, filename, size_bytes: sizeBytes, left_out: leftOut } = job.result ?? {};
+  if (id === undefined || filename === undefined || sizeBytes === undefined) return undefined;
+  return { id, filename, sizeBytes, leftOut: leftOut ?? [] };
+}
+
 function titleForJob(job: JobStatus): MessageDescriptor | string {
+  if (job.kind === "library.multipart_export") {
+    return job.current_item
+      ? multipartExportTitle(job.current_item)
+      : uiMessage("multipart.export.action");
+  }
   if (job.kind === "ingestion.archive_inspect") return uiMessage("Prepare archive");
   if (job.kind.startsWith("ingestion.") && job.kind !== "ingestion.scratch_cleanup") {
     return uiMessage("Import");
   }
   return job.label ?? job.kind;
+}
+
+export interface MultipartExportFile {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  leftOut: LeftOutPieces[];
 }
 
 export interface TaskItem {
@@ -87,6 +110,7 @@ export interface TaskItem {
   updatedAt: number;
   uploadedModel?: UploadedModelResult;
   multipartModelId?: number;
+  multipartExport?: MultipartExportFile;
   importedDocuments?: { name: string; document_id: number }[];
   jobId?: string;
   jobKind?: JobStatus["kind"];
@@ -563,11 +587,23 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
           found,
         });
   }
+  if (job.kind === "library.multipart_export" && job.state === "queued")
+    return uiText("Waiting to start");
+  if (job.kind === "library.multipart_export" && job.state === "running") {
+    return uiText(
+      job.stage === "archiving" ? "multipart.export.writing" : "multipart.export.measuring",
+    );
+  }
   const stage = knownUiText(job.stage ?? (job.state === "queued" ? "pending" : job.state));
   const count = job.total == null ? "" : ` ${job.processed ?? 0}/${job.total}`;
   const item = job.current_item ? ` · ${job.current_item}` : "";
   if (job.state === "completed") {
     if (job.kind === "ingestion.archive_inspect") return uiText("Ready to choose ZIP files");
+    if (job.kind === "library.multipart_export") {
+      return uiText(
+        job.completion === "partial" ? "multipart.export.readyPartial" : "multipart.export.ready",
+      );
+    }
     if (job.completion === "partial") {
       return uiText("{succeeded} succeeded · {failed} failed", {
         succeeded: job.succeeded ?? 0,
@@ -675,6 +711,7 @@ function applyJob(
   const patch = {
     uploadedModel: uploadedModelForJobs([job]),
     multipartModelId: job.result?.multipart_model_id,
+    multipartExport: multipartExportOf(job),
     importedDocuments: job.result?.documents,
     jobId: job.job_id,
     jobKind: job.kind,
@@ -1187,6 +1224,15 @@ export function startImportJobSync(): () => void {
       window.removeEventListener("online", onConnectivityRestored);
     }
   };
+}
+
+/** Show a new Job under a title this browser knows, also when it was cleared before. */
+export function followJob(jobId: string, title: TaskText): void {
+  attachTaskToImportJob(createTask({ title }), jobId);
+}
+
+export function taskForJob(jobId: string): TaskItem | undefined {
+  return tasks.find((task) => task.jobId === jobId);
 }
 
 export function subscribeTasks(callback: () => void): () => void {

@@ -98,6 +98,10 @@ export const WRITES = {
     selectModelFiles: UNUSED,
     selectCollectionMembers: UNUSED,
   },
+  "multipart-exports": {
+    planMultipartExport: { asks: "it reads which copies fit the bed" },
+    createMultipartExport: left("it writes a file to download and changes nothing in the Library"),
+  },
   "multipart-models": {
     createMultipartModel: by("new-set"),
     saveMultipartModel: by(
