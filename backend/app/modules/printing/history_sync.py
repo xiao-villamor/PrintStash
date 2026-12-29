@@ -36,7 +36,7 @@ from printstash_core.printers import (
     ProviderError,
     ProviderRun,
 )
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
