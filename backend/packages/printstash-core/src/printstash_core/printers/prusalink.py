@@ -262,12 +262,13 @@ class PrusaLinkClient:
         self.timeout = timeout
         self.transport = transport
         self._http_client_factory = http_client_factory or http_client
+        self._digest = httpx.DigestAuth(self.username or "", self.password or "")
 
     def _client(self) -> httpx.AsyncClient:
         headers: dict[str, str] = {"Accept": "application/json"}
         auth: httpx.Auth | None = None
         if self.auth_mode == "digest":
-            auth = httpx.DigestAuth(self.username or "", self.password or "")
+            auth = self._digest
         elif self.auth_mode == "api_key":
             headers["X-Api-Key"] = self.api_key or ""
         return self._http_client_factory(

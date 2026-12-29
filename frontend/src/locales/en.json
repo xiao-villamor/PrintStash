@@ -8,6 +8,7 @@
   "printer_command_unconfirmed": "The printer did not confirm the command in time. Look at the printer before you send it again.",
   "printer_file_not_visible": "The printer does not see this file yet, so nothing was started. Try again in a moment.",
   "printer_file_list_too_large": "The printer holds too many files for PrintStash to read its list, so nothing was started. Delete old files on the printer, then try again.",
+  "printer_file_list_timeout": "The printer took too long to list its files, so the list here did not change. Try again, or leave fewer folders on the printer.",
   "bambu_state_unknown": "The printer has not reported its state, so nothing was sent. Try again in a moment.",
   "bambu_developer_mode_off": "Developer Mode is off on the printer, so PrintStash cannot control its prints or files.",
   "bambu_not_printing": "The printer is not printing, so nothing was sent.",

@@ -25,6 +25,7 @@ from app.core.security import require_user
 from app.db.models import Printer, PrinterRole, User
 from app.db.session import get_session
 from app.modules.identity import printer_rbac
+from app.modules.printing.command_deadline import in_time
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     PrinterProviderRegistry,
@@ -86,7 +87,7 @@ async def set_light(
     ):
         raise _unsupported()
     with _answered():
-        await client.set_light(payload.light, payload.on)
+        await in_time(client.set_light(payload.light, payload.on))
     return {"ok": True}
 
 
@@ -107,7 +108,7 @@ async def set_speed_profile(
     ):
         raise _unsupported()
     with _answered():
-        await client.set_speed_profile(payload.profile)
+        await in_time(client.set_speed_profile(payload.profile))
     return {"ok": True}
 
 
@@ -149,5 +150,7 @@ async def skip_print_object(
 ) -> dict:
     client = _skips_objects(_client(request, printer_id, current_user, session))
     with _answered():
-        await client.skip_object(payload.name, payload.filename, payload.started_at)
+        await in_time(
+            client.skip_object(payload.name, payload.filename, payload.started_at)
+        )
     return {"ok": True}

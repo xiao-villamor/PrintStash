@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     NotificationDelivery,
     NotificationEventType,
@@ -51,6 +52,15 @@ def _load_printer_jobs(printer: Printer) -> list[PrintJob]:
                 .order_by(col(PrintJob.id))
             ).all()
         )
+
+
+def _cancel_from_printstash(session: Session, printer: Printer) -> None:
+    """Leave the printer's job as the cancel endpoint does once the printer agrees."""
+    job = session.exec(select(PrintJob).where(PrintJob.printer_id == printer.id)).one()
+    job.state = PrintJobState.CANCELLED
+    job.finished_at = utcnow()
+    session.add(job)
+    session.commit()
 
 
 @pytest.mark.asyncio
@@ -164,6 +174,34 @@ class TestRunContinuity:
         [job] = _load_printer_jobs(printer)
         assert job.provider_job_id == observed
         assert job.finished_at is None
+
+    async def test_a_slow_abort_stays_one_print(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
+        printer = make_printer(provider=PrinterProvider.ULTIMAKER)
+        await _report(hub, printer, "printing", run_id=FIRST)
+        _cancel_from_printstash(db_session, printer)
+
+        await _report(hub, printer, "printing", run_id=FIRST)
+        await _report(hub, printer, "cancelled", run_id=FIRST)
+
+        [job] = _load_printer_jobs(printer)
+        assert job.state is PrintJobState.CANCELLED
+
+    async def test_a_print_after_an_abort_is_its_own(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
+        printer = make_printer(provider=PrinterProvider.ULTIMAKER)
+        await _report(hub, printer, "printing", run_id=FIRST)
+        _cancel_from_printstash(db_session, printer)
+
+        await _report(hub, printer, "printing", run_id=SECOND)
+
+        assert [
+            (job.provider_job_id, job.state) for job in _load_printer_jobs(printer)
+        ] == [(FIRST, PrintJobState.CANCELLED), (SECOND, PrintJobState.PRINTING)]
 
     @pytest.mark.parametrize(
         ("second_id", "second_start"),

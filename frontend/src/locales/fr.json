@@ -8,6 +8,7 @@
   "printer_command_unconfirmed": "L’imprimante n’a pas confirmé la commande à temps. Regardez l’imprimante avant de la renvoyer.",
   "printer_file_not_visible": "L’imprimante ne voit pas encore ce fichier, donc rien n’a été lancé. Réessayez dans un instant.",
   "printer_file_list_too_large": "L’imprimante contient trop de fichiers pour que PrintStash lise leur liste, donc rien n’a été lancé. Supprimez d’anciens fichiers sur l’imprimante, puis réessayez.",
+  "printer_file_list_timeout": "L’imprimante a mis trop de temps à lister ses fichiers, donc la liste affichée ici n’a pas changé. Réessayez ou laissez moins de dossiers sur l’imprimante.",
   "bambu_state_unknown": "L’imprimante n’a pas indiqué son état, rien n’a donc été envoyé. Réessayez dans un instant.",
   "bambu_developer_mode_off": "Developer Mode est désactivé sur l’imprimante : PrintStash ne peut contrôler ni ses impressions ni ses fichiers.",
   "bambu_not_printing": "L’imprimante n’imprime pas, rien n’a donc été envoyé.",

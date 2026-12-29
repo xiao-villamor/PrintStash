@@ -34,10 +34,14 @@ class AcceptingFlashForge:
         self.readings = list(readings)
         self.always = always
         self.starts = 0
+        self.controls: list[dict[str, str]] = []
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/printGcode":
             self.starts += 1
+            return httpx.Response(200, json={"code": 0})
+        if request.url.path == "/control":
+            self.controls.append(json.loads(request.content)["payload"]["args"])
             return httpx.Response(200, json={"code": 0})
         reading = self.readings.pop(0) if self.readings else self.always
         if reading is None:
@@ -581,3 +585,24 @@ class TestNativeQueue:
         await device.queue().cancel()
 
         assert not device.readings
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("resting", ["ready", "completed", "cancel"])
+    async def test_cancels_nothing_on_a_flashforge_without_a_print(self, resting):
+        device = AcceptingFlashForge(always=(resting, "part.gcode"))
+
+        with pytest.raises(ProviderError) as error:
+            await device.queue().cancel()
+
+        assert error.value.code == "provider_command_rejected"
+        assert device.controls == []
+
+    @pytest.mark.asyncio
+    async def test_sends_no_flashforge_cancel_without_a_reading(self):
+        device = AcceptingFlashForge()
+
+        with pytest.raises(ProviderError) as error:
+            await device.queue().cancel()
+
+        assert error.value.code == "provider_timeout"
+        assert device.controls == []
