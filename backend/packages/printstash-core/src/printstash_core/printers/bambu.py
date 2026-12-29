@@ -10,7 +10,7 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from ftplib import FTP_TLS, error_perm, error_reply, error_temp
 from functools import partial
 from importlib import import_module
@@ -62,7 +62,7 @@ from .bambu_feeds import (
     tray_state,
 )
 from .bambu_nozzles import NozzleReader
-from .bambu_reports import OrderedReports
+from .bambu_reports import OrderedReports, Step
 from .bambu_run_start import RunStart, ShownRun
 from .bambu_run_state import (
     FAILURE_GRACE_S,
@@ -1294,6 +1294,19 @@ class BambuClient:
         self._check("emergency_stop")
         raise NotImplementedError
 
+    def _shown_by(
+        self, body: dict[str, Any], failure: dict[str, Any]
+    ) -> Iterator[dict[str, Any]]:
+        """What one report says, after the held failure that it brings to an end."""
+        shown = self._run_start.follow(body["print"])
+        if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
+            yield failure
+        normalized = self._normalize_shown(
+            shown, full_status=self._is_full_status(body), hold_failure=True
+        )
+        if normalized:
+            yield normalized
+
     async def subscribe_status(
         self,
         on_status: LegacyStatusCallback,
@@ -1379,25 +1392,21 @@ class BambuClient:
             shows_status = isinstance(body.get("print"), dict)
             if not (firmware or shows_status) or not reports.wait_for_room():
                 return
-            steps = [partial(on_status, firmware)] if firmware else []
+            steps: list[Step] = [partial(on_status, firmware)] if firmware else []
             with interpreting:
-                if shows_status:
-                    shown = self._run_start.follow(body["print"])
-                    if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
-                        steps.append(partial(tell, failure))
-                    normalized = self._normalize_shown(
-                        shown, full_status=self._is_full_status(body), hold_failure=True
-                    )
-                    if normalized:
-                        steps.append(partial(tell, normalized))
-                reports.put(*steps)
-            if self._run_ending.held_for(time.monotonic()) is not None:
-                loop.call_soon_threadsafe(watch_failure)
+                try:
+                    if shows_status:
+                        for status in self._shown_by(body, failure):
+                            steps.append(partial(tell, status))
+                finally:
+                    reports.put(*steps)
+                    if self._run_ending.held_for(time.monotonic()) is not None:
+                        loop.call_soon_threadsafe(watch_failure)
 
         client = self._mqtt_client()
         client.on_connect = on_connect
         client.on_disconnect = on_disconnect
-        client.on_message = on_message
+        client.on_message = reports.outlive_errors(on_message)
         applying = asyncio.create_task(reports.run())
         try:
             try:
@@ -1441,8 +1450,7 @@ class BambuClient:
         finally:
             if failure_timer is not None:
                 failure_timer.cancel()
-            applying.cancel()
-            await asyncio.wait({applying})
+            await reports.stop(applying)
 
     async def subscribe_snapshots(
         self,
