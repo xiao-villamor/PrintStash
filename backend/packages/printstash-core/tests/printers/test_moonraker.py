@@ -1475,6 +1475,7 @@ class TestPrintCommands:
     ) -> None:
         clock = SimpleNamespace(monotonic=lambda: 1000.0)
         monkeypatch.setattr(moonraker, "time", clock)
+        monkeypatch.setattr(moonraker, "_PRINT_COMMANDS_RUNNING", {})
         macro = _HeldMacro()
         client = _client(macro)
         try:
