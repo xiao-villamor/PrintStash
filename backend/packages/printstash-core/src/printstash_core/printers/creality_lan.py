@@ -178,15 +178,20 @@ async def _receive(socket: _Socket) -> dict[str, object]:
             return frame
 
 
-async def _readings(socket: _Socket) -> dict[str, object]:
-    """The status in the next message, or nothing when it brings none.
+async def _receive_past_history(socket: _Socket) -> dict[str, object]:
+    """The next message, or nothing for a history that cannot be read.
 
     Every client gets the history that any of them asked for.
     """
     try:
-        frame = await _receive(socket)
+        return await _receive(socket)
     except _BrokenHistory:
         return {}
+
+
+async def _readings(socket: _Socket) -> dict[str, object]:
+    """The status in the next message, or nothing when it brings none."""
+    frame = await _receive_past_history(socket)
     return {key: value for key, value in frame.items() if key in _FIELDS}
 
 
@@ -672,7 +677,7 @@ async def _startable_path(socket: _Socket, name: str) -> str:
         try:
             async with wait:
                 while True:
-                    frame = await _receive(socket)
+                    frame = await _receive_past_history(socket)
                     _require_startable(frame)
                     if path := _listed_path(frame, name):
                         return path

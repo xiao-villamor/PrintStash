@@ -836,6 +836,51 @@ class TestPrinterWideImport:
         assert (job.id, job.provider_job_id) == (watched.id, "64f0c2")
         assert job.state is (PrintJobState.COMPLETED if error else recorded)
 
+    @pytest.mark.parametrize("seconds", [2, 10])
+    @pytest.mark.parametrize("ahead", [timedelta(), timedelta(days=1)])
+    def test_recognizes_a_creality_print_whose_history_starts_later(
+        self, db_session, gcode, printer, make_print_job, seconds, ahead
+    ):
+        printer.provider = PrinterProvider.CREALITY_LAN
+        make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.CANCELLED,
+            source="external",
+            provider_job_id="64f0c2",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START) - ahead,
+            finished_at=_instant(FIRST_END) - ahead,
+        )
+        reported = _provider_run(FIRST_START + seconds, outcome=RunOutcome.FAILED)
+
+        _sync(db_session, printer, [reported])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.state is PrintJobState.CANCELLED
+
+    def test_keeps_a_creality_print_apart_from_a_quick_restart(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        printer.provider = PrinterProvider.CREALITY_LAN
+        restarted = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="external",
+            provider_job_id="64f0c2",
+            provider_started_at=_instant(FIRST_START + 10),
+            started_at=_instant(FIRST_START + 10),
+            finished_at=_instant(FIRST_END),
+        )
+        stopped = _provider_run(end=FIRST_START + 5, outcome=RunOutcome.FAILED)
+
+        _sync(db_session, printer, [stopped, _provider_run(FIRST_START + 10)])
+
+        first, second = _printer_attempts(db_session, printer)
+        assert (first.state, first.source) == (PrintJobState.FAILED, "printer_history")
+        assert (second.id, second.state) == (restarted.id, PrintJobState.COMPLETED)
+
     def test_assumes_no_material_for_a_creality_length(self, db_session, printer):
         printer.provider = PrinterProvider.CREALITY_LAN
         db_session.add(printer)
