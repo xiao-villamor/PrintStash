@@ -109,6 +109,7 @@ __all__ = [
     "require_saved_compatibility",
     "resolve_demand",
     "stage_accounting_change",
+    "saved_confirmations",
     "set_compatibility_confirmation",
     "settle_estimates",
     "unsettled_demands",
@@ -599,17 +600,42 @@ def require_saved_compatibility(
     )
 
 
+def saved_confirmations(session: Session, job_ids: Collection[int]) -> dict[int, str]:
+    """The mismatch a person accepted for each job, with or without a spool plan."""
+    if not job_ids:
+        return {}
+    plan = SpoolReservationPlan
+    return {
+        job_id: confirmation
+        for job_id, confirmation in session.exec(
+            select(plan.job_id, plan.compatibility_confirmation).where(
+                col(plan.job_id).in_(job_ids),
+                col(plan.compatibility_confirmation).is_not(None),
+            )
+        )
+        if confirmation is not None
+    }
+
+
 def set_compatibility_confirmation(
     session: Session, job: PrintJob, confirmation: str | None
 ) -> None:
-    """Stage confirmation on a queue plan already protected by the caller's locks."""
-    assert job.id is not None and job.spool_selection_target is not None
+    """Stage confirmation on a job already protected by the caller's locks.
+
+    A job without a verified spool plan keeps only the confirmation: it reserves
+    nothing, so it has no stock to review.
+    """
+    assert job.id is not None
     plan = session.get(SpoolReservationPlan, job.id)
     if plan is None:
         if confirmation is None:
             return
         plan = SpoolReservationPlan(
-            job_id=job.id, identities={}, hold_reason=StockReason.REVIEW_REQUIRED
+            job_id=job.id,
+            identities={},
+            hold_reason=StockReason.REVIEW_REQUIRED
+            if job.spool_selection_target is not None
+            else None,
         )
     plan.compatibility_confirmation = confirmation
     session.add(plan)

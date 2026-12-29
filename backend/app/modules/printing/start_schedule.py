@@ -20,6 +20,7 @@ from app.core.errors import OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     File,
+    Metadata,
     Printer,
     PrintJob,
     RoutingStrategy,
@@ -44,6 +45,7 @@ from app.modules.printing.energy.tariff_revisions import (
     revisions_for_starts,
 )
 from app.modules.printing.native_dispatch import effective_capabilities
+from app.modules.printing.printer_names import FleetMachines, MachineFit
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     can_schedule_printer,
@@ -216,8 +218,18 @@ def _candidate_printers(
     if target.target_group is not None:
         query = query.where(Printer.group == target.target_group)
     artifact_format = declared_print_artifact_format(file.original_filename)
+    sliced_for = session.exec(
+        select(Metadata.printer_model).where(Metadata.file_id == file.id)
+    ).first()
+    automatic = target.strategy is not RoutingStrategy.MANUAL
+    machines = (
+        FleetMachines.read(session) if automatic and sliced_for else FleetMachines()
+    )
 
     def takes_it(printer: Printer) -> bool:
+        assert printer.id is not None
+        if machines.fit(sliced_for, printer.id) is MachineFit.OTHER:
+            return False
         base = routing_capabilities(capabilities, printer.provider)
         if base is None:
             return False

@@ -15,7 +15,10 @@ describe("queueHoldLabel", () => {
     ["feed_material_changed", "An assigned feed has a different material."],
     ["feed_color_changed", "An assigned feed has a different color."],
     ["feed_unit_missing", "An assigned AMS unit is missing."],
-    ["feed_mapping_unsupported", "Feed assignment is unavailable for this printer or AMS."],
+    [
+      "feed_mapping_unsupported",
+      "PrintStash cannot choose this printer’s filament slots. Start the print at the printer.",
+    ],
     ["start_window_missed", "The latest start passed. Start it now or choose another time."],
     ["feed_state_unknown", "Current feed information is unavailable."],
   ])("explains %s", (code, label) => {

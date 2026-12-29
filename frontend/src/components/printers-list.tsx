@@ -1488,7 +1488,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                       </span>
                     </p>
                     <p className="wrap-anywhere text-xs text-muted-foreground">
-                      {modelName || uiText("Used to show your printer’s image.")}
+                      {modelName || uiText("printers.modelPurpose")}
                     </p>
                   </div>
                   <Button

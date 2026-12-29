@@ -105,10 +105,7 @@ const releaseBlockerMessages = {
     "Current feed information is unavailable.",
     "fleet.reservations.refreshFeed",
   ],
-  feed_mapping_unsupported: [
-    "Feed assignment is unavailable for this printer or AMS.",
-    "fleet.reservations.correctFeed",
-  ],
+  feed_mapping_unsupported: ["feed_mapping_unsupported", "fleet.reservations.correctFeed"],
   material_mismatch_confirmation_required: ["fleet.reservations.reviewPhysicalSetup"],
 } satisfies Record<ReservationReleaseBlockerCode, MessageKey[]>;
 

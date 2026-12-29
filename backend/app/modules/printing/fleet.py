@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
-from dataclasses import field as dataclass_field
 from datetime import datetime
 from hashlib import sha256
 from typing import Literal
@@ -30,7 +29,6 @@ from app.db.models import (
     FileType,
     JobPriority,
     MaterialSlotState,
-    MaterialSource,
     Metadata,
     Model,
     MultipartBuildAttempt,
@@ -75,12 +73,17 @@ from app.modules.printing import (
     start_schedule,
 )
 from app.modules.printing.failure_categories import clear_failure_category
-from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.maintenance_windows import active_maintenance_ids
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
+from app.modules.printing.printer_fit import (
+    PrintFit,
+    RoutingSnapshot,
+    effective_physical_slots,
+)
+from app.modules.printing.printer_names import FleetMachines, MachineFit
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     can_schedule_printer,
@@ -105,26 +108,7 @@ class FleetError(Exception):
 
 _RESOLVABLE_STATES = frozenset(ACTIVE_PRINT_STATES) - {PrintJobState.QUEUED}
 _PRINTER_EXECUTING_STATES = {PrinterStatus.PRINTING, PrinterStatus.PAUSED}
-
-
-@dataclass(frozen=True)
-class RoutingSnapshot:
-    printers: tuple[Printer, ...]
-    active_maintenance_ids: frozenset[int]
-    active_counts: dict[int, int]
-    pending_release_ids: frozenset[int]
-    slots_by_printer: dict[int, tuple[PrinterMaterialSlot, ...]]
-    tools_by_printer: dict[int, tuple[PrinterTool, ...]]
-    requirements_by_file: dict[int, tuple[ArtifactMaterialRequirement, ...]]
-    nozzle_by_file: dict[int, float | None]
-    dispatching_printer_ids: frozenset[int] = frozenset()
-    kept_ids: frozenset[int] = frozenset()
-    requirements_by_plate: dict[tuple[int, int], list[FilePlateMaterialRequirement]] = (
-        dataclass_field(default_factory=dict)
-    )
-    artifact_formats_by_file: dict[int, PrintArtifactFormat] = dataclass_field(
-        default_factory=dict
-    )
+NO_MACHINE_COMPATIBLE_PRINTER = "no_machine_compatible_printer"
 
 
 def _occupies_its_printer(now: datetime) -> ColumnElement[bool]:
@@ -222,6 +206,7 @@ def build_routing_snapshot(
             tools_by_printer.setdefault(row.printer_id, []).append(row)
     requirements_by_file: dict[int, list[ArtifactMaterialRequirement]] = {}
     nozzle_by_file: dict[int, float | None] = {}
+    machine_by_file: dict[int, str | None] = {}
     artifact_formats_by_file: dict[int, PrintArtifactFormat] = {}
     has_sliced = False
     if file_ids:
@@ -241,12 +226,13 @@ def build_routing_snapshot(
             )
         ).all():
             requirements_by_file.setdefault(row.file_id, []).append(row)
-        for file_id, nozzle in session.exec(
-            select(Metadata.file_id, Metadata.nozzle_diameter_mm).where(
-                col(Metadata.file_id).in_(file_ids)
-            )
+        for file_id, nozzle, machine in session.exec(
+            select(
+                Metadata.file_id, Metadata.nozzle_diameter_mm, Metadata.printer_model
+            ).where(col(Metadata.file_id).in_(file_ids))
         ).all():
             nozzle_by_file[int(file_id)] = nozzle
+            machine_by_file[int(file_id)] = machine
     requirements_by_plate: dict[
         tuple[int, int], list[FilePlateMaterialRequirement]
     ] = {}
@@ -267,6 +253,10 @@ def build_routing_snapshot(
         },
         nozzle_by_file=nozzle_by_file,
         artifact_formats_by_file=artifact_formats_by_file,
+        machine_by_file=machine_by_file,
+        machines=FleetMachines.read(session)
+        if any(machine_by_file.values())
+        else FleetMachines(),
     )
 
 
@@ -357,132 +347,6 @@ def printers_ready_for_work(
     return sorted(ready, key=lambda printer: not printer.is_default)
 
 
-def effective_physical_slots(
-    printer: Printer, rows: Iterable[PrinterMaterialSlot]
-) -> list[PrinterMaterialSlot]:
-    # A Moonraker spool number describes external tracking. Even when a legacy
-    # row carries catalog fields, it cannot establish a physical feed. A QIDI
-    # Box slot proves occupancy only, and its spool_id holds FilaMan's number.
-    provider_current = (
-        printer.provider_material_sync_enabled
-        and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-    )
-    physical = [
-        row
-        for row in rows
-        if row.source == MaterialSource.MANUAL
-        or (
-            row.source == MaterialSource.BAMBU_AMS
-            and provider_current
-            and row.observed_at is not None
-        )
-    ]
-    provider_keys = {
-        row.slot_key for row in physical if row.source == MaterialSource.BAMBU_AMS
-    }
-    return [
-        row
-        for row in physical
-        if row.source != MaterialSource.MANUAL or row.slot_key not in provider_keys
-    ]
-
-
-def effective_tools(printer: Printer, rows: Iterable[PrinterTool]) -> list[PrinterTool]:
-    """The tools to believe: a current provider report replaces the manual entry."""
-    provider_current = (
-        printer.provider_material_sync_enabled
-        and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-    )
-    known = [
-        row
-        for row in rows
-        if row.source == MaterialSource.MANUAL
-        or (provider_current and row.observed_at is not None)
-    ]
-    provider_keys = {
-        row.tool_key for row in known if row.source != MaterialSource.MANUAL
-    }
-    return [
-        row
-        for row in known
-        if row.source != MaterialSource.MANUAL or row.tool_key not in provider_keys
-    ]
-
-
-def _compatibility_rank(
-    printer: Printer,
-    file_id: int | None,
-    snapshot: RoutingSnapshot | None,
-    plate_index: int | None = None,
-) -> int:
-    """Return 0 compatible, 1 unknown, 2 known mismatch."""
-
-    if file_id is None or snapshot is None or printer.id is None:
-        return 1
-    requirements = (
-        snapshot.requirements_by_file.get(file_id, ())
-        if plate_index is None
-        else snapshot.requirements_by_plate.get((file_id, plate_index), [])
-    )
-    if plate_index is not None and not requirements:
-        return 1
-    required = {
-        row.material_type.strip().casefold()
-        for row in requirements
-        if row.material_type and row.material_type.strip()
-    }
-    nozzle = snapshot.nozzle_by_file.get(file_id)
-    if not required and nozzle is None:
-        return 1
-    rows = snapshot.slots_by_printer.get(int(printer.id), ())
-    effective = effective_physical_slots(printer, rows)
-    explicit = [row for row in effective if row.state != MaterialSlotState.UNKNOWN]
-    has_unknown = any(row.state == MaterialSlotState.UNKNOWN for row in effective)
-    has_incomplete_loaded = any(
-        row.state == MaterialSlotState.LOADED and not row.material_type
-        for row in effective
-    )
-    feed_fit = fit_requirements(
-        [
-            Need(row.tool_index, row.material_type, row.color_hex)
-            for row in requirements
-            if row.material_type and row.material_type.strip()
-        ],
-        [
-            Feed(row.material_type, row.color_hex, row.tool_key)
-            for row in effective
-            if row.state == MaterialSlotState.LOADED
-            and row.material_type
-            and row.material_type.strip()
-        ],
-    )
-    short = bool(feed_fit.short_types)
-    if (
-        required
-        and explicit
-        and not has_unknown
-        and not has_incomplete_loaded
-        and short
-    ):
-        return 2
-    if required and (not explicit or short):
-        return 1
-    if feed_fit.fit == FeedFit.UNMAPPED:
-        return 1
-    if nozzle is not None:
-        tool_rows = snapshot.tools_by_printer.get(int(printer.id), ())
-        nozzles = [
-            row.nozzle_diameter_mm
-            for row in effective_tools(printer, tool_rows)
-            if row.nozzle_diameter_mm is not None
-        ]
-        if not nozzles:
-            return 1
-        if not any(abs(value - nozzle) <= 0.01 for value in nozzles):
-            return 2
-    return 0
-
-
 def _unambiguous_tracking_spool(
     printer: Printer,
     file_id: int,
@@ -553,8 +417,17 @@ def choose_printer(
     target_group: str | None = None,
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE,
     check_manual_compatibility: bool = True,
+    confirmation: str | None = None,
     capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> tuple[Printer | None, str | None]:
+    """Pick the printer a print goes to, or say why none can take it yet.
+
+    ``confirmation`` is the evidence of a mismatch a person accepted. Only it
+    lets a file sliced for another machine through, and only to the printer it
+    was given for: no policy and no automatic route does. A material station that
+    rules the file out on one printer leaves the print waiting for another, and
+    holds it only when none could ever take it.
+    """
     if snapshot is None:
         printers = session.exec(
             select(Printer).where(live(Printer)).order_by(col(Printer.id))
@@ -581,32 +454,18 @@ def choose_printer(
     def ready(printer: Printer) -> bool:
         return _can_take_work(session, printer, support[printer.provider], snapshot)
 
-    def feed_reason(printer: Printer) -> str | None:
-        if (
-            not check_feeds
-            or snapshot is None
-            or plate_index is None
-            or file_id is None
-        ):
-            return None
-        if printer.provider != PrinterProvider.BAMBU_LAN or printer.id is None:
-            return None
-        slots = {
-            row.slot_key: row
-            for row in snapshot.slots_by_printer.get(printer.id, ())
-            if row.source == MaterialSource.BAMBU_AMS
-            and row.observed_at is not None
-            and printer.provider_material_sync_enabled
-        }
-        if assignments:
-            if not slots:
-                return FeedHoldReason.STATE_UNKNOWN
-            for selection in assignments:
-                if reason := feed_assignments.selection_reason(selection, slots):
-                    return reason
-            return None
-        needs = snapshot.requirements_by_plate.get((file_id, plate_index), [])
-        return feed_assignments.unassigned_reason(slots, len(needs))
+    fit = PrintFit(
+        session=session,
+        snapshot=snapshot,
+        file_id=file_id,
+        plate_index=plate_index,
+        policy=compatibility_policy,
+        confirmation=confirmation,
+        assignments=assignments or (),
+    )
+
+    def feed_reason(printer: Printer) -> FeedHoldReason | None:
+        return fit.feed_reason(printer) if check_feeds else None
 
     if strategy == RoutingStrategy.MANUAL:
         printer = next(
@@ -619,11 +478,7 @@ def choose_printer(
         available = ready(printer)
         if available and (reason := feed_reason(printer)):
             return printer, reason
-        if (
-            check_manual_compatibility
-            and compatibility_policy == CompatibilityPolicy.SAFE
-            and _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
-        ):
+        if check_manual_compatibility and fit.needs_confirmation(printer):
             return printer, materials.CONFIRMATION_REQUIRED
         if available:
             return printer, None
@@ -636,10 +491,9 @@ def choose_printer(
             return None, "default_printer_missing"
         if not accepts(printer):
             return None, "no_format_compatible_printer"
-        if (
-            _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
-            and compatibility_policy == CompatibilityPolicy.SAFE
-        ):
+        if fit.machine(printer) is MachineFit.OTHER:
+            return None, NO_MACHINE_COMPATIBLE_PRINTER
+        if fit.mismatched(printer):
             return None, "no_material_compatible_printer"
         if ready(printer):
             return printer, feed_reason(printer)
@@ -647,26 +501,36 @@ def choose_printer(
             session, [printer], snapshot, "default_printer_unavailable"
         )
 
-    eligible = [row for row in printers if ready(row)]
+    candidates = [row for row in printers if fit.machine(row) is not MachineFit.OTHER]
+    eligible = [row for row in candidates if ready(row)]
     if not eligible:
-        usable = [row for row in printers if support[row.provider] and accepts(row)]
-        return None, _not_ready_reason(session, usable, snapshot, "no_eligible_printer")
+        usable = [row for row in candidates if support[row.provider] and accepts(row)]
+        others = [row for row in printers if fit.machine(row) is MachineFit.OTHER]
+        return None, _not_ready_reason(
+            session,
+            usable,
+            snapshot,
+            NO_MACHINE_COMPATIBLE_PRINTER
+            if others and (not candidates or any(ready(row) for row in others))
+            else "no_eligible_printer",
+        )
     eligible = [row for row in eligible if accepts(row)]
     if not eligible:
         return None, "no_format_compatible_printer"
-    if compatibility_policy == CompatibilityPolicy.SAFE:
-        eligible = [
-            row
-            for row in eligible
-            if _compatibility_rank(row, file_id, snapshot, plate_index) < 2
-        ]
+    feedable = [row for row in eligible if fit.station_reason(row) is None]
+    if not feedable:
+        if all(fit.station_reason(row) for row in candidates if accepts(row)):
+            return eligible[0], fit.station_reason(eligible[0])
+        return None, "no_eligible_printer"
+    eligible = [row for row in feedable if not fit.mismatched(row)]
     if not eligible:
         return None, "no_material_compatible_printer"
     counts = snapshot.active_counts if snapshot is not None else _active_counts(session)
     oldest = datetime.min
     eligible.sort(
         key=lambda row: (
-            _compatibility_rank(row, file_id, snapshot, plate_index),
+            fit.rank(row),
+            fit.machine(row) is not MachineFit.SAME,
             counts.get(row.id or 0, 0),
             row.last_seen_at or oldest,
             row.id or 0,
@@ -862,6 +726,29 @@ def _plate_to_queue(
     return reading.plate_of(artifact)
 
 
+def _refuse_admission(reason: str | None) -> None:
+    """Turn a reason that only a change of the request removes into an error."""
+    if reason is not None and (
+        reason == materials.CONFIRMATION_REQUIRED or reason in FeedHoldReason
+    ):
+        raise FleetError(reason)
+
+
+def _keep_machine_evidence(
+    session: Session,
+    job: PrintJob,
+    snapshot: RoutingSnapshot,
+    confirmation: str | None,
+) -> None:
+    """Store the confirmation routing just relied on: the worker asks for it again."""
+    if (
+        job.spool_selection_target is None
+        and job.routing_strategy is RoutingStrategy.MANUAL
+        and snapshot.machine_fit(job.printer_id, job.file_id) is MachineFit.OTHER
+    ):
+        spool_reservations.set_compatibility_confirmation(session, job, confirmation)
+
+
 def _require_bound_manual_confirmation(
     session: Session,
     file_id: int,
@@ -978,9 +865,9 @@ def enqueue_job(
             else payload.compatibility_policy
         ),
         check_manual_compatibility=selection is None,
+        confirmation=payload.compatibility_confirmation,
     )
-    if blocked_reason == materials.CONFIRMATION_REQUIRED:
-        raise FleetError(blocked_reason)
+    _refuse_admission(blocked_reason)
     confirmation = None
     if selection is not None and payload.strategy == RoutingStrategy.MANUAL:
         assert printer is not None and printer.id is not None
@@ -1045,6 +932,9 @@ def enqueue_job(
                 session, job, payload.feed_assignment, current_user.id
             )
         start_options.choose(session, job, payload.start_options)
+        _keep_machine_evidence(
+            session, job, snapshot, payload.compatibility_confirmation
+        )
         if selection is not None and stock is not None:
             stage_stock_admission(
                 session,
@@ -1152,10 +1042,13 @@ def create_batch(
             target_group=payload.target_group,
             compatibility_policy=payload.compatibility_policy,
             check_manual_compatibility=selection is None,
+            confirmation=payload.compatibility_confirmation,
         )
-        if blocked == materials.CONFIRMATION_REQUIRED:
+        try:
+            _refuse_admission(blocked)
+        except FleetError:
             session.rollback()
-            raise FleetError(blocked)
+            raise
         if selection is not None and copy_index == 1:
             assert printer is not None and printer.id is not None
             confirmation = _require_bound_manual_confirmation(
@@ -1228,6 +1121,9 @@ def create_batch(
                 session, job, payload.feed_assignment, current_user.id
             )
         start_options.choose(session, job, payload.start_options)
+        _keep_machine_evidence(
+            session, job, snapshot, payload.compatibility_confirmation
+        )
         jobs.append(job)
         if printer is not None and printer.id is not None:
             printer_id = int(printer.id)
@@ -1347,6 +1243,43 @@ def _lock_queue_mutation(
     return job, list(locked)
 
 
+def _settle_machine_confirmation(
+    session: Session, job: PrintJob, evidence: str | None
+) -> None:
+    """Keep the evidence only while the edited job still relies on it."""
+    confirmation = None
+    if (
+        job.routing_strategy == RoutingStrategy.MANUAL
+        and job.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+    ):
+        assert job.file_id is not None and job.printer_id is not None
+        try:
+            confirmation = materials.require_machine_confirmation(
+                session,
+                job.file_id,
+                job.printer_id,
+                job.plate_index,
+                job.compatibility_policy,
+                evidence,
+            )
+        except OperationError as exc:
+            raise FleetError(exc.code) from exc
+    spool_reservations.set_compatibility_confirmation(session, job, confirmation)
+
+
+def _leave_feeds_behind(session: Session, job: PrintJob, actor_id: int) -> None:
+    """Drop what was decided about the slots of the printer the job leaves.
+
+    A hold about that printer goes with it, and the next claim asks again.
+    """
+    assert job.id is not None
+    if feed_assignments.selections_for_jobs(session, {job.id}).get(job.id):
+        feed_assignments.replace(session, job, [], actor_id)
+        feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
+    elif job.hold_reason in (FeedHoldReason.UNSUPPORTED, FeedHoldReason.STATE_UNKNOWN):
+        feed_assignments.set_hold(job, None)
+
+
 def update_queue_job(
     session: Session,
     job_id: int,
@@ -1397,6 +1330,9 @@ def update_queue_job(
         raise FleetError("queue_job_changed")
     original_route = (job.routing_strategy, job.printer_id, job.target_group)
     bound = job.spool_selection_target is not None
+    evidence = payload.compatibility_confirmation or (
+        spool_reservations.saved_confirmations(session, {job_id}).get(job_id)
+    )
     if payload.strategy is not None or "printer_id" in payload.model_fields_set:
         strategy = payload.strategy or job.routing_strategy
         if strategy == RoutingStrategy.MANUAL and payload.printer_id is None:
@@ -1420,9 +1356,9 @@ def update_queue_job(
                 else payload.compatibility_policy or job.compatibility_policy
             ),
             check_manual_compatibility=not bound,
+            confirmation=evidence,
         )
-        if blocked == materials.CONFIRMATION_REQUIRED:
-            raise FleetError(blocked)
+        _refuse_admission(blocked)
         job.routing_strategy = strategy
         job.printer_id = printer.id if printer else None
         job.printer_name = printer.name if printer else None
@@ -1469,6 +1405,8 @@ def update_queue_job(
             job.compatibility_policy = CompatibilityPolicy.SAFE
         job.material_override_by = current_user.id if confirmation else None
         job.material_override_at = utcnow() if confirmation else None
+    elif destination_changed or payload.compatibility_policy is not None:
+        _settle_machine_confirmation(session, job, evidence)
     if payload.queue_position is not None:
         queued = _locked_queue_lane(locked, job)
         index = min(payload.queue_position - 1, len(queued))
@@ -1504,9 +1442,8 @@ def update_queue_job(
         job.routing_strategy,
         job.printer_id,
         job.target_group,
-    ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
-        feed_assignments.replace(session, job, [], current_user.id)
-        feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
+    ):
+        _leave_feeds_behind(session, job, current_user.id)
     if destination_changed:
         start_options.keep_supported(session, job)
     if payload.start is not None:
@@ -1745,6 +1682,9 @@ def retry_queue_job(
             else job.compatibility_policy
         ),
         check_manual_compatibility=job.spool_selection_target is None,
+        confirmation=spool_reservations.saved_confirmations(session, {job_id}).get(
+            job_id
+        ),
     )
     if job.spool_selection_target is not None:
         spool_reservations.lock_stock(session)

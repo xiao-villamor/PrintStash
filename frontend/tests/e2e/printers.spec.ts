@@ -401,6 +401,27 @@ test.describe("printer routes", () => {
         json: [...(await response.json()), aPrinter({ id: 77, name: "Workshop printer" })],
       });
     });
+    await page.route("**/api/v1/fleet/compatibility", async (route) => {
+      const asked: { file_id: number } = route.request().postDataJSON();
+      await route.fulfill({
+        json: {
+          file_id: asked.file_id,
+          sliced_for: null,
+          requirements: [],
+          nozzle_diameter_mm: null,
+          printers: [
+            {
+              printer_id: 77,
+              verdict: "unknown",
+              reasons: ["printer_material_unknown"],
+              missing_materials: [],
+              color_advisories: [],
+              compatibility_confirmation: null,
+            },
+          ],
+        },
+      });
+    });
     for (const route of ["/", "/printers?tab=queue"]) {
       await page.goto(route);
       const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
