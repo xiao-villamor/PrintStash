@@ -39,6 +39,7 @@ import {
   usePrinterCardImagePreference,
   writePrinterCardImagePreference,
 } from "@/lib/printer-card-display";
+import { useTelegramLanguage } from "@/lib/queries/telegram-language";
 import { setThemeMode, useThemeMode } from "@/lib/theme";
 import { toast } from "@/lib/toast";
 
@@ -341,6 +342,7 @@ export function AppearanceSettings({
   const { user } = useAuth();
   const { t } = useI18n();
   const themeMode = useThemeMode();
+  const speakInTelegram = useTelegramLanguage();
   const metrics = useCardMetrics();
   const metadata = useMetadataFields();
   const [printerImageWarningOpen, setPrinterImageWarningOpen] = useState(false);
@@ -382,7 +384,7 @@ export function AppearanceSettings({
               </div>
               <div className="settings-preference-row border-t border-border">
                 <span>{t("locale.label")}</span>
-                <LocaleToggle variant="field" />
+                <LocaleToggle variant="field" onChoose={speakInTelegram} />
               </div>
             </div>
           </SettingsCard>

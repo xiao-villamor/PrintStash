@@ -1,0 +1,22 @@
+{
+  "title": "Copia restaurada. Introduce esto de nuevo",
+  "description": "Tus archivos y tu Biblioteca han vuelto. La copia no ha traído credenciales que este servidor pueda usar para los elementos de la lista. Anota la lista: al continuar tendrás que iniciar sesión de nuevo.",
+  "storageDescription": "Tu Biblioteca ha vuelto, pero sus archivos no se podrán abrir hasta que introduzcas de nuevo las credenciales de su almacenamiento. La copia no ha traído credenciales que este servidor pueda usar para los elementos de la lista. Anota la lista: al continuar tendrás que iniciar sesión de nuevo.",
+  "named": "{kind}: {name}",
+  "continue": "Continuar",
+  "kind.storage": "Almacenamiento de tus archivos",
+  "kind.sign_in_provider": "Secreto de cliente del inicio de sesión único",
+  "kind.backup_storage": "Bucket de copias de seguridad",
+  "kind.spoolman": "Clave de API de Spoolman",
+  "kind.printer": "Impresora",
+  "kind.camera": "Cámara, hay que añadirla de nuevo",
+  "kind.energy_meter": "Conexión del medidor de energía",
+  "kind.failure_detector": "Token del detector de fallos",
+  "kind.storage_connection": "Almacenamiento remoto",
+  "kind.storage_migration": "Traslado de almacenamiento sin terminar, hay que empezarlo de nuevo",
+  "kind.notification_channel": "Canal de notificaciones, desactivado",
+  "kind.telegram_bot": "Bot de Telegram",
+  "kind.model_site": "Cuenta de sitio de modelos",
+  "kind.ai_endpoint": "Servicio de IA, si usaba una clave",
+  "kind.import": "Importación de un sitio con inicio de sesión"
+}

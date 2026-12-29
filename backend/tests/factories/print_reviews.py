@@ -1,4 +1,4 @@
-"""Builder for the verdict a person gave a completed print."""
+"""Builder for the verdict a person gave a print."""
 
 from __future__ import annotations
 

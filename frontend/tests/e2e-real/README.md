@@ -431,7 +431,7 @@ documents (markdown editor, collection README, GFM tables) · tags (quick create
 global delete) ·
 uploads (real Job recovery after lost event/read delivery without reload, resumable transfer pause/reload, viewport-admitted bulk previews, legacy browser queue recovery and clearing across reloads, mesh-only source, BGCODE metadata, into a collection, ZIP preparation in Tasks → select all or select a folder → selected import) · full backup recovery
 (purge → UI restore → byte-for-byte download) · filament & printer presets
-(create / edit / delete) · model lifecycle (upload → quick rename with unchanged Model identity and tags across reload → edit details → trash → restore → purge) · model detail (heading double-click rename with reload persistence and keyboard pen/Cancel, edit tags with save/cancel, log a manual print, download
+(create / edit / delete) · model lifecycle (upload → quick rename with unchanged Model identity and tags across reload → edit details → trash → restore → purge) · model detail (heading double-click rename with reload persistence and keyboard pen/Cancel, edit tags with save/cancel, log a manual print, judge a stopped print from Record result without adding another, download
 a revision) · G-code revisions (add, auto-recommend, re-recommend,
 status, compare) · public share links (view-only vs downloadable, revoke → 404) ·
 multipart sets (real tag/cover conflict review without silently rebasing composition drafts, empty-set first action, external cover, tags, favorites, reusable members, collection browsing with multiple part selection) ·

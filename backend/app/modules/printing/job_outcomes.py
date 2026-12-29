@@ -19,7 +19,9 @@ def reviews_with_release(
     A queue asks how a print came out only there, so the rest are left out.
     """
     jobs = [job for job in jobs if job.operator_gate_state is OperatorGateState.PENDING]
-    reviews = print_reviews.for_jobs(session, {stored_id(j): j.state for j in jobs})
+    reviews = print_reviews.for_jobs(
+        session, {stored_id(j): print_reviews.Run.of(j) for j in jobs}
+    )
     if not any(review["can_review"] for review in reviews.values()):
         return reviews
     printers = printer_rbac.accessible_printer_ids(session, user, PrinterRole.PRINT)
@@ -41,18 +43,18 @@ def for_printer(
     jobs: Collection[PrintJob],
 ) -> dict[int, JobOutcomeFields]:
     """The photo needs a camera grant; giving a verdict needs the print role."""
-    states = {stored_id(job): job.state for job in jobs}
+    runs = {stored_id(job): print_reviews.Run.of(job) for job in jobs}
     photos = (
-        print_photos.finish_photo_ids(session, states.keys())
+        print_photos.finish_photo_ids(session, runs.keys())
         if cameras.can_view(session, user, printer_id)
         else {}
     )
     reviews = print_reviews.for_jobs(
         session,
-        states,
+        runs,
         may_review=printer_rbac.role_allows(role, PrinterRole.PRINT),
     )
     return {
         job_id: {**reviews[job_id], "finish_photo_id": photos.get(job_id)}
-        for job_id in states
+        for job_id in runs
     }

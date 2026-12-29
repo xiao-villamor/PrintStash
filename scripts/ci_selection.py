@@ -90,6 +90,7 @@ BACKEND_SUITES = {
         "tests/integration/modules/notifications tests/integration/modules/printing"
         " tests/integration/modules/search tests/integration/modules/similarity"
         " tests/integration/modules/sources tests/integration/modules/storage"
+        " tests/integration/modules/telegram"
         " tests/integration/modules/work"
     ),
     "repository": "tests/repo",

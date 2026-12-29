@@ -20,12 +20,13 @@ from app.db.models import (
     NotificationFailure,
     NotificationTarget,
     PrinterRole,
+    TelegramChatKind,
     User,
 )
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
 from app.modules.identity.printer_rbac import require_printer_role
-from app.modules.notifications import editing, notifications
+from app.modules.notifications import bot_chats, editing, notifications
 from app.schemas.editing import EditingBase, EditPrecondition
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -75,6 +76,9 @@ class ChannelRead(EditingBase):
     include_photo: bool
     config: Dict[str, Any]
     config_flags: Dict[str, bool]
+    telegram_chat: TelegramChatKind | None = Field(
+        description="Set for a chat of the installation's own bot, which has no token."
+    )
     events: List[str]
     printer_ids: Optional[List[int]]
     last_status: Optional[str]
@@ -234,7 +238,9 @@ def update_channel(
         )
     except notifications.NotificationConfigError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-    result = notifications.serialize_channel(channel)
+    result = notifications.serialize_channel(
+        channel, bot_chats.chat_of(session, channel)
+    )
     session.commit()
     response.headers["ETag"] = (
         f'"notification-channel-{channel_id}-e{result["edit_epoch"]}-v{result["edit_version"]}"'

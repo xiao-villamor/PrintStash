@@ -41,6 +41,7 @@ from tests.factories.ops import (
     build_system_config,
 )
 from tests.factories.printers import build_octoprint_key_request, build_printer
+from tests.factories.telegram import build_telegram_bot, build_telegram_chat
 from tests.factories.vault_migrations import build_vault_migration
 
 
@@ -126,6 +127,8 @@ def build_every_secret(session: Session, owner: User) -> None:
     build_provider_connection(session, owner)
     build_inference_endpoint(session)
     build_notification_channel(session, name="Workshop chat")
+    build_telegram_bot(session)
+    build_telegram_chat(session, owner)
     build_storage_connection(session, "NAS", purpose=StorageConnectionPurpose.LIBRARY)
     build_vault_migration(
         session,

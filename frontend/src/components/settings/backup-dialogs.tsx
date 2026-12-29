@@ -1,5 +1,6 @@
 import { backupFileCount, backupPlace } from "@/components/settings/backup-format";
 import { formatBytes, formatDateTime } from "@/components/settings/settings-format";
+import { useLostCredentialsText } from "@/components/settings/lost-credentials/text";
 import type { BackupArchives } from "@/components/settings/use-backup-archives";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -78,27 +79,24 @@ function AdoptionDialogs({ adoption }: { adoption: BackupArchives["adoption"] })
 }
 
 function LostCredentialsDialog({ restore }: { restore: BackupArchives["restore"] }) {
-  const { t } = useI18n();
+  const text = useLostCredentialsText();
   const filesUnreachable = restore.lost.some(({ kind }) => kind === "storage");
+  if (text === null) return null;
   return (
     <Modal
       open={restore.lost.length > 0}
       onClose={restore.acknowledge}
-      title={t("settings.backupLostTitle")}
-      description={t(
-        filesUnreachable
-          ? "settings.backupLostStorageDescription"
-          : "settings.backupLostDescription",
-      )}
+      title={text("title")}
+      description={text(filesUnreachable ? "storageDescription" : "description")}
       className="settings-dialog sm:max-w-md"
-      footer={<Button onClick={restore.acknowledge}>{t("settings.backupLostContinue")}</Button>}
+      footer={<Button onClick={restore.acknowledge}>{text("continue")}</Button>}
     >
       <ul className="grid gap-2 text-sm">
         {restore.lost.map(({ kind, name }, index) => {
-          const label = t(`settings.backupLost.${kind}`);
+          const label = text(`kind.${kind}`);
           return (
             <li key={index} className="wrap-anywhere">
-              {name === null ? label : t("settings.backupLostNamed", { kind: label, name })}
+              {name === null ? label : text("named", { kind: label, name })}
             </li>
           );
         })}

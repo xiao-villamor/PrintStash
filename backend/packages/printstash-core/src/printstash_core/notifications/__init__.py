@@ -23,6 +23,7 @@ from .renderers import (
     render_webhook,
     render_wecom,
     summary_lines,
+    telegram_message,
 )
 
 __all__ = [
@@ -50,4 +51,5 @@ __all__ = [
     "render_wecom",
     "summary_lines",
     "takes_photo",
+    "telegram_message",
 ]
