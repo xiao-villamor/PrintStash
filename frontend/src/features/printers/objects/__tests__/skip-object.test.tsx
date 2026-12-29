@@ -139,6 +139,16 @@ describe("SkipObject", () => {
     expect(list.getByText("Only one object is left. To stop it, cancel the print.")).toBeVisible();
   });
 
+  it("says that the object was skipped until the next choice", async () => {
+    show();
+    const question = await choose("CLIP_2");
+    await userEvent.click(question.getByRole("button", { name: "Skip object" }));
+    const list = within(await screen.findByRole("dialog", { name: "Skip an object" }));
+    expect(list.getByRole("status")).toHaveTextContent("Object skipped");
+    await userEvent.click(list.getByRole("radio", { name: /CLIP_3/ }));
+    expect(list.queryByText("Object skipped")).not.toBeInTheDocument();
+  });
+
   it("says that the printer did not confirm the skip", async () => {
     show({ routes: { [SKIP]: json({ detail: "printer_command_outcome_unknown" }, 502) } });
     const question = await choose("CLIP_2");
@@ -149,6 +159,7 @@ describe("SkipObject", () => {
         "The printer did not confirm the command. Check the printer before you try again.",
       ),
     ).toBeVisible();
+    expect(list.queryByText("Object skipped")).not.toBeInTheDocument();
   });
 
   it("says that it is reading while the printer answers", async () => {
