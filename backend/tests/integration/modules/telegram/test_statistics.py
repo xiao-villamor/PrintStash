@@ -150,11 +150,35 @@ class TestStatistics:
     ) -> None:
         await _open(world, hear)
         keys, figures = world.messages
-        world.write("Queue", sender=70)
+        world.write("/queue", sender=70)
         world.write("Costs", sender=70)
         await hear()
         assert world.messages[0] is keys and len(world.messages) == 2
         assert world.last is not figures and world.last.photo is not None
+
+    async def test_a_topic_after_a_notice_is_below_it(
+        self, world: TelegramWorld, hear: Hear, pictures: list[charts.Picture]
+    ) -> None:
+        await _open(world, hear)
+        world.press(world.last, "30 days", sender=70)
+        await hear()
+        notice = world.show(70, "Print completed", [], None)
+        world.write("Costs", sender=70)
+        await hear()
+        keys, above, figures = world.messages
+        assert keys.menu and above is notice and figures.photo is not None
+        assert pictures[-1].aside == "30 days"
+        world.write("Failures", sender=70)
+        await hear()
+        assert world.messages == [keys, notice, figures] and figures.edits == 1
+
+    async def test_back_takes_the_figures_away(
+        self, world: TelegramWorld, hear: Hear
+    ) -> None:
+        await _open(world, hear)
+        world.write("Back", sender=70)
+        await hear()
+        assert [message.text for message in world.messages] == ["Main menu"]
 
     async def test_deleted_figures_are_sent_again(
         self, world: TelegramWorld, hear: Hear

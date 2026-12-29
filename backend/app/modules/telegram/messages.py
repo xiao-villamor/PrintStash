@@ -45,7 +45,7 @@ from app.modules.telegram.buttons import (
 from app.modules.telegram.texts import catalogue, duration, print_name, say
 
 _CODE = re.compile(r"[a-z0-9]+(_[a-z0-9]+)+")
-_SETTLES_WITHIN = timedelta(seconds=30)
+SETTLES_WITHIN = timedelta(seconds=30)
 _RUNNING = frozenset(
     {PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED}
 )
@@ -113,7 +113,7 @@ def _expected(state: PrintJobState, done: Sequence[TelegramButton]) -> PrintJobS
         or not asked
         or asked[-1].outcome is not TelegramOutcome.DONE
         or asked[-1].used_at is None
-        or utcnow() - ensure_utc(asked[-1].used_at) > _SETTLES_WITHIN
+        or utcnow() - ensure_utc(asked[-1].used_at) > SETTLES_WITHIN
     ):
         return state
     return FOLLOWS[asked[-1].action]

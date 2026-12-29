@@ -96,6 +96,7 @@ class TelegramWorld:
         self.polls: list[int | None] = []
         self._updates: deque[dict[str, object]] = deque()
         self._next = 1000
+        self._heard = 0
         self._written: dict[int, str | None] = {}
 
     def number(self) -> int:
@@ -111,7 +112,8 @@ class TelegramWorld:
         return len(self._updates)
 
     def _arrive(self, **update: object) -> None:
-        self._updates.append({"update_id": self.number(), **update})
+        self._heard += 1
+        self._updates.append({"update_id": self._heard, **update})
 
     def write(
         self,
@@ -147,7 +149,7 @@ class TelegramWorld:
         photo = [{"file_id": "p"}] if classic else None
         self._arrive(
             callback_query={
-                "id": str(self.number()),
+                "id": f"press-{self._heard + 1}",
                 "from": {"id": sender, "is_bot": False, "first_name": "Test"},
                 "message": {
                     "message_id": sent.message_id,

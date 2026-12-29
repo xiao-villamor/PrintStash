@@ -608,13 +608,15 @@ class TestCard:
         says: str,
     ) -> None:
         admin = build_user(db_session, superuser=True)
+        board = _board(printer.id or 0, "Voron", status=status)
         shown = boards.card(
             db_session,
             1,
             BotLocale.ENGLISH,
             admin,
-            _board(printer.id or 0, "Voron", status=status),
+            boards.as_asked(board, messages.FOLLOWS[action]),
             just=boards.Just(action, TelegramOutcome.DONE),
+            cancelled=action is TelegramAction.CANCEL,
         )
         assert shown.text.startswith(f"<b>Voron</b> · {says}\n")
 

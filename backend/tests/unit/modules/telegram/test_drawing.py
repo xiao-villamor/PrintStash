@@ -114,7 +114,7 @@ class TestDraw:
         columns = [Column(f"{n}/12", [n, 1, 0]) for n in range(count)]
         chart = Columns("Prints", self.KEYS, columns, lambda value: f"{value:g}")
         picture = self._picture(chart)
-        assert (picture.width, picture.height) == (900, 670)
+        assert (picture.width, picture.height) == (900, 706)
 
     def test_nothing_printed_is_an_empty_chart(self) -> None:
         chart = Columns("Prints", self.KEYS[:1], [Column("1", [0])], str)

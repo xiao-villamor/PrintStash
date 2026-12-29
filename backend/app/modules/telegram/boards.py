@@ -26,7 +26,6 @@ from app.modules.notifications.bot_chats import ChatMessage
 from app.modules.printing.failure_alerts import alerts
 from app.modules.telegram.buttons import CARD_LIFETIME, Buttons, Subject
 from app.modules.telegram.messages import (
-    FOLLOWS,
     Reader,
     about_running,
     bold,
@@ -66,6 +65,22 @@ class Just:
 
 def is_busy(board: FleetPrinterBoardRead) -> bool:
     return board.status in _BUSY
+
+
+def reports(board: FleetPrinterBoardRead, state: PrintJobState) -> bool:
+    """Whether the printer itself says that its print is in ``state``."""
+    return _BUSY.get(board.status) is state
+
+
+def as_asked(
+    board: FleetPrinterBoardRead, state: PrintJobState
+) -> FleetPrinterBoardRead:
+    """The printer as it will be once it reports what it was just asked for.
+
+    A cancelled print has no state of a printer, so that board stays as it is.
+    """
+    status = next((each for each, busy in _BUSY.items() if busy is state), None)
+    return board if status is None else board.model_copy(update={"status": status})
 
 
 def _left(locale: BotLocale, board: FleetPrinterBoardRead) -> str | None:
@@ -263,15 +278,6 @@ def caption(locale: BotLocale, board: FleetPrinterBoardRead) -> str:
     return " · ".join(parts)
 
 
-def _state_after(
-    board: FleetPrinterBoardRead, just: Just | None
-) -> PrintJobState | None:
-    state = _BUSY.get(board.status)
-    if state is None or just is None or just.outcome is not TelegramOutcome.DONE:
-        return state
-    return FOLLOWS.get(just.action, state)
-
-
 def card(
     session: Session,
     chat_id: int,
@@ -283,12 +289,14 @@ def card(
     alone: bool = False,
     question: tuple[TelegramAction, int | None] | None = None,
     just: Just | None = None,
+    cancelled: bool = False,
 ) -> ChatMessage:
     """One printer, with what the person can do on it now.
 
     ``pictured`` says that the message shows a photo of it already, and ``alone``
     that the person has no other printer to go back to. ``question`` is what to
     confirm and the print it is about, which need not be the one that prints now.
+    ``cancelled`` says that it was just told to stop and does not report it yet.
     """
     reader = Reader(user)
     role = reader.role(session, board.printer_id)
@@ -303,7 +311,9 @@ def card(
             )
         ).first()
     raised = alerts.open_alerts(session, [board.printer_id])
-    state = _state_after(board, just)
+    state = _BUSY.get(board.status)
+    if cancelled and state is not None:
+        state = PrintJobState.CANCELLED
     says = _state(locale, board) if state is None else say(locale, _SAYS[state])
     lines = [f"{bold(board.name)} · {says}"]
     if board.current_job_name:

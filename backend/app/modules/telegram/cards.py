@@ -7,7 +7,14 @@ stays as it was, and its button brings it up to date.
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from functools import partial
@@ -18,11 +25,11 @@ from sqlmodel import Session
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
-from app.db.models import BotLocale, TelegramAction, User
+from app.db.models import BotLocale, PrintJobState, TelegramAction, User
 from app.db.session import get_session_factory
 from app.modules.notifications.notification_renderers import NotificationPhoto
 from app.modules.printing import cameras
-from app.modules.telegram import boards, buttons, links
+from app.modules.telegram import boards, buttons, links, messages
 from app.modules.telegram.api import BotClient, BotError
 from app.modules.telegram.drawing import drawn, labelled, whole
 from app.modules.telegram.frames import KEPT_SECONDS, Frames
@@ -89,6 +96,15 @@ class Following:
     until: float
 
 
+@dataclass(frozen=True)
+class _Asked:
+    """What somebody told a printer to do from a chat, until it says so itself."""
+
+    job_id: int | None
+    state: PrintJobState
+    until: float
+
+
 class _Camera(Enum):
     """What a camera did for one card."""
 
@@ -110,6 +126,7 @@ class LiveCards:
         self.photos = Frames(lambda: self.now())
         self.screens: defaultdict[int, Screen] = defaultdict(Screen)
         self._cards: dict[int, Following] = {}
+        self._asked: dict[int, _Asked] = {}
         self._writing: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     @staticmethod
@@ -119,6 +136,35 @@ class LiveCards:
     def writing(self, chat_id: int) -> asyncio.Lock:
         """Held while a card is written, so that an old one never lands last."""
         return self._writing[chat_id]
+
+    def asked(self, printer_id: int, job_id: int | None, state: PrintJobState) -> None:
+        """Show a print in ``state`` until its printer reports it, or takes too long."""
+        until = self.now() + messages.SETTLES_WITHIN.total_seconds()
+        self._asked[printer_id] = _Asked(job_id, state, until)
+
+    def as_asked(self, board: FleetPrinterBoardRead) -> FleetPrinterBoardRead:
+        """A printer as it was just told to be, if it does not report it yet."""
+        asked = self._asked.get(board.printer_id)
+        if asked is None:
+            return board
+        if (
+            self.now() < asked.until
+            and boards.is_busy(board)
+            and board.current_job_id == asked.job_id
+            and not boards.reports(board, asked.state)
+        ):
+            return boards.as_asked(board, asked.state)
+        del self._asked[board.printer_id]
+        return board
+
+    def is_cancelled(self, printer_id: int) -> bool:
+        asked = self._asked.get(printer_id)
+        return asked is not None and asked.state is PrintJobState.CANCELLED
+
+    def again_in(self, printer_ids: Iterable[int]) -> float:
+        """How long until the next look, short while a printer has yet to answer."""
+        settling = any(printer_id in self._asked for printer_id in printer_ids)
+        return _SETTLES_AFTER_SECONDS if settling else LIVE_EVERY_SECONDS
 
     def due(self) -> list[Following]:
         now = self.now()
@@ -144,11 +190,18 @@ class LiveCards:
             wait = buttons.CONFIRMATION_LIFETIME.total_seconds()
             self.follow(replace(card, due=self.now() + wait))
 
+    def hurry(self, chat_id: int) -> None:
+        """Bring a card up to date soon after somebody used it."""
+        card = self._cards.get(chat_id)
+        if card is not None:
+            self.follow(replace(card, due=self.now() + _SETTLES_AFTER_SECONDS))
+
     def drop(self, chat_id: int) -> Following | None:
         return self._cards.pop(chat_id, None)
 
     def forget(self) -> None:
         self._cards.clear()
+        self._asked.clear()
         self.screens.clear()
 
 
@@ -194,7 +247,8 @@ class Cards:
     async def printers(self, person: Person) -> list[FleetPrinterBoardRead]:
         response = await self._as_person(person, "GET", "fleet/summary")
         response.raise_for_status()
-        return FleetSummary.model_validate_json(response.content).printers
+        found = FleetSummary.model_validate_json(response.content).printers
+        return [self._live.as_asked(board) for board in found]
 
     async def show(
         self,
@@ -250,6 +304,7 @@ class Cards:
                     alone=seen.alone,
                     question=question,
                     just=just,
+                    cancelled=self._live.is_cancelled(printer_id),
                 ),
             )
         )
@@ -268,7 +323,9 @@ class Cards:
             )
             if follows:
                 now = self._live.now()
-                soon = LIVE_EVERY_SECONDS if just is None else _SETTLES_AFTER_SECONDS
+                soon = self._live.again_in([printer_id])
+                if just is not None:
+                    soon = _SETTLES_AFTER_SECONDS
                 card = Following(
                     place=place,
                     printer_id=printer_id,
@@ -318,10 +375,19 @@ class Cards:
             self._live.screens[chat_id].keep(place.message_id)
         return written, ()
 
+    async def clear(self, chat_id: int, turn: Turn) -> None:
+        """Take the last answer out of a private chat."""
+        async with self._live.writing(chat_id):
+            turn.check()
+            earlier = self._live.drop(chat_id)
+            gone = await self._tidy(chat_id, [])
+        await self._leave(earlier, gone)
+
     async def _tidy(self, chat_id: int, numbers: Sequence[int]) -> Collection[int]:
         """Leave only the last answer in a private chat. A group keeps them all."""
         if chat_id < 0:
             return ()
+        self._live.screens[chat_id].wrote(numbers)
         gone = self._live.screens[chat_id].turned(numbers)
         if gone:
             await self._quietly(self._client.delete_all(chat_id, gone))
@@ -370,7 +436,9 @@ class Cards:
             )
             if alone and (busy or missing):
                 now = self._live.now()
-                soon = _SETTLES_AFTER_SECONDS if missing else LIVE_EVERY_SECONDS
+                soon = self._live.again_in(_listed(found))
+                if missing:
+                    soon = _SETTLES_AFTER_SECONDS
                 self._live.follow(
                     Following(
                         place=place,
@@ -640,6 +708,7 @@ class Cards:
                 seen.board,
                 pictured=bool(photos),
                 alone=seen.alone,
+                cancelled=self._live.is_cancelled(seen.board.printer_id),
             )
             message = Page.of(written, photos)
             if seen.board.current_job_id == card.job_id and _labels(message) == _labels(
@@ -669,7 +738,7 @@ class Cards:
                     job_id=seen.board.current_job_id,
                     shown=message,
                     locale=locale,
-                    due=self._live.now() + LIVE_EVERY_SECONDS,
+                    due=self._live.now() + self._live.again_in([seen.board.printer_id]),
                 )
             )
 
@@ -721,7 +790,7 @@ class Cards:
                     frames=_sent(photos, place),
                     shown=page,
                     locale=locale,
-                    due=self._live.now() + LIVE_EVERY_SECONDS,
+                    due=self._live.now() + self._live.again_in(_listed(found)),
                 )
             )
 

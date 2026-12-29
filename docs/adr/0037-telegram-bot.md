@@ -20,6 +20,10 @@ A button belongs to the print that its message showed. Before it asks for a conf
 
 A press that waited while PrintStash was away is not executed. The printer may be doing something else by then, and the person has no way to see it. The button stays usable.
 
+A printer takes a few seconds to report what it was told. Until it does, for at most half a minute, every card and list shows the state it was asked for and looks again soon. A second tap of the same person on a button is a double tap: it is answered with nothing and writes nothing. Otherwise the second answer, read from a printer that had not reported yet, would show it printing with a Pause button when it was paused.
+
+The bot asks the API inside the same process. A request that began runs to its end even if the bot stops waiting for it, as it does for a slow camera. Cancelling one closes its database session while a worker thread may still read from it, which crashes the process on SQLite.
+
 ## Read from the API process
 
 The [reader](../../backend/app/modules/telegram/reader.py) asks Telegram for updates and waits up to 25 seconds for an answer. This works behind a home router without a public address, which a webhook would need. The wait never ends by itself, so it is a live connection like a printer's and not a Job. Telegram accepts one reader per bot, so processes that share a vault agree on one through a lease.
@@ -38,7 +42,7 @@ With one printer, the bot opens it. With several, it lists them by who needs som
 
 The last [card](../../backend/app/modules/telegram/cards.py) or list opened in a private chat follows the printers once a minute for an hour. There is one per chat and it lives in memory: a chat full of live messages would meet Telegram's limits, and a restart only stops the updates, which the message then says. The updates reuse the stored buttons while they say the same.
 
-A private chat also keeps one answer at a time. A new page deletes the one before, because a phone shows little and an old card with buttons invites mistakes. Notices stay. Updates are answered side by side, so each key takes a number when it arrives and an answer that is no longer the last is dropped. Otherwise a slow chart could land after **Back** and bring its keys with it. A group keeps everything, because others may be reading.
+A private chat also keeps one answer at a time. A new page deletes the one before, because a phone shows little and an old card with buttons invites mistakes. Notices stay. Updates are answered side by side, so each key takes a number when it arrives and an answer that is no longer the last is dropped. Otherwise a slow chart could land after **Back** and bring its keys with it. A dropped answer may have changed the keys already, so an answer also checks that the keys it belongs to are there, and Back takes the last answer away. When a notice arrived below the statistics, the next topic is a new message at the end instead of an edit above it. Telegram numbers the messages of a bot one after another, so a gap tells that something came in between. A group keeps everything, because others may be reading.
 
 A list, a printer, the history and the statistics are [pages](../../backend/app/modules/telegram/rich.py): rich messages in which Telegram itself lays out the photos, a table and the buttons. A page is edited in place, and a photo it already has is named and not sent again. The keys travel in a short message of their own, because Telegram refuses to edit a message that brought keys. A notice stays a photo with a caption, which is what a locked phone shows. HTML widgets would allow more, but Telegram has refused them from bots since November 2026.
 

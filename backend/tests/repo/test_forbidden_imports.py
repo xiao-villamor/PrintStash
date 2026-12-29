@@ -438,6 +438,7 @@ BACKGROUND_TASK_OWNERS = {
     "app/modules/sources/library_watcher.py": "folder watchers, which nudge",
     "app/modules/telegram/reader.py": "the bot's long poll, a live connection",
     "app/modules/telegram/frames.py": "a slow camera's frame for the next picture",
+    "app/bootstrap/telegram.py": "a request of the bot, which must not be cut",
     "app/api/vault_generation.py": "an admission the request itself awaits",
     "app/api/v1/system.py": "a restart of this API process after the response",
     "app/api/live_access.py": "one WebSocket's reader and access check, ended with it",

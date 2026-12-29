@@ -406,6 +406,103 @@ class TestUsedCard:
         await conversation.cards.keep_up()
         assert world.last.photo is not None and world.last.photo.endswith(b"paused")
 
+    async def test_a_double_tap_leaves_what_was_done(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        conversation: Conversation,
+        printstash: Api,
+        hear: Hear,
+        wait: Callable[[float], None],
+    ) -> None:
+        printstash.answers["/pause"] = OK
+        await _open(world, hear)
+        card = world.last
+        data = card.buttons[0]["callback_data"]
+        for _ in range(2):
+            world.press_data(card, data, sender=70)
+        await hear()
+        assert len(printstash.writes) == 1
+        assert "Paused by ana." in card.text and "Resume" in card.labels
+        wait(10)
+        await conversation.cards.keep_up()
+        assert "Voron</b> · Paused" in card.text and "Resume" in card.labels
+
+    @pytest.mark.parametrize("look", ["Voron", "/status"])
+    async def test_every_view_shows_what_the_printer_was_told(
+        self,
+        db_session: Session,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        ana: User,
+        printstash: Api,
+        hear: Hear,
+        look: str,
+    ) -> None:
+        prusa = build_printer(db_session, name="Prusa")
+        grant_printer_role(db_session, ana, prusa, PrinterRole.VIEW)
+        printstash.answers["/pause"] = OK
+        world.write("Voron", sender=70)
+        await hear()
+        world.press(world.last, "Pause", sender=70)
+        await hear()
+        world.write(look, sender=70)
+        await hear()
+        assert "Paused" in world.last.text
+
+    async def test_a_cancelled_print_offers_nothing_more(
+        self, world: TelegramWorld, chat: TelegramChat, printstash: Api, hear: Hear
+    ) -> None:
+        printstash.answers["/cancel"] = OK
+        await _open(world, hear)
+        for label in ("Cancel print", "Yes, cancel it"):
+            world.press(world.last, label, sender=70)
+            await hear()
+        world.write("/status", sender=70)
+        await hear()
+        assert "Cancelled" in world.last.text
+        assert not {"Pause", "Cancel print"} & set(world.last.labels)
+
+    async def test_a_printer_that_never_does_it_is_shown_as_it_is(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        conversation: Conversation,
+        printstash: Api,
+        hear: Hear,
+        wait: Callable[[float], None],
+    ) -> None:
+        printstash.answers["/pause"] = OK
+        await _open(world, hear)
+        world.press(world.last, "Pause", sender=70)
+        await hear()
+        for _ in range(4):
+            wait(10)
+            await conversation.cards.keep_up()
+        assert "Pause" in world.last.labels
+
+    async def test_what_the_printer_does_later_is_shown(
+        self,
+        db_session: Session,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        printer: Printer,
+        conversation: Conversation,
+        printstash: Api,
+        hear: Hear,
+        wait: Callable[[float], None],
+    ) -> None:
+        printstash.answers["/pause"] = OK
+        await _open(world, hear)
+        world.press(world.last, "Pause", sender=70)
+        await hear()
+        for status in (PrinterStatus.PAUSED, PrinterStatus.PRINTING):
+            printer.status = status
+            db_session.commit()
+            world.write("/status", sender=70)
+            await hear()
+        assert "Pause" in world.last.labels
+
     async def test_the_list_takes_the_place_of_the_photo(
         self,
         db_session: Session,

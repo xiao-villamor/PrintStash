@@ -152,6 +152,29 @@ class TestPress:
         world.press_data(sent, data, sender=70)
         await hear()
         assert len(printstash.writes) == 1
+        assert world.toasts[-1].text == ""
+
+    async def test_a_button_somebody_else_pressed_says_so(
+        self,
+        db_session: Session,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        printer: Printer,
+        job: PrintJob,
+        printstash: Api,
+        hear: Hear,
+    ) -> None:
+        printstash.answers["/pause"] = OK
+        bea = build_user(db_session, "bea")
+        grant_printer_role(db_session, bea, printer, PrinterRole.CONTROL)
+        build_telegram_chat(db_session, bea, chat_id=71)
+        group = build_telegram_chat(db_session)
+        sent = _send(db_session, world, group, job)
+        data = sent.buttons[0]["callback_data"]
+        world.press_data(sent, data, sender=70)
+        world.press_data(sent, data, sender=71)
+        await hear()
+        assert len(printstash.writes) == 1
         assert "already changed" in world.toasts[-1].text
 
     async def test_cancelling_asks_first(
@@ -522,6 +545,13 @@ class TestCommands:
         await hear()
         assert "I write here when a print ends" in world.last.text
 
+    async def test_a_command_it_does_not_have_is_named(
+        self, world: TelegramWorld, chat: TelegramChat, hear: Hear
+    ) -> None:
+        world.write("/an<y>thing", sender=70)
+        await hear()
+        assert world.last.text.startswith("I do not know /an&lt;y&gt;thing.")
+
     async def test_a_name_of_several_printers_offers_them(
         self,
         db_session: Session,
@@ -823,6 +853,22 @@ class TestCameraKeys:
             await hear()
         assert world.last.text == "The queue is empty."
 
+    async def test_leave_when_a_key_of_the_first_menu_is_answered(
+        self, world: TelegramWorld, hear: Hear
+    ) -> None:
+        for key in ("Camera", "History"):
+            world.write(key, sender=70)
+            await hear()
+        assert [message.menu for message in world.messages] == [KEYS, []]
+
+    async def test_stay_after_a_command_in_words(
+        self, world: TelegramWorld, hear: Hear
+    ) -> None:
+        for said in ("Camera", "/history"):
+            world.write(said, sender=70)
+            await hear()
+        assert "Twin (2)" in world.messages[0].menu
+
     async def test_say_when_the_printer_is_no_longer_theirs(
         self,
         db_session: Session,
@@ -890,12 +936,15 @@ class TestTidyChat:
         self, world: TelegramWorld, chat: TelegramChat, printer: Printer, hear: Hear
     ) -> None:
         notice = world.show(70, "Print completed", [], None)
-        for key in ("Printers", "History", "Back", "Queue", "Back"):
+        for key in ("Printers", "History", "Queue"):
+            world.write(key, sender=70)
+            await hear()
+            assert len(world.messages) == 2
+        for key in ("Back", "Printers", "Back"):
             world.write(key, sender=70)
             await hear()
         assert [message.text for message in world.messages] == [
             notice.text,
-            "The queue is empty.",
             "Main menu",
         ]
 

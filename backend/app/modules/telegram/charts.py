@@ -100,9 +100,11 @@ _HEAD = 110
 _TILES = 148
 _GAP = 40
 _TITLE = 60
-_KEYS = 48
-_PLOT = 340
-_LABELS = 48
+_KEYS = 56
+_KEY = 34
+_PLOT = 360
+_LABELS = 56
+_AXIS = 32
 _ROW = 84
 _NOTE_LINE = 48
 
@@ -121,6 +123,10 @@ def _keys_height(keys: Sequence[Key]) -> int:
     return _KEYS if len(keys) > 1 else 0
 
 
+def _key_width(key: Key, size: int) -> float:
+    return 36 + measured(key.name, size) + 32
+
+
 def _draw_tiles(canvas: Canvas, top: float, tiles: Sequence[Tile]) -> None:
     gap = 16
     width = (INSIDE - gap * (len(tiles) - 1)) / len(tiles)
@@ -130,8 +136,8 @@ def _draw_tiles(canvas: Canvas, top: float, tiles: Sequence[Tile]) -> None:
         measured(tile.value, size, Weight.STRONG) > room for tile in tiles
     ):
         size -= 2
-    small = 26
-    while small > 20 and any(measured(tile.label, small) > room for tile in tiles):
+    small = 32
+    while small > 22 and any(measured(tile.label, small) > room for tile in tiles):
         small -= 1
     for number, tile in enumerate(tiles):
         left = MARGIN + number * (width + gap)
@@ -147,11 +153,13 @@ def _draw_title(canvas: Canvas, top: float, title: str, keys: Sequence[Key]) -> 
     canvas.text(MARGIN, top + 22, shown, 32, weight=Weight.STRONG)
     top += _TITLE
     if len(keys) > 1:
-        x = float(MARGIN)
+        x, size = float(MARGIN), _KEY
+        while size > 24 and sum(_key_width(key, size) for key in keys) > INSIDE + 32:
+            size -= 1
         for key in keys:
-            canvas.box(x, top + 4, x + 20, top + 24, key.paint.value, radius=5)
-            canvas.text(x + 30, top + 14, key.name, 26, colour=QUIET)
-            x += 30 + measured(key.name, 26) + 32
+            canvas.box(x, top + 4, x + 24, top + 28, key.paint.value, radius=6)
+            canvas.text(x + 36, top + 16, key.name, size, colour=QUIET)
+            x += _key_width(key, size)
         top += _KEYS
     return top
 
@@ -161,17 +169,17 @@ def _draw_columns(canvas: Canvas, top: float, chart: Columns) -> None:
     tallest = max(sum(column.parts) for column in chart.columns)
     steps = ticks(tallest, whole=chart.whole)
     written = [chart.reading(step) for step in steps]
-    gutter = max(measured(each, 24) for each in written) + 20
+    gutter = max(measured(each, _AXIS) for each in written) + 20
     left, right = MARGIN + gutter, WIDTH - MARGIN
     ceiling, floor = top + 14, top + _PLOT
     share = (floor - ceiling) / steps[-1]
     for step, label in zip(steps, written, strict=True):
         y = floor - step * share
         canvas.box(left, y - 1, right, y + 1, GRID)
-        canvas.text(left - 20, y, label, 24, colour=QUIET, anchor="rm")
+        canvas.text(left - 20, y, label, _AXIS, colour=QUIET, anchor="rm")
     band = (right - left) / len(chart.columns)
     width = min(band * 0.72, 72)
-    longest = max(measured(column.label, 24) for column in chart.columns)
+    longest = max(measured(column.label, _AXIS) for column in chart.columns)
     every = max(1, math.ceil((longest + 24) / band))
     last = len(chart.columns) - 1
     for number, column in enumerate(chart.columns):
@@ -192,9 +200,11 @@ def _draw_columns(canvas: Canvas, top: float, chart: Columns) -> None:
             )
             bottom -= height
         if (last - number) % every == 0:
-            half = measured(column.label, 24) / 2
+            half = measured(column.label, _AXIS) / 2
             at_x = min(max(middle, MARGIN + half), WIDTH - MARGIN - half)
-            canvas.text(at_x, floor + 30, column.label, 24, colour=QUIET, anchor="mm")
+            canvas.text(
+                at_x, floor + 34, column.label, _AXIS, colour=QUIET, anchor="mm"
+            )
 
 
 def _draw_bars(canvas: Canvas, top: float, chart: Bars) -> None:

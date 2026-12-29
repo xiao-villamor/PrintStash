@@ -1,5 +1,6 @@
 """Wire the Telegram bot: who it acts as, what it photographs, how it writes."""
 
+import asyncio
 from collections.abc import Mapping
 from datetime import timedelta
 
@@ -11,17 +12,26 @@ from app.modules.notifications.notification_renderers import NotificationPhoto
 from app.modules.printing import camera_frames
 from app.modules.telegram.links import Person
 from app.modules.telegram.reader import BotReader
-from app.modules.telegram.requests import AsPerson
 from app.modules.work.async_steps import run_async
 
 _ACTS_FOR = timedelta(minutes=2)
 _LONGEST_ANSWER = httpx.Timeout(90)
 
 
-def acting_as(api: FastAPI) -> AsPerson:
-    """Reach PrintStash through its own HTTP API, signed in as one person."""
+class ActingAs:
+    """Reach PrintStash through its own HTTP API, signed in as one person.
 
-    async def as_person(
+    A request that began always runs to its end, also when nobody waits for it any
+    longer. Cutting one would close its database session while a thread still reads
+    from it, which ends the process on SQLite.
+    """
+
+    def __init__(self, api: FastAPI) -> None:
+        self._api = api
+        self._asking: set[asyncio.Task[httpx.Response]] = set()
+
+    async def __call__(
+        self,
         person: Person,
         method: str,
         path: str,
@@ -37,25 +47,37 @@ def acting_as(api: FastAPI) -> AsPerson:
             expires_delta=_ACTS_FOR,
             auth_version=person.auth_version,
         )
-        transport = httpx.ASGITransport(
-            app=api, client=("telegram", 0), raise_app_exceptions=False
-        )
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://localhost", timeout=_LONGEST_ANSWER
-        ) as client:
-            return await client.request(
-                method,
-                f"/api/v1/{path}",
-                json=json,
-                params=params,
-                headers={"Authorization": f"Bearer {token}", **(headers or {})},
-            )
 
-    return as_person
+        async def ask() -> httpx.Response:
+            transport = httpx.ASGITransport(
+                app=self._api, client=("telegram", 0), raise_app_exceptions=False
+            )
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url="http://localhost",
+                timeout=_LONGEST_ANSWER,
+            ) as client:
+                return await client.request(
+                    method,
+                    f"/api/v1/{path}",
+                    json=json,
+                    params=params,
+                    headers={"Authorization": f"Bearer {token}", **(headers or {})},
+                )
+
+        asking = asyncio.create_task(ask())
+        self._asking.add(asking)
+        asking.add_done_callback(self._asking.discard)
+        return await asyncio.shield(asking)
+
+    async def settle(self, seconds: float) -> None:
+        """Wait for the requests that nobody waits for, at most ``seconds``."""
+        if self._asking:
+            await asyncio.wait(self._asking, timeout=seconds)
 
 
 def build_reader(api: FastAPI) -> BotReader:
-    return BotReader(acting_as(api))
+    return BotReader(ActingAs(api))
 
 
 def photograph(printer_id: int) -> NotificationPhoto | None:

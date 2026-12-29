@@ -22,6 +22,7 @@ from app.db.models import (
     TelegramButton,
     TelegramChat,
     TelegramChatKind,
+    TelegramOutcome,
     TelegramPeriod,
     TelegramTopic,
     TelegramView,
@@ -46,7 +47,7 @@ from app.modules.telegram.cards import Cards, LiveCards, in_session, saved
 from app.modules.telegram.links import Person
 from app.modules.telegram.pages import Pages
 from app.modules.telegram.rich import Page
-from app.modules.telegram.screens import Figures, Overtaken, Place, Turn
+from app.modules.telegram.screens import Figures, Keys, Overtaken, Place, Turn
 from app.modules.telegram.texts import (
     camera_keys,
     fold,
@@ -187,7 +188,10 @@ class Conversation:
             if asked.argument:
                 await self._link(message, asked.argument)
                 return
-        turn = None if in_group else self._live.screens[chat_id].turn()
+        turn = None
+        if not in_group:
+            self._live.screens[chat_id].heard(message.message_id)
+            turn = self._live.screens[chat_id].turn()
         sender = message.sender.id
 
         def known(session: Session) -> tuple[Person | None, TelegramChat | None]:
@@ -212,7 +216,7 @@ class Conversation:
                     await self._say(person, chat_id, "refused.permission", turn)
             elif asked is not None:
                 if key is not None and turn is not None:
-                    await self._translate_keys(person, chat_id, key, text, turn)
+                    await self._set_keys_right(person, chat_id, key, text, turn)
                 await self._obey(person, chat_id, asked, turn)
             elif text:
                 pressed = await self._status(person, chat_id, text, turn)
@@ -245,6 +249,11 @@ class Conversation:
                 await self._figures(person, chat_id, topic, turn)
             case "back" if turn is not None:
                 await self._bring_main(person, chat_id, "menu.main", turn)
+                await self.cards.clear(chat_id, turn)
+            case "unknown" if asked.argument is not None:
+                word = html.escape(_shortened(asked.argument))
+                first = say(person.locale, "command.unknown", name=word)
+                await self._help(person, chat_id, turn, first=first)
             case _:
                 await self._help(person, chat_id, turn)
 
@@ -253,20 +262,31 @@ class Conversation:
     ) -> None:
         await self.cards.put(chat_id, Page(say(person.locale, key)), turn=turn)
 
-    async def _help(self, person: Person, chat_id: int, turn: Turn | None) -> None:
+    async def _help(
+        self,
+        person: Person,
+        chat_id: int,
+        turn: Turn | None,
+        *,
+        first: str | None = None,
+    ) -> None:
         text = help_text(person.locale, keys=turn is not None)
+        if first is not None:
+            text = f"{first}\n\n{text}"
         if turn is None:
             await self._client.send(chat_id, text, [])
         else:
-            await self._bring(chat_id, text, menu(person.locale), {}, turn)
+            await self._bring(chat_id, text, menu(person.locale), Keys.MAIN, turn)
 
     async def _bring(
         self,
         chat_id: int,
         text: str,
-        keys: Keyboard,
-        cameras: Mapping[str, int],
+        keyboard: Keyboard,
+        keys: Keys,
         turn: Turn,
+        *,
+        cameras: Mapping[str, int] | None = None,
     ) -> None:
         """Change the keys under a private chat, with a message that says so.
 
@@ -276,9 +296,10 @@ class Conversation:
         screen = turn.screen
         async with self._live.writing(chat_id):
             turn.check()
-            helper = await self._client.send(chat_id, text, [], menu=keys)
+            helper = await self._client.send(chat_id, text, [], menu=keyboard)
             before, screen.helper = screen.helper, helper
-            screen.cameras, screen.figures = cameras, None
+            screen.wrote([helper])
+            screen.keys, screen.cameras, screen.figures = keys, cameras or {}, None
             if before is not None:
                 await self._forget(chat_id, before)
 
@@ -286,19 +307,30 @@ class Conversation:
         self, person: Person, chat_id: int, key: str, turn: Turn
     ) -> None:
         text = say(person.locale, key)
-        await self._bring(chat_id, text, menu(person.locale), {}, turn)
+        await self._bring(chat_id, text, menu(person.locale), Keys.MAIN, turn)
 
     async def _bring_topics(self, person: Person, chat_id: int, turn: Turn) -> None:
         text = say(person.locale, "stats.pick")
-        await self._bring(chat_id, text, topics_menu(person.locale), {}, turn)
+        keyboard = topics_menu(person.locale)
+        await self._bring(chat_id, text, keyboard, Keys.TOPICS, turn)
 
-    async def _translate_keys(
+    async def _set_keys_right(
         self, person: Person, chat_id: int, key: Command, word: str, turn: Turn
     ) -> None:
-        """Change keys that are still in the language the person had before."""
-        if speaks(person.locale, word) or key.name in _BRING_KEYS:
+        """Bring the keys that ``key`` belongs to when others are in their place.
+
+        They are others after a language change, or when several keys were pressed so
+        fast that one that is not answered had changed them already.
+        """
+        if key.name in _BRING_KEYS:
             return
-        if key.name == "topic":
+        wanted = Keys.TOPICS if key.name == "topic" else Keys.MAIN
+        async with self._live.writing(chat_id):
+            turn.check()
+            there = turn.screen.keys
+        if speaks(person.locale, word) and there in {None, wanted}:
+            return
+        if wanted is Keys.TOPICS:
             await self._bring_topics(person, chat_id, turn)
         else:
             await self._bring_main(person, chat_id, "menu.main", turn)
@@ -370,7 +402,8 @@ class Conversation:
             return
         person = await in_session(lambda session: links.person_of(session, sender.id))
         if person is not None:
-            self._live.screens[message.chat.id].cameras = {}
+            screen = self._live.screens[message.chat.id]
+            screen.keys, screen.cameras = Keys.MAIN, {}
             await self._status(person, message.chat.id, None, None)
 
     async def _status(
@@ -403,12 +436,12 @@ class Conversation:
     async def _say_unknown(
         self, person: Person, chat_id: int, name: str, turn: Turn | None
     ) -> None:
-        shown = name if len(name) <= _LONGEST_NAME else f"{name[:_LONGEST_NAME]}…"
-        text = say(person.locale, "status.unknown", name=html.escape(shown))
+        shown = html.escape(_shortened(name))
+        text = say(person.locale, "status.unknown", name=shown)
         if turn is None:
             await self._client.send(chat_id, text, [])
         else:
-            await self._bring(chat_id, text, menu(person.locale), {}, turn)
+            await self._bring(chat_id, text, menu(person.locale), Keys.MAIN, turn)
 
     async def _turn_to(self, message: Message, opened: Opened) -> None:
         """Show the page a button leads to in place of its message."""
@@ -419,8 +452,8 @@ class Conversation:
             )
             place = await self._replace(message, page)
             screen = self._live.screens[chat_id]
-            shown = screen.figures
-            if shown is not None and shown.place.message_id == place.message_id:
+            shown = None if screen.figures is None else screen.figures.place
+            if shown is not None and shown.message_id == place.message_id:
                 screen.figures = Figures(place, button.period)
         elif button.page is not None:
             page = await self._pages.of_history(person, chat_id, button.page)
@@ -543,8 +576,9 @@ class Conversation:
                     chat_id,
                     say(person.locale, "camera.pick"),
                     names_menu(person.locale, keys),
-                    {fold(label): printer_id for label, printer_id in keys.items()},
+                    Keys.CAMERAS,
                     turn,
+                    cameras={fold(label): each for label, each in keys.items()},
                 )
             shown = await self.cards.album(
                 person, chat_id, person.locale, printer_ids, turn
@@ -659,13 +693,21 @@ class Conversation:
 
     async def _act(self, press: Press, message: Message, opened: Opened) -> None:
         """Do what the button says, once, and show what came of it."""
-        person, button = opened.person, opened.button
+        person, button, chat_id = opened.person, opened.button, message.chat.id
         asked = await in_session(lambda session: requests.of(session, button))
         if asked is None or not await in_session(
             lambda session: buttons.claim(
                 session, button.token, person.user_id, utcnow()
             )
         ):
+            if await in_session(
+                lambda session: buttons.is_repeated(
+                    session, button.token, person.user_id, utcnow()
+                )
+            ):
+                await self._reply(press, None)
+                self._live.hurry(chat_id)
+                return
             await self._over(press, message, opened)
             return
         try:
@@ -686,6 +728,13 @@ class Conversation:
             await self._reply(press, say(person.locale, f"refused.{result.refusal}"))
             await self._show(message, opened, photograph=result.refusal == "over")
             return
+        state = messages.FOLLOWS.get(button.action)
+        if (
+            result.outcome is TelegramOutcome.DONE
+            and state is not None
+            and button.printer_id is not None
+        ):
+            self._live.asked(button.printer_id, button.job_id, state)
         did = messages.outcome_line(
             person.locale, button.action, person.username, result.outcome
         )
@@ -769,6 +818,10 @@ def _place(message: Message) -> Place | None:
     if message.rich_message is None:
         return None
     return Place(message.chat.id, message.message_id, message.photos)
+
+
+def _shortened(words: str) -> str:
+    return words if len(words) <= _LONGEST_NAME else f"{words[:_LONGEST_NAME]}…"
 
 
 def _card_place(message: Message, button: TelegramButton) -> Place | None:

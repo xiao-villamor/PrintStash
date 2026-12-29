@@ -26,6 +26,7 @@ NOTIFICATION_LIFETIME = timedelta(days=7)
 CARD_LIFETIME = timedelta(days=1)
 CONFIRMATION_LIFETIME = timedelta(seconds=60)
 _KEPT = timedelta(days=1)
+_SAME_TAP = timedelta(seconds=10)
 
 READING = frozenset(
     {
@@ -165,6 +166,17 @@ def claim(session: Session, token: str, user_id: int, now: datetime) -> bool:
     )
     session.commit()
     return taken.rowcount == 1
+
+
+def is_repeated(session: Session, token: str, user_id: int, now: datetime) -> bool:
+    """Whether this person took the button a moment ago, as a double tap does."""
+    button = session.get(TelegramButton, token, populate_existing=True)
+    return (
+        button is not None
+        and button.used_by == user_id
+        and button.used_at is not None
+        and now - ensure_utc(button.used_at) <= _SAME_TAP
+    )
 
 
 def settle(session: Session, token: str, outcome: TelegramOutcome) -> None:

@@ -215,5 +215,6 @@
   "span.all_time": "Alles",
   "stats.pick": "Wähle unten, was du sehen möchtest.",
   "camera.waiting": "Warte auf die Kamera …",
-  "status.unknown": "Kein Drucker heißt „{name}“. Schreibe /hilfe, um zu sehen, was ich kann."
+  "status.unknown": "Kein Drucker heißt „{name}“. Schreibe /hilfe, um zu sehen, was ich kann.",
+  "command.unknown": "Ich kenne {name} nicht."
 }

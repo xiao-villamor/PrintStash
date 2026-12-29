@@ -215,5 +215,6 @@
   "span.all_time": "Tout",
   "stats.pick": "Choisissez ci-dessous ce que vous voulez voir.",
   "camera.waiting": "En attente de la caméra…",
-  "status.unknown": "Aucune imprimante ne s'appelle « {name} ». Écrivez /aide pour voir ce que je peux faire."
+  "status.unknown": "Aucune imprimante ne s'appelle « {name} ». Écrivez /aide pour voir ce que je peux faire.",
+  "command.unknown": "Je ne connais pas {name}."
 }

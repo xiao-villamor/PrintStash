@@ -67,7 +67,7 @@ notices and what you looked at last:
 | Statistics | A chart of your prints, printers, Models, filament, failures or costs, for 7 days, 30 days, a year or all time |
 
 Statistics and Camera change the keys to their topics or printers. **Back**
-returns to the five.
+returns to the five and takes the last answer out of the chat.
 
 Write a printer's name, or how it starts, to open that printer. If several fit,
 the bot asks which one. While something prints, the last list or printer you opened

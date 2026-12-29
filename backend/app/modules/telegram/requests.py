@@ -36,6 +36,9 @@ class AsPerson(Protocol):
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response: ...
 
+    async def settle(self, seconds: float) -> None:
+        """Wait for the calls that began and that nobody waits for."""
+
 
 @dataclass(frozen=True)
 class ApiRequest:

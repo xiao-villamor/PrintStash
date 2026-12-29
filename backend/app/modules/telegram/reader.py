@@ -110,6 +110,7 @@ class BotReader:
                 await asyncio.wait_for(task, _LAST_WORDS_SECONDS)
             except TimeoutError:
                 logger.warning("telegram reader stopped with answers unfinished")
+            await self._as_person.settle(_LAST_WORDS_SECONDS)
         if self._lease is not None:
             self._lease.close()
             self._lease = None

@@ -215,5 +215,6 @@
   "span.all_time": "All",
   "stats.pick": "Choose below what you want to see.",
   "camera.waiting": "Waiting for the camera…",
-  "status.unknown": "No printer is called “{name}”. Write /help to see what I can do."
+  "status.unknown": "No printer is called “{name}”. Write /help to see what I can do.",
+  "command.unknown": "I do not know {name}."
 }

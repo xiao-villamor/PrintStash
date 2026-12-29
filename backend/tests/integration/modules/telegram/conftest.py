@@ -1,14 +1,15 @@
 """A Telegram in memory, and the shipped conversation talking to it."""
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 import httpx
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
 from sqlmodel import Session
 
-from app.bootstrap.telegram import acting_as
+from app.bootstrap.telegram import ActingAs
 from app.db.models import BotLocale, TelegramBot
 from app.modules.telegram import api as bot_api
 from app.modules.telegram.api import BotClient
@@ -56,6 +57,9 @@ class Api:
     calls: list[tuple[str, str, int]] = field(default_factory=list)
     answers: dict[str, httpx.Response | Exception] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        self._api = ActingAs(self.app)
+
     async def __call__(
         self,
         person: Person,
@@ -72,18 +76,23 @@ class Api:
                 if isinstance(answer, Exception):
                     raise answer
                 return answer
-        return await acting_as(self.app)(
+        return await self._api(
             person, method, path, json=json, params=params, headers=headers
         )
+
+    async def settle(self, seconds: float) -> None:
+        await self._api.settle(seconds)
 
     @property
     def writes(self) -> list[str]:
         return [path for method, path, _ in self.calls if method != "GET"]
 
 
-@pytest.fixture
-def printstash(app: FastAPI) -> Api:
-    return Api(app)
+@pytest_asyncio.fixture
+async def printstash(app: FastAPI) -> AsyncIterator[Api]:
+    api = Api(app)
+    yield api
+    await api.settle(10)
 
 
 @pytest.fixture

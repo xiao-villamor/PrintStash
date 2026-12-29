@@ -77,10 +77,10 @@ def command(text: str | None, username: str) -> Command | None:
     if addressed and addressed.casefold() != username.casefold():
         return None
     asked = name.casefold()
-    return Command(
-        name=asked if asked == "start" else command_names().get(asked, "help"),
-        argument=rest[0].strip() if rest else None,
-    )
+    known = asked if asked == "start" else command_names().get(asked)
+    if known is None:
+        return Command(name="unknown", argument=f"/{name}")
+    return Command(name=known, argument=rest[0].strip() if rest else None)
 
 
 def menu_choice(text: str | None) -> Command | None:
