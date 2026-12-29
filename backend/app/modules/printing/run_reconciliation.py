@@ -19,7 +19,7 @@ from printstash_core.printers.models import (
     telemetry_diameter,
     telemetry_number,
 )
-from sqlalchemy import ColumnElement, or_, update
+from sqlalchemy import ColumnElement, delete, or_, update
 from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
@@ -34,6 +34,8 @@ from app.db.models import (
     PrinterProvider,
     PrintJob,
     PrintJobState,
+    PrintTelemetrySummary,
+    ProductionAttempt,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
@@ -427,9 +429,13 @@ def _reopen(session: Session, vanished: PrintJob) -> PrintJob:
     assert job is not None
     job.finished_at = None
     job.error = None
-    job.production_cost = None
-    if job.operator_gate_state is OperatorGateState.PENDING:
-        job.operator_gate_state = OperatorGateState.NOT_REQUIRED
+    production_costing.restore_launch_cost(job)
+    session.exec(
+        delete(PrintTelemetrySummary).where(
+            col(PrintTelemetrySummary.print_job_id) == vanished.id
+        )
+    )
+    job.operator_gate_state = OperatorGateState.NOT_REQUIRED
     return job
 
 
@@ -501,10 +507,10 @@ def _match_report(
             return Matched(job)
     now = utcnow()
     job = run_matching.match_typed_identity(report, jobs)
-    if job is None and report.bambu:
+    if report.bambu and (job is None or job.finished_at is not None):
         job = next(
             (row for row in jobs.unfinished if run_continuity.goes_on(row, report)),
-            None,
+            job,
         )
     if job is None:
         job = next(
@@ -553,9 +559,24 @@ class PrinterJobs(run_matching.RecordedJobs):
         )
 
     def last_ended(self) -> PrintJob | None:
-        """The job of the last run that ended, whenever it was queued."""
+        """The job of the last run that ended, whenever it was queued.
+
+        One that ended without a run says nothing: it left the queue or its
+        upload failed. An unknown outcome may have run.
+        """
+        ran = (
+            select(ProductionAttempt.id)
+            .where(
+                ProductionAttempt.job_id == PrintJob.id,
+                col(ProductionAttempt.is_current),
+            )
+            .exists()
+        )
         return self._session.exec(
-            self._history.where(col(PrintJob.finished_at).is_not(None))
+            self._history.where(
+                col(PrintJob.finished_at).is_not(None),
+                ran | (col(PrintJob.error) == dispatch_leases.OUTCOME_UNKNOWN),
+            )
             .order_by(
                 col(PrintJob.finished_at).desc(),
                 col(PrintJob.created_at).desc(),
