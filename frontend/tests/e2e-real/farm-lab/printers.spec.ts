@@ -72,7 +72,7 @@ test.describe("Native printer operator workflow", () => {
         await expect(axis.getByText(String(printer.travelX), { exact: true })).toBeVisible();
       }
       if (printer.kind === "bambu") {
-        await expect(page.getByRole("region", { name: "AMS 0" }).getByText("PETG")).toBeVisible();
+        await expect(page.getByRole("region", { name: "AMS A" }).getByText("PETG")).toBeVisible();
       }
       await page.getByRole("tab", { name: "Files", exact: true }).click();
       await page.getByRole("button", { name: "Upload from library" }).click();

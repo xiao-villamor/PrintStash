@@ -1588,8 +1588,8 @@ test.describe("printer workbench", () => {
     expect(machineBox.x + machineBox.width).toBeLessThanOrEqual(jobBox.x);
     expect((await portrait.boundingBox())!.height).toBeGreaterThan(160);
     expect(queueBox.x - (idleBox.x + idleBox.width)).toBeLessThan(32);
-    await expect(page.getByRole("region", { name: "AMS 0" }).getByRole("listitem")).toHaveCount(4);
-    await expect(page.getByRole("region", { name: "AMS 0" }).getByText("PETG")).toBeInViewport();
+    await expect(page.getByRole("region", { name: "AMS A" }).getByRole("listitem")).toHaveCount(4);
+    await expect(page.getByRole("region", { name: "AMS A" }).getByText("PETG")).toBeInViewport();
     await page.screenshot({ path: test.info().outputPath("bambu-idle.png") });
     socket.send(
       JSON.stringify({
@@ -1606,7 +1606,7 @@ test.describe("printer workbench", () => {
       "aria-selected",
       "true",
     );
-    await expect(page.getByRole("region", { name: "AMS 0" }).getByText("PETG")).toBeInViewport();
+    await expect(page.getByRole("region", { name: "AMS A" }).getByText("PETG")).toBeInViewport();
     await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
     await expect(job.getByText("bambu-part.gcode", { exact: true })).toBeVisible();
     await expect(job.getByText("Elapsed", { exact: true })).toHaveCount(0);

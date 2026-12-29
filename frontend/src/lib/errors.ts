@@ -228,7 +228,6 @@ const ERROR_MESSAGES = {
   bambu_commands_unauthorized: "bambu_commands_unauthorized",
   bambu_command_not_accepted: "bambu_command_not_accepted",
   bambu_command_outcome_unknown: "bambu_command_outcome_unknown",
-  camera_chamber_unsupported: "camera_chamber_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_busy:
     "This printer is busy with a print or needs attention. Finish or clear that before starting another.",

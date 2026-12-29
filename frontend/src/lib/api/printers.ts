@@ -1,4 +1,9 @@
-import type { PrinterAxis, PrinterTuning } from "@/types/printers";
+import type {
+  PrinterAxis,
+  PrinterDiagnosticReport,
+  PrinterMessages,
+  PrinterTuning,
+} from "@/types/printers";
 import { editHeaders, requireEditingReceipt } from "./editing";
 import type { EditingBase } from "@/types/editing";
 import { ApiError } from "@/lib/errors";
@@ -49,6 +54,17 @@ export function getPrinterDiagnostics(
 ): Promise<PrinterDiagnostics> {
   // Live connectivity check — caching it would defeat the "re-run checks" button.
   return getJson<PrinterDiagnostics>(`/api/v1/printers/${id}/diagnostics`, options);
+}
+
+export function getPrinterDiagnosticReport(
+  id: number,
+  options?: GetJsonOptions,
+): Promise<PrinterDiagnosticReport> {
+  return getJson<PrinterDiagnosticReport>(`/api/v1/printers/${id}/diagnostic-report`, options);
+}
+
+export function getPrinterMessages(id: number, options?: GetJsonOptions): Promise<PrinterMessages> {
+  return getJson<PrinterMessages>(`/api/v1/printers/${id}/messages`, options);
 }
 
 export function getMoonrakerConfig(

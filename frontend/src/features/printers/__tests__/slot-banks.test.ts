@@ -11,9 +11,19 @@ describe("groupSlots", () => {
   it("orders positions by number inside each unit", () => {
     const { banks } = groupSlots([tray("ams:1:0"), tray("ams:0:10"), tray("ams:0:2")]);
     expect(banks.map(({ name, slots }) => [name, slots.map(({ label }) => label)])).toEqual([
-      ["AMS 1", ["Tray 0"]],
-      ["AMS 0", ["Tray 2", "Tray 10"]],
+      ["AMS B", ["B1"]],
+      ["AMS A", ["A3", "A11"]],
     ]);
+  });
+
+  it.each([
+    ["ams:0:0", "AMS A", "A1"],
+    ["ams:3:3", "AMS D", "D4"],
+    ["ams:128:0", "AMS HT-A", "HT-A"],
+    ["ams:77:2", "AMS 77", "77-2"],
+  ])("names %s as the printer does", (key, unit, name) => {
+    const [bank] = groupSlots([tray(key)]).banks;
+    expect([bank.name, bank.slots[0].label]).toEqual([unit, name]);
   });
 
   it("keeps external inputs apart from feeds without a unit", () => {

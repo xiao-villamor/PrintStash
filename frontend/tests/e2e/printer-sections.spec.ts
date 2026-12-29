@@ -46,7 +46,7 @@ test.describe("Bambu workspace", () => {
           ],
           slots: ["PLA", "PETG", null, null].map((material, index) => ({
             slot_key: `ams:0:${index}`,
-            label: `AMS 0 tray ${index}`,
+            label: `A${index + 1}`,
             source: "bambu_ams",
             confidence: "provider_reported",
             state: material ? "loaded" : "empty",
@@ -93,7 +93,7 @@ test.describe("Bambu workspace", () => {
     const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("region", { name: "AMS 0" }).getByRole("listitem")).toHaveCount(4);
+    await expect(page.getByRole("region", { name: "AMS A" }).getByRole("listitem")).toHaveCount(4);
     await expect(
       page
         .getByRole("region", { name: "Maintenance", exact: true })

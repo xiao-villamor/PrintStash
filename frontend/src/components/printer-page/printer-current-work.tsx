@@ -6,6 +6,13 @@ import { PrinterProgress } from "@/components/printer-progress";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { identifyPrintJob } from "@/features/printers/artifact-identity";
 import type { printerControlAvailability } from "@/features/printers/controls";
+import {
+  finishTime,
+  OfflineHelp,
+  PrinterFaults,
+  PrintStageLine,
+  useObservedText,
+} from "@/features/printers/observed";
 import { finiteReading } from "@/features/printers/telemetry";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -99,10 +106,13 @@ function PrintControls({
 function PrintProgress({
   provider,
   snapshot,
+  moving,
 }: {
   provider: PrinterRead["provider"];
   snapshot: PrinterSnapshot;
+  moving: boolean;
 }) {
+  const t = useObservedText();
   const stats = snapshot.print_stats;
   const elapsed = finiteReading(stats?.total_duration);
   const printTime = finiteReading(stats?.print_duration);
@@ -110,6 +120,7 @@ function PrintProgress({
   const progress = fraction === null ? null : fraction * 100;
   const currentLayer = finiteReading(stats?.external_current_layer);
   const totalLayers = finiteReading(stats?.external_total_layers);
+  const finish = moving ? finishTime(stats?.remaining_minutes) : null;
   return (
     <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
       <div className="min-w-32 space-y-1">
@@ -137,6 +148,7 @@ function PrintProgress({
           value={uiText("{value1} min", { value1: formatNumber(stats.remaining_minutes) })}
         />
       )}
+      {t && finish && <StatusMetric label={t("finish.label")} value={finish} />}
       {elapsed !== null && (
         <StatusMetric label={uiText("Elapsed")} value={formatDuration(elapsed)} />
       )}
@@ -207,6 +219,7 @@ export function PrinterCurrentWork({
               {knownUiText(printer.start_block)}
             </p>
           )}
+          {activeState && <PrintStageLine snapshot={telemetry.snapshot} />}
           {!bambu && !activeState && last && (
             <p className="break-words text-xs text-muted-foreground">
               {uiText("Last job")} · {identifyPrintJob(last, inventory).title} ·{" "}
@@ -235,7 +248,21 @@ export function PrinterCurrentWork({
         </div>
       </div>
       <CommandReceipt receipt={commands.receipts.job} pending={commands.pending === "job"} />
-      {activeState && <PrintProgress provider={provider} snapshot={telemetry.snapshot} />}
+      {activeState && (
+        <PrintProgress
+          provider={provider}
+          snapshot={telemetry.snapshot}
+          moving={activeState === "printing"}
+        />
+      )}
+      <PrinterFaults snapshot={telemetry.snapshot} />
+      {(telemetry.state === "offline" ||
+        (telemetry.state === "waiting" && printer.status === "offline")) && (
+        <OfflineHelp
+          printer={printer}
+          openDiagnostics={access.can_admin ? () => tabs.open("diagnostics") : undefined}
+        />
+      )}
       <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
         <p className="min-w-0 break-words text-xs text-muted-foreground">
           {next

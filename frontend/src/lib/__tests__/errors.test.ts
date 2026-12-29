@@ -38,7 +38,6 @@ describe("getErrorMessage for Bambu refusals", () => {
     ["bambu_several_nozzles_unsupported", "several nozzles"],
     ["bambu_model_unknown", "serial number"],
     ["bambu_command_outcome_unknown", "Check the printer"],
-    ["camera_chamber_unsupported", "go2rtc"],
   ])("explains %s", (code, words) => {
     expect(getErrorMessage(code)).toContain(words);
   });
