@@ -140,7 +140,6 @@ export function LibraryMoreActions({
   menu: ToolbarMenu;
   canCreate: boolean;
   onNewMultipart: () => void;
-  /** Shares the open folder; absent where there is none this account may share. */
   onShare?: () => void;
 }) {
   const { t } = useI18n();

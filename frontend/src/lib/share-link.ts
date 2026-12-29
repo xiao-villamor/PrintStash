@@ -1,7 +1,6 @@
 import { copyText } from "@/lib/clipboard";
 
 export function shareUrl(path: string): string {
-  // Server-side rendering has no origin to prefix; the relative path is still usable.
   if (!("window" in globalThis)) return path;
   return `${window.location.origin}${path}`;
 }

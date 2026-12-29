@@ -1,4 +1,3 @@
-/** Shared Collections and print requests, as the API answers them. */
 import type {
   CollectionShareRead,
   PrintRequestRead,

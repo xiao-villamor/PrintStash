@@ -1,4 +1,3 @@
-/** Shared Collections: the visitor's reads, kept per token, and the owner's links. */
 import {
   infiniteQueryOptions,
   queryOptions,
@@ -19,7 +18,6 @@ import { PRINT_REQUESTS_KEY } from "@/lib/queries/print-request-summary";
 import { requireSessionVersion } from "@/lib/session-transport";
 import type { CollectionShareCreate, PrintRequestStatus } from "@/types/sharing";
 
-/** The answer is final: asking again cannot make the link work. */
 function linkRefused(error: Error): boolean {
   return error instanceof ApiError && [401, 403, 404, 410, 422].includes(error.status);
 }

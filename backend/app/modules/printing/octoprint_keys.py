@@ -31,7 +31,6 @@ _APP = "PrintStash"
 _LASTS = timedelta(minutes=5)
 _HOLD = timedelta(seconds=20)
 _ASK_EVERY_SECONDS = 1.0
-# OctoPrint forgets a request after five seconds without a question about it.
 _FORGOTTEN_AFTER = timedelta(seconds=4)
 
 

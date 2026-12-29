@@ -41,10 +41,10 @@ from .browse import confirm_access, revision
 from .filters import filtered_with_rank
 from .listing import read_items_by_ids
 from .pagination import (
-    _apply_model_cursor,
-    _decode_model_cursor,
-    _encode_model_cursor,
-    _narrowed_sort_value,
+    apply_model_cursor,
+    decode_model_cursor,
+    encode_model_cursor,
+    narrowed_sort_value,
 )
 
 SCAN_LIMIT = 1000
@@ -167,15 +167,15 @@ class _Search:
         )
         try:
             after = (
-                _decode_model_cursor(self.query.cursor, self.sort, self.key)
+                decode_model_cursor(self.query.cursor, self.sort, self.key)
                 if self.query.cursor
                 else None
             )
         except ValueError as exc:
             raise OperationError("browse_cursor_invalid") from exc
-        value = _narrowed_sort_value(self.sort, rank)
+        value = narrowed_sort_value(self.sort, rank)
         return self.session.execute(
-            _apply_model_cursor(models, value, self.sort, after)
+            apply_model_cursor(models, value, self.sort, after)
             .with_only_columns(
                 col(Model.id), col(Model.active_design_version_id), value
             )
@@ -243,7 +243,7 @@ def _page(
     next_cursor = None
     if checked < len(rows) or len(rows) == SCAN_LIMIT:
         last_id, _, last_value = rows[checked - 1]
-        next_cursor = _encode_model_cursor(
+        next_cursor = encode_model_cursor(
             search.sort, last_value, last_id, 0, search.key
         )
     items = {

@@ -618,13 +618,12 @@ def _claim_next_sync(
     """
     claimed_at = utcnow()
     with get_session_factory().scoped_session() as session:
-        candidate_scope = col(PrintJob.id).not_in(excluded) if excluded else true()
         candidates = list(
             session.exec(
                 select(PrintJob)
                 .where(
                     col(PrintJob.state) == PrintJobState.QUEUED,
-                    candidate_scope,
+                    col(PrintJob.id).not_in(excluded) if excluded else true(),
                     col(PrintJob.id).not_in(spool_reservations.held_jobs()),
                     col(PrintJob.hold_reason).is_(None),
                     col(PrintJob.dispatch_claimed_at).is_(None),

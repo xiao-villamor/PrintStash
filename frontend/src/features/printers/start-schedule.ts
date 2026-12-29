@@ -1,9 +1,16 @@
+import { useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { getCheapestStart } from "@/lib/api/fleet";
 import { formatMoney } from "@/lib/currency";
 import { formatNumber, parseApiInstant } from "@/lib/format";
 import { currentLocale, uiText, type MessageKey } from "@/lib/locale";
-import type { CheapestStart, PrintJobRead, RoutingStrategy, StartRequest } from "@/types";
+import type {
+  CheapestStart,
+  PrintJobRead,
+  QueueJobCreate,
+  RoutingStrategy,
+  StartRequest,
+} from "@/types";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -197,4 +204,42 @@ export function plannedStart({ request, cheapest }: StartSchedule): string | nul
         : null;
   const at = parseApiInstant(instant);
   return at && startTime(at);
+}
+
+export type QueueRoute = Pick<
+  QueueJobCreate,
+  "file_id" | "plate_index" | "printer_id" | "target_group"
+> & { strategy: RoutingStrategy };
+
+/** The start choice of a print that is not queued yet. */
+export function useQueueStart(route: QueueRoute | null, onChange?: () => void) {
+  const [draft, setDraft] = useState(newStartDraft);
+  const schedule = useStartSchedule({
+    draft,
+    target: route && {
+      fileId: route.file_id,
+      plateIndex: route.plate_index ?? null,
+      strategy: route.strategy,
+      printerId: route.printer_id ?? null,
+      targetGroup: route.target_group ?? null,
+    },
+  });
+  const { request, problem } = schedule;
+  return {
+    problem,
+    planned: plannedStart(schedule),
+    field: {
+      draft,
+      schedule,
+      onChange: (next: StartDraft) => {
+        setDraft(next);
+        onChange?.();
+      },
+    },
+    reset: () => setDraft(newStartDraft()),
+    queue: (placement: Omit<QueueJobCreate, "start"> | null): QueueJobCreate | null =>
+      placement && request
+        ? { ...placement, ...(request.mode !== "asap" && { start: request }) }
+        : null,
+  };
 }

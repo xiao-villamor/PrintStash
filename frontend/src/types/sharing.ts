@@ -58,7 +58,6 @@ export interface SharedFileRead {
   bbox_y_mm: number | null;
   bbox_z_mm: number | null;
   triangle_count: number | null;
-  /** Changes with the compact mesh; null until one is derived. */
   viewer_mesh_version: string | null;
 }
 
@@ -69,7 +68,6 @@ export interface SharedModelRead extends SharedModelSummary {
 }
 
 export interface PrintRequestCreate {
-  /** The same key for the same request, so a repeat makes no second one. */
   request_key: string;
   name: string;
   contact: string | null;
@@ -97,7 +95,6 @@ export interface PublicPrintRequestRead {
 
 export interface PrintRequestRead {
   id: number;
-  /** Null once the Model is gone or this account may not see it. */
   model_id: number | null;
   model_name: string;
   collection_name: string;
@@ -119,7 +116,6 @@ export interface PrintRequestPage {
 }
 
 export interface PrintRequestSummary {
-  /** Whether this account has requests, or a link that accepts them. */
   visible: boolean;
   open: number;
 }

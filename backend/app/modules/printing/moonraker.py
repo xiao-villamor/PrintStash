@@ -48,7 +48,6 @@ class _DynamicHttpClient:
         return await get_http_client().post(*args, **kwargs)
 
     async def aclose(self) -> None:
-        # The application owns and closes its pooled clients.
         return None
 
 

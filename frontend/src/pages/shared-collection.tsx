@@ -13,7 +13,6 @@ export default function SharedCollectionPage() {
   return <SharedCollectionScope key={token} token={token} model={model ?? null} />;
 }
 
-/** Each link keeps its own reads, so nothing crosses to another link or to a signed-in session. */
 function SharedCollectionScope({ token, model }: { token: string; model: string | null }) {
   const [client] = useState(() => new QueryClient());
   useEffect(() => () => client.clear(), [client]);

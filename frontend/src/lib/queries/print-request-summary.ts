@@ -1,4 +1,3 @@
-/** The open count of the navigation, kept apart so every page loads only this read. */
 import { useQuery } from "@tanstack/react-query";
 import { getPrintRequestSummary } from "@/lib/api/print-request-summary";
 

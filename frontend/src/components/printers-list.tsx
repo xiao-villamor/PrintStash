@@ -4,6 +4,8 @@ import {
   PrinterConnectionFields,
   type MonitorCredentials,
 } from "@/components/printer-connection-fields";
+import { NO_PRINTER_SECRETS, printerConnection } from "@/components/printer-credentials";
+import { PrinterCredentialFields } from "@/components/printer-credential-fields";
 import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
@@ -30,7 +32,7 @@ import {
   listedModel,
   setupKindOf,
 } from "@/features/printers/discovery";
-import { OctoPrintKeyField, useOctoPrintKey } from "@/features/printers/octoprint-key";
+import { useOctoPrintKey } from "@/features/printers/octoprint-key";
 import { testPrinterConnection, type DiscoveredPrinter } from "@/lib/api/printer-discovery";
 import { Link } from "@/lib/link";
 import {
@@ -1343,6 +1345,39 @@ function PrinterModelPicker({
   );
 }
 
+function ChosenPrinter({
+  printer,
+  disabled,
+  onEdit,
+  onChooseAnother,
+}: {
+  printer: DiscoveredPrinter;
+  disabled: boolean;
+  onEdit: (() => void) | null;
+  onChooseAnother: () => void;
+}) {
+  return (
+    <div className="mb-5 flex items-center gap-3 rounded-md border border-border bg-muted/30 p-3">
+      <Printer3D className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+      <p className="min-w-0 flex-1 wrap-anywhere text-sm">{candidateDetail(printer)}</p>
+      {onEdit && (
+        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={onEdit}>
+          {uiText("printerDiscovery.editDetails")}
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled}
+        onClick={onChooseAnother}
+      >
+        {uiText("printerDiscovery.chooseAnother")}
+      </Button>
+    </div>
+  );
+}
+
 function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const formId = useId();
   const { createPrinter } = usePrinterCatalogCommands();
@@ -1356,15 +1391,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [url, setUrl] = useState("");
   const setup = setupProviderFields(setupKind);
   const [credentials, setCredentials] = useState<MonitorCredentials>({});
-  const [moonrakerKey, setMoonrakerKey] = useState("");
-  const [bambuSerial, setBambuSerial] = useState("");
-  const [bambuAccessCode, setBambuAccessCode] = useState("");
-  const [prusaAuthMode, setPrusaAuthMode] = useState<"digest" | "api_key">("digest");
-  const [prusaUsername, setPrusaUsername] = useState("maker");
-  const [prusaSecret, setPrusaSecret] = useState("");
-  const [octoprintApiKey, setOctoprintApiKey] = useState("");
-  const [centauriAccessCode, setCentauriAccessCode] = useState("");
-  const [centauriMainboardId, setCentauriMainboardId] = useState("");
+  const [secrets, setSecrets] = useState(NO_PRINTER_SECRETS);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -1392,14 +1419,12 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
     setSettledUrl(printer?.address ?? "");
     setModelName(model);
     setModelChoice(model);
-    setBambuSerial(printer?.serial ?? "");
-    setCentauriMainboardId(printer?.serial ?? "");
+    setSecrets({
+      ...NO_PRINTER_SECRETS,
+      bambuSerial: printer?.serial ?? "",
+      centauriMainboardId: printer?.serial ?? "",
+    });
     setCredentials({});
-    setMoonrakerKey("");
-    setBambuAccessCode("");
-    setPrusaSecret("");
-    setOctoprintApiKey("");
-    setCentauriAccessCode("");
     nameInput.current?.focus();
   }
 
@@ -1414,59 +1439,13 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
     setErr(null);
     setUntested(false);
     try {
-      // Only the chosen provider's credentials are sent; each branch adds the
-      // fields that provider actually has.
       const payload: PrinterCreate = {
         name: name.trim(),
         model_name: modelName || undefined,
         ...setup,
         notes: notes || undefined,
+        ...printerConnection(setupKind, url.trim(), credentials, secrets, octoprint),
       };
-      if (setup.provider === "moonraker") {
-        payload.moonraker_url = url.trim();
-        payload.api_key = moonrakerKey || undefined;
-      } else if (setup.provider === "creality_lan") {
-        payload.creality_url = url.trim();
-      } else if (setup.provider === "ultimaker") {
-        payload.ultimaker_url = url.trim();
-      } else if (setup.provider === "raise3d") {
-        payload.raise3d_url = url.trim();
-        payload.raise3d_password = credentials.raise3d_password;
-      } else if (setup.provider === "duet") {
-        payload.duet_url = url.trim();
-        if (credentials.duet_password) payload.duet_password = credentials.duet_password;
-      } else if (setup.provider === "bambu_lan") {
-        payload.bambu_host = url.trim();
-        payload.bambu_serial = bambuSerial.trim();
-        payload.bambu_access_code = bambuAccessCode;
-      } else if (setup.provider === "flashforge") {
-        payload.flashforge_url = url.trim();
-        payload.flashforge_serial = credentials.flashforge_serial?.trim();
-        payload.flashforge_check_code = credentials.flashforge_check_code?.trim();
-      } else if (setup.provider === "prusalink") {
-        payload.prusalink_url = url.trim();
-        payload.prusalink_auth_mode = prusaAuthMode;
-        if (prusaAuthMode === "digest") {
-          payload.prusalink_username = prusaUsername.trim();
-          payload.prusalink_password = prusaSecret;
-        } else {
-          payload.prusalink_api_key = prusaSecret;
-        }
-      } else if (setup.provider === "elegoo_centauri") {
-        payload.elegoo_centauri_host = url.trim();
-        if (setupKind === "elegoo_centauri_carbon_2") {
-          payload.elegoo_centauri_access_code = centauriAccessCode;
-        } else {
-          payload.elegoo_centauri_mainboard_id = centauriMainboardId.trim() || undefined;
-        }
-      } else if (setup.provider === "octoprint") {
-        payload.octoprint_url = url.trim();
-        if (octoprint.request.phase === "allowed") {
-          payload.octoprint_key_request = octoprint.request.id;
-        } else {
-          payload.octoprint_api_key = octoprintApiKey;
-        }
-      }
       if ((found || payload.octoprint_key_request) && !skipTest) {
         const test = await testPrinterConnection(payload);
         if (!test.ok) {
@@ -1508,33 +1487,19 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         }
       >
         {found ? (
-          <div className="mb-5 flex items-center gap-3 rounded-md border border-border bg-muted/30 p-3">
-            <Printer3D className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-            <p className="min-w-0 flex-1 wrap-anywhere text-sm">{candidateDetail(found)}</p>
-            {compact && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={submitting}
-                onClick={() => {
-                  setEditingFound(true);
-                  nameInput.current?.focus();
-                }}
-              >
-                {uiText("printerDiscovery.editDetails")}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={submitting}
-              onClick={() => choose(null)}
-            >
-              {uiText("printerDiscovery.chooseAnother")}
-            </Button>
-          </div>
+          <ChosenPrinter
+            printer={found}
+            disabled={submitting}
+            onEdit={
+              compact
+                ? () => {
+                    setEditingFound(true);
+                    nameInput.current?.focus();
+                  }
+                : null
+            }
+            onChooseAnother={() => choose(null)}
+          />
         ) : (
           <FoundPrinters onChoose={choose} />
         )}
@@ -1603,143 +1568,14 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                   />
                 </>
               )}
-              {setup.provider === "moonraker" && (
-                <FormField
-                  htmlFor="moonraker-api-key"
-                  label={
-                    <>
-                      {setupKind === "elegoo_neptune4"
-                        ? uiText("API key")
-                        : uiText("Moonraker API key")}{" "}
-                      <span className="font-normal normal-case tracking-normal opacity-60">
-                        {uiText("(optional)")}
-                      </span>
-                    </>
-                  }
-                >
-                  <Input
-                    id="moonraker-api-key"
-                    type="password"
-                    value={moonrakerKey}
-                    onChange={(e) => setMoonrakerKey(e.target.value)}
-                    placeholder={uiText("Leave blank if auth is disabled")}
-                  />
-                </FormField>
-              )}
-              {setup.provider === "bambu_lan" && (
-                <>
-                  {!compact && (
-                    <FormField htmlFor="bambu-serial" label={uiText("Printer serial")}>
-                      <Input
-                        id="bambu-serial"
-                        value={bambuSerial}
-                        onChange={(e) => setBambuSerial(e.target.value)}
-                        required
-                      />
-                    </FormField>
-                  )}
-                  <FormField htmlFor="bambu-access-code" label={uiText("LAN access code")}>
-                    <Input
-                      id="bambu-access-code"
-                      type="password"
-                      value={bambuAccessCode}
-                      onChange={(e) => setBambuAccessCode(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                </>
-              )}
-              {setup.provider === "prusalink" && (
-                <>
-                  <FormField htmlFor="prusalink-auth" label={uiText("Authentication")}>
-                    <select
-                      id="prusalink-auth"
-                      value={prusaAuthMode}
-                      onChange={(e) => {
-                        setPrusaAuthMode(e.target.value === "api_key" ? "api_key" : "digest");
-                        setPrusaSecret("");
-                      }}
-                      className={inputClasses}
-                    >
-                      <option value="digest">
-                        {uiText("Username and password (recommended)")}
-                      </option>
-                      <option value="api_key">{uiText("Legacy API key")}</option>
-                    </select>
-                  </FormField>
-                  {prusaAuthMode === "digest" && (
-                    <FormField htmlFor="prusalink-username" label={uiText("Username")}>
-                      <Input
-                        id="prusalink-username"
-                        value={prusaUsername}
-                        onChange={(e) => setPrusaUsername(e.target.value)}
-                        required
-                      />
-                    </FormField>
-                  )}
-                  <FormField
-                    htmlFor="prusalink-secret"
-                    label={prusaAuthMode === "digest" ? uiText("Password") : uiText("API key")}
-                  >
-                    <Input
-                      id="prusalink-secret"
-                      type="password"
-                      value={prusaSecret}
-                      onChange={(e) => setPrusaSecret(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                </>
-              )}
-              {setup.provider === "octoprint" && (
-                <OctoPrintKeyField
-                  octoprint={octoprint}
-                  apiKey={octoprintApiKey}
-                  onApiKeyChange={setOctoprintApiKey}
-                  disabled={submitting}
-                />
-              )}
-              {setupKind === "elegoo_centauri_carbon" && !compact && (
-                <FormField
-                  htmlFor="centauri-mainboard-id"
-                  label={
-                    <>
-                      {uiText("Mainboard ID")}{" "}
-                      <span className="font-normal normal-case tracking-normal opacity-60">
-                        {uiText("(recommended)")}
-                      </span>
-                    </>
-                  }
-                  hintId={`${formId}-mainboard-hint`}
-                  hint={uiText(
-                    "Needed for reliable printer commands while idle, paused, or errored.",
-                  )}
-                >
-                  <Input
-                    id="centauri-mainboard-id"
-                    aria-describedby={`${formId}-mainboard-hint`}
-                    value={centauriMainboardId}
-                    onChange={(e) => setCentauriMainboardId(e.target.value)}
-                    placeholder={uiText("From printer discovery or diagnostics")}
-                  />
-                </FormField>
-              )}
-              {setupKind === "elegoo_centauri_carbon_2" && (
-                <>
-                  <div className="text-xs text-warning">
-                    {uiText("Enable LAN Only in printer network settings before connecting.")}
-                  </div>
-                  <FormField htmlFor="centauri-access-code" label={uiText("Printer access code")}>
-                    <Input
-                      id="centauri-access-code"
-                      type="password"
-                      value={centauriAccessCode}
-                      onChange={(e) => setCentauriAccessCode(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                </>
-              )}
+              <PrinterCredentialFields
+                setupKind={setupKind}
+                compact={compact}
+                value={secrets}
+                onChange={setSecrets}
+                octoprint={octoprint}
+                disabled={submitting}
+              />
             </div>
             {!compact && (
               <div className="grid gap-4">

@@ -22,7 +22,8 @@ import { occupiedDestinations, refusedBeforeStart } from "@/components/print-sta
 import { StartAfterUploadField } from "@/components/start-after-upload-field";
 import { refreshFleet } from "@/features/printers/queries";
 import { QueueStartField } from "@/features/printers/start-field";
-import { newStartDraft, plannedStart, useStartSchedule } from "@/features/printers/start-schedule";
+import { deliverySummary } from "./delivery-summary";
+import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { onAuthChange } from "@/lib/auth-store";
@@ -183,12 +184,10 @@ export function SendToButtons({
   compact?: boolean;
   showPrinterStatus?: boolean;
   initialDeliveryMode?: "send" | "queue";
-  /** How many copies the queue form starts with. */
   initialCopies?: number;
   /** Matches the entry action that opened the composer, e.g. "Prepare print". */
   dialogTitle?: string;
   onDelivered?: (fileId: number, message: string) => void;
-  /** Told every job a delivery made, also when some of its printers refused. */
   onJobs?: (jobIds: number[]) => void;
 }) {
   const locale = useUiLocale();
@@ -277,7 +276,6 @@ export function SendToButtons({
     ? platesQuery.data?.plate_metadata?.find((plate) => plate.number === plateIndex)?.metadata
     : selectedFileDetails?.metadata;
   const [priority, setPriority] = useState<JobPriority>("normal");
-  const [startDraft, setStartDraft] = useState(newStartDraft);
   const [queueAllowMismatch, setQueueAllowMismatch] = useState(false);
   const [targetGroup, setTargetGroup] = useState("");
   const [queuePrinterId, setQueuePrinterId] = useState<number | null>(null);
@@ -343,7 +341,6 @@ export function SendToButtons({
     fileId: number | null;
     edited: boolean;
   } | null>(null);
-  if (openingChanged) setStartDraft(newStartDraft());
   if (openingChanged && !showSend) {
     setDestination(null);
     setQueueAllowMismatch(false);
@@ -441,44 +438,32 @@ export function SendToButtons({
         : undefined;
   const choice = usesSpoolChoice ? spoolChoice : null;
   const spoolPayload = choice ?? { spool_id: null, spool_name: null, spool_filament_id: null };
-  const start = useStartSchedule({
-    draft: startDraft,
-    target:
-      showSend && deliveryMode === "queue" && selectedFile && plateReady
-        ? {
-            fileId: selectedFile,
-            plateIndex: sliced ? plateIndex : null,
-            strategy: routingStrategy,
-            printerId: routingStrategy === "manual" ? (queuePrinter?.id ?? null) : null,
-            targetGroup: targetGroup.trim() || null,
-          }
-        : null,
-  });
-  const placement: Omit<QueueJobCreate, "start"> | null =
-    selectedFile &&
-    plateReady &&
-    validQuantity &&
-    !missingGroup &&
-    (routingStrategy !== "manual" || queuePrinter)
+  const route: QueueRoute | null =
+    selectedFile && plateReady
       ? {
           file_id: selectedFile,
           plate_index: sliced ? plateIndex : undefined,
           strategy: routingStrategy,
           printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
+          target_group: targetGroup.trim() || null,
+        }
+      : null;
+  const start = useQueueStart(showSend && deliveryMode === "queue" ? route : null);
+  if (openingChanged) start.reset();
+  const placement: Omit<QueueJobCreate, "start"> | null =
+    route && validQuantity && !missingGroup && (routingStrategy !== "manual" || queuePrinter)
+      ? {
+          ...route,
           ...spoolPayload,
           feed_assignment:
             queuePrinter && feeds.assignments[queuePrinter.id]?.length
               ? feeds.assignments[queuePrinter.id]
               : undefined,
           priority,
-          target_group: targetGroup.trim() || null,
           compatibility_policy: queueAllowMismatch ? "allow_mismatch" : "safe",
         }
       : null;
-  const queueDraft: QueueJobCreate | null =
-    placement && start.request
-      ? { ...placement, ...(start.request.mode !== "asap" && { start: start.request }) }
-      : null;
+  const queueDraft = start.queue(placement);
   const reservationInput =
     showSend &&
     selectedFile &&
@@ -987,27 +972,16 @@ export function SendToButtons({
         : routingStrategy === "default"
           ? uiText("Default printer")
           : uiText("Least busy");
-  const startsAt = plannedStart(start);
-  const readyRevision = selectedFileDetails
-    ? uiText("Rev {value1}", {
-        value1: String(selectedFileDetails.gcode_revision_number ?? selectedFileDetails.version),
-      })
-    : null;
   const readySummary =
-    blockedReason === null && readyRevision
-      ? [
-          readyRevision,
-          sliced && plateIndex !== null
-            ? uiText("Plate {value1}", { value1: String(plateIndex).padStart(2, "0") })
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") +
-        ` → ${
-          deliveryMode === "queue"
-            ? String(queueDestination)
-            : selectedPrinters.map((printer) => printer.name).join(", ")
-        }${queuing && startsAt ? ` · ${uiText("fleet.start.starts", { when: startsAt })}` : ""}`
+    blockedReason === null && selectedFileDetails
+      ? deliverySummary({
+          revision: selectedFileDetails.gcode_revision_number ?? selectedFileDetails.version,
+          plate: sliced ? plateIndex : null,
+          destination: queuing
+            ? queueDestination
+            : selectedPrinters.map((printer) => printer.name).join(", "),
+          start: queuing ? start.planned : null,
+        })
       : null;
 
   return (
@@ -1625,12 +1599,7 @@ export function SendToButtons({
                         onChange={setPriority}
                         disabled={sending}
                       />
-                      <QueueStartField
-                        draft={startDraft}
-                        schedule={start}
-                        onChange={setStartDraft}
-                        disabled={sending}
-                      />
+                      <QueueStartField {...start.field} disabled={sending} />
                       <QueueCompatibilityField
                         checked={queueAllowMismatch}
                         onChange={setQueueAllowMismatch}
@@ -1816,7 +1785,7 @@ export function SendToButtons({
                       : undefined
                   }
                   priority={priority}
-                  start={startsAt}
+                  start={start.planned}
                   policy={queueAllowMismatch ? "allow_mismatch" : "safe"}
                   plate={sliced ? plateIndex : null}
                   copies={validQuantity ? quantity : undefined}

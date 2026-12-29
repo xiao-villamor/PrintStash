@@ -19,9 +19,7 @@ export interface OctoPrintKey {
   supported: boolean;
   request: KeyRequest;
   ask: () => Promise<void>;
-  /** Give the request up, so that a key can be typed. */
   drop: () => void;
-  /** The printer was saved with the key, which ends the request on the server. */
   used: () => void;
 }
 
@@ -40,7 +38,6 @@ export function octoPrintAddress(typed: string): string | null {
 }
 
 function forget(id: string) {
-  // The server forgets it by itself after a few minutes.
   forgetOctoPrintKeyRequest(id).catch(() => undefined);
 }
 

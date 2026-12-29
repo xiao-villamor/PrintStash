@@ -29,7 +29,6 @@ export function SharedCollectionView({
 }: {
   token: string;
   collection: SharedCollectionRead;
-  /** Where the visitor left the list, to return there from a Model. */
   top: number;
   onLeave: (place: { search: string; top: number }) => void;
 }) {
@@ -89,7 +88,6 @@ function CollectionCover({ token, cover }: { token: string; cover: SharedCover }
   );
 }
 
-/** A long description starts short, so the Models stay in view. */
 function SharedReadme({ source }: { source: string }) {
   const content = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);

@@ -1,4 +1,3 @@
-/** The print requests this account handles: the open count, the list and each decision. */
 import {
   infiniteQueryOptions,
   queryOptions,

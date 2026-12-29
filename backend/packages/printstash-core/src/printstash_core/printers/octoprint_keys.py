@@ -34,7 +34,6 @@ class KeyGranted:
 
 class KeyWithheld(Enum):
     PENDING = auto()
-    # Denied and forgotten requests get the same answer.
     CLOSED = auto()
 
 

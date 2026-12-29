@@ -99,6 +99,28 @@ def register_printer_tools(
 
     _register_print_job_reads(server, request)
 
+    _register_printable_search(server, request)
+    _register_queue_writes(server, request)
+
+    @server.tool(annotations=Write)
+    async def control_print(
+        printer_id: RecordId,
+        job_id: RecordId,
+        action: Literal["pause", "resume", "cancel"],
+    ) -> dict[str, Any]:
+        """Control a specific active print Job. Refresh the queue before acting."""
+        return (
+            await request(
+                "POST",
+                f"printers/{printer_id}/{action}",
+                params={"expected_job_id": job_id},
+            )
+        ).json()
+
+
+def _register_printable_search(
+    server: MCPServer[object], request: Callable[..., Awaitable[Response]]
+) -> None:
     @server.tool(annotations=ReadOnly)
     async def find_printable_now(
         printer_id: RecordId | None = None,
@@ -137,6 +159,10 @@ def register_printer_tools(
             ],
         }
 
+
+def _register_queue_writes(
+    server: MCPServer[object], request: Callable[..., Awaitable[Response]]
+) -> None:
     @server.tool(
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=True
@@ -214,21 +240,6 @@ def register_printer_tools(
     async def retry_print(job_id: RecordId) -> dict[str, Any]:
         """Requeue an existing failed, retryable print Job. It may start automatically."""
         return (await request("POST", f"fleet/queue/{job_id}/retry")).json()
-
-    @server.tool(annotations=Write)
-    async def control_print(
-        printer_id: RecordId,
-        job_id: RecordId,
-        action: Literal["pause", "resume", "cancel"],
-    ) -> dict[str, Any]:
-        """Control a specific active print Job. Refresh the queue before acting."""
-        return (
-            await request(
-                "POST",
-                f"printers/{printer_id}/{action}",
-                params={"expected_job_id": job_id},
-            )
-        ).json()
 
 
 def _register_print_job_reads(

@@ -43,8 +43,7 @@ _ACTIVE_FLAGS = {
 }
 
 
-# OctoPrint drops a request nobody has asked about for this long.
-_KEY_REQUEST_SECONDS = 5.0
+_UNASKED_REQUEST_SECONDS = 5.0
 
 
 @dataclass
@@ -55,7 +54,7 @@ class _KeyRequest:
     asked_at: float = field(default_factory=time.monotonic)
 
     def forgotten(self) -> bool:
-        return time.monotonic() - self.asked_at > _KEY_REQUEST_SECONDS
+        return time.monotonic() - self.asked_at > _UNASKED_REQUEST_SECONDS
 
 
 def _add_application_keys(app: FastAPI, granted: set[str]) -> None:

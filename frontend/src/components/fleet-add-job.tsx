@@ -50,7 +50,7 @@ import { printHistoryChanged } from "@/features/library/model-detail";
 import { fleetCompatibilityOptions } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
 import { QueueStartField } from "@/features/printers/start-field";
-import { newStartDraft, plannedStart, useStartSchedule } from "@/features/printers/start-schedule";
+import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
 import {
   chooseSpool,
   currentSpool,
@@ -299,32 +299,21 @@ function AddJobForm({
     plateIndex: repeatedPlate,
     sourceJobId: repeatRevision?.sourceJobId ?? null,
   });
-  const [startDraft, setStartDraft] = useState(newStartDraft);
-  const start = useStartSchedule({
-    draft: startDraft,
-    target:
-      file && plateReady
-        ? {
-            fileId: file.id,
-            plateIndex: repeatedPlate,
-            strategy: effectiveStrategy,
-            printerId: manualTarget?.id ?? null,
-            targetGroup: group || null,
-          }
-        : null,
-  });
-  const placement: Omit<QueueJobCreate, "start"> | null =
-    file &&
-    plateReady &&
-    !feeds.invalid &&
-    !spoolPlan.blocked &&
-    (effectiveStrategy !== "manual" || target)
+  const route: QueueRoute | null =
+    file && plateReady
       ? {
           file_id: file.id,
           plate_index: repeatedPlate ?? undefined,
           strategy: effectiveStrategy,
           printer_id: manualTarget?.id,
           target_group: group || null,
+        }
+      : null;
+  const start = useQueueStart(route, () => setError(null));
+  const placement: Omit<QueueJobCreate, "start"> | null =
+    route && !feeds.invalid && !spoolPlan.blocked && (effectiveStrategy !== "manual" || target)
+      ? {
+          ...route,
           ...(manualTarget &&
             feeds.assignments[manualTarget.id]?.length && {
               feed_assignment: feeds.assignments[manualTarget.id],
@@ -334,10 +323,7 @@ function AddJobForm({
           ...spoolPlan.payload,
         }
       : null;
-  const draft: QueueJobCreate | null =
-    placement && start.request
-      ? { ...placement, ...(start.request.mode !== "asap" && { start: start.request }) }
-      : null;
+  const draft = start.queue(placement);
   const reservationInput =
     placement?.spool_selection_target && !feeds.loading && !pickerOpen
       ? { ...placement, mode: "queue" as const }
@@ -719,14 +705,7 @@ function AddJobForm({
             </div>
           )}
           <QueuePriorityField value={priority} onChange={setPriority} />
-          <QueueStartField
-            draft={startDraft}
-            schedule={start}
-            onChange={(next) => {
-              setStartDraft(next);
-              setError(null);
-            }}
-          />
+          <QueueStartField {...start.field} />
           <QueueCompatibilityField
             checked={policy === "allow_mismatch"}
             onChange={(checked) => {
@@ -747,7 +726,7 @@ function AddJobForm({
               : undefined
           }
           priority={priority}
-          start={plannedStart(start)}
+          start={start.planned}
           policy={policy}
           plate={repeatedPlate}
         >

@@ -441,7 +441,6 @@ const ERROR_MESSAGES = {
   backup_deletion_pending: "maintenance.backupDeletionPending",
   backup_remote_delete_unverified:
     "This remote backup changed or couldn't be verified, so it was not deleted.",
-  // Shared collections and print requests
   subcollection_share_denied: "requests.error.subcollections",
   requests_disabled: "requests.error.disabled",
   too_many_open_requests: "requests.error.tooMany",

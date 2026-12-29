@@ -126,7 +126,7 @@ def _sort_value_and_statement(stmt, sort: ModelSort, rank=None):
     raise ValueError(f"unsupported_model_sort:{sort}")
 
 
-def _narrowed_sort_value(sort: ModelSort, rank=None):
+def narrowed_sort_value(sort: ModelSort, rank=None):
     """The same order, for a statement that already keeps few Models.
 
     Each value is looked up for the rows that are left, where joining a summary
@@ -174,7 +174,7 @@ def _narrowed_sort_value(sort: ModelSort, rank=None):
             return _sort_value_and_statement(sa_select(Model), sort, rank)[1]
 
 
-def _encode_model_cursor(
+def encode_model_cursor(
     sort: ModelSort,
     value: object,
     model_id: int,
@@ -197,7 +197,7 @@ def _encode_model_cursor(
     return base64.urlsafe_b64encode(payload).decode().rstrip("=")
 
 
-def _decode_model_cursor(
+def decode_model_cursor(
     cursor: str, sort: ModelSort, filter_key: str
 ) -> tuple[object, int, int]:
     try:
@@ -238,7 +238,7 @@ def _model_filter_key(filters: ModelFilters, user: User) -> str:
     return hashlib.sha256(payload).hexdigest()[:16]
 
 
-def _apply_model_cursor(
+def apply_model_cursor(
     stmt,
     expression,
     sort: ModelSort,
@@ -294,7 +294,7 @@ def page_items(
     elif rank is None and sort == ModelSort.RELEVANCE:
         sort = ModelSort.DATE_DESC
     filter_key = _model_filter_key(filters, user)
-    decoded_cursor = _decode_model_cursor(cursor, sort, filter_key) if cursor else None
+    decoded_cursor = decode_model_cursor(cursor, sort, filter_key) if cursor else None
     if decoded_cursor is None:
         total = int(
             session.exec(
@@ -306,7 +306,7 @@ def page_items(
     else:
         total = decoded_cursor[2]
     stmt, sort_value = _sort_value_and_statement(filtered, sort, rank)
-    stmt = _apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
+    stmt = apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
     raw_rows = _page_rows(session, stmt, sort_value, limit)
     has_more = len(raw_rows) > limit
     page_rows = raw_rows[:limit]
@@ -314,7 +314,7 @@ def page_items(
     next_cursor = None
     if has_more and page_rows:
         last_model, last_value = page_rows[-1]
-        next_cursor = _encode_model_cursor(
+        next_cursor = encode_model_cursor(
             sort, last_value, last_model.id, total, filter_key
         )
     return ModelPageRead(
@@ -340,5 +340,5 @@ def ordered_ids(
             raise ValueError("model_projection_limit")
         filtered = filtered.where(col(Model.id).in_(ids))
     statement, expression = _sort_value_and_statement(filtered, sort, rank)
-    statement = _apply_model_cursor(statement, expression, sort, None)
+    statement = apply_model_cursor(statement, expression, sort, None)
     return list(session.exec(statement.with_only_columns(Model.id).limit(limit)).all())

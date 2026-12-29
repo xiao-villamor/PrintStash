@@ -48,6 +48,7 @@ from app.modules.printing import (
     fleet_overview,
     fleet_summary,
     job_names,
+    maintenance,
     materials,
     observations,
     plate_reading,
@@ -803,7 +804,7 @@ def get_maintenance_windows(
         session, current_user, printer_id, PrinterRole.VIEW
     )
     try:
-        rows = fleet.list_maintenance_windows(session, printer_id)
+        rows = maintenance.list_maintenance_windows(session, printer_id)
     except fleet.FleetError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
     return [MaintenanceWindowRead(**row.model_dump()) for row in rows]
@@ -824,7 +825,7 @@ def post_maintenance_window(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        row = fleet.create_maintenance_window(
+        row = maintenance.create_maintenance_window(
             session, printer_id, payload, current_user
         )
     except fleet.FleetError as exc:
@@ -847,7 +848,7 @@ def patch_maintenance_window(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        row = fleet.update_maintenance_window(
+        row = maintenance.update_maintenance_window(
             session, printer_id, window_id, payload, current_user
         )
     except fleet.FleetError as exc:
@@ -869,7 +870,9 @@ def remove_maintenance_window(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        fleet.delete_maintenance_window(session, printer_id, window_id, current_user)
+        maintenance.delete_maintenance_window(
+            session, printer_id, window_id, current_user
+        )
     except fleet.FleetError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -888,7 +891,7 @@ def get_maintenance_log(
         session, current_user, printer_id, PrinterRole.VIEW
     )
     try:
-        rows = fleet.list_maintenance_log(session, printer_id)
+        rows = maintenance.list_maintenance_log(session, printer_id)
     except fleet.FleetError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
     return [MaintenanceLogRead(**row.model_dump()) for row in rows]
@@ -909,7 +912,9 @@ def post_maintenance_log(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        row = fleet.create_maintenance_log(session, printer_id, payload, current_user)
+        row = maintenance.create_maintenance_log(
+            session, printer_id, payload, current_user
+        )
     except fleet.FleetError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
     return MaintenanceLogRead(**row.model_dump())
@@ -930,7 +935,7 @@ def patch_maintenance_log(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        row = fleet.update_maintenance_log(
+        row = maintenance.update_maintenance_log(
             session, printer_id, log_id, payload, current_user
         )
     except fleet.FleetError as exc:
@@ -952,7 +957,7 @@ def remove_maintenance_log(
         session, current_user, printer_id, PrinterRole.ADMIN
     )
     try:
-        fleet.delete_maintenance_log(session, printer_id, log_id, current_user)
+        maintenance.delete_maintenance_log(session, printer_id, log_id, current_user)
     except fleet.FleetError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

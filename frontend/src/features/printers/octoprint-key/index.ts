@@ -1,2 +1,2 @@
 export { OctoPrintKeyField } from "./key-field";
-export { useOctoPrintKey } from "./key-request";
+export { useOctoPrintKey, type OctoPrintKey } from "./key-request";

@@ -1,11 +1,9 @@
 "use client";
 
-import { lazy, Suspense, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { FolderArchives } from "@/components/folder-archives";
-import { LibraryCollectionsRegion } from "@/components/library-collections-region";
 import { ModelGalleryDrag } from "@/components/model-gallery-drag";
 import { ModelMoveReview } from "@/components/model-move-review";
-import { NewCollectionCard, NewCollectionPlaceholder } from "@/components/new-collection-card";
 import { Localized } from "@/components/ui/localized";
 import { useSavedViews } from "@/features/library/saved-views";
 import { useLibraryThumbnails } from "@/features/library/thumbnails";
@@ -33,6 +31,8 @@ import { LibraryInspectorPane } from "./library-browser/library-inspector-pane";
 import { LibraryModelGrid } from "./library-browser/library-model-grid";
 import { NewMultipartDialog } from "./library-browser/library-multipart-draft";
 import { LibraryFilterDrawer, LibraryTreePane } from "./library-browser/library-navigation-panes";
+import { LibraryCollectionShare } from "./library-browser/library-collection-share";
+import { LibraryFolderRegion } from "./library-browser/library-folder-region";
 import { NewCollectionDialog } from "./library-browser/library-new-collection";
 import { LibraryNotices } from "./library-browser/library-notices";
 import { LibraryPagination } from "./library-browser/library-pagination";
@@ -41,10 +41,6 @@ import { LibraryReadyResults } from "./library-browser/library-ready";
 import { LibraryScroller } from "./library-browser/library-scroller";
 import { LibrarySelectionBar } from "./library-browser/library-selection-bar";
 import { ModelGridSkeleton } from "./library-browser/library-skeletons";
-import {
-  Subcollections,
-  SubcollectionsPlaceholder,
-} from "./library-browser/library-subcollections";
 import { LibraryTagDialogs } from "./library-browser/library-tag-editors";
 import {
   CollectionOverviewToolbar,
@@ -53,10 +49,7 @@ import {
   LibraryToolbar,
 } from "./library-browser/library-toolbar";
 import { LibraryUploadDialog } from "./library-browser/library-upload";
-import {
-  COLLECTION_NAME_LIMIT,
-  useCollectionCreation,
-} from "./library-browser/use-collection-creation";
+import { useCollectionCreation } from "./library-browser/use-collection-creation";
 import { useLibraryAccess } from "./library-browser/use-library-access";
 import { useLibraryAddress } from "./library-browser/use-library-address";
 import { useLibraryArrivals } from "./library-browser/use-library-arrivals";
@@ -89,12 +82,6 @@ import { useLibraryTreeReveal } from "./library-browser/use-library-tree-reveal"
 import { useLibraryUpload } from "./library-browser/use-library-upload";
 import { useMultipartDraft } from "./library-browser/use-multipart-draft";
 import { useToolbarMenu } from "./library-browser/use-toolbar-menu";
-
-const CollectionShareDialog = lazy(() =>
-  import("@/components/collection-share-dialog").then((module) => ({
-    default: module.CollectionShareDialog,
-  })),
-);
 
 export interface BrowserInitialData {
   models: ModelListItem[];
@@ -375,44 +362,18 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   />
                 </div>
               )}
-              <LibraryCollectionsRegion
+              <LibraryFolderRegion
+                hidden={printable.active}
                 followingContent={modelsRegion}
-                present={
-                  !printable.active &&
-                  (layout.reservedCollections > 0 ||
-                    (!result.loading && listing.collections.length > 0))
-                }
-                enabled={snapshot !== null && !overview}
-              >
-                {!printable.active && layout.reservedCollections > 0 && (
-                  <SubcollectionsPlaceholder
-                    surface={surface}
-                    layout={layout}
-                    path={address.collection}
-                    freezeTracks={inspection.open}
-                  />
-                )}
-                {!printable.active && !result.loading && listing.collections.length > 0 && (
-                  <Subcollections
-                    surface={surface}
-                    result={result}
-                    layout={layout}
-                    cards={collectionCards}
-                    arrivals={arrivals}
-                    createCard={
-                      access.canCreateCollection && layout.parentPath === address.collection ? (
-                        <NewCollectionCard
-                          maxLength={COLLECTION_NAME_LIMIT}
-                          onCreate={creation.create}
-                        />
-                      ) : (
-                        <NewCollectionPlaceholder />
-                      )
-                    }
-                    freezeTracks={inspection.open}
-                  />
-                )}
-              </LibraryCollectionsRegion>
+                surface={surface}
+                result={result}
+                layout={layout}
+                cards={collectionCards}
+                arrivals={arrivals}
+                address={address}
+                creation={access.canCreateCollection ? creation : null}
+                freezeTracks={inspection.open}
+              />
               {snapshot !== null &&
                 address.searchQuery === undefined &&
                 !address.hasActiveFilters && (
@@ -456,11 +417,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           canWrite={reader.isAuthenticated}
         />
         <CollectionCoverDialog cards={collectionCards} refresh={result.refresh} />
-        {sharing && (
-          <Suspense fallback={null}>
-            <CollectionShareDialog collection={sharing} onClose={() => setSharing(null)} />
-          </Suspense>
-        )}
+        <LibraryCollectionShare collection={sharing} onClose={() => setSharing(null)} />
         <LibraryBatchActions
           selection={selection}
           result={result}

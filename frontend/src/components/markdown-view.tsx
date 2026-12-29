@@ -18,7 +18,6 @@ function AuthImage({ src, alt }: { src?: string; alt?: string }) {
   return <img src={resolved} alt={alt ?? ""} className="max-w-full rounded" />;
 }
 
-/** The same image for a page read without an account, whose own images need none. */
 function PublicMarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   if (!src) return null;
   return (
@@ -51,7 +50,6 @@ export function MarkdownView({
 }: {
   source: string;
   className?: string;
-  /** Set on pages without a session: images load by their own address. */
   publicImages?: boolean;
 }) {
   return (

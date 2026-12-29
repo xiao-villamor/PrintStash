@@ -586,7 +586,6 @@ class Settings(BaseSettings):
     # Zero means eligible for cleanup immediately; negative retention is invalid.
     backup_retention_days: int = Field(default=30, ge=0)
     trash_retention_days: int = Field(default=30, ge=0)
-    # Closed print requests hold the name and contact a visitor typed.
     print_request_retention_days: int = Field(default=90, ge=1, le=3650)
     # Approved GC plans retain restorable catalog rows for this interval before
     # any exact owned object may be physically deleted.
