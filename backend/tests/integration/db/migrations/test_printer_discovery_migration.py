@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import Engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import create_engine
 
 from alembic import command
@@ -12,7 +13,7 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 
 PREVIOUS = "39a518949a92"
-REVISION = "81535203a6a4"
+REVISION = "af7786d70197"
 TABLES = {
     "discovered_printers",
     "slicer_print_requests",
@@ -102,8 +103,31 @@ class TestDowngrade:
     ) -> None:
         before = set(inspect(engine).get_table_names())
         command.upgrade(_alembic_config(previous_url), REVISION)
-        assert set(inspect(engine).get_table_names()) == before | TABLES
+        assert set(inspect(engine).get_table_names()) >= before | TABLES
 
         command.downgrade(_alembic_config(previous_url), PREVIOUS)
 
         assert set(inspect(engine).get_table_names()) == before
+
+    def test_removes_only_the_jobs_the_previous_release_cannot_read(
+        self, previous_url: str, engine: Engine
+    ) -> None:
+        command.upgrade(_alembic_config(previous_url), REVISION)
+        with engine.begin() as connection:
+            _queue(connection, "search", "printing.discover")
+
+        command.downgrade(_alembic_config(previous_url), PREVIOUS)
+
+        with engine.connect() as connection:
+            jobs = connection.execute(text("SELECT id FROM jobs")).scalars().all()
+        assert jobs == ["waiting"]
+
+    def test_refuses_the_new_job_kind_again(
+        self, previous_url: str, engine: Engine
+    ) -> None:
+        command.upgrade(_alembic_config(previous_url), REVISION)
+
+        command.downgrade(_alembic_config(previous_url), PREVIOUS)
+
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            _queue(connection, "search", "printing.discover")

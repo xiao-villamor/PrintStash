@@ -15,7 +15,7 @@ from app.db.migrate import _alembic_config
 from tests.factories.migration_rows import seed_schema_row
 
 PREVIOUS = "39a518949a92"
-REVISION = "70f203d23223"
+REVISION = "af7786d70197"
 START = datetime(2026, 12, 29, 2)
 LATEST = datetime(2026, 12, 29, 8)
 

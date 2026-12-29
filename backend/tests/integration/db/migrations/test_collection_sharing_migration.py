@@ -67,3 +67,21 @@ class TestCollectionSharingMigration:
     def test_refuses_a_link_without_a_target(self, upgraded: Engine) -> None:
         with pytest.raises(IntegrityError), upgraded.begin() as conn:
             conn.execute(text("UPDATE share_links SET model_id = NULL"))
+
+    def test_downgrade_removes_only_the_links_that_open_a_collection(
+        self, upgraded: Engine
+    ) -> None:
+        with upgraded.begin() as conn:
+            seed_schema_row(conn, "collections", id=1, name="Hooks", slug="hooks")
+            seed_schema_row(
+                conn, "share_links", id=2, collection_id=1, token_hash="b" * 64
+            )
+
+        command.downgrade(
+            _alembic_config(upgraded.url.render_as_string(hide_password=False)),
+            PREVIOUS,
+        )
+
+        with upgraded.connect() as conn:
+            links = conn.execute(text("SELECT id, model_id FROM share_links")).all()
+        assert [tuple(link) for link in links] == [(1, 1)]
