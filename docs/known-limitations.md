@@ -38,6 +38,9 @@ for published builds.
 - After a power cut a Bambu print can still be recorded as two jobs, for example
   when an X1, P2 or H2 loses the print's IDs or the cut comes in the first two
   layers. A start that the printer drops without a code stays open.
+- On Klipper, a print resumed after a power cut is two jobs when the firmware prints
+  a generated file from zero, as QIDI does, or when its spool was verified. None of
+  this has been tried on a printer.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - An Elegoo Centauri accepts few connections at once. If PrintStash reports a

@@ -45,7 +45,8 @@
 - **Print results.** Each printer's client was checked against recordings that owners of these printers have published. None of these changes has been tried on a printer by us.
   - **Bambu Lab.** A print just sent no longer closes with the result of the previous one, a start that fails before printing is no longer recorded as completed, and the queue keeps the printer reserved until the new print shows.
   - **Bambu Lab after a power cut.** A print that goes on continues its job when the reports prove it is the same print. A print whose IDs arrive late stays one job, and a start the printer gives up on while idle is shown as failed.
-  - **Klipper.** An emergency stop or heater fault ends the job with Klipper's reason, and nothing starts until Klipper is ready. Restarting Moonraker during a print no longer fails or duplicates the job.
+  - **Bambu Lab reports.** They take effect in the order the printer sent them, so an older state no longer replaces a newer one.
+  - **Klipper.** An emergency stop or heater fault ends the job with Klipper's reason, and nothing starts until Klipper is ready. Restarting Moonraker during a print no longer fails or duplicates the job. A print whose end G-code restarts the firmware is recorded as completed, and one that Moonraker 0.8 lost in a power cut no longer stays open. A print that Creality or Snapmaker firmware resumes after a power cut stays one job.
   - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
   - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
   - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.
@@ -55,7 +56,7 @@
   - **Flashforge.** The printer stays online in states PrintStash does not know. A cancel is refused when nothing is printing.
 - **Printer controls.** Every control answers within 130 seconds, before a proxy with a limit of 150 seconds gives up.
 - **PrusaLink files.** Syncing many folders logs in once, and a sync that runs out of time says so.
-- **Printer clocks.** Prints are no longer hidden after a printer's clock that ran ahead is corrected.
+- **Printer clocks.** Prints are no longer hidden after a printer's clock that ran ahead is corrected. Correcting the clock of a Klipper printer no longer duplicates a print or distorts its duration.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.
