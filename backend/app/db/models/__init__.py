@@ -308,6 +308,9 @@ from .printing import (
     Printer as Printer,
 )
 from .printing import (
+    PrinterDispatchGrant as PrinterDispatchGrant,
+)
+from .printing import (
     PrinterDispatchLease as PrinterDispatchLease,
 )
 from .printing import (
