@@ -1477,6 +1477,7 @@ export function aMaterialSlot(override?: Partial<MaterialSlotRead>): MaterialSlo
     label: "CFS 1 slot A",
     tool_key: null,
     state: "loaded",
+    presence_basis: "unknown",
     source: "creality_cfs",
     confidence: "provider_reported",
     material_type: null,

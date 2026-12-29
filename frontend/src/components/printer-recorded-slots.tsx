@@ -5,8 +5,8 @@ import { MoonrakerSpoolReference } from "@/components/printer-material-observati
 import { ErrorState } from "@/components/ui/error-state";
 import { printerMaterialsOptions } from "@/features/printers/materials";
 import { FLEET_LIVE_REFRESH_MS } from "@/features/printers/queries";
-import { groupSlots, reportedSlots } from "@/features/printers/slot-banks";
-import { filamanSpoolReference } from "@/features/printers/spool-display";
+import { externalSpoolLabel, groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import { stationSpoolReference } from "@/features/printers/spool-display";
 import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { knownUiText, uiText } from "@/lib/locale";
@@ -36,7 +36,7 @@ function Slot({
       title={
         slot.stale
           ? uiText("stale · treated as unknown")
-          : (filamanSpoolReference(slot) ?? undefined)
+          : (stationSpoolReference(slot) ?? undefined)
       }
     >
       <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -76,7 +76,12 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
   const slots = reportedSlots(state.data?.slots ?? []);
   const { banks, external, other } = groupSlots(slots);
   const references = other.filter((slot) => slot.source === "moonraker_spoolman");
-  const loose = [...external, ...other.filter((slot) => slot.source !== "moonraker_spoolman")];
+  const loose = [
+    ...external.map((slot) => ({ slot, label: externalSpoolLabel(slot, external.length) })),
+    ...other
+      .filter((slot) => slot.source !== "moonraker_spoolman")
+      .map((slot) => ({ slot, label: slot.label })),
+  ];
 
   return (
     <>
@@ -106,8 +111,8 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
           ))}
           {loose.length > 0 && (
             <ul className={GRID}>
-              {loose.map((slot) => (
-                <Slot key={`${slot.source}:${slot.slot_key}`} slot={slot} label={slot.label} />
+              {loose.map(({ slot, label }) => (
+                <Slot key={`${slot.source}:${slot.slot_key}`} slot={slot} label={label} />
               ))}
             </ul>
           )}

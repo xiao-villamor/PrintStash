@@ -672,11 +672,25 @@ export interface QueueJobUpdate {
   start?: StartRequest;
 }
 
+/** Who reported a slot or tool. Mirrors the backend enum. */
+export type MaterialSource =
+  | "manual"
+  | "bambu_ams"
+  | "moonraker_spoolman"
+  | "qidi_box"
+  | "creality_cfs"
+  | "snapmaker_u1"
+  | "happy_hare"
+  | "moonraker_lanes";
+
+/** What a slot's state rests on. Mirrors the backend enum. */
+export type MaterialPresenceBasis = "sensor" | "tag" | "declared" | "unknown";
+
 export interface MaterialToolRead {
   tool_key: string;
   label: string;
   nozzle_diameter_mm: number | null;
-  source: "manual" | "bambu_ams" | "moonraker_spoolman" | "qidi_box" | "creality_cfs";
+  source: MaterialSource;
   observed_at: string | null;
   stale: boolean;
 }
@@ -689,12 +703,13 @@ export interface MaterialSlotRead {
   label: string;
   tool_key: string | null;
   state: "loaded" | "empty" | "unknown";
-  source: "manual" | "bambu_ams" | "moonraker_spoolman" | "qidi_box" | "creality_cfs";
+  presence_basis: MaterialPresenceBasis;
+  source: MaterialSource;
   confidence: "operator_set" | "provider_reported" | "externally_tracked";
   material_type: string | null;
   material_brand: string | null;
   color_hex: string | null;
-  /** A Moonraker or FilaMan reference with unverified inventory identity. */
+  /** A Moonraker, station or FilaMan reference with unverified inventory identity. */
   external_spool_id?: number | null;
   spool_id: number | null;
   spool_name: string | null;

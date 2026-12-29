@@ -12,7 +12,7 @@ import "./printer-detail-content.css";
 
 import { usePrinterMaterials } from "@/features/printers/materials";
 import {
-  filamanSpoolReference,
+  stationSpoolReference,
   spoolDisplayColor,
   spoolIdentityLabel,
   DEFAULT_FILAMENT_HEX,
@@ -101,6 +101,8 @@ const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
   "bambu_ams",
   "qidi_box",
   "creality_cfs",
+  "snapmaker_u1",
+  "happy_hare",
 ]);
 
 function sourceLabel(slot: MaterialSlotRead): string {
@@ -557,7 +559,7 @@ function MaterialEditor({
                           uiText("Unknown")
                         : slotStateLabel(slot.state)}
                       {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
-                      {filamanSpoolReference(slot) && ` · ${filamanSpoolReference(slot)}`}
+                      {stationSpoolReference(slot) && ` · ${stationSpoolReference(slot)}`}
                       {slot.observed_at && (
                         <>
                           {" · "}

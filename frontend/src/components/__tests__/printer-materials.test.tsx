@@ -49,6 +49,7 @@ function aSlot(over: Partial<MaterialSlotRead> = {}): MaterialSlotRead {
     label: "Slot 1",
     tool_key: "tool0",
     state: "loaded",
+    presence_basis: "declared",
     source: "manual",
     confidence: "operator_set",
     material_type: "PLA",

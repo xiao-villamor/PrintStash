@@ -1,11 +1,11 @@
 import { useState } from "react";
 
 import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
-import { filamanSpoolReference } from "@/features/printers/spool-display";
+import { stationSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { AmsCondition } from "@/features/printers/observed";
-import { groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import { externalSpoolLabel, groupSlots, reportedSlots } from "@/features/printers/slot-banks";
 import { formatNumber } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
 import { printerArtwork } from "@/lib/orca-printer-images";
@@ -179,13 +179,7 @@ export function MachineMaterials({
                 <MaterialSlot
                   key={slot.slot_key}
                   slot={slot}
-                  label={
-                    slot.slot_key === "external" && external.length === 1
-                      ? uiText("External spool")
-                      : uiText("External spool {value1}", {
-                          value1: slot.slot_key === "external" ? "255" : "254",
-                        })
-                  }
+                  label={externalSpoolLabel(slot, external.length)}
                 />
               ))}
             </div>
@@ -262,7 +256,14 @@ function MaterialSlot({
       : undefined;
   const loadedMaterial = slot.material_type ?? slot.spool_name;
   const stale = slot.stale && ` · ${uiText("Stale")}`;
-  const reference = filamanSpoolReference(slot);
+  const loaded = slot.state === "loaded";
+  const details = [
+    loaded && slot.source !== "manual" ? slot.material_brand : null,
+    stationSpoolReference(slot),
+    loaded && slot.source !== "manual" && slot.presence_basis === "declared"
+      ? uiText("materials.noSensorReading")
+      : null,
+  ].filter((detail) => detail !== null);
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       <span
@@ -286,12 +287,18 @@ function MaterialSlot({
           <>
             <span className="block text-muted-foreground">{label}</span>
             <span className="font-medium">
-              {slot.state === "loaded"
+              {loaded
                 ? (loadedMaterial ?? uiText("Loaded"))
-                : knownUiText(slot.state)}
+                : [knownUiText(slot.state), slot.state === "unknown" ? loadedMaterial : null]
+                    .filter(Boolean)
+                    .join(" · ")}
               {stale}
             </span>
-            {reference && <span className="block text-muted-foreground">{reference}</span>}
+            {details.map((detail) => (
+              <span key={detail} className="block text-muted-foreground">
+                {detail}
+              </span>
+            ))}
           </>
         )}
       </span>

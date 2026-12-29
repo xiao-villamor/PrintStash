@@ -2,7 +2,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import { externalSpoolLabel, groupSlots, reportedSlots } from "@/features/printers/slot-banks";
 import { aMaterialSlot } from "@/test-support/factories";
 
 const tray = (key: string) => aMaterialSlot({ slot_key: key, source: "bambu_ams", label: key });
@@ -26,6 +26,13 @@ describe("groupSlots", () => {
     expect([bank.name, bank.slots[0].label]).toEqual([unit, name]);
   });
 
+  it("keeps a QIDI Box's external spool out of its bank", () => {
+    const box = aMaterialSlot({ slot_key: "qidi_box:0:1", source: "qidi_box" });
+    const outside = aMaterialSlot({ slot_key: "qidi_box:external", source: "qidi_box" });
+    const { banks, external } = groupSlots([outside, box]);
+    expect([banks.map(({ slots }) => slots.length), external]).toEqual([[1], [outside]]);
+  });
+
   it("keeps external inputs apart from feeds without a unit", () => {
     const external = tray("external");
     const manual = aMaterialSlot({ slot_key: "manual0", source: "manual", label: "Shelf" });
@@ -34,6 +41,17 @@ describe("groupSlots", () => {
       external: [external],
       other: [manual],
     });
+  });
+});
+
+describe("externalSpoolLabel", () => {
+  it.each([
+    ["the only input", "external", 1, "External spool"],
+    ["the first of two inputs", "external", 2, "External spool 255"],
+    ["the second of two inputs", "external:254", 2, "External spool 254"],
+    ["a QIDI input", "qidi_box:external", 1, "External spool"],
+  ])("names %s", (_case, slot_key, inputs, name) => {
+    expect(externalSpoolLabel({ slot_key }, inputs)).toBe(name);
   });
 });
 
