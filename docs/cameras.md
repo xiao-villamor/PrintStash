@@ -90,7 +90,8 @@ A printer with an enabled camera keeps one photo from its primary camera each
 time a print completes or fails. Turn it off under **Settings → Cameras → Photo
 when a print ends**. PrintStash photographs prints that it sees end: a print
 that ends while PrintStash is stopped or the printer is unreachable has no
-photo, and neither does a cancelled one. A camera that does not answer is asked
+photo. A cancelled print has none, unless it was cancelled after a Bambu Lab
+printer had begun its final unloading. A camera that does not answer is asked
 again for a few seconds, then the print stays without a photo. A Bambu Lab
 printer that reports its stages is photographed while it unloads the filament
 after the last layer, before it moves the bed.

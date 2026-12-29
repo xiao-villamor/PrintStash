@@ -85,6 +85,14 @@ class TestStartProject:
         assert refused.value.code == "bambu_commands_unauthorized"
 
     @pytest.mark.asyncio
+    async def test_sends_nothing_to_a_printer_without_developer_mode(self):
+        wire = QuietPrinter({**IDLE, "fun": SIGNATURE_REQUIRED})
+        with pytest.raises(ProviderError) as refused:
+            await _client(wire).start_project("cube.3mf", 1, SUBTASK)
+        assert refused.value.code == "bambu_commands_unauthorized"
+        assert wire.commands == []
+
+    @pytest.mark.asyncio
     async def test_names_the_missing_permission_in_an_explicit_refusal(self):
         answer = {"result": "failed", "reason": "MQTT message verify failed"}
         wire = QuietPrinter(IDLE, answers=(answer,))
@@ -139,6 +147,14 @@ class TestStartProject:
 
 
 class TestStart:
+    @pytest.mark.asyncio
+    async def test_sends_nothing_to_a_printer_without_developer_mode(self):
+        wire = QuietPrinter({**IDLE, "fun": SIGNATURE_REQUIRED})
+        with pytest.raises(ProviderError) as refused:
+            await _client(wire).start("cube.gcode")
+        assert refused.value.code == "bambu_commands_unauthorized"
+        assert wire.commands == []
+
     @pytest.mark.asyncio
     async def test_cannot_claim_a_print_that_carries_no_identity(self):
         wire = QuietPrinter(

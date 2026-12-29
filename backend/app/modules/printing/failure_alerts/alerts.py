@@ -100,14 +100,6 @@ def _status(
     return FailureWatchStatus.WATCHING
 
 
-def _may_see_photos(session: Session, user: User, printer_id: int) -> bool:
-    try:
-        cameras.require_view(session, user, printer_id)
-    except OperationError:
-        return False
-    return True
-
-
 def read_printer(
     session: Session, user: User, printer_id: int
 ) -> PrinterFailureAlertsRead:
@@ -142,7 +134,7 @@ def _alert(
     session: Session, user: User, alert: PrintFailureAlert
 ) -> PrintFailureAlertRead:
     assert alert.id is not None
-    visible = _may_see_photos(session, user, alert.printer_id)
+    visible = cameras.can_view(session, user, alert.printer_id)
     return PrintFailureAlertRead(
         id=alert.id,
         job_id=alert.job_id,

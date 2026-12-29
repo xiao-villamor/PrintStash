@@ -28,6 +28,7 @@ from app.db.models import (
     MaterialSource,
     OperatorGateState,
     Printer,
+    PrinterProvider,
     PrinterRole,
     PrinterStatus,
     PrintJobState,
@@ -396,6 +397,41 @@ class TestPlates:
         assert "material_unknown" in ask(group="check")["items"][0]["reasons"]
 
 
+class TestBambuFeeds:
+    @pytest.mark.parametrize(
+        ("serial", "expected"),
+        [
+            pytest.param("26A00A000000001", [], id="a2l-has-no-feed-assignment"),
+            pytest.param("01P00A000000001", ["Two colors"], id="p1s-assigns-feeds"),
+        ],
+    )
+    def test_offers_several_filaments_only_where_feeds_can_be_assigned(
+        self, ask, db_session: Session, serial: str, expected: list[str]
+    ):
+        printer = build_free_printer(
+            db_session,
+            materials=(),
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_host="127.0.0.1",
+            bambu_serial=serial,
+            bambu_access_code="12345678",
+        )
+        for tray, material in enumerate(("PLA", "PETG")):
+            build_material_slot(
+                db_session, printer, slot_key=f"ams:0:{tray}", material_type=material
+            )
+        build_printable(
+            db_session,
+            build_model(db_session, "Two colors"),
+            materials=("PLA", "PETG"),
+            filename="two.gcode.3mf",
+        )
+
+        offered = names(ask()) + names(ask(group="check"))
+
+        assert offered == expected
+
+
 class TestFilamentLeft:
     @pytest.mark.parametrize(
         ("grams", "expected"),
@@ -730,6 +766,18 @@ class TestScale:
 
         assert len(page["items"]) == 10
         assert {"SCAN files", "SCAN models"}.isdisjoint(plans)
+
+    def test_more_free_printers_run_no_more_statements(
+        self, ask, db_session: Session, sql_statements
+    ):
+        counted = []
+        for name in ("First", "Second", "Third"):
+            build_free_printer(db_session, name)
+            with sql_statements.recording():
+                ask()
+            counted.append(sql_statements.count)
+
+        assert len(set(counted)) == 1, counted
 
     def test_runs_as_many_statements_at_ten_times_the_size(
         self, ask, db_session: Session, sql_statements

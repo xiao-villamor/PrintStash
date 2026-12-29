@@ -127,10 +127,10 @@ def not_due_until(job: PrintJob, now: datetime) -> datetime | None:
     return start if start is not None and start > _naive(now) else None
 
 
-def _missed(now: datetime) -> ColumnElement[bool]:
-    """A latest start that passed. It governs a batch's first copy to start."""
+def _batch_began() -> ColumnElement[bool]:
+    """Another copy of the batch has started, so this one follows it at once."""
     sibling = aliased(PrintJob)
-    batch_began = (
+    return (
         select(sibling.id)
         .where(
             col(sibling.batch_id) == col(PrintJob.batch_id),
@@ -142,10 +142,14 @@ def _missed(now: datetime) -> ColumnElement[bool]:
         .correlate(PrintJob)
         .exists()
     )
+
+
+def _missed(now: datetime) -> ColumnElement[bool]:
+    """A latest start that passed. It governs a batch's first copy to start."""
     return and_(
         col(PrintJob.latest_start_at).is_not(None),
         col(PrintJob.latest_start_at) < _naive(now),
-        or_(col(PrintJob.batch_id).is_(None), ~batch_began),
+        or_(col(PrintJob.batch_id).is_(None), ~_batch_began()),
     )
 
 
@@ -405,6 +409,10 @@ def replan(
         job.start_mode is not StartMode.CHEAPEST
         or job.latest_start_at is None
         or job.latest_start_at <= now
+        or session.exec(
+            select(PrintJob.id).where(PrintJob.id == job.id, _batch_began())
+        ).first()
+        is not None
     ):
         return False
     choice = _choose(

@@ -32,7 +32,13 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.derivatives.sliced_reads import plate_metadata_for
 from app.modules.media.sliced_gcode import is_container
-from app.modules.printing import fleet, materials, spool_reservations, spoolman_editing
+from app.modules.printing import (
+    feed_assignments,
+    fleet,
+    materials,
+    spool_reservations,
+    spoolman_editing,
+)
 from app.modules.printing.feed_fit import normalise
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_names import machine_key, machine_keys
@@ -83,6 +89,8 @@ class ReadyPrinter:
     feeds_complete: bool
     """Whether a material that is not listed is known to be missing."""
     nozzles: frozenset[float]
+    one_filament: bool = False
+    """Whether PrintStash can start only prints of one filament here."""
 
 
 @dataclass(frozen=True)
@@ -188,12 +196,15 @@ def ready_printers(
                 Decimal(str(level.remaining_weight)),
             )
     committed = _committed(session) if remaining else None
+    states = materials.read_material_states(
+        session, [printer.id for printer in free if printer.id is not None]
+    )
     result = []
     for printer in free:
         assert printer.id is not None
         provider = routing_capabilities(capabilities, printer.provider)
         assert provider is not None
-        state = materials.read_material_state(session, printer.id)
+        state = states[printer.id]
         own = machines[printer.id]
         result.append(
             ReadyPrinter(
@@ -208,6 +219,7 @@ def ready_printers(
                 feeds=_feeds(state, remaining[printer.id], committed),
                 feeds_complete=materials.feeds_are_complete(state),
                 nozzles=materials.known_nozzles(state),
+                one_filament=feed_assignments.starts_one_filament_only(printer, state),
             )
         )
     return result
@@ -306,6 +318,8 @@ def assess(
 ) -> tuple[CheckReason, ...] | None:
     """What must be checked before starting here, or None when it cannot start."""
     if artifact_format not in printer.formats:
+        return None
+    if printer.one_filament and len(toolpath.needs) > 1:
         return None
     machine = machine_key(toolpath.printer_model or "")
     if machine in printer.other_machines:

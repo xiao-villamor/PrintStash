@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from math import isfinite
+from typing import Any
 
-from sqlalchemy import null, true, union_all, update
+from sqlalchemy import null, union_all, update
 from sqlalchemy.orm import Bundle
 from sqlmodel import Session, col, select
 
@@ -90,19 +92,32 @@ def _confidence(source: MaterialSource) -> str:
 
 
 def read_material_state(session: Session, printer_id: int) -> PrinterMaterialStateRead:
+    try:
+        return read_material_states(session, [printer_id])[printer_id]
+    except KeyError:
+        raise MaterialStateError("printer_not_found") from None
+
+
+def read_material_states(
+    session: Session, printer_ids: Collection[int]
+) -> dict[int, PrinterMaterialStateRead]:
+    """The state of every live printer named, in one statement."""
     # One statement gives the version and both child collections from the same
     # snapshot. Join each child through its own reference to avoid a tool × slot
     # product. Column projections avoid reusing or refreshing cached ORM rows.
     references = union_all(
-        select(col(PrinterTool.id).label("tool_id"), null().label("slot_id")).where(
-            col(PrinterTool.printer_id) == printer_id
-        ),
-        select(null(), col(PrinterMaterialSlot.id)).where(
-            col(PrinterMaterialSlot.printer_id) == printer_id
-        ),
+        select(
+            col(PrinterTool.printer_id).label("printer_id"),
+            col(PrinterTool.id).label("tool_id"),
+            null().label("slot_id"),
+        ).where(col(PrinterTool.printer_id).in_(printer_ids)),
+        select(
+            col(PrinterMaterialSlot.printer_id), null(), col(PrinterMaterialSlot.id)
+        ).where(col(PrinterMaterialSlot.printer_id).in_(printer_ids)),
     ).subquery()
     printer_columns = Bundle(
         "printer",
+        col(Printer.id),
         col(Printer.updated_at),
         col(Printer.status),
         col(Printer.provider_material_sync_enabled),
@@ -139,15 +154,20 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
         snapshot = session.execute(
             select(printer_columns, tool_columns, slot_columns)
             .select_from(Printer)
-            .outerjoin(references, true())
+            .outerjoin(references, references.c.printer_id == col(Printer.id))
             .outerjoin(PrinterTool, col(PrinterTool.id) == references.c.tool_id)
             .outerjoin(
                 PrinterMaterialSlot, col(PrinterMaterialSlot.id) == references.c.slot_id
             )
-            .where(col(Printer.id) == printer_id, live(Printer))
+            .where(col(Printer.id).in_(printer_ids), live(Printer))
         ).all()
-    if not snapshot:
-        raise MaterialStateError("printer_not_found")
+    found: dict[int, list[Any]] = defaultdict(list)
+    for entry in snapshot:
+        found[entry.printer.id].append(entry)
+    return {printer_id: _material_state(rows) for printer_id, rows in found.items()}
+
+
+def _material_state(snapshot: Sequence[Any]) -> PrinterMaterialStateRead:
     printer = snapshot[0].printer
     provider_current = (
         printer.provider_material_sync_enabled
@@ -242,7 +262,7 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
             )
         )
     return PrinterMaterialStateRead(
-        printer_id=printer_id,
+        printer_id=printer.id,
         updated_at=printer.updated_at,
         provider_sync_enabled=printer.provider_material_sync_enabled,
         tools=visible_tools,

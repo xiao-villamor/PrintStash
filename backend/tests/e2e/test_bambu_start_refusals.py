@@ -14,10 +14,11 @@ from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import BambuLanProvider
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_printer
-from tests.fakes.mock_bambu import FakeFtpTls, make_mqtt_factory
+from tests.fakes.mock_bambu import FakeFtpTls, FakePanel, make_mqtt_factory
 from tests.fakes.print_sim import PrintSim
 
 QUEUE = "/api/v1/fleet/queue"
+SIGNED_COMMANDS_ONLY = "20000000"
 
 
 def _bambu(db, serial):
@@ -131,6 +132,26 @@ class TestQueue:
         assert sorted(row["state"] for row in history.json()) == ["failed", "printing"]
 
     @pytest.mark.asyncio
+    async def test_a_printer_without_developer_mode_costs_no_upload(
+        self, api, superuser_headers, e2e_db, monkeypatch
+    ):
+        printer = _bambu(e2e_db, "01P00A000000001")
+        artifact = _sliced_project(e2e_db)
+        locked, _, files = _connected(
+            printer, monkeypatch, panel=FakePanel(functions=SIGNED_COMMANDS_ONLY)
+        )
+        body = {"file_id": artifact.id, "printer_id": printer.id}
+        await api.post(QUEUE, json=body, headers=superuser_headers)
+
+        await dispatch_next(lambda _: locked)
+
+        shown = await api.get(
+            f"/api/v1/printers/{printer.id}", headers=superuser_headers
+        )
+        assert shown.json()["drain_reason"] == "bambu_commands_unauthorized"
+        assert files.files == {}
+
+    @pytest.mark.asyncio
     async def test_a_job_for_several_nozzles_waits_with_the_reason(
         self, api, superuser_headers, e2e_db, monkeypatch
     ):
@@ -193,6 +214,29 @@ class TestSend:
 
         assert sent.status_code == 200, sent.text
         assert len(files.files) == 1
+
+    @pytest.mark.parametrize(
+        ("start", "uploads"),
+        [pytest.param(True, 0, id="start"), pytest.param(False, 1, id="upload")],
+    )
+    @pytest.mark.asyncio
+    async def test_only_a_start_needs_developer_mode(
+        self, api, superuser_headers, e2e_db, monkeypatch, start, uploads
+    ):
+        printer = _bambu(e2e_db, "01P00A000000001")
+        artifact = _sliced_project(e2e_db)
+        _, _, files = _connected(
+            printer, monkeypatch, panel=FakePanel(functions=SIGNED_COMMANDS_ONLY)
+        )
+
+        sent = await api.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id, "start_print": start},
+            headers=superuser_headers,
+        )
+
+        assert (sent.status_code == 200) is not start, sent.text
+        assert len(files.files) == uploads
 
 
 class TestStart:

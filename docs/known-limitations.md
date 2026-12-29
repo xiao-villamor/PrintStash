@@ -338,7 +338,8 @@ for published builds.
 - Message formatting is fixed (no per-channel templates), and there is no
   separate "printer back online" event.
 - A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see
-  the print end. Cancelled prints get none. A Bambu Lab printer that
+  the print end. Cancelled prints get none, except when cancelled
+  during the final filament unloading. A Bambu Lab printer that
   does not report its final filament unloading is photographed after the bed has
   moved. Webhooks receive photo details, not the image.
 - [Failure alerts](failure-alerts.md) recognize loose filament only. They can

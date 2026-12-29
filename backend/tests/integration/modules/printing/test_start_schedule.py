@@ -932,6 +932,37 @@ class TestReplan:
         db_session.refresh(job)
         assert job.scheduled_start_at == NIGHT
 
+    def test_leaves_the_copies_of_a_batch_that_already_began(
+        self,
+        db_session: Session,
+        two_hour_print: File,
+        printer: Printer,
+        operator: User,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        build_energy_tariff(db_session, printer)
+        _, (first, second) = fleet.create_batch(
+            db_session,
+            BatchCreate(
+                file_id=two_hour_print.id,
+                quantity=2,
+                strategy="manual",
+                printer_id=printer.id,
+            ),
+            operator,
+        )
+        for job in (first, second):
+            start_schedule.apply(job, StartPlan(StartMode.CHEAPEST, NIGHT, MORNING))
+        first.state = PrintJobState.PRINTING
+        first.started_at = NIGHT + timedelta(minutes=1)
+        db_session.commit()
+
+        self._save_tariff(db_session, monkeypatch, printer, operator, 4)
+
+        db_session.refresh(second)
+        assert second.scheduled_start_at == NIGHT
+        assert start_schedule.hold_missed(db_session, MORNING + HOUR) == 0
+
     def test_a_new_default_printer_brings_its_tariff(
         self, db_session: Session, two_hour_print: File, operator: User
     ) -> None:

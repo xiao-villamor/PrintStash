@@ -43,12 +43,15 @@ def _administered_printer(
     ),
 )
 async def printer_diagnostics(
-    request: Request, printer: Printer = Depends(_administered_printer)
+    request: Request,
+    printer: Printer = Depends(_administered_printer),
+    session: Session = Depends(get_session),
 ) -> dict:
     registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
     summary = provider_diagnostic_summary(
         printer.provider, registry=registry, printer=printer
     )
+    session.close()
     checks = await connection_checks.check_everything(printer, registry)
     return {
         "printer_id": printer.id,
@@ -77,13 +80,15 @@ async def printer_diagnostic_report(
     session: Session = Depends(get_session),
 ) -> DiagnosticReport:
     registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
+    snapshot = observations.snapshots(session, {printer_id}).get(printer_id, {})
+    session.close()
     return await diagnostic_report.write_report(
         printer,
         build=registry,
         capabilities=effective_capabilities(
             printer, registry.capabilities(printer.provider.value)
         ),
-        snapshot=observations.snapshots(session, {printer_id}).get(printer_id, {}),
+        snapshot=snapshot,
         before=hub.messages(printer_id),
     )
 

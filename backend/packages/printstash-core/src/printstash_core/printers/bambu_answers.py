@@ -6,14 +6,13 @@ from collections.abc import Mapping
 from enum import Enum, StrEnum
 from typing import Any
 
-from .bambu_feeds import hex_bits
+from .bambu_device import DeveloperMode, developer_mode
 from .models import ProviderError
 
 IDLE_STATES = frozenset({"idle", "finish", "failed"})
 ACTIVE_STATES = frozenset({"prepare", "slicing", "running", "pause"})
 COMMAND_OUTCOME_UNKNOWN = "bambu_command_outcome_unknown"
 _UNSIGNED_COMMAND = "verify failed"
-_SIGNATURE_REQUIRED = 0x20000000
 _RUN_FIELDS = (
     "gcode_state",
     "subtask_id",
@@ -53,8 +52,10 @@ def _refused(refusal: CommandRefusal) -> ProviderError:
     return ProviderError(refusal.value, code=refusal.value)
 
 
-def _requires_signature(report: Mapping[str, Any]) -> bool:
-    return bool((hex_bits(report.get("fun")) or 0) & _SIGNATURE_REQUIRED)
+def require_unsigned_commands(mode: object) -> None:
+    """Refuse a start that a printer without Developer Mode would ignore."""
+    if mode == DeveloperMode.OFF:
+        raise _refused(CommandRefusal.UNAUTHORIZED)
 
 
 def _state(report: Mapping[str, Any]) -> str:
@@ -90,6 +91,6 @@ def settle_unanswered_start(
         raise ProviderError("dispatch_outcome_unknown", code="dispatch_outcome_unknown")
     raise _refused(
         CommandRefusal.UNAUTHORIZED
-        if _requires_signature(after)
+        if developer_mode(after) is DeveloperMode.OFF
         else CommandRefusal.NOT_ACCEPTED
     )

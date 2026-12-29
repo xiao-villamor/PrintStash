@@ -1,4 +1,8 @@
-"""Light, speed and memory card of a Bambu printer."""
+"""Light, speed and memory card of a Bambu printer.
+
+Every route closes its session before it asks the printer: a slow answer must
+not hold a database connection meanwhile.
+"""
 
 from __future__ import annotations
 
@@ -60,6 +64,7 @@ async def set_light(
     session: Session = Depends(get_session),
 ) -> dict:
     _, client = _bambu(request, printer_id, current_user, session, PrinterRole.CONTROL)
+    session.close()
     try:
         await client.set_light(payload.on)
     except ProviderError as exc:
@@ -78,6 +83,7 @@ async def set_speed_profile(
     session: Session = Depends(get_session),
 ) -> dict:
     _, client = _bambu(request, printer_id, current_user, session, PrinterRole.CONTROL)
+    session.close()
     try:
         await client.set_speed(payload.profile)
     except ProviderError as exc:
@@ -101,6 +107,7 @@ async def list_card_folder(
         request, printer_id, current_user, session, PrinterRole.ADMIN
     )
     access = card_files.CardAccess.of(printer)
+    session.close()
     try:
         listed = await client.list_folder(folder)
     except ProviderError as exc:
@@ -146,10 +153,12 @@ async def delete_card_file(
     printer, client = _bambu(
         request, printer_id, current_user, session, PrinterRole.ADMIN
     )
+    access = card_files.CardAccess.of(printer)
+    session.close()
     try:
         await card_files.delete(
             client,
-            card_files.CardAccess.of(printer),
+            access,
             folder,
             name,
             request.headers.get("If-Match"),
@@ -161,7 +170,6 @@ async def delete_card_file(
 async def _download(
     session: Session, client: BambuClient, folder: CardFolder | None, name: str
 ) -> StreamingResponse:
-    """Stream a file. A slow card must not hold a database connection meanwhile."""
     session.close()
     try:
         opened = await client.open_file(folder, name)
