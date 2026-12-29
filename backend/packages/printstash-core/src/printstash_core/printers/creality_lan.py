@@ -19,6 +19,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.frames import CloseCode
 
+from .creality_lan_cfs import CfsWatch
 from .dialing import printer_websocket
 from .models import (
     CHAMBER_SENSOR,
@@ -157,8 +158,10 @@ async def _receive(socket: _Socket) -> dict[str, object]:
             return frame
 
 
-async def _readings(socket: _Socket) -> dict[str, object]:
+async def _readings(socket: _Socket, cfs: CfsWatch | None = None) -> dict[str, object]:
     frame = await _receive(socket)
+    if cfs is not None:
+        cfs.hear(frame)
     return {key: value for key, value in frame.items() if key in _FIELDS}
 
 
@@ -384,18 +387,23 @@ class CrealityLanClient(MonitoringClient):
             async with self._connection(self._timeout) as socket:
                 report: dict[str, object] = {}
                 prior_file: object = None
+                cfs = CfsWatch(asyncio.get_running_loop().time)
                 async with asyncio.timeout(self._timeout):
-                    greeting = await _readings(socket)
+                    greeting = await _readings(socket, cfs)
                 if stop_event is not None and stop_event.is_set():
                     return
                 _merge(report, greeting)
-                yield _normalize(report)
+                yield _normalize(report) | cfs.status()
                 while stop_event is None or not stop_event.is_set():
+                    if question := cfs.question():
+                        await socket.send(question)
+                    if cfs.has_news:
+                        yield _normalize(report) | cfs.status()
                     try:
                         async with asyncio.timeout(
                             1 if stop_event is not None else None
                         ):
-                            delta = await _readings(socket)
+                            delta = await _readings(socket, cfs)
                     except TimeoutError:
                         continue
                     if delta:
@@ -410,7 +418,7 @@ class CrealityLanClient(MonitoringClient):
                             await self._confirm_readings(report, omitted)
                         if stop_event is not None and stop_event.is_set():
                             return
-                        yield _normalize(report)
+                        yield _normalize(report) | cfs.status()
         except TimeoutError:
             raise ProviderError("creality_timeout", code="provider_timeout") from None
         except WebSocketException, OSError, ValueError:
