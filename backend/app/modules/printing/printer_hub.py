@@ -1112,7 +1112,8 @@ class PrinterHub:
             return
         if not begin_mutating_operation():
             return
-        self._last_status_write[printer_id] = (status, error, now)
+        write = (status, error, now)
+        self._last_status_write[printer_id] = write
         try:
             interval = (
                 idle_session.take_interval(now)
@@ -1121,9 +1122,12 @@ class PrinterHub:
             )
             try:
                 await finish_in_thread(
-                    self._mark_status_db, printer_id, status, error, interval, now
+                    self._mark_status_db, printer_id, status, error, interval, write
                 )
             except Exception:
+                if self._last_status_write.get(printer_id) is write:
+                    # Older writes stay out, and the next report writes at once.
+                    self._last_status_write[printer_id] = (status, error, -math.inf)
                 logger.exception(
                     "printer hub: failed to mark status for %s", printer_id
                 )
@@ -1136,14 +1140,14 @@ class PrinterHub:
         status: PrinterStatus,
         error: str | None,
         interval: Interval | None = None,
-        asked_at: float | None = None,
+        write: tuple[PrinterStatus, str | None, float] | None = None,
     ) -> None:
         with self._session_factory.session() as session:
             p = spool_consumption.lock_printer(session, printer_id)
             if p is None or p.deleted_at is not None:
                 return
             newest = self._last_status_write.get(printer_id)
-            if asked_at is not None and newest is not None and newest[2] > asked_at:
+            if write is not None and newest is not None and newest is not write:
                 return
             prev_status = p.status
             now = utcnow()

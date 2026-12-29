@@ -954,6 +954,53 @@ class TestStatusOrder:
         db_session.refresh(printer)
         assert printer.status is PrinterStatus.READY
 
+    @pytest.mark.asyncio
+    async def test_the_newer_of_two_reports_in_one_clock_tick_wins(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        write = hub._mark_status_db
+        newer_written = threading.Event()
+
+        def write_the_error_last(printer_id, status, *rest):
+            if status is PrinterStatus.ERROR:
+                assert newer_written.wait(10)
+            write(printer_id, status, *rest)
+            newer_written.set()
+
+        monkeypatch.setattr(hub, "_mark_status_db", write_the_error_last)
+        monkeypatch.setattr(printer_hub_module.time, "monotonic", lambda: 100.0)
+
+        await asyncio.gather(
+            hub._mark_status(printer.id, PrinterStatus.ERROR, error=None),
+            hub._mark_status(printer.id, PrinterStatus.READY, error=None),
+        )
+
+        db_session.refresh(printer)
+        assert printer.status is PrinterStatus.READY
+
+    @pytest.mark.asyncio
+    async def test_a_status_that_could_not_be_written_is_written_again(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        """The queue would start on a printer whose error never reached the row."""
+        printer = make_printer(
+            provider=PrinterProvider.BAMBU_LAN, status=PrinterStatus.READY
+        )
+        write = hub._mark_status_db
+
+        def refuse_once(*_args):
+            monkeypatch.setattr(hub, "_mark_status_db", write)
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(hub, "_mark_status_db", refuse_once)
+        await hub._mark_status(printer.id, PrinterStatus.ERROR, error=None)
+
+        await hub._mark_status(printer.id, PrinterStatus.ERROR, error=None)
+
+        db_session.refresh(printer)
+        assert printer.status is PrinterStatus.ERROR
+
 
 class TestStateMapping:
     def test_state_map_values(self):
