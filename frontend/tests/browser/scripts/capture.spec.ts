@@ -17,6 +17,7 @@ const PAGE = `<!doctype html><title>Fixture</title>
   <button onclick="document.querySelector('p').textContent = 'Opened'">Open</button>
   <button onclick="fetch('/broken')">Break</button>
   <button onclick="document.querySelector('#card').style.marginLeft = '-60px'">Cut</button>
+  <a href="/">Import</a>
   <p></p>
   <div style="overflow-x: hidden; width: 200px">
     <div id="card" data-library-key="/models/1" style="width: 120px; height: 40px">Card</div>
@@ -98,7 +99,21 @@ test.describe("capture", () => {
     );
 
     expect(shots.map(({ step }) => step)).toEqual(["start", "click:button Missing"]);
-    expect(shots[1].problems.join()).toContain("step failed");
+    expect(shots[1].problems).toEqual(['step failed: no visible button named "Missing"']);
+  });
+
+  test("names the role a missing target really has", async () => {
+    const [, missed] = await capture(
+      readCapture([
+        `${address}/`,
+        "click:button Import",
+        `--out=${test.info().outputPath("role")}`,
+      ]),
+    );
+
+    expect(missed.problems).toEqual([
+      'step failed: no visible button named "Import"; the page has: link',
+    ]);
   });
 
   test("signs in without writing the password anywhere", async () => {

@@ -194,9 +194,20 @@ async function placeSidebar(page: Page, sidebar: Capture["sidebar"]) {
 }
 
 function find(page: Page, target: Target): Locator {
-  return "css" in target
-    ? page.locator(target.css).first()
-    : page.getByRole(target.role, { name: target.name }).first();
+  const matches =
+    "css" in target ? page.locator(target.css) : page.getByRole(target.role, { name: target.name });
+  return matches.filter({ visible: true }).first();
+}
+
+async function whyMissing(page: Page, step: Step): Promise<string | null> {
+  if (!("target" in step) || !("role" in step.target)) return null;
+  const { role, name } = step.target;
+  if (await find(page, step.target).isVisible()) return null;
+  const others: string[] = [];
+  for (const other of ROLES)
+    if (await find(page, { role: other, name }).isVisible()) others.push(other);
+  const instead = others.length > 0 ? `; the page has: ${others.join(", ")}` : "";
+  return `no visible ${role} named "${name}"${instead}`;
 }
 
 async function perform(page: Page, step: Step) {
@@ -256,9 +267,10 @@ export async function capture({ url, steps, out, viewport, scheme, sidebar }: Ca
       try {
         await perform(page, step);
       } catch (error) {
+        const missing = await whyMissing(page, step);
         await shoot(step.text);
         const [reason] = String(error instanceof Error ? error.message : error).split("\n");
-        shots.at(-1)?.problems.push(`step failed: ${reason}`);
+        shots.at(-1)?.problems.push(`step failed: ${missing ?? reason}`);
         break;
       }
       await shoot(step.text);
