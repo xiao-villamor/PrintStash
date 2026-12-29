@@ -160,6 +160,7 @@ screenshots/gif-frames/
 !/docs/adr/0032-bambu-families.md
 !/docs/adr/0033-printer-condition.md
 !/docs/adr/0034-services-in-china.md
+!/docs/adr/0035-bambu-commands.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

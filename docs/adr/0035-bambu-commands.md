@@ -1,0 +1,29 @@
+# Send a Bambu command once, and only after reading the printer
+
+PrintStash changes a Bambu printer through commands that nobody has yet tried on hardware. A repeated command can cancel the print that came after, and a command sent on an old status can reach a printer that has moved on. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/bambu.py) therefore gives every command one connection. It asks for a full report there, decides on that report, publishes once and never reconnects.
+
+## Let the report decide
+
+The [rules](../../backend/packages/printstash-core/src/printstash_core/printers/bambu_controls.py) read only the report that has just arrived, never the saved status. No report, or a state outside the known ones, refuses the command. So does Developer Mode reported as off. A refusal proves that nothing was sent, so a person can try again at once. It changes neither the printer's saved status nor its last error.
+
+Pause, resume and cancel follow the same rules. Cancelling an idle printer is now refused instead of being sent and forgotten.
+
+A printer that already shows the asked value is sent nothing. A command acknowledged without a result succeeds only when a later report shows the value. Anything else is an unknown outcome, which the screen words as "check the printer", because "failed" would invite a second press.
+
+## Leave out what nobody chose
+
+A [start option](../../backend/packages/printstash-core/src/printstash_core/printers/bambu_start_options.py) is on, off or absent. Absent means that the printer decides, as before this change. Sending a default for every option would have changed the prints of people who never opened the dialog. The family table says which options a model has. An option its printer lacks is refused before anything is uploaded.
+
+A queued print starts long after the choice, so the choice needs a row in `print_job_start_options`. A column for each option on the job would give every other provider four empty fields.
+
+## Name folders, not paths
+
+The [memory card](../../backend/packages/printstash-core/src/printstash_core/printers/bambu_storage.py) is addressed by one of three folder names and one file name. A file name with a separator, a leading dot or a control character is refused. No request can carry a path, so none can leave these folders.
+
+The other folders are read when someone opens them and stay out of the file inventory. The inventory exists to match and start files, and a card can hold thousands of videos. A listing still gives each file the deletion tag that the inventory uses. The file is listed again before it is deleted, and a changed one is refused.
+
+Deletion waits for an idle printer. PrintStash cannot tell which file a print is still reading.
+
+## Believe the size, not the goodbye
+
+Some models close a data connection without the TLS goodbye, or confirm a complete upload late or never. Treating that as a failure would upload the file again. The size of the file on the printer decides. PrintStash does not fall back to an unencrypted data connection for models that may prefer one, because it would send the project across the network in clear text.
