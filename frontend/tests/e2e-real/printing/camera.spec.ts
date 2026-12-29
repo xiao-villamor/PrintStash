@@ -124,4 +124,59 @@ test.describe("The camera of a printer that prints", () => {
     await expect.poll(() => filamentPixels(frame)).toBeGreaterThan(early * 1.5);
     await page.screenshot({ path: info.outputPath("done.png") });
   });
+
+  test("keeps a photo of the finished print for the operator to judge", async ({
+    site,
+    machine,
+  }, info) => {
+    const installation = await site.install("workshop", OPERATOR);
+    const page = await site.signIn(installation, OPERATOR);
+    await collapseNavigationSidebar(page);
+    const registered = await page.request.post("/api/v1/printers", {
+      data: { name: "Photographed printer", provider: "moonraker", moonraker_url: machine },
+    });
+    expect(registered.status(), await registered.text()).toBe(201);
+    const workshop: Workshop = { installation, page, printer: await registered.json() };
+    await expect.poll(() => printerStatus(workshop), { timeout: 30_000 }).toBe("ready");
+    const { id } = workshop.printer;
+    const cameras = `/api/v1/printers/${id}/cameras`;
+    const [advertised] = await (await page.request.get(`${cameras}/advertised`)).json();
+    const added = await page.request.post(cameras, {
+      data: { name: "Bed", kind: "moonraker_webcam", webcam_id: advertised.id },
+    });
+    expect(added.status(), await added.text()).toBe(201);
+
+    const plate = await importPlate(page, "Photographed tower", 6.8, TOWER);
+    const print = await queuePlate(workshop, plate);
+    await expect.poll(async () => (await job(workshop, print.id)).state).toBe("printing");
+    const finished = await page.request.post(`${machine}/control`, { data: { progress: 1 } });
+    expect(finished.status(), await finished.text()).toBe(200);
+    await expect
+      .poll(async () => (await job(workshop, print.id)).finish_photo_id, { timeout: 60_000 })
+      .toEqual(expect.any(Number));
+
+    await page.goto(`/printers/${id}?tab=jobs&job=${print.id}`);
+    const run = page.getByRole("complementary", { name: "Selected run" });
+    await run.getByRole("button", { name: "Open the photo of Photographed tower" }).click();
+    const photo = page.getByRole("dialog", { name: "Photographed tower" });
+    const picture = photo.getByRole("img", { name: "Photo of Photographed tower when it ended" });
+    await expect.poll(() => filamentPixels(picture)).toBeGreaterThan(200);
+    await page.screenshot({ path: info.outputPath("photo.png") });
+    await photo.getByRole("button", { name: "Close" }).click();
+
+    const question = run.getByRole("group", { name: "Did it come out well?" });
+    await question.getByRole("button", { name: "No", exact: true }).click();
+    const answer = page.getByRole("dialog", { name: "Did it come out well?" });
+    await answer.getByRole("button", { name: "What went wrong? (optional)" }).click();
+    await page.getByRole("option", { name: "Adhesion", exact: true }).click();
+    await answer.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(answer).toHaveCount(0);
+    await page.reload();
+    await expect(run.getByRole("button", { name: /^Edit answer: .*adhesion/i })).toBeVisible();
+    expect(await job(workshop, print.id)).toMatchObject({
+      state: "completed",
+      review: { verdict: "bad", failure_category: "adhesion" },
+    });
+    await page.screenshot({ path: info.outputPath("answered.png") });
+  });
 });
