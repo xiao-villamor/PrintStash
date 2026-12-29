@@ -1478,9 +1478,11 @@ class TestPrintCommands:
         macro = _HeldMacro()
         client = _client(macro)
         try:
-            with pytest.raises(TimeoutError):
-                async with asyncio.timeout(0.05):
-                    await client.cancel()
+            caller = asyncio.create_task(client.cancel())
+            await macro.received.wait()
+            caller.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await caller
             with pytest.raises(MoonrakerError) as refusal:
                 await client.home((MotionAxis.X,))
             with pytest.raises(MoonrakerError) as start:

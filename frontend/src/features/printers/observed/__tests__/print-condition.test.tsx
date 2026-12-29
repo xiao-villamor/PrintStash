@@ -122,7 +122,7 @@ describe("PrinterFaults", () => {
 });
 
 describe("Faults of an Elegoo printer", () => {
-  it("explains a known code and links it to Elegoo's list", async () => {
+  it("links an explained code to Elegoo's list", async () => {
     const snapshot = fault({ code: "1251", part: null, cause: "filament_station_jam" });
     renderApp(<PrinterFaults printer={CARBON_2} snapshot={snapshot} />);
     expect(await screen.findByText("The filament is stuck in the material station.")).toBeVisible();
