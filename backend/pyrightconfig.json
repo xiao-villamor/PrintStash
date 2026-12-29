@@ -15,6 +15,7 @@
     "app/api/v1/ingest.py",
     "app/api/v1/ingest_target.py",
     "app/api/v1/pricing_templates.py",
+    "app/api/v1/printer_discovery.py",
     "app/api/v1/printer_profiles.py",
     "app/api/v1/printers.py",
     "app/api/v1/provider_connections.py",
@@ -179,6 +180,7 @@
     "app/modules/printing/camera_media",
     "app/modules/printing/cameras.py",
     "app/modules/printing/costing.py",
+    "app/modules/printing/discovery",
     "app/modules/printing/dispatch.py",
     "app/modules/printing/dispatch_leases.py",
     "app/modules/printing/dispatch_readiness.py",
@@ -265,6 +267,7 @@
     "app/runtime/preparation_runtime.py",
     "app/runtime/realtime.py",
     "app/schemas/jobs.py",
+    "app/schemas/printer_discovery.py",
     "app/schemas/printer_send_errors.py",
     "app/schemas/spool_reservations.py",
     "app/worker.py"

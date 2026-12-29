@@ -227,6 +227,13 @@ class PrinterCreate(PrinterConnectionFields):
         return self
 
 
+class PrinterConnectionTest(BaseModel):
+    """Whether a printer answered. ``code`` names the first step that failed."""
+
+    ok: bool
+    code: str | None
+
+
 def printer_connection_error(printer: PrinterCreate | Printer) -> str | None:
     """Check the complete connection, including fields omitted from an edit."""
     if printer.provider_variant not in (None, "generic") and not any(

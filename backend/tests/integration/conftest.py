@@ -43,6 +43,7 @@ from tests.factories.protocols import (
     MakeDerivative,
     MakeDerivativeGroupRegeneration,
     MakeDerivativeRegeneration,
+    MakeDiscoveredPrinter,
     MakeDocument,
     MakeEmbeddingSpace,
     MakeExternalLibrary,
@@ -259,6 +260,12 @@ def tag_file(db_session: Session) -> TagFile:
 def make_printer(db_session: Session) -> MakePrinter:
     """A configured, ready printer. Name the provider and its credentials follow."""
     return _bound(factories.build_printer, db_session)
+
+
+@pytest.fixture
+def make_discovered_printer(db_session: Session) -> MakeDiscoveredPrinter:
+    """A printer found on the network that nobody has added."""
+    return _bound(factories.build_discovered_printer, db_session)
 
 
 @pytest.fixture
@@ -558,6 +565,7 @@ __all__ = [
     "MakeStoragePublicationLocator",
     "MakePrintJob",
     "MakePrinter",
+    "MakeDiscoveredPrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",

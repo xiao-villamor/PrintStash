@@ -264,6 +264,14 @@ from .notifications import (
 from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
+from .printer_discovery import DetectorOutcome as DetectorOutcome
+from .printer_discovery import DetectorReason as DetectorReason
+from .printer_discovery import DiscoveredPrinter as DiscoveredPrinter
+from .printer_discovery import DiscoveryCadence as DiscoveryCadence
+from .printer_discovery import DiscoveryDetector as DiscoveryDetector
+from .printer_discovery import DiscoveryRange as DiscoveryRange
+from .printer_discovery import DiscoverySettings as DiscoverySettings
+from .printer_discovery import ProbeMode as ProbeMode
 from .printing import (
     FilamentProfile as FilamentProfile,
 )

@@ -1269,6 +1269,49 @@ class TestBambuPrinter:
             "live_status",
         ]
 
+    def test_connection_test_checks_a_printer_without_saving_it(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        with patch(
+            "app.modules.printing.printer_provider.BambuLanProvider.query_status",
+            new_callable=AsyncMock,
+            side_effect=[
+                {"result": {"status": {}}},
+                ProviderError("denied", code="provider_auth_failed"),
+            ],
+        ):
+            answers = [
+                client.post(
+                    "/api/v1/printers/connection-test",
+                    json={
+                        "name": "Bambu",
+                        "provider": "bambu_lan",
+                        "bambu_host": "192.168.1.50",
+                        "bambu_serial": "SN123",
+                        "bambu_access_code": "access",
+                    },
+                    headers=auth_headers,
+                ).json()
+                for _ in range(2)
+            ]
+
+        assert answers == [
+            {"ok": True, "code": None},
+            {"ok": False, "code": "provider_auth_failed"},
+        ]
+        assert db_session.exec(select(Printer)).all() == []
+
+    def test_connection_test_is_refused_to_another_user(
+        self, client: TestClient, user_headers
+    ):
+        refused = client.post(
+            "/api/v1/printers/connection-test",
+            json={"name": "Probe", "moonraker_url": "http://192.168.1.1:22"},
+            headers=user_headers("operator"),
+        )
+
+        assert refused.status_code == 403
+
     def test_diagnostics_timeout_returns_check_failure(
         self, client: TestClient, auth_headers, db_session: Session, monkeypatch
     ):

@@ -11053,6 +11053,58 @@
         "title": "DesignVersionUpdate",
         "type": "object"
       },
+      "DetectorOutcome": {
+        "enum": [
+          "ran",
+          "unavailable",
+          "failed"
+        ],
+        "title": "DetectorOutcome",
+        "type": "string"
+      },
+      "DetectorRead": {
+        "properties": {
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "method": {
+            "$ref": "#/components/schemas/DiscoveryMethod"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DetectorOutcome"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "method",
+          "outcome",
+          "reason",
+          "finished_at"
+        ],
+        "title": "DetectorRead",
+        "type": "object"
+      },
+      "DetectorReason": {
+        "description": "Why a detector could not run.",
+        "enum": [
+          "bridge_network",
+          "no_range",
+          "socket_unavailable"
+        ],
+        "title": "DetectorReason",
+        "type": "string"
+      },
       "DeviceInfo": {
         "additionalProperties": false,
         "properties": {
@@ -11165,6 +11217,301 @@
           "kind"
         ],
         "title": "DisableWrite",
+        "type": "object"
+      },
+      "DiscoveredPrinterRead": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "method": {
+            "$ref": "#/components/schemas/DiscoveryMethod"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/PrinterProvider"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serial"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "variant",
+          "method",
+          "host",
+          "address",
+          "name",
+          "model",
+          "serial",
+          "first_seen_at",
+          "last_seen_at",
+          "dismissed"
+        ],
+        "title": "DiscoveredPrinterRead",
+        "type": "object"
+      },
+      "DiscoveredPrinterUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "title": "DiscoveredPrinterUpdate",
+        "type": "object"
+      },
+      "DiscoveryCadence": {
+        "description": "How often PrintStash listens by itself.",
+        "enum": [
+          "hourly",
+          "six_hours",
+          "daily"
+        ],
+        "title": "DiscoveryCadence",
+        "type": "string"
+      },
+      "DiscoveryMethod": {
+        "description": "The four ways a printer can be found on the local network.",
+        "enum": [
+          "bambu_announcements",
+          "mdns",
+          "elegoo_broadcast",
+          "network_probe"
+        ],
+        "title": "DiscoveryMethod",
+        "type": "string"
+      },
+      "DiscoveryRead": {
+        "description": "Everything the panel shows. ``active_job_id`` is the search under way.",
+        "properties": {
+          "active_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Job Id"
+          },
+          "detectors": {
+            "items": {
+              "$ref": "#/components/schemas/DetectorRead"
+            },
+            "title": "Detectors",
+            "type": "array"
+          },
+          "network_mode": {
+            "$ref": "#/components/schemas/NetworkMode"
+          },
+          "own_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The range PrintStash searches without being told one.",
+            "title": "Own Range"
+          },
+          "printers": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredPrinterRead"
+            },
+            "title": "Printers",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/DiscoverySettingsRead"
+          },
+          "suggested_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own range, offered while none is known.",
+            "title": "Suggested Range"
+          }
+        },
+        "required": [
+          "network_mode",
+          "own_range",
+          "suggested_range",
+          "settings",
+          "detectors",
+          "active_job_id",
+          "printers"
+        ],
+        "title": "DiscoveryRead",
+        "type": "object"
+      },
+      "DiscoveryScanAccepted": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "DiscoveryScanAccepted",
+        "type": "object"
+      },
+      "DiscoveryScanCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "anyOf": [
+              {
+                "maxLength": 18,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Search only this private range, and remember it.",
+            "title": "Range"
+          }
+        },
+        "title": "DiscoveryScanCreate",
+        "type": "object"
+      },
+      "DiscoverySettingsRead": {
+        "properties": {
+          "background_enabled": {
+            "title": "Background Enabled",
+            "type": "boolean"
+          },
+          "cadence": {
+            "$ref": "#/components/schemas/DiscoveryCadence"
+          },
+          "probe_mode": {
+            "$ref": "#/components/schemas/ProbeMode"
+          },
+          "ranges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ranges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "background_enabled",
+          "cadence",
+          "probe_mode",
+          "ranges"
+        ],
+        "title": "DiscoverySettingsRead",
+        "type": "object"
+      },
+      "DiscoverySettingsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "background_enabled": {
+            "title": "Background Enabled",
+            "type": "boolean"
+          },
+          "cadence": {
+            "$ref": "#/components/schemas/DiscoveryCadence"
+          },
+          "probe_mode": {
+            "$ref": "#/components/schemas/ProbeMode"
+          },
+          "ranges": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Ranges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "background_enabled",
+          "cadence",
+          "probe_mode",
+          "ranges"
+        ],
+        "title": "DiscoverySettingsUpdate",
         "type": "object"
       },
       "DismissInsight": {
@@ -17395,6 +17742,7 @@
           "printing.energy",
           "printing.settle",
           "printing.backfill",
+          "printing.discover",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -26442,6 +26790,15 @@
         "title": "MultipartTrashPurgeRead",
         "type": "object"
       },
+      "NetworkMode": {
+        "description": "Whether announcements from the home network can arrive.",
+        "enum": [
+          "local",
+          "bridge"
+        ],
+        "title": "NetworkMode",
+        "type": "string"
+      },
       "NoPreviewSubject": {
         "description": "The Model has no live mesh Artifact; only its cover can be shown.",
         "properties": {
@@ -31328,6 +31685,32 @@
         "title": "PrinterConfigFiles",
         "type": "object"
       },
+      "PrinterConnectionTest": {
+        "description": "Whether a printer answered. ``code`` names the first step that failed.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "code"
+        ],
+        "title": "PrinterConnectionTest",
+        "type": "object"
+      },
       "PrinterCreate": {
         "additionalProperties": false,
         "properties": {
@@ -33584,6 +33967,16 @@
         ],
         "title": "ProbeAccepted",
         "type": "object"
+      },
+      "ProbeMode": {
+        "description": "When PrintStash may ask every address of a range.",
+        "enum": [
+          "off",
+          "on_demand",
+          "background"
+        ],
+        "title": "ProbeMode",
+        "type": "string"
       },
       "ProbeRead": {
         "properties": {
@@ -75809,6 +76202,181 @@
         ]
       }
     },
+    "/api/v1/printer-discovery": {
+      "get": {
+        "operationId": "read_discovery_api_v1_printer_discovery_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Show printers found nearby",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printer-discovery/printers/{candidate_id}": {
+      "patch": {
+        "operationId": "update_candidate_api_v1_printer_discovery_printers__candidate_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveredPrinterUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveredPrinterRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Hide a found printer, or show it again",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printer-discovery/scan": {
+      "post": {
+        "operationId": "start_scan_api_v1_printer_discovery_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveryScanCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryScanAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Look for printers now",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printer-discovery/settings": {
+      "put": {
+        "operationId": "update_settings_api_v1_printer_discovery_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoverySettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverySettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Choose when and where to look",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
     "/api/v1/printer-profiles": {
       "get": {
         "operationId": "list_printer_profiles_api_v1_printer_profiles_get",
@@ -76113,6 +76681,52 @@
           }
         ],
         "summary": "Register a new printer",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/connection-test": {
+      "post": {
+        "operationId": "test_new_printer_connection_api_v1_printers_connection_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrinterCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterConnectionTest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Try a printer's connection before adding it",
         "tags": [
           "printers"
         ]

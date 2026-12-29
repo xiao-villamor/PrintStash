@@ -34,6 +34,7 @@ from app.db.models import (
     DerivativeKind,
     DerivativeRegeneration,
     DerivativeState,
+    DiscoveredPrinter,
     Document,
     DocumentKind,
     EmbeddingSpace,
@@ -272,6 +273,17 @@ class MakePrinter(Protocol):
         trashed: bool | datetime = False,
         **overrides: Any,
     ) -> Printer: ...
+
+
+class MakeDiscoveredPrinter(Protocol):
+    def __call__(
+        self,
+        host: str = ...,
+        *,
+        provider: PrinterProvider = ...,
+        dismissed: bool = False,
+        **overrides: Any,
+    ) -> DiscoveredPrinter: ...
 
 
 class MakePrinterFile(Protocol):
@@ -550,6 +562,7 @@ __all__ = [
     "MakeStoragePublicationLocator",
     "MakePrintJob",
     "MakePrinter",
+    "MakeDiscoveredPrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",

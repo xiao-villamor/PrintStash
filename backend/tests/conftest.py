@@ -491,6 +491,10 @@ def _patch_engine(
 
     maintenance.reset_for_tests()
 
+    from app.modules.printing.discovery import network as discovery_network
+
+    discovery_network.bind(None)
+
 
 @pytest.fixture(scope="session")
 def work_catalog():

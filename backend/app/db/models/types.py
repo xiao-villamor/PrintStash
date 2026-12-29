@@ -324,6 +324,7 @@ class JobKind(StrEnum):
     PRINTING_ENERGY = "printing.energy"
     PRINTING_SETTLE = "printing.settle"
     PRINTING_BACKFILL = "printing.backfill"
+    PRINTING_DISCOVER = "printing.discover"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
