@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -46,12 +47,13 @@ _HOSTS = {
 @dataclass(frozen=True)
 class DownloadPolicy:
     mirror: str = ""
+    hosts: Collection[str] = frozenset(_HOSTS)
 
     def validate(self, url: str) -> str:
         try:
             parsed = urlsplit(url)
             mirror = urlsplit(self.mirror) if self.mirror else None
-            allowed = parsed.hostname in _HOSTS and parsed.port in (None, 443)
+            allowed = parsed.hostname in self.hosts and parsed.port in (None, 443)
             if mirror is not None:
                 if (
                     mirror.scheme != "https"
@@ -268,7 +270,7 @@ class Acquisition:
             return model_cache.inspect(target)
         except EmbeddingError:
             raise
-        except (OSError, httpx.HTTPError, ValueError):
+        except OSError, httpx.HTTPError, ValueError:
             raise EmbeddingError("embedding_download_failed") from None
         finally:
             if staging is not None:

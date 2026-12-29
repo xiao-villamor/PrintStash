@@ -233,7 +233,7 @@ class TestRuntimeImageEntrypoint(unittest.TestCase):
                 ".execute('SELECT version_num FROM alembic_version').fetchone()[0] "
                 "if database.exists() else None; "
                 "paths = ['/data', '/data/library', '/data/db', '/data/db/legacy.sqlite', "
-                "'/data/artifact-cache', '/data/ai-models']; "
+                "'/data/artifact-cache', '/data/ai-models', '/data/failure-model']; "
                 "print(json.dumps({'uid': os.getuid(), 'gid': os.getgid(), 'revision': revision, "
                 "'paths': {p: [Path(p).stat().st_uid, Path(p).stat().st_gid, "
                 "Path(p).stat().st_dev] for p in paths if Path(p).exists()}}))",
@@ -331,6 +331,7 @@ class TestRuntimeImageEntrypoint(unittest.TestCase):
             state = json.loads(result.stdout)
             self.assertEqual(state["paths"]["/data/artifact-cache"][:2], [10001, 10001])
             self.assertEqual(state["paths"]["/data/ai-models"][:2], [10001, 10001])
+            self.assertEqual(state["paths"]["/data/failure-model"][:2], [10001, 10001])
 
     def test_preserves_metadata_for_correctly_owned_managed_entries(self) -> None:
         with _entrypoint_layout() as root:

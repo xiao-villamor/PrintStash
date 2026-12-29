@@ -39,8 +39,10 @@ from app.modules.derivatives.policy import (
     render_appearance,
 )
 from app.modules.identity.auth import create_access_token
+from app.modules.printing.failure_alerts.model import release as failure_model
 from app.schemas.setup import (
     SetupCheckResponse,
+    SetupFailureModel,
     SetupPreviewAppearance,
     SetupPreviewMode,
     SetupRequest,
@@ -133,6 +135,14 @@ def get_status(
             enabled=sampling.enabled,
             interval=sampling.interval,
             available=sampling.available,
+        ),
+        failure_model=(
+            SetupFailureModel(
+                size_bytes=failure_model.current().size,
+                source_url=failure_model.current().url,
+            )
+            if failure_model.available()
+            else None
         ),
         # The deployment's own paths (VAULT_DATA_ROOT and any override), not a
         # later runtime edit: what a blank field means on a fresh install.

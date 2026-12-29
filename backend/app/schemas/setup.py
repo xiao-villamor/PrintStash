@@ -47,6 +47,13 @@ class SetupTelemetryStatus(SetupTelemetrySampling):
     available: bool
 
 
+class SetupFailureModel(BaseModel):
+    """What the wizard says before it offers to download the detection model."""
+
+    size_bytes: int
+    source_url: str
+
+
 class SetupPreviewMode(StrEnum):
     SINGLE = "single"
     OBLIQUE = "oblique"
@@ -91,6 +98,7 @@ class SetupStatus(BaseModel):
     preview_appearance: SetupPreviewAppearance | None = None
     preview_mode: SetupPreviewMode | None = None
     telemetry_sampling: SetupTelemetryStatus | None = None
+    failure_model: SetupFailureModel | None = None
     configured_at: Optional[datetime] = None
 
 
@@ -124,6 +132,7 @@ class SetupRequest(SetupStorageRequest):
     preview_appearance: SetupPreviewAppearance | None = None
     preview_mode: SetupPreviewMode | None = None
     telemetry_sampling: SetupTelemetrySampling | None = None
+    watch_prints: StrictBool = False
 
 
 class SetupSessionResponse(BaseModel):

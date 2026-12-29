@@ -81,6 +81,7 @@ DATA_ROOT_LAYOUT: dict[str, str] = {
     "backup_dir": "backups",
     "artifact_cache_root": "artifact-cache",
     "embedding_cache_dir": "ai-models",
+    "failure_model_dir": "failure-model",
     "secrets_key_file": "db/.printstash-secrets-key",
 }
 SQLITE_DATABASE_PATH = "db/printstash.sqlite"
@@ -187,6 +188,7 @@ class Settings(BaseSettings):
     failure_detector_allowed_networks: str = (
         "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
     )
+    failure_model_dir: Path = Field(default=None, validate_default=True)
 
     db_url: str = Field(default=None, validate_default=True)
     sqlite_synchronous: str = "NORMAL"

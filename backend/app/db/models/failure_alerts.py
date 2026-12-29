@@ -22,6 +22,13 @@ class FailureSensitivity(StrEnum):
     HIGH = "high"
 
 
+class DetectorKind(StrEnum):
+    """Who looks at the photos: PrintStash with Obico's model, or a server."""
+
+    MODEL = "model"
+    SERVER = "server"
+
+
 class DetectorProblem(StrEnum):
     """Why the detector gave no answer about a photo."""
 
@@ -31,6 +38,9 @@ class DetectorProblem(StrEnum):
     UNAUTHORIZED = "unauthorized"
     PHOTO_UNREACHABLE = "photo_unreachable"
     UNEXPECTED_ANSWER = "unexpected_answer"
+    MODEL_MISSING = "model_missing"
+    MODEL_FAILED = "model_failed"
+    OUT_OF_MEMORY = "out_of_memory"
 
 
 class WatchProblem(StrEnum):
@@ -50,25 +60,34 @@ class FailureAlertState(StrEnum):
 class FailureDetector(SQLModel, table=True):
     """The one detector of the vault. No row means failure alerts are off.
 
-    ``photo_base_url`` is the address of PrintStash as the detector reaches it:
-    the detector downloads every photo itself.
+    A ``model`` runs here and its row appears once it is installed. Only a
+    ``server`` has addresses: ``photo_base_url`` is PrintStash as the server
+    reaches it, because it downloads every photo itself.
     """
 
     __tablename__ = "failure_detector"
     __table_args__ = (
         CheckConstraint(f"id = {FAILURE_DETECTOR_ID}", name="single_row"),
+        enum_check("kind", DetectorKind),
         enum_check("problem", DetectorProblem),
+        CheckConstraint(
+            "(kind = 'server' AND url IS NOT NULL AND photo_base_url IS NOT NULL)"
+            " OR (kind = 'model' AND url IS NULL AND photo_base_url IS NULL"
+            " AND access_token IS NULL)",
+            name="addresses_of_a_server",
+        ),
         CheckConstraint(
             "problem IS NULL OR checked_at IS NOT NULL", name="problem_was_checked"
         ),
     )
 
     id: int = Field(default=FAILURE_DETECTOR_ID, primary_key=True)
-    url: str = Field(max_length=512)
+    kind: DetectorKind = Field(sa_column=Column(EnumText(DetectorKind), nullable=False))
+    url: str | None = Field(default=None, max_length=512)
     access_token: str | None = Field(
         default=None, repr=False, sa_column=Column(EncryptedText())
     )
-    photo_base_url: str = Field(max_length=512)
+    photo_base_url: str | None = Field(default=None, max_length=512)
     problem: DetectorProblem | None = Field(
         default=None, sa_column=Column(EnumText(DetectorProblem), nullable=True)
     )
