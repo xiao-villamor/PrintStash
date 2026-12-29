@@ -632,7 +632,6 @@ class TestRenderBark:
             ("print_failed", "timeSensitive"),
             ("print_failure_suspected", "timeSensitive"),
             ("printer_offline", "timeSensitive"),
-            ("printer_needs_you", "timeSensitive"),
             ("print_completed", "active"),
         ],
     )
@@ -640,6 +639,11 @@ class TestRenderBark:
         self, event: str, level: str
     ) -> None:
         assert self._payload(event=event)["level"] == level
+
+    def test_breaks_through_a_focus_mode_for_a_printer_that_needs_someone(self) -> None:
+        payload = self._payload(event="printer_needs_you", need="release_bed")
+
+        assert payload["level"] == "timeSensitive"
 
     def test_carries_no_link_without_a_web_address(self) -> None:
         assert "url" not in self._payload(model_url="javascript:alert(1)")
