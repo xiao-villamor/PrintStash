@@ -54,6 +54,7 @@ class BambuFamily:
     camera: BuiltInCamera
     assignable_ams: AmsKind | None = None
     several_nozzles: bool = False
+    chamber_sensor: bool = True
     start_options: frozenset[StartOption] = _ANY_MODEL
 
     @property
@@ -96,6 +97,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
         AmsKind.STANDARD,
+        chamber_sensor=False,
     ),
     BambuFamily(
         "01P",
@@ -104,6 +106,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
         AmsKind.STANDARD,
+        chamber_sensor=False,
     ),
     BambuFamily(
         "030",
@@ -112,6 +115,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
         AmsKind.LITE,
+        chamber_sensor=False,
         start_options=_FLOW_SENSOR,
     ),
     BambuFamily(
@@ -121,6 +125,7 @@ FAMILIES = (
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
         AmsKind.LITE,
+        chamber_sensor=False,
         start_options=_FLOW_SENSOR,
     ),
     BambuFamily(
@@ -129,6 +134,7 @@ FAMILIES = (
         ("N9",),
         StartAddress.SD_CARD,
         BuiltInCamera.CHAMBER_JPEG,
+        chamber_sensor=False,
     ),
     BambuFamily(
         "22E",
@@ -217,6 +223,12 @@ def family_of(serial: str) -> BambuFamily | None:
 def family_named_by(code: str) -> BambuFamily | None:
     """The family behind a code that printers announce and slicers store."""
     return _BY_CODE.get(code.strip().casefold())
+
+
+def has_chamber_sensor(serial: str) -> bool:
+    """Whether the model measures its chamber. The others report a constant."""
+    family = family_of(serial)
+    return family is not None and family.chamber_sensor
 
 
 def start_block(serial: str) -> StartBlock | None:

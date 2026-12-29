@@ -38,12 +38,18 @@ from .bambu_controls import (
 )
 from .bambu_device import (
     SpeedProfile,
+    chamber_temperature,
     developer_mode,
     reported_device,
     reported_firmware,
     version_request,
 )
-from .bambu_families import family_capabilities, family_of, start_block
+from .bambu_families import (
+    family_capabilities,
+    family_of,
+    has_chamber_sensor,
+    start_block,
+)
 from .bambu_faults import FaultReader
 from .bambu_feeds import (
     ProjectFeeds,
@@ -770,7 +776,9 @@ class BambuClient:
             }
         if isinstance(print_report.get("sdcard"), bool):
             status["bambu_storage"] = {"card_present": print_report["sdcard"]}
-        chamber = telemetry_number(print_report.get("chamber_temper"))
+        chamber = chamber_temperature(
+            print_report, sensor=has_chamber_sensor(self.serial)
+        )
         if chamber is not None:
             status[CHAMBER_SENSOR] = {"temperature": chamber}
         if "print_error" in print_report:

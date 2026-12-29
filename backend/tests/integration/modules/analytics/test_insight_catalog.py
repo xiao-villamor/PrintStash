@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.db.models import InsightKind
+from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.insight_catalog import catalog_kinds, evaluate_comparisons
 from tests.factories.analytics import build_insight_projection
 
@@ -51,6 +52,19 @@ class TestStatisticalCatalog:
                 > comparison.reference_flagged / comparison.reference_n
             )
             assert 0 <= finding.q_value <= 0.05
+
+    def test_a_print_without_a_chamber_reading_is_not_a_cold_one(self, tmp_path):
+        path = tmp_path / "analytics.duckdb"
+        kind = InsightKind.TEMPERATURE_FAILURE
+        build_insight_projection(path, kind, "effect", end=_END)
+        with connect(path) as projection:
+            projection.execute(
+                "UPDATE print_job SET chamber_mean_c = NULL WHERE chamber_mean_c < 30"
+            )
+
+        kinds = {item.comparison.kind for item in evaluate_comparisons(path, _END)}
+
+        assert kind not in kinds
 
     def test_keeps_the_model_family_independent_of_other_collections(self, tmp_path):
         from app.modules.analytics.insight_catalog import (

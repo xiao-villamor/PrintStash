@@ -8,6 +8,17 @@ from .conftest import ScriptedMqttClient, make_client
 
 FULL = {"command": "push_status", "gcode_state": "RUNNING", "msg": 0}
 DELTA = {"command": "push_status", "msg": 1}
+CHAMBER = "temperature_sensor chamber"
+
+
+def _chamber(serial_prefix: str, report: dict[str, object]) -> object:
+    client = make_client(serial=f"{serial_prefix}00A000000001")
+    return client._normalize_status({"print": report}).get(CHAMBER)
+
+
+def _controlled(value: object) -> dict[str, object]:
+    """The chamber as machines with chamber control report it."""
+    return {"device": {"ctc": {"info": {"temp": value}}}}
 
 
 class TestNormalizeStatus:
@@ -81,6 +92,76 @@ class TestNormalizeStatus:
 
         assert status["print_stats"]["remaining_minutes"] is None
         assert status["gcode_move"] == {"speed_factor": 1.24}
+
+    @pytest.mark.parametrize(
+        "prefix",
+        [
+            pytest.param("039", id="A1"),
+            pytest.param("030", id="A1-mini"),
+            pytest.param("01P", id="P1S"),
+            pytest.param("01S", id="P1P"),
+            pytest.param("26A", id="A2L"),
+        ],
+    )
+    def test_a_model_without_a_sensor_reports_no_chamber(self, prefix: str) -> None:
+        assert _chamber(prefix, {**DELTA, "chamber_temper": 5}) is None
+
+    def test_reads_the_sensor_of_older_machines(self) -> None:
+        assert _chamber("00M", {**DELTA, "chamber_temper": 41.5}) == {
+            "temperature": 41.5
+        }
+
+    @pytest.mark.parametrize(
+        ("value", "temperature"),
+        [
+            pytest.param(38, 38, id="plain"),
+            pytest.param((60 << 16) | 47, 47, id="packed-with-its-target"),
+            pytest.param("38", 38, id="text"),
+            pytest.param(0, 0, id="freezing"),
+            pytest.param(120, 120, id="highest"),
+        ],
+    )
+    def test_reads_the_chamber_of_newer_machines(
+        self, value: object, temperature: int
+    ) -> None:
+        assert _chamber("22E", {**DELTA, **_controlled(value)}) == {
+            "temperature": temperature
+        }
+
+    def test_prefers_the_newer_reading_when_both_arrive(self) -> None:
+        report = {**DELTA, "chamber_temper": 36.0, **_controlled(35)}
+
+        assert _chamber("094", report) == {"temperature": 35}
+
+    @pytest.mark.parametrize(
+        "report",
+        [
+            pytest.param({"chamber_temper": -30.5}, id="too-cold"),
+            pytest.param({"chamber_temper": 120.5}, id="too-hot"),
+            pytest.param({"chamber_temper": "NaN"}, id="nonfinite"),
+            pytest.param(_controlled(121), id="newer-too-hot"),
+            pytest.param(_controlled(-1), id="newer-negative"),
+            pytest.param(_controlled(None), id="newer-null"),
+            pytest.param({"device": {"ctc": []}}, id="newer-malformed"),
+            pytest.param({}, id="absent"),
+        ],
+    )
+    def test_drops_an_impossible_chamber_reading(
+        self, report: dict[str, object]
+    ) -> None:
+        assert _chamber("00M", {**DELTA, **report}) is None
+
+    @pytest.mark.parametrize(
+        ("report", "reading"),
+        [
+            pytest.param({"chamber_temper": 41}, None, id="older-field"),
+            pytest.param(_controlled(41), {"temperature": 41}, id="newer-field"),
+        ],
+    )
+    def test_an_unlisted_model_reports_only_the_newer_field(
+        self, report: dict[str, object], reading: object
+    ) -> None:
+        assert _chamber("ZZZ", {**DELTA, **report}) == reading
 
 
 class TestQueryStatus:
