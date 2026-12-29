@@ -6,6 +6,8 @@ printer, and only when the printer's own file shows exactly that part.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 import httpx
 import pytest
 
@@ -136,6 +138,32 @@ class TestHadPrintedOut:
         assert not await self._ask(
             REST, self._part(CONTENT[REST.position :], described)
         )
+
+    @pytest.mark.parametrize(
+        ("headers", "blocks_read"),
+        [
+            pytest.param({}, 1, id="longer-than-described"),
+            pytest.param({"Content-Encoding": "gzip"}, 0, id="compressed"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_body_that_never_ends_is_not_read(
+        self, headers: dict[str, str], blocks_read: int
+    ) -> None:
+        sent: list[int] = []
+
+        async def endless() -> AsyncIterator[bytes]:
+            for number in range(1000):
+                sent.append(number)
+                yield b"; more\n" * 1000
+
+        described = f"bytes {REST.position}-{REST.size - 1}/{REST.size}"
+        answer = httpx.Response(
+            206, content=endless(), headers={"Content-Range": described, **headers}
+        )
+
+        assert not await self._ask(REST, answer)
+        assert len(sent) == blocks_read
 
     @pytest.mark.asyncio
     async def test_an_unreachable_printer_proves_nothing(self) -> None:
