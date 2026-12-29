@@ -20,14 +20,18 @@ from app.db.models import (
     PrintFailureWatch,
     PrintJob,
 )
-from app.db.models.failure_alerts import FailureSensitivity
+from app.db.models.failure_alerts import DetectorKind, FailureSensitivity
 from tests.factories._support import save
 
 
 def build_failure_detector(session: Session, **overrides: Any) -> FailureDetector:
-    """The vault's one detector, reached at addresses that do not resolve."""
-    overrides.setdefault("url", "http://detector.invalid:3333")
-    overrides.setdefault("photo_base_url", "http://printstash.invalid:8000")
+    """The vault's one detector: a server at addresses that do not resolve.
+
+    ``kind=DetectorKind.MODEL`` is PrintStash looking by itself, which has none.
+    """
+    if overrides.setdefault("kind", DetectorKind.SERVER) is DetectorKind.SERVER:
+        overrides.setdefault("url", "http://detector.invalid:3333")
+        overrides.setdefault("photo_base_url", "http://printstash.invalid:8000")
     overrides.setdefault("updated_by", None)
     return save(session, FailureDetector(**overrides))
 

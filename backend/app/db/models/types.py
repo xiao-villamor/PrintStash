@@ -366,6 +366,7 @@ class JobKind(StrEnum):
     PRINTING_DISPATCH = "printing.dispatch"
     PRINTING_HISTORY_SYNC = "printing.history_sync"
     PRINTING_FAILURE_WATCH = "printing.failure_watch"
+    PRINTING_FAILURE_MODEL = "printing.failure_model"
     PRINTING_ENERGY_RETENTION = "printing.energy_retention"
     PRINTING_ENERGY = "printing.energy"
     PRINTING_SETTLE = "printing.settle"

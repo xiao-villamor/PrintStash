@@ -156,9 +156,11 @@ def about_ended(
     session: Session, job: PrintJob, done: Sequence[TelegramButton]
 ) -> list[TelegramAction]:
     job_id = stored_id(job)
-    review = print_reviews.for_jobs(session, {job_id: job.state})[job_id]
+    runs = {job_id: print_reviews.Run.of(job)}
+    review = print_reviews.for_jobs(session, runs)[job_id]
+    completed = job.state is PrintJobState.COMPLETED
     actions = []
-    if review["can_review"] and review["review"] is None:
+    if completed and review["can_review"] and review["review"] is None:
         actions += [TelegramAction.REVIEW_GOOD, TelegramAction.REVIEW_BAD]
     if bed_waits(session, job):
         actions.append(TelegramAction.RELEASE_BED)
