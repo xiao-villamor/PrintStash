@@ -159,7 +159,7 @@ export function PrinterSchedulingSection({
         compact={compact}
         title={uiText("Require operator release")}
         description={uiText(
-          "After a managed print completes, fails or is cancelled, block scheduling until an operator releases or holds the printer.",
+          "After a print completes, fails or is cancelled, also one started at the printer, block scheduling until an operator releases or holds the printer.",
         )}
         checked={draft.operatorReleaseRequired}
         onChange={(operatorReleaseRequired) => edit({ operatorReleaseRequired })}

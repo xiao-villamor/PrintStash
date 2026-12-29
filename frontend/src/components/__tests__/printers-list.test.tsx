@@ -376,6 +376,33 @@ describe("PrinterSetupForm", () => {
     return dialog;
   }
 
+  it.each([
+    { answer: "as offered", clicks: 0, required: true },
+    { answer: "turned off", clicks: 1, required: false },
+  ])("saves whether the queue waits for the part, $answer", async ({ clicks, required }) => {
+    const dialog = await openSetup("moonraker");
+    const question = dialog.getByRole("checkbox", {
+      name: "Wait until someone removes the part before the next print",
+    });
+    fireEvent.input(dialog.getByLabelText("Moonraker URL"), {
+      target: { value: "http://192.168.1.50:7125" },
+    });
+
+    for (let click = 0; click < clicks; click += 1) await userEvent.click(question);
+    await userEvent.click(dialog.getByRole("button", { name: "Add printer" }));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toMatchObject({
+      operator_release_required: required,
+    });
+  });
+
+  it("leaves the part question out for a printer it only watches", async () => {
+    const dialog = await openSetup("ultimaker");
+
+    expect(dialog.queryByRole("checkbox", { name: /removes the part/ })).toBeNull();
+  });
+
   it("adds UltiMaker without carrying over the Raise3D password", async () => {
     const dialog = await openSetup("raise3d");
     fireEvent.input(dialog.getByLabelText("Raise3D password"), { target: { value: "unused" } });
@@ -539,6 +566,7 @@ describe("PrinterSetupForm", () => {
 
     await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
     expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      operator_release_required: true,
       name: "Workshop",
       provider: "moonraker",
       provider_variant: variant,
@@ -562,6 +590,7 @@ describe("PrinterSetupForm", () => {
 
     await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
     expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      operator_release_required: true,
       name: "Workshop",
       provider: "moonraker",
       provider_variant: "ratrig_ratos",
@@ -616,6 +645,7 @@ describe("PrinterSetupForm", () => {
     await userEvent.type(url, "http://printer:7125");
     await userEvent.click(add);
     expect(JSON.parse(requestsWithMethod("POST")[0]!.body)).toEqual({
+      operator_release_required: true,
       name: "AD5X",
       provider: "moonraker",
       moonraker_url: "http://printer:7125",

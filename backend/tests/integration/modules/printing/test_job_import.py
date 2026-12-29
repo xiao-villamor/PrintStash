@@ -27,6 +27,7 @@ from app.db.models import (
     FileRevisionStatus,
     FileType,
     Model,
+    OperatorGateState,
     Printer,
     PrinterProvider,
     PrintFailure,
@@ -60,7 +61,7 @@ from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.production_costing import JobCostRates
 from tests.containers import fresh_postgres_database
-from tests.factories import build_filament_profile
+from tests.factories import build_filament_profile, build_print_job
 
 FIRST_START = 1_700_000_000.25
 FIRST_END = FIRST_START + 600
@@ -808,6 +809,46 @@ class TestPrinterWideImport:
             "mystery.gcode",
         )
         assert job.artifact_evidence == "metadata_only"
+
+    def test_a_run_only_history_knows_holds_no_bed(self, db_session, printer):
+        """Its part may have been taken off long ago."""
+        printer.operator_release_required = True
+        db_session.commit()
+
+        _sync(db_session, printer, [_provider_run(filename="mystery.gcode")])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.operator_gate_state is OperatorGateState.NOT_REQUIRED
+
+    def test_history_ending_an_open_run_started_there_holds_no_bed(
+        self, db_session, printer
+    ):
+        """History can close a run months after somebody cleared the bed."""
+        printer.operator_release_required = True
+        file_id, _model_id = ensure_unattributed_artifact(db_session)
+        build_print_job(
+            db_session,
+            db_session.get_one(File, file_id),
+            printer=printer,
+            source="external",
+            state=PrintJobState.PRINTING,
+            remote_filename="mystery.gcode",
+            provider_job_id="9",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+        )
+
+        _sync(
+            db_session,
+            printer,
+            [_provider_run(run_id="9", filename="mystery.gcode")],
+        )
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.state, job.operator_gate_state) == (
+            PrintJobState.COMPLETED,
+            OperatorGateState.NOT_REQUIRED,
+        )
 
     def test_keeps_the_spools_an_unattributed_run_reported(self, db_session, printer):
         run = _provider_run(

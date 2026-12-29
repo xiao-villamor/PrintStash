@@ -692,7 +692,7 @@ def _complete_recorded(
             job.retryable = True
         dispatch_leases.release(session, job.id)
         if not (vanished and dispatch_leases.bed_used_since(session, job)):
-            dispatch_leases.hold_bed(job, printer)
+            dispatch_leases.hold_bed(job, printer, seen_running=False)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
         elif printer.provider is PrinterProvider.MOONRAKER:
