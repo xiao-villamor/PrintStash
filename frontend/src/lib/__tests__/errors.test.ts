@@ -52,6 +52,16 @@ describe("getErrorMessage for print commands", () => {
   });
 });
 
+describe("getErrorMessage for a file the printer could not find", () => {
+  it.each([["printer_file_not_visible", "does not see this file yet"]])(
+    "explains %s",
+    (code, words) => {
+      expect(getErrorMessage(code)).toContain(words);
+      expect(getErrorMessage(code)).toContain("nothing was started");
+    },
+  );
+});
+
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
     expect(new ApiError(401, "not_authenticated", "").isAuthError).toBe(true);

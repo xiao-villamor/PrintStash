@@ -30,12 +30,14 @@ from .models import (
     CHAMBER_SENSOR,
     Capability,
     ElegooCentauriConfig,
+    FileRefusal,
     PrintArtifactFormat,
     PrinterConfig,
     PrinterSnapshot,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    StartRefusal,
     progress_fraction,
     remaining_minutes,
     telemetry_counter,
@@ -53,6 +55,18 @@ class _StartOutcomeUnknown(ElegooCentauriError):
     def __init__(self) -> None:
         super().__init__("dispatch_outcome_unknown", code="dispatch_outcome_unknown")
 
+
+class _FileNotVisible(ElegooCentauriError):
+    def __init__(self) -> None:
+        super().__init__(FileRefusal.NOT_VISIBLE, code=FileRefusal.NOT_VISIBLE)
+
+
+# How each model answers a start for a file it cannot find, as Elegoo's SDK
+# (elegoo-link) names them: SDCP_PRINT_CTRL_ACK_NOT_FOUND and PRINT_FILE_NOT_FOUND.
+_CARBON_FILE_NOT_FOUND = 2
+_CARBON_2_FILE_NOT_FOUND = 1021
+_FILE_VISIBLE_RETRIES = 5
+_FILE_VISIBLE_WAIT_S = 2.0
 
 # Allow time for pycentauri's fallback status poll before declaring an outage.
 _STATUS_UPDATE_TIMEOUT = 30.0
@@ -327,22 +341,21 @@ def _sdcp_data(message: object) -> Mapping[str, Any]:
     return data if isinstance(data, Mapping) else {}
 
 
-def _is_cc2_refusal(error: Exception) -> bool:
-    """Whether the Carbon 2 answered the request itself with an error code.
+def _cc2_refusal(error: Exception) -> int | None:
+    """The error code the Carbon 2 answered the request itself with, if it did.
 
     pycentauri exposes a rejected start through the error text for method 1020.
     Unrecognized replies leave the outcome uncertain.
     """
-    return (
-        isinstance(error, PrinterError)
-        and re.fullmatch(r"CC2 method 1020 returned error_code=[1-9][0-9]*", str(error))
-        is not None
+    answer = isinstance(error, PrinterError) and re.fullmatch(
+        r"CC2 method 1020 returned error_code=([1-9][0-9]*)", str(error)
     )
+    return int(answer[1]) if answer else None
 
 
-def _acknowledges_start(reply: object) -> bool:
+def _start_ack(reply: object) -> int | None:
     ack = _sdcp_data(reply).get("Ack")
-    return isinstance(ack, int) and not isinstance(ack, bool) and ack == 0
+    return ack if type(ack) is int else None
 
 
 def _carbon_2_run_changed(previous: Mapping[str, Any], incoming: object) -> bool:
@@ -701,8 +714,38 @@ class ElegooCentauriClient:
         self._unsupported()
 
     async def start(self, remote_filename: str) -> dict[str, Any]:
+        """Start an uploaded file, giving the printer time to find it.
+
+        Only "file not found" is asked again, since it proves that nothing began.
+        """
+        for _ in range(_FILE_VISIBLE_RETRIES):
+            try:
+                return await self._start_once(remote_filename)
+            except _FileNotVisible:
+                await asyncio.sleep(_FILE_VISIBLE_WAIT_S)
+                await self._require_still_free()
+        return await self._start_once(remote_filename)
+
+    async def _require_still_free(self) -> None:
+        """Refuse a repeated start once somebody else has used the printer."""
+        try:
+            state = (await self.query_snapshot()).state
+        except ElegooCentauriError as exc:
+            raise ElegooCentauriError(
+                StartRefusal.NO_ANSWER, code=StartRefusal.NO_ANSWER
+            ) from exc
+        if state in _BUSY_STATES:
+            raise ElegooCentauriError(StartRefusal.BUSY, code=StartRefusal.BUSY)
+        if state == "unknown":
+            raise ElegooCentauriError(
+                StartRefusal.NOT_READY, code=StartRefusal.NOT_READY
+            )
+
+    async def _start_once(self, remote_filename: str) -> dict[str, Any]:
+        carbon_2 = self.model == "elegoo_centauri_carbon_2"
+
         async def start_print(connection: _CentauriConnection) -> None:
-            if self.model != "elegoo_centauri_carbon_2":
+            if not carbon_2:
                 await connection.wait_for_mainboard()
             action = cast(AsyncAction, connection.start_print)
             try:
@@ -714,10 +757,16 @@ class ElegooCentauriClient:
                     timelapse=False,
                 )
             except Exception as exc:
-                if self.model == "elegoo_centauri_carbon_2" and _is_cc2_refusal(exc):
+                refusal = _cc2_refusal(exc) if carbon_2 else None
+                if refusal == _CARBON_2_FILE_NOT_FOUND:
+                    raise _FileNotVisible() from exc
+                if refusal is not None:
                     raise
                 raise _StartOutcomeUnknown() from exc
-            if not _acknowledges_start(reply):
+            ack = _start_ack(reply)
+            if not carbon_2 and ack == _CARBON_FILE_NOT_FOUND:
+                raise _FileNotVisible()
+            if ack != 0:
                 raise _StartOutcomeUnknown()
 
         await self._with_connection(True, start_print)

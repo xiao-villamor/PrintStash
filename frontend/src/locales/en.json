@@ -6,6 +6,7 @@
   "bambu_command_outcome_unknown": "The printer did not confirm the command. Check the printer before you try again.",
   "printer_command_in_progress": "The printer is still working on another command. Wait for it to finish.",
   "printer_command_unconfirmed": "The printer did not confirm the command in time. Look at the printer before you send it again.",
+  "printer_file_not_visible": "The printer does not see this file yet, so nothing was started. Try again in a moment.",
   "bambu_state_unknown": "The printer has not reported its state, so nothing was sent. Try again in a moment.",
   "bambu_developer_mode_off": "Developer Mode is off on the printer, so PrintStash can only watch.",
   "bambu_not_printing": "The printer is not printing, so nothing was sent.",

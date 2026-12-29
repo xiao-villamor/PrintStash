@@ -1232,7 +1232,13 @@ support is documented separately below.
 
 If the start reply is lost, PrintStash keeps the printer reserved. A Carbon
 reply must include the integer `0` in `Ack` to confirm a start.
-An unexpected acknowledgement leaves the outcome uncertain. Check the
+Right after an upload the printer can answer that it cannot find the file
+(`Ack` `2` on the Carbon, error `1021` on the Carbon 2, both named in Elegoo's
+own SDK). Nothing began, so PrintStash checks that the printer is still free and
+asks again, up to five more times two seconds apart. After that the job fails
+with that reason, and you can retry it. This wait has not been tried on a printer.
+
+Any other unexpected acknowledgement leaves the outcome uncertain. Check the
 printer before using **Resolve print outcome** in the queue’s **Recent**
 view. An idle printer may already have finished the print.
 

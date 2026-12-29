@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from printstash_core.printers import (
+    FileRefusal,
     LastRun,
     ProviderCapabilities,
     ProviderError,
@@ -93,6 +94,7 @@ def proves_no_start(code: str) -> bool:
             START_OPTION_UNSUPPORTED,
         }
         or code in StartRefusal
+        or code in FileRefusal
         or code in CommandRefusal
     )
 
