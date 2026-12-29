@@ -4,38 +4,32 @@ import { Button } from "@/components/ui/button";
 import { MarkdownView } from "@/components/markdown-view";
 import { translate } from "@/lib/locale";
 import { revisionStatusLabel } from "@/components/model-detail/presentation";
-import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useParams } from "@tanstack/react-router";
-import { Box, Download, Layers, Loader2 } from "lucide-react";
+import { Box, Layers, Loader2 } from "lucide-react";
 
-import type { STLViewerControls, ViewerDisplayMode } from "@/components/stl-viewer";
-import { getAssetUrl } from "@/lib/api";
+import { SharedFileCard } from "@/components/shared-file-card";
+import { MeshDisplayControls, SharedMesh } from "@/components/shared-mesh";
+import { MESH_TYPES, previewButtonClass, useMeshDisplay } from "@/lib/mesh-display";
 import { sharedDownloadUrl, sharedGcodeUrl, sharedStlUrl } from "@/lib/api/share";
-import { formatBytes, formatDuration } from "@/lib/format";
+import { formatDuration } from "@/lib/format";
 import { PublicFileRead } from "@/types";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { parseApiError } from "@/lib/errors";
 import { sharedModelOptions } from "@/lib/queries/share";
 import { PageFailure } from "@/components/page-failure";
-import { MeshPreviewGate } from "@/components/mesh-preview-gate";
 import { meshLoadPolicy } from "@/lib/mesh-load-policy";
-import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
+import { preloadMeshPreview } from "@/components/stl-viewer-preload";
 import { getPublicDerivedBlob, getPublicDerivedText } from "@/lib/api/request";
 
 const GcodeViewer = lazy(() =>
   import("@/components/gcode-viewer").then((m) => ({ default: m.GcodeViewer })),
 );
 
-const MESH_TYPES = new Set(["stl", "3mf", "obj", "glb", "gltf", "ply", "3dm", "fbx", "step"]);
-const DISPLAY_MODES: readonly ViewerDisplayMode[] = ["solid", "xray", "wireframe"];
 type ShareViewerMode = "model" | "gcode";
-const previewButtonClass =
-  "flex-1 px-2 aria-pressed:bg-accent aria-pressed:text-accent-foreground max-xl:min-h-11 pointer-coarse:min-h-11";
-
 function value(value: string | number | null | undefined, suffix = "") {
   if (value === null || value === undefined || value === "") return "—";
   return `${value}${suffix}`;
@@ -69,9 +63,7 @@ function ShareContent({ token }: { token: string }) {
   const query = useQuery(sharedModelOptions(token));
   const model = query.isError ? undefined : query.data;
   const [viewerMode, setViewerMode] = useState<ShareViewerMode>("model");
-  const [displayMode, setDisplayMode] = useState<ViewerDisplayMode>("solid");
-  const [showGrid, setShowGrid] = useState(true);
-  const viewerControls = useRef<STLViewerControls | null>(null);
+  const display = useMeshDisplay();
 
   useEffect(() => {
     document.title = model
@@ -210,47 +202,7 @@ function ShareContent({ token }: { token: string }) {
                 <Layers className="size-4" aria-hidden /> G-code
               </Button>
             </div>
-            {activeViewerMode === "model" && (
-              <div className="flex flex-wrap items-center gap-1.5 max-sm:w-full">
-                <div className="flex flex-auto rounded-md border border-border bg-muted p-0.5">
-                  {DISPLAY_MODES.map((mode) => (
-                    <Button
-                      key={mode}
-                      type="button"
-                      variant="ghost"
-                      aria-pressed={displayMode === mode}
-                      onClick={() => setDisplayMode(mode)}
-                      className={previewButtonClass}
-                    >
-                      {mode === "wireframe"
-                        ? uiText("Wire")
-                        : mode === "xray"
-                          ? uiText("X-Ray")
-                          : uiText("Solid")}
-                    </Button>
-                  ))}
-                </div>
-                <div className="flex flex-auto gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    aria-pressed={showGrid}
-                    onClick={() => setShowGrid((current) => !current)}
-                    className={previewButtonClass}
-                  >
-                    {uiText("Grid")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => viewerControls.current?.fit()}
-                    className={previewButtonClass}
-                  >
-                    {uiText("Fit")}
-                  </Button>
-                </div>
-              </div>
-            )}
+            {activeViewerMode === "model" && <MeshDisplayControls display={display} />}
           </div>
           <div
             className={
@@ -275,33 +227,15 @@ function ShareContent({ token }: { token: string }) {
                 />
               </Suspense>
             ) : activeViewerMode === "model" && meshFile ? (
-              <Suspense
-                fallback={
-                  <div className="flex h-full items-center justify-center">
-                    <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
-                  </div>
-                }
-              >
-                <MeshPreviewGate
-                  key={meshFile.id}
-                  sizeBytes={meshFile.size_bytes}
-                  posterUrl={null}
-                  posterAlt={model.name}
-                >
-                  <STLViewer
-                    url={getAssetUrl(sharedStlUrl(token, meshFile.id))}
-                    meshUrl={meshFile.viewer_mesh_url}
-                    look={model.preview_look}
-                    previewFetcher={getPublicDerivedBlob}
-                    onControlsReady={(api) => {
-                      viewerControls.current = api;
-                    }}
-                    displayMode={displayMode}
-                    showGrid={showGrid}
-                    screenshotName={model.name}
-                  />
-                </MeshPreviewGate>
-              </Suspense>
+              <SharedMesh
+                key={meshFile.id}
+                display={display}
+                stlUrl={sharedStlUrl(token, meshFile.id)}
+                meshUrl={meshFile.viewer_mesh_url}
+                sizeBytes={meshFile.size_bytes}
+                look={model.preview_look}
+                name={model.name}
+              />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-on-surface-variant">
                 <Box className="h-8 w-8" />
@@ -391,16 +325,14 @@ function ShareContent({ token }: { token: string }) {
             {uiText("Files ({value1})", { value1: String(model.files.length ?? "") })}
           </h2>
           {model.files.map((f) => (
-            <div
+            <SharedFileCard
               key={f.id}
-              className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3"
+              name={f.original_filename}
+              type={f.file_type}
+              sizeBytes={f.size_bytes}
+              triangles={f.triangle_count}
+              downloadUrl={model.allow_download ? sharedDownloadUrl(token, f.id) : null}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 text-field">{f.original_filename}</span>
-                <span className="font-mono text-xs uppercase text-on-surface-variant shrink-0">
-                  {f.file_type}
-                </span>
-              </div>
               {f.file_type === "gcode" && (
                 <div className="mt-1 flex items-center gap-1 font-mono text-xs uppercase tracking-wider text-on-surface-variant">
                   <Layers className="h-3 w-3" />
@@ -408,26 +340,7 @@ function ShareContent({ token }: { token: string }) {
                   {f.is_recommended ? uiText(" · Recommended") : ""}
                 </div>
               )}
-              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-xs text-on-surface-variant">
-                  {formatBytes(f.size_bytes)}
-                  {f.triangle_count
-                    ? uiText(" · {value1} tris", {
-                        value1: String(f.triangle_count.toLocaleString(currentLocale())),
-                      })
-                    : ""}
-                </span>
-                {model.allow_download && (
-                  <a
-                    href={getAssetUrl(sharedDownloadUrl(token, f.id))}
-                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-field font-medium text-primary hover:underline"
-                  >
-                    <Download className="size-4" aria-hidden />
-                    {uiText(" Download")}
-                  </a>
-                )}
-              </div>
-            </div>
+            </SharedFileCard>
           ))}
           {!model.allow_download && (
             <p className="font-mono text-xs text-on-surface-variant/70">

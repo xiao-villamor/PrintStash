@@ -1484,6 +1484,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (url.pathname === "/api/v1/print-requests/summary") {
+    sendJson(res, { visible: false, open: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/inbox/count") {
     sendJson(res, state.inboxCaptured && !state.inboxImported ? 1 : 0);
     return;

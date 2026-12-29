@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Layers,
   LogOut,
+  MessageSquareText,
   Monitor,
   Moon,
   Sun,
@@ -23,6 +24,7 @@ import { useRouter, useSearchParams } from "@/lib/navigation";
 import { APP_VERSION } from "@/lib/app-version";
 import { cn } from "@/lib/utils";
 import { uiText } from "@/lib/locale";
+import { usePrintRequestSummary } from "@/lib/queries/print-request-summary";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
 import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
 import { FilamentSpool } from "@/components/ui/filament-spool";
@@ -65,9 +67,12 @@ export function WorkspaceMenu({
   const statistics = { href: "/statistics", text: t("nav.statistics"), icon: BarChart3 };
   const guide = { href: "/getting-started", text: t("nav.gettingStarted"), icon: Compass };
   const settings = { href: "/settings", text: t("nav.settings"), icon: Settings };
+  const requests = { href: "/requests", text: t("requests.title"), icon: MessageSquareText };
+  const { data: received } = usePrintRequestSummary(mobile);
   const materials = { href: "/materials", text: t("nav.materials"), icon: FilamentSpool };
   const items = mobile
     ? [
+        ...(received?.visible ? [requests] : []),
         ...(isAdmin ? [materials] : []),
         ...(printersInQuickAccess ? [profiles] : []),
         ...(isAdmin ? [statistics] : []),

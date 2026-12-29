@@ -654,6 +654,7 @@ export type JobKind =
   | "search.index"
   | "search.project"
   | "search.repair"
+  | "sharing.request_retention"
   | "similarity.analyze"
   | "similarity.verify"
   | "sources.scan"

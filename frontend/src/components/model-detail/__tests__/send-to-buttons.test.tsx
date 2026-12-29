@@ -194,7 +194,9 @@ interface PanelOptions {
   preselectPlate?: number;
   onDelivered?: (fileId: number, message: string) => void;
   onOpenChange?: (open: boolean) => void;
+  onJobs?: (jobIds: number[]) => void;
   initialDeliveryMode?: "send" | "queue";
+  initialCopies?: number;
   open?: boolean;
   preselectPrinterId?: number;
   /** Slicer metadata on the single G-code revision the panel offers. */
@@ -220,6 +222,7 @@ function renderPanel({
   preselectFileId = preselectPlate === undefined ? undefined : 42,
   onDelivered,
   onOpenChange,
+  onJobs,
   metadata = null,
   spools,
   readSpools = false,
@@ -230,6 +233,7 @@ function renderPanel({
   files,
   printers = [printer],
   initialDeliveryMode = "send",
+  initialCopies,
   open,
   preselectPrinterId,
   materialStates = [],
@@ -260,6 +264,8 @@ function renderPanel({
             commands={commands}
             onDelivered={onDelivered}
             onOpenChange={onOpenChange}
+            onJobs={onJobs}
+            initialCopies={initialCopies}
             preselectFileId={currentFileId}
             preselectPlate={preselectPlate}
             initialDeliveryMode={initialDeliveryMode}
@@ -1166,6 +1172,29 @@ describe("SendToQueue", () => {
         requestId,
       ),
     );
+  });
+
+  it("queues the copies it was opened with", async () => {
+    const onJobs = vi.fn<(jobIds: number[]) => void>();
+    createFleetBatch.mockResolvedValueOnce({
+      ...queuedBatch,
+      jobs: [queuedJob, { ...queuedJob, id: 2 }],
+    });
+    renderPanel({ open: true, initialDeliveryMode: "queue", initialCopies: 2, onJobs });
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(onJobs).toHaveBeenCalledExactlyOnceWith([1, 2]));
+    expect(createFleetBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ quantity: 2 }),
+      requestId,
+    );
+  });
+
+  it("reports the job of a direct send", async () => {
+    const onJobs = vi.fn<(jobIds: number[]) => void>();
+    sendToPrinter.mockResolvedValue(queuedJob);
+    renderPanel({ open: true, onJobs });
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await waitFor(() => expect(onJobs).toHaveBeenCalledExactlyOnceWith([1]));
   });
 
   it.each(["queue", "batch", "send"] as const)(

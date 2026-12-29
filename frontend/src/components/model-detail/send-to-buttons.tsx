@@ -152,8 +152,10 @@ export function SendToButtons({
   compact = false,
   showPrinterStatus = true,
   initialDeliveryMode = "send",
+  initialCopies = 1,
   dialogTitle,
   onDelivered,
+  onJobs,
 }: {
   modelName?: string;
   gcodeFiles: Pick<
@@ -179,9 +181,13 @@ export function SendToButtons({
   compact?: boolean;
   showPrinterStatus?: boolean;
   initialDeliveryMode?: "send" | "queue";
+  /** How many copies the queue form starts with. */
+  initialCopies?: number;
   /** Matches the entry action that opened the composer, e.g. "Prepare print". */
   dialogTitle?: string;
   onDelivered?: (fileId: number, message: string) => void;
+  /** Told every job a delivery made, also when some of its printers refused. */
+  onJobs?: (jobIds: number[]) => void;
 }) {
   const locale = useUiLocale();
   const preparingModel = onDelivered !== undefined;
@@ -261,7 +267,7 @@ export function SendToButtons({
     preparingModel ? "manual" : "least_busy",
   );
   const routingStrategy = user?.is_superuser ? requestedStrategy : "manual";
-  const [copies, setCopies] = useState("1");
+  const [copies, setCopies] = useState(String(initialCopies));
   const quantity = Number(copies);
   const validQuantity = Number.isSafeInteger(quantity) && quantity > 0;
   const copiesErrorId = useId();
@@ -677,6 +683,7 @@ export function SendToButtons({
         requestKeys.settle();
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
+        onJobs?.(rows.map((row) => row.id));
         const closesDraft = latestDraft.current === submittedDraft;
         if (choice?.spool_selection_target)
           void refreshReservations(commandClient, session, closesDraft ? preview : undefined);
@@ -753,6 +760,7 @@ export function SendToButtons({
 
       requireSessionVersion(session);
       const successes = results.filter((result) => result.status === "fulfilled");
+      if (successes.length > 0) onJobs?.(successes.map(({ value }) => value.job.id));
       const failures = results
         .map((result, index) => ({ result, printer: selectedPrinters[index] }))
         .filter(

@@ -19,11 +19,11 @@ import { readStartupManifest, STARTUP_PRELOAD_PATH } from "./startup-preload.ts"
 /** Kibibytes each entry screen may download compressed, by a URL that opens it. */
 export const STARTUP_BUDGETS_KIB = {
   // The Library, the screen a workshop opens most.
-  "/": 518,
+  "/": 519,
   // A Model's page, opened from a link, before its 3D preview's own code.
-  "/models/1": 627,
+  "/models/1": 629,
   // A shared Model, opened by someone with no account.
-  "/share/token": 462,
+  "/share/token": 463,
 } as const satisfies Readonly<Record<string, number>>;
 const NGINX_GZIP_LEVEL = 5;
 

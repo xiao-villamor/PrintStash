@@ -421,6 +421,16 @@ const ERROR_MESSAGES = {
   backup_deletion_pending: "maintenance.backupDeletionPending",
   backup_remote_delete_unverified:
     "This remote backup changed or couldn't be verified, so it was not deleted.",
+  // Shared collections and print requests
+  subcollection_share_denied: "requests.error.subcollections",
+  requests_disabled: "requests.error.disabled",
+  too_many_open_requests: "requests.error.tooMany",
+  rate_limited: "requests.error.rateLimited",
+  print_request_not_found: "requests.error.gone",
+  print_request_already_decided: "requests.error.decided",
+  print_request_not_accepted: "requests.error.unlinked",
+  print_job_not_for_request: "requests.error.unlinked",
+  print_job_already_linked: "requests.error.unlinked",
   // General
   duplicate_slug: "An item with that name already exists.",
   network_unreachable: "Couldn't reach the server. Check that PrintStash is running and try again.",
