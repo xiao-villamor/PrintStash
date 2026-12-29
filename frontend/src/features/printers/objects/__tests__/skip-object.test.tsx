@@ -151,6 +151,12 @@ describe("SkipObject", () => {
     ).toBeVisible();
   });
 
+  it("says that it is reading while the printer answers", async () => {
+    show({ routes: { [LIST]: () => new Promise<Response>(() => {}) } });
+    const list = await openList();
+    expect(list.getByRole("status")).toHaveTextContent("Reading the objects from the printer…");
+  });
+
   it("offers another read when the list does not arrive", async () => {
     show({ routes: { [LIST]: json({ detail: "printer_not_printing" }, 409) } });
     const list = await openList();

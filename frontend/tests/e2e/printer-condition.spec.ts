@@ -131,7 +131,7 @@ test.describe("Printer condition", () => {
     );
     const facts = page.getByRole("region", { name: "This printer" });
     await expect(facts).toContainText("01.08.02.00");
-    await expect(facts).toContainText("Off: PrintStash can only watch");
+    await expect(facts).toContainText("Off: no control over prints");
     await keepCapture(page, info, "printing-with-faults");
     await facts.scrollIntoViewIfNeeded();
     await keepCapture(page, info, "four-ams-units");

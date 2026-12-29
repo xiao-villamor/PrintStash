@@ -29,9 +29,9 @@ describe("ThisPrinter", () => {
     expect(section.getByText("On")).toBeVisible();
   });
 
-  it("says that without Developer Mode it can only watch", async () => {
+  it("says that without Developer Mode it cannot control prints", async () => {
     renderApp(<ThisPrinter printer={bambu} snapshot={{ device: { developer_mode: "off" } }} />);
-    expect(await screen.findByText("Off: PrintStash can only watch")).toBeVisible();
+    expect(await screen.findByText("Off: no control over prints")).toBeVisible();
   });
 
   it("copies the serial number", async () => {

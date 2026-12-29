@@ -60,7 +60,7 @@
   "device.serial": "Serial number",
   "device.address": "Address",
   "device.on": "On",
-  "device.off": "Off: PrintStash can only watch",
+  "device.off": "Off: no control over prints",
   "device.unknown": "Not reported",
   "device.copy": "Copy {label}",
   "wifi.strong": "Strong",
