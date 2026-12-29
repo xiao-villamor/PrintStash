@@ -44,10 +44,19 @@ function hasOwnActions(tab: PrinterTab, printer: PrinterRead) {
   );
 }
 
+/** A Bambu keeps showing a failed print until the next one, also once its fault is gone. */
+function isOnlyTheLastResult(
+  { provider }: Pick<PrinterRead, "provider">,
+  { faults }: PrinterTelemetry["snapshot"],
+) {
+  return provider === "bambu_lan" && faults?.active.length === 0;
+}
+
 function headingStatus(
-  saved: PrinterStatus,
+  printer: PrinterRead,
   { state, snapshot }: PrinterTelemetry,
 ): PrinterBadgeStatus {
+  const saved: PrinterStatus = printer.status;
   if (state === "offline") return "offline";
   if (state === "lost") return "unknown";
   if (state === "waiting") return saved;
@@ -71,8 +80,9 @@ function headingStatus(
     case "complete":
     case "cancelled":
       return "ready";
-    case "attention":
     case "error":
+      return isOnlyTheLastResult(printer, snapshot) ? "ready" : "error";
+    case "attention":
     case "failed":
       return "error";
     case "shutdown":
@@ -112,7 +122,7 @@ export function PrinterHeading({
           title={printer.name}
           description={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <PrinterStatusBadge status={headingStatus(printer.status, telemetry)} />
+              <PrinterStatusBadge status={headingStatus(printer, telemetry)} />
               {providerLabel(printer)} · {connection}
             </span>
           }
