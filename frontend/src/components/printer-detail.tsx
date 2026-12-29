@@ -73,14 +73,13 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   useUiLocale();
   const auth = useRequireAuth();
   const requestedTab = useSearchParams().get("tab");
-  const resources = usePrinterResources(
-    printerId,
-    initialPrinter,
-    requestedTab === "config" || requestedTab === "diagnostics" ? requestedTab : null,
-  );
+  const cameras = usePrinterCameras(printerId, auth.isAuthenticated);
+  const resources = usePrinterResources(printerId, initialPrinter, {
+    inspection: requestedTab === "config" || requestedTab === "diagnostics" ? requestedTab : null,
+    photographsFinish: cameras.photographsFinish,
+  });
   const { printer, jobs, files } = resources;
   const telemetry = usePrinterTelemetry(printer);
-  const cameras = usePrinterCameras(printerId, auth.isAuthenticated);
   const tabs = usePrinterTabs(printer, cameras);
   const machine = usePrinterMachine(printerId, printer, tabs.active === "status");
   const work = usePrinterWork(printerId, telemetry.snapshot, resources);

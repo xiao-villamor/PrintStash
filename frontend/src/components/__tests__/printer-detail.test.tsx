@@ -2623,6 +2623,27 @@ describe("PrinterDetailPage", () => {
       expect(current.getByText("15%", { exact: true })).toBeVisible();
     });
 
+    it("asks how the last print came out until the next one starts", async () => {
+      const last = aPrintJob({
+        id: 5,
+        printer_id: 4,
+        remote_filename: "bracket.gcode",
+        state: "completed",
+        finished_at: "2026-01-01T00:01:00Z",
+        finish_photo_id: 12,
+        can_review: true,
+      });
+      renderPrinter({ routes: { "GET /api/v1/printers/4/jobs": json([last]) } });
+      const current = within(await screen.findByRole("region", { name: "Current job" }));
+
+      await pushSnapshot({ print_stats: { state: "standby" } });
+      expect(await current.findByRole("group", { name: "Did it come out well?" })).toBeVisible();
+      expect(current.getByRole("button", { name: /^Open the photo of/ })).toBeVisible();
+
+      await pushUpdate({ print_stats: { state: "printing", filename: "next.gcode" } });
+      expect(current.queryByRole("group", { name: "Did it come out well?" })).toBeNull();
+    });
+
     it("uses a different file reported by the printer instead of the managed filename", async () => {
       const managed = aPrinterFile({ model_name: "Calibration coupon" });
       renderPrinter({
@@ -4198,6 +4219,7 @@ describe("PrinterDetailPage state lifetimes", () => {
         can_configure_source: false,
         gateway_configured: false,
         sources_enabled: true,
+        photo_on_finish: true,
         cameras: [
           {
             id: "bed",

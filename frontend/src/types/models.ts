@@ -1,3 +1,4 @@
+import type { FailureCategory, PrintOutcomeFields } from "./print-outcomes";
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
@@ -249,18 +250,7 @@ export interface ModelBoundingBoxRead {
   z_mm: number;
 }
 
-export type FailureCategory =
-  | "adhesion"
-  | "spaghetti"
-  | "clog"
-  | "layer_shift"
-  | "filament_runout"
-  | "power_loss"
-  | "firmware_error"
-  | "user_cancelled"
-  | "unknown";
-
-export interface ModelPrintJobRead {
+export interface ModelPrintJobRead extends PrintOutcomeFields {
   id: number;
   printer_id: number | null;
   printer_name: string;

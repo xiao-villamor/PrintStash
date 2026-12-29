@@ -25,6 +25,7 @@ import {
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
@@ -745,6 +746,7 @@ export function PrintHistorySection({
                       />
                       {job.production_cost && <PrintJobCost cost={job.production_cost} />}
                       <PrintJobSpools planned={job.planned_spools} reported={job.reported_spools} />
+                      <PrintReviewControl job={job} modelId={modelId} variant="compact" />
                       {job.failure_category && (
                         <PrintFailureCategoryControl
                           jobId={job.id}
@@ -758,6 +760,10 @@ export function PrintHistorySection({
                         </p>
                       )}
                     </div>
+                    <PrintPhoto
+                      photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
+                      className="w-28"
+                    />
                   </article>
                 );
               })

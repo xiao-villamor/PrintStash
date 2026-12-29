@@ -3,7 +3,12 @@ import "@testing-library/jest-dom/vitest";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { PrinterFiles, PrinterJobHistory } from "@/components/printer-file-history";
+import {
+  PrinterFiles,
+  PrinterJobHistory,
+  PrinterRecentRuns,
+} from "@/components/printer-file-history";
+import { printerArtifactInventory } from "@/features/printers/artifact-identity";
 import { printerKeys } from "@/features/printers/queries";
 import {
   aModel,
@@ -270,7 +275,76 @@ describe("Printer files", () => {
   });
 });
 
+const answered = aPrintJob({
+  ...completed,
+  finish_photo_id: 12,
+  can_review: true,
+  review: { verdict: "bad", failure_category: "spaghetti", reviewed_at: started },
+});
+
+describe("PrinterRecentRuns", () => {
+  it("asks in place only about the last print", () => {
+    const earlier = { ...completed, can_review: true };
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[{ ...earlier, id: 8, finished_at: "2026-01-01T04:00:00Z" }, earlier]}
+        inventory={printerArtifactInventory([file])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    const [last, before] = screen.getAllByRole("listitem");
+    expect(within(last!).getByRole("group", { name: "Did it come out well?" })).toBeVisible();
+    expect(within(before!).getByRole("button", { name: "Did it come out well?" })).toBeVisible();
+  });
+});
+
 describe("Printer Jobs", () => {
+  it("shows the photo of a print large from its row", async () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[answered, external]} />);
+    const table = within(screen.getByRole("table", { name: "Print history" }));
+    expect(table.getAllByRole("button", { name: /^Open the photo/ })).toHaveLength(1);
+
+    await userEvent.click(
+      table.getByRole("button", { name: "Open the photo of Thermal calibration coupon" }),
+    );
+
+    expect(screen.getByRole("dialog", { name: "Thermal calibration coupon" })).toBeVisible();
+  });
+
+  it("keeps the printer's outcome beside a bad answer", () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[answered]} />);
+
+    const table = within(screen.getByRole("table", { name: "Print history" }));
+    expect(table.getByRole("cell", { name: "Completed Came out badly · Spaghetti" })).toBeVisible();
+  });
+
+  it("asks about the print named in the address", () => {
+    renderApp(
+      <PrinterJobHistory
+        printer={printer}
+        files={[file]}
+        jobs={[external, { ...completed, can_review: true }]}
+      />,
+      { at: "/printers/4?tab=jobs&job=7" },
+    );
+
+    const inspector = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(inspector.getByText("Run #7", { exact: false })).toBeVisible();
+    expect(inspector.getByRole("group", { name: "Did it come out well?" })).toBeVisible();
+  });
+
+  it("reads a linked print that is older than the list", async () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[external]} />, {
+      at: "/printers/4?tab=jobs&job=7",
+      routes: { "GET /api/v1/printers/4/jobs?job_id=7": json([completed]) },
+    });
+
+    const inspector = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(await inspector.findByText("Run #7", { exact: false })).toBeVisible();
+  });
+
   it("uses the German noun for the print history column", () => {
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed]} />, {
       locale: "de",

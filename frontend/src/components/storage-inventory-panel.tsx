@@ -290,6 +290,7 @@ export function StorageInventoryPanel() {
     ["stl", t("STL files")],
     ["3mf", t("3MF files")],
     ["thumbnail", t("Preview images")],
+    ["print_photo", t("Print photos")],
     ["artifact_derivative", t("Generated views and details")],
     ["stl_cache", t("Generated STL files")],
     ["staging", t("Temporary uploads")],

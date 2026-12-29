@@ -77,6 +77,38 @@ codec combinations depend on the FFmpeg build, devices and drivers. Test each
 selected combination before relying on it. The stock CUDA and V4L2 M2M
 templates are intended for H.264. See the [go2rtc FFmpeg guide](https://github.com/AlexxIT/go2rtc/tree/v1.9.15/internal/ffmpeg).
 
+## Photo when a print ends
+
+A printer with an enabled camera keeps one photo from its primary camera each
+time a print completes or fails. Turn it off under **Settings → Cameras → Photo
+when a print ends**. PrintStash photographs prints that it sees end: a print
+that ends while PrintStash is stopped or the printer is unreachable has no
+photo, and neither does a cancelled one. A camera that does not answer is asked
+again for a few seconds, then the print stays without a photo.
+
+The photo appears with the last job on the printer page, in the printer's
+**Jobs** tab, in the Model's print history and in Statistics. Select it to see
+it large. Seeing it needs camera access to that printer. Photos count as
+storage, are included in backups and are deleted with their print.
+
+A notification channel sends the photo with print completed and print failed
+messages when **Include photo** is on. It is on for new channels and off for
+channels created before this option existed. The message waits up to 20 seconds
+for the photo, then goes out as text. Discord, Telegram and ntfy receive the
+picture. A webhook receives only its description, never the image. Telegram
+captions are limited to 1,024 characters, so a longer message goes out as text.
+
+## Did it come out well?
+
+A printer can only report that a print finished. For a completed print you can
+answer **Yes** or **No**, and with **No** name what went wrong. The question is
+with the last job on the printer page and with each print in the histories, and
+the print link of a notification opens it. Answering needs the Print role on
+that printer. You can change or remove the answer at any time, and an
+unanswered print blocks nothing. A print that came out badly counts as failed
+in [Statistics](statistics.md) and no longer marks its Revision Known Good. The
+job itself still says Completed.
+
 ## Network and media security
 
 Have the vault operator set `VAULT_CAMERA_ALLOWED_NETWORKS` to a
@@ -97,7 +129,8 @@ bundled gateway shares the PrintStash container's network.
 Keep the gateway config read-only and its logging disabled. PrintStash stores
 whole source URLs and credentials encrypted and never returns them in reads.
 
-Snapshots are held only in each API process's bounded five-second cache.
+Snapshots for viewing are held only in each API process's bounded five-second
+cache. The [photo of a finished print](#photo-when-a-print-ends) is stored.
 Direct captures have a five-second timeout. The gateway has up to twelve seconds
 for encoder startup or a keyframe. The viewer requests frames while visible.
 On outages it retains the last

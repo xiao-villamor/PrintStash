@@ -9230,5 +9230,21 @@
   "maintenance.severityAll": "Tous {count}",
   "maintenance.severityCritical": "Graves {count}",
   "maintenance.severityWarning": "Avertissements {count}",
-  "maintenance.severityInfo": "Mineurs {count}"
+  "maintenance.severityInfo": "Mineurs {count}",
+  "Photos of finished prints": "Photos des impressions terminées",
+  "Print photos": "Photos des impressions",
+  "Photo when a print ends": "Photo à la fin d’une impression",
+  "Include photo": "Inclure la photo",
+  "Open the photo of {title}": "Ouvrir la photo de {title}",
+  "Photo of {title} when it ended": "Photo de {title} à la fin de l’impression",
+  "The photo could not be loaded.": "Impossible de charger la photo.",
+  "Did it come out well?": "L’impression est-elle réussie ?",
+  "Came out well": "Réussie",
+  "Came out badly": "Ratée",
+  "What went wrong? (optional)": "Quel a été le problème ? (facultatif)",
+  "Edit answer: {answer}": "Modifier la réponse : {answer}",
+  "Remove answer": "Retirer la réponse",
+  "This print is no longer in the history.": "Cette impression n’est plus dans l’historique.",
+  "Only a completed print can be answered.": "Seule une impression terminée peut recevoir une réponse.",
+  "The pieces confirmed in the build already answer this.": "Les pièces confirmées dans la fabrication y répondent déjà."
 }

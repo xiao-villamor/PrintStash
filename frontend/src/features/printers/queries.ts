@@ -12,6 +12,7 @@ import { ApiError } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import { subscribeEvents } from "@/lib/events";
+import { parseApiInstant } from "@/lib/format";
 import {
   listMaintenanceWindows,
   listMaintenanceLog,
@@ -24,6 +25,7 @@ import {
 
 import {
   getPrinter,
+  getPrinterJob,
   createPrinter,
   deletePrinter,
   listPrinterJobs,
@@ -34,12 +36,13 @@ import {
   deletePrinterFile,
   startPrinterFile,
 } from "@/lib/api/printers";
-import type { PrinterFileRead, PrinterRead, StartPrinterFile } from "@/types";
+import type { PrinterFileRead, PrinterRead, PrintJobRead, StartPrinterFile } from "@/types";
 
 export const printerKeys = {
   all: ["printers"] as const,
   detail: (id: number) => ["printers", id] as const,
   jobs: (id: number) => ["printers", id, "jobs", 50] as const,
+  job: (id: number, jobId: number | null) => ["printers", id, "jobs", "one", jobId] as const,
   files: (id: number) => ["printers", id, "files"] as const,
   diagnostics: (id: number) => ["printers", id, "diagnostics"] as const,
   config: (id: number) => ["printers", id, "config"] as const,
@@ -195,6 +198,30 @@ export function printerJobsOptions(id: number) {
     staleTime: PRINTER_JOBS_STALE_MS,
   });
 }
+export function printerJobOptions(id: number, jobId: number | null) {
+  return queryOptions({
+    queryKey: printerKeys.job(id, jobId),
+    queryFn: ({ signal }) => {
+      if (jobId === null) throw new Error("Print job id is required");
+      return getPrinterJob(id, jobId, { signal });
+    },
+    staleTime: PRINTER_JOBS_STALE_MS,
+  });
+}
+const PHOTO_REFRESH_MS = 3_000;
+const PHOTO_WAIT_MS = 60_000;
+
+function awaitsFinishPhoto(jobs: readonly PrintJobRead[] | undefined, now: number) {
+  return Boolean(
+    jobs?.some((job) => {
+      if (job.finish_photo_id != null) return false;
+      if (job.state !== "completed" && job.state !== "failed") return false;
+      const finished = parseApiInstant(job.finished_at);
+      return finished !== null && now - finished.getTime() < PHOTO_WAIT_MS;
+    }),
+  );
+}
+
 export function printerFilesOptions(id: number) {
   return queryOptions({
     queryKey: printerKeys.files(id),
@@ -221,7 +248,10 @@ export function printerConfigOptions(id: number) {
 export function usePrinterResources(
   id: number,
   initialPrinter: PrinterRead | undefined,
-  inspection: "config" | "diagnostics" | null,
+  {
+    inspection,
+    photographsFinish,
+  }: { inspection: "config" | "diagnostics" | null; photographsFinish: boolean },
 ) {
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
   const [initialSession] = useState(session);
@@ -239,7 +269,12 @@ export function usePrinterResources(
     (detail.error.status === 403 || detail.error.status === 404);
   const allowed = enabled && !accessDenied;
   const printer = allowed ? (detail.data ?? null) : null;
-  const jobs = useQuery({ ...printerJobsOptions(id), enabled: allowed });
+  const jobs = useQuery({
+    ...printerJobsOptions(id),
+    enabled: allowed,
+    refetchInterval: ({ state }) =>
+      photographsFinish && awaitsFinishPhoto(state.data, Date.now()) ? PHOTO_REFRESH_MS : false,
+  });
   const files = useQuery({ ...printerFilesOptions(id), enabled: allowed });
   const canAdmin = allowed && Boolean(printer?.access.can_admin);
   const diagnostics = useQuery({

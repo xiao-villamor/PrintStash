@@ -11,13 +11,15 @@ export function usePrinterCameras(printerId: number, signedIn: boolean) {
   const searchParams = useSearchParams();
   const query = useCameraCatalog(printerId, signedIn);
   const catalog = cameraAccessDenied(query.error) ? undefined : query.data;
+  const canView = Boolean(catalog?.cameras.some((camera) => camera.enabled));
   const [settingsOpen, setSettingsOpen] = useState(
     () => searchParams.get("settings") === "cameras",
   );
   return {
     catalog,
     canManage: catalog?.role === "manage",
-    canView: Boolean(catalog?.cameras.some((camera) => camera.enabled)),
+    canView,
+    photographsFinish: canView && catalog?.photo_on_finish === true,
     settingsOpen,
     setSettingsOpen,
   };

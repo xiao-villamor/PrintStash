@@ -60,6 +60,7 @@ function aChannel(over: Partial<NotificationChannel> = {}): NotificationChannel 
     config_flags: { has_url: true },
     events: ["print_completed", "print_failed"],
     printer_ids: null,
+    include_photo: false,
     last_status: "sent",
     last_failure: null,
     last_failure_http_status: null,
@@ -1119,8 +1120,27 @@ describe("NotificationsPanel", () => {
             config: { url: "https://hooks.example/abc" },
             events: ["print_completed", "print_failed"],
             printer_ids: null,
+            include_photo: true,
           }),
           { signal: expect.any(AbortSignal) },
+        ),
+      );
+    });
+
+    it("turns the photo on for an existing channel", async () => {
+      const { deps } = renderPanel();
+      await userEvent.click(await screen.findByTitle("Edit channel"));
+      const photo = screen.getByRole("switch", { name: "Include photo" });
+      expect(photo).not.toBeChecked();
+
+      await userEvent.click(photo);
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(deps.updateNotificationChannel).toHaveBeenCalledWith(
+          3,
+          { include_photo: true },
+          expect.anything(),
         ),
       );
     });

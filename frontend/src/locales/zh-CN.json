@@ -9116,5 +9116,21 @@
   "maintenance.severityAll": "全部 {count}",
   "maintenance.severityCritical": "严重 {count}",
   "maintenance.severityWarning": "警告 {count}",
-  "maintenance.severityInfo": "轻微 {count}"
+  "maintenance.severityInfo": "轻微 {count}",
+  "Photos of finished prints": "打印完成照片",
+  "Print photos": "打印照片",
+  "Photo when a print ends": "打印结束时拍照",
+  "Include photo": "附带照片",
+  "Open the photo of {title}": "打开 {title} 的照片",
+  "Photo of {title} when it ended": "{title} 打印结束时的照片",
+  "The photo could not be loaded.": "无法加载照片。",
+  "Did it come out well?": "打印效果好吗？",
+  "Came out well": "效果良好",
+  "Came out badly": "效果不佳",
+  "What went wrong? (optional)": "出了什么问题？（可选）",
+  "Edit answer: {answer}": "修改回答：{answer}",
+  "Remove answer": "删除回答",
+  "This print is no longer in the history.": "此打印已不在历史记录中。",
+  "Only a completed print can be answered.": "只能评价已完成的打印。",
+  "The pieces confirmed in the build already answer this.": "打印计划中已确认的零件已说明结果。"
 }

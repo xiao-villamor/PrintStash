@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
+import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { SummaryStrip } from "@/components/statistics/summary-strip";
@@ -256,6 +257,14 @@ function HistoryJobs({
                   {result.data.items.map((job) => (
                     <tr key={job.id} className="border-t align-middle hover:bg-muted/50">
                       <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
+                        <PrintPhoto
+                          photo={finishPhotoOf(
+                            { ...job, finished_at: job.occurred_at },
+                            printerId,
+                            job.filename,
+                          )}
+                          className="float-right ml-3"
+                        />
                         {job.filename}{" "}
                         <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
                       </td>
@@ -266,7 +275,8 @@ function HistoryJobs({
                       <td className="px-2 py-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
-                          {job.failure_category && (
+                          <PrintReviewControl job={job} modelId={null} variant="compact" />
+                          {job.failure_category && !job.review && (
                             <PrintFailureCategoryControl
                               jobId={job.id}
                               category={job.failure_category}

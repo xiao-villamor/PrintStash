@@ -5,6 +5,7 @@ import { CommandReceipt } from "@/components/printer-controls";
 import { PrinterProgress } from "@/components/printer-progress";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { identifyPrintJob } from "@/features/printers/artifact-identity";
+import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import type { printerControlAvailability } from "@/features/printers/controls";
 import { finiteReading } from "@/features/printers/telemetry";
 import { formatDuration, formatNumber } from "@/lib/format";
@@ -173,6 +174,8 @@ export function PrinterCurrentWork({
 }) {
   const { access, capabilities, provider } = printer;
   const bambu = provider === "bambu_lan";
+  const lastTitle = last && identifyPrintJob(last, inventory).title;
+  const lastPhoto = last ? finishPhotoOf(last, last.printer_id, lastTitle ?? "") : null;
   const browseFiles = capabilities.can_list_files && (
     <Button variant="outline" size="xs" onClick={() => tabs.open("files")}>
       {uiText("Browse files")}
@@ -204,8 +207,7 @@ export function PrinterCurrentWork({
           )}
           {!bambu && !activeState && last && (
             <p className="break-words text-xs text-muted-foreground">
-              {uiText("Last job")} · {identifyPrintJob(last, inventory).title} ·{" "}
-              {knownUiText(last.state)}
+              {uiText("Last job")} · {lastTitle} · {knownUiText(last.state)}
             </p>
           )}
         </div>
@@ -229,6 +231,12 @@ export function PrinterCurrentWork({
           )}
         </div>
       </div>
+      {!bambu && !activeState && last && (lastPhoto || last.can_review || last.review) && (
+        <div className="printer-current-work-row flex flex-wrap items-center gap-3">
+          <PrintPhoto photo={lastPhoto} className="w-32" />
+          <PrintReviewControl key={last.id} job={last} modelId={last.model_id} variant="prompt" />
+        </div>
+      )}
       <CommandReceipt receipt={commands.receipts.job} pending={commands.pending === "job"} />
       {activeState && <PrintProgress provider={provider} snapshot={telemetry.snapshot} />}
       <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">

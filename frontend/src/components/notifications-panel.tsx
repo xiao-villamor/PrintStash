@@ -247,6 +247,7 @@ interface DraftFields {
   config: Record<string, string>;
   events: NotificationEvent[];
   printerIds: number[] | null; // null => all printers
+  includePhoto: boolean;
   enabled: boolean;
 }
 
@@ -272,6 +273,7 @@ function draftFromChannel(channel: NotificationChannel): DraftState {
     ),
     events: channel.events,
     printerIds: channel.printer_ids?.length ? channel.printer_ids : null,
+    includePhoto: channel.include_photo,
     enabled: channel.enabled,
   };
 }
@@ -280,6 +282,7 @@ function channelChanges(draft: DraftFields, base: NotificationChannel): Notifica
   const changes: NotificationChannelUpdate = {};
   if (draft.name.trim() !== base.name) changes.name = draft.name.trim();
   if (draft.enabled !== base.enabled) changes.enabled = draft.enabled;
+  if (draft.includePhoto !== base.include_photo) changes.include_photo = draft.includePhoto;
   if (JSON.stringify(draft.events) !== JSON.stringify(base.events)) changes.events = draft.events;
   const originalScope = base.printer_ids?.length ? base.printer_ids : null;
   if (JSON.stringify(draft.printerIds) !== JSON.stringify(originalScope))
@@ -306,6 +309,7 @@ function emptyDraft(): DraftState {
     config: {},
     events: ["print_completed", "print_failed"],
     printerIds: null,
+    includePhoto: true,
     enabled: true,
   };
 }
@@ -548,6 +552,7 @@ export function NotificationsPanel({
         config: draft.config,
         events: draft.events,
         printer_ids: draft.printerIds,
+        include_photo: draft.includePhoto,
         enabled: draft.enabled,
       };
       if (draft.id === null) {
@@ -1137,6 +1142,14 @@ function ChannelForm({
           </fieldset>
 
           <div className="flex items-center justify-between gap-3 text-sm text-foreground">
+            <span>{uiText("Include photo")}</span>
+            <SettingsSwitch
+              label={uiText("Include photo")}
+              checked={draft.includePhoto}
+              onChange={(checked) => setDraft({ ...draft, includePhoto: checked })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3 text-sm text-foreground">
             <span>{uiText("Enabled")}</span>
             <SettingsSwitch
               label={uiText("Enabled")}
@@ -1168,6 +1181,9 @@ function ChannelSnapshot({ channel }: { channel: NotificationChannel }) {
       <p>
         {uiText("Printers")}:{" "}
         {channel.printer_ids?.length ? channel.printer_ids.join(", ") : uiText("All printers")}
+      </p>
+      <p>
+        {uiText("Include photo")}: {channel.include_photo ? uiText("On") : uiText("Off")}
       </p>
       {fields.map((field) => (
         <p key={field.key}>
