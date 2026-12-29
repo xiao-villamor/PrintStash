@@ -308,7 +308,7 @@ describe("a set that cannot be exported", () => {
 
   it("offers no retry where exports are not installed", async () => {
     const { dialog } = await openDialog({
-      routes: { [OPTIONS]: json({ detail: "multipart_export_unavailable" }, 501) },
+      routes: { [OPTIONS]: json({ detail: "multipart_export_unavailable" }, 503) },
     });
 
     expect(await dialog.findByText("This installation can't write 3MF exports.")).toBeVisible();

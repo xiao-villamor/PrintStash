@@ -42,8 +42,12 @@ def _seed(connection: Connection, jobs: dict[int, dict[str, object]]) -> None:
 
 
 def _triggers(connection: Connection) -> dict[str, str]:
+    """Those of the tables that exist on both sides of the revision."""
     rows = connection.execute(
-        text("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")
+        text(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+            "AND tbl_name != 'print_reviews'"
+        )
     )
     return {name: sql for name, sql in rows}
 

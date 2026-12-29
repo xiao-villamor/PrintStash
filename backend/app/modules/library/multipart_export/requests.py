@@ -31,6 +31,7 @@ from app.db.models import (
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.identity import rbac
+from app.modules.media import arranged_3mf
 from app.modules.work import service as work_service
 from app.schemas.jobs import JobAccepted
 from app.schemas.multipart_exports import (
@@ -114,6 +115,8 @@ def file_path(export_id: str) -> Path:
 
 def options(session: Session, user: User, multipart_model_id: int) -> catalog.Catalog:
     rbac.require_multipart_model(session, user, multipart_model_id, CollectionRole.VIEW)
+    if not arranged_3mf.available():
+        raise OperationError("multipart_export_unavailable", kind=ErrorKind.UNAVAILABLE)
     return catalog.load(session, user, multipart_model_id)
 
 
