@@ -262,7 +262,7 @@ class TestNormalizeStatus:
 
         # An untranslated terminal state leaves a finished job "printing" and
         # its spool debited forever.
-        assert status["print_stats"] == {"state": normalized}
+        assert status["print_stats"]["state"] == normalized
 
     def test_passes_an_unknown_state_through_lower_cased(self) -> None:
         status = make_client()._normalize_status({"print": {"gcode_state": "CUSTOM"}})

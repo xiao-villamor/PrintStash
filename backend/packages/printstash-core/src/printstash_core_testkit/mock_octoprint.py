@@ -426,16 +426,20 @@ def create_app(
     def _ended(before: tuple[str, str]) -> list[dict[str, Any]]:
         """The events of the print that was under way in ``before`` and now is over.
 
-        A cancel announces itself twice, as cancelled and then as failed.
+        A cancel announces itself twice, as cancelled and then as failed. OctoPrint
+        1.11.3 announces a lost connection only for a print that was not paused.
         """
         state, path = before
+        cut_off = app.state.link is not PrinterLink.OPERATIONAL
+        if cut_off and state == "paused":
+            return []
         if state not in ("printing", "paused", "cancelled") or (
             sim.is_active() or sim.state == "cancelled"
         ):
             return []
         if sim.state == "complete":
             endings = [("PrintDone", None)]
-        elif app.state.link is not PrinterLink.OPERATIONAL or sim.state == "error":
+        elif cut_off or sim.state == "error":
             endings = [("PrintFailed", "error")]
         else:
             endings = [("PrintCancelled", None), ("PrintFailed", "cancelled")]

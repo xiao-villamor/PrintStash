@@ -79,6 +79,23 @@ class TestRaise3DQueue:
         assert error.value.code == reason
         assert device.starts == 0
 
+    @pytest.mark.parametrize(
+        ("state", "shown"),
+        [
+            pytest.param("completed", None, id="finished-view"),
+            pytest.param("stopped", "cancelled", id="closed-view"),
+            pytest.param("idle", "standby", id="idle"),
+            pytest.param("paused", "paused", id="paused"),
+        ],
+    )
+    async def test_the_last_run_says_whether_a_new_one_can_follow(
+        self, writable, state, shown
+    ) -> None:
+        _, device, client = writable
+        device.status = state
+
+        assert (await client.last_run()).state == shown
+
     async def test_a_refused_start_is_uncertain(self, writable) -> None:
         queue, device, _ = writable
         device.status = "idle"

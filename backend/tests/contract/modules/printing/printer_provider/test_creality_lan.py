@@ -462,10 +462,6 @@ class TestCrealityControl:
         [
             pytest.param("pause", 1, "pause", 6, id="pausing"),
             pytest.param("resume", 5, "resume", 8, id="resuming"),
-            pytest.param("cancel", 1, "stop", 7, id="stopping-a-print"),
-            pytest.param("cancel", 5, "stop", 7, id="stopping-a-pause"),
-            pytest.param("cancel", 6, "stop", 7, id="stopping-while-pausing"),
-            pytest.param("cancel", 8, "stop", 7, id="stopping-while-resuming"),
         ],
     )
     async def test_confirms_a_command_the_printer_is_still_carrying_out(
@@ -476,6 +472,38 @@ class TestCrealityControl:
 
             assert device.greeting(device.position)["state"] == carrying_out
             assert device.controls == [command]
+
+    @pytest.mark.parametrize(
+        "initial",
+        [
+            pytest.param(1, id="a-print"),
+            pytest.param(5, id="a-pause"),
+            pytest.param(6, id="while-pausing"),
+            pytest.param(8, id="while-resuming"),
+        ],
+    )
+    async def test_a_cancel_ends_when_the_printer_has_stopped(self, initial):
+        async with printing_in(initial) as (queue, device), asyncio.timeout(10):
+            cancelling = asyncio.create_task(queue.cancel())
+            while not device.controls:
+                await asyncio.sleep(0.01)
+            finished, _ = await asyncio.wait({cancelling}, timeout=0.5)
+            assert not finished
+
+            while device.advance():
+                pass
+            await cancelling
+
+            assert device.controls == ["stop"]
+
+    async def test_a_stop_that_never_ends_is_unconfirmed(self, monkeypatch):
+        monkeypatch.setattr(creality_lan, "_STOPPING_S", 0.2)
+        async with printing_in(1) as (queue, device), asyncio.timeout(10):
+            with pytest.raises(ProviderError) as error:
+                await queue.cancel()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert device.controls == ["stop"]
 
     @pytest.mark.parametrize(
         ("action", "state"),

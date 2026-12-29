@@ -484,6 +484,7 @@ class PrusaLinkClient:
         )
         grams = _slicer_grams(meta)
         filename = _job_filename(file_data) or job_data.get("filename")
+        short_filename = _display_name(file_data.get("name"))
         run_id = _run_id(job_data.get("id"))
         attention = (
             raw_state == "attention" or str(printer.get("state")).lower() == "attention"
@@ -526,6 +527,9 @@ class PrusaLinkClient:
             "print_stats": {
                 "state": state,
                 "filename": filename,
+                "short_filename": short_filename
+                if short_filename != filename
+                else None,
                 "external_display_name": _display_name(file_data.get("display_name")),
                 "external_nozzle_diameter": diameter,
                 **({"slicer_filament_g": grams} if grams is not None else {}),

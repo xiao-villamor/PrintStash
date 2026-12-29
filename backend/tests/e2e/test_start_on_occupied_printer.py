@@ -84,6 +84,7 @@ class Device:
 def _emulator(provider: PrinterProvider) -> tuple[FastAPI, PrintSim]:
     if provider is PrinterProvider.MOONRAKER:
         emulator, state = mock_printer.create_app(print_seconds=600)
+        emulator.state.machine = state
         return emulator, state.sim
     module = mock_octoprint if provider is PrinterProvider.OCTOPRINT else mock_prusalink
     return module.create_app(print_seconds=600)
@@ -389,6 +390,46 @@ class TestPrinterBehindOctoPrintIsOff:
         assert device.writes == []
 
         device.emulator.state.link = mock_octoprint.PrinterLink.OPERATIONAL
+
+        assert await dispatch_next(_client_for) == job_id
+        assert device.writes == ["upload", "start"]
+
+
+@pytest.mark.asyncio
+@only_klipper
+class TestKlipperIsNotReady:
+    """``print_stats`` shows an idle printer while Klipper cannot run anything."""
+
+    @pytest.fixture(params=["startup", "error", "shutdown"])
+    def machine(self, request, device) -> mock_printer.MockState:
+        state = device.emulator.state.machine
+        state.klipper_state = mock_printer.KlipperState(request.param)
+        return state
+
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_a_direct_start_is_refused(
+        self, api, superuser_headers, device, machine, route
+    ) -> None:
+        refused = await _start(api, superuser_headers, device, route)
+
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "printer_not_ready",
+        )
+        assert device.writes == []
+
+    async def test_a_queued_job_waits_until_it_is_ready(
+        self, api, superuser_headers, e2e_db, device, machine
+    ) -> None:
+        job_id = await _enqueue(api, superuser_headers, device)
+
+        assert await dispatch_next(_client_for) is None
+
+        waiting = _job(e2e_db, job_id)
+        assert (waiting.state, waiting.error) == (PrintJobState.QUEUED, None)
+        assert device.writes == []
+
+        machine.klipper_state = mock_printer.KlipperState.READY
 
         assert await dispatch_next(_client_for) == job_id
         assert device.writes == ["upload", "start"]

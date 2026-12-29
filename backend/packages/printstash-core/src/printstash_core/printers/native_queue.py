@@ -25,6 +25,7 @@ from .models import (
     CrealityLanConfig,
     DuetConfig,
     FlashForgeConfig,
+    PrintCommandFailure,
     ProviderError,
     Raise3DConfig,
     StartRefusal,
@@ -41,6 +42,7 @@ type NativeConfig = (
 
 _FLASHFORGE_START_S = 15
 _DUET_CONTROL_S = 10
+_DUET_DEADLINE_S = 90
 _POLL_S = 0.5
 
 
@@ -175,7 +177,9 @@ async def _control_duet(
     """Send a control to the print that is shown, and confirm it by its state.
 
     The board only cancels a paused print, so a running one is paused first. A
-    resume outside a pause could start a file that somebody selected.
+    resume outside a pause could start a file that somebody selected. A code answers
+    when its macro ends, and a pause waits for a macro of the print, so a print can
+    still be on its way to the asked state when the time is up.
     """
     state, name = await shown()
     allowed = {
@@ -186,25 +190,44 @@ async def _control_duet(
     if state not in allowed:
         raise _rejected()
 
+    async def reading() -> tuple[str, str | None]:
+        while True:
+            with suppress(ProviderError, httpx.HTTPError):
+                return await shown()
+            await asyncio.sleep(_POLL_S)
+
     async def reach(wanted: str) -> None:
         async with asyncio.timeout(_DUET_CONTROL_S):
-            while (reading := await shown()) != (wanted, name):
-                if reading[0] not in ("printing", "paused") or reading[1] != name:
+            while (now := await reading()) != (wanted, name):
+                if now[0] not in ("printing", "paused") or now[1] != name:
                     raise _invalid()
                 await asyncio.sleep(_POLL_S)
 
-    if action is _Action.RESUME:
-        await run("M24")
-        await reach("printing")
-        return
-    if state == "printing":
-        await run("M25")
-        await reach("paused")
-    if action is _Action.CANCEL:
-        await run("M0")
+    async def ended() -> None:
+        idle = False
         async with asyncio.timeout(_DUET_CONTROL_S):
-            while (await shown())[0] in ("printing", "paused"):
+            while (now := await reading()) != ("cancelled", name):
+                if idle and now[0] == "standby":
+                    return
+                idle = now[0] == "standby"
                 await asyncio.sleep(_POLL_S)
+
+    try:
+        async with asyncio.timeout(_DUET_DEADLINE_S):
+            if action is _Action.RESUME:
+                await run("M24")
+                await reach("printing")
+                return
+            if state == "printing":
+                await run("M25")
+                await reach("paused")
+            if action is _Action.CANCEL:
+                await run("M0")
+                await ended()
+    except TimeoutError, httpx.TimeoutException:
+        raise ProviderError(
+            PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
+        ) from None
 
 
 async def _raise3d_ready(

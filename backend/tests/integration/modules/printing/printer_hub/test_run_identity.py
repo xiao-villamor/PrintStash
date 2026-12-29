@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from printstash_core.printers.moonraker_runs import RunTracker
@@ -243,6 +244,157 @@ class TestPrusaLinkEstimates:
         assert job.finished_at is not None
         assert job.filament_g_effective is None
         assert job.filament_used_g is None
+
+
+class TestFormerNames:
+    """An OctoPrint job used to lose its folder and a PrusaLink one its long name."""
+
+    async def _names(
+        self, hub: PrinterHub, printer: Printer, *reports: dict[str, Any]
+    ) -> list[tuple[str, PrintJobState]]:
+        assert printer.id is not None
+        for stats in reports:
+            await hub._handle_status(
+                printer.id, {"print_stats": stats}, provider=printer.provider
+            )
+        return [(job.remote_filename, job.state) for job in _recorded_attempts(printer)]
+
+    @pytest.fixture
+    def recorded(self, db_session, make_printer):
+        def record(provider: PrinterProvider, **fields: Any) -> Printer:
+            printer = make_printer(provider=provider)
+            build_print_job(
+                db_session,
+                a_gcode_artifact(db_session),
+                printer_id=printer.id,
+                source="external",
+                started_at=utcnow(),
+                **fields,
+            )
+            return printer
+
+        return record
+
+    @pytest.mark.asyncio
+    async def test_a_finished_octoprint_print_is_not_recorded_again(
+        self, hub, recorded
+    ):
+        printer = recorded(
+            PrinterProvider.OCTOPRINT,
+            remote_filename="cube.gcode",
+            state=PrintJobState.COMPLETED,
+            finished_at=utcnow(),
+        )
+
+        assert await self._names(
+            hub, printer, {"state": "complete", "filename": "parts/cube.gcode"}
+        ) == [("parts/cube.gcode", PrintJobState.COMPLETED)]
+
+    @pytest.mark.asyncio
+    async def test_a_namesake_in_another_folder_is_its_own_print(self, hub, recorded):
+        printer = recorded(
+            PrinterProvider.OCTOPRINT,
+            remote_filename="cube.gcode",
+            state=PrintJobState.PRINTING,
+        )
+
+        names = await self._names(
+            hub,
+            printer,
+            {"state": "printing", "filename": "cube.gcode"},
+            {"state": "printing", "filename": "parts/cube.gcode"},
+        )
+
+        assert [name for name, _state in names] == ["cube.gcode", "parts/cube.gcode"]
+
+    @pytest.mark.asyncio
+    async def test_a_sent_print_also_captured_by_its_short_name_ends_once(
+        self, db_session, hub, recorded
+    ):
+        """PrintStash could not match the upload, so it recorded the print again."""
+        printer = recorded(
+            PrinterProvider.PRUSALINK,
+            remote_filename="CUBE~1.BGC",
+            state=PrintJobState.PRINTING,
+            provider_job_id="41",
+        )
+        sent = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session),
+            printer_id=printer.id,
+            remote_filename="Cube on a plate.bgcode",
+            state=PrintJobState.STARTED,
+            started_at=utcnow(),
+        )
+        running = {
+            "state": "printing",
+            "filename": "Cube on a plate.bgcode",
+            "short_filename": "CUBE~1.BGC",
+            "run_id": "41",
+        }
+
+        await self._names(
+            hub,
+            printer,
+            running,
+            {**running, "state": "complete"},
+            {"state": "standby", "filename": None, "short_filename": None},
+        )
+
+        shown = [
+            (job.id, job.state)
+            for job in _recorded_attempts(printer)
+            if job.dedupe_absorbed_at is None
+        ]
+        assert shown == [(sent.id, PrintJobState.COMPLETED)]
+
+    @pytest.mark.asyncio
+    async def test_another_run_of_a_short_name_is_its_own_print(self, hub, recorded):
+        printer = recorded(
+            PrinterProvider.PRUSALINK,
+            remote_filename="CUBE~1.BGC",
+            state=PrintJobState.PRINTING,
+            provider_job_id="41",
+        )
+
+        names = await self._names(
+            hub,
+            printer,
+            {
+                "state": "printing",
+                "filename": "Cube on a plate.bgcode",
+                "short_filename": "CUBE~1.BGC",
+                "run_id": "42",
+            },
+        )
+
+        assert [name for name, _state in names] == [
+            "CUBE~1.BGC",
+            "Cube on a plate.bgcode",
+        ]
+
+
+class TestLostConnection:
+    @pytest.mark.asyncio
+    async def test_a_failure_told_again_after_going_offline_is_one_print(
+        self, hub, make_printer
+    ):
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        failed = {"print_stats": {"state": "error", "filename": FILE}}
+
+        for frame in (
+            {"print_stats": {"state": "printing", "filename": FILE}},
+            failed,
+            {"print_stats": {"state": "shutdown", "filename": None}},
+            failed,
+            {"print_stats": {"state": "shutdown", "filename": None}},
+            {"print_stats": {"state": "standby", "filename": None}},
+        ):
+            await hub._handle_status(printer.id, frame, provider=printer.provider)
+
+        assert [job.state for job in _recorded_attempts(printer)] == [
+            PrintJobState.FAILED
+        ]
 
 
 class TestRunId:

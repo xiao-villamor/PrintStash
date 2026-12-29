@@ -44,6 +44,11 @@ class Workshop:
         assert await dispatch_next(self._registry) == queued.json()["id"]
         return queued.json()["id"]
 
+    async def reconnected(self):
+        async with asyncio.timeout(10):
+            while not any(wire.listening for wire in self.wires):
+                await asyncio.sleep(0.01)
+
     async def states(self):
         history = await self._api.get(
             f"/api/v1/printers/{self._printer.id}/jobs", headers=self._headers
@@ -123,6 +128,24 @@ class TestBambuPrint:
         workshop.run.resume()
         workshop.run.print_layers(80)
         await workshop.shows({job: "printing"})
+        workshop.run.finish()
+
+        await workshop.shows({job: "completed"})
+
+    @pytest.mark.asyncio
+    async def test_a_connection_lost_before_the_print_begins_does_not_complete_it(
+        self, workshop, cube
+    ):
+        job = await workshop.print(cube)
+        workshop.run.name_next_job(workshop.run.sent)
+        [live] = [wire for wire in workshop.wires if wire.listening]
+        live.drop()
+        await workshop.reconnected()
+        workshop.run.full()
+
+        workshop.run.prepare()
+        await workshop.shows({job: "printing"})
+        workshop.run.run()
         workshop.run.finish()
 
         await workshop.shows({job: "completed"})

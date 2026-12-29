@@ -146,6 +146,8 @@ _LIVE_PERIOD_MS = 5000
 _QUESTION_PERIOD_MS = 1000
 
 _CARBON_2_PRINTING = 2
+_CARBON_2_STOPPED = 2504
+_STOP_REASON_WAIT_S = 2.0
 _CARBON_2_CALIBRATING_PID = 6
 
 
@@ -416,9 +418,26 @@ def _registration_refusal(payload: str | bytes) -> str | None:
     return error if isinstance(error, str) and error not in ("", "ok") else None
 
 
+def _stops_without_reason(
+    current: Mapping[str, Any] | None, delta: Mapping[str, Any]
+) -> bool:
+    """Whether a print reached the step of a cancel and of a failure, still unnamed."""
+    machine = delta.get("machine_status")
+    job = delta.get("print_status")
+    before = current.get("print_status") if current is not None else None
+    return (
+        isinstance(machine, Mapping)
+        and machine.get("sub_status") == _CARBON_2_STOPPED
+        and (job is None or (isinstance(job, Mapping) and "state" not in job))
+        and isinstance(before, Mapping)
+        and before.get("state") in _ACTIVE_PRINT_STATES
+    )
+
+
 class _Carbon2Printer(CC2Printer):
     registration_refusal: str | None = None
     pushed_canvas: object = None
+    _unexplained: tuple[dict[str, Any], ...] = ()
 
     def _on_message(self, client: Any, userdata: Any, msg: Any) -> None:
         """Keep why the printer refused this client; pycentauri takes any reply as yes."""
@@ -447,6 +466,31 @@ class _Carbon2Printer(CC2Printer):
         )
 
     def _apply_push(self, result: dict[str, Any]) -> None:
+        """Hold a stop until the printer says why, or for a moment if it never does."""
+        job = result.get("print_status")
+        if self._unexplained and isinstance(job, Mapping) and "state" in job:
+            self._release_stop({"state": job["state"]})
+        elif self._unexplained:
+            self._unexplained += (result,)
+            return
+        elif _stops_without_reason(self._last_full_result, result):
+            self._unexplained = (result,)
+            asyncio.get_running_loop().call_later(
+                _STOP_REASON_WAIT_S, self._release_stop
+            )
+            return
+        self._merge_push(result)
+
+    def _release_stop(self, reason: Mapping[str, object] | None = None) -> None:
+        held, self._unexplained = self._unexplained, ()
+        if held:
+            first, *rest = held
+            job = {**first.get("print_status", {}), **(reason or {})}
+            self._merge_push({**first, "print_status": job})
+            for delta in rest:
+                self._merge_push(delta)
+
+    def _merge_push(self, result: dict[str, Any]) -> None:
         """Expire the previous job's readings before pycentauri merges the delta."""
         self.pushed_canvas = result.get("canvas_info", self.pushed_canvas)
         if self._last_full_result is not None and self._latest_status is not None:

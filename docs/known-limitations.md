@@ -31,6 +31,13 @@ for published builds.
   the printer's own fan. Operate the printer from a single application during
   manual motion.
 - The Creality K2, QIDI and Rinkhals setups have not been tried on a printer.
+- On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
+  available.
+- An Elegoo Centauri accepts few connections at once. If PrintStash reports a
+  connection error, close the Elegoo app or the slicer.
+- A Raise3D takes no new print until you close the finished one on its screen.
+- A Duet print ended by an emergency stop has no recorded result.
+- PrusaLink does not say which tool or MMU slot is printing.
 - The two Elegoo Centauri Carbon setups cannot be exchanged. Add the printer again.
 - The slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge
   station and Moonraker lanes are display only and have not been tried on a

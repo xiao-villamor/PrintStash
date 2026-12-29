@@ -26,6 +26,7 @@ from .models import (
     FEED_MAPPING_UNSUPPORTED,
     CrealityLanConfig,
     FileRefusal,
+    PrintCommandFailure,
     ProviderError,
     StartRefusal,
     remaining_minutes,
@@ -76,6 +77,8 @@ _ACKNOWLEDGEMENT = "ok"
 _FILE_LISTING_BYTES = 16 * 1024 * 1024
 _LISTING_RETRY_S = 1
 _UPLOAD_INDEXING_S = 8
+_CONTROL_S = 12
+_STOPPING_S = 90
 _START_PREPARATION_S = 12
 _START_CONFIRMATION_S = 12
 
@@ -492,29 +495,44 @@ def _command_socket(url: str) -> AbstractAsyncContextManager[_Socket]:
 async def control_print(url: str, action: Literal["pause", "resume", "cancel"]) -> None:
     """Confirm a command from a state change on the same connection.
 
-    Parking, reheating or stopping can take a minute. The printer says at once that
-    it is carrying the command out, and that already proves it was taken.
+    Parking or reheating can take a minute. The printer says at once that it is
+    carrying the command out, and that already proves it was taken. A cancel ends the
+    print's record, so it waits until the printer has stopped.
     """
-    allowed, params, taken = {
+    allowed, params, reached = {
         "pause": ({1}, {"pause": 1}, {5, 6}),
         "resume": ({5}, {"pause": 0}, {1, 8}),
-        "cancel": (_ACTIVE, {"stop": 1}, {4, 7}),
+        "cancel": (_ACTIVE, {"stop": 1}, {4}),
     }[action]
-    async with asyncio.timeout(12), _command_socket(url) as socket:
-        greeting = await _readings(socket)
-        if greeting.get("state") not in allowed:
-            raise ProviderError(
-                "provider_command_rejected", code="provider_command_rejected"
-            )
-        await socket.send(json.dumps({"method": "set", "params": params}))
-        while True:
-            update = await _readings(socket)
-            if _identity_changed(greeting, update):
-                raise _invalid_response()
-            if update.get("state") in taken:
-                return
-            if update.get("state") in _INACTIVE:
-                raise _invalid_response()
+    stopping = False
+    try:
+        async with (
+            asyncio.timeout(_CONTROL_S) as limit,
+            _command_socket(url) as socket,
+        ):
+            greeting = await _readings(socket)
+            if greeting.get("state") not in allowed:
+                raise ProviderError(
+                    "provider_command_rejected", code="provider_command_rejected"
+                )
+            await socket.send(json.dumps({"method": "set", "params": params}))
+            while True:
+                update = await _readings(socket)
+                if _identity_changed(greeting, update):
+                    raise _invalid_response()
+                if update.get("state") in reached:
+                    return
+                if update.get("state") in _INACTIVE:
+                    raise _invalid_response()
+                if update.get("state") == 7 and not stopping:
+                    stopping = True
+                    limit.reschedule(asyncio.get_running_loop().time() + _STOPPING_S)
+    except TimeoutError:
+        if not stopping:
+            raise
+        raise ProviderError(
+            PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
+        ) from None
 
 
 class StartNotSent(ProviderError):

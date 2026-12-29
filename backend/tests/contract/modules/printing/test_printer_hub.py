@@ -30,6 +30,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.db.models.production_attempts import ProductionAttempt
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.modules.administration import runtime_config
@@ -510,6 +511,11 @@ class TestMoonrakerRestart:
             running.stop()
 
         assert seen == [[PrintJobState.PRINTING], [PrintJobState.COMPLETED]]
+        with get_session_factory().session() as session:
+            attempt = session.exec(select(ProductionAttempt)).one()
+            job = session.get_one(PrintJob, job_id)
+            assert attempt.finished_at == job.finished_at
+            assert attempt.actual_duration_s == job.actual_duration_s
 
 
 class TestCancel:

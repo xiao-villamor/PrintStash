@@ -18,7 +18,14 @@ from app.db.models import PrinterProvider, PrintJob, PrintJobState
 from app.modules.printing.elegoo_centauri import ElegooCentauriClient
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import build_printer
-from tests.fakes.mock_centauri import CC2_COMPLETES, CC2_FAILS, SimulatedCC2Broker
+from tests.fakes.mock_centauri import (
+    CC2_CANCELS,
+    CC2_COMPLETES,
+    CC2_FAILS,
+    CC2_FAILS_STEP_FIRST,
+    CC2_STOPS_UNEXPLAINED,
+    SimulatedCC2Broker,
+)
 from tests.fakes.print_sim import PrintSim
 
 
@@ -29,6 +36,13 @@ class TestCarbon2PrintEnds:
         [
             pytest.param(CC2_COMPLETES, PrintJobState.COMPLETED, id="completed"),
             pytest.param(CC2_FAILS, PrintJobState.FAILED, id="failed"),
+            pytest.param(
+                CC2_FAILS_STEP_FIRST, PrintJobState.FAILED, id="failed-step-first"
+            ),
+            pytest.param(CC2_CANCELS, PrintJobState.CANCELLED, id="cancelled"),
+            pytest.param(
+                CC2_STOPS_UNEXPLAINED, PrintJobState.CANCELLED, id="stopped-unexplained"
+            ),
         ],
     )
     async def test_records_how_the_print_ended(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import nullcontext
 
@@ -49,6 +50,54 @@ class AcceptingFlashForge:
 
     def queue(self) -> NativeQueue:
         return NativeQueue(FLASH, "enabled", transport=httpx.MockTransport(self.answer))
+
+
+class ScriptedDuet:
+    """Answers each status request with the next reading; None is a lost reply."""
+
+    CANCELLED = "cancelled"
+    NO_RESULT = "idle"
+
+    def __init__(self, *readings: str | None, stuck_on: bytes | None = None) -> None:
+        self.readings = list(readings)
+        self.stuck_on = stuck_on
+        self.codes: list[bytes] = []
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        match request.url.path:
+            case "/machine/connect":
+                return httpx.Response(200, json={"sessionKey": "test-key"})
+            case "/machine/disconnect":
+                return httpx.Response(204)
+            case "/machine/status":
+                reading = (
+                    self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
+                )
+                if reading is None:
+                    raise httpx.ReadTimeout("no answer")
+                return httpx.Response(200, json=self.model(reading))
+        self.codes.append(request.content)
+        if request.content == self.stuck_on:
+            await asyncio.Event().wait()
+        return httpx.Response(200, text="")
+
+    def model(self, reading: str) -> dict[str, object]:
+        if reading == self.NO_RESULT:
+            return {"state": {"status": "idle"}, "job": {}}
+        if reading == self.CANCELLED:
+            job = {
+                "lastFileName": "0:/gcodes/a.gcode",
+                "lastDuration": 120,
+                "lastFileAborted": False,
+                "lastFileCancelled": True,
+                "lastFileSimulated": False,
+            }
+            return {"state": {"status": "idle"}, "job": job}
+        job = {"file": {"fileName": "0:/gcodes/a.gcode"}}
+        return {"state": {"status": reading}, "job": job}
+
+    def queue(self) -> NativeQueue:
+        return NativeQueue(DUET, "enabled", transport=httpx.MockTransport(self.answer))
 
 
 class TestNativeQueue:
@@ -350,6 +399,53 @@ class TestNativeQueue:
                 DUET, "enabled", transport=httpx.MockTransport(answer)
             ).cancel()
         assert codes == [b"M25"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "readings",
+        [
+            pytest.param(["paused", "cancelling", "cancelled"], id="closing-macro"),
+            pytest.param(["paused", "idle", "cancelled"], id="late-result"),
+            pytest.param(["paused", "idle", "idle"], id="no-result"),
+            pytest.param(
+                ["processing", None, "paused", None, "cancelled"], id="lost-readings"
+            ),
+        ],
+    )
+    async def test_a_duet_cancel_waits_for_the_end_of_the_print(
+        self, monkeypatch, readings
+    ):
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        device = ScriptedDuet(*readings, "off")
+
+        await device.queue().cancel()
+
+        assert device.readings == ["off"]
+        assert device.codes[-1] == b"M0"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("readings", "stuck_on", "codes"),
+        [
+            pytest.param(["processing"], b"M25", [b"M25"], id="pausing"),
+            pytest.param(["paused"], b"M0", [b"M0"], id="ending"),
+            pytest.param(["paused", "cancelling"], None, [b"M0"], id="closing"),
+        ],
+    )
+    async def test_a_duet_cancel_without_a_result_is_unconfirmed(
+        self, monkeypatch, readings, stuck_on, codes
+    ):
+        device = ScriptedDuet(*readings, stuck_on=stuck_on)
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        monkeypatch.setattr(native_queue, "_DUET_CONTROL_S", 0.05)
+        monkeypatch.setattr(native_queue, "_DUET_DEADLINE_S", 0.2)
+
+        with pytest.raises(ProviderError) as error:
+            async with asyncio.timeout(5):
+                await device.queue().cancel()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert device.codes == codes
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["/v1/login", "/v1/printer/runningstatus"])

@@ -57,6 +57,7 @@ from app.modules.printing import (
     run_matching,
     spool_consumption,
 )
+from app.modules.printing.costing import job_metadata
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.jobs import wake_dispatch_after_commit
@@ -223,12 +224,76 @@ def reconcile_run(
         ):
             return None
         restored = _restore_disproved_start(session, report)
+        renamed = watched is None and _adopt_reported_name(
+            session, memory, report, reported_text(print_stats.get("short_filename"))
+        )
         reconciled = _reconcile_report(
             session, memory, printer, report, watched, print_stats, progress, usage
         )
-        if restored:
+        absorbed = _absorb_former_record(
+            session, memory, report, reported_text(print_stats.get("short_filename"))
+        )
+        if restored or renamed or absorbed:
             session.commit()
         return reconciled
+
+
+def _absorb_former_record(
+    session: Session, memory: RunMemory, report: RunReport, short_filename: str | None
+) -> bool:
+    """Retire the second record of a print that PrintStash sent and then captured.
+
+    It could not match its own upload to the 8.3 name PrusaLink jobs used to have.
+    """
+    matched = memory.active_jobs.get(report.printer_id)
+    if (
+        report.provider is not PrinterProvider.PRUSALINK
+        or short_filename is None
+        or matched is None
+        or matched[0] != report.filename
+    ):
+        return False
+    duplicate = next(
+        (
+            job
+            for job in PrinterJobs(session, report.printer_id).unfinished
+            if job.id != matched[1]
+            and job.source == "external"
+            and job.remote_filename == short_filename
+            and report.run.names(job)
+        ),
+        None,
+    )
+    if duplicate is None:
+        return False
+    now = utcnow()
+    PRINT_JOB.enter(duplicate, PrintJobState.CANCELLED)
+    duplicate.finished_at = duplicate.dedupe_absorbed_at = duplicate.updated_at = now
+    duplicate.dedupe_survivor_id = matched[1]
+    session.add(duplicate)
+    production_attempts.record(session, duplicate)
+    return True
+
+
+def _adopt_reported_name(
+    session: Session, memory: RunMemory, report: RunReport, short_filename: str | None
+) -> bool:
+    """Give a job recorded before an update the filename its printer now reports."""
+    matched = memory.active_jobs.get(report.printer_id)
+    if matched is not None and matched[0] == report.filename:
+        return False
+    job = run_matching.recorded_under_former_name(
+        report,
+        short_filename,
+        PrinterJobs(session, report.printer_id),
+        first_report=report.printer_id not in memory.last_writes,
+    )
+    if job is None:
+        return False
+    job.remote_filename = report.filename
+    session.add(job)
+    session.flush()
+    return True
 
 
 def _reconcile_report(
@@ -260,6 +325,8 @@ def _reconcile_report(
         if isinstance(decision, Matched)
         else (None, None)
     )
+    if job is not None and _belongs_to_the_run_before(session, job, report):
+        return None
     if (
         report.run.started_at is not None
         or job is None
@@ -290,9 +357,7 @@ def _reconcile_report(
             job, report, filename_reported=watched is None
         ):
             return None
-    if job is not None and (
-        job.finished_at is not None or job.state in PRINT_JOB.ends
-    ):
+    if job is not None and (job.finished_at is not None or job.state in PRINT_JOB.ends):
         if watched is not None and run_matching.starts_after_unnamed_cancellation(
             job, report
         ):
@@ -336,6 +401,17 @@ def _reconcile_report(
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
+
+
+def _belongs_to_the_run_before(
+    session: Session, job: PrintJob, report: RunReport
+) -> bool:
+    if not run_matching.may_show_the_run_before(job, report):
+        return False
+    metadata = job_metadata(session, job)
+    return run_matching.too_soon_to_end(
+        job, report, metadata.estimated_time_s if metadata is not None else None
+    )
 
 
 def _indexed_candidates(

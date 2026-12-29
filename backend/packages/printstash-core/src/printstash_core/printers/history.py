@@ -12,7 +12,7 @@ run yet: providers report only runs with an outcome.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from math import isfinite
@@ -116,6 +116,20 @@ class ProviderRun:
     # The spools each inventory provider tracked, at most one entry each.
     spools: tuple[RunSpools, ...] = ()
     energy_fields: tuple[RunEnergyField, ...] = ()
+    cut_short: bool = False
+    """The printer stopped recording here, and the print may have gone on."""
+
+    def without_end(self) -> Self:
+        """The run without the facts that only its end could settle."""
+        return replace(
+            self,
+            finished_at=None,
+            print_duration_s=None,
+            total_duration_s=None,
+            filament_used_mm=None,
+            energy_kwh=None,
+            energy_fields=(),
+        )
 
     def __post_init__(self) -> None:
         if not self.filename.strip():

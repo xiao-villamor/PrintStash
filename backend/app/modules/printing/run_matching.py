@@ -27,7 +27,7 @@ from functools import cached_property
 from itertools import takewhile
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, or_
+from sqlalchemy import ColumnElement, and_, or_, true
 from sqlmodel import col
 
 from app.core.time import ensure_utc
@@ -39,6 +39,7 @@ from app.db.models import (
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.modules.printing import dispatch_leases
+from app.modules.printing.dispatch_leases import NEXT_RUN_NAMED_FOR
 from app.modules.printing.printer_reports import (
     CLOCK_TOLERANCE,
     TERMINAL_REPORT_STATES,
@@ -49,6 +50,7 @@ from app.modules.printing.printer_reports import (
 from app.modules.printing.start_evidence import (
     RunAge,
     confirmed_start_owns_run,
+    last_run_before,
     proves_own_run,
     recorded_run_age,
     reported_run_age,
@@ -56,6 +58,7 @@ from app.modules.printing.start_evidence import (
 
 OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
 _ACTIVE_REPORT_STATES = ("printing", "paused")
+_RESTING_STATES = ("standby", "idle", "ready")
 _UNFINISHED_JOB_STATES = (
     PrintJobState.UPLOADING,
     PrintJobState.STARTED,
@@ -113,6 +116,7 @@ class RunReport:
     pending_invalidated: bool
     pending_terminal: bool
     resume_active: bool
+    first_seen_over: bool
 
     @classmethod
     def from_print_stats(
@@ -142,6 +146,7 @@ class RunReport:
             is True,
             pending_terminal=print_stats.get("_moonraker_pending_terminal") is True,
             resume_active=print_stats.get("_moonraker_resume_active") is True,
+            first_seen_over=print_stats.get("run_first_seen_over") is True,
         )
 
     @property
@@ -329,6 +334,42 @@ def _can_resume_moonraker_job(job: PrintJob, report: RunReport) -> bool:
     )
 
 
+def may_show_the_run_before(job: PrintJob, report: RunReport) -> bool:
+    """Whether a result under ``job``'s name can be how the print before it ended.
+
+    A Bambu printer names the next print minutes before it begins it. Seen from
+    the start of a connection, that looks like a print which ran and ended while
+    nobody was listening. It matters only for a sent job never seen printing.
+    """
+    return (
+        report.bambu
+        and report.first_seen_over
+        and not report.active
+        and job.state in (PrintJobState.UPLOADING, PrintJobState.STARTED)
+        and job.start_requested_at is not None
+    )
+
+
+def too_soon_to_end(job: PrintJob, report: RunReport, estimated_s: int | None) -> bool:
+    """Whether ``job`` was sent too recently for this result to be its own.
+
+    A completed print took its time. Half the slicer's estimate leaves room for
+    the fastest speed profile, which is 1.66 times the normal one. A failure can
+    come at any moment, so it waits only while the printer may still show the
+    print before, and only when that one did not end well.
+    """
+    assert job.start_requested_at is not None
+    since = ensure_utc(report.observed_at) - ensure_utc(job.start_requested_at)
+    if report.state == "complete":
+        return since < max(
+            NEXT_RUN_NAMED_FOR, timedelta(seconds=(estimated_s or 0) / 2)
+        )
+    before = last_run_before(job)
+    return since < NEXT_RUN_NAMED_FOR and (
+        before is None or before.state not in ("complete", *_RESTING_STATES)
+    )
+
+
 def _bambu_identity_matches(
     incoming: dict[str, str], candidate: dict[str, str]
 ) -> bool:
@@ -399,6 +440,46 @@ def still_matches(
         and _identityless_filename_match_allowed(report.bambu, job)
         and not report.run.contradicts(job)
     )
+
+
+def recorded_under_former_name(
+    report: RunReport,
+    short_filename: str | None,
+    jobs: RecordedJobs,
+    *,
+    first_report: bool,
+) -> PrintJob | None:
+    """The job of this run from when PrintStash named its file in another way.
+
+    PrusaLink jobs had the 8.3 name without a folder, which one file of the top
+    folder has. OctoPrint jobs had no folder. Files in several folders can share that
+    name, so only the printer's latest job is taken, on the first report of a process.
+    """
+    if any(job.remote_filename == report.filename for job in jobs.unfinished):
+        return None
+    folder, _, name = report.filename.rpartition("/")
+    if report.provider is PrinterProvider.PRUSALINK:
+        return next(
+            (
+                job
+                for job in jobs.unfinished
+                if job.remote_filename == short_filename
+                and not report.run.contradicts(job)
+                and (not folder or report.run.names(job))
+            ),
+            None,
+        )
+    if report.provider is not PrinterProvider.OCTOPRINT or not folder:
+        return None
+    latest = next(jobs.newest(true()), None) if first_report else None
+    if (
+        latest is None
+        or latest.source != "external"
+        or latest.remote_filename != name
+        or (latest.finished_at is None) is not report.active
+    ):
+        return None
+    return latest
 
 
 def match_typed_identity(report: RunReport, jobs: RecordedJobs) -> PrintJob | None:

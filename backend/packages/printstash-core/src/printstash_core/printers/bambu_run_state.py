@@ -29,10 +29,12 @@ class RunEnding:
 
     The printer sends the code apart from the FAILED state, in either order,
     and clears it seconds later. Until then every full report repeats it, also
-    those of the next run, so only a code that changed says something new. A run seen printing that fails without a code
-    is held for ``grace`` seconds: ``follow`` reports no state for it until a
-    code or the time decides. The owner tells the failure when ``settle`` or
-    ``leaves_failure`` says so. Reports and the clock may come from two threads.
+    those of the next run, so only a code that changed says something new. One
+    already there on connecting may be the last run's: it goes when the run
+    outlives it. A run seen printing that fails without a code is held for
+    ``grace`` seconds: ``follow`` reports no state for it until a code or the time
+    decides. The owner tells the failure when ``settle`` or ``leaves_failure``
+    says so. Reports and the clock may come from two threads.
     """
 
     def __init__(self, grace: float = FAILURE_GRACE_S) -> None:
@@ -41,6 +43,7 @@ class RunEnding:
         self._state: str | None = None
         self._error: int | None = None
         self._cancelled = False
+        self._found = False
         self._told_at: float | None = None
 
     def follow(self, reported: object, error: object, *, now: float) -> str | None:
@@ -51,6 +54,9 @@ class RunEnding:
             news = code if code != self._error else None
             if error is not None:
                 self._error = code
+            outlived = error is not None and (state or self._state) not in _OVER
+            if self._found and outlived and code not in _CANCEL_CODES:
+                self._cancelled = self._found = False
             was_over = self._state is None or self._state in _OVER
             restarted = (
                 self._state in _OVER and state is not None and state not in _OVER
@@ -60,6 +66,7 @@ class RunEnding:
                 self._cancelled = False
             elif cancelled_now:
                 self._cancelled = True
+                self._found = self._state is None and state not in _OVER
             if state is not None:
                 self._state = state
             if self._state != "failed":
