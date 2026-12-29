@@ -11,6 +11,7 @@ import {
   aRaise3DPrinter,
   anUltiMakerPrinter,
 } from "@/test-support/factories";
+import { PRINTER_SETUP_OPTIONS, setupProviderFields } from "@/lib/printer-providers";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { PrinterSettings } from "../printer-settings";
 
@@ -65,6 +66,33 @@ describe("PrinterSettings", () => {
     expect(screen.queryByText("Provider material sync")).toBeNull();
     expect(screen.getByLabelText("Notes")).toBeEnabled();
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
+  });
+
+  it("unlocks scheduling when sending is allowed, without losing an edit", async () => {
+    const watched = aFlashforgePrinter();
+    const { rerender } = showSettings({}, watched);
+    await userEvent.type(screen.getByLabelText("Notes"), "Vent fan");
+    expect(screen.queryByText("Scheduling & release")).toBeNull();
+
+    rerender(
+      <PrinterSettings
+        canEdit
+        printer={{
+          ...watched,
+          operator_release_required: true,
+          capabilities: { ...watched.capabilities, can_upload: true, can_start: true },
+        }}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Scheduling & release" })).toBeVisible();
+    expect(screen.getByLabelText("Notes")).toHaveValue("Vent fan");
+    expect(screen.getByRole("switch", { name: "Require operator release" })).toBeChecked();
+    expect(
+      within(screen.getByRole("navigation", { name: "Settings sections" })).getAllByRole("img", {
+        name: "Unsaved changes",
+      }),
+    ).toHaveLength(1);
   });
 
   it("keeps the save bar after the cards that save by themselves", () => {
@@ -333,6 +361,133 @@ describe("PrinterSettings", () => {
     expect(
       screen.getByText("Only a PrintStash administrator can change this connection."),
     ).toBeVisible();
+  });
+
+  describe("when the integration changes", () => {
+    const klipper = aPrinter({ name: "Workshop" });
+    const choice = () => screen.getByLabelText<HTMLSelectElement>(/^Integration/);
+    const save = () => userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    it("lists every Moonraker setup for a Klipper printer", () => {
+      showSettings({}, klipper);
+
+      expect(
+        within(choice())
+          .getAllByRole("option")
+          .map(({ textContent }) => textContent),
+      ).toEqual(
+        PRINTER_SETUP_OPTIONS.filter(
+          ({ value }) => setupProviderFields(value).provider === "moonraker",
+        ).map(({ label }) => label),
+      );
+      expect(choice()).toHaveDisplayValue("Moonraker / Klipper");
+      expect(screen.getByText("Print history is kept")).toBeVisible();
+    });
+
+    it("saves only the chosen setup", async () => {
+      const { requestsWithMethod } = showSettings(
+        {
+          routes: {
+            "PATCH /api/v1/printers/1": json({
+              ...klipper,
+              provider_variant: "creality_k2",
+              edit_version: 2,
+            }),
+          },
+        },
+        klipper,
+      );
+
+      await userEvent.selectOptions(choice(), "Creality K2 family");
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+      await save();
+
+      expect(await screen.findByText("Saved")).toBeVisible();
+      expect(choice()).toHaveDisplayValue("Creality K2 family");
+      expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({
+        provider_variant: "creality_k2",
+      });
+    });
+
+    it("clears the setup to go back to plain Klipper", async () => {
+      const { requestsWithMethod } = showSettings(
+        { routes: { "PATCH /api/v1/printers/1": json({ ...klipper, edit_version: 2 }) } },
+        aPrinter({ name: "Workshop", provider_variant: "qidi" }),
+      );
+
+      await userEvent.selectOptions(choice(), "Moonraker / Klipper");
+      await save();
+
+      expect(await screen.findByText("Saved")).toBeVisible();
+      expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({ provider_variant: null });
+    });
+
+    it("shows a stored generic setup as plain Klipper", () => {
+      showSettings({}, aPrinter({ provider_variant: "generic" }));
+
+      expect(choice()).toHaveDisplayValue("Moonraker / Klipper");
+      expect(screen.getByText("No unsaved changes")).toBeVisible();
+    });
+
+    it("locks the choice while the save is running", async () => {
+      showSettings(
+        { routes: { "PATCH /api/v1/printers/1": () => new Promise<Response>(() => {}) } },
+        klipper,
+      );
+
+      await userEvent.selectOptions(choice(), "QIDI");
+      await save();
+
+      expect(await screen.findByText("Saving…")).toBeVisible();
+      expect(choice()).toBeDisabled();
+    });
+
+    it("keeps the choice after a refusal over an open start", async () => {
+      showSettings(
+        {
+          routes: {
+            "PATCH /api/v1/printers/1": json({ detail: "printer_setup_start_open" }, 409),
+          },
+        },
+        klipper,
+      );
+
+      await userEvent.selectOptions(choice(), "QIDI");
+      await save();
+
+      expect(
+        await screen.findByText(
+          "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.",
+          { selector: "p" },
+        ),
+      ).toBeVisible();
+      expect(choice()).toHaveDisplayValue("QIDI");
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    });
+
+    it("leaves the choice to PrintStash administrators", () => {
+      showSettings({ auth: memberSession() }, klipper);
+
+      expect(choice()).toBeDisabled();
+      expect(screen.getByText("Administrators only")).toBeVisible();
+      expect(screen.getByLabelText("Name")).toBeEnabled();
+    });
+
+    it.each([
+      { label: "a single setup", printer: aFlashforgePrinter() },
+      {
+        label: "setups with different protocols",
+        printer: aPrinter({
+          provider: "elegoo_centauri",
+          provider_variant: "elegoo_centauri_carbon",
+          elegoo_centauri_host: "192.168.1.60",
+        }),
+      },
+    ])("offers no choice for a provider with $label", ({ printer }) => {
+      showSettings({}, printer);
+
+      expect(screen.queryByLabelText(/^Integration/)).toBeNull();
+    });
   });
 
   it("identifies a missing Flashforge check code", () => {

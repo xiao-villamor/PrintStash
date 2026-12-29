@@ -22,8 +22,8 @@ from uuid import uuid4
 from .bambu_ams import AmsReader
 from .bambu_answers import (
     IDLE_STATES,
+    Answers,
     Doubt,
-    rejected_command,
     require_unsigned_commands,
     settle_unanswered_start,
 )
@@ -38,7 +38,6 @@ from .bambu_controls import (
     stop_command,
 )
 from .bambu_device import (
-    SpeedProfile,
     chamber_temperature,
     developer_mode,
     reported_device,
@@ -62,6 +61,7 @@ from .bambu_feeds import (
     supported_printer,
     tray_state,
 )
+from .bambu_nozzles import NozzleReader
 from .bambu_run_state import (
     FAILURE_GRACE_S,
     RunEnding,
@@ -93,9 +93,11 @@ from .models import (
     BambuConfig,
     Capability,
     PrinterConfig,
+    PrinterLight,
     PrinterSnapshot,
     ProviderError,
     ProviderId,
+    SpeedProfile,
     StartRefusal,
     progress_fraction,
     telemetry_counter,
@@ -202,6 +204,7 @@ class BambuClient:
         self._stage = StageReader()
         self._faults = FaultReader()
         self._ams = AmsReader()
+        self._nozzles = NozzleReader()
         self._message_observer: MessageObserver | None = None
 
     def observe_messages(self, observer: MessageObserver) -> None:
@@ -453,20 +456,15 @@ class BambuClient:
         gate: Callable[[dict[str, Any]], bool],
         settle: Callable[[dict[str, Any], dict[str, Any]], None],
         doubt: Doubt,
+        proven: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
-        [(root, request)] = payload.items()
+        """Publish one command and judge it by its answer.
+
+        With ``proven``, only a refusal is believed. Success takes a report that
+        shows it.
+        """
+        answers = Answers(payload, proven)
         shown_before: dict[str, Any] = {}
-
-        def acknowledges(body: dict[str, Any]) -> bool:
-            report = body.get(root)
-            return bool(
-                isinstance(report, dict)
-                and report.get("command") == request["command"]
-                and str(report.get("sequence_id", "")) == request["sequence_id"]
-            )
-
-        def accepts(body: dict[str, Any]) -> bool:
-            return acknowledges(body) and "result" in body[root]
 
         def read_first(report: dict[str, Any]) -> bool:
             shown_before.update(report)
@@ -476,16 +474,12 @@ class BambuClient:
             response = await asyncio.to_thread(
                 self._mqtt_request,
                 payload,
-                accepts=accepts,
+                accepts=answers.accepts,
                 gate=read_first,
                 doubt=doubt,
-                acknowledges=acknowledges,
+                acknowledges=answers.acknowledges,
             )
-            answer = response.get(root, {})
-            if "result" in answer:
-                if str(answer["result"]).lower() != "success":
-                    raise rejected_command(answer)
-            elif response:
+            if response and not answers.settled(response):
                 settle(shown_before, response["print"])
             return {"ok": True}
         except ProviderError:
@@ -499,6 +493,7 @@ class BambuClient:
             gate=command.wanted,
             settle=command.settle,
             doubt=Doubt.CONTROL,
+            proven=command.shown if command.immediate else None,
         )
 
     def _ftps_client(self) -> FTP_TLS:
@@ -855,6 +850,7 @@ class BambuClient:
         status |= self._faults.follow(print_report)
         status |= reported_device(print_report)
         status |= self._ams.follow(print_report, complete=full_status)
+        status |= self._nozzles.follow(print_report, complete=full_status)
         if isinstance(print_report, dict) and (
             "ams" in print_report or "vt_tray" in print_report
         ):
@@ -1283,10 +1279,10 @@ class BambuClient:
         self._check("cancel")
         return await self._control(stop_command(self._next_sequence_id()))
 
-    async def set_light(self, on: bool) -> dict[str, Any]:
-        return await self._control(light_command(self._next_sequence_id(), on))
+    async def set_light(self, light: PrinterLight, on: bool) -> dict[str, Any]:
+        return await self._control(light_command(self._next_sequence_id(), light, on))
 
-    async def set_speed(self, profile: SpeedProfile) -> dict[str, Any]:
+    async def set_speed_profile(self, profile: SpeedProfile) -> dict[str, Any]:
         return await self._control(speed_command(self._next_sequence_id(), profile))
 
     async def run_gcode(self, script: str) -> dict[str, Any]:

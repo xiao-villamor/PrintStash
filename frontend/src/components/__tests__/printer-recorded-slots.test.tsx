@@ -20,6 +20,7 @@ const holding = (slots: MaterialSlotRead[]) =>
     slots,
   });
 const pla = aMaterialSlot({ material_type: "PLA", color_hex: "#000000" });
+const byHand = { ...pla, source: "manual" } satisfies MaterialSlotRead;
 function Beside({ material }: { material: string }) {
   const read: FilamentNeedsRead = {
     status: "ready",
@@ -68,15 +69,17 @@ describe("PrinterRecordedSlots", () => {
   it("shows a spool loaded while it is open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const app = renderApp(<Beside material="PETG" />, {
-      routes: { [STATE]: holding([pla]) },
+      routes: { [STATE]: holding([byHand]) },
     });
     expect(await screen.findByText("Not found")).toBeVisible();
 
-    app.route({ [STATE]: holding([{ ...pla, material_type: "PETG" }]) });
+    app.route({ [STATE]: holding([{ ...byHand, material_type: "PETG" }]) });
     await act(() => vi.advanceTimersByTimeAsync(2_100));
 
     await waitFor(() => expect(screen.queryByText("Not found")).not.toBeInTheDocument());
-    expect(screen.getByRole("region", { name: "CFS 1" })).toHaveTextContent("PETG");
+    expect(screen.getByRole("region", { name: "Recorded printer slots" })).toHaveTextContent(
+      "PETG",
+    );
   });
 
   it("recovers from a failed read on retry", async () => {
@@ -87,7 +90,7 @@ describe("PrinterRecordedSlots", () => {
     expect(screen.getByText("PETG")).toBeVisible();
     expect(screen.queryByText(/Not found|not confirmed/i)).not.toBeInTheDocument();
 
-    app.route({ [STATE]: holding([pla]) });
+    app.route({ [STATE]: holding([byHand]) });
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByText("Not found")).toBeVisible();

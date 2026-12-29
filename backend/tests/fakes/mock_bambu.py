@@ -38,24 +38,60 @@ class FakePanel:
 
     ``None`` is a value the firmware does not report. ``functions`` is the
     printer's ``fun`` field, which carries Developer Mode. ``feeds`` holds the
-    connected AMS units.
+    connected AMS units. ``nozzles`` is the reading and target of each nozzle,
+    from the right one, on a printer with several. ``health`` lists the active
+    health messages by their two numbers.
     """
 
     light: bool | None = None
+    second_light: bool | None = None
     speed_level: int | None = None
     functions: str | None = None
     feeds: list[dict[str, Any]] = field(default_factory=list)
+    nozzles: list[tuple[int, int]] = field(default_factory=list)
+    active_nozzle: int = 0
+    health: list[tuple[int, int]] = field(default_factory=list)
 
     def report(self) -> dict[str, Any]:
         shown: dict[str, Any] = {"ams": {"ams": self.feeds}}
-        if self.light is not None:
-            mode = "on" if self.light else "off"
-            shown["lights_report"] = [{"node": "chamber_light", "mode": mode}]
+        lights = {"chamber_light": self.light, "chamber_light2": self.second_light}
+        listed = [
+            {"node": node, "mode": "on" if on else "off"}
+            for node, on in lights.items()
+            if on is not None
+        ]
+        if listed:
+            shown["lights_report"] = listed
         if self.speed_level is not None:
             shown["spd_lvl"] = self.speed_level
         if self.functions is not None:
             shown["fun"] = self.functions
+        if self.nozzles:
+            shown |= self._nozzle_report()
+        shown["hms"] = [{"attr": part, "code": code} for part, code in self.health]
         return shown
+
+    def switch(self, node: str, on: bool) -> None:
+        match node:
+            case "chamber_light":
+                self.light = on
+            case "chamber_light2":
+                self.second_light = on
+            case _:
+                raise ValueError(f"This printer has no light named {node}")
+
+    def _nozzle_report(self) -> dict[str, Any]:
+        reading, target = self.nozzles[self.active_nozzle]
+        info = [
+            {"id": index, "temp": wanted << 16 | degrees}
+            for index, (degrees, wanted) in enumerate(self.nozzles)
+        ]
+        state = self.active_nozzle << 4 | len(self.nozzles)
+        return {
+            "nozzle_temper": reading,
+            "nozzle_target_temper": target,
+            "device": {"extruder": {"info": info, "state": state}},
+        }
 
 
 def _tray(index: int) -> dict[str, Any]:
@@ -179,6 +215,11 @@ class FakeMqttClient:
     def disconnect(self) -> None:
         return None
 
+    def _change(self, field: str) -> dict[str, Any]:
+        """The report of one value, which a real printer sends when it changes."""
+        shown = self.panel.report()
+        return {"print": {"command": "push_status", "msg": 1, field: shown.get(field)}}
+
     def publish(
         self, topic: str, payload: str, qos: int = 1, retain: bool = False
     ) -> _FakePublishInfo:
@@ -194,9 +235,15 @@ class FakeMqttClient:
             ]
         elif "system" in body:
             request = body["system"]
-            self.panel.light = request["led_mode"] == "on"
             echoed = {key: request[key] for key in ("command", "sequence_id")}
-            reports = [{"system": {**echoed, "result": "success"}}]
+            if self.acknowledge_only:
+                reports = [{"system": echoed}]
+            else:
+                self.panel.switch(request["led_node"], request["led_mode"] == "on")
+                reports = [
+                    {"system": {**echoed, "result": "success"}},
+                    self._change("lights_report"),
+                ]
         elif self.acknowledge_only:
             echoed = {key: body["print"].get(key) for key in ("command", "sequence_id")}
             reports = [{"print": echoed}]
@@ -226,6 +273,8 @@ class FakeMqttClient:
                     }
                 }
             ]
+            if command == "print_speed" and not self.reject_commands:
+                reports.append(self._change("spd_lvl"))
         for report in reports if self.on_message is not None else ():
             message = SimpleNamespace(
                 topic=topic.replace("/request", "/report"),

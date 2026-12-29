@@ -6,6 +6,7 @@ import { useFormValidation } from "@/lib/form-validation";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
+import { canSchedulePrinter } from "@/lib/printer-providers";
 import type { PrinterRead } from "@/types";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 import {
@@ -35,7 +36,8 @@ export interface PrinterSettingsFormOptions {
 
 /**
  * One editing session of a printer's settings. It is based on the printer as first shown,
- * and only a confirmed save or an adopted review replaces that base.
+ * and only a confirmed save or an adopted review replaces that base. Permission to send
+ * is given outside the form, so what it unlocks follows the printer without losing an edit.
  */
 export function usePrinterSettingsForm(
   element: RefObject<HTMLFormElement | null>,
@@ -55,6 +57,17 @@ export function usePrinterSettingsForm(
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [discarded, setDiscarded] = useState(false);
+
+  if (
+    initialPrinter.edit_epoch === printer.edit_epoch &&
+    initialPrinter.edit_version === printer.edit_version &&
+    canSchedulePrinter(initialPrinter) !== canSchedulePrinter(printer)
+  ) {
+    const { capabilities, operator_release_required } = initialPrinter;
+    setPrinter({ ...printer, capabilities, operator_release_required });
+    if (draft.operatorReleaseRequired === printer.operator_release_required)
+      setDraft({ ...draft, operatorReleaseRequired: operator_release_required });
+  }
 
   const compact = modalActions !== undefined;
   const unsaved = unsavedPrinterSettings(printer, draft);

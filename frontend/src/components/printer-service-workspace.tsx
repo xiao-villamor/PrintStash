@@ -9,10 +9,12 @@ import type { PrinterRead } from "@/types";
 export function PrinterServiceWorkspace({
   printer,
   section,
+  slotInUse,
   onRoutingChanged,
 }: {
   printer: PrinterRead;
   section: "materials" | "maintenance";
+  slotInUse?: string | null;
   onRoutingChanged: () => void;
 }) {
   const maintenance = useRef<HTMLElement>(null);
@@ -30,7 +32,7 @@ export function PrinterServiceWorkspace({
           <header>
             <h2>{uiText("Materials & tools")}</h2>
           </header>
-          <PrinterMaterials printer={printer} inWorkspace />
+          <PrinterMaterials printer={printer} inWorkspace slotInUse={slotInUse} />
           {spoolmanSession !== null && (
             <PrinterSpoolmanOwnership
               key={`${spoolmanSession}:${printer.id}`}

@@ -308,6 +308,9 @@ from .printing import (
     Printer as Printer,
 )
 from .printing import (
+    PrinterDispatchGrant as PrinterDispatchGrant,
+)
+from .printing import (
     PrinterDispatchLease as PrinterDispatchLease,
 )
 from .printing import (
@@ -545,6 +548,9 @@ from .types import (
 )
 from .types import (
     LibrarySourceKind as LibrarySourceKind,
+)
+from .types import (
+    MaterialPresenceBasis as MaterialPresenceBasis,
 )
 from .types import (
     MaterialSlotState as MaterialSlotState,

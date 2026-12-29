@@ -1,0 +1,17 @@
+{
+  "action": "Ignorer un objet",
+  "counted": "{skipped} objets ignorés sur {count}",
+  "title": "Ignorer un objet",
+  "hint": "L’imprimante laisse cet objet inachevé et continue avec les autres.",
+  "loading": "Lecture des objets sur l’imprimante…",
+  "empty": "L’imprimante n’indique aucun objet pour cette impression.",
+  "legend": "Objets de cette impression",
+  "position": "X {x} · Y {y} mm",
+  "printing": "En cours d’impression",
+  "skipped": "Ignoré",
+  "last": "Il ne reste qu’un objet. Pour l’arrêter, annulez l’impression.",
+  "choose": "Ignorer…",
+  "confirmTitle": "Ignorer « {name} » ?",
+  "confirmBody": "L’imprimante ne continuera pas cet objet. Cette action est irréversible.",
+  "confirm": "Ignorer l’objet"
+}

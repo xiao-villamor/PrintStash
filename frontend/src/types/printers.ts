@@ -1,5 +1,6 @@
 import type {
   SharedPrintArtifactFormat,
+  SharedPrinterControl,
   SharedPrinterProviderId,
   SharedPrinterSetupOption,
 } from "@/generated/printer-contracts";
@@ -124,12 +125,16 @@ export interface PrinterCapabilities {
   can_measure_consumption: boolean;
   can_report_material_state?: boolean;
   can_import_history: boolean;
+  controls: readonly PrinterControl[];
   support_notes: string[];
   unsupported_actions: string[];
   accepted_print_formats: PrintArtifactFormat[];
 }
 
 export type PrintArtifactFormat = SharedPrintArtifactFormat;
+
+/** What a person can change on a machine besides its prints and its motion. */
+export type PrinterControl = SharedPrinterControl;
 
 export interface PrinterDiagnosticCheck {
   name: string;
@@ -248,7 +253,7 @@ export interface PrinterUpdate {
   name?: string;
   moonraker_url?: string;
   api_key?: string;
-  provider_variant?: PrinterVariant;
+  provider_variant?: PrinterVariant | null;
   bambu_host?: string;
   bambu_serial?: string;
   bambu_access_code?: string;
@@ -376,6 +381,10 @@ export type StartOption =
 /** What someone decided about a start. An absent option is the printer's decision. */
 export type StartOptions = Partial<Record<StartOption, boolean>>;
 
+export type PrinterLight = "chamber" | "chamber_2";
+
+export type PrinterLightState = { light: PrinterLight; on: boolean };
+
 export type SpeedProfile = "silent" | "standard" | "sport" | "ludicrous";
 
 export type CardFolder = "root" | "models" | "timelapse";
@@ -462,6 +471,29 @@ export type PrinterFault = {
   cause: FaultCause | null;
 };
 
+export type MaintenanceTask =
+  | "clean_carbon_rods"
+  | "lubricate_lead_screws"
+  | "lubricate_linear_rods"
+  | "lubricate_rails"
+  | "clean_hotend_changer"
+  | "replace_hotend_latch"
+  | "clean_air_filter"
+  | "clean_laser"
+  | "replace_air_filter";
+
+/** Upkeep the printer asks for until a person confirms it there. It is not a fault. */
+export type PrinterUpkeep = { code: string; task: MaintenanceTask };
+
+export type NozzleSide = "left" | "right";
+
+/** One nozzle of a printer with several. Null is a value the printer did not report. */
+export type NozzleReading = {
+  side?: NozzleSide | null;
+  temperature?: number | null;
+  target?: number | null;
+};
+
 export type AmsModel =
   | "ams"
   | "ams_lite"
@@ -487,9 +519,23 @@ export type PrinterDeviceFacts = {
   firmware?: string;
   wifi_dbm?: number;
   developer_mode?: "on" | "off";
-  light_on?: boolean;
+  lights?: readonly PrinterLightState[];
   speed_profile?: SpeedProfile;
 };
+
+/** One object of a print, under the name that the printer gives it. */
+export interface PrintObject {
+  name: string;
+  center: readonly [number, number] | null;
+  skipped: boolean;
+  printing: boolean;
+}
+
+export interface PrintObjects {
+  filename: string;
+  started_at: string | null;
+  objects: readonly PrintObject[];
+}
 
 export interface PrinterSnapshot {
   print_stats?: {
@@ -506,8 +552,10 @@ export interface PrinterSnapshot {
     message?: string;
     stage?: PrintStage | null;
   };
-  faults?: { active: readonly PrinterFault[] };
+  print_objects?: { count: number; skipped: number };
+  faults?: { active: readonly PrinterFault[]; maintenance: readonly PrinterUpkeep[] };
   material_units?: { units: readonly MaterialUnitCondition[] };
+  material_feed?: { slot_key: string | null };
   device?: PrinterDeviceFacts;
   virtual_sdcard?: {
     progress?: number | null;
@@ -531,7 +579,7 @@ export interface PrinterSnapshot {
     homed_axes?: string;
     axis_minimum?: number[];
     axis_maximum?: number[];
-    extruder?: string;
+    extruder?: string | null;
   };
   idle_timeout?: { state?: string };
   webhooks?: { state?: string; state_message?: string };
@@ -539,6 +587,7 @@ export interface PrinterSnapshot {
   // Moonraker, Bambu and OctoPrint), so the snapshot stays open — but open to
   // JSON, not to `any`.
   [key: string]: ProviderJsonValue;
+  [key: `temperature_sensor nozzle T${number}`]: NozzleReading | undefined;
 }
 
 export interface PrinterStatusResponse {
@@ -684,11 +733,26 @@ export interface QueueJobUpdate {
   start?: StartRequest;
 }
 
+/** Who reported a slot or tool. Mirrors the backend enum. */
+export type MaterialSource =
+  | "manual"
+  | "bambu_ams"
+  | "moonraker_spoolman"
+  | "qidi_box"
+  | "creality_cfs"
+  | "snapmaker_u1"
+  | "happy_hare"
+  | "moonraker_lanes"
+  | "flashforge_station";
+
+/** What a slot's state rests on. Mirrors the backend enum. */
+export type MaterialPresenceBasis = "sensor" | "tag" | "declared" | "unknown";
+
 export interface MaterialToolRead {
   tool_key: string;
   label: string;
   nozzle_diameter_mm: number | null;
-  source: "manual" | "bambu_ams" | "moonraker_spoolman" | "qidi_box" | "creality_cfs";
+  source: MaterialSource;
   observed_at: string | null;
   stale: boolean;
 }
@@ -701,7 +765,8 @@ export interface MaterialSlotRead {
   label: string;
   tool_key: string | null;
   state: "loaded" | "empty" | "unknown";
-  source: "manual" | "bambu_ams" | "moonraker_spoolman" | "qidi_box" | "creality_cfs";
+  presence_basis: MaterialPresenceBasis;
+  source: MaterialSource;
   confidence: "operator_set" | "provider_reported" | "externally_tracked";
   material_type: string | null;
   material_brand: string | null;

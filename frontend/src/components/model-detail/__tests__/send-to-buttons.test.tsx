@@ -2125,12 +2125,12 @@ describe("Print revision draft", () => {
 });
 
 describe("Prepare print filaments", () => {
-  const moonraker = aPrinter({ id: 7, name: "Creality K2", provider: "moonraker" });
-  const cfs = (position: string, over: Partial<MaterialSlotRead> = {}) =>
+  const moonraker = aPrinter({ id: 7, name: "Workshop Klipper", provider: "moonraker" });
+  const spool = (position: string, over: Partial<MaterialSlotRead> = {}) =>
     aMaterialSlot({
-      slot_key: `creality_cfs:1:${position}`,
-      label: `CFS 1 slot ${position}`,
-      source: "creality_cfs",
+      slot_key: `holder-${position}`,
+      label: `Holder ${position}`,
+      source: "manual",
       ...over,
     });
   const holding = (id: number, slots: MaterialSlotRead[]): PrinterMaterialStateRead => ({
@@ -2167,8 +2167,8 @@ describe("Prepare print filaments", () => {
       plates: [1, 2],
       materialStates: [
         holding(7, [
-          cfs("A", { material_type: "PLA", color_hex: "#000000" }),
-          cfs("B", { state: "unknown" }),
+          spool("A", { material_type: "PLA", color_hex: "#000000" }),
+          spool("B", { state: "unknown" }),
         ]),
       ],
     });
@@ -2195,7 +2195,7 @@ describe("Prepare print filaments", () => {
     ]);
     prepare({
       metadata: weighing(90),
-      materialStates: [holding(7, [cfs("A", { material_type: "PLA", color_hex: "#FF0000" })])],
+      materialStates: [holding(7, [spool("A", { material_type: "PLA", color_hex: "#FF0000" })])],
     });
 
     expect(await listed("Filaments in this file")).toEqual([
@@ -2217,8 +2217,8 @@ describe("Prepare print filaments", () => {
       printers: [moonraker, aPrinter({ id: 9, name: "Second printer", provider: "moonraker" })],
       preselectPrinterId: 7,
       materialStates: [
-        holding(7, [cfs("A", { material_type: "PLA" })]),
-        holding(9, [cfs("A", { material_type: "PETG" })]),
+        holding(7, [spool("A", { material_type: "PLA" })]),
+        holding(9, [spool("A", { material_type: "PETG" })]),
       ],
     });
     expect(await screen.findByText("Not found")).toBeVisible();
@@ -2228,12 +2228,12 @@ describe("Prepare print filaments", () => {
 
     await waitFor(() => expect(screen.queryByText("Not found")).not.toBeInTheDocument());
     expect(await listed("Filaments in this file")).toEqual(["Filament 11PETG"]);
-    expect(await listed("CFS 1")).toEqual(["ASlot APETG"]);
+    expect(await listed("Recorded printer slots")).toEqual(["Holder APETG"]);
   });
 
   it("queues a print whose material no slot reports", async () => {
     declare([{ tool_index: 0, material_type: "PETG", color_hex: null }]);
-    prepare({ materialStates: [holding(7, [cfs("A", { material_type: "PLA" })])] });
+    prepare({ materialStates: [holding(7, [spool("A", { material_type: "PLA" })])] });
     expect(await screen.findByText("Not found")).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
@@ -2247,7 +2247,7 @@ describe("Prepare print filaments", () => {
 
   it("offers a retry when the file's filaments cannot be read", async () => {
     checkFleetCompatibility.mockRejectedValueOnce(new ApiError(503, "fleet_unavailable", ""));
-    prepare({ materialStates: [holding(7, [cfs("A", { material_type: "PLA" })])] });
+    prepare({ materialStates: [holding(7, [spool("A", { material_type: "PLA" })])] });
     expect(await screen.findByText("Couldn't read which filaments this file needs.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled();
 
@@ -2502,6 +2502,7 @@ describe("SendToButtons sliced archives", () => {
       label: `Box 1 slot ${position}`,
       slot_key: `qidi_box:0:${position}`,
       source: "qidi_box" as const,
+      presence_basis: "sensor" as const,
       confidence: "provider_reported" as const,
       observed_at: "2026-01-01T04:30:00Z",
       stale: false,
@@ -2543,6 +2544,7 @@ describe("SendToButtons sliced archives", () => {
     const slot = (position: string, over: Partial<MaterialSlotRead>): MaterialSlotRead => ({
       label: `CFS 1 slot ${position}`,
       slot_key: `creality_cfs:1:${position}`,
+      presence_basis: "unknown",
       source: "creality_cfs",
       confidence: "provider_reported",
       observed_at: "2026-01-01T04:30:00Z",
@@ -2601,6 +2603,7 @@ describe("SendToButtons sliced archives", () => {
               label: "Moonraker active spool",
               slot_key: "tool0",
               source: "moonraker_spoolman",
+              presence_basis: "unknown",
               confidence: "externally_tracked",
               observed_at: "2026-01-01T04:30:00Z",
               stale: true,
@@ -2647,6 +2650,7 @@ describe("SendToButtons sliced archives", () => {
               label: "Mismatched AMS slot",
               slot_key: "ams:0:1",
               source: "bambu_ams",
+              presence_basis: "unknown",
               confidence: "provider_reported",
               observed_at: "2026-01-01T04:30:00Z",
               state: "loaded",

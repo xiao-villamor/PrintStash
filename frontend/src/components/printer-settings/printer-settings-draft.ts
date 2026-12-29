@@ -1,5 +1,6 @@
-import { providerAddress, providerSerial } from "@/lib/printer-providers";
+import { printerVariant, providerAddress, providerSerial } from "@/lib/printer-providers";
 import type { PrinterRead, PrinterUpdate } from "@/types";
+import type { PrinterVariant } from "@/types/printers";
 
 /** What the operator has typed. The secret starts empty: the stored one is never read back. */
 export interface PrinterSettingsDraft {
@@ -8,6 +9,7 @@ export interface PrinterSettingsDraft {
   group: string;
   notes: string;
   costProfile: number | null;
+  variant: PrinterVariant | null;
   address: string;
   serial: string;
   username: string;
@@ -24,6 +26,7 @@ export function printerSettingsDraft(printer: PrinterRead): PrinterSettingsDraft
     group: printer.group ?? "",
     notes: printer.notes ?? "",
     costProfile: printer.cost_profile_id ?? null,
+    variant: printerVariant(printer),
     address: providerAddress(printer),
     serial: providerSerial(printer) ?? "",
     username: printer.prusalink_username ?? "",
@@ -44,6 +47,7 @@ export function unsavedPrinterSettings(printer: PrinterRead, draft: PrinterSetti
       draft.group !== stored.group,
     costing: draft.costProfile !== stored.costProfile,
     connection:
+      draft.variant !== stored.variant ||
       draft.address !== stored.address ||
       draft.serial !== stored.serial ||
       draft.username !== stored.username ||
@@ -57,7 +61,7 @@ export function unsavedPrinterSettings(printer: PrinterRead, draft: PrinterSetti
 
 export type UnsavedPrinterSettings = ReturnType<typeof unsavedPrinterSettings>;
 /** Cards after the form that save each change at once, so they hold no unsaved edit. */
-export type PrinterSettingsCompanionId = "cameras" | "failureAlerts";
+export type PrinterSettingsCompanionId = "dispatchGrant" | "cameras" | "failureAlerts";
 export type PrinterSettingsSectionId =
   | keyof UnsavedPrinterSettings
   | PrinterSettingsCompanionId
@@ -65,13 +69,14 @@ export type PrinterSettingsSectionId =
 
 function connectionUpdate(
   printer: PrinterRead,
-  { address, serial, username, mainboardId, secret }: PrinterSettingsDraft,
+  { variant, address, serial, username, mainboardId, secret }: PrinterSettingsDraft,
 ): PrinterUpdate {
   const stored = printerSettingsDraft(printer);
   const update: PrinterUpdate = {};
   const moved = address !== stored.address;
   switch (printer.provider) {
     case "moonraker":
+      if (variant !== stored.variant) update.provider_variant = variant;
       if (moved) update.moonraker_url = address;
       if (secret) update.api_key = secret;
       break;

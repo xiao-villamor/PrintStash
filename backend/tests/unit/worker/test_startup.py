@@ -188,7 +188,6 @@ class TestMain:
         assert worker.main() == 0
         assert (content_search._search, projections._projection) == before
 
-
     def test_binds_nothing_when_stopped_before_setup(self, monkeypatch) -> None:
         from app.bootstrap import lifecycle, work
 

@@ -100,6 +100,29 @@ class TestProbeHosts:
         found = await lan.search(HOST)
 
         assert [item.provider_id.value for item in found] == ["moonraker"]
+        assert found[0].variant is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("trace", "model"),
+        [
+            ("k2", "Creality K2"),
+            ("k2-pro", "Creality K2 Pro"),
+            ("k2-plus", "Creality K2 Plus"),
+        ],
+    )
+    async def test_offers_the_k2_setup_when_the_printer_names_its_model(
+        self, lan, trace, model
+    ):
+        app, device = mock_creality.create_app(trace)
+        lan.add(HOST, 7125, mock_printer.create_app()[0])
+        lan.add(HOST, 9999, app)
+
+        (found,) = await lan.search(HOST)
+
+        assert (found.variant, found.model) == ("creality_k2", model)
+        assert found.address == "http://10.0.0.5:7125"
+        assert device.commands == 0
 
     @pytest.mark.asyncio
     async def test_sends_only_anonymous_reads(self, lan):

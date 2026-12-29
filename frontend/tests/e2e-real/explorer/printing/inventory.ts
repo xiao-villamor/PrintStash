@@ -68,9 +68,12 @@ export const PRINTING_WRITES = {
     setFinishPhoto: CAMERAS,
   },
   "printer-card": {
+    deleteCardFile: BAMBU,
+  },
+  "printer-controls": {
     setPrinterLight: BAMBU,
     setPrinterSpeedProfile: BAMBU,
-    deleteCardFile: BAMBU,
+    skipPrintObject: left("the files of the explorer name no objects"),
   },
   "printer-config-files": {
     saveConfigFile: left("the emulator has no configuration that changes a print"),

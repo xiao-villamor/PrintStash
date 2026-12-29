@@ -49,8 +49,9 @@ from app.modules.printing.printer_provider import (
     ProviderCapabilities,
     ProviderError,
 )
+from app.modules.printing.remote_start import start_printer_file
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.schemas.printers import PrintJobRead, SendToPrinter
+from app.schemas.printers import PrintJobRead, SendToPrinter, StartPrinterFile
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     a_stored_gcode_artifact,
@@ -284,6 +285,72 @@ class TestImmediateStart:
         assert db_session.exec(select(PrinterFile)).one().file_id == job.file_id
         assert provider.uploads == [("part.gcode", b"G28\n")]
         assert provider.starts == [("part.gcode", job.start_requested_at, None)]
+
+
+class TestSetupChangedBeforeStart:
+    """The client was built for one setup, and an administrator saved another."""
+
+    @staticmethod
+    def _build_then_change(
+        provider: _LocalPrinter,
+    ) -> Callable[[Printer], _LocalPrinter]:
+        def build(printer: Printer) -> _LocalPrinter:
+            with get_session_factory().session() as session:
+                row = session.get_one(Printer, printer.id)
+                row.provider_variant = "anycubic_rinkhals"
+                session.add(row)
+                session.commit()
+            return provider
+
+        return build
+
+    def test_a_sent_file_is_not_started(
+        self, db_session, make_user, make_printer, stored
+    ):
+        artifact = stored("part.gcode", b"G28\n")
+        provider = _LocalPrinter()
+
+        with pytest.raises(OperationError) as raised:
+            asyncio.run(
+                send_to_printer(
+                    make_printer().id,
+                    SendToPrinter(file_id=artifact.id, start_print=True),
+                    make_user(superuser=True),
+                    db_session,
+                    provider_builder=self._build_then_change(provider),
+                    backend_provider=get_backend,
+                )
+            )
+
+        self._assert_not_started(raised.value, provider, db_session)
+
+    def test_a_file_on_the_printer_is_not_started(
+        self, db_session, make_user, make_printer
+    ):
+        provider = _LocalPrinter()
+
+        with pytest.raises(OperationError) as raised:
+            asyncio.run(
+                start_printer_file(
+                    make_printer().id,
+                    StartPrinterFile(remote_filename="part.gcode"),
+                    make_user(superuser=True),
+                    db_session,
+                    provider_builder=self._build_then_change(provider),
+                )
+            )
+
+        self._assert_not_started(raised.value, provider, db_session)
+
+    @staticmethod
+    def _assert_not_started(
+        refusal: OperationError, provider: _LocalPrinter, session: Session
+    ) -> None:
+        assert (refusal.code, refusal.kind) == ("printer_not_ready", ErrorKind.CONFLICT)
+        assert provider.starts == []
+        session.expire_all()
+        assert session.exec(select(PrintJob)).one().start_requested_at is None
+        assert session.exec(select(PrinterDispatchLease)).all() == []
 
 
 class TestSendingAnotherMachinesFile:

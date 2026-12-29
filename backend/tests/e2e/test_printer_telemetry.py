@@ -215,6 +215,7 @@ class TestPrinterTelemetry:
                 215,
                 36,
             ),
+            ("creality_k2", "creality_k2", "extruder", None, 215, 33),
             ("sovol_sv06_ace", "sovol_sv06_ace", "extruder", None, 215, None),
             ("sovol_sv06_plus_ace", "sovol_sv06_ace", "extruder", None, 215, None),
         ],

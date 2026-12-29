@@ -27,6 +27,10 @@ def _faults(*reports):
     return _read(*reports)[-1]["faults"]["active"]
 
 
+def _maintenance(*reports):
+    return _read(*reports)[-1]["faults"]["maintenance"]
+
+
 def _units(*reports):
     return _read(*reports)[-1]["material_units"]["units"]
 
@@ -215,6 +219,78 @@ class TestFaults:
     def test_routine_reports_are_not_faults(self, report):
         assert _faults(report) == []
 
+    @pytest.mark.parametrize(
+        ("attribute", "number", "code", "task"),
+        [
+            (0x05010400, 0x00030001, "0501_0400_0003_0001", "clean_carbon_rods"),
+            (0x05010400, 0x00030002, "0501_0400_0003_0002", "lubricate_lead_screws"),
+            (0x05010400, 0x00030003, "0501_0400_0003_0003", "lubricate_linear_rods"),
+            (0x05010400, 0x00030004, "0501_0400_0003_0004", "lubricate_rails"),
+            (0x05010400, 0x00030005, "0501_0400_0003_0005", "clean_hotend_changer"),
+            (0x05010400, 0x00030006, "0501_0400_0003_0006", "replace_hotend_latch"),
+            (0x05010400, 0x00030007, "0501_0400_0003_0007", "clean_air_filter"),
+            (0x05010400, 0x00030010, "0501_0400_0003_0010", "clean_laser"),
+            (0x29000000, 0x00030001, "2900_0000_0003_0001", "replace_air_filter"),
+        ],
+    )
+    def test_a_request_for_upkeep_is_maintenance(self, attribute, number, code, task):
+        faults = _read({"hms": [{"attr": attribute, "code": number}]})[0]["faults"]
+
+        assert faults == {"active": [], "maintenance": [{"code": code, "task": task}]}
+
+    @pytest.mark.parametrize(
+        ("attribute", "number"),
+        [
+            (0x05010400, 0x00020002),
+            (0x05010400, 0x00030099),
+            (0x03000100, 0x00030001),
+            (0x29000000, 0x00030002),
+        ],
+        ids=["warning of the group", "unlisted", "another notice", "air quality"],
+    )
+    def test_a_code_that_does_not_ask_for_upkeep_stays_a_fault(self, attribute, number):
+        faults = _read({"hms": [{"attr": attribute, "code": number}]})[0]["faults"]
+
+        assert (len(faults["active"]), faults["maintenance"]) == (1, [])
+
+    def test_a_print_error_never_becomes_maintenance(self):
+        faults = _read({"print_error": 0x05010400})[0]["faults"]
+
+        assert (len(faults["active"]), faults["maintenance"]) == (1, [])
+
+    def test_upkeep_is_not_the_reason_of_a_pause(self):
+        upkeep = {"attr": 0x05010400, "code": 0x00030002}
+        report = {"gcode_state": "PAUSE", "print_error": 0, "hms": [upkeep]}
+
+        assert _read(report)[0]["print_stats"] == {"state": "paused", "message": ""}
+
+    def test_upkeep_does_not_crowd_out_a_fault(self):
+        upkeep = [{"attr": 0x05010400, "code": 0x00030000 + n} for n in range(1, 8)]
+        broken = [{"attr": 0x07000200, "code": 0x00020000 + n} for n in range(1, 17)]
+
+        faults = _read({"hms": upkeep + broken})[0]["faults"]
+
+        assert (len(faults["active"]), len(faults["maintenance"])) == (16, 7)
+
+    def test_a_full_list_of_faults_does_not_hide_upkeep(self):
+        broken = [{"attr": 0x07000200, "code": 0x00020000 + n} for n in range(1, 21)]
+        upkeep = {"attr": 0x05010400, "code": 0x00030002}
+
+        assert len(_maintenance({"hms": [*broken, upkeep]})) == 1
+
+    def test_a_repeated_request_is_listed_once(self):
+        upkeep = {"attr": 0x05010400, "code": 0x00030002}
+
+        assert len(_maintenance({"hms": [upkeep, upkeep]})) == 1
+
+    def test_keeps_maintenance_until_the_printer_withdraws_it(self):
+        message = {"hms": [{"attr": 0x05010400, "code": 0x00030002}]}
+
+        assert [
+            len(_maintenance(message, {"print_error": 0})),
+            len(_maintenance(message, {"hms": []})),
+        ] == [1, 0]
+
     def test_says_nothing_when_the_report_does_not_speak_of_faults(self):
         assert "faults" not in _read({"mc_percent": 4})[0]
 
@@ -346,13 +422,27 @@ class TestDevice:
     def test_reads_whether_commands_need_a_signature(self, functions, mode):
         assert _read({"fun": functions})[0]["device"] == {"developer_mode": mode}
 
+    def test_reads_both_lights_of_a_printer_that_has_two(self):
+        lights = [
+            {"node": "chamber_light", "mode": "on"},
+            {"node": "chamber_light2", "mode": "off"},
+        ]
+        assert _read({"lights_report": lights})[0]["device"] == {
+            "lights": [
+                {"light": "chamber", "on": True},
+                {"light": "chamber_2", "on": False},
+            ]
+        }
+
     @pytest.mark.parametrize(("mode", "on"), [("on", True), ("off", False)])
     def test_reads_the_chamber_light(self, mode, on):
         lights = [
             {"node": "work_light", "mode": "flashing"},
             {"node": "chamber_light", "mode": mode},
         ]
-        assert _read({"lights_report": lights})[0]["device"] == {"light_on": on}
+        assert _read({"lights_report": lights})[0]["device"] == {
+            "lights": [{"light": "chamber", "on": on}]
+        }
 
     @pytest.mark.parametrize(
         ("level", "profile"),

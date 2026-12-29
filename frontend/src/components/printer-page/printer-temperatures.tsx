@@ -1,6 +1,7 @@
 import { HeaterTarget, ThermalPresets } from "@/components/printer-controls";
 import { HeaterChart, PartCoolingFan } from "@/components/printer-telemetry";
 import type { printerControlAvailability } from "@/features/printers/controls";
+import { NozzleReadings } from "@/features/printers/observed";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -34,6 +35,7 @@ export function PrinterTemperatures({
           {uiText("Printer is offline. Check its address and connection before sending commands.")}
         </p>
       )}
+      <NozzleReadings snapshot={snapshot} />
       <HeaterChart
         snapshot={snapshot}
         history={heaters.history}

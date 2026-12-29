@@ -1,5 +1,17 @@
 """Offline /detail samples. Capture sources and synthetic cases are in docs/provider-support.md."""
 
+
+def station_slot(
+    number: int, material: str, color: str, *, loaded: bool = True
+) -> dict[str, object]:
+    return {
+        "slotId": number,
+        "hasFilament": loaded,
+        "materialName": material,
+        "materialColor": color,
+    }
+
+
 FLASHFORGE_TRACES: dict[str, list[dict[str, object]]] = {
     "5m-pro": [
         {
@@ -266,5 +278,89 @@ FLASHFORGE_TRACES: dict[str, list[dict[str, object]]] = {
             "status": "cancel",
             "targetPrintLayer": 92,
         },
+    ],
+    "ad5x-station": [
+        {
+            "pid": 38,
+            "nozzleCnt": 1,
+            "status": "printing",
+            "printFileName": "demo.3mf",
+            "printProgress": 0.35,
+            "printDuration": 1500,
+            "estimatedTime": 2700,
+            "printLayer": 42,
+            "targetPrintLayer": 120,
+            "rightTemp": 219,
+            "rightTargetTemp": 220,
+            "platTemp": 55,
+            "platTargetTemp": 55,
+            "hasMatlStation": True,
+            "matlStationInfo": {
+                "slotCnt": 4,
+                "currentSlot": 2,
+                "slotInfos": [
+                    station_slot(1, "PLA", "#1F6FEB"),
+                    station_slot(2, "PETG", "#E8590C"),
+                    station_slot(3, "PLA", "#F1F3F5"),
+                    station_slot(4, "TPU", "#2B8A3E"),
+                ],
+            },
+        },
+        {
+            "pid": 38,
+            "nozzleCnt": 1,
+            "status": "ready",
+            "rightTemp": 28,
+            "rightTargetTemp": 0,
+            "platTemp": 26,
+            "platTargetTemp": 0,
+            "hasMatlStation": True,
+            "matlStationInfo": {
+                "slotCnt": 4,
+                "currentSlot": 0,
+                "slotInfos": [
+                    station_slot(1, "PLA", "#1F6FEB"),
+                    station_slot(2, "?", ""),
+                    station_slot(3, "", "", loaded=False),
+                ],
+            },
+        },
+        {
+            "pid": 38,
+            "nozzleCnt": 1,
+            "status": "ready",
+            "rightTemp": 27,
+            "rightTargetTemp": 0,
+            "platTemp": 25,
+            "platTargetTemp": 0,
+            "hasMatlStation": False,
+        },
+    ],
+    "creator5-station": [
+        {
+            "pid": 40,
+            "nozzleCnt": 4,
+            "status": "printing",
+            "printFileName": "demo.3mf",
+            "printProgress": 0.2,
+            "printDuration": 900,
+            "estimatedTime": 3600,
+            "printLayer": 18,
+            "targetPrintLayer": 90,
+            "nozzleTemps": [120, 24, 218, 120],
+            "nozzleTargetTemps": [120, 0, 220, 120],
+            "platTemp": 60,
+            "platTargetTemp": 60,
+            "matlStationInfo": {
+                "slotCnt": 4,
+                "currentSlot": 3,
+                "slotInfos": [
+                    station_slot(1, "PLA", "#1F6FEB"),
+                    station_slot(2, "", "", loaded=False),
+                    station_slot(3, "PETG", "#E8590C"),
+                    station_slot(4, "ABS", "#343A40"),
+                ],
+            },
+        }
     ],
 }

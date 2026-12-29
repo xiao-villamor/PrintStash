@@ -2786,6 +2786,65 @@ describe("PrinterDetailPage", () => {
       expect(job.queryByText("Leveling the bed")).not.toBeInTheDocument();
     });
 
+    it("offers to skip an object once the print has several", async () => {
+      const printer = aPrinter({ id: 4, provider: "moonraker" });
+      renderPrinter({
+        printer: {
+          ...printer,
+          capabilities: { ...printer.capabilities, controls: ["skip_object"] },
+        },
+      });
+      await pushSnapshot({
+        print_stats: { state: "printing" },
+        print_objects: { count: 3, skipped: 0 },
+      });
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(await job.findByRole("button", { name: "Skip object" })).toBeEnabled();
+      await pushUpdate({ print_objects: { count: 3, skipped: 1 } });
+      expect(job.getByText("1 of 3 objects skipped")).toBeVisible();
+    });
+
+    it.each([
+      [
+        "a light",
+        "Light switched",
+        "light",
+        async (user: ReturnType<typeof userEvent.setup>) =>
+          user.click(await screen.findByRole("switch", { name: "Chamber light" })),
+      ],
+      [
+        "a speed",
+        "Print speed changed",
+        "speed-profile",
+        async (user: ReturnType<typeof userEvent.setup>) =>
+          user.selectOptions(await screen.findByRole("combobox", { name: "Print speed" }), "Sport"),
+      ],
+    ])("says that %s changed once the printer confirmed it", async (_name, said, path, change) => {
+      const user = userEvent.setup();
+      const printer = aPrinter({ id: 4, provider: "bambu_lan" });
+      const answer = Promise.withResolvers<Response>();
+      renderPrinter({
+        printer: {
+          ...printer,
+          capabilities: { ...printer.capabilities, controls: ["light", "speed_profile"] },
+        },
+        routes: { [`POST /api/v1/printers/4/${path}`]: () => answer.promise },
+      });
+      await pushSnapshot({
+        print_stats: { state: "printing" },
+        device: {
+          developer_mode: "on",
+          lights: [{ light: "chamber", on: false }],
+          speed_profile: "standard",
+        },
+      });
+      await change(user);
+      expect(await screen.findByText("Sending command…")).toBeVisible();
+      expect(screen.queryByText(said)).not.toBeInTheDocument();
+      await act(async () => answer.resolve(json({ ok: true })));
+      expect(await screen.findByText(said)).toBeVisible();
+    });
+
     it("holds the print controls while Developer Mode is off", async () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
       await pushSnapshot({ print_stats: { state: "printing" }, device: { developer_mode: "off" } });
@@ -2793,7 +2852,9 @@ describe("PrinterDetailPage", () => {
       expect(job.getByRole("button", { name: "Pause" })).toBeDisabled();
       expect(job.getByRole("button", { name: "Cancel" })).toBeDisabled();
       expect(
-        job.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+        job.getByText(
+          "Developer Mode is off on the printer, so PrintStash cannot control its prints or files.",
+        ),
       ).toBeVisible();
     });
 
@@ -2808,7 +2869,9 @@ describe("PrinterDetailPage", () => {
       expect(await inspector.findByRole("button", { name: "Delete" })).toBeDisabled();
       expect(inspector.getByRole("button", { name: "Download" })).toBeEnabled();
       expect(
-        inspector.getByText("Developer Mode is off on the printer, so PrintStash can only watch."),
+        inspector.getByText(
+          "Developer Mode is off on the printer, so PrintStash cannot control its prints or files.",
+        ),
       ).toBeVisible();
     });
 

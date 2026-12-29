@@ -13,12 +13,18 @@ function normalize(value: string | null): string {
   return value?.trim().toLowerCase() ?? "";
 }
 
+const EVIDENCE: ReadonlySet<MaterialSlotRead["source"]> = new Set(["manual", "bambu_ams"]);
+
+function isEvidence(slot: MaterialSlotRead): boolean {
+  return !slot.stale && EVIDENCE.has(slot.source);
+}
+
 function reportsMaterial(slot: MaterialSlotRead): boolean {
-  return !slot.stale && slot.state === "loaded" && normalize(slot.material_type) !== "";
+  return isEvidence(slot) && slot.state === "loaded" && normalize(slot.material_type) !== "";
 }
 
 function confirmedEmpty(slot: MaterialSlotRead): boolean {
-  return !slot.stale && slot.state === "empty";
+  return isEvidence(slot) && slot.state === "empty";
 }
 
 /** `null` when there is nothing to compare: no declared material, or no slots. */

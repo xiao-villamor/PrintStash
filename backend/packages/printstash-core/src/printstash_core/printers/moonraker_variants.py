@@ -1,4 +1,4 @@
-"""Preset-specific Moonraker readings for one poll or one live subscription."""
+"""What a Moonraker preset changes: its readings and how its answers are read."""
 
 from __future__ import annotations
 
@@ -11,10 +11,26 @@ from .models import CHAMBER_HEATER, CHAMBER_SENSOR
 _U1_TOOLS = ("extruder", "extruder1", "extruder2", "extruder3")
 _CAVITY = "temperature_sensor cavity"
 _FAN = "fan_generic fan0"
+_K2_CHAMBER = "temperature_sensor chamber_temp"
+_K2_FAN = "output_pin fan0"
 _SOVOL_CHAMBERS = {
     "sovol_sv08": "heater_generic chamber_temp",
     "sovol_zero": "heater_generic chamber_heater",
 }
+
+
+def has_spoolman(variant: str | None) -> bool:
+    """Whether the printer's Moonraker can name an active Spoolman spool."""
+    return variant != "creality_k2"
+
+
+def start_may_have_begun(variant: str | None, status_code: int | None) -> bool:
+    """Whether this refusal of a start still leaves a print possible.
+
+    Rinkhals passes the start on to the printer's own firmware and answers 400
+    when that stays silent, so its 400 does not say that nothing started.
+    """
+    return variant == "anycubic_rinkhals" and status_code == 400
 
 
 class _Nozzle(TypedDict):
@@ -46,8 +62,16 @@ def _update_nozzle(reading: _Nozzle, delta: object) -> None:
 
 
 class _ReadingAlias:
-    def __init__(self, native: str, field: str, canonical: str, *other: str) -> None:
+    def __init__(
+        self,
+        native: str,
+        field: str,
+        canonical: str,
+        *other: str,
+        native_field: str | None = None,
+    ) -> None:
         self.native = native
+        self.native_field = native_field or field
         self.field = field
         self._canonical = canonical
         self._standard = (canonical, *other)
@@ -63,15 +87,17 @@ class _ReadingAlias:
         for key in (*self._standard, self.native):
             if key not in status:
                 continue
-            delta = status.pop(key) if key == self.native else status[key]
-            if isinstance(delta, Mapping) and self.field not in delta:
+            native = key == self.native
+            delta = status.pop(key) if native else status[key]
+            source = self.native_field if native else self.field
+            if isinstance(delta, Mapping) and source not in delta:
                 continue
             fields = delta if isinstance(delta, Mapping) else {}
-            value = _number(fields.get(self.field))
+            value = _number(fields.get(source))
             if self.field == "speed" and value is not None and not 0 <= value <= 1:
                 value = None
             self._values[key] = value
-            if key != self.native:
+            if not native:
                 status[key] = {**fields, self.field: value}
         projected = self._projected()
         current = status.get(self._canonical, {})
@@ -88,6 +114,15 @@ class VariantStatus:
             self._tools = {name: _EMPTY_TOOL.copy() for name in _U1_TOOLS}
             self._aliases.append(
                 _ReadingAlias(_CAVITY, "temperature", CHAMBER_SENSOR, CHAMBER_HEATER)
+            )
+        elif variant == "creality_k2":
+            self._aliases.append(
+                _ReadingAlias(
+                    _K2_CHAMBER, "temperature", CHAMBER_SENSOR, CHAMBER_HEATER
+                )
+            )
+            self._aliases.append(
+                _ReadingAlias(_K2_FAN, "speed", "fan", native_field="value")
             )
         elif variant is not None and variant in _SOVOL_CHAMBERS:
             self._aliases.append(
@@ -107,7 +142,7 @@ class VariantStatus:
             return standard
         objects = standard.copy()
         for alias in self._aliases:
-            objects[alias.native] = [alias.field]
+            objects[alias.native] = [alias.native_field]
         if self._tools:
             for name in _U1_TOOLS[1:]:
                 objects[name] = standard["extruder"]

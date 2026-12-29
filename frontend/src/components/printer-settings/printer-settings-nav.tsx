@@ -13,6 +13,7 @@ export interface PrinterSettingsCompanion {
 }
 
 const companionLabels = {
+  dispatchGrant: "dispatchGrant.title",
   cameras: "Cameras",
   failureAlerts: "failureAlerts.title",
 } satisfies Record<PrinterSettingsCompanionId, MessageKey>;

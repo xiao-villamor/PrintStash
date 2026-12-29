@@ -767,3 +767,27 @@ class TestFlashForgeClient:
         assert (snapshot.chamber.temperature if snapshot.chamber else None) == expected
         if expected is not None:
             assert snapshot.chamber is not None and snapshot.chamber.target == 0
+
+
+@pytest.mark.asyncio
+class TestFlashForgeModelCode:
+    @pytest.mark.parametrize(
+        ("pid", "code"),
+        [
+            pytest.param(35, "0023", id="number"),
+            pytest.param("0024", "0024", id="padded-text"),
+            pytest.param("29", "0029", id="short-text"),
+            pytest.param(None, None, id="absent"),
+            pytest.param(True, None, id="boolean"),
+            pytest.param("", None, id="blank"),
+            pytest.param("x" * 65, None, id="oversized"),
+        ],
+    )
+    async def test_reads_the_product_code(self, pid: object, code: str | None) -> None:
+        assert await responding(reply(status="ready", pid=pid)).model_code() == code
+
+    async def test_reports_a_refused_login(self) -> None:
+        with pytest.raises(ProviderError) as caught:
+            await responding(httpx.Response(200, json={"code": 1})).model_code()
+
+        assert caught.value.code == "provider_authentication_failed"

@@ -108,9 +108,25 @@ class TestUnambiguousTrackingSpool:
         # inventory the machine may not have touched.
         assert resolved == (None, None, None)
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            MaterialSource.MOONRAKER_SPOOLMAN,
+            MaterialSource.QIDI_BOX,
+            MaterialSource.SNAPMAKER_U1,
+            MaterialSource.HAPPY_HARE,
+            MaterialSource.MOONRAKER_LANES,
+            MaterialSource.FLASHFORGE_STATION,
+        ],
+    )
     @pytest.mark.parametrize("manual", [False, True])
-    def test_ignores_moonraker_inventory_hint(
-        self, db_session: Session, printer: Printer, pla_artifact: File, manual: bool
+    def test_ignores_klipper_inventory_hint(
+        self,
+        db_session: Session,
+        printer: Printer,
+        pla_artifact: File,
+        manual: bool,
+        source: MaterialSource,
     ) -> None:
         if manual:
             _load(db_session, printer, "feed", "PLA", 7)
@@ -119,7 +135,7 @@ class TestUnambiguousTrackingSpool:
             printer,
             slot_key="feed",
             material_type="PLA",
-            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            source=source,
             spool_id=8,
             spool_name="Reported spool",
             spool_filament_id=80,

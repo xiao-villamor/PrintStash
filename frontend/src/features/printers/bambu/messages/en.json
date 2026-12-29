@@ -1,7 +1,9 @@
 {
   "controls.title": "Light and speed",
-  "controls.light": "Chamber light",
+  "light.chamber": "Chamber light",
+  "light.chamber_2": "Second chamber light",
   "controls.speed": "Print speed",
+  "controls.speed_locked": "Turn on Developer Mode on the printer to change the speed.",
   "controls.waiting": "Waiting for the printer to report its state.",
   "controls.idle": "The speed can be changed while the printer prints.",
   "speed.silent": "Silent",

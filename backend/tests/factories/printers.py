@@ -32,6 +32,7 @@ from app.db.models import (
     NotificationEventType,
     OctoPrintKeyRequest,
     Printer,
+    PrinterDispatchGrant,
     PrinterFile,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
@@ -43,6 +44,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.modules.printing import native_dispatch
 from tests.factories._support import nth, reject_aliases, save
 
 # Per-provider connection details. Keyed by the same enum the app dispatches on,
@@ -156,6 +158,24 @@ def build_printer(
         session,
         printer_config(name, provider=provider, status=status, **overrides),
     )
+
+
+def build_printer_dispatch_grant(
+    session: Session, printer: Printer, **overrides: Any
+) -> PrinterDispatchGrant:
+    """Permission to send to *printer* at the connection it has now.
+
+    Change the printer's address or credential afterwards for a grant that no
+    longer applies.
+    """
+    overrides.setdefault("printer_id", printer.id)
+    overrides.setdefault("address", native_dispatch.connection_address(printer))
+    overrides.setdefault(
+        "connection_digest", native_dispatch.connection_digest(printer)
+    )
+    grant = save(session, PrinterDispatchGrant(**overrides))
+    session.refresh(printer)
+    return grant
 
 
 def build_discovered_printer(

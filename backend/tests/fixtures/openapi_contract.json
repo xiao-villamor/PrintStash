@@ -104,6 +104,32 @@
         "title": "AccountingItem",
         "type": "object"
       },
+      "ActionEvidence": {
+        "description": "How far one action has been tried, on the least tried of the machines.",
+        "properties": {
+          "action": {
+            "enum": [
+              "live_status",
+              "upload",
+              "start",
+              "pause",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/EvidenceLevel"
+          }
+        },
+        "required": [
+          "action",
+          "level"
+        ],
+        "title": "ActionEvidence",
+        "type": "object"
+      },
       "ActiveBedMesh": {
         "properties": {
           "mesh_max": {
@@ -12082,6 +12108,76 @@
         "title": "DismissInsight",
         "type": "object"
       },
+      "DispatchGrantRead": {
+        "description": "``address`` is null while the saved connection is incomplete.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ActionEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "machines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Machines",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DispatchGrantState"
+          }
+        },
+        "required": [
+          "state",
+          "address",
+          "machines",
+          "evidence"
+        ],
+        "title": "DispatchGrantRead",
+        "type": "object"
+      },
+      "DispatchGrantState": {
+        "description": "Whether PrintStash may send to a printer, and what decides it.",
+        "enum": [
+          "off",
+          "granted",
+          "connection_changed",
+          "enabled_by_server",
+          "needs_server"
+        ],
+        "title": "DispatchGrantState",
+        "type": "string"
+      },
+      "DispatchGrantWrite": {
+        "additionalProperties": false,
+        "description": "``address`` is the one the superuser saw when allowing commands.",
+        "properties": {
+          "address": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "DispatchGrantWrite",
+        "type": "object"
+      },
       "DispatchOutcomeResolution": {
         "properties": {
           "resolution": {
@@ -13378,6 +13474,16 @@
         ],
         "title": "EpisodeRead",
         "type": "object"
+      },
+      "EvidenceLevel": {
+        "description": "Who has seen an action work, from the weakest claim to the strongest.",
+        "enum": [
+          "emulator_only",
+          "user_report",
+          "hardware_validated"
+        ],
+        "title": "EvidenceLevel",
+        "type": "string"
       },
       "ExecutorRead": {
         "properties": {
@@ -22980,6 +23086,17 @@
         "title": "MaterialNozzleWrite",
         "type": "object"
       },
+      "MaterialPresenceBasis": {
+        "description": "What makes a slot count as loaded or empty.",
+        "enum": [
+          "sensor",
+          "tag",
+          "declared",
+          "unknown"
+        ],
+        "title": "MaterialPresenceBasis",
+        "type": "string"
+      },
       "MaterialSlotRead": {
         "properties": {
           "color_hex": {
@@ -23011,7 +23128,7 @@
                 "type": "null"
               }
             ],
-            "description": "Spool number reported by Moonraker or recorded by FilaMan for a QIDI Box slot. Inventory is unverified.",
+            "description": "Spool number reported by Moonraker or a material station, or recorded by FilaMan for a QIDI Box slot. Inventory is unverified.",
             "title": "External Spool Id"
           },
           "label": {
@@ -23051,6 +23168,11 @@
               }
             ],
             "title": "Observed At"
+          },
+          "presence_basis": {
+            "$ref": "#/components/schemas/MaterialPresenceBasis",
+            "default": "unknown",
+            "description": "What the state rests on: a sensor, the spool's tag, what a person declared, or unknown."
           },
           "remain_percent": {
             "anyOf": [
@@ -23292,7 +23414,11 @@
           "bambu_ams",
           "moonraker_spoolman",
           "qidi_box",
-          "creality_cfs"
+          "creality_cfs",
+          "snapmaker_u1",
+          "happy_hare",
+          "moonraker_lanes",
+          "flashforge_station"
         ],
         "title": "MaterialSource",
         "type": "string"
@@ -32147,6 +32273,86 @@
         "title": "PrintJobState",
         "type": "string"
       },
+      "PrintObjectRead": {
+        "description": "One object of a print, under the name that the printer gives it.",
+        "properties": {
+          "center": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Center"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "printing": {
+            "title": "Printing",
+            "type": "boolean"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "center",
+          "skipped",
+          "printing"
+        ],
+        "title": "PrintObjectRead",
+        "type": "object"
+      },
+      "PrintObjectsRead": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/PrintObjectRead"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "required": [
+          "filename",
+          "started_at",
+          "objects"
+        ],
+        "title": "PrintObjectsRead",
+        "type": "object"
+      },
       "PrintOption": {
         "properties": {
           "color_advisories": {
@@ -33406,6 +33612,13 @@
             "title": "Can Upload",
             "type": "boolean"
           },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterControl"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
           "support_notes": {
             "items": {
               "type": "string"
@@ -33427,7 +33640,8 @@
           "can_resume",
           "can_cancel",
           "can_live_status",
-          "can_upload"
+          "can_upload",
+          "controls"
         ],
         "title": "PrinterCapabilities",
         "type": "object"
@@ -33530,6 +33744,16 @@
         ],
         "title": "PrinterConnectionTest",
         "type": "object"
+      },
+      "PrinterControl": {
+        "description": "What a person can change on a machine besides its prints and its motion.",
+        "enum": [
+          "light",
+          "speed_profile",
+          "skip_object"
+        ],
+        "title": "PrinterControl",
+        "type": "string"
       },
       "PrinterCreate": {
         "additionalProperties": false,
@@ -33821,6 +34045,9 @@
                   "snapmaker_u1",
                   "ratrig_ratos",
                   "voron_moonraker",
+                  "creality_k2",
+                  "qidi",
+                  "anycubic_rinkhals",
                   "elegoo_centauri_carbon",
                   "elegoo_centauri_carbon_2"
                 ],
@@ -34362,6 +34589,14 @@
         ],
         "title": "PrinterHeaterHistory",
         "type": "object"
+      },
+      "PrinterLight": {
+        "enum": [
+          "chamber",
+          "chamber_2"
+        ],
+        "title": "PrinterLight",
+        "type": "string"
       },
       "PrinterMaterialStateRead": {
         "properties": {
@@ -35811,6 +36046,9 @@
                   "snapmaker_u1",
                   "ratrig_ratos",
                   "voron_moonraker",
+                  "creality_k2",
+                  "qidi",
+                  "anycubic_rinkhals",
                   "elegoo_centauri_carbon",
                   "elegoo_centauri_carbon_2"
                 ],
@@ -41357,12 +41595,16 @@
       "SetLight": {
         "additionalProperties": false,
         "properties": {
+          "light": {
+            "$ref": "#/components/schemas/PrinterLight"
+          },
           "on": {
             "title": "On",
             "type": "boolean"
           }
         },
         "required": [
+          "light",
           "on"
         ],
         "title": "SetLight",
@@ -45215,6 +45457,43 @@
           "settings"
         ],
         "title": "SimilarityStatusRead",
+        "type": "object"
+      },
+      "SkipObject": {
+        "additionalProperties": false,
+        "description": "The object, and the run of the file in which the person saw it.",
+        "properties": {
+          "filename": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "required": [
+          "name",
+          "filename",
+          "started_at"
+        ],
+        "title": "SkipObject",
         "type": "object"
       },
       "SlicedGeometry": {
@@ -83254,6 +83533,160 @@
         ]
       }
     },
+    "/api/v1/printers/{printer_id}/dispatch-grant": {
+      "delete": {
+        "operationId": "withdraw_dispatch_api_v1_printers__printer_id__dispatch_grant_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchGrantRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Withdraw Dispatch",
+        "tags": [
+          "printers"
+        ]
+      },
+      "get": {
+        "operationId": "read_dispatch_grant_api_v1_printers__printer_id__dispatch_grant_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchGrantRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Dispatch Grant",
+        "tags": [
+          "printers"
+        ]
+      },
+      "put": {
+        "description": "Asks the printer for a reading and its model first. The permission holds for the saved address and credential, and changing either ends it.",
+        "operationId": "allow_dispatch_api_v1_printers__printer_id__dispatch_grant_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchGrantWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchGrantRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Allow Dispatch",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
     "/api/v1/printers/{printer_id}/emergency_stop": {
       "post": {
         "operationId": "emergency_stop_printer_api_v1_printers__printer_id__emergency_stop_post",
@@ -84696,7 +85129,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Turn the chamber light on or off",
+        "summary": "Turn one light of the printer on or off",
         "tags": [
           "printers"
         ]
@@ -84899,6 +85332,112 @@
           }
         ],
         "summary": "List the last messages of a printer without what identifies it",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/objects": {
+      "get": {
+        "operationId": "read_print_objects_api_v1_printers__printer_id__objects_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintObjectsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the objects of the print on the printer now",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/objects/skip": {
+      "post": {
+        "operationId": "skip_print_object_api_v1_printers__printer_id__objects_skip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkipObject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Skip Print Object Api V1 Printers  Printer Id  Objects Skip Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Skip one object of the current print, which cannot be undone",
         "tags": [
           "printers"
         ]

@@ -8,6 +8,7 @@ import { candidateDetail, candidateName, listedModel, setupKindOf } from "../can
 describe("setupKindOf", () => {
   it.each([
     ["moonraker", null, "moonraker"],
+    ["moonraker", "creality_k2", "creality_k2"],
     ["octoprint", null, "octoprint"],
     ["prusalink", null, "prusalink"],
     ["bambu_lan", null, "bambu_lan"],
