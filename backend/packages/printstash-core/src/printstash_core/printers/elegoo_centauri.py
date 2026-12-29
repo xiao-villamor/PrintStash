@@ -758,23 +758,27 @@ class ElegooCentauriClient:
 
         It is sent once. Only :class:`NotLent` proves that nothing left, so nothing
         else is tried again over a new connection. A Carbon 2 that names an error
-        refused the command; any other failure leaves the outcome open, and so does
-        a reply of the Carbon whose ``Ack`` is not the 0 that means success.
+        refused the command. Any other failure once it is on its way leaves the
+        outcome open, and so does a reply of the Carbon whose ``Ack`` is not the 0
+        that means success.
         """
 
         async def send(connection: _CentauriConnection) -> None:
-            reply = await action(connection)
+            await connection.wait_for_mainboard()
+            try:
+                reply = await action(connection)
+            except Exception as exc:
+                if _cc2_refusal(exc) is not None:
+                    raise
+                raise _CommandUnconfirmed() from exc
             if self.model != "elegoo_centauri_carbon_2" and _ack(reply) != 0:
                 raise _CommandUnconfirmed()
 
         try:
-            await self._shared.use(True, send)
+            with _transport_errors():
+                await self._shared.use(True, send)
         except NotLent:
             await self._with_connection(True, send)
-        except Exception as exc:
-            if _cc2_refusal(exc) is not None:
-                raise ElegooCentauriError(str(exc)) from exc
-            raise _CommandUnconfirmed() from exc
         return {"ok": True}
 
     async def info(self) -> dict[str, Any]:

@@ -449,6 +449,10 @@ class Followed:
         assert isinstance(self.printer, SimulatedCC2Broker)
         return self.printer
 
+    async def stop_following(self) -> None:
+        self.follower.cancel()
+        await asyncio.gather(self.follower, return_exceptions=True)
+
     async def hears(self, more: int) -> None:
         wanted = len(self.statuses) + more
         async with asyncio.timeout(5):
@@ -541,14 +545,28 @@ class TestControl:
         assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
 
     @pytest.mark.asyncio
+    @BOTH
+    @pytest.mark.parametrize("fault", [StartFault.CLOSE, StartFault.SILENCE])
+    async def test_a_reply_lost_on_a_connection_of_its_own_is_unconfirmed(
+        self, follow: Follow, short_replies: None, model: str, fault: StartFault
+    ) -> None:
+        followed = await follow(model, fault, max_clients=9)
+        await followed.stop_following()
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.pause()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("followed_now", [True, False], ids=["borrowed", "own"])
     async def test_a_reply_of_the_carbon_that_names_no_success_confirms_nothing(
         self, follow: Follow, followed_now: bool
     ) -> None:
         followed = await follow(CARBON, StartFault.REFUSE, max_clients=9)
         if not followed_now:
-            followed.follower.cancel()
-            await asyncio.gather(followed.follower, return_exceptions=True)
+            await followed.stop_following()
 
         with pytest.raises(ElegooCentauriError) as error:
             await followed.client.cancel()

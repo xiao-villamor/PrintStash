@@ -1651,9 +1651,9 @@ own. Uploading and starting a print always open a second one, so they need room 
 one more client. So do a history read as PrintStash connects, a camera on the
 printer, and jobs when the worker runs in another process.
 
-A pause, resume or cancel is sent once. If its answer is lost on that connection,
-PrintStash says that the command is unconfirmed. Look at the printer before you
-press again.
+A pause, resume or cancel is sent once. If its answer is lost, or a Carbon answers
+with anything but success, PrintStash says that the command is unconfirmed. Look at
+the printer before you press again.
 
 When the printer has no room, PrintStash reports a connection error and sends
 nothing. Close another client, or restart the printer if the error stays. None of
