@@ -148,9 +148,9 @@ class TestLocalNames:
     @pytest.mark.asyncio
     async def test_dials_a_bambu_by_name(self, lan, monkeypatch, tmp_path):
         dialled: list[str] = []
-        build, _ = make_mqtt_factory(
-            PrintSim(total_mm=1, total_seconds=10, print_seconds=5)
-        )
+        sim = PrintSim(total_mm=1, total_seconds=600, print_seconds=600)
+        sim.start("cube.gcode")
+        build, _ = make_mqtt_factory(sim)
 
         def mqtt():
             client = build()

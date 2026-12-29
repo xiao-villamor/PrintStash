@@ -91,4 +91,4 @@ class TestBuild:
     def test_class_level_ftps_factory_remains_compatible(self) -> None:
         client = BambuLanProvider._ftps_client()
 
-        assert client.__class__.__name__ == "_ImplicitFTP_TLS"
+        assert client.__class__.__name__ == "ImplicitFTP_TLS"

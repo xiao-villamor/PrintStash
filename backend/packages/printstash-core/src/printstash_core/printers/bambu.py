@@ -61,7 +61,7 @@ from .bambu_storage import (
     CardDownload,
     CardFile,
     CardFolder,
-    _ImplicitFTP_TLS,
+    ImplicitFTP_TLS,
     cache_path,
     card_component,
     delete_once,
@@ -494,7 +494,7 @@ class BambuClient:
         # Bambu FTPS exposes a device-local self-signed certificate.
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
-        return _ImplicitFTP_TLS(context=context, timeout=30)
+        return ImplicitFTP_TLS(context=context, timeout=30)
 
     _ftps_error = staticmethod(ftps_error)
 
