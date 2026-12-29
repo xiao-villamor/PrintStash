@@ -120,7 +120,7 @@ class TestRaise3D:
         assert first.state == "printing"
         assert change.json() == {"status": status}
         assert second.state == expected
-        assert health.json() == {"requests": 10, "logins": 1}
+        assert health.json() == {"requests": 10, "logins": 1, "starts": 0}
 
     async def test_refreshes_expired_token(
         self, printer: tuple[str, Raise3DDevice]
