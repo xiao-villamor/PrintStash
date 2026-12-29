@@ -1957,8 +1957,11 @@ A stock Creality printer is read over a separate connection and only while it is
 idle. One recorded K1 family printer listed its last 50 prints, so older ones may
 be gone after a long absence. An entry without a start, a duration or a known
 result is left out. The end of a run is its start plus the time the printer
-reports as used. PrintStash records the filament length without a weight. This
-has not been tried on a printer.
+reports as used. PrintStash records the filament length without a weight. Some
+firmware may never answer the request. While the printer is idle and has never
+answered, PrintStash takes that as having no history, reports no failure and asks
+again daily, when the printer comes online and when a print ends. This has not
+been tried on a printer.
 
 On Moonraker, PrintStash resumes from the timestamp and job ID together.
 When several prints start within the same stored microsecond, each distinct

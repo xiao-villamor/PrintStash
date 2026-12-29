@@ -10,6 +10,7 @@ from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
     aclosing,
+    asynccontextmanager,
     suppress,
 )
 from datetime import UTC, datetime, timedelta
@@ -22,7 +23,7 @@ from websockets.frames import CloseCode
 
 from .catalog import PROVIDER_DEFINITIONS
 from .dialing import printer_websocket
-from .history import HistoryPage, ProviderRun, RunOutcome
+from .history import HISTORY_UNANSWERED, HistoryPage, ProviderRun, RunOutcome
 from .models import (
     CHAMBER_SENSOR,
     FEED_MAPPING_UNSUPPORTED,
@@ -495,8 +496,9 @@ class CrealityLanClient(MonitoringClient):
         async with aclosing(self._stream()) as stream:
             return {"result": {"status": await anext(stream)}}
 
-    async def _history(self) -> list[object]:
-        """Ask on a connection of its own, so that no answer costs the monitor."""
+    @asynccontextmanager
+    async def _idle_connection(self) -> AsyncGenerator[_Socket]:
+        """A connection of its own, so that no answer costs the monitor."""
         try:
             async with (
                 asyncio.timeout(self._timeout),
@@ -506,23 +508,42 @@ class CrealityLanClient(MonitoringClient):
                 if "state" not in greeting:
                     raise _invalid_response()
                 _require_idle(greeting)
-                await socket.send(
-                    json.dumps({"method": "get", "params": {"reqHistory": 1}})
-                )
-                while True:
-                    frame = await _receive(socket)
-                    _require_idle(frame)
-                    if _HISTORY in frame:
-                        rows = frame[_HISTORY]
-                        if not isinstance(rows, list):
-                            raise _invalid_response()
-                        return rows
+                yield socket
         except TimeoutError:
             raise ProviderError("creality_timeout", code="provider_timeout") from None
         except WebSocketException, OSError, ValueError:
             raise ProviderError(
                 "creality_transport_error", code="provider_transport_error"
             ) from None
+
+    async def _history(self) -> list[object]:
+        """The rows of the history, or the silence of a printer that is still idle.
+
+        A printer that was switched off or began a print is silent too, so silence
+        counts only once the printer has greeted a new connection.
+        """
+        silent = False
+        try:
+            async with self._idle_connection() as socket:
+                await socket.send(
+                    json.dumps({"method": "get", "params": {"reqHistory": 1}})
+                )
+                silent = True
+                while True:
+                    frame = await _receive(socket)
+                    _require_idle(frame)
+                    if _HISTORY in frame:
+                        silent = False
+                        rows = frame[_HISTORY]
+                        if not isinstance(rows, list):
+                            raise _invalid_response()
+                        return rows
+        except ProviderError as exc:
+            if not silent or exc.code != "provider_timeout":
+                raise
+        async with self._idle_connection():
+            pass
+        raise ProviderError("creality_history_unanswered", code=HISTORY_UNANSWERED)
 
     async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
         """Ended prints, oldest first, read only while the printer is idle.

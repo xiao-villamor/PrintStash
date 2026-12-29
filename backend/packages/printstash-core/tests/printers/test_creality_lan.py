@@ -1274,7 +1274,7 @@ class TestCrealityHistory:
                 "provider_transport_error",
                 id="connection-lost",
             ),
-            pytest.param([IDLE, asyncio.Event()], "provider_timeout", id="no-answer"),
+            pytest.param([asyncio.Event()], "provider_timeout", id="no-greeting"),
         ],
     )
     async def test_reports_a_history_it_cannot_read(self, messages, code) -> None:
@@ -1286,6 +1286,31 @@ class TestCrealityHistory:
             await printer.print_history(since=None, limit=10)
 
         assert error.value.code == code
+
+    @pytest.mark.parametrize(
+        ("afterwards", "code"),
+        [
+            pytest.param(IDLE, "provider_history_unanswered", id="still-idle"),
+            pytest.param({"state": 1}, "provider_busy", id="printing"),
+            pytest.param(asyncio.Event(), "provider_timeout", id="hanging"),
+            pytest.param(OSError("no route"), "provider_transport_error", id="gone"),
+        ],
+    )
+    async def test_silence_counts_only_from_a_printer_still_idle(
+        self, afterwards, code
+    ) -> None:
+        device = Socket(
+            IDLE, {"nozzleTemp": "25.0"}, asyncio.Event(), refresh=Socket(afterwards)
+        )
+        printer = CrealityLanClient(
+            URL, timeout=0.1, websocket_connector=device.connect
+        )
+
+        with pytest.raises(ProviderError) as error:
+            await printer.print_history(since=None, limit=10)
+
+        assert error.value.code == code
+        assert len(device.commands) == 1
 
     async def test_rejects_an_empty_page(self) -> None:
         with pytest.raises(ValueError, match="history limit"):

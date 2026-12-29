@@ -24,6 +24,7 @@ from .contracts import (
     SpeedProfileClient,
 )
 from .history import (
+    HISTORY_UNANSWERED,
     HistoryCursor,
     HistoryPage,
     LastRun,
@@ -92,6 +93,7 @@ __all__ = [
     "Raise3DConfig",
     "UltiMakerConfig",
     "GcodeMoveSnapshot",
+    "HISTORY_UNANSWERED",
     "HistoryCursor",
     "HistoryPage",
     "LastRun",
