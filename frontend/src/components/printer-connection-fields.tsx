@@ -42,12 +42,14 @@ export function PrinterConnectionFields({
   setup,
   url,
   setUrl,
+  onUrlSettled,
   credentials,
   setCredentials,
 }: {
   setup: ReturnType<typeof setupProviderFields>;
   url: string;
   setUrl: (url: string) => void;
+  onUrlSettled: () => void;
   credentials: MonitorCredentials;
   setCredentials: (credentials: MonitorCredentials) => void;
 }) {
@@ -69,7 +71,7 @@ export function PrinterConnectionFields({
           setup.provider === "flashforge"
             ? uiText("Monitoring only. Use the printer’s IP address with HTTP and port 8898.")
             : uiText(
-                "Use the printer's IP address. Names ending in .local usually can't be resolved from the PrintStash container.",
+                "Use the printer's IP address. A name ending in .local works only when PrintStash runs directly on your network.",
               )
         }
         hintId="printer-address-hint"
@@ -79,6 +81,7 @@ export function PrinterConnectionFields({
           ref={(input) => input?.setCustomValidity(addressProblem)}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
+          onBlur={onUrlSettled}
           aria-describedby="printer-address-hint"
           placeholder={address.placeholder}
           required

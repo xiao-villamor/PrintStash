@@ -311,7 +311,7 @@ describe("PrinterSetupForm", () => {
   it("explains that .local names may not resolve from the container", async () => {
     await openForm();
     expect(screen.getByLabelText("Moonraker URL")).toHaveAccessibleDescription(
-      "Use the printer's IP address. Names ending in .local usually can't be resolved from the PrintStash container.",
+      "Use the printer's IP address. A name ending in .local works only when PrintStash runs directly on your network.",
     );
   });
 
@@ -758,8 +758,10 @@ describe("PrinterSetupForm", () => {
     await userEvent.type(screen.getByLabelText("API key"), "secret-key");
     await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
 
-    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
-    const payload: PrinterCreate = JSON.parse(requestsWithMethod("POST")[0]!.body);
+    const added = () =>
+      requestsWithMethod("POST").filter(({ url }) => url.startsWith("/api/v1/printers"));
+    await waitFor(() => expect(added()).toHaveLength(1));
+    const payload: PrinterCreate = JSON.parse(added()[0]!.body);
     expect(payload).toMatchObject({
       provider: "octoprint",
       octoprint_url: "http://octopi.local",

@@ -404,8 +404,10 @@ export default function GettingStartedPage() {
                   href="/printers"
                 >
                   <Printer3D className="h-4 w-4 text-muted-foreground" aria-hidden />
-                  <span className="flex-1">{t("setup.printer")}</span>
-                  <FoundCountNote />
+                  <span className="grid flex-1">
+                    {t("setup.printer")}
+                    <FoundCountNote />
+                  </span>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                 </Link>
                 <Link

@@ -53,7 +53,7 @@ function checkRemedy(code: string | undefined) {
   switch (code) {
     case "printer_mdns_host_unresolved":
       return uiText(
-        "Names ending in .local can't be resolved from the PrintStash container. Enter the printer's IP address instead.",
+        "PrintStash can't find this .local name. It works only when PrintStash runs directly on your network and the printer is on. Enter the printer's IP address instead.",
       );
     case "printer_host_unresolved":
       return uiText(

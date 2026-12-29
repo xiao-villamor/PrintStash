@@ -1,6 +1,6 @@
 /**
  * An administrator behind Docker's bridge allows a range, finds an OctoPrint in it and adds it
- * with the one thing nobody can discover, its API key.
+ * with the one thing nobody can discover, its API key: typed, or allowed in OctoPrint.
  *
  * The range is this machine's own address alone, so the search never leaves it.
  */
@@ -92,4 +92,50 @@ test("an administrator finds a printer on an allowed range", async ({ site, octo
     await expect(found.getByText(`Asks every address in ${octoprint}/32.`)).toBeVisible();
     await expect(found.getByRole("button", { name: /^Add/ })).toHaveCount(0);
   });
+});
+
+test("an administrator allows PrintStash in OctoPrint", async ({ site, octoprint }) => {
+  const workshop = await site.install("workshop", OPERATOR, {
+    env: { VAULT_PRINTER_DISCOVERY_NETWORK: "off" },
+  });
+  const page = await site.signIn(workshop, OPERATOR);
+  await collapseNavigationSidebar(page);
+  const answers: string[] = [];
+  page.on("response", async (response) => {
+    if (/octoprint-key-requests|\/printers(\/|$)/.test(response.url()))
+      answers.push(await response.text().catch(() => ""));
+  });
+  const address = `http://${octoprint}:5000`;
+  const decide = async (decision: "allow" | "deny") => {
+    const pending = () => fetch(`${address}/emulator/keys`).then((answer) => answer.json());
+    await expect.poll(pending).toEqual(["PrintStash"]);
+    await fetch(`${address}/emulator/keys/${decision}`, { method: "POST" });
+  };
+  await page.goto("/printers");
+  await page.getByRole("button", { name: "Add printer", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add printer" });
+  await dialog.getByLabel("Printer name").fill("Workshop Prusa");
+  await dialog.getByLabel("Integration").selectOption("octoprint");
+  await dialog.getByLabel("OctoPrint URL").fill(address);
+  await dialog.getByLabel("OctoPrint URL").blur();
+  const ask = dialog.getByRole("button", { name: "Ask OctoPrint for a key" });
+
+  await test.step("a refusal leaves the choice open", async () => {
+    await ask.click();
+    await decide("deny");
+    await expect(dialog.getByRole("status")).toContainText("OctoPrint refused the request");
+    await expect(dialog.getByLabel("API key")).toBeVisible();
+  });
+
+  await test.step("an allowed key adds the printer", async () => {
+    await ask.click();
+    await decide("allow");
+    await expect(dialog.getByRole("status")).toContainText("No key to type");
+    await dialog.getByRole("button", { name: "Add printer", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("link", { name: "Workshop Prusa" })).toBeVisible();
+  });
+
+  expect(answers).not.toEqual([]);
+  expect(answers.join()).not.toMatch(/api_key"\s*:\s*"/);
 });
