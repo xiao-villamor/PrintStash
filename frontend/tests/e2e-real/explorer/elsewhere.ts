@@ -82,6 +82,7 @@ export const ELSEWHERE = {
     "saveFailureDetector",
     "removeFailureDetector",
     "testFailureDetector",
+    "installFailureModel",
     "savePrinterFailureAlerts",
     "dismissFailureAlert",
   ),

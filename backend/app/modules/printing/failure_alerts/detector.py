@@ -46,6 +46,10 @@ class DetectorError(Exception):
         self.problem = problem
 
 
+class UnreadablePhoto(Exception):
+    """The camera's photo is damaged, which says nothing about the detector."""
+
+
 @dataclass(frozen=True, slots=True)
 class Detector:
     url: str
@@ -147,7 +151,7 @@ async def inspect(detector: Detector, photo: DetectorPhoto) -> float:
     return _score(status, body, photo_taken=not unused)
 
 
-def _blank_photo() -> DetectorPhoto:
+def blank_photo() -> DetectorPhoto:
     from PIL import Image
 
     content = BytesIO()
@@ -161,7 +165,7 @@ async def probe(detector: Detector) -> DetectorProblem | None:
         status, body = await _get(detector, "/hc/", params={}, timeout=HEALTH_TIMEOUT_S)
         if status != 200 or body.strip() != b"ok":
             return DetectorProblem.UNEXPECTED_ANSWER
-        await inspect(detector, _blank_photo())
+        await inspect(detector, blank_photo())
     except DetectorError as error:
         return error.problem
     return None
