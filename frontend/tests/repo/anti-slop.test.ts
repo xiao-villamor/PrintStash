@@ -22,6 +22,21 @@ const direct = [
     'import { useState, useEffect } from "react"; export function useName(name: string) { const [copy, setCopy] = useState(""); useEffect(() => { setCopy(name) }, [name]); return copy }',
     "export function useName(name: string) { return name }",
   ],
+  [
+    "no-effect-parent-notice",
+    'import { useEffect } from "react"; export function useNotice(size: number, onSize: (size: number) => void) { useEffect(() => onSize(size), [size, onSize]) }',
+    "export function resize(size: number, onSize: (size: number) => void) { onSize(size) }",
+  ],
+  [
+    "no-effect-session-listener",
+    'import { useEffect } from "react"; import { onAuthChange } from "@/lib/auth-store"; export function useClear(clear: () => void) { useEffect(() => onAuthChange(clear), [clear]) }',
+    'import { onAuthChange } from "@/lib/auth-store"; onAuthChange(() => cache.clear())',
+  ],
+  [
+    "no-effect-store-copy",
+    'import { useEffect, useState } from "react"; import { list, subscribe } from "./store"; export function useList() { const [items, setItems] = useState(list); useEffect(() => subscribe(() => setItems(list())), []); return items }',
+    'import { useSyncExternalStore } from "react"; import { list, subscribe } from "./store"; export function useList() { return useSyncExternalStore(subscribe, list) }',
+  ],
   ["no-known-value-widening", "export const x: unknown = 1", "export const x = 1"],
   [
     "no-module-mocking",

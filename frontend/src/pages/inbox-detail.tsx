@@ -12,7 +12,7 @@ import { useTaxonomyCommands } from "@/features/library/taxonomy";
 import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { getErrorMessage, userMessage } from "@/lib/errors";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
 import { useParams } from "@tanstack/react-router";
 
@@ -46,6 +46,7 @@ import type { PendingImportUpdate } from "@/lib/api/inbox";
 import type { CollectionNodeRead, InboxItem } from "@/types";
 import type { InboxGrouping } from "@/types/inbox";
 import { safeHttpUrl } from "@/components/model-detail/source-url";
+import { useLatest } from "@/lib/use-latest";
 
 export interface InboxDetailApi {
   createCollection: typeof createCollection;
@@ -183,10 +184,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
   const { locale, t } = useI18n();
   const { id } = useParams({ strict: false });
   const inboxId = Number(id);
-  const routeRef = useRef(inboxId);
-  useLayoutEffect(() => {
-    routeRef.current = inboxId;
-  }, [inboxId]);
+  const routeRef = useLatest(inboxId);
   const router = useRouter();
   const [submittedId, setSubmittedId] = useState<number | null>(null);
   const remote = useInboxItem(

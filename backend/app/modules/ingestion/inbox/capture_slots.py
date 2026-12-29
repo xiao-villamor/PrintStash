@@ -54,6 +54,7 @@ from app.modules.storage.storage_ownership import (
 from app.modules.storage.storage_publication import lock_publication_locator
 from app.modules.work.jobs import TERMINAL_STATES
 from app.modules.work.jobs import jobs as registry
+from app.modules.work.staging_receipts import entry_present
 
 logger = get_logger(__name__)
 
@@ -317,14 +318,23 @@ def _prove_upload(
     untouched. The lease may already belong to the import Job, where the origin column
     is the only slot identity left, so the exact row is passed on instead of being
     looked up through its pre-import owner.
+
+    PrintStash 0.18.0 and earlier could prune an expired lease and leave its slot. Such
+    a slot is settled when its spool is absent, so the capture can still be dismissed.
     """
     lease = session.exec(_slot_lease(slot)).first()
-    if lease is None:
+    if lease is None and (
+        durable_only or entry_present(staging_leases.capture_slot_staging_path(slot.id))
+    ):
         raise ValueError("capture upload slot lease missing")
-    if durable_only and (
-        slot.state != CaptureUploadSlotState.UPLOADED
-        or lease.device is not None
-        or lease.inode is not None
+    if (
+        durable_only
+        and lease is not None
+        and (
+            slot.state != CaptureUploadSlotState.UPLOADED
+            or lease.device is not None
+            or lease.inode is not None
+        )
     ):
         raise ValueError("capture upload cleanup requires recovery")
     if slot.state != CaptureUploadSlotState.UPLOADED:
@@ -335,8 +345,10 @@ def _prove_upload(
             and backend.object_info(slot.storage_key) is not None
         ):
             raise ValueError("capture upload receipt missing")
-    if not durable_only and not staging_leases.remove_capture_slot_staging(
-        session, lease=lease
+    if (
+        lease is not None
+        and not durable_only
+        and not staging_leases.remove_capture_slot_staging(session, lease=lease)
     ):
         raise ValueError("capture upload staging cleanup failed")
     receipt = _receipt_from_json(slot.receipt_json)

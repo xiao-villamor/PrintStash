@@ -165,8 +165,8 @@ export function parseGcode(
   // (slicers mark those "Custom"), which would push the object off-centre.
   const object = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
   const layerRanges: LayerRange[] = [];
-  let currentZ = -1,
-    layerVertStart = 0;
+  let currentZ: number | null = null;
+  let layerVertStart = 0;
   let minX = Infinity,
     maxX = -Infinity;
   let minY = Infinity,
@@ -293,9 +293,9 @@ export function parseGcode(
     if (
       extruding &&
       (op === "G2" || op === "G3" || next.some((value, index) => value !== position[index])) &&
-      (currentZ < 0 || Math.abs(nz - currentZ) > 0.001)
+      (currentZ === null || Math.abs(nz - currentZ) > 0.001)
     ) {
-      if (currentZ >= 0)
+      if (currentZ !== null)
         layerRanges.push({
           z: currentZ,
           vertexStart: layerVertStart,
@@ -323,7 +323,7 @@ export function parseGcode(
   }
 
   // Push final layer
-  if (currentZ >= 0) {
+  if (currentZ !== null) {
     const vCount = extrudeSegs.length / 3 - layerVertStart;
     layerRanges.push({ z: currentZ, vertexStart: layerVertStart, vertexCount: vCount });
   }

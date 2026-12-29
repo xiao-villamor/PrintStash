@@ -24,7 +24,7 @@ import { Link } from "@/lib/link";
 import { currentLocale } from "@/lib/locale";
 import { uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
@@ -40,7 +40,6 @@ import {
 import { vaultConfigOptions, useVaultConfigCommand } from "@/lib/queries/settings-config";
 import { storageConnectionsOptions, storageReadDenied } from "@/lib/queries/settings-storage";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { VaultConfigRead } from "@/types";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -58,6 +57,8 @@ import type {
   ExternalLibraryWatchMode,
   LibrarySourceKind,
 } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 type SourceToggleReview =
   | { phase: "idle" }
@@ -385,23 +386,12 @@ function AdminLibrarySourcesPanel({
   const { t } = useI18n();
   const { user } = useAuth();
   const allowed = !!user?.is_superuser && canEdit;
-  const currentAllowed = useRef(allowed);
-  useLayoutEffect(() => {
-    currentAllowed.current = allowed;
-  }, [allowed]);
-  const live = useRef(true);
+  const currentAllowed = useLatest(allowed);
   const [retired, setRetired] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [configWriteDenied, setConfigWriteDenied] = useState(false);
   const draftRevision = useRef(0);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => setRetired(true));
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle({ onSessionChange: () => setRetired(true) });
   const config = useQuery({
     ...vaultConfigOptions(api.getConfig),
     enabled: allowed && !retired,
@@ -467,7 +457,9 @@ function AdminLibrarySourcesPanel({
     return latest.items.find((row) => row.id === id)?.pending_removal_count ?? null;
   }
   function current(session: number) {
-    return live.current && currentAllowed.current && !retired && session === getSessionVersion();
+    return (
+      lifecycle.isLive() && currentAllowed.current && !retired && session === getSessionVersion()
+    );
   }
   // Add-library draft.
   const [name, setName] = useState("");

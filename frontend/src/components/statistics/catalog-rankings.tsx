@@ -1,5 +1,5 @@
-import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
 
 import { Held } from "@/components/statistics/held";
 import {
@@ -13,53 +13,21 @@ import {
   type RankingRow,
   type RankingTableProps,
 } from "@/components/statistics/ranking-table";
+import {
+  leadingQuery,
+  useRankingReads,
+  type LibraryMetric,
+  type Period,
+} from "@/components/statistics/use-ranking-reads";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsRange } from "@/lib/stats-range";
-import {
-  getMetricReport,
-  type MetricReport,
-  type MetricReportRow,
-  type RankingSort,
-  type ReportMetric,
-} from "@/lib/api/analytics";
+import { type MetricReport, type MetricReportRow, type RankingSort } from "@/lib/api/analytics";
 import { formatCurrency } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import { groupName, materialName, printerTotals } from "@/lib/catalog-panels";
-import { overviewWindows } from "@/lib/statistics-overview";
-
-type LibraryMetric = "top_models" | "collection_totals";
-
-interface Period {
-  from: string | undefined;
-  to: string | undefined;
-}
-
-const LEADING_ROWS = 50;
-
-function reportQuery(metric: ReportMetric, { from, to }: Period) {
-  return queryOptions({
-    queryKey: ["statistics-rankings", metric, from, to],
-    queryFn: ({ signal }) => getMetricReport(metric, { from, to }, signal),
-    staleTime: 30_000,
-  });
-}
-
-function leadingQuery(
-  metric: LibraryMetric,
-  { from, to }: Period,
-  direction: RankingOrder["direction"] = "desc",
-  sortBy?: RankingSort,
-) {
-  return queryOptions({
-    queryKey: ["statistics-rankings", metric, from, to, sortBy ?? null, direction],
-    queryFn: ({ signal }) =>
-      getMetricReport(metric, { from, to }, signal, { limit: LEADING_ROWS, sortBy, direction }),
-    staleTime: 30_000,
-  });
-}
 
 /** A reading, or null when the catalog measured nothing for it. */
 function measured(row: MetricReportRow, name: string) {
@@ -85,30 +53,13 @@ export function CatalogRankings({
   range,
   currency,
   fallback,
-  onFallbackChange,
 }: {
   range: StatsRange;
   currency: string | null;
   fallback: ReactNode;
-  /** Told whether the legacy rankings are showing, for controls that only apply to them. */
-  onFallbackChange?: (showing: boolean) => void;
 }) {
-  const windows = overviewWindows(range, new Date());
-  const period = {
-    from: windows?.current.from.toISOString(),
-    to: windows?.current.to.toISOString(),
-  };
-  const reads = useQueries({
-    queries: [
-      leadingQuery("top_models", period),
-      reportQuery("monthly_printer_totals", period),
-      reportQuery("material_consumption", period),
-      leadingQuery("collection_totals", period),
-    ],
-  });
-  const showingFallback = reads.some((read) => read.data !== undefined && "status" in read.data);
-  useEffect(() => onFallbackChange?.(showingFallback), [onFallbackChange, showingFallback]);
-  if (showingFallback) return fallback;
+  const { reads, period, unavailable } = useRankingReads(range);
+  if (unavailable) return fallback;
   if (reads.some((read) => read.isError))
     return (
       <ErrorState

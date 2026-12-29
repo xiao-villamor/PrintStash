@@ -293,9 +293,7 @@ function ShareContent({ token }: { token: string }) {
                     meshUrl={meshFile.viewer_mesh_url}
                     look={model.preview_look}
                     previewFetcher={getPublicDerivedBlob}
-                    onControlsReady={(api) => {
-                      viewerControls.current = api;
-                    }}
+                    controls={viewerControls}
                     displayMode={displayMode}
                     showGrid={showGrid}
                     screenshotName={model.name}

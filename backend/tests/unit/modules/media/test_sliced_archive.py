@@ -11,6 +11,7 @@ from app.modules.media.sliced_archive import (
     SlicedGeometry,
     inspect_sliced_archive,
     read_archive_image,
+    read_plate_filaments,
 )
 from app.modules.media.three_mf_preview import EmbeddedGcodeError
 from tests.factories.content import png
@@ -24,6 +25,34 @@ def _sliced(tmp_path: Path, entries: dict[str, str | bytes], plates=(1,)) -> Pat
         for name, data in entries.items():
             archive.writestr(name, data)
     return path
+
+
+class TestReadPlateFilaments:
+    @pytest.mark.parametrize(
+        "project",
+        [
+            pytest.param("{", id="truncated"),
+            pytest.param("[" * 200_000 + "]" * 200_000, id="nested-past-the-stack"),
+        ],
+    )
+    def test_keeps_plate_filaments_without_readable_project_settings(
+        self, tmp_path, project
+    ):
+        path = _sliced(
+            tmp_path,
+            {
+                "Metadata/project_settings.config": project,
+                "Metadata/slice_info.config": """<config><plate>
+                    <metadata key="index" value="1"/>
+                    <filament id="1" type="PLA" color="#FFFFFF" used_g="3.5"/>
+                </plate></config>""",
+            },
+        )
+
+        count, plates = read_plate_filaments(path)
+
+        assert count is None
+        assert [len(filaments) for filaments in plates.values()] == [1]
 
 
 class TestInspectSlicedArchive:

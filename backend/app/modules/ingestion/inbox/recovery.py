@@ -12,6 +12,7 @@ from sqlmodel import Session, col, select
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import InboxItem, InboxItemState
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.inbox import capture_slots, completion
@@ -60,7 +61,7 @@ def reconcile_interrupted_items() -> int:
         for row in rows:
             job = registry.get(row.job_id) if row.job_id else None
             if row.state == InboxItemState.RESOLVING and job is None:
-                row.state = InboxItemState.CAPTURED
+                PENDING_IMPORT.enter(row, InboxItemState.CAPTURED)
             elif job is not None and not job.terminal:
                 continue
             elif (
@@ -82,7 +83,7 @@ def reconcile_interrupted_items() -> int:
                     )
                 continue
             else:
-                row.state = InboxItemState.FAILED
+                PENDING_IMPORT.enter(row, InboxItemState.FAILED)
                 row.error_code = "import_interrupted"
                 row.retryable = True
             row.updated_at = utcnow()

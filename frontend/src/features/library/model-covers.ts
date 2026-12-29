@@ -9,6 +9,7 @@ import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import type { ModelRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /**
  * Publishes a confirmed cover with the base it was written against, so an
@@ -35,18 +36,17 @@ export function useModelCoverEditing(model: ModelRead, publish: PublishCover, fi
   const [state, setState] = useState<CoverState>({ phase: "ready", base: model, rejected: false });
   const [reviewing, setReviewing] = useState(false);
   const [reviewFailed, setReviewFailed] = useState(false);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const working = useRef(false);
   const reviewRequest = useRef<AbortController | null>(null);
   const active = session === currentSession;
-  const current = () => mounted.current && session === getSessionVersion();
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  const current = () => lifecycle.isCurrent(session);
+  useEffect(
+    () => () => {
       reviewRequest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
 
   async function execute(command: ModelCoverCommand, base: ModelRead) {
     if (working.current || !current()) return;

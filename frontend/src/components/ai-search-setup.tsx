@@ -2,7 +2,7 @@ import { SearchSettingsSnapshot } from "@/components/search-settings-snapshot";
 import { parseApiError } from "@/lib/errors";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, HardDrive, Server, ArrowRight } from "lucide-react";
 import { Link } from "@/lib/link";
@@ -23,6 +23,7 @@ import { useAuth } from "@/lib/auth-context";
 import { formatBytes } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type { GenerationProposal, SearchGeneration, SearchSettingsRead } from "@/types/search";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /** The first-run path prepares text search; specialist search types stay in advanced controls. */
 export function AiSearchSetup({
@@ -49,18 +50,10 @@ export function AiSearchSetup({
       }
     : currentSettings;
   const { models, generations, downloads } = catalog;
-  const live = useRef(true);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-      controller.current?.abort();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   const requireActive = (session: number) => {
     requireSessionVersion(session);
-    if (!live.current) throw new Error("AI setup is no longer active");
+    if (!lifecycle.isLive()) throw new Error("AI setup is no longer active");
   };
   const [path, setPath] = useState<"local" | "server" | null>(
     settings.settings.enabled
@@ -158,9 +151,8 @@ export function AiSearchSetup({
         requireActive(command.session);
         await commands.download.mutateAsync({ key: command.key, session: command.session });
       } else if (command.kind === "prepare") {
-        controller.current?.abort();
-        const request = new AbortController();
-        controller.current = request;
+        lifecycle.abort();
+        const request = lifecycle.begin();
         const estimate = await estimateSearchGeneration(command.proposal, {
           signal: request.signal,
         });
@@ -183,7 +175,7 @@ export function AiSearchSetup({
       return { kind: "completed" } as const;
     },
     onSuccess: (result, command) => {
-      if (!live.current || command.session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(command.session)) return;
       if (result.kind === "over-budget")
         setMessage(
           t(
@@ -193,7 +185,7 @@ export function AiSearchSetup({
       if (result.kind === "prepared") setChanging(false);
     },
     onError: (error, command) => {
-      if (!live.current || command.session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(command.session)) return;
       const parsed = parseApiError(error);
       if (
         (command.kind === "enable" || (command.kind === "download" && command.consent)) &&
@@ -577,8 +569,7 @@ export function AiSearchSetup({
                 requireActive(session);
                 setSettingsReview({ phase: "ready", snapshot });
               } catch {
-                if (live.current && session === getSessionVersion())
-                  setSettingsReview({ phase: "required" });
+                if (lifecycle.isCurrent(session)) setSettingsReview({ phase: "required" });
               }
             }}
           >

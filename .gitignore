@@ -6,6 +6,7 @@ __pycache__/
 .venv*/
 venv/
 *.egg-info/
+.hypothesis/
 .pytest_cache/
 .testmondata
 .ruff_cache/
@@ -173,6 +174,7 @@ screenshots/gif-frames/
 !/docs/first-run.md
 !/docs/known-limitations.md
 !/docs/library-sources.md
+!/docs/lifecycles.md
 !/docs/mcp.md
 !/docs/minio-migration.md
 !/docs/multipart-builds.md

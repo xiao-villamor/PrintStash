@@ -39,6 +39,7 @@ import { hasPreviewImages, inspectorMeshFiles, opensOnImages } from "./inspector
 import { normalizeRecommendedGcodeFiles } from "@/components/model-detail/presentation";
 import { useRevisionUpdater } from "@/components/model-detail/use-revision-updater";
 import type { FileRead, MetadataRead, ModelRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type PreviewMode = "model" | "images";
 
@@ -66,13 +67,7 @@ export function InspectorContent({
   const client = useQueryClient();
   const { user } = useAuth();
   const [session] = useState(getSessionVersion);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   const canEdit = canWrite && (model.effective_role === "edit" || model.effective_role === "admin");
   const administrator = !!user?.is_superuser;
   const printersQuery = usePrinters({ enabled: administrator });
@@ -231,7 +226,7 @@ export function InspectorContent({
       );
       requireSessionVersion(session);
       const accepted = await publish(saved);
-      if (!alive.current || generation !== descriptionGeneration.current) return;
+      if (!lifecycle.isLive() || generation !== descriptionGeneration.current) return;
       if (accepted) {
         setDescriptionIntent(null);
         setDescriptionProblem(null);
@@ -243,7 +238,7 @@ export function InspectorContent({
     } catch (cause) {
       if (
         session !== getSessionVersion() ||
-        !alive.current ||
+        !lifecycle.isLive() ||
         generation !== descriptionGeneration.current
       )
         return;
@@ -259,7 +254,7 @@ export function InspectorContent({
       }
     } finally {
       descriptionBusyRef.current = false;
-      if (session === getSessionVersion() && alive.current) setDescriptionBusy(false);
+      if (session === getSessionVersion() && lifecycle.isLive()) setDescriptionBusy(false);
     }
   }
   async function reviewDescription() {
@@ -281,7 +276,7 @@ export function InspectorContent({
       const latest = await getModel(model.id, { signal: controller.signal });
       requireSessionVersion(session);
       if (
-        !alive.current ||
+        !lifecycle.isLive() ||
         controller.signal.aborted ||
         generation !== descriptionGeneration.current
       )
@@ -292,7 +287,7 @@ export function InspectorContent({
     } catch (cause) {
       if (
         session === getSessionVersion() &&
-        alive.current &&
+        lifecycle.isLive() &&
         !controller.signal.aborted &&
         generation === descriptionGeneration.current
       ) {
@@ -303,7 +298,7 @@ export function InspectorContent({
     } finally {
       if (
         session === getSessionVersion() &&
-        alive.current &&
+        lifecycle.isLive() &&
         generation === descriptionGeneration.current
       )
         setDescriptionReviewing(false);
@@ -317,7 +312,7 @@ export function InspectorContent({
     const accepted = await publish(latest);
     if (
       session !== getSessionVersion() ||
-      !alive.current ||
+      !lifecycle.isLive() ||
       generation !== descriptionGeneration.current
     )
       return;

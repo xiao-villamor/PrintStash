@@ -103,6 +103,6 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[PortableManifest, bool]:
         if str(exc) == "portable_manifest_invalid":
             raise
         raise ValueError("portable_manifest_invalid") from exc
-    except (KeyError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (KeyError, RecursionError) as exc:
         raise ValueError("portable_manifest_invalid") from exc
     return manifest, has_standalone_compositions

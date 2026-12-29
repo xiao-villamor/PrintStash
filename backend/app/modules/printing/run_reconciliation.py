@@ -53,6 +53,7 @@ from app.modules.printing import (
     spool_consumption,
 )
 from app.modules.printing.expenses import jobs as settlement_jobs
+from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
     BAMBU_ID_FIELDS,
@@ -269,7 +270,9 @@ def _reconcile_report(
             job, report, filename_reported=watched is None
         ):
             return None
-    if job is not None and job.finished_at is not None:
+    if job is not None and (
+        job.finished_at is not None or job.state in PRINT_JOB.ends
+    ):
         if watched is not None and run_matching.starts_after_unnamed_cancellation(
             job, report
         ):
@@ -638,7 +641,7 @@ def _stage_disappeared_jobs(
     if monitored and printer is not None:
         history_sync.request(session, printer)
     for job in interrupted:
-        job.state = PrintJobState.FAILED
+        PRINT_JOB.enter(job, PrintJobState.FAILED)
         job.error = PROVIDER_JOB_DISAPPEARED
         job.finished_at = now
         job.updated_at = now
@@ -673,6 +676,7 @@ def _record_external_run(session: Session, report: RunReport) -> PrintJob:
         file_id=sentinel_file_id,
         model_id=sentinel_model_id,
         remote_filename=report.filename,
+        state=PrintJobState.STARTED,
         source="external",
         provider_job_id=report.provider_job_id or report.run.run_id,
         provider_started_at=report.run.started_at,
@@ -862,7 +866,7 @@ def _enter_state(
         failure_categories.set_failure_category(session, job.id, category)
     elif job.state == PrintJobState.FAILED:
         failure_categories.clear_failure_category(session, job.id)
-    job.state = new_state
+    PRINT_JOB.enter(job, new_state)
     return True
 
 

@@ -86,11 +86,13 @@ function mirrorOf(file: string): string | null {
   // which is how a module too large for one test file is split.
   // Native browser integrations mirror src/ while running in a real GPU API context.
   const browserRelative = path.relative(path.join(FRONTEND_ROOT, "tests/browser"), file);
-  const browserModule = browserRelative.startsWith("..")
-    ? null
-    : path.join(FRONTEND_ROOT, "src", path.dirname(browserRelative), basename);
+  const browserModules = browserRelative.startsWith("..")
+    ? []
+    : ["src", "."].map((root) =>
+        path.join(FRONTEND_ROOT, root, path.dirname(browserRelative), basename),
+      );
   const candidates = [
-    ...(browserModule === null ? [] : [browserModule + ".ts", browserModule + ".tsx"]),
+    ...browserModules.flatMap((module) => [`${module}.ts`, `${module}.tsx`]),
     path.join(directory, "..", `${basename}.ts`),
     path.join(directory, "..", `${basename}.tsx`),
     path.join(directory, "..", basename, "index.ts"),

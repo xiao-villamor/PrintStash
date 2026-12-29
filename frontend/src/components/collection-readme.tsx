@@ -196,13 +196,13 @@ export function CollectionReadme({
         onPaste={(e) => {
           if (e.clipboardData.files.length) {
             e.preventDefault();
-            handleFiles(e.clipboardData.files);
+            void handleFiles(e.clipboardData.files);
           }
         }}
         onDrop={(e) => {
           if (e.dataTransfer.files.length) {
             e.preventDefault();
-            handleFiles(e.dataTransfer.files);
+            void handleFiles(e.dataTransfer.files);
           }
         }}
         rows={compact ? 3 : 8}

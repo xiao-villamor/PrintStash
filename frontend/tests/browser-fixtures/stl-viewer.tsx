@@ -92,7 +92,7 @@ root.render(
             url="/control.stl"
             previewFetcher={previewFetcher}
             comparisonCamera={camera}
-            onControlsReady={(value) => {
+            controls={(value) => {
               controls = value;
             }}
             onGeometrySize={(value) => {

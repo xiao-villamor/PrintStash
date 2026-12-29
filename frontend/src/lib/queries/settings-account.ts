@@ -1,5 +1,5 @@
 /** Account snapshots are authoritative; an issued secret is a local receipt only. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   listApiKeys,
@@ -12,9 +12,9 @@ import {
   deactivateAdminUser,
   removeAdminUser,
 } from "@/lib/api/auth";
-import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import { onAuthChange } from "@/lib/auth-store";
+import { requireSessionVersion } from "@/lib/session-transport";
 import type { ApiKeyOptions, ApiKeyRead, UserRead, UserCreate, UserUpdate } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export const accountKeys = {
   apiKeys: (userId: number | null) => ["api-keys", userId] as const,
@@ -68,13 +68,7 @@ export type ApiKeyCommand = AccountGesture &
   );
 export function useApiKeyCommand() {
   const client = useQueryClient();
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   return useMutation({
     retry: false,
     onMutate: async ({ userId, session }: ApiKeyCommand) => {
@@ -96,7 +90,7 @@ export function useApiKeyCommand() {
           return rows ? [row, ...rows.filter((item) => item.id !== row.id)] : rows;
         });
         requireSessionVersion(command.session);
-        if (live.current)
+        if (lifecycle.isLive())
           command.receiveReceipt({
             keyId: row.id,
             secret,
@@ -148,26 +142,16 @@ type AdminCommandOwner = {
 export function useAdminUserCommand(): AdminCommandOwner {
   const client = useQueryClient();
   const [state, setState] = useState<AdminCommandState>({ status: "idle" });
-  const live = useRef(true);
-  const active = useRef<object | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
-      active.current = null;
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setState({ status: "idle" });
-    });
-    return () => {
-      live.current = false;
-      active.current = null;
-      release();
-    };
-  }, []);
+    },
+  });
 
   async function mutateAsync(command: AdminUserCommand): Promise<UserRead | null> {
-    if (!live.current) throw new DOMException("Account view was disposed", "AbortError");
-    if (active.current !== null) throw new Error("An account command is already pending");
-    const token = {};
-    active.current = token;
+    if (!lifecycle.isLive()) throw new DOMException("Account view was disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("An account command is already pending");
+    const token = lifecycle.begin();
     setState({
       status: "pending",
       command:
@@ -217,15 +201,15 @@ export function useAdminUserCommand(): AdminCommandOwner {
           );
         });
       }
-      if (live.current && active.current === token && command.session === getSessionVersion())
+      if (lifecycle.owns(token) && lifecycle.isCurrent(command.session))
         setState({ status: "success" });
       return row;
     } catch (error) {
-      if (live.current && active.current === token && command.session === getSessionVersion())
+      if (lifecycle.owns(token) && lifecycle.isCurrent(command.session))
         setState({ status: "error", error });
       throw error;
     } finally {
-      if (active.current === token) active.current = null;
+      lifecycle.end(token);
     }
   }
   function mutate(command: AdminUserCommand) {

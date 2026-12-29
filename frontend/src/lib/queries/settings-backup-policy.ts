@@ -1,14 +1,14 @@
 /** Backup schedule/local-destination edits keep one coherent config base through explicit review. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useVaultConfigCommand, vaultConfigOptions } from "./settings-config";
 import type { EditingBase } from "@/types/editing";
 import type { VaultConfigRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type Policy = Pick<
   VaultConfigRead,
@@ -73,25 +73,20 @@ export function useBackupPolicyDraft(config: VaultConfigRead | undefined) {
   const client = useQueryClient();
   const command = useVaultConfigCommand();
   const [session] = useState(getSessionVersion);
-  const live = useRef(true);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [review, setReview] = useState<Review>({ phase: "idle" });
-  const current = () => live.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   function assertCurrent() {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("Backup policy view was disposed", "AbortError");
+    if (!lifecycle.isLive())
+      throw new DOMException("Backup policy view was disposed", "AbortError");
   }
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setDraft(null);
       setReview({ phase: "idle" });
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
   function initial(): Draft {
     assertCurrent();
     if (!config) throw new Error("Backup configuration is unavailable");

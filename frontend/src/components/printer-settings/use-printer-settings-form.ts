@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useState, type FormEvent, type RefObject } from "react";
 
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { userMessage } from "@/lib/errors";
@@ -7,6 +7,7 @@ import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { PrinterRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 import {
   printerSettingsDraft,
   printerSettingsUpdate,
@@ -50,13 +51,7 @@ export function usePrinterSettingsForm(
   const [draft, setDraft] = useState(() => printerSettingsDraft(initialPrinter));
   const command = usePrinterSettingsCommand(printer.id);
   const validation = useFormValidation();
-  const active = useRef(true);
-  useEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [discarded, setDiscarded] = useState(false);
@@ -81,7 +76,7 @@ export function usePrinterSettingsForm(
     if (!revised && (command.blocked || (!compact && !dirty))) return;
     if (element.current && !validation.validate(element.current)) return;
     const session = getSessionVersion();
-    const current = () => active.current && session === getSessionVersion();
+    const current = () => lifecycle.isCurrent(session);
     setError(null);
     try {
       modalActions?.setSaving(true);
@@ -134,7 +129,7 @@ export function usePrinterSettingsForm(
       state: command.state,
       open: () => {
         void command.review().catch((err) => {
-          if (active.current) setError(userMessage(err));
+          if (lifecycle.isLive()) setError(userMessage(err));
         });
       },
       adopt: () => adopt(command.adopt()),

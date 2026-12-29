@@ -1,8 +1,7 @@
 /** Backup commands preserve exact source intent and publish receipts only into their live session. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { waitForImportJob } from "@/lib/task-center";
@@ -22,6 +21,8 @@ import {
   type UnownedS3BackupCandidate,
   type UnownedRemoteBackupCandidate,
 } from "@/lib/api/backup";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 import { backupCatalogKeys, backupSourceKey } from "./settings-backup-catalog";
 import { backupRunKeys } from "./settings-backup-runs";
 
@@ -41,34 +42,20 @@ export type BackupReceipt =
 export function useBackupCommand() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
+  const admin = useLatest(!!user?.is_superuser);
   const [session] = useState(getSessionVersion);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => active.current?.abort());
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   async function run(command: BackupCommand): Promise<BackupReceipt> {
     requireSessionVersion(session);
     requireSessionVersion(command.session);
-    if (!live.current) throw new DOMException("Backup view was disposed", "AbortError");
-    if (active.current) throw new Error("A backup command is already pending");
-    const controller = new AbortController();
-    active.current = controller;
+    if (!lifecycle.isLive()) throw new DOMException("Backup view was disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("A backup command is already pending");
+    const controller = lifecycle.begin();
     function assertCurrent() {
       requireSessionVersion(session);
       requireSessionVersion(command.session);
       controller.signal.throwIfAborted();
-      if (!live.current) throw new DOMException("Backup view was disposed", "AbortError");
+      if (!lifecycle.isLive()) throw new DOMException("Backup view was disposed", "AbortError");
       if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");
     }
     function readRows<T extends BackupMeta>(key: readonly string[]): T[] {
@@ -221,7 +208,7 @@ export function useBackupCommand() {
       }
       throw new Error("Unsupported backup command");
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
     }
   }
   return { run };

@@ -286,19 +286,16 @@ describe("OverviewDashboard", () => {
   });
 
   it("keeps the legacy overview without the analytics projection", async () => {
-    const onFallbackChange = vi.fn<(showing: boolean) => void>();
     renderApp(
       <OverviewDashboard
         range={{ kind: "preset", preset: "7d" }}
         currency="EUR"
         fallback={<p>Legacy overview</p>}
-        onFallbackChange={onFallbackChange}
       />,
       { routes: { [SERIES]: json({ status: "unavailable", reason: "disabled" }) } },
     );
 
     expect(await screen.findByText("Legacy overview")).toBeVisible();
-    await waitFor(() => expect(onFallbackChange).toHaveBeenLastCalledWith(true));
   });
 
   it("reads all history from the catalog, with nothing to compare against", async () => {

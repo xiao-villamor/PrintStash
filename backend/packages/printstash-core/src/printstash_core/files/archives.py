@@ -64,7 +64,7 @@ def safe_entry_name(name: str) -> bool:
     if len(name) > 2 and name[1] == ":":
         return False
     path = PurePosixPath(name.replace("\\", "/"))
-    return not path.is_absolute() and ".." not in path.parts
+    return bool(path.parts) and not path.is_absolute() and ".." not in path.parts
 
 
 def safe_subdir(relative_name: str) -> str:

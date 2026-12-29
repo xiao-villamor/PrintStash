@@ -310,13 +310,13 @@ export function UploadModal({
       if (i < shownTags.length) {
         toggleTag(shownTags[i].name);
       } else {
-        doCreateTag();
+        void doCreateTag();
       }
       setTagInput("");
     },
     onCommitInput: () => {
       if (tagInput.trim()) {
-        doCreateTag();
+        void doCreateTag();
         setTagInput("");
       }
     },

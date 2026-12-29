@@ -69,6 +69,7 @@ from app.modules.printing import (
 )
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
+from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
 from app.modules.printing.printer_reports import (
     CLOCK_TOLERANCE,
@@ -679,7 +680,7 @@ def _complete_recorded(
             )
         else:
             failure_categories.clear_failure_category(session, job.id)
-        job.state = run.state
+        PRINT_JOB.enter(job, run.state)
         job.error = None
         if (
             unknown_dispatch

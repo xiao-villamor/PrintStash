@@ -286,6 +286,28 @@ A case with its own assertion or a materially different arrange is its own test.
 In the matrix, a parametrized test is **one row**. Every case gets a readable id
 (`pytest.param(id=...)`, vitest `$label`).
 
+### Property tests
+
+Examples cover the inputs you thought of. When the input is written by someone
+else (a file, a provider's reply, a link, a cursor) or the rule reads "always",
+"never" or "reads back the same", state the rule and let the library look for a
+counterexample: Hypothesis in Python, `fast-check` through
+[`holds`](../../../../frontend/src/test-support/properties.ts) in TypeScript.
+
+- Build the input from the vocabulary the code reads. Random text rarely gets
+  past the first check.
+- Assert a rule the code does not compute the same way: nothing raises, a value
+  can be stored, an accepted path stays inside its directory.
+- For a round trip, start from the value, not from its encoding. A field that is
+  always dropped also reads back the same.
+- Break the code by hand and see the property fail. If it passes, its inputs
+  never reach the rule.
+- Keep each counterexample that was a real bug as its own example test, with the
+  name of what went wrong.
+
+Use `@settings(deadline=None)`, because the shared runners are slow, and
+`tmp_path_factory` instead of `tmp_path`, which lives longer than one case.
+
 ### Anti-patterns
 
 - **Mocking the DB** — a `MagicMock` session tests nothing about `scopes`,
@@ -302,6 +324,14 @@ In the matrix, a parametrized test is **one row**. Every case gets a readable id
 - **A tier violation in disguise** — a `unit/` test that takes `db_session`, or
   a `unit/`/`integration/` test that opens a socket. The guards fail it: move it
   to its tier.
+- **A test that repeats the code** — an expected value computed the way
+  production computes it agrees with any bug. Write the value out.
+- **A limit tested only from far away** — 400 against a limit of 365 passes
+  with the limit at 366. Test the last accepted value and the first refused one.
+- **A tree or list of two** — inheritance over one level and a loop over one
+  item hide the step that repeats. Use three levels, or a bad item in the middle.
+- **A filter with nothing to filter out** — a query scoped to a user, an owner
+  or live rows needs a row it must leave out, or removing the scope passes.
 - **Implicit "does not raise"** — when not raising *is* the contract, assert the
   return value, the unchanged row, or `caplog` empty of errors.
 - **Real secrets or access codes in fixtures** — use obviously fake values

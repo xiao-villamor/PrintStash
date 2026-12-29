@@ -154,6 +154,17 @@ class TestValidateArchive:
         with pytest.raises(ValueError, match="portable_manifest_invalid"):
             library_import.import_archive(db_session, wrong_format, user)
 
+    def test_library_import_rejects_a_manifest_nested_past_the_stack(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        user, _, _ = seed_library(db_session, tmp_path)
+        nested = tmp_path / "nested.zip"
+        with zipfile.ZipFile(nested, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", "[" * 200_000 + "]" * 200_000)
+
+        with pytest.raises(ValueError, match="portable_manifest_invalid"):
+            library_import.import_archive(db_session, nested, user)
+
     def test_library_import_hashes_artifact_members_without_zipfile_read(
         self,
         db_session: Session,

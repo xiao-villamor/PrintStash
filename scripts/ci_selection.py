@@ -185,6 +185,8 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ),
     ("frontend/nginx.conf", WEB | {"backend:e2e-a", "backend:e2e-b"}),
     ("frontend/security-headers.conf", WEB | {"backend:e2e-a", "backend:e2e-b"}),
+    ("frontend/scripts/capture.ts", WEB | {"browser-viewer"}),
+    ("frontend/scripts/motion-audit/*", WEB | {"browser-viewer"}),
     ("frontend/tests/browser/*", WEB | {"browser-viewer"}),
     ("frontend/tests/browser-fixtures/*", WEB | {"browser-viewer"}),
     ("frontend/tests/e2e-real/harness/*", WEB | JOURNEYS | {"browser-harness"}),

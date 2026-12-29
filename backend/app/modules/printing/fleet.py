@@ -75,6 +75,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -1444,7 +1445,7 @@ def delete_queue_job(session: Session, job_id: int, current_user: User) -> Print
     now = utcnow()
     if job.spool_selection_target is not None:
         spool_reservations.stage_no_start(session, job)
-    job.state = PrintJobState.CANCELLED
+    PRINT_JOB.enter(job, PrintJobState.CANCELLED)
     job.finished_at = now
     job.blocked_reason = None
     job.deleted_at = now
@@ -1508,8 +1509,9 @@ def resolve_active_job(
     dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
     reached_the_printer = job.state is not PrintJobState.UPLOADING
-    job.state = (
-        PrintJobState.CANCELLED if resolution == "cancelled" else PrintJobState.FAILED
+    PRINT_JOB.enter(
+        job,
+        PrintJobState.CANCELLED if resolution == "cancelled" else PrintJobState.FAILED,
     )
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
@@ -1628,7 +1630,7 @@ def retry_queue_job(
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked
     job.operator_gate_state = OperatorGateState.NOT_REQUIRED
-    job.state = PrintJobState.QUEUED
+    PRINT_JOB.enter(job, PrintJobState.QUEUED)
     job.error = None
     job.retryable = False
     job.dispatch_claimed_at = None

@@ -17,6 +17,7 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.core.url_safety import PinnedTarget, UnsafeUrlError
 from app.db.models import (
+    InsightKind,
     JobKind,
     NotificationChannel,
     NotificationDelivery,
@@ -28,8 +29,9 @@ from app.db.models import (
     PrinterStatus,
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
+from app.modules.analytics.insight_subscriptions import set_insight_subscription
 from app.modules.notifications import notifications
-from tests.factories import build_printer, build_user
+from tests.factories import build_notification_delivery, build_printer, build_user
 
 # --------------------------------------------------------------------------- #
 # helpers
@@ -396,6 +398,49 @@ class TestClaimDelivery:
         # not send it twice.
         assert notifications._claim_delivery(delivery.id) is None
         assert notifications.deliver(delivery.id) is False
+
+    @pytest.mark.parametrize(
+        ("subscribed", "context", "claimed"),
+        [
+            pytest.param(
+                True, {"insight_kind": "filament_drift"}, True, id="subscribed"
+            ),
+            pytest.param(
+                False, {"insight_kind": "filament_drift"}, False, id="opted-out"
+            ),
+            pytest.param(True, {"insight_kind": "retired"}, False, id="unknown-kind"),
+            pytest.param(True, {}, False, id="no-kind"),
+        ],
+    )
+    def test_an_insight_is_sent_only_while_someone_wants_it(
+        self, db_session, subscribed, context, claimed
+    ):
+        set_notifications_enabled(db_session, True)
+        ch = _channel(db_session, events=[])
+        if subscribed:
+            admin = build_user(db_session, "insight-admin", superuser=True)
+            set_insight_subscription(
+                db_session, admin, ch.id, InsightKind.FILAMENT_DRIFT, True
+            )
+        delivery = build_notification_delivery(
+            db_session,
+            ch,
+            event_type=NotificationEventType.ANALYTICS_INSIGHT,
+            context_json=json.dumps(context),
+        )
+
+        item = notifications._claim_delivery(delivery.id)
+
+        db_session.refresh(delivery)
+        assert (item is not None) is claimed
+        assert (delivery.status, delivery.last_failure) == (
+            (NotificationDeliveryStatus.SENDING, None)
+            if claimed
+            else (
+                NotificationDeliveryStatus.FAILED,
+                NotificationFailure.INSIGHT_SUBSCRIPTION_WITHDRAWN,
+            )
+        )
 
     def test_a_missing_delivery_is_not_claimed(self):
         assert notifications._claim_delivery(999_999_999) is None

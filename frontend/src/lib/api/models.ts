@@ -206,10 +206,14 @@ export function getModelPrintJobs(
 export function getArtifactOutcomes(
   modelId: number,
   fileIds: number[],
+  options?: GetJsonOptions,
 ): Promise<ArtifactOutcomeRead[]> {
   const search = new URLSearchParams();
   fileIds.forEach((id) => search.append("file_id", String(id)));
-  return getJson<ArtifactOutcomeRead[]>(`/api/v1/models/${modelId}/artifact-outcomes?${search}`);
+  return getJson<ArtifactOutcomeRead[]>(
+    `/api/v1/models/${modelId}/artifact-outcomes?${search}`,
+    options,
+  );
 }
 
 export function createManualPrintJob(

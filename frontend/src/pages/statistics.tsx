@@ -29,6 +29,8 @@ import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import { StatsRangePicker } from "@/components/statistics/stats-range-picker";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
+import { useOverviewUnavailable } from "@/components/statistics/use-overview-unavailable";
+import { useRankingReads } from "@/components/statistics/use-ranking-reads";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -808,9 +810,6 @@ export default function StatisticsPage() {
   const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
     "overview",
   );
-  // Panel customization belongs to the legacy overview, shown without analytics.
-  const [overviewFallback, setOverviewFallback] = useState(false);
-  const [rankingsFallback, setRankingsFallback] = useState(false);
   const urlTab = params.get("tab");
   const section =
     (urlTab === "costs" && user?.is_superuser) ||
@@ -819,8 +818,11 @@ export default function StatisticsPage() {
       ? urlTab
       : legacySection;
   // The overview reads the analytics catalog and reports its own loading and errors.
+  const overviewUnavailable = useOverviewUnavailable(range, section === "overview");
+  const rankingsUnavailable = useRankingReads(range, section === "rankings").unavailable;
   const showReports =
-    (section === "rankings" && rankingsFallback) || (section === "overview" && overviewFallback);
+    (section === "rankings" && rankingsUnavailable) ||
+    (section === "overview" && overviewUnavailable);
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
     target.delete("dashboard");
@@ -968,7 +970,6 @@ export default function StatisticsPage() {
           <OverviewDashboard
             range={range}
             currency={currency}
-            onFallbackChange={setOverviewFallback}
             fallback={
               data &&
               !denied && (
@@ -987,7 +988,6 @@ export default function StatisticsPage() {
         <CatalogRankings
           range={range}
           currency={currency}
-          onFallbackChange={setRankingsFallback}
           fallback={
             data &&
             !denied && (

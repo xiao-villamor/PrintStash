@@ -3,13 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import type { TrashOperation } from "@/components/settings/use-trash-operation";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiInstant } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { accessDenied } from "@/lib/queries/settings-access";
 import { settingsGcOptions } from "@/lib/queries/settings-trash";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
+import { useSessionChange } from "@/lib/use-session-change";
 
 export type TrashCleanup = ReturnType<typeof useTrashCleanup>;
 
@@ -52,7 +52,7 @@ export function useTrashCleanup(shown: boolean, { command, busy, setBusy }: Tras
   );
   const [gcDigestConfirmation, setGcDigestConfirmation] = useState("");
   const [purgeExpiredOpen, setPurgeExpiredOpen] = useState(false);
-  useEffect(() => onAuthChange(() => setGcDigestConfirmation("")), []);
+  useSessionChange(() => setGcDigestConfirmation(""));
 
   async function createExpiredGcPreview() {
     if (!user?.is_superuser || gcRead.isError || gcRead.isPending || busy !== null) return;

@@ -40,6 +40,7 @@ from app.modules.identity import rbac
 from app.modules.library import taxonomy
 from tests.factories import (
     bearer,
+    build_collection,
     build_file,
     build_model,
     build_printer,
@@ -472,6 +473,29 @@ class TestEffectiveRolesForCollections:
         # Two grants on the same path is normal; the answer is the better one.
         assert roles[child.id] == CollectionRole.ADMIN
 
+    def test_asks_only_about_the_requested_collections(
+        self, db_session: Session
+    ) -> None:
+        user = build_user(db_session, "bulk-scoped")
+        asked = build_collection(db_session, "Asked")
+        other = build_collection(db_session, "Other")
+        grant_collection_role(db_session, user, asked)
+        grant_collection_role(db_session, user, other)
+
+        roles = rbac.effective_roles_for_collections(db_session, user, [asked.id])
+
+        assert roles == {None: None, asked.id: CollectionRole.VIEW}
+
+    def test_gives_no_role_in_a_trashed_collection(self, db_session: Session) -> None:
+        user = build_user(db_session, "bulk-trashed")
+        shelf = build_collection(db_session, "Shelf")
+        gone = build_collection(db_session, "Gone", parent=shelf, trashed=True)
+        grant_collection_role(db_session, user, shelf)
+
+        roles = rbac.effective_roles_for_collections(db_session, user, [gone.id])
+
+        assert roles[gone.id] is None
+
     def test_does_not_leak_a_grant_to_a_prefix_sibling(
         self, db_session: Session
     ) -> None:
@@ -524,6 +548,54 @@ class TestEffectiveRolesForPaths:
         )
 
         assert roles == {child.id: CollectionRole.EDIT}
+
+    @pytest.mark.parametrize("granted_at", [0, 1, 2, 3])
+    def test_inherits_from_any_ancestor(
+        self, db_session: Session, granted_at: int
+    ) -> None:
+        user = build_user(db_session, "paths-deep")
+        chain = [build_collection(db_session, "Level 0")]
+        for depth in range(1, 4):
+            chain.append(
+                build_collection(db_session, f"Level {depth}", parent=chain[-1])
+            )
+        grant_collection_role(
+            db_session, user, chain[granted_at], role=CollectionRole.EDIT
+        )
+
+        roles = rbac.effective_roles_for_paths(
+            db_session, user, [(row.id, row.path) for row in chain]
+        )
+
+        assert roles == {
+            row.id: CollectionRole.EDIT if depth >= granted_at else None
+            for depth, row in enumerate(chain)
+        }
+
+    def test_a_weaker_ancestor_does_not_lower_a_role(self, db_session: Session) -> None:
+        user = build_user(db_session, "paths-weaker")
+        parent = build_collection(db_session, "Functional")
+        child = build_collection(db_session, "Brackets", parent=parent)
+        grant_collection_role(db_session, user, parent, role=CollectionRole.VIEW)
+        grant_collection_role(db_session, user, child, role=CollectionRole.EDIT)
+
+        roles = rbac.effective_roles_for_paths(
+            db_session, user, [(child.id, child.path)]
+        )
+
+        assert roles == {child.id: CollectionRole.EDIT}
+
+    def test_a_trashed_ancestor_passes_nothing_down(self, db_session: Session) -> None:
+        user = build_user(db_session, "paths-trashed")
+        parent = build_collection(db_session, "Functional", trashed=True)
+        child = build_collection(db_session, "Brackets", parent=parent)
+        grant_collection_role(db_session, user, parent, role=CollectionRole.EDIT)
+
+        roles = rbac.effective_roles_for_paths(
+            db_session, user, [(child.id, child.path)]
+        )
+
+        assert roles == {child.id: None}
 
     def test_does_not_leak_a_grant_to_a_prefix_sibling(
         self, db_session: Session
@@ -617,6 +689,38 @@ class TestEffectiveRolesForUserCollectionPairs:
 
         assert (user.id, sibling.id) not in pairs
 
+    @pytest.mark.parametrize("trashed", ["ancestor", "target"])
+    def test_the_trash_grants_nothing(self, db_session: Session, trashed: str) -> None:
+        user = build_user(db_session, "pairs-trashed")
+        parent = build_collection(
+            db_session, "Functional", trashed=trashed == "ancestor"
+        )
+        child = build_collection(
+            db_session, "Brackets", parent=parent, trashed=trashed == "target"
+        )
+        grant_collection_role(db_session, user, parent)
+
+        pairs = rbac.effective_roles_for_user_collection_pairs(
+            db_session, [user.id], [child.id]
+        )
+
+        assert pairs == {}
+
+    def test_answers_only_for_the_requested_pairs(self, db_session: Session) -> None:
+        asked = build_user(db_session, "pairs-asked")
+        bystander = build_user(db_session, "pairs-bystander")
+        shelf = build_collection(db_session, "Shelf")
+        other = build_collection(db_session, "Other")
+        for user in (asked, bystander):
+            for collection in (shelf, other):
+                grant_collection_role(db_session, user, collection)
+
+        pairs = rbac.effective_roles_for_user_collection_pairs(
+            db_session, [asked.id], [shelf.id]
+        )
+
+        assert pairs == {(asked.id, shelf.id): CollectionRole.VIEW}
+
     @pytest.mark.parametrize(
         ("users", "collections"),
         [
@@ -682,6 +786,16 @@ class TestEffectiveCollectionRole:
         db_session.commit()
 
         assert rbac.effective_collection_role(db_session, user, coll.id) is None
+
+    def test_a_shared_parent_gives_no_role_in_a_trashed_child(
+        self, db_session: Session
+    ) -> None:
+        user = build_user(db_session, "viewer")
+        shelf = build_collection(db_session, "Shelf")
+        gone = build_collection(db_session, "Gone", parent=shelf, trashed=True)
+        grant_collection_role(db_session, user, shelf)
+
+        assert rbac.effective_collection_role(db_session, user, gone.id) is None
 
 
 class TestRequireModelCollectionRole:

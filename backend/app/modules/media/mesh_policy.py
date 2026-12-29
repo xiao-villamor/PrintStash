@@ -222,6 +222,8 @@ def _glb_triangle_count(path: Path) -> Optional[int]:
                     continue
                 source = primitive.get("indices", primitive["attributes"]["POSITION"])
                 count = int(accessors[source]["count"])
+                if count < 0:
+                    return None
                 faces += count // 3 if mode == 4 else max(count - 2, 0)
             mesh_faces.append(faces)
         nodes = document.get("nodes", [])
@@ -253,7 +255,15 @@ def _glb_triangle_count(path: Path) -> Optional[int]:
             own = mesh_faces[node["mesh"]] if "mesh" in node else 0
             placed[index] = own + sum(placed[child] for child in children)
         total = sum(placed[index] for index in roots)
-    except ValueError, KeyError, IndexError, TypeError, AttributeError:
+    except (
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ):
         return None
     return total
 

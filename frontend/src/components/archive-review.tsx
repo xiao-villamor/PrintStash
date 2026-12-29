@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, File, FileArchive, RefreshCw } from "lucide-react";
 
@@ -33,6 +33,7 @@ import {
   SelectionItemCard,
 } from "@/components/selection-browser";
 import { Modal } from "@/components/ui/modal";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 class ArchiveReviewUnavailableError extends Error {}
 
@@ -121,13 +122,7 @@ function ArchiveReview({
       : manifestQuery.error
         ? userMessage(manifestQuery.error)
         : null;
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<"separate" | "multipart">("separate");
   const [groupName, setGroupName] = useState<string | null>(null);
@@ -269,7 +264,7 @@ function ArchiveReview({
       return;
     setSubmitting(true);
     try {
-      if (!live.current) return;
+      if (!lifecycle.isLive()) return;
       requireSessionVersion(session);
       const accepted = await selectArchiveEntries(manifest.archive_id, {
         names: [...selected],
@@ -290,7 +285,7 @@ function ArchiveReview({
         tags: tagFormValue(tags),
       });
       requireSessionVersion(session);
-      if (!live.current) return;
+      if (!lifecycle.isLive()) return;
       trackImportJob(
         accepted.job_id,
         uiMessage("Import {value1}", { value1: manifest.archive_name }),
@@ -299,7 +294,7 @@ function ArchiveReview({
       toast.info(uiText("Selected ZIP files are importing in the background."));
       onClose();
     } catch (error) {
-      if (!live.current || session !== getSessionVersion()) return;
+      if (!lifecycle.isCurrent(session)) return;
       toast.error(error);
       setSubmitting(false);
     }

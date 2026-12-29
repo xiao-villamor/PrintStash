@@ -36,6 +36,7 @@ from app.db.models import (
     InboxSourceKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.modules.ingestion import importer, staging_leases
 from app.modules.ingestion.inbox import (
     access,
@@ -604,7 +605,7 @@ def finalize_capture_upload(session: Session, user: User, item_id: int) -> Inbox
         row.manifest_json = json.dumps(parse_capture_manifest(partial).to_dict())
         row.review_reason = InboxReviewReason.FILES_NEED_REVIEW
         row.error_code = "capture_upload_slots_incomplete"
-    row.state = InboxItemState.REVIEW
+    PENDING_IMPORT.enter(row, InboxItemState.REVIEW)
     row.updated_at = utcnow()
     review.finish_ready_capture(session, row)
     session.refresh(row)

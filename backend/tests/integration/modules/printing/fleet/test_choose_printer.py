@@ -25,7 +25,9 @@ from sqlmodel import Session
 
 from app.db.models import (
     CompatibilityPolicy,
+    FeedHoldReason,
     File,
+    FileType,
     MaterialSource,
     Printer,
     PrinterProvider,
@@ -40,12 +42,15 @@ from app.schemas.materials import (
     MaterialToolWrite,
 )
 from tests.factories import (
+    build_file,
     build_material_requirement,
     build_material_slot,
+    build_model,
     build_printer,
     build_printer_tool,
     printer_config,
 )
+from tests.factories.stock_reservations import build_sliced_demand
 from tests.integration.modules.printing.fleet.conftest import (
     drain,
     load_manual_state,
@@ -485,3 +490,56 @@ class TestCompatibilityRank:
             )
             == 1
         )
+
+
+class TestAmsFeedHolds:
+    @pytest.mark.parametrize(
+        ("weights", "synced", "expected"),
+        [
+            pytest.param({0: 5.0}, True, None, id="one-filament"),
+            pytest.param(
+                {0: 5.0, 1: 5.0}, True, FeedHoldReason.REQUIRED, id="several-filaments"
+            ),
+            pytest.param({}, True, FeedHoldReason.STATE_UNKNOWN, id="unread-plate"),
+            pytest.param({0: 5.0, 1: 5.0}, False, None, id="ams-not-synced"),
+        ],
+    )
+    def test_asks_for_the_trays_a_plate_cannot_guess(
+        self,
+        db_session: Session,
+        weights: dict[int, float | None],
+        synced: bool,
+        expected: FeedHoldReason | None,
+    ) -> None:
+        printer = build_printer(
+            db_session,
+            provider=PrinterProvider.BAMBU_LAN,
+            status=PrinterStatus.READY,
+            provider_material_sync_enabled=synced,
+        )
+        for tray in range(2):
+            build_material_slot(
+                db_session,
+                printer,
+                slot_key=f"ams:0:{tray}",
+                source=MaterialSource.BAMBU_AMS,
+            )
+        file = build_file(
+            db_session,
+            build_model(db_session),
+            file_type=FileType.GCODE,
+            filename="plates.gcode.3mf",
+        )
+        build_sliced_demand(db_session, file, 1, weights)
+
+        chosen, reason = fleet.choose_printer(
+            db_session,
+            RoutingStrategy.LEAST_BUSY,
+            None,
+            snapshot=snapshot_for(db_session, file),
+            file_id=file.id,
+            plate_index=1,
+            check_feeds=True,
+        )
+
+        assert (chosen.id if chosen else None, reason) == (printer.id, expected)

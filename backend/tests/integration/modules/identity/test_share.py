@@ -22,7 +22,12 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import File, FileType, Model, ShareLink
 from app.modules.identity import share
-from tests.factories import build_file, build_model
+from tests.factories import (
+    build_design_version,
+    build_file,
+    build_model,
+    build_user,
+)
 
 
 def _model(db_session: Session, slug: str, **fields) -> Model:
@@ -76,7 +81,9 @@ class TestCreateShare:
         ("requested", "expected_days"),
         [
             pytest.param(0, 1, id="below-min-clamps-to-one-day"),
-            pytest.param(400, 365, id="above-max-clamps-to-a-year"),
+            pytest.param(1, 1, id="shortest-kept"),
+            pytest.param(365, 365, id="longest-kept"),
+            pytest.param(366, 365, id="above-max-clamps-to-a-year"),
             pytest.param(7, 7, id="in-range-kept"),
         ],
     )
@@ -84,13 +91,14 @@ class TestCreateShare:
         self, db_session: Session, requested: int, expected_days: int
     ) -> None:
         model = _model(db_session, f"lifetime{requested}")
+        before = utcnow()
 
         link, _ = _create(db_session, model, expires_in_days=requested)
 
-        assert link.expires_at is not None
+        lifetime = timedelta(days=expected_days)
         # SQLite hands the column back naive; compare on the same footing.
-        actual = (ensure_utc(link.expires_at) - utcnow()).days
-        assert actual in (expected_days - 1, expected_days)
+        expires_at = ensure_utc(link.expires_at)
+        assert before + lifetime <= expires_at <= utcnow() + lifetime
 
     def test_scopes_the_link_to_the_named_revisions(self, db_session: Session) -> None:
         model = _model(db_session, "scoped")
@@ -137,6 +145,40 @@ class TestCreateShare:
             _create(db_session, model, revision_file_ids=[gone.id])
 
         assert raised.value.detail == "invalid_revision_file_id"
+
+    def test_keeps_the_terms_it_was_made_with(self, db_session: Session) -> None:
+        maker = build_user(db_session, "sharer")
+
+        link, _ = _create(
+            db_session,
+            _model(db_session, "attributed"),
+            created_by=maker.id,
+            allow_download=True,
+        )
+
+        assert (link.created_by, link.allow_download) == (maker.id, True)
+
+    def test_pins_the_named_design_version(self, db_session: Session) -> None:
+        model = _model(db_session, "pinned")
+        active = build_design_version(db_session, model)
+        draft = build_design_version(db_session, model, parents=(active,))
+
+        link, _ = _create(db_session, model, design_version_id=draft.id)
+
+        assert link.design_version_id == draft.id
+
+    def test_refuses_a_design_version_it_does_not_own(
+        self, db_session: Session
+    ) -> None:
+        model = _model(db_session, "version-owner")
+        foreign = build_design_version(db_session, _model(db_session, "stranger"))
+
+        for version_id in (foreign.id, foreign.id + 1000):
+            with pytest.raises(OperationError) as raised:
+                _create(db_session, model, design_version_id=version_id)
+
+            assert raised.value.kind is ErrorKind.NOT_FOUND
+            assert raised.value.detail == "design_version_not_found"
 
 
 class TestSelectedFileIds:
@@ -250,6 +292,49 @@ class TestShareFileOr404:
             share.share_file_or_404(db_session, link, stranger.id)
 
         assert raised.value.kind is ErrorKind.NOT_FOUND
+
+    @pytest.mark.parametrize("outside", ["selection", "version", "library"])
+    def test_refuses_a_revision_the_link_does_not_cover(
+        self, db_session: Session, outside: str
+    ) -> None:
+        model = _model(db_session, "narrow")
+        shared = build_design_version(db_session, model)
+        later = build_design_version(db_session, model, parents=(shared,))
+        chosen = build_file(
+            db_session, model, file_type=FileType.GCODE, design_version=shared
+        )
+        link, _ = _create(db_session, model, revision_file_ids=[chosen.id])
+        row = {
+            "selection": lambda: build_file(
+                db_session, model, file_type=FileType.GCODE, design_version=shared
+            ),
+            "version": lambda: build_file(
+                db_session, model, file_type=FileType.STL, design_version=later
+            ),
+            "library": lambda: build_file(
+                db_session,
+                model,
+                file_type=FileType.STL,
+                design_version=shared,
+                trashed=True,
+            ),
+        }[outside]()
+
+        with pytest.raises(OperationError) as raised:
+            share.share_file_or_404(db_session, link, row.id)
+
+        assert raised.value.kind is ErrorKind.NOT_FOUND
+        assert raised.value.detail == "not_found"
+
+    def test_a_selection_of_gcode_still_opens_the_mesh(
+        self, db_session: Session
+    ) -> None:
+        model = _model(db_session, "mesh-beside")
+        chosen = build_file(db_session, model, file_type=FileType.GCODE)
+        mesh = build_file(db_session, model, file_type=FileType.STL)
+        link, _ = _create(db_session, model, revision_file_ids=[chosen.id])
+
+        assert share.share_file_or_404(db_session, link, mesh.id).id == mesh.id
 
 
 class TestListShares:

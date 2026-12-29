@@ -2,7 +2,6 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import {
   discardBrowserExtensionSetup,
   prepareBrowserExtensionSetup,
@@ -20,6 +19,7 @@ import {
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { ApiKeyOptions, ApiKeyRead } from "@/types";
+import { useSessionChange } from "@/lib/use-session-change";
 
 export type ApiKeyIssuing = ReturnType<typeof useApiKeyIssuing>;
 
@@ -84,7 +84,7 @@ export function useApiKeyIssuing(shown: boolean) {
   const { refetch } = query;
   const keyCommand = useApiKeyCommand();
   const denied = query.isError && [401, 403, 404].includes(parseApiError(query.error).status);
-  useEffect(() => onAuthChange(() => setOwnedReceipt(null)), []);
+  useSessionChange(() => setOwnedReceipt(null));
   const receipt =
     user &&
     !denied &&

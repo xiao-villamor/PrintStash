@@ -1,15 +1,15 @@
 import { Globe } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { browserLastUsed } from "@/components/settings/settings-format";
 import { SettingsRowMenu, SettingsStatus } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { BrowserDeviceRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /** A connected browser at rest: what it is, that it works, and its menu. */
 export function BrowserSummary({
@@ -77,21 +77,15 @@ export function BrowserDeviceRow({
   const [review, setReview] = useState<BrowserReview>({ phase: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRenaming(false);
       setDraft(null);
       setReview({ phase: "idle" });
       setError(null);
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
-  const current = (session: number) => live.current && session === getSessionVersion();
+    },
+  });
+  const current = (session: number) => lifecycle.isCurrent(session);
   const revoked = device.revoked_at !== null || draft?.base.revoked_at != null;
   const name = draft?.name ?? device.name;
   const snapshot = review.phase === "ready" ? review.snapshot : null;

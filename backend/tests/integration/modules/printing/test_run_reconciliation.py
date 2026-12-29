@@ -371,6 +371,24 @@ class TestReportedState:
         assert recorded.state is PrintJobState.PRINTING
         assert db_session.exec(select(PrintFailure)).all() == []
 
+    @pytest.mark.parametrize("state", ["cancelled", "error", "printing"])
+    def test_a_result_somebody_recorded_is_kept(
+        self, hub: PrinterHub, make_printer: MakePrinter, running, state: str
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        job = running(
+            printer,
+            state=PrintJobState.COMPLETED,
+            source="manual",
+            finished_at=None,
+            provider_job_id="41",
+        )
+
+        hub._sync_active_job_db(printer.id, state, FILE, 0.5, {"run_id": "41"})
+
+        recorded = _recorded_on(printer)[0]
+        assert (recorded.id, recorded.state) == (job.id, PrintJobState.COMPLETED)
+
 
 class TestAnotherRun:
     """The filename alone never moves a report onto a job it cannot be about."""

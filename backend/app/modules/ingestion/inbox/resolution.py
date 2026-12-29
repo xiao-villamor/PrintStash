@@ -18,6 +18,7 @@ from sqlmodel import Session, col, select
 from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import CaptureUploadSlot, InboxItem, InboxItemState, StagingLease
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.ingestion import (
     import_resolvers,
@@ -73,7 +74,7 @@ def _begin_resolve(item_id: int) -> tuple[bool, str | None, int | None]:
             is not None
         ):
             return False, None, None
-        row.state = InboxItemState.RESOLVING
+        PENDING_IMPORT.enter(row, InboxItemState.RESOLVING)
         row.error_code = None
         row.retryable = False
         row.attempt_count += 1
@@ -169,7 +170,7 @@ def _fail_item(item_id: int, exc: Exception, fallback: str) -> None:
     with get_session_factory().scoped_session() as session:
         row = session.get(InboxItem, item_id)
         if row is not None:
-            row.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(row, InboxItemState.FAILED)
             row.error_code = safe_error(str(exc)) or fallback
             row.retryable = True
             row.updated_at = utcnow()

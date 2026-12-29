@@ -171,9 +171,13 @@ if (query.has("pair")) {
     ready: true as const,
     blob: url === "/half.stl" ? halfBlob : blob,
   });
-  let controls: STLViewerControls;
-  function bindControls(api: STLViewerControls) {
+  let controls: STLViewerControls | null = null;
+  function bindControls(api: STLViewerControls | null) {
     controls = api;
+  }
+  function shownControls() {
+    if (!controls) throw new Error("The left viewer has no controls");
+    return controls;
   }
   function renderPair(left: string) {
     root.render(
@@ -189,7 +193,7 @@ if (query.has("pair")) {
                   previewFetcher={fetchPreview}
                   comparison={comparison}
                   comparisonCamera={camera}
-                  onControlsReady={side === "left" ? bindControls : undefined}
+                  controls={side === "left" ? bindControls : undefined}
                   onReadyChange={(ready) => {
                     document.body.dataset[side] = ready ? url : "";
                   }}
@@ -220,7 +224,7 @@ if (query.has("pair")) {
         );
       };
       try {
-        pending = controls.captureImage();
+        pending = shownControls().captureImage();
         await Promise.race([encoded.promise, pending]);
       } finally {
         HTMLCanvasElement.prototype.toBlob = toBlob;
@@ -234,7 +238,7 @@ if (query.has("pair")) {
         (error: Error) => error.message,
       );
     },
-    captureReplacement: async () => (await controls.captureImage()).size,
+    captureReplacement: async () => (await shownControls().captureImage()).size,
     close: () => root.unmount(),
   };
 }
