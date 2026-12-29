@@ -1,14 +1,18 @@
 """An administrator behind a container bridge finds a printer and adds it.
 
+The key of an OctoPrint is typed, or obtained by pressing Allow in OctoPrint.
+
 The printers are emulators on real sockets. ``dial`` stands for the home network that
 would carry ``192.168.1.x`` to them.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Iterator
 from ipaddress import IPv4Network
 
+import httpx
 import pytest
 from printstash_core.printers.discovery import Report
 from printstash_core.printers.discovery.interfaces import NetworkMode
@@ -111,3 +115,49 @@ class TestPrinterDiscovery:
         assert added.status_code == 201, added.text
         left = (await api.get(URL, headers=headers)).json()
         assert [item["host"] for item in left["printers"]] == [VORON]
+
+    @pytest.mark.asyncio
+    async def test_adds_an_octoprint_that_allowed_a_key(
+        self, api, superuser_headers, octoprint
+    ):
+        headers = superuser_headers
+        keys = "/api/v1/octoprint-key-requests"
+        target = {"address": octoprint.base_url}
+        support = await api.post(f"{keys}/support", json=target, headers=headers)
+        assert support.json() == {"supported": True}
+
+        asked = await api.post(keys, json=target, headers=headers)
+        assert asked.status_code == 201, asked.text
+        assert asked.json().keys() == {"id"}
+        request_id = asked.json()["id"]
+
+        waiting = asyncio.create_task(
+            api.post(f"{keys}/{request_id}/wait", headers=headers)
+        )
+        await asyncio.sleep(0.2)
+        assert not waiting.done()
+        async with httpx.AsyncClient(base_url=octoprint.base_url) as owner:
+            allowed = await owner.post("/emulator/keys/allow")
+        assert allowed.json() == {"decided": 1}
+        assert (await waiting).json() == {"state": "allowed"}
+
+        draft = {
+            "name": "Shelf",
+            "provider": "octoprint",
+            "octoprint_url": octoprint.base_url,
+            "octoprint_key_request": request_id,
+        }
+        tested = await api.post(
+            "/api/v1/printers/connection-test", json=draft, headers=headers
+        )
+        assert tested.json() == {"ok": True, "code": None}
+        added = await api.post("/api/v1/printers", json=draft, headers=headers)
+        assert added.status_code == 201, added.text
+
+        printer_id = added.json()["id"]
+        diagnosed = await api.get(
+            f"/api/v1/printers/{printer_id}/diagnostics", headers=headers
+        )
+        assert all(check["ok"] for check in diagnosed.json()["checks"])
+        used = await api.post(f"{keys}/{request_id}/wait", headers=headers)
+        assert used.status_code == 404

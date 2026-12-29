@@ -26,6 +26,7 @@ from .bambu_feeds import (
 )
 from .catalog import PROVIDER_DEFINITIONS
 from .contracts import PrinterClient, SnapshotCallback
+from .dialing import dial_host, dial_host_async
 from .models import (
     CHAMBER_SENSOR,
     BambuConfig,
@@ -403,7 +404,7 @@ class BambuClient:
             client.on_disconnect = on_disconnect
         start_published = False
         try:
-            client.connect(self.host, 8883, keepalive=30)
+            client.connect(dial_host(self.host), 8883, keepalive=30)
             client.loop_start()
             if not connected.wait(timeout):
                 raise ProviderError(
@@ -650,7 +651,7 @@ class BambuClient:
         folders = [""]
         entries = 0
         try:
-            ftp.connect(self.host, 990)
+            ftp.connect(dial_host(self.host), 990)
             ftp.login("bblp", self.access_code)
             ftp.prot_p()
             # LIST works on devices without the optional MLSD command. Walk
@@ -695,7 +696,7 @@ class BambuClient:
         temp_name = f".{remote_name}.{self._next_sequence_id()}.uploading"
         ftp = self._ftps_client()
         try:
-            ftp.connect(self.host, 990)
+            ftp.connect(dial_host(self.host), 990)
             ftp.login("bblp", self.access_code)
             ftp.prot_p()
             with local_path.open("rb") as source:
@@ -727,7 +728,7 @@ class BambuClient:
         ftp = self._ftps_client()
         written = 0
         try:
-            ftp.connect(self.host, 990)
+            ftp.connect(dial_host(self.host), 990)
             ftp.login("bblp", self.access_code)
             ftp.prot_p()
             remote_size = ftp.size(remote_name)
@@ -1347,7 +1348,8 @@ class BambuClient:
         client.on_disconnect = on_disconnect
         client.on_message = on_message
         try:
-            client.connect(self.host, 8883, keepalive=30)
+            host = await dial_host_async(self.host)
+            client.connect(host, 8883, keepalive=30)
             client.loop_start()
             try:
                 await asyncio.wait_for(connected.wait(), timeout=10.0)

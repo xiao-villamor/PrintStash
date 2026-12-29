@@ -15,6 +15,7 @@ from printstash_core.networking.url_safety import (
     pinned_transport,
     resolve_http_target,
 )
+from printstash_core.printers.dialing import dial_host_async
 
 from app.db.models.cameras import CameraHttpAuth
 
@@ -69,7 +70,9 @@ async def camera_target(url: str, networks: str) -> PinnedTarget:
         if not allowed_networks(networks):
             raise CameraUnavailable("camera_sources_disabled")
         return await resolve_http_target(
-            url, ip_validator=lambda address: allows_camera_ip(address, networks)
+            url,
+            ip_validator=lambda address: allows_camera_ip(address, networks),
+            dial=dial_host_async,
         )
     except UnsafeUrlError, ValueError, OSError:
         raise CameraUnavailable("camera_unsafe_target") from None

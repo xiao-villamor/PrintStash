@@ -18,6 +18,26 @@ hand stays below the list.
 Hide a printer you do not want with the crossed-out eye. **Show hidden** brings it
 back.
 
+## Get a key from OctoPrint
+
+OctoPrint 1.3.10 and later can hand out a key, so you need not copy one:
+
+1. In **Add printer**, choose **Ask OctoPrint for a key**.
+2. Open OctoPrint and press **Allow** within five minutes.
+3. Choose **Add printer**.
+
+PrintStash keeps the key on the server and never shows it. Closing the dialog ends
+the request. The button appears only when OctoPrint's Application Keys plugin
+answers. You can always enter a key by hand.
+
+## Use a `.local` name
+
+A printer's address may end in `.local`, for example `octopi.local`, when PrintStash
+runs directly on your network: without Docker, or with
+[host networking](deployment.md#printer-discovery-and-host-networking). Behind
+Docker's default network, use the IP address. `VAULT_PRINTER_DISCOVERY_NETWORK` set
+to `bridge` or `off` stops PrintStash from asking the network for these names.
+
 ## Search every address
 
 Opening the dialog only listens. **Search network** also asks each address of your

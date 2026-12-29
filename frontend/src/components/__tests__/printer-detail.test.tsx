@@ -636,7 +636,7 @@ describe("PrinterDetailPage", () => {
       const failed = within(table).getByRole("row", { name: /Printer address/ });
       expect(failed).toHaveTextContent("Failed");
       expect(failed).toHaveTextContent(
-        "Names ending in .local can't be resolved from the PrintStash container. Enter the printer's IP address instead.",
+        "PrintStash can't find this .local name. It works only when PrintStash runs directly on your network and the printer is on. Enter the printer's IP address instead.",
       );
       expect(failed).toHaveTextContent("mk4.local");
     });

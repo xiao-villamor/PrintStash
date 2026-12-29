@@ -29,6 +29,7 @@ import {
   listedModel,
   setupKindOf,
 } from "@/features/printers/discovery";
+import { OctoPrintKeyField, useOctoPrintKey } from "@/features/printers/octoprint-key";
 import { testPrinterConnection, type DiscoveredPrinter } from "@/lib/api/printer-discovery";
 import { Link } from "@/lib/link";
 import {
@@ -1366,6 +1367,10 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [editingFound, setEditingFound] = useState(false);
   const [untested, setUntested] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
+  const [settledUrl, setSettledUrl] = useState("");
+  const octoprint = useOctoPrintKey(
+    setup.provider === "octoprint" && settledUrl === url ? url : null,
+  );
   const validation = useFormValidation();
   const compact = found !== null && !editingFound;
 
@@ -1378,6 +1383,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
     setSetupKind(printer ? setupKindOf(printer) : "moonraker");
     setName(printer ? candidateName(printer) : "");
     setUrl(printer?.address ?? "");
+    setSettledUrl(printer?.address ?? "");
     setModelName(model);
     setModelChoice(model);
     setBambuSerial(printer?.serial ?? "");
@@ -1449,9 +1455,13 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         }
       } else if (setup.provider === "octoprint") {
         payload.octoprint_url = url.trim();
-        payload.octoprint_api_key = octoprintApiKey;
+        if (octoprint.request.phase === "allowed") {
+          payload.octoprint_key_request = octoprint.request.id;
+        } else {
+          payload.octoprint_api_key = octoprintApiKey;
+        }
       }
-      if (found && !skipTest) {
+      if ((found || payload.octoprint_key_request) && !skipTest) {
         const test = await testPrinterConnection(payload);
         if (!test.ok) {
           setErr(connectionProblem(test.code));
@@ -1460,6 +1470,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         }
       }
       await createPrinter(payload);
+      octoprint.used();
       toast.success(uiText('Printer "{value1}" added', { value1: String(name.trim()) }));
       onCreated();
     } catch (e: unknown) {
@@ -1580,6 +1591,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                     setup={setup}
                     url={url}
                     setUrl={setUrl}
+                    onUrlSettled={() => setSettledUrl(url)}
                     credentials={credentials}
                     setCredentials={setCredentials}
                   />
@@ -1674,15 +1686,12 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                 </>
               )}
               {setup.provider === "octoprint" && (
-                <FormField htmlFor="octoprint-api-key" label={uiText("API key")}>
-                  <Input
-                    id="octoprint-api-key"
-                    type="password"
-                    value={octoprintApiKey}
-                    onChange={(e) => setOctoprintApiKey(e.target.value)}
-                    required
-                  />
-                </FormField>
+                <OctoPrintKeyField
+                  octoprint={octoprint}
+                  apiKey={octoprintApiKey}
+                  onApiKeyChange={setOctoprintApiKey}
+                  disabled={submitting}
+                />
               )}
               {setupKind === "elegoo_centauri_carbon" && !compact && (
                 <FormField

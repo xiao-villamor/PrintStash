@@ -7,6 +7,10 @@ printer/job status, recursive file listing (with folders, to exercise
 ``/api/job`` pause/resume/cancel command endpoint. ``X-Api-Key`` only — no
 digest auth in real OctoPrint installs.
 
+Hands out keys the way the bundled Application Keys plugin does. ``POST
+/emulator/keys/{decision}`` stands for the person at OctoPrint: ``allow``, ``deny``, or
+``expire`` for nobody.
+
 Explicitly asserts the security-relevant contract: a plain upload (no
 ``print=true``) never starts a print, matching ``OctoPrintClient.upload``'s
 call shape (``select=false, print=false``).
@@ -19,8 +23,10 @@ Run standalone::
 from __future__ import annotations
 
 import argparse
+import secrets
 import time
-from typing import Any, Optional
+from dataclasses import dataclass, field
+from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -37,6 +43,73 @@ _ACTIVE_FLAGS = {
 }
 
 
+# OctoPrint drops a request nobody has asked about for this long.
+_KEY_REQUEST_SECONDS = 5.0
+
+
+@dataclass
+class _KeyRequest:
+    app: str
+    token: str = field(default_factory=lambda: secrets.token_hex(16))
+    api_key: str | None = None
+    asked_at: float = field(default_factory=time.monotonic)
+
+    def forgotten(self) -> bool:
+        return time.monotonic() - self.asked_at > _KEY_REQUEST_SECONDS
+
+
+def _add_application_keys(app: FastAPI, granted: set[str]) -> None:
+    requests: list[_KeyRequest] = []
+
+    def _alive() -> list[_KeyRequest]:
+        requests[:] = [request for request in requests if not request.forgotten()]
+        return requests
+
+    @app.get("/plugin/appkeys/probe", status_code=204)
+    async def probe() -> Response:
+        return Response(status_code=204)
+
+    @app.post("/plugin/appkeys/request", status_code=201)
+    async def request_key(request: Request) -> JSONResponse:
+        body = await request.json()
+        if not body.get("app"):
+            raise HTTPException(status_code=400, detail="No app name provided")
+        asked = _KeyRequest(body["app"])
+        requests.append(asked)
+        return JSONResponse(
+            {"app_token": asked.token},
+            status_code=201,
+            headers={"Location": f"{request.url}/{asked.token}"},
+        )
+
+    @app.get("/plugin/appkeys/request/{token}")
+    async def collect_key(token: str) -> JSONResponse:
+        for asked in _alive():
+            if secrets.compare_digest(asked.token, token):
+                asked.asked_at = time.monotonic()
+                if asked.api_key is None:
+                    return JSONResponse(
+                        {"message": "Awaiting decision"}, status_code=202
+                    )
+                return JSONResponse({"api_key": asked.api_key})
+        raise HTTPException(status_code=404)
+
+    @app.get("/emulator/keys")
+    async def waiting() -> list[str]:
+        return [asked.app for asked in _alive() if asked.api_key is None]
+
+    @app.post("/emulator/keys/{decision}")
+    async def decide(decision: Literal["allow", "deny", "expire"]) -> dict[str, int]:
+        decided = [asked for asked in _alive() if asked.api_key is None]
+        for asked in decided:
+            if decision == "allow":
+                asked.api_key = secrets.token_hex(16)
+                granted.add(asked.api_key)
+            else:
+                requests.remove(asked)
+        return {"decided": len(decided)}
+
+
 def create_app(
     *,
     total_mm: float = 1200.0,
@@ -45,6 +118,7 @@ def create_app(
     api_key: Optional[str] = None,
     cancel_seconds: float = 4.0,
     chamber: tuple[float, float | None] | None = None,
+    application_keys: bool = True,
 ) -> tuple[FastAPI, PrintSim]:
     """Build the service and the print it simulates.
 
@@ -65,6 +139,7 @@ def create_app(
     ]
     app = FastAPI()
     cancel_began: list[float] = []
+    granted: set[str] = set()
 
     def _settle() -> None:
         """Latch a completed print, and end a cancel that has taken its time."""
@@ -87,13 +162,11 @@ def create_app(
             )
 
     def _check_key(x_api_key: Optional[str]) -> None:
-        if api_key and x_api_key != api_key:
+        if api_key and x_api_key != api_key and x_api_key not in granted:
             raise HTTPException(status_code=401, detail="Invalid API key")
 
-    @app.get("/plugin/appkeys/probe", status_code=204)
-    async def appkeys_probe() -> Response:
-        """OctoPrint answers this one to strangers: its key plugin is installed."""
-        return Response(status_code=204)
+    if application_keys:
+        _add_application_keys(app, granted)
 
     @app.get("/api/version")
     async def version(x_api_key: Optional[str] = Header(None)) -> dict:

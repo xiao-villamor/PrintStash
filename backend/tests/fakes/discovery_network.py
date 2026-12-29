@@ -48,6 +48,8 @@ class FakeNetwork:
     broken: frozenset[DiscoveryMethod] = frozenset()
     probed: list[str] = field(default_factory=list)
     ran: list[DiscoveryMethod] = field(default_factory=list)
+    names: dict[str, str] = field(default_factory=dict)
+    asked: list[str] = field(default_factory=list)
 
     def mode(self) -> NetworkMode:
         return self.kind
@@ -57,6 +59,10 @@ class FakeNetwork:
 
     def owns(self, host: str) -> bool:
         return any(IPv4Address(host) in IPv4Network(net) for net in self.attached)
+
+    def find_host(self, name: str) -> str | None:
+        self.asked.append(name)
+        return self.names.get(name)
 
     def _hear(self, method: DiscoveryMethod, report: Report) -> None:
         self.ran.append(method)

@@ -194,6 +194,8 @@ const ERROR_MESSAGES = {
   discovery_range_not_private: "printerDiscovery.error.notPrivate",
   discovery_range_too_large: "printerDiscovery.error.tooLarge",
   discovered_printer_not_found: "printerDiscovery.error.gone",
+  octoprint_key_request_not_found: "octoprintKey.expired",
+  octoprint_key_request_unusable: "octoprintKey.expired",
   operator_release_required: "Release the printer bed before you retry this print.",
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
   revision_unavailable: "This revision is no longer available. Choose another revision.",

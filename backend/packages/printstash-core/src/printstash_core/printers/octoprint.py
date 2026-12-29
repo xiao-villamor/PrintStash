@@ -15,11 +15,11 @@ from typing import Any, Never, Protocol, cast
 from urllib.parse import quote, unquote
 
 import httpx
-import websockets
 from websockets.exceptions import InvalidHandshake, WebSocketException
 
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
+from .dialing import http_client, printer_websocket
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .http_start import start_outcome_uncertain
 from .models import (
@@ -106,7 +106,7 @@ def _default_websocket_connector(
     url: str, **kwargs: Any
 ) -> AbstractAsyncContextManager[_WebSocket]:
     return cast(
-        AbstractAsyncContextManager[_WebSocket], websockets.connect(url, **kwargs)
+        AbstractAsyncContextManager[_WebSocket], printer_websocket(url, **kwargs)
     )
 
 
@@ -201,7 +201,7 @@ class OctoPrintClient:
         self.api_key = config.api_key
         self.timeout = timeout
         self.transport = transport
-        self._http_client_factory = http_client_factory or httpx.AsyncClient
+        self._http_client_factory = http_client_factory or http_client
         self._websocket_connector = websocket_connector or _default_websocket_connector
         self._logger = logger or logging.getLogger(__name__)
 

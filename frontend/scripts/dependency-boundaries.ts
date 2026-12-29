@@ -67,6 +67,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/cost-workspace.tsx",
   "src/features/printers/budget.ts",
   "src/features/printers/discovery/index.ts",
+  "src/features/printers/octoprint-key/index.ts",
   "src/features/printers/energy/index.ts",
   "src/features/printers/attempts/index.tsx",
   "src/features/printers/compatibility-confirmation.ts",

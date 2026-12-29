@@ -73,6 +73,7 @@ from app.db.models import (
     MultipartPart,
     NotificationChannel,
     NotificationDelivery,
+    OctoPrintKeyRequest,
     OwnedStorageObject,
     PassageVector,
     Printer,
@@ -297,6 +298,18 @@ class MakeDiscoveredPrinter(Protocol):
         dismissed: bool = False,
         **overrides: Any,
     ) -> DiscoveredPrinter: ...
+
+
+class MakeOctoPrintKeyRequest(Protocol):
+    def __call__(
+        self,
+        owner: User,
+        address: str = ...,
+        *,
+        allowed: bool = False,
+        expired: bool = False,
+        **overrides: Any,
+    ) -> OctoPrintKeyRequest: ...
 
 
 class MakePrinterFile(Protocol):
@@ -576,6 +589,7 @@ __all__ = [
     "MakePrintJob",
     "MakePrinter",
     "MakeDiscoveredPrinter",
+    "MakeOctoPrintKeyRequest",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",

@@ -264,6 +264,7 @@ from .notifications import (
 from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
+from .octoprint_keys import OctoPrintKeyRequest as OctoPrintKeyRequest
 from .printer_discovery import DetectorOutcome as DetectorOutcome
 from .printer_discovery import DetectorReason as DetectorReason
 from .printer_discovery import DiscoveredPrinter as DiscoveredPrinter

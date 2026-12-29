@@ -18173,6 +18173,16 @@
         "type": "object"
       },
       "JsonValue": {},
+      "KeyRequestState": {
+        "enum": [
+          "waiting",
+          "allowed",
+          "refused",
+          "expired"
+        ],
+        "title": "KeyRequestState",
+        "type": "string"
+      },
       "LaneName": {
         "description": "A lane: a concurrency class of work, and the engine queue behind it.",
         "enum": [
@@ -27124,6 +27134,59 @@
         "title": "ObservationState",
         "type": "string"
       },
+      "OctoPrintKeyDecision": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/KeyRequestState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "OctoPrintKeyDecision",
+        "type": "object"
+      },
+      "OctoPrintKeyRequestRead": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OctoPrintKeyRequestRead",
+        "type": "object"
+      },
+      "OctoPrintKeySupport": {
+        "properties": {
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "supported"
+        ],
+        "title": "OctoPrintKeySupport",
+        "type": "object"
+      },
+      "OctoPrintKeyTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 512,
+            "title": "Address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "OctoPrintKeyTarget",
+        "type": "object"
+      },
       "Operation": {
         "enum": [
           "render",
@@ -31895,6 +31958,19 @@
               }
             ],
             "title": "Octoprint Api Key"
+          },
+          "octoprint_key_request": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An allowed OctoPrint key request, in place of octoprint_api_key",
+            "title": "Octoprint Key Request"
           },
           "octoprint_url": {
             "anyOf": [
@@ -74302,6 +74378,185 @@
         "summary": "Recent notification deliveries",
         "tags": [
           "notifications"
+        ]
+      }
+    },
+    "/api/v1/octoprint-key-requests": {
+      "post": {
+        "operationId": "ask_for_key_api_v1_octoprint_key_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OctoPrintKeyTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OctoPrintKeyRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Ask OctoPrint for a key",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/octoprint-key-requests/support": {
+      "post": {
+        "operationId": "read_support_api_v1_octoprint_key_requests_support_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OctoPrintKeyTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OctoPrintKeySupport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check whether an OctoPrint can be asked for a key",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/octoprint-key-requests/{request_id}": {
+      "delete": {
+        "operationId": "forget_key_request_api_v1_octoprint_key_requests__request_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Forget a key request",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/octoprint-key-requests/{request_id}/wait": {
+      "post": {
+        "operationId": "wait_for_key_api_v1_octoprint_key_requests__request_id__wait_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OctoPrintKeyDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Wait up to 20 seconds for the decision in OctoPrint",
+        "tags": [
+          "printers"
         ]
       }
     },

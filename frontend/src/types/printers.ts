@@ -204,6 +204,7 @@ export interface PrinterCreate {
   elegoo_centauri_mainboard_id?: string;
   octoprint_url?: string;
   octoprint_api_key?: string;
+  octoprint_key_request?: string;
   creality_url?: string;
   duet_url?: string;
   duet_password?: string;

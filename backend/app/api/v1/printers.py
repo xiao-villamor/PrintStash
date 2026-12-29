@@ -79,6 +79,7 @@ from app.modules.printing import (
     job_names,
     materials,
     observations,
+    octoprint_keys,
     printer_address,
     printer_edits,
     printer_inspection,
@@ -573,13 +574,23 @@ async def printer_diagnostics(
 @router.post(
     "/connection-test",
     response_model=PrinterConnectionTest,
-    dependencies=[Depends(require_superuser)],
     summary="Try a printer's connection before adding it",
 )
 async def test_new_printer_connection(
-    request: Request, payload: PrinterCreate
+    request: Request,
+    payload: PrinterCreate,
+    current_user: User = Depends(require_superuser),
 ) -> PrinterConnectionTest:
-    checks = await _connection_checks(request, _new_printer(payload))
+    printer = _new_printer(payload)
+    if payload.octoprint_key_request is not None:
+        with get_session_factory().scoped_session() as session:
+            printer.octoprint_api_key = octoprint_keys.key_for(
+                session,
+                stored_id(current_user),
+                payload.octoprint_key_request,
+                payload.octoprint_url or "",
+            )
+    checks = await _connection_checks(request, printer)
     failed = next((check for check in checks if not check["ok"]), None)
     if failed is None:
         return PrinterConnectionTest(ok=True, code=None)
@@ -692,12 +703,12 @@ def put_printer_manual_material_state(
     "",
     response_model=PrinterRead,
     status_code=201,
-    dependencies=[Depends(require_superuser)],
     summary="Register a new printer",
 )
 async def create_printer(
     request: Request,
     payload: PrinterCreate,
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     hub: PrinterHub = Depends(get_hub),
 ) -> PrinterRead:
@@ -709,6 +720,12 @@ async def create_printer(
             "printer_profile_not_found",
         )
     p = _new_printer(payload)
+    if payload.octoprint_key_request is not None:
+        owner_id = stored_id(current_user)
+        p.octoprint_api_key = octoprint_keys.key_for(
+            session, owner_id, payload.octoprint_key_request, p.octoprint_url or ""
+        )
+        octoprint_keys.forget(session, owner_id, payload.octoprint_key_request)
     _validate_provider_config(p)
     p.detected_model = detect_printer_model(p)
     session.add(p)

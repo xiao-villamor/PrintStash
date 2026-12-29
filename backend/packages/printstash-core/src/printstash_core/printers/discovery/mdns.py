@@ -160,6 +160,13 @@ def _question(names: Iterable[tuple[str, int]]) -> list[bytes]:
     return outgoing.packets()
 
 
+def multicast_through(opened: socket.socket, interface: str) -> None:
+    opened.setsockopt(
+        socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface)
+    )
+    opened.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, _MULTICAST_TTL)
+
+
 @asynccontextmanager
 async def _askers(
     interfaces: Sequence[str], receive: Receive
@@ -169,12 +176,7 @@ async def _askers(
         transports: list[asyncio.DatagramTransport] = []
         for interface in interfaces:
             opened = udp_socket(address=interface)
-            opened.setsockopt(
-                socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface)
-            )
-            opened.setsockopt(
-                socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, _MULTICAST_TTL
-            )
+            multicast_through(opened, interface)
             transports.append(
                 await stack.enter_async_context(datagrams(opened, receive))
             )
