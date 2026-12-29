@@ -3,9 +3,9 @@
 No stored row changes. A downgrade drops the slots and tools of the new source,
 which the previous release cannot read.
 
-Revision ID: c6d67788ddd6
-Revises: 39130261b4b6
-Create Date: 2026-12-29 11:20:49.368120
+Revision ID: 8ed0949daf44
+Revises: 1428600f535f
+Create Date: 2026-12-29 15:47:24.053672
 
 """
 
@@ -14,8 +14,8 @@ from typing import Sequence, Union
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "c6d67788ddd6"
-down_revision: Union[str, Sequence[str], None] = "39130261b4b6"
+revision: str = "8ed0949daf44"
+down_revision: Union[str, Sequence[str], None] = "1428600f535f"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

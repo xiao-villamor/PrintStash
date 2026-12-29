@@ -13,8 +13,8 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "39130261b4b6"
-REVISION = "c6d67788ddd6"
+PREVIOUS = "1428600f535f"
+REVISION = "8ed0949daf44"
 TABLES = ["printer_material_slots", "printer_tools"]
 
 _FEEDS = [
