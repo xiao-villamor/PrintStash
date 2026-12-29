@@ -354,7 +354,7 @@ class TestMachineControl:
         self, client, auth_headers, machine, action, body
     ):
         printer, state = machine
-        state.ready = False
+        state.shut_down("Shutdown due to M112 command")
 
         response = _post(client, printer, auth_headers, action, body)
 

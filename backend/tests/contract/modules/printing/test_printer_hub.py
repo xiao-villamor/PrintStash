@@ -20,13 +20,23 @@ from printstash_core_testkit.printer_faults import ReportFault
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
-from app.db.models import FileType, Printer, PrintJob, PrintJobState, User
+from app.db.models import (
+    FailureCategory,
+    FileType,
+    Printer,
+    PrinterStatus,
+    PrintFailure,
+    PrintJob,
+    PrintJobState,
+    User,
+)
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.modules.administration import runtime_config
 from app.modules.printing import (
     dispatch_leases,
     fleet,
+    history_sync,
     print_spools,
     spool_reservations,
     spoolman_editing,
@@ -60,6 +70,7 @@ def _use_threaded_db(threaded_hub_db: None) -> None:
 
 
 REMOTE = "demo.gcode"
+HEATER_FAULT = "Heater extruder not heating at expected rate\nSee the documentation."
 ESTIMATE_G = 6.8
 
 
@@ -290,7 +301,6 @@ class TestStart:
             print_seconds=1.5,
             native_spoolman=False,
             moonraker_instance_id="2" * 32,
-            announce_history_start=True,
         )
         running = start_server(app)
         try:
@@ -355,8 +365,12 @@ class TestPause:
 
 
 class TestExternalInterruption:
-    def test_emergency_stop_fails_the_paused_job(self, db_session: Session) -> None:
-        app, _state = create_app(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+    @pytest.mark.parametrize("paused", [False, True], ids=["printing", "paused"])
+    def test_a_shutdown_ends_the_job_with_the_reason_klipper_gives(
+        self, db_session: Session, paused: bool
+    ) -> None:
+        """Klipper goes on showing the print as paused, only ``webhooks`` tells."""
+        app, state = create_app(total_mm=1000.0, total_seconds=600, print_seconds=600)
         running = start_server(app)
         try:
             printer_id, job_id = _seed(db_session, running.base_url)
@@ -367,10 +381,11 @@ class TestExternalInterruption:
 
                     async def body() -> None:
                         await _wait_job_state(job_id, PrintJobState.PRINTING)
-                        await http.post("/printer/print/pause")
-                        await _wait_job_state(job_id, PrintJobState.PAUSED)
-                        await http.post("/printer/emergency_stop")
-                        await _wait_job_state(job_id, PrintJobState.FAILED)
+                        if paused:
+                            await http.post("/printer/print/pause")
+                            await _wait_job_state(job_id, PrintJobState.PAUSED)
+                        state.shut_down(HEATER_FAULT)
+                        await _wait_job_state(job_id, PrintJobState.FAILED, timeout=5.0)
 
                     await _run_hub(printer_id, body)
 
@@ -379,8 +394,11 @@ class TestExternalInterruption:
             with get_session_factory().session() as s:
                 job = s.exec(select(PrintJob).where(PrintJob.id == job_id)).one()
                 assert job.state == PrintJobState.FAILED
-                assert job.error == "provider_job_disappeared"
+                assert job.error == HEATER_FAULT
                 assert job.finished_at is not None
+                failure = s.exec(select(PrintFailure)).one()
+                assert failure.category is FailureCategory.FIRMWARE_ERROR
+                assert s.get_one(Printer, printer_id).status is PrinterStatus.OFFLINE
         finally:
             running.stop()
 
@@ -443,10 +461,61 @@ class TestKlipperRestart:
         assert "offline" not in {message["type"] for message in messages}
 
 
+class TestMoonrakerRestart:
+    @pytest.mark.parametrize("crashed", [False, True], ids=["orderly stop", "crash"])
+    def test_a_print_it_leaves_running_stays_one_job(
+        self, db_session: Session, crashed: bool
+    ) -> None:
+        """Moonraker closes its history job, and Klipper goes on with the print."""
+        app, state = create_app(
+            total_mm=1000.0, total_seconds=600.0, print_seconds=600.0
+        )
+        running = start_server(app)
+        registry = build_provider_registry()
+
+        async def read_history() -> list[PrintJobState]:
+            report = await asyncio.to_thread(
+                history_sync.sync_printer,
+                printer_id,
+                lambda printer: get_provider_client(printer, registry=registry),
+            )
+            assert report.error is None
+            with get_session_factory().session() as session:
+                return [
+                    PrintJobState(job.state) for job in session.exec(select(PrintJob))
+                ]
+
+        async def named() -> None:
+            async with asyncio.timeout(10):
+                while _recorded_runs()[0][0] is None:
+                    await asyncio.sleep(0.05)
+
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+            seen: list[list[PrintJobState]] = []
+
+            async def body() -> None:
+                await named()
+                state.advance(120)
+                state.restart_moonraker(crashed=crashed)
+                await asyncio.sleep(2)
+                seen.append(await read_history())
+                state.advance(600)
+                await _wait_job_state(job_id, PrintJobState.COMPLETED)
+                seen.append(await read_history())
+
+            state.start(REMOTE)
+            asyncio.run(_run_hub(printer_id, body))
+        finally:
+            running.stop()
+
+        assert seen == [[PrintJobState.PRINTING], [PrintJobState.COMPLETED]]
+
+
 class TestCancel:
     @pytest.fixture
     def cancellable_print(self):
-        app, state = create_app(announce_history_start=True)
+        app, state = create_app()
         clock = [0.0]
         state.sim = PrintSim(
             total_mm=1000.0,
@@ -489,6 +558,69 @@ class TestCancel:
             assert state.spools[1]["remaining_weight"] == start_weight
         finally:
             running.stop()
+
+    def test_a_print_cancelled_at_the_printer_keeps_how_far_it_got(
+        self, cancellable_print, db_session: Session
+    ) -> None:
+        """Klipper reports no progress from the moment it cancels."""
+        app, state, clock = cancellable_print
+        running = start_server(app)
+        try:
+            printer = build_printer(db_session, moonraker_url=running.base_url)
+            state.start("somebody-elses.gcode")
+            clock[0] = 1.25
+
+            def recorded() -> list[tuple[PrintJobState, float]]:
+                with get_session_factory().session() as session:
+                    jobs = session.exec(select(PrintJob)).all()
+                    return [(PrintJobState(job.state), job.progress) for job in jobs]
+
+            async def body() -> None:
+                async with asyncio.timeout(10):
+                    while not recorded():
+                        await asyncio.sleep(0.05)
+                    state.cancel()
+                    while recorded()[0][0] is not PrintJobState.CANCELLED:
+                        await asyncio.sleep(0.05)
+
+            asyncio.run(_run_hub(stored_id(printer), body))
+
+            assert recorded() == [(PrintJobState.CANCELLED, pytest.approx(0.25))]
+        finally:
+            running.stop()
+
+    def test_a_cancel_macro_that_clears_the_file_is_no_failure(
+        self, db_session: Session
+    ) -> None:
+        """Klipper goes from printing to standby without showing the cancel."""
+        app, state = create_app(
+            total_mm=1000.0,
+            total_seconds=600.0,
+            print_seconds=600.0,
+            cancel_clears_file=True,
+        )
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+            ended: list[PrintJobState] = []
+
+            async def body() -> None:
+                state.start(REMOTE)
+                async with asyncio.timeout(10):
+                    while _recorded_runs()[0][0] is None:
+                        await asyncio.sleep(0.05)
+                state.cancel()
+                ended.append(
+                    await _wait_job_state(
+                        job_id, PrintJobState.CANCELLED, PrintJobState.FAILED
+                    )
+                )
+
+            asyncio.run(_run_hub(printer_id, body, wait_for_live_idle=True))
+        finally:
+            running.stop()
+
+        assert ended == [PrintJobState.CANCELLED]
 
     def test_a_print_cancelled_in_printstash_keeps_what_it_used(
         self,
@@ -551,7 +683,6 @@ class TestReprintAtThePrinter:
             total_mm=1000.0,
             total_seconds=10.0,
             print_seconds=600.0,
-            announce_history_start=True,
             report_faults=[ReportFault.LATE],
         )
         running = start_server(app)
@@ -640,12 +771,13 @@ class TestTuningSubscription:
             subscribed = asyncio.Event()
 
             async def on_snapshot(snapshot):
-                subscribed.set()
-                if snapshot.gcode_move.speed_factor == 1.25:
+                if not subscribed.is_set():
                     assert snapshot.gcode_move.absolute_coordinates is True
                     assert snapshot.gcode_move.absolute_extrude is True
                     assert snapshot.extruder.can_extrude is False
                     assert snapshot.axis_maximum == (250, 250, 250, 0)
+                    subscribed.set()
+                if snapshot.gcode_move.speed_factor == 1.25:
                     received.set()
 
             async with asyncio.TaskGroup() as tasks:
