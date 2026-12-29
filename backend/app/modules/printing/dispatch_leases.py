@@ -62,6 +62,10 @@ INTERRUPTED_BEFORE_START = "dispatch_interrupted_before_start"
 REVISION_UNAVAILABLE = "revision_unavailable"
 _ON_THE_BED = (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
 _STARTED_AT_THE_PRINTER = ("external", "printer_history")
+WATCHED_SOURCES = ("external", "vault")
+_WATCHED = and_(
+    col(PrintJob.source).in_(WATCHED_SOURCES), col(PrintJob.started_at).is_not(None)
+)
 _RELEASES_LOOKED_AT = 100
 """How many of the printer's last prints are searched for a release.
 
@@ -820,13 +824,23 @@ class LastRunOnBed:
 
     ``read_before`` is when PrintStash last read that history to its end, on its
     own clock. The run was not there yet, so it ended after that. ``read_at`` is
-    when this read took place.
+    when this read took place. ``seen_at`` is when PrintStash saw the run begin, if
+    it watched it. Two watched prints are ordered by that and not by their dates,
+    which a corrected printer clock can put the wrong way round.
     """
 
     started_at: datetime
     finished_at: datetime | None
     read_before: datetime | None
     read_at: datetime
+    seen_at: datetime | None = None
+
+    @property
+    def ended_by(self) -> datetime:
+        ended = self.finished_at or self.started_at
+        if self.seen_at is None:
+            return ended
+        return max(ended, self.seen_at + (ended - self.started_at))
 
     def later_than(self, moment: datetime) -> datetime:
         """The earliest time on PrintStash's clock that is surely after ``moment``.
@@ -849,6 +863,12 @@ class LastRunOnBed:
 
     def began_later(self) -> ColumnElement[bool]:
         """Prints that began after this run, on the printer's clock if it tells."""
+        later = self._dated_later()
+        if self.seen_at is None:
+            return later
+        return case((_WATCHED, col(PrintJob.started_at) > self.seen_at), else_=later)
+
+    def _dated_later(self) -> ColumnElement[bool]:
         return or_(
             and_(
                 col(PrintJob.provider_started_at) > self.started_at,
@@ -866,11 +886,14 @@ class LastRunOnBed:
         )
 
     def began_before(self) -> ColumnElement[bool]:
-        return or_(
+        earlier = or_(
             func.coalesce(PrintJob.provider_started_at, PrintJob.started_at)
             < self.started_at,
-            and_(self._dated_ahead(), ~self.began_later()),
+            and_(self._dated_ahead(), ~self._dated_later()),
         )
+        if self.seen_at is None:
+            return earlier
+        return case((_WATCHED, col(PrintJob.started_at) < self.seen_at), else_=earlier)
 
 
 def hold_bed_of_last_run(
@@ -928,10 +951,9 @@ def _cleared_since(session: Session, job: PrintJob, run: LastRunOnBed) -> bool:
         .limit(_RELEASES_LOOKED_AT)
         .subquery()
     )
-    ended = run.finished_at or run.started_at
     released = select(recent.c.operator_decided_at).where(
         recent.c.operator_gate_state == OperatorGateState.RELEASED,
-        recent.c.operator_decided_at > run.later_than(ended),
+        recent.c.operator_decided_at > run.later_than(run.ended_by),
     )
     return session.exec(released.limit(1)).first() is not None
 

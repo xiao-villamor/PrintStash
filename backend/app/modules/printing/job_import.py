@@ -849,6 +849,13 @@ def _answered(
     return last_read is not None and learned <= last_read
 
 
+def _seen_beginning(job: PrintJob | ProductionAttempt) -> datetime | None:
+    """When PrintStash saw this print begin, on its own clock."""
+    if job.source not in dispatch_leases.WATCHED_SOURCES:
+        return None
+    return job.started_at if isinstance(job, PrintJob) else job.observed_started_at
+
+
 def _hold_newest_bed(
     session: Session,
     printer: Printer,
@@ -862,16 +869,30 @@ def _hold_newest_bed(
     A run dated ahead that PrintStash knew already comes back in every read. It
     ran before any other run here, whatever its date says, so it withdraws no hold
     either. ``ended`` holds the indexes of the runs whose end was known before this
-    import.
+    import. Of the prints PrintStash watched, the last is the one it saw begin last.
     """
     now = _naive(utcnow())
+    seen = {
+        index: moment
+        for index, job in recorded.items()
+        if (moment := _seen_beginning(job)) is not None
+    }
     returned = {
         run.index for run in selected if run.began_at > now and run.index in ended
     }
+    candidates = [run for run in selected if run.index not in returned] or selected
     newest = max(
-        [run for run in selected if run.index not in returned] or selected,
-        key=lambda run: (run.began_at, run.index),
+        candidates,
+        key=lambda run: (
+            seen.get(run.index, run.began_at) if run.began_at > now else run.began_at,
+            run.index,
+        ),
     )
+    if newest.index in seen:
+        newest = max(
+            (run for run in candidates if run.index in seen),
+            key=lambda run: (seen[run.index], run.index),
+        )
     sync = session.get(PrinterHistorySync, printer.id)
     last_read = sync.synced_at if sync is not None else None
     job = recorded.get(newest.index)
@@ -891,6 +912,7 @@ def _hold_newest_bed(
             finished_at=newest.finished_at,
             read_before=last_read,
             read_at=now,
+            seen_at=seen.get(newest.index),
         ),
     )
     return (newest.index, job.id) if held and job and job.id is not None else None
