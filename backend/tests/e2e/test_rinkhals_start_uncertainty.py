@@ -134,6 +134,30 @@ class TestRinkhalsStart:
         assert printer.held_for() is not None
         assert printer.starts() == 1
 
+    async def test_holds_a_printer_that_was_added_as_generic(
+        self, api, superuser_headers, kobra
+    ):
+        printer = kobra(None)
+        changed = await api.patch(
+            f"/api/v1/printers/{printer.printer.id}",
+            headers=superuser_headers,
+            json={"provider_variant": "anycubic_rinkhals"},
+        )
+        assert changed.status_code == 200, changed.text
+        job_id = await _enqueue(api, superuser_headers, printer)
+
+        assert await _dispatch() == job_id
+        blocked = await api.patch(
+            f"/api/v1/printers/{printer.printer.id}",
+            headers=superuser_headers,
+            json={"provider_variant": None},
+        )
+
+        assert printer.job(job_id).error == UNKNOWN
+        assert printer.held_for() == job_id
+        assert blocked.status_code == 409, blocked.text
+        assert printer.starts() == 1
+
     async def test_an_operator_releases_the_printer(
         self, api, superuser_headers, kobra
     ):
