@@ -43,6 +43,15 @@ describe("getErrorMessage for Bambu refusals", () => {
   });
 });
 
+describe("getErrorMessage for print commands", () => {
+  it.each([
+    ["printer_command_in_progress", "still working"],
+    ["printer_command_unconfirmed", "Look at the printer"],
+  ])("explains %s", (code, words) => {
+    expect(getErrorMessage(code)).toContain(words);
+  });
+});
+
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
     expect(new ApiError(401, "not_authenticated", "").isAuthError).toBe(true);

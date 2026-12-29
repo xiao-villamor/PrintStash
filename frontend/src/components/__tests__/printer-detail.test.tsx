@@ -3180,6 +3180,33 @@ describe("PrinterDetailPage", () => {
   });
 
   describe("controlling a print that will not obey", () => {
+    it.each([
+      {
+        name: "another command still runs",
+        reply: () => json({ detail: "printer_command_in_progress" }, 409),
+        shown: /still working on another command/,
+      },
+      {
+        name: "the printer never answers",
+        reply: () => json({ detail: "printer_command_unconfirmed" }, 502),
+        shown: /Look at the printer before you send it again/,
+      },
+      {
+        name: "a reverse proxy stops waiting",
+        reply: () => new Response("<html>Gateway Time-out</html>", { status: 504 }),
+        shown: /Look at the printer before you send it again/,
+      },
+    ])("explains a resume when $name", async ({ reply, shown }) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { "POST /api/v1/printers/4/resume": reply } });
+      await screen.findByText("Voron");
+      await pushSnapshot({ print_stats: { state: "paused", filename: "bracket.gcode" } });
+
+      await user.click(await screen.findByRole("button", { name: /Resume/ }));
+
+      expect(await screen.findByText(shown)).toBeVisible();
+    });
+
     it("says so when the printer refuses a pause", async () => {
       // The button going quiet reads as the click not registering, and the user
       // presses it again.

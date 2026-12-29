@@ -75,6 +75,13 @@ class StartRefusal(StrEnum):
     NO_ANSWER = "printer_did_not_answer"
 
 
+class PrintCommandFailure(StrEnum):
+    """Why a pause, resume or cancel has no result to show."""
+
+    IN_PROGRESS = "printer_command_in_progress"
+    UNCONFIRMED = "printer_command_unconfirmed"
+
+
 class TuningControl(StrEnum):
     FAN = "fan"
     SPEED = "speed"

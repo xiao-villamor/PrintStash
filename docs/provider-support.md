@@ -875,7 +875,12 @@ Current behavior:
   session. PrintStash leaves the firmware configuration on disk untouched.
 - upload Vault G-code to Moonraker
 - optionally start a just-uploaded file
-- pause, resume, and cancel active prints
+- pause, resume, and cancel active prints. Moonraker answers each one when its
+  macro ends, so PrintStash waits up to 120 seconds. Until then it refuses other
+  controls for that printer, except the emergency stop, and starts no print on
+  it. Without an answer it says that the command is unconfirmed and never repeats
+  it: look at the printer. The proxy in the PrintStash image waits longer than
+  that. Behind your own reverse proxy, allow at least 150 seconds for a response
 - sync remote G-code file inventory
 - start an already-present remote G-code file
 - import matching print-history entries into a model's print history
