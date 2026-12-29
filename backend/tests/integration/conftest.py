@@ -38,6 +38,7 @@ from tests.factories.protocols import (
     MakeCapture,
     MakeCaptureSlot,
     MakeCollection,
+    MakeCollectionShareLink,
     MakeCover,
     MakeCoverLease,
     MakeDerivative,
@@ -75,6 +76,8 @@ from tests.factories.protocols import (
     MakePrinterMaintenanceWindow,
     MakePrinterProfile,
     MakePrintJob,
+    MakePrintRequest,
+    MakePrintRequestJob,
     MakeProvenanceSource,
     MakeSearchDependency,
     MakeSearchExpansion,
@@ -476,6 +479,22 @@ def make_share_link(db_session: Session) -> MakeShareLink:
 
 
 @pytest.fixture
+def make_collection_share_link(db_session: Session) -> MakeCollectionShareLink:
+    """A public Collection link. Give the user whose view it shows."""
+    return _bound(factories.build_collection_share_link, db_session)
+
+
+@pytest.fixture
+def make_print_request(db_session: Session) -> MakePrintRequest:
+    return _bound(factories.build_print_request, db_session)
+
+
+@pytest.fixture
+def make_print_request_job(db_session: Session) -> MakePrintRequestJob:
+    return _bound(factories.build_print_request_job, db_session)
+
+
+@pytest.fixture
 def make_printer_profile(db_session: Session) -> MakePrinterProfile:
     return _bound(factories.build_printer_profile, db_session)
 
@@ -560,6 +579,9 @@ __all__ = [
     "MakePrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
+    "MakeCollectionShareLink",
+    "MakePrintRequest",
+    "MakePrintRequestJob",
     "MakeShareLink",
     "MakeSystemConfig",
     "MakeStorageConnection",

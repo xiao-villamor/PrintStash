@@ -8192,6 +8192,156 @@
         "title": "CollectionSelectRequest",
         "type": "object"
       },
+      "CollectionShareCreate": {
+        "properties": {
+          "allow_download": {
+            "default": false,
+            "title": "Allow Download",
+            "type": "boolean"
+          },
+          "allow_requests": {
+            "default": false,
+            "title": "Allow Requests",
+            "type": "boolean"
+          },
+          "expires_in_days": {
+            "default": 7,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "type": "integer"
+          },
+          "include_descendants": {
+            "default": true,
+            "title": "Include Descendants",
+            "type": "boolean"
+          }
+        },
+        "title": "CollectionShareCreate",
+        "type": "object"
+      },
+      "CollectionShareCreated": {
+        "description": "Returned once, at creation, with the raw token and its relative URL.",
+        "properties": {
+          "access_count": {
+            "title": "Access Count",
+            "type": "integer"
+          },
+          "allow_download": {
+            "title": "Allow Download",
+            "type": "boolean"
+          },
+          "allow_requests": {
+            "title": "Allow Requests",
+            "type": "boolean"
+          },
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "include_descendants": {
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "collection_id",
+          "expires_at",
+          "include_descendants",
+          "allow_download",
+          "allow_requests",
+          "access_count",
+          "created_at",
+          "is_active",
+          "token",
+          "url"
+        ],
+        "title": "CollectionShareCreated",
+        "type": "object"
+      },
+      "CollectionShareRead": {
+        "description": "Owner view of a Collection's share link. Never includes the raw token.",
+        "properties": {
+          "access_count": {
+            "title": "Access Count",
+            "type": "integer"
+          },
+          "allow_download": {
+            "title": "Allow Download",
+            "type": "boolean"
+          },
+          "allow_requests": {
+            "title": "Allow Requests",
+            "type": "boolean"
+          },
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "include_descendants": {
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "collection_id",
+          "expires_at",
+          "include_descendants",
+          "allow_download",
+          "allow_requests",
+          "access_count",
+          "created_at",
+          "is_active"
+        ],
+        "title": "CollectionShareRead",
+        "type": "object"
+      },
       "CollectionSizeRead": {
         "description": "A collection and how many viewable Models it holds directly.",
         "properties": {
@@ -17402,6 +17552,7 @@
           "search.index",
           "search.project",
           "search.repair",
+          "sharing.request_retention",
           "similarity.analyze",
           "similarity.verify",
           "sources.scan",
@@ -30760,6 +30911,326 @@
         "title": "PrintOutcomesRead",
         "type": "object"
       },
+      "PrintRequestCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "material_wish": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Wish"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "request_key": {
+            "format": "uuid",
+            "title": "Request Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_key",
+          "name",
+          "quantity"
+        ],
+        "title": "PrintRequestCreate",
+        "type": "object"
+      },
+      "PrintRequestDecline": {
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "title": "PrintRequestDecline",
+        "type": "object"
+      },
+      "PrintRequestJobRead": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrintJobState"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "PrintRequestJobRead",
+        "type": "object"
+      },
+      "PrintRequestJobs": {
+        "properties": {
+          "job_ids": {
+            "items": {
+              "maximum": 9.223372036854776e+18,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Job Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_ids"
+        ],
+        "title": "PrintRequestJobs",
+        "type": "object"
+      },
+      "PrintRequestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PrintRequestRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_before_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before Id"
+          }
+        },
+        "required": [
+          "items",
+          "next_before_id"
+        ],
+        "title": "PrintRequestPage",
+        "type": "object"
+      },
+      "PrintRequestRead": {
+        "properties": {
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "collection_name": {
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decline_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decline Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PrintRequestJobRead"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "material_wish": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Wish"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "requester_name": {
+            "title": "Requester Name",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrintRequestStatus"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "model_name",
+          "collection_name",
+          "requester_name",
+          "contact",
+          "quantity",
+          "material_wish",
+          "message",
+          "status",
+          "decline_message",
+          "created_at",
+          "closed_at",
+          "jobs"
+        ],
+        "title": "PrintRequestRead",
+        "type": "object"
+      },
+      "PrintRequestReceipt": {
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "url"
+        ],
+        "title": "PrintRequestReceipt",
+        "type": "object"
+      },
+      "PrintRequestStatus": {
+        "description": "What a request looks like to both sides, its print jobs included.",
+        "enum": [
+          "received",
+          "accepted",
+          "printing",
+          "ready",
+          "declined"
+        ],
+        "title": "PrintRequestStatus",
+        "type": "string"
+      },
+      "PrintRequestSummary": {
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "visible",
+          "open"
+        ],
+        "title": "PrintRequestSummary",
+        "type": "object"
+      },
       "PrintSeriesContext": {
         "properties": {
           "finished_at": {
@@ -34825,6 +35296,64 @@
           "preview_look"
         ],
         "title": "PublicModelRead",
+        "type": "object"
+      },
+      "PublicPrintRequestRead": {
+        "description": "What the holder of a status link sees. It repeats no contact details.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decline_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decline Message"
+          },
+          "material_wish": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Wish"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrintRequestStatus"
+          }
+        },
+        "required": [
+          "model_name",
+          "quantity",
+          "material_wish",
+          "status",
+          "decline_message",
+          "created_at",
+          "retention_days"
+        ],
+        "title": "PublicPrintRequestRead",
         "type": "object"
       },
       "PublishedPreviewRead": {
@@ -39950,6 +40479,300 @@
           "is_active"
         ],
         "title": "ShareLinkRead",
+        "type": "object"
+      },
+      "SharedCollectionRead": {
+        "properties": {
+          "allow_download": {
+            "title": "Allow Download",
+            "type": "boolean"
+          },
+          "allow_requests": {
+            "title": "Allow Requests",
+            "type": "boolean"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "image": "#/components/schemas/SharedImageCover",
+                    "models": "#/components/schemas/SharedModelsCover"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SharedImageCover"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SharedModelsCover"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "readme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme"
+          },
+          "request_retention_days": {
+            "title": "Request Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "readme",
+          "cover",
+          "allow_download",
+          "allow_requests",
+          "request_retention_days"
+        ],
+        "title": "SharedCollectionRead",
+        "type": "object"
+      },
+      "SharedFileRead": {
+        "properties": {
+          "bbox_x_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox X Mm"
+          },
+          "bbox_y_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Y Mm"
+          },
+          "bbox_z_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Z Mm"
+          },
+          "file_type": {
+            "$ref": "#/components/schemas/FileType"
+          },
+          "original_filename": {
+            "title": "Original Filename",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "triangle_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triangle Count"
+          },
+          "viewer_mesh_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Mesh Version"
+          }
+        },
+        "required": [
+          "ref",
+          "original_filename",
+          "file_type",
+          "size_bytes",
+          "bbox_x_mm",
+          "bbox_y_mm",
+          "bbox_z_mm",
+          "triangle_count",
+          "viewer_mesh_version"
+        ],
+        "title": "SharedFileRead",
+        "type": "object"
+      },
+      "SharedImageCover": {
+        "properties": {
+          "kind": {
+            "const": "image",
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "SharedImageCover",
+        "type": "object"
+      },
+      "SharedModelPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharedModelSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SharedModelPage",
+        "type": "object"
+      },
+      "SharedModelRead": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SharedFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "has_thumbnail": {
+            "title": "Has Thumbnail",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview_look": {
+            "$ref": "#/components/schemas/PreviewLook"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "name",
+          "has_thumbnail",
+          "description",
+          "files",
+          "preview_look"
+        ],
+        "title": "SharedModelRead",
+        "type": "object"
+      },
+      "SharedModelSummary": {
+        "properties": {
+          "has_thumbnail": {
+            "title": "Has Thumbnail",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "name",
+          "has_thumbnail"
+        ],
+        "title": "SharedModelSummary",
+        "type": "object"
+      },
+      "SharedModelsCover": {
+        "properties": {
+          "kind": {
+            "const": "models",
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_refs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Model Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "model_refs"
+        ],
+        "title": "SharedModelsCover",
         "type": "object"
       },
       "ShipmentAction": {
@@ -54307,6 +55130,180 @@
         "summary": "Restore a collection from the Trash",
         "tags": [
           "taxonomy"
+        ]
+      }
+    },
+    "/api/v1/collections/{collection_id}/shares": {
+      "get": {
+        "operationId": "list_collection_shares_api_v1_collections__collection_id__shares_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CollectionShareRead"
+                  },
+                  "title": "Response List Collection Shares Api V1 Collections  Collection Id  Shares Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List a collection's share links",
+        "tags": [
+          "share"
+        ]
+      },
+      "post": {
+        "operationId": "create_collection_share_api_v1_collections__collection_id__shares_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionShareCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionShareCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a public link to a collection",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/collections/{collection_id}/shares/{share_id}": {
+      "delete": {
+        "operationId": "revoke_collection_share_api_v1_collections__collection_id__shares__share_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionShareRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke a collection's share link",
+        "tags": [
+          "share"
         ]
       }
     },
@@ -75779,6 +76776,413 @@
         ]
       }
     },
+    "/api/v1/print-request-status/{token}": {
+      "get": {
+        "operationId": "get_public_print_request_api_v1_print_request_status__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPrintRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Status of one print request",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/print-requests": {
+      "get": {
+        "operationId": "list_print_requests_api_v1_print_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PrintRequestStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List print requests, newest first",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
+    "/api/v1/print-requests/summary": {
+      "get": {
+        "operationId": "get_print_request_summary_api_v1_print_requests_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Open print requests this user handles",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
+    "/api/v1/print-requests/{request_id}": {
+      "get": {
+        "operationId": "get_print_request_api_v1_print_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "One print request",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
+    "/api/v1/print-requests/{request_id}/accept": {
+      "post": {
+        "operationId": "accept_print_request_api_v1_print_requests__request_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Accept a print request",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
+    "/api/v1/print-requests/{request_id}/decline": {
+      "post": {
+        "operationId": "decline_print_request_api_v1_print_requests__request_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintRequestDecline"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Decline a print request",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
+    "/api/v1/print-requests/{request_id}/jobs": {
+      "post": {
+        "operationId": "link_print_request_jobs_api_v1_print_requests__request_id__jobs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintRequestJobs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Link print jobs made for a request",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
+    "/api/v1/print-requests/{request_id}/ready": {
+      "post": {
+        "operationId": "mark_print_request_ready_api_v1_print_requests__request_id__ready_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Mark a print request ready",
+        "tags": [
+          "print-requests"
+        ]
+      }
+    },
     "/api/v1/printer-camera-access": {
       "get": {
         "operationId": "camera_printer_ids_api_v1_printer_camera_access_get",
@@ -81589,6 +82993,493 @@
           }
         },
         "summary": "Thumbnail of a shared model",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}": {
+      "get": {
+        "operationId": "get_shared_collection_api_v1_shared_collections__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedCollectionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Public view of a shared collection",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/files/{file_ref}/download": {
+      "get": {
+        "operationId": "download_shared_collection_file_api_v1_shared_collections__token__files__file_ref__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_ref",
+            "required": true,
+            "schema": {
+              "title": "File Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a shared original file (only when the link allows it)",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/files/{file_ref}/stl": {
+      "get": {
+        "operationId": "get_shared_collection_stl_api_v1_shared_collections__token__files__file_ref__stl_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_ref",
+            "required": true,
+            "schema": {
+              "title": "File Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A shared mesh file as STL",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/files/{file_ref}/viewer-mesh": {
+      "get": {
+        "operationId": "get_shared_collection_viewer_mesh_api_v1_shared_collections__token__files__file_ref__viewer_mesh_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_ref",
+            "required": true,
+            "schema": {
+              "title": "File Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A shared file's viewer mesh",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/images/{name}": {
+      "get": {
+        "operationId": "get_shared_collection_image_api_v1_shared_collections__token__images__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "An image of a shared collection's page",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/models": {
+      "get": {
+        "operationId": "list_shared_models_api_v1_shared_collections__token__models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 60,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedModelPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List or search the Models of a shared collection",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/models/{model_ref}": {
+      "get": {
+        "operationId": "get_shared_collection_model_api_v1_shared_collections__token__models__model_ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_ref",
+            "required": true,
+            "schema": {
+              "title": "Model Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedModelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Public view of one shared Model",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/models/{model_ref}/requests": {
+      "post": {
+        "operationId": "create_print_request_api_v1_shared_collections__token__models__model_ref__requests_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_ref",
+            "required": true,
+            "schema": {
+              "title": "Model Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintRequestReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask the owner to print a shared Model",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/shared-collections/{token}/models/{model_ref}/thumbnail": {
+      "get": {
+        "operationId": "get_shared_collection_thumbnail_api_v1_shared_collections__token__models__model_ref__thumbnail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_ref",
+            "required": true,
+            "schema": {
+              "title": "Model Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Thumbnail of a shared Model",
         "tags": [
           "share"
         ]

@@ -37,6 +37,7 @@ from app.api.v1 import (
     notifications,
     outliner,
     pricing_templates,
+    print_requests,
     printer_cameras,
     printer_config_files,
     printer_inspection,
@@ -46,6 +47,7 @@ from app.api.v1 import (
     saved_views,
     setup,
     share,
+    shared_collections,
     shipments,
     slicer_profiles,
     source_archives,
@@ -126,3 +128,7 @@ api_router.include_router(spoolman.router)
 api_router.include_router(spool_reservations.router)
 api_router.include_router(share.router)
 api_router.include_router(share.admin_router)
+api_router.include_router(shared_collections.router)
+api_router.include_router(shared_collections.admin_router)
+api_router.include_router(print_requests.public_router)
+api_router.include_router(print_requests.router)

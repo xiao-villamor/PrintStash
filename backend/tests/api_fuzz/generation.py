@@ -33,7 +33,7 @@ _IDENTIFIERS = {
     "run_id": ["1", "2", "missing"],
     "backup_id": ["1", "2", "missing"],
     "result_id": ["1", "2"],
-    "token": [share_token(1), share_token(2), share_token(3)],
+    "token": [share_token(index) for index in range(1, 6)],
     "resource": ["models", "files", "collections", "printers", "documents"],
 }
 _ADDRESSES = [MALFORMED_ADDRESS, "http://[printer.invalid", "http://printer.invalid"]

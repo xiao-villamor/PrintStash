@@ -81,6 +81,9 @@ from app.db.models import (
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    PrintRequest,
+    PrintRequestJob,
+    PrintRequestState,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -511,6 +514,35 @@ class MakeShareLink(Protocol):
         revoked: bool = False,
         **overrides: Any,
     ) -> ShareLink: ...
+
+
+class MakeCollectionShareLink(Protocol):
+    def __call__(
+        self,
+        collection: Collection,
+        creator: User,
+        *,
+        token: str = ...,
+        expired: bool = False,
+        revoked: bool = False,
+        **overrides: Any,
+    ) -> ShareLink: ...
+
+
+class MakePrintRequest(Protocol):
+    def __call__(
+        self,
+        link: ShareLink,
+        model: Model,
+        *,
+        token: str | None = None,
+        state: PrintRequestState = PrintRequestState.RECEIVED,
+        **overrides: Any,
+    ) -> PrintRequest: ...
+
+
+class MakePrintRequestJob(Protocol):
+    def __call__(self, request: PrintRequest, job: PrintJob) -> PrintRequestJob: ...
 
 
 class AGcodeArtifact(Protocol):

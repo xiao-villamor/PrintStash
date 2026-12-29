@@ -20,13 +20,8 @@ def viewer_mesh_version(storage_key: str) -> str:
     return hashlib.sha256(storage_key.encode()).hexdigest()[:12]
 
 
-def viewer_mesh_urls(
-    session: Session, model_id: int, *, root: str = "/api/v1"
-) -> dict[int, str]:
-    """The ready viewer mesh of each live Artifact of one Model, in one read.
-
-    ``root`` is the API path the reader uses, such as a share link's.
-    """
+def viewer_mesh_versions(session: Session, model_id: int) -> dict[int, str]:
+    """The version of the ready viewer mesh of each live Artifact of one Model."""
     rows = session.exec(
         select(ArtifactDerivative.file_id, ArtifactDerivative.storage_key)
         .join(File, col(File.id) == ArtifactDerivative.file_id)
@@ -38,10 +33,22 @@ def viewer_mesh_urls(
             ArtifactDerivative.state == DerivativeState.READY,
         )
     ).all()
-    urls: dict[int, str] = {}
+    versions: dict[int, str] = {}
     for file_id, storage_key in rows:
         if storage_key is None:
             raise RuntimeError("ready_viewer_mesh_without_storage_key")
-        version = viewer_mesh_version(storage_key)
-        urls[file_id] = f"{root}/files/{file_id}/viewer-mesh?v={version}"
-    return urls
+        versions[file_id] = viewer_mesh_version(storage_key)
+    return versions
+
+
+def viewer_mesh_urls(
+    session: Session, model_id: int, *, root: str = "/api/v1"
+) -> dict[int, str]:
+    """The ready viewer mesh of each live Artifact of one Model, in one read.
+
+    ``root`` is the API path the reader uses, such as a share link's.
+    """
+    return {
+        file_id: f"{root}/files/{file_id}/viewer-mesh?v={version}"
+        for file_id, version in viewer_mesh_versions(session, model_id).items()
+    }

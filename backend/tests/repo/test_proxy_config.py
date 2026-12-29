@@ -32,7 +32,10 @@ import yaml
 from tests.paths import FIXTURES_DIR, REPO_ROOT
 
 # The regex location that lets mesh payloads out of the uncompressed JSON API.
-MESH_PATHS = r"^/api/v1/(files/\d+|share/[^/]+/files/\d+)/(stl|viewer-mesh)$"
+MESH_PATHS = (
+    r"^/api/v1/(files/\d+|share/[^/]+/files/\d+"
+    r"|shared-collections/[^/]+/files/[^/]+)/(stl|viewer-mesh)$"
+)
 # The regex location of the JSON reads the proxy compresses.
 COMPRESSED_READS = (
     r"^/api/v1/(models/(browse(/card-revisions|/selection)?|facets|\d+)|outliner/collections"
@@ -112,6 +115,9 @@ class TestFrontendNginxConf:
             ("/api/v1/files/7/viewer-mesh", True),
             ("/api/v1/share/token/files/7/stl", True),
             ("/api/v1/share/token/files/7/viewer-mesh", True),
+            ("/api/v1/shared-collections/token/files/ref/stl", True),
+            ("/api/v1/shared-collections/token/files/ref/viewer-mesh", True),
+            ("/api/v1/shared-collections/token/files/ref/download", False),
             ("/api/v1/files/7/download", False),
             ("/api/v1/files/7/viewer-mesh/extra", False),
             ("/api/v1/models/7", False),

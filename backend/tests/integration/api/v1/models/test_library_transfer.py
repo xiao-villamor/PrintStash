@@ -27,7 +27,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.config import _overlay
-from app.db.models import Job, JobState, StagingLease
+from app.db.models import Job, JobState, Model, StagingLease, User
 from app.db.session import get_session_factory
 from tests.integration.api.v1._ingest_assertions import completed_job, drain_work
 
@@ -60,6 +60,31 @@ class TestExportLibraryArchive:
 
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "application/zip"
+
+    def test_leaves_out_links_with_the_requests_they_received(
+        self,
+        client: TestClient,
+        auth_headers,
+        imported_model,
+        db_session: Session,
+        make_collection,
+        make_collection_share_link,
+        make_print_request,
+    ) -> None:
+        model = db_session.exec(select(Model).where(Model.name == "Archive Me")).one()
+        owner = db_session.exec(select(User)).first()
+        link = make_collection_share_link(make_collection("Shelf"), owner)
+        make_print_request(
+            link, model, requester_name="Quillon", contact="quillon@example.test"
+        )
+
+        response = client.get("/api/v1/models/library-archive", headers=auth_headers)
+
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            text = b"\n".join(archive.read(name) for name in archive.namelist()).lower()
+        assert b"archive me" in text
+        assert b"quillon" not in text
+        assert link.token_hash.encode() not in text
 
     def test_the_archive_it_writes_can_be_imported_back(
         self, client: TestClient, auth_headers, imported_model

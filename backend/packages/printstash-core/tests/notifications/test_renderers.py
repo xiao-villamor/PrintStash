@@ -105,6 +105,7 @@ class TestNotificationEventType:
             "storage_repair_failed",
             "vault_migration",
             "analytics_insight",
+            "print_request_received",
         }
 
     def test_insight_summary_points_to_the_statistics_panel(self) -> None:
@@ -121,6 +122,16 @@ class TestNotificationEventType:
         }
         assert event_label(context) == "Vault migration"
         assert summary_lines(context) == ["Phase: delta copy", "Verified objects: 12"]
+
+    def test_request_summary_leaves_the_requester_out(self) -> None:
+        context = {
+            "event": "print_request_received",
+            "model_name": "Wall hook",
+            "quantity": 2,
+            "requester_name": "Noa",
+        }
+        assert event_label(context) == "Print request received"
+        assert summary_lines(context) == ["Model: Wall hook", "Quantity: 2"]
 
     def test_migration_summary_supplies_missing_progress(self) -> None:
         assert summary_lines({"event": "vault_migration"}) == [
