@@ -620,6 +620,7 @@ test.describe("printer routes", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: false,
+            failure_suspected: false,
           };
         }),
       };

@@ -158,6 +158,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
           <PrinterStatusTab
             printer={printer}
             telemetry={telemetry}
+            cameras={cameras}
             work={work}
             machine={machine}
             commands={commands}

@@ -689,6 +689,7 @@ function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) 
     status === "error" ||
     status === "offline" ||
     status === "unknown" ||
+    row?.failure_suspected === true ||
     routingHold(printer, row) !== null
   );
 }
@@ -915,6 +916,9 @@ function FleetPrinterCard({
                   )}
                   {hold && <p className="font-medium text-warning">{hold}</p>}
                 </div>
+              )}
+              {row?.failure_suspected && (
+                <p className="font-medium text-warning">{uiText("failureAlerts.alert")}</p>
               )}
               {printer.last_error && (
                 <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>

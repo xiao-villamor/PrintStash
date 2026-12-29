@@ -624,6 +624,7 @@ describe("SettingsPanel", () => {
       "sso",
       "spoolman",
       "energy",
+      "failure-alerts",
       "design",
       "previews",
       "gpu",

@@ -490,6 +490,7 @@ export interface FleetSummary {
     drain_mode: boolean;
     maintenance: boolean;
     pending_operator_release: boolean;
+    failure_suspected: boolean;
   }>;
 }
 

@@ -2161,6 +2161,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   ) {
     return sendJson(res, []);
   }
+  if (url.pathname === "/api/v1/failure-detector") {
+    return sendJson(res, { detector: null, public_url: null });
+  }
+  if (/^\/api\/v1\/printers\/\d+\/failure-alerts$/.test(url.pathname)) {
+    return sendJson(res, {
+      enabled: false,
+      sensitivity: "normal",
+      status: "not_configured",
+      checked_at: null,
+      alert: null,
+    });
+  }
   if (/^\/api\/v1\/printers\/\d+\/cameras$/.test(url.pathname)) {
     return sendJson(res, {
       printer_name: "Test printer",

@@ -53,6 +53,7 @@ function summaryRow(over: Partial<SummaryRow> = {}): SummaryRow {
     drain_mode: false,
     maintenance: false,
     pending_operator_release: false,
+    failure_suspected: false,
     ...over,
   };
 }

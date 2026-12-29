@@ -16,6 +16,7 @@ import { useStorageNotice } from "../use-storage-notice";
 import { AttentionRow, RowLink, WidgetLoading } from "./row-link";
 
 const incidentText = {
+  failure_suspected: "workshop.failureSuspected",
   dispatch_outcome_unknown: "workshop.dispatchUnknown",
   paused: "workshop.paused",
   error: "workshop.printerError",
@@ -24,12 +25,19 @@ const incidentText = {
 } satisfies Record<WorkshopIncident["kind"], MessageKey>;
 
 const incidentPriority = {
-  dispatch_outcome_unknown: 0,
-  error: 1,
-  paused: 2,
-  pending_release: 3,
-  blocked: 4,
+  failure_suspected: 0,
+  dispatch_outcome_unknown: 1,
+  error: 2,
+  paused: 3,
+  pending_release: 4,
+  blocked: 5,
 } satisfies Record<WorkshopIncident["kind"], number>;
+
+const ON_THE_PRINTER: readonly WorkshopIncident["kind"][] = [
+  "failure_suspected",
+  "paused",
+  "error",
+];
 
 const ATTENTION_LIMIT = 12;
 
@@ -80,7 +88,7 @@ export function AttentionWidget() {
           )}
           {incidents.map((incident) => {
             const { kind, job, printer, updated_at } = incident;
-            const canFocus = kind !== "paused" && kind !== "error" && job?.model;
+            const canFocus = !ON_THE_PRINTER.includes(kind) && job?.model;
             const href = canFocus
               ? `/printers?tab=queue&job=${job.id}`
               : printer

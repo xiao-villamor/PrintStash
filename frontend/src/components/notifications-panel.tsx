@@ -104,6 +104,12 @@ const EVENTS: { value: NotificationEvent; label: string }[] = [
     },
   },
   {
+    value: "print_failure_suspected",
+    get label() {
+      return uiText("workshop.failureSuspected");
+    },
+  },
+  {
     value: "printer_offline",
     get label() {
       return uiText("Printer offline");

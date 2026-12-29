@@ -97,6 +97,7 @@ export type LostCredentialKind =
   | "printer"
   | "camera"
   | "energy_meter"
+  | "failure_detector"
   | "storage_connection"
   | "storage_migration"
   | "notification_channel"
