@@ -879,6 +879,10 @@ class TestStartListedFile:
             pytest.param([{"state": 0}, HEARTBEAT, LISTED], id="heartbeat"),
             pytest.param([HEARTBEAT, {"state": 0}, "ok", LISTED], id="acknowledgement"),
             pytest.param([{"state": 0, "cfsConnect": 0}, LISTED], id="no-cfs"),
+            pytest.param(
+                [{"state": 0}, '{"historyList": [{"id": 17', LISTED],
+                id="broken-history",
+            ),
         ],
     )
     async def test_starts_once_through_other_messages(self, start, frames) -> None:
