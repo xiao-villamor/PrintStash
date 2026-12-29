@@ -402,7 +402,7 @@ class TestFirstGenerationTransport:
             periods.append(kwargs["push_period_ms"])
             return FakeConnection()
 
-        monkeypatch.setattr(elegoo_module.Printer, "connect", connect)
+        monkeypatch.setattr(Printer, "connect", connect)
         client = ElegooCentauriClient(
             ElegooCentauriConfig(HOST, "elegoo_centauri_carbon")
         )
@@ -1232,7 +1232,7 @@ class TestStart:
         async def connect(_host: str, **_kwargs: Any) -> FakeConnection:
             raise ConnectionRefusedError("refused")
 
-        monkeypatch.setattr(elegoo_module.Printer, "connect", connect)
+        monkeypatch.setattr(Printer, "connect", connect)
         client = ElegooCentauriClient(
             ElegooCentauriConfig(HOST, "elegoo_centauri_carbon")
         )
