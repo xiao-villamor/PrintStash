@@ -875,16 +875,56 @@ Current behavior:
   the printer's FTPS cache; the history labels whether the exact artifact was
   archived or only printer-reported metadata is available
 
+### Bambu Lab models
+
+PrintStash finds the model by the first three characters of the serial number.
+No model has an entry in the [Hardware Validation Log](#hardware-validation-log)
+yet, so this table says what PrintStash does, not what a printer was seen doing.
+
+| Model | Serial starts with | Start a print | File address in the start | Feed assignment | Built-in camera |
+| --- | --- | --- | --- | --- | --- |
+| X1 Carbon | 00M | Yes | `file:///sdcard/cache/` | Standard AMS | go2rtc |
+| X1 | 00W | Yes | `file:///sdcard/cache/` | Standard AMS | go2rtc |
+| X1E | 03W | Yes | `file:///sdcard/cache/` | Standard AMS | go2rtc |
+| P1P | 01S | Yes | `file:///sdcard/cache/` | Standard AMS | Bambu chamber |
+| P1S | 01P | Yes | `file:///sdcard/cache/` | Standard AMS | Bambu chamber |
+| A1 mini | 030 | Yes | `file:///sdcard/cache/` | AMS lite | Bambu chamber |
+| A1 | 039 | Yes | `file:///sdcard/cache/` | AMS lite | Bambu chamber |
+| A2L | 26A | Yes | `file:///sdcard/cache/` | No | Bambu chamber |
+| P2S | 22E | Yes | `ftp:///cache/` | No | go2rtc |
+| H2S | 093 | Yes | `ftp:///cache/` | No | go2rtc |
+| H2D | 094 | No, several nozzles | | No | go2rtc |
+| H2D Pro | 239 | No, several nozzles | | No | go2rtc |
+| H2C | 31B | No, several nozzles | | No | go2rtc |
+| X2D | 20P | No, several nozzles | | No | go2rtc |
+| H3C | 32X | No, several nozzles | | No | go2rtc |
+| P3C | 331 | No, several nozzles | | No | go2rtc |
+| Any other | | No, unknown model | | No | Bambu chamber, if it answers |
+
+The address applies to sliced projects. Public sources disagree about the one
+the A2L expects. A model that cannot start a print can still be watched, receive
+files, pause and cancel. A start is refused before any file is uploaded.
+
 Safety rules:
 
-- On firmware that restricts local write commands, enable LAN Only and Developer
-  Mode before qualifying upload and print controls. Record the firmware and
-  network mode with the result. [Bambu Lab security white paper](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15)
+- Status needs only the access code. On firmware that restricts local write
+  commands, printing also needs LAN Only and Developer Mode on the printer.
+  They disconnect it from Bambu Cloud and Bambu Handy. PrintStash does not sign
+  commands. Record the firmware and network mode with a validation result. [Bambu Lab security white paper](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15)
 - All PrintStash dispatch paths share a per-printer lease. Before publishing
   a start command, the Bambu client requests a fresh report on the same
   connection. `PREPARE`, `SLICING`, active prints, and pauses block a start.
   The start connection closes on disconnect and does not reconnect or replay
   a command awaiting acknowledgment.
+- A printer can acknowledge a start and give no result. PrintStash then asks for
+  a new report. If the printer runs this start, the job continues. If it shows
+  the same idle run as before, the job fails as not accepted. In every other case
+  the outcome is unknown.
+- When a queued start is refused for missing permission or not accepted, that job
+  fails and routing to the printer pauses with the reason. Turn on LAN Only and
+  Developer Mode, choose **Resume routing**, then retry the job.
+- A print cancelled at the printer is recorded as cancelled. If the printer first
+  reports a failure and names the cancellation later, the job stays failed.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
   print. Otherwise use **Resolve print outcome** in the queue's Recent view.
@@ -916,8 +956,8 @@ Physical firmware validation is pending.
 | Printer or feed | Feed assignment |
 | --- | --- |
 | A1, A1 mini | AMS lite and external spool |
-| P1P, P1S, X1C, X1E | Standard AMS and external spool |
-| H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
+| P1P, P1S, X1, X1 Carbon, X1E | Standard AMS and external spool |
+| P2S, H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
 | AMS-HT, AMS 2 Pro and rack systems | `feed_mapping_unsupported` |
 
 For a completed sliced 3MF, Statistics uses the weight and filament cost
