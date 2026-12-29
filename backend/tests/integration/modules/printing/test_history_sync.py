@@ -1068,6 +1068,179 @@ class TestBedAfterAClockRanAhead:
         }
 
 
+class TestBedOfAPrintWatchedOnAWrongClock:
+    """PrintStash saw both prints, so their order is known whatever their dates say."""
+
+    @pytest.fixture
+    def printer(self, db_session: Session) -> Printer:
+        printer = build_printer(
+            db_session,
+            status=PrinterStatus.READY,
+            operator_release_required=True,
+            created_at=utcnow() - timedelta(days=60),
+        )
+        build_history_sync(db_session, printer, synced_at=utcnow() - timedelta(hours=9))
+        return printer
+
+    @staticmethod
+    def _watched(
+        session: Session,
+        printer: Printer,
+        name: str,
+        *,
+        hours_ago: float,
+        dated: timedelta,
+        **changes: Any,
+    ) -> tuple[PrintJob, ProviderRun]:
+        """A print of ten minutes, and the run its printer dated this far off."""
+        began = utcnow() - timedelta(hours=hours_ago)
+        facts: dict[str, Any] = {
+            "source": "external",
+            "state": PrintJobState.COMPLETED,
+            "finished_at": began + timedelta(minutes=10),
+            **changes,
+        }
+        job = build_print_job(
+            session,
+            a_gcode_artifact(session, name),
+            printer=printer,
+            remote_filename=name,
+            started_at=began,
+            provider_started_at=began + dated,
+            **facts,
+        )
+        production_attempts.record(
+            session, job, observed=True, end_observed=job.error is None
+        )
+        session.commit()
+        return job, _run(began + dated, filename=name)
+
+    @staticmethod
+    def _released(hours_ago: float) -> dict[str, Any]:
+        return {
+            "operator_gate_state": OperatorGateState.RELEASED,
+            "operator_decided_at": utcnow() - timedelta(hours=hours_ago),
+        }
+
+    @staticmethod
+    def _gate(session: Session, printer: Printer, name: str) -> OperatorGateState:
+        [gate] = [
+            job.operator_gate_state
+            for job in _attempts(session, printer)
+            if job.remote_filename == name
+        ]
+        return gate
+
+    @pytest.mark.parametrize("source", ["external", "vault"])
+    @pytest.mark.parametrize("seen", [True, False], ids=["watched", "unseen"])
+    def test_a_released_run_dated_ahead_leaves_the_hold_of_the_next_print(
+        self, db_session, printer, source, seen
+    ) -> None:
+        _, ahead = self._watched(
+            db_session,
+            printer,
+            "vanished",
+            hours_ago=5,
+            dated=timedelta(days=30),
+            source=source,
+            state=PrintJobState.FAILED,
+            error=PROVIDER_JOB_DISAPPEARED,
+            **self._released(hours_ago=4),
+        )
+        after = _run(utcnow() - timedelta(hours=1), filename="after")
+        if seen:
+            _, after = self._watched(
+                db_session,
+                printer,
+                "after",
+                hours_ago=1,
+                dated=timedelta(0),
+                operator_gate_state=OperatorGateState.PENDING,
+            )
+
+        _sync(db_session, printer, _History([after, ahead]))
+
+        assert self._gate(db_session, printer, "after") is OperatorGateState.PENDING
+
+    @pytest.mark.parametrize("before", ["released", "sent", "purged"])
+    @pytest.mark.parametrize("ended", ["seen", "unseen"])
+    def test_a_print_dated_before_the_last_one_keeps_the_bed(
+        self, db_session, printer, before, ended
+    ) -> None:
+        """The printer's clock went back between the two prints."""
+        earlier, earlier_run = self._watched(
+            db_session,
+            printer,
+            "earlier",
+            hours_ago=3,
+            dated=timedelta(0),
+            **{
+                "released": self._released(hours_ago=2),
+                "sent": {"source": "vault"},
+                "purged": {},
+            }[before],
+        )
+        if before == "purged":
+            db_session.delete(earlier)
+            db_session.commit()
+        _, last_run = self._watched(
+            db_session,
+            printer,
+            "last",
+            hours_ago=1,
+            dated=timedelta(hours=-4),
+            **(
+                {"operator_gate_state": OperatorGateState.PENDING}
+                if ended == "seen"
+                else {"state": PrintJobState.PRINTING, "finished_at": None}
+            ),
+        )
+
+        _sync(db_session, printer, _History([last_run, earlier_run]))
+
+        assert self._gate(db_session, printer, "last") is OperatorGateState.PENDING
+
+    def test_a_later_watched_print_takes_the_hold_of_an_earlier_one(
+        self, db_session, printer
+    ) -> None:
+        self._watched(
+            db_session,
+            printer,
+            "earlier",
+            hours_ago=3,
+            dated=timedelta(0),
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+        _, last_run = self._watched(
+            db_session,
+            printer,
+            "last",
+            hours_ago=1,
+            dated=timedelta(hours=-1),
+            **self._released(hours_ago=0.5),
+        )
+
+        _sync(db_session, printer, _History([last_run]))
+
+        assert (
+            self._gate(db_session, printer, "earlier") is OperatorGateState.NOT_REQUIRED
+        )
+
+    def test_an_unseen_print_on_a_slow_clock_holds_the_bed(
+        self, db_session, printer
+    ) -> None:
+        """The clock of the printer is always three hours behind."""
+        slow = timedelta(hours=-3)
+        _, watched = self._watched(
+            db_session, printer, "watched", hours_ago=5, dated=slow, source="vault"
+        )
+        unseen = _run(utcnow() - timedelta(hours=1) + slow, filename="unseen")
+
+        _sync(db_session, printer, _History([watched, unseen]))
+
+        assert self._gate(db_session, printer, "unseen") is OperatorGateState.PENDING
+
+
 class TestRunOutsideHistory:
     """A print the user removed neither returns nor stops the history read."""
 

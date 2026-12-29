@@ -141,6 +141,20 @@ class TestResume:
 
         assert _resume(db_session, lost) is None
 
+    def test_an_end_dated_by_a_printer_clock_ahead_proves_nothing(
+        self, db_session: Session, lost: PrintJob
+    ) -> None:
+        """The history closed the job, and PrintStash never saw it stop."""
+        assert lost.id is not None
+        lost.error = None
+        lost.provider_started_at = lost.finished_at = _ago(hours=-4)
+        lost.updated_at = _ago(minutes=5)
+        db_session.add(
+            PrintFailure(job_id=lost.id, category=FailureCategory.POWER_LOSS)
+        )
+
+        assert _resume(db_session, lost, total_duration=60.0) is None
+
     @pytest.mark.parametrize(
         ("state", "finished"),
         [(PrintJobState.COMPLETED, True), (PrintJobState.UPLOADING, False)],
