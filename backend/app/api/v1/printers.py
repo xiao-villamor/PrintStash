@@ -22,6 +22,7 @@ from printstash_core.printers import (
     MachineControlClient,
     MachineControlError,
     MotionAxis,
+    PrintCommandFailure,
     ProviderError,
 )
 from sqlalchemy import func
@@ -917,21 +918,23 @@ async def _printer_control(
             (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
         ),
     )
-    if expected_job_id is not None:
-        active_ids = session.exec(
-            select(col(PrintJob.id)).where(*active).limit(2)
-        ).all()
-        if list(active_ids) != [expected_job_id]:
-            raise HTTPException(status_code=409, detail="active_print_changed")
+    active_ids = session.exec(select(col(PrintJob.id)).where(*active)).all()
+    if expected_job_id is not None and list(active_ids) != [expected_job_id]:
+        raise HTTPException(status_code=409, detail="active_print_changed")
+    session.rollback()
+    hub = get_hub(request)
+    asked_before = hub.last_pause_asked(printer_id)
     if action == "pause":
-        get_hub(request).pause_asked(printer_id)
+        hub.pause_asked(printer_id)
     elif action == "resume":
-        get_hub(request).forget_pause(printer_id)
+        hub.forget_pause(printer_id)
     try:
         await getattr(client, action)()
     except ProviderError as exc:
-        if action == "pause" and was_refused(exc.code):
-            get_hub(request).forget_pause(printer_id)
+        if exc.code == PrintCommandFailure.IN_PROGRESS:
+            hub.restore_pause(printer_id, asked_before)
+        elif action == "pause" and was_refused(exc.code):
+            hub.forget_pause(printer_id)
         raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     except Exception as exc:
         logger.error("printer control failed action=%s printer=%s", action, printer_id)
@@ -941,12 +944,10 @@ async def _printer_control(
         begin_write(session, immediate=True)
         stmt = (
             select(PrintJob)
-            .where(*active)
+            .where(*active, col(PrintJob.id).in_(active_ids))
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if expected_job_id is not None:
-            stmt = stmt.where(col(PrintJob.id) == expected_job_id)
         active_jobs = session.exec(stmt).all()
         for job in active_jobs:
             PRINT_JOB.enter(job, PrintJobState.CANCELLED)
@@ -1040,7 +1041,7 @@ async def _run_gcode(provider, script: str) -> dict:
     try:
         await provider.run_gcode(script)
     except ProviderError as exc:
-        raise HTTPException(status_code=502, detail=exc.code) from exc
+        raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     except Exception as exc:
         logger.error("printer gcode failed script=%s", script)
         raise HTTPException(status_code=502, detail="provider_error") from exc
@@ -1102,7 +1103,7 @@ async def _machine_control(
     except MachineControlError as exc:
         raise HTTPException(409, detail=exc.reason.value) from exc
     except ProviderError as exc:
-        raise HTTPException(502, detail=exc.code) from exc
+        raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     return {"ok": True}
 
 

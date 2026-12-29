@@ -4,6 +4,8 @@
   "bambu_commands_unauthorized": "The printer refused the command. Turn on LAN Only and Developer Mode on the printer, then try again.",
   "bambu_command_not_accepted": "The printer did not accept the command. Check that LAN Only and Developer Mode are on, then try again.",
   "bambu_command_outcome_unknown": "The printer did not confirm the command. Check the printer before you try again.",
+  "printer_command_in_progress": "The printer is still working on another command. Wait for it to finish.",
+  "printer_command_unconfirmed": "The printer did not confirm the command in time. Look at the printer before you send it again.",
   "bambu_state_unknown": "The printer has not reported its state, so nothing was sent. Try again in a moment.",
   "bambu_developer_mode_off": "Developer Mode is off on the printer, so PrintStash can only watch.",
   "bambu_not_printing": "The printer is not printing, so nothing was sent.",

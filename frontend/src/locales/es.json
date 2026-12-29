@@ -4,6 +4,8 @@
   "bambu_commands_unauthorized": "La impresora rechazó la orden. Activa LAN Only y Developer Mode en la impresora y vuelve a intentarlo.",
   "bambu_command_not_accepted": "La impresora no aceptó la orden. Comprueba que LAN Only y Developer Mode están activados y vuelve a intentarlo.",
   "bambu_command_outcome_unknown": "La impresora no confirmó la orden. Comprueba la impresora antes de volver a intentarlo.",
+  "printer_command_in_progress": "La impresora sigue con otra orden. Espera a que termine.",
+  "printer_command_unconfirmed": "La impresora no confirmó la orden a tiempo. Mira la impresora antes de volver a enviarla.",
   "bambu_state_unknown": "La impresora no ha informado de su estado, así que no se envió nada. Vuelve a intentarlo en un momento.",
   "bambu_developer_mode_off": "Developer Mode está desactivado en la impresora, así que PrintStash solo puede observar.",
   "bambu_not_printing": "La impresora no está imprimiendo, así que no se envió nada.",
