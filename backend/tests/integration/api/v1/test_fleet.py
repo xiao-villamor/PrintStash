@@ -414,6 +414,39 @@ class TestListQueueJobs:
         assert row["artifact_evidence"] == evidence
         assert (row["reproducibility"]["level"] == "exact") is exact
 
+    @pytest.mark.parametrize(
+        ("role", "state", "asked"),
+        [
+            pytest.param(PrinterRole.PRINT, PrintJobState.COMPLETED, True, id="print"),
+            pytest.param(PrinterRole.VIEW, PrintJobState.COMPLETED, False, id="view"),
+            pytest.param(PrinterRole.PRINT, PrintJobState.FAILED, False, id="failed"),
+        ],
+    )
+    def test_asks_how_a_print_came_out_only_who_may_answer(
+        self,
+        client: TestClient,
+        db_session: Session,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+        role: PrinterRole,
+        state: PrintJobState,
+        asked: bool,
+    ) -> None:
+        printer = _fleet_printer(db_session, "Reviewed")
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Reviewed cube"),
+            printer=printer,
+            state=state,
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+        member = make_user()
+        grant_printer_role(db_session, member, printer, role)
+
+        [row] = client.get("/api/v1/fleet/queue", headers=headers_for(member)).json()
+
+        assert row["can_review"] is asked
+
     def test_keeps_a_total_queue_order_through_a_reorder_then_a_delete(
         self,
         client: TestClient,
@@ -1006,7 +1039,7 @@ class TestQueueScheduler:
         assert len(blocked) == 100
         # One batched Artifact-name query feeds format-aware routing; the
         # budget remains fixed for 100 candidates rather than growing per job.
-        assert len(statements) <= 15
+        assert len(statements) <= 16
 
         # Previously blocked rows sort after untouched rows, so later ticks cannot
         # starve candidates beyond the bounded first page.

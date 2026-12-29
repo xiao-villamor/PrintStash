@@ -6,6 +6,7 @@ import {
   useStartSchedule,
   waitsForStart,
 } from "@/features/printers/start-schedule";
+import { ReleaseBedActions, reviewChanged } from "@/features/printers/outcomes";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
 import { currentLocale } from "@/lib/locale";
@@ -46,6 +47,7 @@ import {
   resolveFleetJob,
   resolveDispatchOutcome,
   updateFleetJob,
+  reviewPrintJob,
 } from "@/lib/api";
 import { getFocusedFleetJob } from "@/lib/api/fleet";
 import { useAuth } from "@/lib/auth-context";
@@ -114,6 +116,7 @@ export interface FleetQueueDeps {
   retryJob: typeof retryFleetJob;
   resolveJob: typeof resolveFleetJob;
   decideOperatorGate: typeof decideFleetOperatorGate;
+  reviewJob: typeof reviewPrintJob;
 }
 
 const REAL_FLEET_QUEUE_DEPS: FleetQueueDeps = {
@@ -122,6 +125,7 @@ const REAL_FLEET_QUEUE_DEPS: FleetQueueDeps = {
   retryJob: retryFleetJob,
   resolveJob: resolveFleetJob,
   decideOperatorGate: decideFleetOperatorGate,
+  reviewJob: reviewPrintJob,
 };
 
 export type FleetQueueView = "queued" | "active" | "recent";
@@ -297,7 +301,7 @@ export function FleetQueuePanel({
   deps?: Partial<FleetQueueDeps>;
 }) {
   useUiLocale();
-  const { deleteJob, updateJob, retryJob, resolveJob, decideOperatorGate } = {
+  const { deleteJob, updateJob, retryJob, resolveJob, decideOperatorGate, reviewJob } = {
     ...REAL_FLEET_QUEUE_DEPS,
     ...deps,
   };
@@ -767,24 +771,20 @@ export function FleetQueuePanel({
     return (
       <>
         {job.operator_gate_state === "pending" && (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy === job.id}
-              onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "release"))}
-            >
-              {uiText("Release")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy === job.id}
-              onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "hold"))}
-            >
-              {uiText("Hold")}
-            </Button>
-          </>
+          <ReleaseBedActions
+            job={job}
+            disabled={busy === job.id}
+            onRelease={(verdict) =>
+              void mutate(job.id, async () => {
+                if (verdict) {
+                  await reviewJob(job.id, { verdict });
+                  void reviewChanged(commandClient, job.model_id);
+                }
+                await decideOperatorGate(job.id, "release");
+              })
+            }
+            onHold={() => void mutate(job.id, () => decideOperatorGate(job.id, "hold"))}
+          />
         )}
         {job.error === "dispatch_outcome_unknown" &&
           job.printer_id !== null &&

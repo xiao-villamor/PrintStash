@@ -65,6 +65,7 @@ const updateJob = vi.fn<FleetQueueDeps["updateJob"]>();
 const retryJob = vi.fn<FleetQueueDeps["retryJob"]>();
 const resolveJob = vi.fn<FleetQueueDeps["resolveJob"]>();
 const decideOperatorGate = vi.fn<FleetQueueDeps["decideOperatorGate"]>();
+const reviewJob = vi.fn<FleetQueueDeps["reviewJob"]>();
 
 const queueDeps: FleetQueueDeps = {
   deleteJob,
@@ -72,6 +73,7 @@ const queueDeps: FleetQueueDeps = {
   retryJob,
   resolveJob,
   decideOperatorGate,
+  reviewJob,
 };
 
 const listWindows = vi.fn<FleetMaintenanceDeps["listWindows"]>();
@@ -914,6 +916,59 @@ describe("FleetQueuePanel", () => {
 
     expect(screen.getByRole("button", { name: "Release" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Came out well", "good" as const],
+    ["Came out badly", "bad" as const],
+  ])("records the verdict and frees the bed with %s", async (name, verdict) => {
+    const job = makeJob({
+      id: 9,
+      state: "completed",
+      operator_gate_state: "pending",
+      can_review: true,
+    });
+    reviewJob.mockResolvedValue({ verdict, failure_category: null, reviewed_at: job.updated_at });
+    decideOperatorGate.mockResolvedValue(job);
+    renderQueuePanel({ jobs: [job] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    await userEvent.click(screen.getByRole("button", { name }));
+
+    await waitFor(() => expect(decideOperatorGate).toHaveBeenCalledWith(9, "release"));
+    expect(reviewJob).toHaveBeenCalledWith(9, { verdict });
+  });
+
+  it("frees the bed without an answer", async () => {
+    const job = makeJob({
+      id: 9,
+      state: "completed",
+      operator_gate_state: "pending",
+      can_review: true,
+    });
+    decideOperatorGate.mockResolvedValue(job);
+    renderQueuePanel({ jobs: [job] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Release only" }));
+
+    await waitFor(() => expect(decideOperatorGate).toHaveBeenCalledWith(9, "release"));
+    expect(reviewJob).not.toHaveBeenCalled();
+  });
+
+  it("keeps the bed when the verdict cannot be saved", async () => {
+    reviewJob.mockRejectedValue(new Error("offline"));
+    renderQueuePanel({
+      jobs: [
+        makeJob({ id: 9, state: "completed", operator_gate_state: "pending", can_review: true }),
+      ],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Came out well" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Release only" })).toBeEnabled());
+    expect(decideOperatorGate).not.toHaveBeenCalled();
   });
 
   it("resolves a stale active job as failed after confirmation", async () => {

@@ -112,7 +112,9 @@ captions are limited to 1,024 characters, so a longer message goes out as text.
 A printer can only report that a print finished. For a completed print you can
 answer **Yes** or **No**, and with **No** name what went wrong. The question is
 with the last job on the printer page and with each print in the histories, and
-the print link of a notification opens it. Answering needs the Print role on
+the print link of a notification opens it. If the printer waits for someone to
+release its bed, **Came out well** and **Came out badly** in the queue answer and
+release it at once. Answering needs the Print role on
 that printer. You can change or remove the answer at any time, and an
 unanswered print blocks nothing. A print that came out badly counts as failed
 in [Statistics](statistics.md) and no longer marks its Revision Known Good. The
