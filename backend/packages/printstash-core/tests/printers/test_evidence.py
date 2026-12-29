@@ -98,7 +98,7 @@ class TestActions:
         assert set(actions(item)) == {Capability.LIVE_STATUS, *CONTROLS}
 
     def test_status_machine_accepts_no_control(self) -> None:
-        assert actions(machine("creality_k2")) == (Capability.LIVE_STATUS,)
+        assert actions(machine("creality_lan_k2")) == (Capability.LIVE_STATUS,)
 
     def test_other_providers_follow_the_catalog(self) -> None:
         supported = PROVIDER_DEFINITIONS[ProviderId.PRUSALINK].capabilities.supported
@@ -156,7 +156,9 @@ class TestIdentify:
             ),
             pytest.param(ProviderId.FLASHFORGE, "0026", "flashforge_ad5x", id="ad5x"),
             pytest.param(ProviderId.CREALITY_LAN, "K1 Max", "creality_k1_max", id="k1"),
-            pytest.param(ProviderId.CREALITY_LAN, "F008", "creality_k2_plus", id="k2"),
+            pytest.param(
+                ProviderId.CREALITY_LAN, "F008", "creality_lan_k2_plus", id="k2"
+            ),
         ],
     )
     def test_recognises_a_reported_model(

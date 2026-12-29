@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const FEATURE_CATALOGS = [
   "src/components/settings/notification-targets/messages",
   "src/features/printers/bambu/messages",
+  "src/features/printers/objects/messages",
   "src/features/printers/observed/messages",
 ];
 

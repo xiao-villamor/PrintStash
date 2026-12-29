@@ -1224,8 +1224,7 @@ class TestPrintActions:
             await client.aclose()
 
 
-@pytest.fixture
-def controller():
+def _controller(variant: str | None = None):
     """Expose the controller's wire status and capture commands it receives."""
     status = {
         "print_stats": {"state": "standby"},
@@ -1256,7 +1255,12 @@ def controller():
         commands.append(request.url.params["script"])
         return httpx.Response(200, json={"result": "ok"})
 
-    return _client(handle), status, commands
+    return _client(handle, variant=variant), status, commands
+
+
+@pytest.fixture
+def controller():
+    return _controller()
 
 
 class TestHome:
@@ -1474,6 +1478,27 @@ class TestTune:
         finally:
             await client.aclose()
         assert commands == [script]
+
+    @pytest.mark.parametrize(
+        ("variant", "fan"),
+        [
+            ("creality_k2", {"output_pin fan0": {"value": 0.5}}),
+            ("sovol_sv08", {"fan_generic fan0": {"speed": 0.5}}),
+        ],
+        ids=["k2", "sv08"],
+    )
+    @pytest.mark.asyncio
+    async def test_sets_the_part_fan_a_preset_reads_under_another_name(
+        self, variant, fan
+    ):
+        client, status, commands = _controller(variant)
+        del status["fan"]
+        status.update(fan)
+        try:
+            await client.tune(TuningControl.FAN, 50)
+        finally:
+            await client.aclose()
+        assert commands == ["M106 S127.5"]
 
     @pytest.mark.parametrize(
         ("control", "object_name", "field", "value", "reason"),

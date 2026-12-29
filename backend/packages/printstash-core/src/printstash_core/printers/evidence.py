@@ -78,9 +78,11 @@ MACHINES: tuple[Machine, ...] = (
     _lan("creality_k1", _CREALITY, "Creality K1", "K1", queue=True),
     _lan("creality_k1_max", _CREALITY, "Creality K1 Max", "K1 Max", queue=True),
     _lan("creality_k1c", _CREALITY, "Creality K1C", "K1C", queue=True),
-    _lan("creality_k2", _CREALITY, "Creality K2", "F021"),
-    _lan("creality_k2_pro", _CREALITY, "Creality K2 Pro", "F012"),
-    _lan("creality_k2_plus", _CREALITY, "Creality K2 Plus", "F008"),
+    _lan("creality_lan_k2", _CREALITY, "Creality K2 with Creality LAN", "F021"),
+    _lan("creality_lan_k2_pro", _CREALITY, "Creality K2 Pro with Creality LAN", "F012"),
+    _lan(
+        "creality_lan_k2_plus", _CREALITY, "Creality K2 Plus with Creality LAN", "F008"
+    ),
     _lan("creality_k3", _CREALITY, "Creality K3", "F039"),
     _lan("creality_hi", _CREALITY, "Creality Hi", "F018"),
     _lan("creality_ender3_v3_ke", _CREALITY, "Creality Ender-3 V3 KE", "F005"),

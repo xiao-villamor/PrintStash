@@ -108,7 +108,7 @@ describe("SkipObject", () => {
     expect(requestsWithMethod("POST")).toEqual([]);
   });
 
-  it("shows where each object is and what became of it", async () => {
+  it("shows the place of each object with its state", async () => {
     show({
       objects: [
         part("CLIP_1", { printing: true }),
@@ -132,7 +132,7 @@ describe("SkipObject", () => {
     expect(list.getByRole("button", { name: "Skip…" })).toBeDisabled();
   });
 
-  it("keeps the last object and points to cancelling", async () => {
+  it("points to cancelling instead of skipping the last object", async () => {
     show({ objects: [part("CLIP_1", { skipped: true }), part("CLIP_2")] });
     const list = await openList();
     expect(await list.findByRole("radio", { name: /CLIP_2/ })).toBeDisabled();

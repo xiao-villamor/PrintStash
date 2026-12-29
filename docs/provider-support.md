@@ -182,24 +182,27 @@ PrintStash does not offer the action.
 | Printer or connection | Status | Send | Start | Pause | Resume | Cancel |
 | --- | --- | --- | --- | --- | --- | --- |
 | Moonraker / Klipper | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Elegoo Neptune 4 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Sovol SV08 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Sovol SV06 ACE family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Sovol Zero | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Snapmaker U1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| RatRig with RatOS | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Voron with Moonraker | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| PrusaLink | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| OctoPrint | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Anycubic with Rinkhals | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Bambu LAN | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Creality K2 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
 | Elegoo Centauri Carbon | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
 | Elegoo Centauri Carbon 2 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Bambu LAN | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Elegoo Neptune 4 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| OctoPrint | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| PrusaLink | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| QIDI | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| RatRig with RatOS | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Snapmaker U1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol SV06 ACE family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol SV08 family | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Sovol Zero | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
+| Voron with Moonraker | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
 | Creality K1 | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
 | Creality K1 Max | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
 | Creality K1C | Emulator | Emulator | Emulator | Emulator | Emulator | Emulator |
-| Creality K2 | Emulator | No | No | No | No | No |
-| Creality K2 Pro | Emulator | No | No | No | No | No |
-| Creality K2 Plus | Emulator | No | No | No | No | No |
+| Creality K2 with Creality LAN | Emulator | No | No | No | No | No |
+| Creality K2 Pro with Creality LAN | Emulator | No | No | No | No | No |
+| Creality K2 Plus with Creality LAN | Emulator | No | No | No | No | No |
 | Creality K3 | Emulator | No | No | No | No | No |
 | Creality Hi | Emulator | No | No | No | No | No |
 | Creality Ender-3 V3 KE | Emulator | No | No | No | No | No |
@@ -1019,7 +1022,8 @@ Spoolman component. If you added one, use **Moonraker / Klipper**.
 
 What does not work, or needs care:
 
-- The part cooling fan is shown and cannot be set from PrintStash.
+- The part cooling fan never runs below the printer's own minimum, so the reading
+  can be higher than the percentage you set. In quiet mode it can also be lower.
 - After a start the printer tests itself for several minutes. **Cancel** does
   not stop that test. Stop it on the printer's screen.
 - Resuming reheats and purges, which can take more than a minute. If PrintStash

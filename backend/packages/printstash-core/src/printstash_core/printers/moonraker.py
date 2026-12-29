@@ -665,9 +665,12 @@ class MoonrakerClient:
         return lock
 
     async def _machine_state(self, *, idle: bool) -> PrinterSnapshot:
-        return self._validate_machine_state(
-            await self._query_objects(SUBSCRIPTIONS), idle=idle
-        )
+        variant = VariantStatus(self.config.variant)
+        report = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+        result = report.get("result")
+        if isinstance(result, dict) and isinstance(result.get("status"), dict):
+            result["status"] = variant.normalize(result["status"])
+        return self._validate_machine_state(report, idle=idle)
 
     @staticmethod
     def _validate_machine_state(

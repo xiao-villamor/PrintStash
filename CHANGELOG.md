@@ -18,6 +18,10 @@
 - **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
 - **Bambu filament in Spoolman.** A print you send to a Bambu Lab printer deducts the slicer's weight from each spool you chose, and a stopped print deducts only what it used. If the AMS moves to a backup tray, PrintStash asks which spool was in it. If consumption write-back is already on, this starts with the update. Not tested on a printer. [How it is worked out](docs/provider-support.md#bambu-lab-printers)
 - **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
+- **Creality K2, QIDI and Anycubic with Rinkhals.** Add them by name. Change the setup of a Moonraker printer in its Settings and keep its history. Not tried on a printer. [Printer setups](docs/provider-support.md#creality-k2-family)
+- **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
+- **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
+- **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
@@ -26,6 +30,7 @@
 ### Fixed
 
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
+- **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.

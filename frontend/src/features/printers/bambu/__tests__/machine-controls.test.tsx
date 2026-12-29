@@ -88,7 +88,7 @@ describe("MachineControls", () => {
     ]);
   });
 
-  it("keeps the light without Developer Mode and closes the speed", async () => {
+  it("closes only the speed without Developer Mode", async () => {
     show({ snapshot: { ...printing, device: { ...printing.device, developer_mode: "off" } } });
     expect(await screen.findByRole("switch", { name: "Chamber light" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: "Print speed" })).toBeDisabled();

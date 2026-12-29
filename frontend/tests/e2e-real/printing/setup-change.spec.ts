@@ -23,7 +23,7 @@ async function storedSetup({ page, printer }: Workshop) {
 }
 
 test.describe("Changing the setup of an added printer", () => {
-  test("a K2 added as Klipper reads its own names and keeps its history", async ({ site }) => {
+  test("a K2 added as Klipper keeps its history once it reads its own names", async ({ site }) => {
     const shop = await openWorkshop(site, ["--profile=creality_k2", "--print-seconds=6"]);
     const { page, printer } = shop;
     const machine = page.getByRole("region", { name: "Machine" });
