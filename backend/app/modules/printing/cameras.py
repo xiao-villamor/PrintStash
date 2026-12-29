@@ -93,7 +93,7 @@ def _camera(session: Session, printer_id: int, camera_id: UUID) -> PrinterCamera
     return camera
 
 
-def _read(camera: PrinterCamera) -> CameraRead:
+def _read(camera: PrinterCamera, printer: Printer) -> CameraRead:
     return CameraRead(
         id=camera.id,
         name=camera.name,
@@ -101,7 +101,7 @@ def _read(camera: PrinterCamera) -> CameraRead:
         enabled=camera.enabled,
         is_primary=camera.is_primary,
         has_credential=camera.credential is not None,
-        can_live=_stored_source(camera).can_live,
+        can_live=_streams_live(camera, printer),
         transcode=camera.transcode,
         hardware=camera.hardware,
         updated_at=camera.updated_at,
@@ -126,9 +126,9 @@ def catalog(session: Session, user: User, printer_id: int) -> CameraCatalog:
         printer_name=printer.name,
         can_configure_source=user.is_superuser,
         gateway_configured=bool(settings.camera_gateway_url),
-        chamber_available=_has_chamber_feed(printer),
+        chamber_available=_can_show_built_in_camera(printer),
         sources_enabled=bool(settings.camera_allowed_networks.strip()),
-        cameras=[_read(row) for row in rows],
+        cameras=[_read(row, printer) for row in rows],
     )
 
 
@@ -331,15 +331,32 @@ async def prepare_source(
     return _validate_source(source), edit_version
 
 
-def _has_chamber_feed(printer: Printer) -> bool:
-    """Whether the printer serves chamber images; an unlisted model may."""
+def _built_in_camera(printer: Printer) -> BuiltInCamera | None:
+    """The camera inside the printer. An unlisted model may serve chamber images."""
     if printer.provider != PrinterProvider.BAMBU_LAN:
-        return False
+        return None
     family = family_of(printer.bambu_serial or "")
-    return family is None or family.camera is BuiltInCamera.CHAMBER_JPEG
+    return BuiltInCamera.CHAMBER_JPEG if family is None else family.camera
+
+
+def _can_show_built_in_camera(printer: Printer) -> bool:
+    match _built_in_camera(printer):
+        case BuiltInCamera.CHAMBER_JPEG:
+            return True
+        case BuiltInCamera.RTSP:
+            return bool(settings.camera_gateway_url)
+        case None:
+            return False
+
+
+def _streams_live(camera: PrinterCamera, printer: Printer) -> bool:
+    if camera.kind == CameraKind.BAMBU_CHAMBER:
+        return _built_in_camera(printer) is BuiltInCamera.RTSP
+    return _stored_source(camera).can_live
 
 
 def _chamber_source(printer: Printer) -> CameraSource:
+    """Address the built-in camera with the saved connection, never stored apart."""
     if (
         printer.provider != PrinterProvider.BAMBU_LAN
         or not printer.bambu_host
@@ -347,11 +364,20 @@ def _chamber_source(printer: Printer) -> CameraSource:
         or not printer.bambu_access_code
     ):
         raise _error("camera_bambu_required", ErrorKind.INVALID)
-    if not _has_chamber_feed(printer):
-        raise _error("camera_chamber_unsupported", ErrorKind.INVALID)
     host = printer.bambu_host
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
+    if _built_in_camera(printer) is BuiltInCamera.RTSP:
+        if not settings.camera_gateway_url:
+            raise _error("camera_gateway_unconfigured", ErrorKind.INVALID)
+        return CameraSource(
+            CameraKind.BAMBU_CHAMBER,
+            url=f"rtspx://{host}:322/streaming/live/1",
+            credential=json.dumps(
+                [CameraHttpAuth.BASIC, "bblp", printer.bambu_access_code]
+            ),
+            transcode=CameraTranscode.MJPEG,
+        )
     return CameraSource(
         CameraKind.BAMBU_CHAMBER,
         url=f"https://{host}:6000",
@@ -409,15 +435,15 @@ def create(
         url=None if connection_from_printer else source.url,
         stream_url=source.stream_url,
         credential=None if connection_from_printer else source.credential,
-        transcode=source.transcode,
-        hardware=source.hardware,
+        transcode=payload.transcode,
+        hardware=payload.hardware,
         enabled=payload.enabled,
         created_by=user.id,
         updated_by=user.id,
     )
     _set_primary(session, camera, payload.is_primary)
     session.add(camera)
-    result = _read(camera)
+    result = _read(camera, printer)
     session.commit()
     return result
 
@@ -429,7 +455,7 @@ def edit(
     camera_id: UUID,
     payload: CameraUpdate,
 ) -> CameraRead:
-    _printer(session, printer_id, write=True)
+    printer = _printer(session, printer_id, write=True)
     camera = _camera(session, printer_id, camera_id)
     _role(session, user, printer_id, manage=True)
     fields = payload.model_fields_set & SOURCE_FIELDS
@@ -466,7 +492,7 @@ def edit(
         camera.is_primary = False
     camera.updated_by = user.id
     camera.updated_at = utcnow()
-    result = _read(camera)
+    result = _read(camera, printer)
     session.commit()
     return result
 
