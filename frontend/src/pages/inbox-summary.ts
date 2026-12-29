@@ -4,6 +4,8 @@ const providers = new Map([
   ["cults", "Cults3D"],
   ["cults3d", "Cults3D"],
   ["makerworld", "MakerWorld"],
+  ["makerworld_cn", "MakerWorld China"],
+  ["makerworld.com.cn", "MakerWorld China"],
   ["myminifactory", "MyMiniFactory"],
   ["printables", "Printables"],
   ["thingiverse", "Thingiverse"],

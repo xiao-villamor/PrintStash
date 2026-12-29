@@ -50,6 +50,7 @@ _PROVIDER_PAGE_HOSTS: dict[str, frozenset[str]] = {
     # assets.makerworld.com).  A suffix check below still rejects
     # makerworld.com.attacker.test.
     "makerworld": frozenset({"makerworld.com"}),
+    "makerworld_cn": frozenset({"makerworld.com.cn", "www.makerworld.com.cn"}),
     "thingiverse": frozenset({"thingiverse.com", "www.thingiverse.com"}),
     "cults": frozenset({"cults3d.com", "www.cults3d.com"}),
     "thangs": frozenset({"thangs.com", "www.thangs.com"}),
@@ -279,7 +280,7 @@ def canonicalize_provider_url(
         normalized_segments[0] = "model"
         if len(normalized_segments) == 3:
             normalized_segments[2] = "files"
-    elif provider_name == "makerworld":
+    elif provider_name in {"makerworld", "makerworld_cn"}:
         if len(segments) == 2:
             locale = None
             model_index = 0

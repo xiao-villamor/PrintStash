@@ -20,6 +20,8 @@ export function notificationFailureMessage(
       return httpStatus === null
         ? uiText("The receiver refused the notification.")
         : uiText("The receiver answered HTTP {value1}.", { value1: String(httpStatus) });
+    case "refused":
+      return uiText("The receiver refused the notification.");
     case "timeout":
       return uiText("The receiver didn't answer in time.");
     case "unreachable":

@@ -5,12 +5,17 @@ slicer, print requests, 3MF exports, print photos, what a person said about a pr
 and failure alerts. ``print_jobs`` gains its start time and ``share_links`` can point
 at a collection. Existing rows keep their meaning: jobs start as soon as possible,
 links still open one model and notification channels keep sending text only.
+``notification_channels.target`` was a native enum on PostgreSQL and an unchecked
+``VARCHAR`` on SQLite, both holding member names. It becomes text holding the stored
+value, limited to the known targets. ``refused`` records an answer that said no.
 Printers photograph a print that ends when they have a camera.
 
 A downgrade removes what the previous release cannot read: the new kinds of Job,
 their cursors and notifications, and the links that open a collection. A print that
 waits for its hour must not start at once, so it is held as ``feed_state_unknown``,
-which the previous release holds as well.
+which the previous release holds as well. Channels the previous release cannot send
+to go with their deliveries and insight subscriptions, and a refusal is recorded as
+``transport``.
 
 Revision ID: af7786d70197
 Revises: 39a518949a92
@@ -31,6 +36,13 @@ revision: str = "af7786d70197"
 down_revision: Union[str, Sequence[str], None] = "39a518949a92"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
+
+
+# Kept for downgrades: installations on PostgreSQL stored the target in this type.
+_LEGACY_TARGET = sa.Enum(
+    "WEBHOOK", "DISCORD", "TELEGRAM", "NTFY", name="notificationtarget"
+)
+_ADDED = "('bark', 'wecom', 'feishu', 'dingtalk')"
 
 
 @contextmanager
@@ -712,6 +724,39 @@ def upgrade() -> None:
             )
 
         with op.batch_alter_table("notification_channels", schema=None) as batch_op:
+            batch_op.alter_column(
+                "target",
+                existing_type=sa.VARCHAR(length=8),
+                type_=sa.Text(),
+                existing_nullable=False,
+                postgresql_using="target::text",
+            )
+        op.execute("UPDATE notification_channels SET target = lower(target)")
+        with op.batch_alter_table("notification_channels", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_channels_last_failure_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_channels_last_failure_values"),
+                "last_failure IN ('render_failed', 'blocked_host', 'http', 'refused', 'timeout', 'unreachable', 'transport', 'cancelled', 'insight_subscription_withdrawn')",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_channels_target_values"),
+                "target IN ('webhook', 'discord', 'telegram', 'ntfy', 'bark', 'wecom', 'feishu', 'dingtalk')",
+            )
+
+        with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_deliveries_last_failure_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_deliveries_last_failure_values"),
+                "last_failure IN ('render_failed', 'blocked_host', 'http', 'refused', 'timeout', 'unreachable', 'transport', 'cancelled', 'insight_subscription_withdrawn')",
+            )
+
+        with op.batch_alter_table("notification_channels", schema=None) as batch_op:
             batch_op.add_column(
                 sa.Column(
                     "include_photo", sa.Boolean(), server_default="0", nullable=False
@@ -875,6 +920,17 @@ def downgrade() -> None:
         "DELETE FROM derivative_group_regenerations "
         "WHERE definition IN ('library.export_cleanup', 'library.multipart_export', 'printing.failure_watch', 'printing.slicer_queue', 'printing.discover', 'printing.finish_photo', 'sharing.request_retention')"
     )
+    for table in ("insight_subscriptions", "notification_deliveries"):
+        op.execute(
+            f"DELETE FROM {table} WHERE channel_id IN "
+            f"(SELECT id FROM notification_channels WHERE target IN {_ADDED})"
+        )
+    op.execute(f"DELETE FROM notification_channels WHERE target IN {_ADDED}")
+    for table in ("notification_channels", "notification_deliveries"):
+        op.execute(
+            f"UPDATE {table} SET last_failure = 'transport' "
+            "WHERE last_failure = 'refused'"
+        )
     with _preserve_sqlite_triggers():
         with op.batch_alter_table("share_links", schema=None) as batch_op:
             batch_op.drop_constraint(
@@ -964,6 +1020,39 @@ def downgrade() -> None:
 
         with op.batch_alter_table("notification_channels", schema=None) as batch_op:
             batch_op.drop_column("include_photo")
+
+        with op.batch_alter_table("notification_deliveries", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_deliveries_last_failure_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_deliveries_last_failure_values"),
+                "last_failure IN ('render_failed', 'blocked_host', 'http', 'timeout', 'unreachable', 'transport', 'cancelled', 'insight_subscription_withdrawn')",
+            )
+
+        with op.batch_alter_table("notification_channels", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_channels_target_values"), type_="check"
+            )
+            batch_op.drop_constraint(
+                batch_op.f("ck_notification_channels_last_failure_values"),
+                type_="check",
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_notification_channels_last_failure_values"),
+                "last_failure IN ('render_failed', 'blocked_host', 'http', 'timeout', 'unreachable', 'transport', 'cancelled', 'insight_subscription_withdrawn')",
+            )
+        op.execute("UPDATE notification_channels SET target = upper(target)")
+        _LEGACY_TARGET.create(op.get_bind(), checkfirst=True)
+        with op.batch_alter_table("notification_channels", schema=None) as batch_op:
+            batch_op.alter_column(
+                "target",
+                existing_type=sa.Text(),
+                type_=_LEGACY_TARGET,
+                existing_nullable=False,
+                postgresql_using="target::notificationtarget",
+            )
 
         with op.batch_alter_table("jobs", schema=None) as batch_op:
             batch_op.drop_constraint(batch_op.f("ck_jobs_kind_values"), type_="check")

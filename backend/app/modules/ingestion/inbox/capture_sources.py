@@ -146,6 +146,7 @@ def parse_capture_source(value: str | None, source_url: str) -> CaptureSource | 
         raise importer.ImportError_("capture_source_invalid") from exc
     if source.provider not in {
         "makerworld",
+        "makerworld_cn",
         "printables",
         "thingiverse",
         "myminifactory",

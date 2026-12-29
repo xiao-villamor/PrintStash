@@ -1,5 +1,7 @@
 """Each target carries a photo its own way, and the text is never dropped for it."""
 
+import base64
+import hashlib
 import json
 from email.header import decode_header, make_header
 
@@ -10,8 +12,11 @@ from printstash_core.notifications import (
     NotificationPhoto,
     NotificationTarget,
     attach_photo,
+    photo_message,
     render,
+    takes_photo,
 )
+from printstash_core.notifications.photos import WECOM_IMAGE_BYTES
 
 PHOTO = NotificationPhoto(b"\xff\xd8image", "image/jpeg", "ab12.jpg")
 CONTEXT = {
@@ -91,5 +96,57 @@ class TestAttachPhoto:
         )
         assert built.headers["Content-Type"].startswith("multipart/form-data; boundary")
 
-    def test_a_webhook_carries_no_image(self):
-        assert _attached(NotificationTarget.WEBHOOK, {"url": "https://h/x"}) is None
+    @pytest.mark.parametrize(
+        ("target", "config"),
+        [
+            (NotificationTarget.WEBHOOK, {"url": "https://h/x"}),
+            (NotificationTarget.BARK, {"device_key": "k"}),
+            (NotificationTarget.WECOM, {"url": "https://h/x"}),
+            (NotificationTarget.FEISHU, {"url": "https://h/x"}),
+            (NotificationTarget.DINGTALK, {"url": "https://h/x"}),
+        ],
+        ids=["webhook", "bark", "wecom", "feishu", "dingtalk"],
+    )
+    def test_a_message_that_cannot_hold_an_image_stays_text(self, target, config):
+        assert _attached(target, config) is None
+
+
+class TestPhotoMessage:
+    CONFIG = {"url": "https://wecom.test/x"}
+
+    def test_wecom_receives_the_photo_on_its_own(self):
+        text = render(NotificationTarget.WECOM, CONTEXT, self.CONFIG)
+
+        request = photo_message(NotificationTarget.WECOM, text, PHOTO)
+
+        assert request is not None
+        assert request.url == text.url
+        assert request.json == {
+            "msgtype": "image",
+            "image": {
+                "base64": base64.b64encode(PHOTO.content).decode(),
+                "md5": hashlib.md5(PHOTO.content, usedforsecurity=False).hexdigest(),
+            },
+        }
+
+    def test_wecom_receives_no_photo_over_its_limit(self):
+        text = render(NotificationTarget.WECOM, CONTEXT, self.CONFIG)
+        large = NotificationPhoto(b"x" * (WECOM_IMAGE_BYTES + 1), "image/jpeg", "a.jpg")
+
+        assert photo_message(NotificationTarget.WECOM, text, large) is None
+
+    def test_another_target_receives_no_second_message(self):
+        text = render(NotificationTarget.DISCORD, CONTEXT, self.CONFIG)
+
+        assert photo_message(NotificationTarget.DISCORD, text, PHOTO) is None
+
+
+class TestTakesPhoto:
+    def test_names_the_targets_a_photo_can_reach(self):
+        assert {target for target in NotificationTarget if takes_photo(target)} == {
+            NotificationTarget.WEBHOOK,
+            NotificationTarget.DISCORD,
+            NotificationTarget.TELEGRAM,
+            NotificationTarget.NTFY,
+            NotificationTarget.WECOM,
+        }

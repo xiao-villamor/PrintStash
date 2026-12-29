@@ -9,6 +9,12 @@ export const SOURCE_PROVIDERS = [
     path: /^\/(?:[a-z]{2}(?:-[a-z]{2,})?\/)?models\/(\d+)(?:-[^/]+)?\/?$/i,
   },
   {
+    code: "makerworld_cn",
+    label: "MakerWorld China",
+    hosts: ["makerworld.com.cn", "www.makerworld.com.cn"],
+    path: /^\/(?:[a-z]{2}(?:-[a-z]{2,})?\/)?models\/(\d+)(?:-[^/]+)?\/?$/i,
+  },
+  {
     code: "printables",
     label: "Printables",
     hosts: ["printables.com", "www.printables.com"],

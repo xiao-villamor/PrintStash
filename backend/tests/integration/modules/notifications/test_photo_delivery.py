@@ -3,6 +3,7 @@
 Deliveries go through the real outbox and Job; only the HTTP client is fake.
 """
 
+import base64
 import json
 from collections.abc import Callable
 from datetime import timedelta
@@ -38,12 +39,31 @@ CONFIGS = {
     NotificationTarget.DISCORD: {"url": "https://hooks.example/x"},
     NotificationTarget.TELEGRAM: {"bot_token": "1:A", "chat_id": "5"},
     NotificationTarget.NTFY: {"topic": "prints"},
+    NotificationTarget.BARK: {"device_key": "k"},
+    NotificationTarget.WECOM: {"url": "https://hooks.example/x"},
+    NotificationTarget.FEISHU: {"url": "https://hooks.example/x"},
+    NotificationTarget.DINGTALK: {"url": "https://hooks.example/x"},
 }
 WITH_IMAGE = [
     NotificationTarget.DISCORD,
     NotificationTarget.TELEGRAM,
     NotificationTarget.NTFY,
 ]
+TEXT_ONLY = [
+    NotificationTarget.BARK,
+    NotificationTarget.FEISHU,
+    NotificationTarget.DINGTALK,
+]
+ACCEPTED = {
+    NotificationTarget.BARK: {"code": 200},
+    NotificationTarget.WECOM: {"errcode": 0},
+    NotificationTarget.FEISHU: {"code": 0},
+    NotificationTarget.DINGTALK: {"errcode": 0},
+}
+
+
+def _has_photo(body: bytes) -> bool:
+    return jpeg_bytes() in body or base64.b64encode(jpeg_bytes()) in body
 
 
 class Receiver:
@@ -52,18 +72,19 @@ class Receiver:
     def __init__(self) -> None:
         self.bodies: list[bytes] = []
         self.photo_answer: Callable[[], httpx.Response] = lambda: httpx.Response(200)
+        self.text_answer: Callable[[], httpx.Response] = lambda: httpx.Response(200)
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         body = request.read()
         self.bodies.append(body)
-        return self.photo_answer() if jpeg_bytes() in body else httpx.Response(200)
+        return self.photo_answer() if _has_photo(body) else self.text_answer()
 
     def client(self, _target: PinnedTarget) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(self._answer))
 
     @property
     def pictured(self) -> list[bool]:
-        return [jpeg_bytes() in body for body in self.bodies]
+        return [_has_photo(body) for body in self.bodies]
 
 
 @pytest.fixture
@@ -164,6 +185,40 @@ class TestDeliveredPhoto:
 
         assert receiver.pictured == [True]
 
+    def test_wecom_receives_the_photo_after_the_text(
+        self, job, channel, announce, receiver, make_stored_print_photo, work_engine
+    ) -> None:
+        make_stored_print_photo(job)
+        channel(NotificationTarget.WECOM)
+        receiver.text_answer = lambda: httpx.Response(200, json={"errcode": 0})
+
+        announce()
+        work_engine.drain()
+
+        assert receiver.pictured == [False, True]
+
+    @pytest.mark.parametrize("target", TEXT_ONLY)
+    def test_a_target_that_takes_no_photo_receives_the_text(
+        self,
+        db_session,
+        job,
+        channel,
+        announce,
+        receiver,
+        make_stored_print_photo,
+        work_engine,
+        target,
+    ) -> None:
+        make_stored_print_photo(job)
+        channel(target)
+        receiver.text_answer = lambda: httpx.Response(200, json=ACCEPTED[target])
+
+        announce()
+        work_engine.drain()
+
+        assert receiver.pictured == [False]
+        assert _delivery(db_session).status is NotificationDeliveryStatus.SENT
+
     def test_a_webhook_receives_a_description_of_the_photo(
         self, job, channel, announce, receiver, make_stored_print_photo, work_engine
     ) -> None:
@@ -261,6 +316,49 @@ class TestDeliveredPhoto:
         assert receiver.pictured == [True, False]
         assert _delivery(db_session).status is NotificationDeliveryStatus.SENT
 
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            lambda: httpx.Response(200, json={"errcode": 45009}),
+            lambda: httpx.Response(500),
+            lambda: (_ for _ in ()).throw(httpx.ReadTimeout("slow")),
+        ],
+        ids=["rate-limit", "server-error", "timeout"],
+    )
+    def test_a_photo_wecom_refuses_never_repeats_the_text(
+        self,
+        db_session,
+        job,
+        channel,
+        announce,
+        receiver,
+        make_stored_print_photo,
+        work_engine,
+        answer,
+    ) -> None:
+        make_stored_print_photo(job)
+        channel(NotificationTarget.WECOM)
+        receiver.text_answer = lambda: httpx.Response(200, json={"errcode": 0})
+        receiver.photo_answer = answer
+
+        announce()
+        work_engine.drain()
+
+        assert receiver.pictured == [False, True]
+        assert _delivery(db_session).status is NotificationDeliveryStatus.SENT
+
+    def test_a_text_wecom_refuses_takes_no_photo_along(
+        self, job, channel, announce, receiver, make_stored_print_photo, work_engine
+    ) -> None:
+        make_stored_print_photo(job)
+        channel(NotificationTarget.WECOM)
+        receiver.text_answer = lambda: httpx.Response(200, json={"errcode": 93000})
+
+        announce()
+        work_engine.drain()
+
+        assert receiver.pictured == [False]
+
     def test_a_rate_limit_keeps_the_photo_for_the_next_attempt(
         self,
         db_session,
@@ -322,6 +420,16 @@ class TestWaitForPhoto:
         work_engine.drain()
 
         assert receiver.pictured == [False]
+
+    @pytest.mark.parametrize("target", TEXT_ONLY)
+    def test_a_target_that_takes_no_photo_never_waits_for_one(
+        self, db_session, channel, announce, target
+    ) -> None:
+        channel(target)
+
+        announce(photo_owed=True)
+
+        assert ensure_utc(_delivery(db_session).next_retry_at) <= utcnow()
 
     @pytest.mark.parametrize(
         ("include_photo", "photo_owed"), [(False, True), (True, False)]

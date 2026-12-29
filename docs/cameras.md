@@ -104,8 +104,10 @@ A notification channel sends the photo with print completed and print failed
 messages when **Include photo** is on. It is on for new channels and off for
 channels created before this option existed. The message waits up to 20 seconds
 for the photo, then goes out as text. Discord, Telegram and ntfy receive the
-picture. A webhook receives only its description, never the image. Telegram
-captions are limited to 1,024 characters, so a longer message goes out as text.
+picture, and WeCom receives it as a second message. A webhook receives only its
+description, never the image. Bark, Feishu and DingTalk receive only text and do
+not wait. Telegram captions are limited to 1,024 characters, so a longer message
+goes out as text. See [Notification channels](notifications.md).
 
 ## Did it come out well?
 

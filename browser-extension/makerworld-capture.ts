@@ -111,9 +111,10 @@ export function makerWorldCaptureFromMetadata(
   metadata: MakerWorldMetadataResponse,
   pageUrl: string,
   pageTitle?: string,
+  site: MakerWorldSite = MAKERWORLD,
 ): BrowserCaptureMessage {
   const base = buildBrowserCaptureMessage({
-    provider: "MakerWorld",
+    provider: site.label,
     pageUrl,
     pageTitle,
     sourceMetadata: metadata.source,
@@ -149,7 +150,26 @@ export const MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS = [
   "makerworld.bblmw.com",
 ] as const;
 
-export function isAllowedMakerWorldDownloadUrl(value: string): boolean {
+/** One of the two MakerWorld sites. They share a page shape, never accounts or model ids. */
+export interface MakerWorldSite {
+  label: "MakerWorld" | "MakerWorld China";
+  downloadHosts: readonly string[];
+}
+
+const MAKERWORLD: MakerWorldSite = {
+  label: "MakerWorld",
+  downloadHosts: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS,
+};
+
+export const MAKERWORLD_CHINA: MakerWorldSite = {
+  label: "MakerWorld China",
+  downloadHosts: ["makerworld.com.cn", "www.makerworld.com.cn", "makerworld.bblmw.cn"],
+};
+
+export function isAllowedMakerWorldDownloadUrl(
+  value: string,
+  site: MakerWorldSite = MAKERWORLD,
+): boolean {
   try {
     const parsed = new URL(value);
     return (
@@ -157,17 +177,17 @@ export function isAllowedMakerWorldDownloadUrl(value: string): boolean {
       !parsed.username &&
       !parsed.password &&
       !parsed.hash &&
-      (MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS as readonly string[]).includes(
-        parsed.hostname.toLowerCase(),
-      )
+      site.downloadHosts.includes(parsed.hostname.toLowerCase())
     );
   } catch {
     return false;
   }
 }
 
-function safeMakerWorldDownloadUrl(value: unknown): string | undefined {
-  return typeof value === "string" && isAllowedMakerWorldDownloadUrl(value) ? value : undefined;
+function safeMakerWorldDownloadUrl(value: unknown, site: MakerWorldSite): string | undefined {
+  return typeof value === "string" && isAllowedMakerWorldDownloadUrl(value, site)
+    ? value
+    : undefined;
 }
 
 function boundedText(value: unknown, maximum: number): string | undefined {
@@ -517,6 +537,7 @@ export function validateMakerWorldMetadataDto(
 export function validateMakerWorldResolvedLinks(
   selected: readonly MakerWorldPackageFile[],
   value: unknown,
+  site: MakerWorldSite = MAKERWORLD,
 ): MakerWorldResolvedLink[] {
   if (!selected.length || !Array.isArray(value))
     throw new Error("MakerWorld link mapping changed.");
@@ -527,7 +548,7 @@ export function validateMakerWorldResolvedLinks(
   for (const entry of value) {
     const item = record(entry);
     const id = item ? boundedId(item.id) : undefined;
-    const url = item ? safeMakerWorldDownloadUrl(item.url) : undefined;
+    const url = item ? safeMakerWorldDownloadUrl(item.url, site) : undefined;
     if (!id || !url || links.has(id) || !selectedIds.includes(id)) {
       throw new Error("MakerWorld link mapping changed.");
     }
@@ -637,6 +658,7 @@ export async function downloadMakerWorldCandidate({
   ensureOriginPermission = async () => {},
   signal,
   progress,
+  site = MAKERWORLD,
 }: {
   fetchImpl?: typeof fetch;
   candidate: MakerWorldPackageFile;
@@ -645,8 +667,9 @@ export async function downloadMakerWorldCandidate({
   ensureOriginPermission?: (origin: string) => Promise<void>;
   signal?: AbortSignal;
   progress?: ByteProgress;
+  site?: MakerWorldSite;
 }): Promise<BrowserCaptureFile> {
-  if (!safeMakerWorldDownloadUrl(link)) {
+  if (!safeMakerWorldDownloadUrl(link, site)) {
     throw makerWorldFileFailure(
       "MakerWorld returned an unsafe download link. Download the package normally, then attach it here.",
     );
@@ -676,7 +699,7 @@ export async function downloadMakerWorldCandidate({
       "MakerWorld could not provide the selected package. Download it normally, then attach it here.",
     );
   }
-  if (response.url && !safeMakerWorldDownloadUrl(response.url)) {
+  if (response.url && !safeMakerWorldDownloadUrl(response.url, site)) {
     throw makerWorldFileFailure(
       "MakerWorld redirected the selected package to an unsafe host. Download it normally, then attach it here.",
     );
@@ -934,13 +957,13 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
 export async function requestMakerWorldLinksInMainWorld(args: {
   endpoint: string;
   selectedIds: string[];
+  downloadHosts: readonly string[];
   maxResponseBytes: number;
 }): Promise<{ ok: boolean; links?: MakerWorldResolvedLink[]; code?: MakerWorldFailureCode }> {
   const maxResponseBytes = 512 * 1024;
   const maxDepth = 10;
   const maxNodes = 4096;
   const maxArrayItems = 256;
-  const allowedHosts = ["makerworld.com", "www.makerworld.com", "makerworld.bblmw.com"];
   const id = (value: unknown): string | undefined => {
     if (typeof value !== "string" && typeof value !== "number") return undefined;
     const result = String(value);
@@ -954,7 +977,7 @@ export async function requestMakerWorldLinksInMainWorld(args: {
         !parsed.username &&
         !parsed.password &&
         !parsed.hash &&
-        allowedHosts.includes(parsed.hostname.toLowerCase())
+        args.downloadHosts.includes(parsed.hostname.toLowerCase())
         ? parsed.toString()
         : undefined;
     } catch {
@@ -1070,18 +1093,18 @@ export function makerWorldFailureMessage(code: MakerWorldFailureCode | undefined
   }
 }
 
-async function discoverMakerWorld(page: ProviderPage, visible: VisiblePage) {
+async function discoverMakerWorld(site: MakerWorldSite, page: ProviderPage, visible: VisiblePage) {
   const draftPage = { url: page.url, title: visible.pageTitle };
   if (visible.challengeDetected) {
     return manualFileDraft(
-      "MakerWorld",
+      site.label,
       draftPage,
       makerWorldFailureMessage("challenge"),
       visible.jsonLd,
     );
   }
   const capture = buildBrowserCaptureMessage({
-    provider: "MakerWorld",
+    provider: site.label,
     pageUrl: page.url,
     pageTitle: visible.pageTitle,
     jsonLd: visible.jsonLd,
@@ -1089,7 +1112,7 @@ async function discoverMakerWorld(page: ProviderPage, visible: VisiblePage) {
   const sourceItemId = capture.source.source_item_id;
   if (!sourceItemId) {
     return manualFileDraft(
-      "MakerWorld",
+      site.label,
       draftPage,
       makerWorldFailureMessage("contract_changed"),
       visible.jsonLd,
@@ -1115,7 +1138,7 @@ async function discoverMakerWorld(page: ProviderPage, visible: VisiblePage) {
   }
   try {
     const metadata = validateMakerWorldMetadataDto(result.metadata, sourceItemId);
-    return makerWorldCaptureFromMetadata(metadata, page.url, visible.pageTitle);
+    return makerWorldCaptureFromMetadata(metadata, page.url, visible.pageTitle, site);
   } catch (error) {
     throw makerWorldFailure("makerworld_metadata_http", "contract_changed", {
       jsonLd: visible.jsonLd,
@@ -1126,11 +1149,12 @@ async function discoverMakerWorld(page: ProviderPage, visible: VisiblePage) {
 
 /** MakerWorld reads metadata and resolves package links in the signed-in tab. */
 export function makerWorldProvider(
+  site: MakerWorldSite = MAKERWORLD,
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
 ): ProviderAdapter<string> {
   return {
-    label: "MakerWorld",
-    discover: discoverMakerWorld,
+    label: site.label,
+    discover: (page, visible) => discoverMakerWorld(site, page, visible),
     async resolve(page, draft, selected) {
       if (!draft.source.source_item_id)
         throw makerWorldFailure("makerworld_links_failed", "contract_changed");
@@ -1140,6 +1164,7 @@ export function makerWorldProvider(
           {
             endpoint: `${new URL(page.url).origin}/api/v1/design-service/instance`,
             selectedIds: selected.map((candidate) => candidate.id),
+            downloadHosts: site.downloadHosts,
             maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
           },
         ],
@@ -1157,6 +1182,7 @@ export function makerWorldProvider(
             ...(candidate.sizeBytes === undefined ? {} : { sizeBytes: candidate.sizeBytes }),
           })),
           result.links,
+          site,
         );
       } catch (error) {
         throw makerWorldFailure("makerworld_links_failed", "contract_changed", { cause: error });
@@ -1176,6 +1202,7 @@ export function makerWorldProvider(
         link,
         signal: transfer.signal,
         progress: transfer.progress,
+        site,
       }),
   };
 }

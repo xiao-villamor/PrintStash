@@ -1125,7 +1125,7 @@
   "Watching gives near-real-time updates on local folders. Network folders (NAS over NFS/SMB) don't deliver file events, so they fall back to the schedule above.": "監視を有効にすると、ローカルフォルダーの変更をほぼリアルタイムで反映します。NAS上のNFS/SMBなどのネットワークフォルダーはファイルイベントを通知しないため、上記のスケジュールで確認します。",
   "Add a mounted folder or connect remote storage to index existing models without copying them into the Vault.": "マウント済みフォルダーを追加するかリモートストレージに接続して、保管庫にコピーせずに既存モデルをインデックスします。",
   "Add a channel to start receiving print and printer alerts.": "チャンネルを追加して、プリントとプリンターの通知を受け取ります。",
-  "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.": "プリントやプリンターのイベントをWebhook、Discord、Telegram、ntfyで通知します。",
+  "Send print and printer alerts to the apps you use.": "プリントとプリンターの通知を、お使いのアプリに送ります。",
   "Only an administrator can manage notification channels.": "通知チャンネルを管理できるのは管理者のみです。",
   "Track filament inventory and per-print consumption with a self-hosted Spoolman instance. Off by default.": "セルフホストのSpoolmanを使って、フィラメント在庫とプリントごとの消費量を記録します。既定では無効です。",
   "Only an administrator can configure Spoolman.": "Spoolmanを設定できるのは管理者のみです。",

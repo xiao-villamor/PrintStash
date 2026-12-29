@@ -10,8 +10,8 @@ from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
-from tests.factories import build_notification_channel, build_system_config
-from tests.factories.migration_rows import orm_writable
+from tests.factories import build_system_config
+from tests.factories.migration_rows import orm_writable, seed_schema_row
 
 PREVIOUS = "7af8bb13c174"
 REVISION = "c9852ff533ee"
@@ -36,8 +36,15 @@ def legacy_notification_url(request, tmp_path):
     try:
         with orm_writable(engine), Session(engine) as session:
             build_system_config(session, currency="EUR", notifications_enabled=True)
-            build_notification_channel(
-                session, name="Preserved", events=["print_completed"]
+        with engine.begin() as connection:
+            seed_schema_row(
+                connection,
+                "notification_channels",
+                name="Preserved",
+                target="WEBHOOK",
+                enabled=True,
+                config_json="{}",
+                events_json='["print_completed"]',
             )
     finally:
         engine.dispose()

@@ -18,9 +18,8 @@ from app.db.models import (
     PrintVerdict,
 )
 from tests.containers import fresh_postgres_database
-from tests.factories import build_notification_channel
 from tests.factories.analytics import build_statistics_vault
-from tests.factories.migration_rows import orm_writable
+from tests.factories.migration_rows import orm_writable, seed_schema_row
 
 _PREVIOUS = "39a518949a92"
 _REVISION = "af7786d70197"
@@ -62,7 +61,15 @@ def previous_vault(request, tmp_path):
     engine = create_engine(url)
     with orm_writable(engine, seed_printers=True), Session(engine) as session:
         job_id = build_statistics_vault(session).manual.id
-        build_notification_channel(session, name="Workshop")
+    with engine.begin() as connection:
+        seed_schema_row(
+            connection,
+            "notification_channels",
+            name="Workshop",
+            target="WEBHOOK",
+            config_json="{}",
+            events_json="[]",
+        )
     yield config, engine, job_id
     engine.dispose()
 

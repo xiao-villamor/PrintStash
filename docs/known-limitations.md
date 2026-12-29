@@ -322,7 +322,9 @@ for published builds.
 
 - Notifications are opt-in, off by default, and superuser-managed.
 - Channels cover printer, print, print request, storage and Statistics events,
-  delivered to generic webhooks, Discord, Telegram, or ntfy.
+  delivered to generic webhooks, Discord, Telegram, ntfy, Bark, WeCom, Feishu
+  or DingTalk. Bark, Feishu and DingTalk receive no photos. Bark and the WeCom,
+  Feishu and DingTalk robots have not been checked against the real services.
 - Channel secrets (webhook URLs, bot tokens, signing secrets) are encrypted at
   rest in the database, like the other configured secrets, and read APIs mask
   them. Keep your install on a trusted network.
@@ -390,6 +392,8 @@ for published builds.
   while the extension can transfer selected individual files from an active
   page. Cults credentials provide metadata only and do not enable
   automatic file acquisition.
+- Capture from makerworld.com.cn follows the international site's pages and has
+  not been checked against the live Chinese site.
 - Browser staging is temporary. A review item whose staged browser upload is no
   longer available fails with `staging_expired` and must be captured again.
 - URL captures are limited to supported providers, direct files, and safe

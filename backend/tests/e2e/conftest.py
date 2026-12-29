@@ -74,6 +74,13 @@ class Fakes:
         return f"{self.base_url}/ntfy"
 
     @property
+    def bark_server(self) -> str:
+        return f"{self.base_url}/bark"
+
+    def robot_url(self, target: str) -> str:
+        return f"{self.base_url}/robot/{target}"
+
+    @property
     def webhook_url(self) -> str:
         return f"{self.base_url}/webhook"
 

@@ -31,6 +31,40 @@ gateway runs as its own reserved user (`10002`), which cannot read `/data`, so
 `PUID` and `PGID` cannot be `10002`, and the container must start as root.
 If any process exits, the container exits and Compose restarts it.
 
+## Download through a mirror
+
+The image is published only on `ghcr.io`, which is slow or unreachable from some
+networks. Docker's `registry-mirrors` setting does not help: it applies only to
+Docker Hub. If you have a mirror of GHCR that you trust, put its address in front
+of the image name in `.env`:
+
+```dotenv
+PRINTSTASH_IMAGE=<mirror-host>/xiao-villamor/printstash
+```
+
+A mirror can serve a different image than the one published. To make Docker
+refuse it, add the digest to the version. Copy it from the
+[package page](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
+on GitHub, not from the mirror:
+
+```dotenv
+PRINTSTASH_VERSION=<version>@sha256:<digest>
+```
+
+Then run `docker compose pull && docker compose up -d`. PrintStash does not run or
+recommend any mirror.
+
+Without a mirror, download the image on a computer that reaches GHCR and copy it
+over. Both computers need the same processor type, or name the server's type with
+`--platform linux/amd64` or `--platform linux/arm64`:
+
+```bash
+docker pull ghcr.io/xiao-villamor/printstash:<version>
+docker save -o printstash.tar ghcr.io/xiao-villamor/printstash:<version>
+# on the server
+docker load -i printstash.tar
+```
+
 ## Images from a fork or a local build
 
 To use an image published from your fork, set these optional values in `.env`:
@@ -182,7 +216,7 @@ These are the only optional variables already wired into the default `docker-com
 | --- | --- | --- |
 | `PRINTSTASH_HTTP_PORT` | `3000` | Web port on the Docker host. |
 | `PRINTSTASH_VERSION` | `latest` | Image tag. |
-| `PRINTSTASH_IMAGE` | `ghcr.io/xiao-villamor/printstash` | Image name, for a fork or a local build. |
+| `PRINTSTASH_IMAGE` | `ghcr.io/xiao-villamor/printstash` | Image name, for a fork, a local build or [a mirror](#download-through-a-mirror). |
 
 For example, put this in `.env` beside the downloaded Compose file:
 
