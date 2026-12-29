@@ -72,6 +72,7 @@ class CameraCatalog(BaseModel):
     role: CameraRole
     can_configure_source: bool
     gateway_configured: bool
+    chamber_available: bool
     sources_enabled: bool
     cameras: list[CameraRead]
 
