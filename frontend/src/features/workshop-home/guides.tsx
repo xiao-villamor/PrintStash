@@ -105,18 +105,20 @@ function GuideRow({
   );
 }
 
-/** Backups run on this computer without another choice, so one press is enough. */
 function StartBackups({ config }: { config: VaultConfigRead }) {
   const { t } = useI18n();
   const command = useVaultConfigCommand();
-  const start = () =>
-    command
-      .mutateAsync({
+  async function start() {
+    try {
+      await command.mutateAsync({
         session: getSessionVersion(),
         base: config,
         payload: { automatic_backups_enabled: true },
-      })
-      .catch((error: unknown) => toast.error(error));
+      });
+    } catch (error) {
+      toast.error(error);
+    }
+  }
   return (
     <Button size="sm" variant="outline" loading={command.isPending} onClick={() => void start()}>
       {t("workshop.setup.backupsAction")}

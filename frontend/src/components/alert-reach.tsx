@@ -17,7 +17,6 @@ import type { NotificationChannel, NotificationEvent } from "@/types";
 
 interface Alert {
   event: NotificationEvent;
-  /** `null` for an event that no printer raises. */
   printer: number | null;
 }
 
@@ -60,9 +59,9 @@ function ChooseChannel({ event, printer }: Alert) {
     ({ enabled, printer_ids }) =>
       enabled && (!printer_ids?.length || (printer !== null && printer_ids.includes(printer))),
   );
-  if (channels.length !== 1) return <OpenChannels />;
-  const [channel] = channels as [NotificationChannel];
-  async function send() {
+  const [channel, another] = channels;
+  if (!channel || another) return <OpenChannels />;
+  async function send(channel: NotificationChannel) {
     setSending(true);
     try {
       await commands.update(
@@ -79,7 +78,7 @@ function ChooseChannel({ event, printer }: Alert) {
     }
   }
   return (
-    <Button size="sm" variant="outline" loading={sending} onClick={() => void send()}>
+    <Button size="sm" variant="outline" loading={sending} onClick={() => void send(channel)}>
       {t("alertReach.send", { channel: channel.name })}
     </Button>
   );

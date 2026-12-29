@@ -142,7 +142,8 @@ def _job_item(
     return PrintJobRead(
         display_name=job_names.display_name(job, file),
         stock_held=stock_held,
-        **(review or {}),
+        review=review["review"] if review is not None else None,
+        can_review=review is not None and review["can_review"],
         feed_assignment=[
             FeedAssignmentRead(**row.model_dump()) for row in selections or []
         ],
