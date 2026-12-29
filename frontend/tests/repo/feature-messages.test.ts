@@ -8,6 +8,7 @@ import { SUPPORTED_LOCALES } from "@/lib/locale";
 
 const DIRECTORIES = [
   "src/components/settings/notification-targets/messages",
+  "src/features/printers/bambu/messages",
   "src/features/printers/observed/messages",
 ];
 const CATALOGS = DIRECTORIES.flatMap((directory) =>

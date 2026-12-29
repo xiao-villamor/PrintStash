@@ -36,6 +36,7 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
+import { PrinterFileDownload } from "@/features/printers/bambu";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
 import {
   finishPhotoOf,
@@ -398,29 +399,33 @@ function SelectedFileActions({
             <Link href={`/models/${file.model_id}`}>{uiText("Open Model")}</Link>
           </Button>
         )}
-        {printer.provider !== "bambu_lan" && (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => onDelete(file)}
-            loading={deletingId === file.id}
-            disabled={
-              !printer.access.can_admin ||
-              printer.provider !== "moonraker" ||
-              selectionBusy ||
-              active ||
-              deletionBlockReason != null
-            }
-            title={
-              active
-                ? uiText("Cannot delete active print file")
-                : (authBlockReason ?? deletionBlockReason ?? uiText("Delete this printer file"))
-            }
-          >
-            {uiText("Delete")}
-          </Button>
+        {printer.provider === "bambu_lan" && printer.access.can_admin && (
+          <PrinterFileDownload file={file} disabled={selectionBusy} />
         )}
+        <Button
+          size="sm"
+          variant="danger"
+          onClick={() => onDelete(file)}
+          loading={deletingId === file.id}
+          disabled={
+            !printer.access.can_admin ||
+            (printer.provider !== "moonraker" && printer.provider !== "bambu_lan") ||
+            selectionBusy ||
+            active ||
+            deletionBlockReason != null
+          }
+          title={
+            active
+              ? uiText("Cannot delete active print file")
+              : (authBlockReason ?? deletionBlockReason ?? uiText("Delete this printer file"))
+          }
+        >
+          {uiText("Delete")}
+        </Button>
       </div>
+      {printer.provider === "bambu_lan" && deletionBlockReason && (
+        <p className="mt-2 text-xs text-muted-foreground">{deletionBlockReason}</p>
+      )}
       {startBlockReason && (
         <p id={startBlockReasonId} className="mt-2 text-xs text-muted-foreground">
           {startBlockReason}

@@ -264,6 +264,11 @@ export function PrinterCurrentWork({
           />
         </div>
       )}
+      {activeState && availability.readOnly && (
+        <p className="break-words text-xs text-muted-foreground">
+          {knownUiText("bambu_developer_mode_off")}
+        </p>
+      )}
       <CommandReceipt receipt={commands.receipts.job} pending={commands.pending === "job"} />
       {activeState && (
         <PrintProgress

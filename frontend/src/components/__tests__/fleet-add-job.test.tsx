@@ -138,6 +138,50 @@ describe("Fleet Add to queue", () => {
       ).toBe(true),
     );
   });
+  it("queues a sliced plate with the options someone chose", async () => {
+    const bambu = aPrinter({
+      id: 8,
+      name: "Workshop",
+      provider: "bambu_lan",
+      start_options: ["bed_levelling", "timelapse"],
+    });
+    const app = setup(
+      {
+        "GET /api/v1/models/1": json({
+          ...model,
+          files: [{ ...file, original_filename: "bracket.gcode.3mf" }],
+        }),
+        "GET /api/v1/files/7/gcode-plates": json({
+          plates: [1, 2],
+          identities: [],
+          plate_metadata: [],
+        }),
+        "GET /api/v1/printers/8/material-state": json({
+          printer_id: 8,
+          updated_at: null,
+          provider_sync_enabled: true,
+          slots: [],
+          tools: [],
+        }),
+      },
+      [bambu],
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: "Plate 2" }));
+    await userEvent.selectOptions(await screen.findByLabelText("Bed leveling"), "Off");
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() =>
+      expect(
+        app
+          .requestsWithMethod("POST")
+          .filter(({ url }) => url.endsWith("/fleet/queue"))
+          .map(({ body }) => JSON.parse(body).start_options),
+      ).toEqual([{ bed_levelling: false }]),
+    );
+  });
+
   it("selects a revision from an additional real cursor page", async () => {
     const app = setup({
       "GET /api/v1/models/page": (url) =>

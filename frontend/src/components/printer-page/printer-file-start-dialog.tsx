@@ -36,7 +36,7 @@ function FeedChoice({ plates, feeds }: Pick<PrinterFileStart, "plates" | "feeds"
 
 /** Which loaded filament each colour of a sliced project prints with. */
 export function PrinterFileStartDialog({
-  fileStart: { target, blockReason, startingId, plates, feeds, dismiss, confirm },
+  fileStart: { target, blockReason, startingId, plates, feeds, startOptions, dismiss, confirm },
 }: {
   fileStart: PrinterFileStart;
 }) {
@@ -66,7 +66,10 @@ export function PrinterFileStartDialog({
         )
       }
     >
-      <FeedChoice plates={plates} feeds={feeds} />
+      <div className="grid gap-4">
+        <FeedChoice plates={plates} feeds={feeds} />
+        {startOptions.field}
+      </div>
       {blockReason && (
         <p id={blockReasonId} className="mt-3 text-sm text-warning">
           {blockReason}

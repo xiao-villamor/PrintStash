@@ -17,6 +17,10 @@
   border-bottom: 1px solid var(--border);
 }
 
+.printer-explorer-toolbar:last-child {
+  border-bottom: 0;
+}
+
 .printer-explorer-header {
   justify-content: space-between;
 }

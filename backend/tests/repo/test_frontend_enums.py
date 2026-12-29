@@ -16,7 +16,10 @@ from pathlib import Path
 import pytest
 from printstash_core.printers import PrintStage
 from printstash_core.printers.bambu_ams import AmsModel
+from printstash_core.printers.bambu_device import SpeedProfile
 from printstash_core.printers.bambu_faults import FaultCause, FaultPart, FaultSeverity
+from printstash_core.printers.bambu_start_options import StartOption
+from printstash_core.printers.bambu_storage import CardFolder
 
 from app.db.models import (
     DerivativeKind,
@@ -71,6 +74,10 @@ class TestUnions:
         "enum", [PrintStage, AmsModel, FaultSeverity, FaultPart, FaultCause], ids=str
     )
     def test_lists_exactly_what_a_printer_reports(self, enum: type[Enum]) -> None:
+        assert _union(enum.__name__, PRINTERS_TS) == {member.value for member in enum}
+
+    @pytest.mark.parametrize("enum", [StartOption, SpeedProfile, CardFolder], ids=str)
+    def test_lists_exactly_what_a_printer_can_be_asked(self, enum: type[Enum]) -> None:
         assert _union(enum.__name__, PRINTERS_TS) == {member.value for member in enum}
 
     @pytest.mark.parametrize("enum", [NotificationTarget, NotificationFailure], ids=str)

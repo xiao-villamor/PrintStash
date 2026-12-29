@@ -6,6 +6,7 @@ import {
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useProjectFeeds } from "@/components/project-feed-picker";
+import { useStartOptions } from "@/features/printers/bambu/use-start-options";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import {
   skipToken,
@@ -282,14 +283,15 @@ function AddJobForm({
     requestedPrinterId === null
       ? (targets.find((printer) => printer.is_default) ?? targets[0])
       : targets.find((printer) => printer.id === requestedPrinterId);
+  const manualTarget = effectiveStrategy === "manual" ? target : undefined;
+  const feedTargets =
+    manualTarget?.provider === "bambu_lan" && repeatedPlate != null ? [manualTarget] : [];
   const feeds = useProjectFeeds(
     `${file?.id}/${repeatedPlate}`,
-    effectiveStrategy === "manual" && target?.provider === "bambu_lan" && repeatedPlate != null
-      ? [target]
-      : [],
+    feedTargets,
     repeatedPlate == null ? [] : (plates.data?.filaments_by_plate?.[repeatedPlate] ?? []),
   );
-  const manualTarget = effectiveStrategy === "manual" ? target : undefined;
+  const startOptions = useStartOptions(`${file?.id}/${repeatedPlate}`, feedTargets);
   const spoolPlan = useSpoolPlan({
     session,
     canReadSpools: administrator,
@@ -318,6 +320,7 @@ function AddJobForm({
             feeds.assignments[manualTarget.id]?.length && {
               feed_assignment: feeds.assignments[manualTarget.id],
             }),
+          start_options: startOptions.of(manualTarget?.id),
           priority,
           compatibility_policy: policy,
           ...spoolPlan.payload,
@@ -622,6 +625,7 @@ function AddJobForm({
             </>
           )}
           {feeds.fields}
+          {startOptions.field}
           {spoolPlan.checkingPrevious && (
             <p role="status" className="text-sm text-muted-foreground">
               {uiText("spoolman.repeat.checking")}
