@@ -507,6 +507,7 @@ class TestQueryStatus:
                     "print_stats": {
                         "state": "printing",
                         "filename": "cube.gcode",
+                        "short_filename": None,
                         "message": "",
                         "print_duration": 120,
                         "remaining_minutes": 6,

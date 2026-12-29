@@ -616,7 +616,18 @@ class OctoPrintClient:
         return cls._normalize_status(printer, payload, push=True)
 
     @staticmethod
-    def _event_status(event: Mapping[str, Any]) -> dict[str, Any] | None:
+    def _ending(filename: str, state: str) -> dict[str, Any]:
+        """How a print ended. OctoPrint sends no event for one it lost while paused."""
+        return {
+            "print_stats": {
+                "state": state,
+                "filename": filename,
+                "remaining_minutes": None,
+            }
+        }
+
+    @classmethod
+    def _event_status(cls, event: Mapping[str, Any]) -> dict[str, Any] | None:
         kind = event.get("type")
         payload = event.get("payload")
         payload = payload if isinstance(payload, Mapping) else {}
@@ -626,13 +637,7 @@ class OctoPrintClient:
         filename = payload.get("path") or payload.get("name")
         if state is None or not isinstance(filename, str) or not filename:
             return None
-        return {
-            "print_stats": {
-                "state": state,
-                "filename": filename,
-                "remaining_minutes": None,
-            }
-        }
+        return cls._ending(filename, state)
 
     async def _subscribe_push(
         self,
@@ -645,6 +650,7 @@ class OctoPrintClient:
                 self._push_url(), max_size=4 * 1024 * 1024
             ) as websocket:
                 await websocket.send(json.dumps({"auth": auth}))
+                printing: str | None = None
                 while stop_event is None or not stop_event.is_set():
                     try:
                         raw = await asyncio.wait_for(
@@ -668,12 +674,23 @@ class OctoPrintClient:
                         payload = message.get(key)
                         if isinstance(payload, Mapping):
                             status = self._push_status(payload)
+                            stats = status.get("print_stats", {})
+                            if printing and stats.get("state") == "shutdown":
+                                await on_status(self._ending(printing, "error"))
+                            if "state" in stats:
+                                active = stats["state"] in ("printing", "paused")
+                                printing = (
+                                    stats.get("filename") or printing
+                                    if active
+                                    else None
+                                )
                             if status:
                                 await on_status(status)
                     event = message.get("event")
                     if isinstance(event, Mapping):
                         status = self._event_status(event)
                         if status is not None:
+                            printing = None
                             await on_status(status)
         except InvalidHandshake as exc:
             # No push endpoint behind this address (a proxy, an old server).
