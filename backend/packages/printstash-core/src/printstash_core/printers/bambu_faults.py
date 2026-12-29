@@ -140,12 +140,16 @@ class FaultReader:
     """Keep the faults of one printer, whose two sources arrive separately."""
 
     def __init__(self) -> None:
-        self._health: list[dict[str, str | None]] = []
+        self._health: list[dict[str, str | None]] | None = None
         self._maintenance: list[dict[str, str]] = []
         self._error: dict[str, str | None] | None = None
 
     def follow(self, report: Mapping[str, object]) -> dict[str, object]:
-        """The ``faults`` section this report settles, or nothing."""
+        """The ``faults`` section this report settles, or nothing.
+
+        A print without an error does not prove that there are no faults. That takes
+        a list, or the end of the only error the printer gave.
+        """
         listed = report.get("hms")
         if not isinstance(listed, list) and "print_error" not in report:
             return {}
@@ -159,7 +163,11 @@ class FaultReader:
                 for code in asked
                 if code in _MAINTENANCE
             ]
+        known = self._health is not None or self._error is not None
         if "print_error" in report:
             self._error = _print_error(report["print_error"])
-        active = [self._error, *self._health] if self._error else list(self._health)
+        if not known and self._error is None:
+            return {}
+        health = self._health or []
+        active = [self._error, *health] if self._error else list(health)
         return {"faults": {"active": active, "maintenance": list(self._maintenance)}}

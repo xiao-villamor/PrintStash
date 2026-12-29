@@ -209,8 +209,8 @@ class TestFaults:
     @pytest.mark.parametrize(
         "report",
         [
-            {"print_error": 0x0300400C},
-            {"print_error": 0},
+            {"print_error": 0x0300400C, "hms": []},
+            {"print_error": 0, "hms": []},
             {"hms": [{"attr": 0x0C000300, "code": 0x0003000B}]},
             {"hms": ["broken", {"attr": "x"}, {}]},
         ],
@@ -252,6 +252,15 @@ class TestFaults:
         faults = _read({"hms": [{"attr": attribute, "code": number}]})[0]["faults"]
 
         assert (len(faults["active"]), faults["maintenance"]) == (1, [])
+
+    def test_a_printer_that_lists_no_faults_is_not_said_to_have_none(self):
+        """Only its own list shows that what stopped the last print is gone."""
+        [status] = _read({"gcode_state": "FAILED", "print_error": 0})
+
+        assert "faults" not in status
+
+    def test_a_cleared_print_error_is_gone_without_a_list(self):
+        assert _faults({"print_error": 0x03008003}, {"print_error": 0}) == []
 
     def test_a_print_error_never_becomes_maintenance(self):
         faults = _read({"print_error": 0x05010400})[0]["faults"]
