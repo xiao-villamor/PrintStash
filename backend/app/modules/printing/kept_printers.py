@@ -66,7 +66,7 @@ def starts(session: Session, now: datetime) -> dict[int, datetime]:
         )
         .group_by(printer_id)
     )
-    return {int(printer): at for printer, at in rows}
+    return {int(printer): at for printer, at in rows if at is not None}
 
 
 def _estimates(
