@@ -23,6 +23,7 @@ import { formatBytes, formatNumber, timeAgo } from "@/lib/format";
 import { artifactOutcomesOptions } from "@/lib/queries/artifact-outcomes";
 import { useGcodePlates } from "@/lib/queries/file-plates";
 import { useFileReading } from "@/lib/queries/file-reading";
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import { toast } from "@/lib/toast";
 import {
   FileRead,
@@ -61,14 +62,15 @@ function RevisionResults({ fileId, jobs }: { fileId: number; jobs: ModelPrintJob
   if (jobs === null) return <span className="text-muted-foreground">{uiText("Not recorded")}</span>;
   const results = new Map<
     string,
-    { printer: string; state: ModelPrintJobRead["state"]; count: number }
+    { printer: string; state: ModelPrintJobRead["state"] | "unknown"; count: number }
   >();
   for (const job of jobs) {
     if (job.file_id !== fileId) continue;
-    const key = JSON.stringify([job.printer_name, job.state]);
+    const state = hasUnknownOutcome(job) ? "unknown" : job.state;
+    const key = JSON.stringify([job.printer_name, state]);
     const row = results.get(key);
     if (row) row.count++;
-    else results.set(key, { printer: job.printer_name, state: job.state, count: 1 });
+    else results.set(key, { printer: job.printer_name, state, count: 1 });
   }
   return results.size ? (
     <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -80,7 +82,10 @@ function RevisionResults({ fileId, jobs }: { fileId: number; jobs: ModelPrintJob
             : result.state === "failed"
               ? uiText("modelDetail.failedPrints", { count: result.count })
               : uiText("modelDetail.printStateCount", {
-                  status: PRINT_JOB_PRESENTATION[result.state].label,
+                  status:
+                    result.state === "unknown"
+                      ? uiText("Print outcome unknown")
+                      : PRINT_JOB_PRESENTATION[result.state].label,
                   count: formatNumber(result.count),
                 })}
         </span>
