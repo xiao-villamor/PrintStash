@@ -42,7 +42,6 @@ export interface SetupStatus {
   preview_appearance?: PreviewAppearance;
   preview_mode?: PreviewMode;
   telemetry_sampling?: SetupTelemetryStatus;
-  /** The detection model this installation can run. Absent when it cannot. */
   failure_model?: SetupFailureModel;
   configured_at?: string | null;
 }

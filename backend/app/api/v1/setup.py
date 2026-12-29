@@ -40,6 +40,7 @@ from app.modules.derivatives.policy import (
 )
 from app.modules.identity.auth import create_access_token
 from app.modules.printing.failure_alerts.model import release as failure_model
+from app.modules.printing.failure_alerts.model import requests as failure_model_requests
 from app.schemas.setup import (
     SetupCheckResponse,
     SetupFailureModel,
@@ -259,6 +260,8 @@ def complete_setup(
     setup_session.require_origin(request)
     setup_bootstrap.require_open(session)
     setup_session.verify(request)
+    if body.watch_prints:
+        failure_model_requests.require_available()
     try:
         setup_bootstrap.lock_installation(session)
         ownership = setup_bootstrap.claim(session, body)
@@ -267,6 +270,9 @@ def complete_setup(
         raise
     user = ownership.user
     user_id = stored_id(user)
+    if body.watch_prints:
+        failure_model_requests.request(session, user_id)
+        session.commit()
     token = create_access_token(
         user_id, user.username, scope="admin", auth_version=user.auth_version
     )

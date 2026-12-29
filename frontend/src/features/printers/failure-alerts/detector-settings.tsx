@@ -183,7 +183,6 @@ function DetectorForm({
   publicUrl: string | null;
   note: string | undefined;
   onSaved: () => void;
-  /** Absent while the form is the only thing to fill in. */
   onCancel: (() => void) | undefined;
   onRemove: () => void;
 }) {

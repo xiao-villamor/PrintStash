@@ -56,7 +56,6 @@ export function SetupReview({
   appearance: PreviewAppearance;
   previewMode: PreviewMode;
   telemetry: SetupTelemetrySampling;
-  /** Undefined when this installation has no detection model to offer. */
   watchPrints: boolean | undefined;
   busy: boolean;
   onEdit: (step: Exclude<SetupStep, "review">) => void;

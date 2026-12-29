@@ -44,7 +44,6 @@ export interface FailureModel {
 
 export interface FailureDetectorState {
   detector: FailureDetector | null;
-  /** Null when this image cannot run a model. */
   model: FailureModel | null;
   public_url: string | null;
 }

@@ -19,14 +19,12 @@ from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.db.models import SystemConfig, User
-from app.db.stored_ids import stored_id
 from app.modules.administration import runtime_config, setup_policy, setup_storage
 from app.modules.analytics.telemetry_sampling import (
     UpdateTelemetrySampling,
     update_sampling,
 )
 from app.modules.identity.auth import hash_password
-from app.modules.printing.failure_alerts.model import requests as failure_model
 from app.schemas.setup import SetupPreviewMode, SetupRequest
 
 logger = get_logger(__name__)
@@ -84,8 +82,6 @@ def claim(session: Session, request: SetupRequest) -> Ownership:
 
     The caller holds :func:`lock_installation`.
     """
-    if request.watch_prints:
-        failure_model.require_available()
     prepared = setup_storage.prepare(request, session, provision=True)
     setup_storage.persist_choice(session, request, prepared)
     user, config = _stage_owner(session, request)
@@ -108,9 +104,6 @@ def claim(session: Session, request: SetupRequest) -> Ownership:
                 interval=request.telemetry_sampling.interval,
             ),
         )
-    if request.watch_prints:
-        session.flush()
-        failure_model.request(session, stored_id(user))
     session.commit()
     session.refresh(user)
     # Runtime activation is part of the recoverable preparation below.
