@@ -26,6 +26,7 @@ import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -1467,6 +1468,49 @@ class TestPrintCommands:
 
         assert getattr(refusal.value, "code", None) == "printer_busy"
         assert macro.sent == ["/printer/print/cancel"]
+
+    @pytest.mark.asyncio
+    async def test_a_caller_that_gives_up_leaves_the_macro_running(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = SimpleNamespace(monotonic=lambda: 1000.0)
+        monkeypatch.setattr(moonraker, "time", clock)
+        macro = _HeldMacro()
+        client = _client(macro)
+        try:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.05):
+                    await client.cancel()
+            with pytest.raises(MoonrakerError) as refusal:
+                await client.home((MotionAxis.X,))
+            with pytest.raises(MoonrakerError) as start:
+                await client.start("next.gcode")
+            with pytest.raises(MachineControlError) as measurement:
+                await client.measure_bed()
+            clock.monotonic = lambda: 1120.0
+            assert await client.run_gcode("M105") == {"result": "ok"}
+        finally:
+            await client.aclose()
+
+        assert getattr(refusal.value, "code", None) == "printer_command_in_progress"
+        assert getattr(start.value, "code", None) == "printer_busy"
+        assert measurement.value.reason is MachineControlConflict.BUSY
+        assert macro.sent == ["/printer/print/cancel", "/printer/gcode/script"]
+
+    @pytest.mark.asyncio
+    async def test_a_caller_that_gives_up_before_its_turn_holds_nothing(self) -> None:
+        macro = _HeldMacro()
+        client = _client(macro)
+        try:
+            async with client._command_lock():
+                with pytest.raises(TimeoutError):
+                    async with asyncio.timeout(0.05):
+                        await client.cancel()
+            assert await client.run_gcode("M105") == {"result": "ok"}
+        finally:
+            await client.aclose()
+
+        assert macro.sent == ["/printer/gcode/script"]
 
     @pytest.mark.asyncio
     async def test_a_command_in_flight_holds_no_other_printer(self) -> None:

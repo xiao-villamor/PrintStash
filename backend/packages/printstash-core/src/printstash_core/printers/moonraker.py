@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import re
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -198,7 +199,8 @@ _COMMAND_LOCKS: WeakValueDictionary[
     tuple[asyncio.AbstractEventLoop, str], asyncio.Lock
 ] = WeakValueDictionary()
 
-_PRINT_COMMANDS_RUNNING: dict[str, object] = {}
+_PRINT_COMMANDS_RUNNING: dict[str, float] = {}
+"""The monotonic time until which each printer can be running a print command."""
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -682,12 +684,18 @@ class MoonrakerClient:
         return await self.cancel_print()
 
     async def _print_command(self, path: str) -> dict[str, Any]:
-        """Send one command that Moonraker answers when its macro has ended."""
-        command = object()
-        if _PRINT_COMMANDS_RUNNING.setdefault(self.base_url, command) is not command:
+        """Send one command that Moonraker answers when its macro has ended.
+
+        The macro goes on when the caller stops waiting for it, so the printer
+        stays taken for as long as an answer would have been awaited.
+        """
+        if self._print_command_running():
             raise _CommandInProgress()
+        _PRINT_COMMANDS_RUNNING[self.base_url] = math.inf
+        answer_due = running_until = 0.0
         try:
             async with self._command_lock():
+                answer_due = time.monotonic() + _PRINT_COMMAND_TIMEOUT
                 return await self._request(
                     "POST",
                     path,
@@ -699,11 +707,14 @@ class MoonrakerClient:
             if error.status_code is not None and error.status_code < 500:
                 raise
             raise _CommandUnconfirmed() from error
+        except asyncio.CancelledError:
+            running_until = answer_due
+            raise
         finally:
-            del _PRINT_COMMANDS_RUNNING[self.base_url]
+            _PRINT_COMMANDS_RUNNING[self.base_url] = running_until
 
     def _print_command_running(self) -> bool:
-        return self.base_url in _PRINT_COMMANDS_RUNNING
+        return time.monotonic() < _PRINT_COMMANDS_RUNNING.get(self.base_url, 0.0)
 
     @asynccontextmanager
     async def _control(self) -> AsyncGenerator[None]:
@@ -1180,7 +1191,7 @@ class MoonrakerClient:
 
     async def measure_bed(self) -> dict[str, Any]:
         lock = self._command_lock()
-        if lock.locked():
+        if lock.locked() or self._print_command_running():
             raise MachineControlError(MachineControlConflict.BUSY)
         async with lock:
             try:
