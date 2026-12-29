@@ -53,9 +53,10 @@ def _discord(request: OutboundRequest, photo: NotificationPhoto) -> OutboundRequ
 def _telegram(
     request: OutboundRequest, photo: NotificationPhoto
 ) -> OutboundRequest | None:
-    message = cast("dict[str, str]", request.json)
+    message = cast("dict[str, Any]", request.json)
     if len(message["text"]) > TELEGRAM_CAPTION_LIMIT:
         return None
+    markup = message.get("reply_markup")
     return replace(
         request,
         url=request.url.removesuffix("/sendMessage") + "/sendPhoto",
@@ -65,6 +66,7 @@ def _telegram(
             "chat_id": message["chat_id"],
             "caption": message["text"],
             "parse_mode": message["parse_mode"],
+            **({"reply_markup": json.dumps(markup)} if markup else {}),
         },
         files={"photo": (photo.filename, photo.content, photo.content_type)},
     )

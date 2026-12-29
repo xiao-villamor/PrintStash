@@ -27,8 +27,11 @@ from app.core.url_safety import PinnedTarget
 from app.db.models import (
     LibraryRevision,
     NotificationChannel,
+    NotificationDelivery,
     NotificationTarget,
     PrinterRole,
+    TelegramBot,
+    TelegramChat,
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.notifications.notifications import _REQUIRED_CONFIG_FIELDS
@@ -663,6 +666,27 @@ class TestDeleteChannel:
             == []
         )
 
+    def test_deletes_only_the_history_of_that_channel(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        make_notification_channel,
+        make_notification_delivery,
+    ) -> None:
+        gone, kept = (make_notification_channel() for _ in range(2))
+        for channel in (gone, gone, kept):
+            make_notification_delivery(channel)
+
+        response = client.delete(
+            f"/api/v1/notifications/channels/{gone.id}", headers=auth_headers
+        )
+
+        assert response.status_code == 204, response.text
+        assert db_session.exec(select(NotificationDelivery.channel_id)).all() == [
+            kept.id
+        ]
+
     def test_reports_an_unknown_channel_as_not_found(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -711,6 +735,176 @@ class TestTestChannel:
         )
 
         assert response.status_code == 403, response.text
+
+
+class TestTelegramChatChannel:
+    """A chat of the installation's bot is a channel that holds no credential."""
+
+    @pytest.fixture
+    def bot(self, make_telegram_bot) -> TelegramBot:
+        return make_telegram_bot()
+
+    @pytest.fixture
+    def chat(self, bot, make_telegram_chat, make_user) -> TelegramChat:
+        return make_telegram_chat(make_user("ana"))
+
+    @pytest.fixture
+    def edit(self, client: TestClient, auth_headers: dict[str, str], chat):
+        def _edit(**fields: object):
+            return client.patch(
+                f"/api/v1/notifications/channels/{chat.channel_id}",
+                headers=auth_headers,
+                json=fields,
+            )
+
+        return _edit
+
+    @pytest.mark.parametrize("path", ["", "/channels"])
+    def test_every_list_says_which_channels_are_chats(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        channel_id: int,
+        chat: TelegramChat,
+        make_telegram_chat,
+        path: str,
+    ) -> None:
+        group = make_telegram_chat()
+
+        body = client.get(f"/api/v1/notifications{path}", headers=auth_headers).json()
+
+        rows = body if path else body["channels"]
+        assert {row["id"]: row["telegram_chat"] for row in rows} == {
+            channel_id: None,
+            chat.channel_id: "person",
+            group.channel_id: "group",
+        }
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"name": "My phone"},
+            {"events": ["print_failed"]},
+            {"printer_ids": [3]},
+            {"enabled": False},
+            {"include_photo": False},
+        ],
+        ids=lambda change: next(iter(change)),
+    )
+    def test_everything_but_the_address_can_be_edited(
+        self, edit, change: dict[str, object]
+    ) -> None:
+        response = edit(**change)
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert {key: body[key] for key in change} == change
+        assert body["telegram_chat"] == "person"
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"chat_id": "99"},
+            {"bot_token": "1:other"},
+            {"bot_token": MASK, "chat_id": "99"},
+        ],
+        ids=["chat", "token", "masked-token"],
+    )
+    def test_the_address_cannot_be_edited(
+        self, edit, db_session: Session, chat: TelegramChat, config: dict[str, str]
+    ) -> None:
+        response = edit(name="Stolen", config=config)
+
+        assert response.status_code == 400, response.text
+        db_session.expire_all()
+        channel = db_session.get_one(NotificationChannel, chat.channel_id)
+        assert (channel.config_json, channel.name) == ("{}", "Telegram · ana")
+
+    def test_saving_it_as_it_was_read_changes_nothing(
+        self, edit, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        [read] = client.get(
+            "/api/v1/notifications/channels", headers=auth_headers
+        ).json()
+
+        response = edit(config=read["config"], events=read["events"])
+
+        assert response.status_code == 200, response.text
+        assert response.json()["config"] == {}
+
+    def test_it_must_keep_one_event(self, edit) -> None:
+        assert edit(events=[]).status_code == 400
+
+    def test_a_test_message_comes_from_the_bot(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        bot: TelegramBot,
+        chat: TelegramChat,
+        delivery_target,
+    ) -> None:
+        url = delivery_target(client, auth_headers, chat.channel_id)
+
+        assert url == f"https://api.telegram.org/bot{bot.access_token}/sendMessage"
+
+    def test_a_test_without_the_bot_reports_the_failure(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_telegram_chat,
+    ) -> None:
+        orphan = make_telegram_chat()
+
+        response = client.post(
+            f"/api/v1/notifications/channels/{orphan.channel_id}/test",
+            headers=auth_headers,
+        )
+
+        assert response.json() == {
+            "ok": False,
+            "failure": "render_failed",
+            "http_status": None,
+        }
+
+    def test_no_answer_holds_the_token(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        bot: TelegramBot,
+        chat: TelegramChat,
+        edit,
+        make_notification_delivery,
+        db_session: Session,
+        delivery_target,
+    ) -> None:
+        channel = db_session.get_one(NotificationChannel, chat.channel_id)
+        make_notification_delivery(channel)
+        delivery_target(client, auth_headers, chat.channel_id)
+
+        answers = [
+            edit(name="My phone"),
+            *(
+                client.get(f"/api/v1/notifications{path}", headers=auth_headers)
+                for path in ("", "/channels", "/deliveries")
+            ),
+        ]
+
+        assert [answer.status_code for answer in answers] == [200] * 4
+        assert not any(bot.access_token in answer.text for answer in answers)
+
+    def test_deleting_it_unlinks_the_chat(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        chat: TelegramChat,
+    ) -> None:
+        response = client.delete(
+            f"/api/v1/notifications/channels/{chat.channel_id}", headers=auth_headers
+        )
+
+        assert response.status_code == 204, response.text
+        assert db_session.exec(select(TelegramChat.id)).all() == []
 
 
 class TestListDeliveries:

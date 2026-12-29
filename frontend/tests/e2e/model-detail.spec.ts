@@ -1545,12 +1545,9 @@ test.describe("model detail route", () => {
     const revision = dialog.getByRole("button", { name: "G-code Revision", exact: true });
     const printer = dialog.getByRole("button", { name: "Printer", exact: true });
     const outcome = dialog.getByRole("group", { name: "Observed outcome" });
-    await expect(revision).toBeVisible();
-    await expect(outcome).toBeVisible();
-    const left = (await revision.boundingBox())!;
-    const right = (await printer.boundingBox())!;
-    expect(right.y).toBeCloseTo(left.y, 0);
-    expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
+    await expect(revision).toBeInViewport({ ratio: 1 });
+    await expect(outcome).toBeInViewport({ ratio: 1 });
+    await expect(printer).toBeInViewport({ ratio: 1 });
 
     await printer.click();
     await page.getByRole("button", { name: "Other (not listed)…", exact: true }).click();

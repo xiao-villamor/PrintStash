@@ -209,6 +209,7 @@ RUN apt-get update \
     libstdc++6 zlib1g \
     # bsdtar decompresses RAR members for rarfile; stored members need no tool.
     libarchive-tools \
+    fonts-wqy-microhei \
  && rm -rf /var/lib/apt/lists/*
 
 # ldconfig reads /etc/ld.so.conf.d alphabetically, and aarch64-linux-gnu.conf

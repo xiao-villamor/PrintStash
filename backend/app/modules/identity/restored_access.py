@@ -3,7 +3,8 @@
 A backup holds the credentials of the day it was taken. Sessions and one-time
 codes end with the restore. An API key, a paired browser, a share link or an MCP
 grant survives only if it still worked in the database being replaced, because
-nothing in the backup can tell that it was revoked since. The reasoning is in
+nothing in the backup can tell that it was revoked since. The same goes for a linked
+Telegram chat, which controls printers. The reasoning is in
 docs/adr/0007-restored-access.md.
 """
 
@@ -20,10 +21,16 @@ from app.db.models import (
     BrowserDevice,
     BrowserPairingCode,
     Collection,
+    InsightSubscription,
     Model,
+    NotificationChannel,
+    NotificationDelivery,
     ProviderOAuthState,
     RefreshToken,
     ShareLink,
+    TelegramButton,
+    TelegramChat,
+    TelegramPairing,
     User,
     WebSocketTicket,
 )
@@ -44,6 +51,7 @@ class UsableCredentials:
     browser_devices: frozenset[str]
     share_links: frozenset[str]
     mcp_grants: mcp_oauth.LiveGrants
+    telegram_chats: frozenset[tuple[int, int, str | None]]
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,8 @@ class ClosedAccess:
     share_links_revoked: int
     mcp_grants_kept: int
     mcp_grants_revoked: int
+    telegram_chats_kept: int
+    telegram_chats_revoked: int
 
 
 def read_live(session: Session) -> UsableCredentials:
@@ -96,6 +106,10 @@ def read_live(session: Session) -> UsableCredentials:
             )
         ),
         mcp_grants=mcp_oauth.live_grants(session),
+        telegram_chats=frozenset(
+            (chat.bot_id, chat.chat_id, username)
+            for chat, username in _linked_chats(session)
+        ),
     )
 
 
@@ -113,8 +127,14 @@ def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
     ).rowcount
     one_time_codes = mcp_oauth.drop_pending_authorizations(session) + sum(
         session.exec(delete(table)).rowcount
-        for table in (WebSocketTicket, BrowserPairingCode, ProviderOAuthState)
+        for table in (
+            WebSocketTicket,
+            BrowserPairingCode,
+            ProviderOAuthState,
+            TelegramPairing,
+        )
     )
+    session.exec(delete(TelegramButton))
     api_keys = _revoke_unknown(session, ApiKey, ApiKey.key_hash, replaced.api_keys)
     devices = _revoke_unknown(
         session,
@@ -126,6 +146,7 @@ def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
         session, ShareLink, ShareLink.token_hash, replaced.share_links
     )
     grants = mcp_oauth.carry_over_grants(session, replaced.mcp_grants, generation)
+    chats = _unlink_unknown_chats(session, replaced.telegram_chats)
     return ClosedAccess(
         accounts_signed_out=accounts,
         refresh_tokens=refresh_tokens,
@@ -138,7 +159,46 @@ def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
         share_links_revoked=shares.revoked,
         mcp_grants_kept=grants.kept,
         mcp_grants_revoked=grants.revoked,
+        telegram_chats_kept=chats.kept,
+        telegram_chats_revoked=chats.revoked,
     )
+
+
+def _linked_chats(session: Session) -> list[tuple[TelegramChat, str | None]]:
+    """The chats that work, and whose they are. A group is nobody's."""
+    return [
+        (chat, None if user is None else user.username)
+        for chat, user in session.exec(
+            select(TelegramChat, User).outerjoin(
+                User, col(User.id) == col(TelegramChat.user_id)
+            )
+        )
+        if user is None or (user.is_active and user.deleted_at is None)
+    ]
+
+
+def _unlink_unknown_chats(
+    session: Session, known: frozenset[tuple[int, int, str | None]]
+) -> mcp_oauth.Survivors:
+    kept = {
+        chat.id
+        for chat, username in _linked_chats(session)
+        if (chat.bot_id, chat.chat_id, username) in known
+    }
+    unknown = [
+        chat for chat in session.exec(select(TelegramChat)) if chat.id not in kept
+    ]
+    channels = [chat.channel_id for chat in unknown]
+    for chat in unknown:
+        session.delete(chat)
+    session.flush()
+    for ids in batched(channels, _BATCH, strict=False):
+        for table in (NotificationDelivery, InsightSubscription):
+            session.exec(delete(table).where(col(table.channel_id).in_(ids)))
+        session.exec(
+            delete(NotificationChannel).where(col(NotificationChannel.id).in_(ids))
+        )
+    return mcp_oauth.Survivors(kept=len(kept), revoked=len(unknown))
 
 
 def _new_generation() -> int:

@@ -307,12 +307,13 @@ def raise_alert(
         job_id=job_id, printer_id=watch.printer_id, photo_id=photo_id, raised_at=now
     )
     session.add(alert)
+    session.flush()
     enqueue_for_event(
         session,
         NotificationEventType.PRINT_FAILURE_SUSPECTED,
         printer_id=watch.printer_id,
         job=job,
-        event_context={"photo_id": photo_id},
+        event_context={"photo_id": photo_id, "alert_id": alert.id},
     )
     logger.info(
         "possible print failure job_id=%s printer_id=%s", job_id, watch.printer_id

@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 import { SUPPORTED_LOCALES } from "@/lib/locale";
 
 const DIRECTORIES = [
+  "src/components/settings/lost-credentials/messages",
   "src/components/settings/notification-targets/messages",
+  "src/components/settings/telegram/messages",
   "src/features/printers/bambu/messages",
   "src/features/printers/objects/messages",
   "src/features/printers/observed/messages",

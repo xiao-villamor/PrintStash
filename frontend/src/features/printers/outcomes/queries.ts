@@ -25,9 +25,9 @@ export async function reviewChanged(client: QueryClient, modelId: number | null)
   ]);
 }
 
-export function useReviewPrint(jobId: number, modelId: number | null) {
+export function useReviewPrint(modelId: number | null) {
   const client = useQueryClient();
-  return (answer: PrintReviewWrite | null) =>
+  return (jobId: number, answer: PrintReviewWrite | null) =>
     withSessionRequest(async (request) => {
       await reviewPrintJob(jobId, answer);
       request.assertCurrent();

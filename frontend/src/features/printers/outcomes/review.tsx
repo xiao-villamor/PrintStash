@@ -8,16 +8,20 @@ import { Modal } from "@/components/ui/modal";
 import { RadioOption } from "@/components/ui/radio-option";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
-import type { FailureCategory, PrintReviewRead, PrintReviewWrite, PrintVerdict } from "@/types";
-import { printReviewLabel } from "./presentation";
+import type {
+  FailureCategory,
+  PrintJobState,
+  PrintReviewRead,
+  PrintReviewWrite,
+  PrintVerdict,
+} from "@/types";
+import { printReviewLabel, suggestedCause, suggestedVerdict } from "./presentation";
 import { useReviewPrint } from "./queries";
 
 interface Draft {
   verdict: PrintVerdict | null;
   category: FailureCategory | null;
 }
-
-const UNANSWERED: Draft = { verdict: null, category: null };
 
 function answerOf({ verdict, category }: Draft): PrintReviewWrite | null {
   if (verdict === null) return null;
@@ -77,7 +81,7 @@ function AnswerFields({
 }
 
 /**
- * "Did it come out well?" for a completed print, and the answer once there is one.
+ * "Did it come out well?" for a print that ended, and the answer once there is one.
  *
  * `prompt` asks with its two buttons in place, for the one print a view is about.
  * `compact` asks behind a single button, for a row among many.
@@ -87,11 +91,18 @@ export function PrintReviewControl({
   modelId,
   variant,
 }: {
-  job: { id: number; review?: PrintReviewRead | null; can_review?: boolean };
+  job: {
+    id: number;
+    state: PrintJobState;
+    error?: string | null;
+    review?: PrintReviewRead | null;
+    can_review?: boolean;
+    failure_category?: FailureCategory | null;
+  };
   modelId: number | null;
   variant: "prompt" | "compact";
 }) {
-  const send = useReviewPrint(job.id, modelId);
+  const send = useReviewPrint(modelId);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const control = useRef<HTMLButtonElement>(null);
@@ -104,7 +115,7 @@ export function PrintReviewControl({
     if (saving) return;
     setSaving(true);
     try {
-      await send(answer);
+      await send(job.id, answer);
       flushSync(() => setDraft(null));
       control.current?.focus();
     } catch (error) {
@@ -115,11 +126,7 @@ export function PrintReviewControl({
   }
 
   function edit(verdict: PrintVerdict | null) {
-    setDraft(
-      review && verdict === null
-        ? { verdict: review.verdict, category: review.failure_category }
-        : { ...UNANSWERED, verdict },
-    );
+    setDraft({ verdict, category: suggestedCause(job) });
   }
 
   const answer = draft && answerOf(draft);
@@ -132,13 +139,18 @@ export function PrintReviewControl({
           variant="outline"
           ref={control}
           aria-label={uiText("Edit answer: {answer}", { answer: printReviewLabel(review) })}
-          onClick={() => edit(null)}
+          onClick={() => edit(suggestedVerdict(job))}
         >
           {printReviewLabel(review)}
           <Pencil aria-hidden className="size-3" />
         </Button>
       ) : variant === "compact" ? (
-        <Button ref={control} size="xs" variant="outline" onClick={() => edit(null)}>
+        <Button
+          ref={control}
+          size="xs"
+          variant="outline"
+          onClick={() => edit(suggestedVerdict(job))}
+        >
           {uiText("Did it come out well?")}
         </Button>
       ) : (

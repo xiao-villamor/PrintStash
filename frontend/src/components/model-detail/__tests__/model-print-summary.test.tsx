@@ -116,6 +116,24 @@ describe("ModelPrintSummary", () => {
     expect(mark).toHaveBeenCalledOnce();
   });
 
+  it("does not call a print marked bad successful", () => {
+    const revision = aRevision({ revision_status: "needs_test" });
+    renderSummary({
+      revision,
+      jobs: [
+        aModelPrintJob({
+          file_id: revision.id,
+          state: "completed",
+          review: { verdict: "bad", failure_category: null, reviewed_at: "2026-01-01T00:00:00Z" },
+        }),
+      ],
+      onMarkKnownGood: () => {},
+    });
+
+    expect(screen.queryByRole("button", { name: "Mark known good" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("latest-print")).toHaveTextContent("Came out badly");
+  });
+
   it("offers a path to printing an unsliced Model", async () => {
     const user = userEvent.setup();
     const add = vi.fn<() => void>();

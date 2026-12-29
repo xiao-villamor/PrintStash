@@ -1,0 +1,22 @@
+{
+  "title": "Backup restored. Enter these again",
+  "description": "Your files and Library are back. The backup did not bring credentials this server can use for the items below. Note the list down: you sign in again when you continue.",
+  "storageDescription": "Your Library is back, but its files cannot be opened until you enter the credentials of their storage again. The backup did not bring credentials this server can use for the items below. Note the list down: you sign in again when you continue.",
+  "named": "{kind}: {name}",
+  "continue": "Continue",
+  "kind.storage": "Storage for your files",
+  "kind.sign_in_provider": "Single sign-on client secret",
+  "kind.backup_storage": "Backup bucket",
+  "kind.spoolman": "Spoolman API key",
+  "kind.printer": "Printer",
+  "kind.camera": "Camera, to add again",
+  "kind.energy_meter": "Energy meter connection",
+  "kind.failure_detector": "Failure detector token",
+  "kind.storage_connection": "Remote storage",
+  "kind.storage_migration": "Unfinished storage move, to start again",
+  "kind.notification_channel": "Notification channel, turned off",
+  "kind.telegram_bot": "Telegram bot",
+  "kind.model_site": "Model site account",
+  "kind.ai_endpoint": "AI service, if it used a key",
+  "kind.import": "Import from a site you signed in to"
+}

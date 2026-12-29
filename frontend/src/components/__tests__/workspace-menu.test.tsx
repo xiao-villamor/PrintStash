@@ -275,6 +275,23 @@ describe("WorkspaceMenu", () => {
     await userEvent.click(within(languages).getByRole("menuitemradio", { name: "Español" }));
     expect(await screen.findByRole("menuitem", { name: "Cerrar sesión" })).toBeVisible();
   });
+  it.each([
+    { label: "takes it", answer: json(null, 204) },
+    { label: "refuses it", answer: json({ detail: "maintenance" }, 503) },
+  ])("tells the Telegram bot the chosen language when it $label", async ({ answer }) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = renderMenu({ routes: { "PUT /api/v1/telegram/language": answer } });
+    const menu = await openMenu();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Language: English" }));
+    const languages = screen.getByRole("menu", { name: "Language" });
+    await userEvent.click(within(languages).getByRole("menuitemradio", { name: "Español" }));
+    expect(await screen.findByRole("menuitem", { name: "Cerrar sesión" })).toBeVisible();
+    await waitFor(() =>
+      expect(app.requestsWithMethod("PUT")).toEqual([
+        expect.objectContaining({ body: JSON.stringify({ locale: "es" }) }),
+      ]),
+    );
+  });
   it("keeps keyboard help off mobile More but available from a keyboard", async () => {
     renderMenu({ mobile: true });
     const menu = await openMenu(true);

@@ -13,5 +13,7 @@
   "photo.none": "PrintStashは{target}に写真を送れないため、このチャンネルは文字だけを送ります。",
   "photo.after_text": "{target}では写真が2通目のメッセージとして表示されます。",
   "status.sent": "送信済み",
-  "status.pending": "送信待ち"
+  "status.pending": "送信待ち",
+  "telegram.person": "Telegram 個人チャット",
+  "telegram.group": "Telegram グループ"
 }

@@ -1,4 +1,4 @@
-"""Keep the verdicts of completed prints in the transactional analytics outbox."""
+"""Keep the verdicts of prints in the transactional analytics outbox."""
 
 from sqlalchemy import DDL, Connection
 

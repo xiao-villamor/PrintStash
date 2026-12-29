@@ -33,6 +33,7 @@ from app.db.models import (
     PrinterProvider,
     StorageConnectionPurpose,
     SystemConfig,
+    TelegramBot,
     User,
     VaultMigrationRun,
 )
@@ -45,11 +46,14 @@ from app.modules.backups.backup import (
     restore_journal,
     snapshot,
 )
+from app.modules.notifications import bot_chats
 from app.runtime.maintenance import RestoreConflictError
 from tests.factories import (
     build_printer,
     build_storage_connection,
     build_system_config,
+    build_telegram_bot,
+    build_telegram_chat,
     build_user,
 )
 from tests.factories.credentials import (
@@ -58,6 +62,7 @@ from tests.factories.credentials import (
     build_printer_camera,
 )
 from tests.factories.vault_migrations import build_vault_migration
+from tests.fakes.telegram_bot import USERNAME
 from tests.integration._backup_harness import (
     BackupEnv,
     archive_from_revision,
@@ -187,6 +192,7 @@ class TestLostKey:
             {"kind": "storage_connection", "name": "NAS"},
             {"kind": "storage_migration", "name": "local"},
             {"kind": "notification_channel", "name": "Workshop chat"},
+            {"kind": "telegram_bot", "name": USERNAME},
             {"kind": "model_site", "name": "myminifactory (ana)"},
             {"kind": "ai_endpoint", "name": "test-embedding"},
             {"kind": "import", "name": "Benchy"},
@@ -228,6 +234,7 @@ class TestLostKey:
             "energy/connections",
             "failure-detector",
             "notifications/channels",
+            "telegram/bot",
             "storage-connections",
             "storage/migrations",
             "provider-connections",
@@ -275,6 +282,26 @@ class TestLostKey:
             )
 
         assert lose_the_key().lost == lost
+
+    def test_a_linked_chat_only_waits_for_its_bot(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_telegram_bot(session)
+            chat = build_telegram_chat(session, build_user(session, "ana"))
+        backup = creation.create_backup()
+        monkeypatch.setitem(_overlay, "secrets_key", Fernet.generate_key().decode())
+
+        result = restore.restore_backup(backup.id)
+
+        assert result["lost_credentials"] == [
+            {"kind": "telegram_bot", "name": USERNAME}
+        ]
+        with backup_env.new_session() as session:
+            assert session.exec(select(TelegramBot)).all() == []
+            channel = session.get_one(NotificationChannel, chat.channel_id)
+            assert channel.enabled
+            assert bot_chats.chat_of(session, channel) is not None
 
     def test_does_not_name_backup_storage_without_a_bucket(
         self, backup_env: BackupEnv, lose_the_key: Lose

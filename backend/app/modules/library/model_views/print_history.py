@@ -124,7 +124,7 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
     spools = print_spools.spools_for_jobs(session, job_ids)
     photos = print_photos.finish_photo_ids(session, job_ids)
     reviews = print_reviews.for_jobs(
-        session, {stored_id(job): job.state for job, *_ in rows}
+        session, {stored_id(job): print_reviews.Run.of(job) for job, *_ in rows}
     )
     return [
         ModelPrintJobRead(
