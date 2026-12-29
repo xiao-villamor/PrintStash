@@ -65,6 +65,8 @@ _UNFINISHED_JOB_STATES = (
     *OBSERVED_ACTIVE_JOB_STATES,
 )
 
+_CANCEL_CARRIED_OUT_WITHIN = timedelta(minutes=10)
+
 PendingStart = tuple[int, datetime]
 StartIntent = Callable[[PrintJob], bool]
 
@@ -911,11 +913,19 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
     """Whether a report matched to a finished job only repeats that job's outcome.
 
     A printer can go on printing for a while after PrintStash cancelled its run.
+    Some printers count their runs from the beginning again, so later the same
+    number is another print.
     """
     return (
         not report.active
         or confirms_cancelled_start(job, report)
-        or (job.state is PrintJobState.CANCELLED and report.run.names(job))
+        or (
+            job.state is PrintJobState.CANCELLED
+            and job.finished_at is not None
+            and report.run.names(job)
+            and ensure_utc(report.observed_at) - ensure_utc(job.finished_at)
+            < _CANCEL_CARRIED_OUT_WITHIN
+        )
         or (
             report.run.started_at is not None
             and job.provider_started_at is not None

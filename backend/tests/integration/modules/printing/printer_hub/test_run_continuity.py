@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import event
 from sqlmodel import Session, col, select
@@ -54,11 +56,13 @@ def _load_printer_jobs(printer: Printer) -> list[PrintJob]:
         )
 
 
-def _cancel_from_printstash(session: Session, printer: Printer) -> None:
+def _cancel_from_printstash(
+    session: Session, printer: Printer, ago: timedelta = timedelta()
+) -> None:
     """Leave the printer's job as the cancel endpoint does once the printer agrees."""
     job = session.exec(select(PrintJob).where(PrintJob.printer_id == printer.id)).one()
     job.state = PrintJobState.CANCELLED
-    job.finished_at = utcnow()
+    job.finished_at = utcnow() - ago
     session.add(job)
     session.commit()
 
@@ -188,6 +192,21 @@ class TestRunContinuity:
 
         [job] = _load_printer_jobs(printer)
         assert job.state is PrintJobState.CANCELLED
+
+    async def test_a_run_number_used_again_later_is_another_print(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        await _report(hub, printer, "printing", run_id="7")
+        _cancel_from_printstash(db_session, printer, ago=timedelta(hours=1))
+
+        await _report(hub, printer, "printing", run_id="7")
+
+        assert sorted(job.state.value for job in _load_printer_jobs(printer)) == [
+            "cancelled",
+            "printing",
+        ]
 
     async def test_a_print_after_an_abort_is_its_own(
         self, hub, make_printer, db_session, monkeypatch
