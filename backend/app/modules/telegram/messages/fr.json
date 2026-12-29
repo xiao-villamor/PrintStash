@@ -175,7 +175,7 @@
   "outcome.cancelled": "Annulées",
   "stats.prints": "Impressions",
   "stats.success": "Réussite",
-  "stats.filament": "Filament utilisé",
+  "stats.filament": "Filament",
   "stats.others": "Autres",
   "stats.by_printer": "Impressions par imprimante",
   "stats.no_printer": "Sans imprimante",
@@ -213,5 +213,7 @@
   "span.month": "30 jours",
   "span.year": "1 an",
   "span.all_time": "Tout",
-  "stats.pick": "Choisissez ci-dessous ce que vous voulez voir."
+  "stats.pick": "Choisissez ci-dessous ce que vous voulez voir.",
+  "camera.waiting": "En attente de la caméra…",
+  "status.unknown": "Aucune imprimante ne s'appelle « {name} ». Écrivez /aide pour voir ce que je peux faire."
 }

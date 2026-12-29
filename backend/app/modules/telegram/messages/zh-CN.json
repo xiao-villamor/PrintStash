@@ -213,5 +213,7 @@
   "span.month": "30 天",
   "span.year": "1 年",
   "span.all_time": "全部",
-  "stats.pick": "请在下方选择要查看的内容。"
+  "stats.pick": "请在下方选择要查看的内容。",
+  "camera.waiting": "正在等待摄像头…",
+  "status.unknown": "没有名为“{name}”的打印机。发送 /help 查看我能做什么。"
 }

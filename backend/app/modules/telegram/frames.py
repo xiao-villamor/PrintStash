@@ -34,6 +34,10 @@ class Frames:
             return None
         return frame.photo
 
+    def is_looking(self, printer_id: int) -> bool:
+        """Whether a camera was asked and has not answered yet."""
+        return printer_id in self._looking
+
     async def look(
         self,
         printer_id: int,

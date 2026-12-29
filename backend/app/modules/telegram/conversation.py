@@ -2,6 +2,7 @@
 
 import asyncio
 import html
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
@@ -12,6 +13,7 @@ from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
     BotLocale,
+    NotificationChannel,
     NotificationDelivery,
     Printer,
     PrinterRole,
@@ -26,8 +28,9 @@ from app.db.models import (
     User,
 )
 from app.modules.administration import audit
+from app.modules.analytics.configuration import DuckDBConfig, analytics_configuration
 from app.modules.identity import printer_rbac
-from app.modules.notifications.bot_chats import ChatMessage
+from app.modules.notifications.bot_chats import ChatMessage, Keyboard
 from app.modules.notifications.notifications import notifications_enabled
 from app.modules.printing import cameras
 from app.modules.telegram import (
@@ -39,23 +42,20 @@ from app.modules.telegram import (
     requests,
 )
 from app.modules.telegram.api import BotClient, BotError
-from app.modules.telegram.cards import (
-    Cards,
-    Figures,
-    LiveCards,
-    Place,
-    in_session,
-    saved,
-)
+from app.modules.telegram.cards import Cards, LiveCards, in_session, saved
 from app.modules.telegram.links import Person
 from app.modules.telegram.pages import Pages
 from app.modules.telegram.rich import Page
+from app.modules.telegram.screens import Figures, Overtaken, Place, Turn
 from app.modules.telegram.texts import (
+    camera_keys,
+    fold,
     help_text,
     menu,
     names_menu,
     print_name,
     say,
+    speaks,
     topics_menu,
 )
 from app.modules.telegram.updates import (
@@ -70,6 +70,9 @@ from app.modules.telegram.updates import (
 logger = get_logger(__name__)
 
 COMMAND_LIFETIME = timedelta(minutes=5)
+_LONGEST_NAME = 60
+_ACKNOWLEDGED_WITHIN_SECONDS = 1.0
+_BRING_KEYS = frozenset({"camera", "stats", "back"})
 _CONTROL = frozenset(
     {
         TelegramAction.PAUSE,
@@ -77,6 +80,9 @@ _CONTROL = frozenset(
         TelegramAction.CANCEL,
         TelegramAction.DISMISS_ALERT,
     }
+)
+_OF_A_PRINTER = frozenset(
+    {TelegramAction.SHOW_PRINTER, TelegramAction.SHOW_CAMERA, TelegramAction.BACK}
 )
 
 
@@ -96,6 +102,11 @@ class Opened:
     locale: BotLocale
     refusal: str | None
 
+    @property
+    def reader(self) -> Person:
+        """The person, answered in the language of the chat that everybody reads."""
+        return replace(self.person, locale=self.locale)
+
 
 class Conversation:
     def __init__(
@@ -114,19 +125,43 @@ class Conversation:
 
     async def hear(self, update: Update, *, late: bool) -> None:
         """Answer one update. ``late`` ones waited while PrintStash was away."""
-        press, message = update.callback_query, update.message
+        press = update.callback_query
+        message = update.message if press is None else press.message
+        topic_id = None if message is None else message.topic_id
+        if topic_id is not None:
+            client = self._client.within(topic_id)
+            within = Conversation(client, self._bot, self._as_person, self._live)
+            await within._answer(press, message, late=late)
+        else:
+            await self._answer(press, message, late=late)
+
+    async def _answer(
+        self, press: Press | None, message: Message | None, *, late: bool
+    ) -> None:
         try:
             if press is not None:
                 await self._pressed(press, late=late)
             elif message is not None:
                 await self._written(message)
-        except httpx.HTTPStatusError as exc:
-            busy = exc.response.status_code == httpx.codes.SERVICE_UNAVAILABLE
-            text = say(self._bot.locale, "refused.busy" if busy else "refused.other")
-            if press is not None:
-                await self._reply(press, text)
-            elif message is not None:
-                await self._client.send(message.chat.id, text, [])
+        except Overtaken:
+            logger.debug("telegram answer dropped for a newer one")
+        except httpx.HTTPError as exc:
+            logger.warning("telegram answer failed: %s", type(exc).__name__)
+            await self._excuse(press, message, "busy" if _is_busy(exc) else "other")
+        except BotError as exc:
+            if exc.status != httpx.codes.BAD_REQUEST:
+                raise
+            logger.warning("telegram refused an answer: %s", exc)
+            await self._excuse(press, message, "other")
+
+    async def _excuse(
+        self, press: Press | None, message: Message | None, why: str
+    ) -> None:
+        text = say(self._bot.locale, f"refused.{why}")
+        if press is not None:
+            await self._reply(press, text)
+        elif message is not None:
+            await self._client.send(message.chat.id, text, [])
 
     async def _written(self, message: Message) -> None:
         moved_to = message.migrate_to_chat_id
@@ -137,98 +172,163 @@ class Conversation:
                 )
             )
             return
-        key = None if message.chat.is_group else menu_choice(message.text)
-        asked = command(message.text, self._bot.username) or key
-        if message.sender is None or (asked is None and message.chat.is_group):
+        chat_id, in_group = message.chat.id, message.chat.is_group
+        text = (message.text or "").strip()
+        printer_id, key = None, None
+        if not in_group:
+            printer_id = self._live.screens[chat_id].cameras.get(fold(text))
+            key = menu_choice(text) if printer_id is None else None
+        asked = command(text, self._bot.username) or key
+        if message.sender is None or (asked is None and in_group):
             return
         if utcnow().timestamp() - message.date > COMMAND_LIFETIME.total_seconds():
             return
-        if asked is not None and asked.name == "start" and asked.argument:
-            await self._link(message, asked.argument)
-            return
+        if printer_id is None and asked is not None and asked.name == "start":
+            if asked.argument:
+                await self._link(message, asked.argument)
+                return
+        turn = None if in_group else self._live.screens[chat_id].turn()
         sender = message.sender.id
-        person = await in_session(lambda session: links.person_of(session, sender))
-        chat_id = message.chat.id
-        if message.chat.is_group and not await in_session(
-            lambda session: links.linked_chat(session, chat_id) is not None
-        ):
+
+        def known(session: Session) -> tuple[Person | None, TelegramChat | None]:
+            return links.person_of(session, sender), links.linked_chat(session, chat_id)
+
+        person, chat = await in_session(known)
+        if in_group and chat is None:
             return
         if person is None:
             await self._client.send(
                 chat_id, say(self._bot.locale, "refused.not_linked"), []
             )
             return
-        named = asked is None and await self._status(
-            person, chat_id, message.text or ""
-        )
-        if not named:
-            await self._obey(person, chat_id, asked)
-        if named or key is not None:
-            await self._forget_word(message)
+        if chat is not None:
+            person = replace(person, locale=chat.locale)
+        pressed = printer_id is not None or key is not None
+        try:
+            if printer_id is not None:
+                if not await self.cards.show(
+                    person, chat_id, person.locale, printer_id, turn=turn
+                ):
+                    await self._say(person, chat_id, "refused.permission", turn)
+            elif asked is not None:
+                if key is not None and turn is not None:
+                    await self._translate_keys(person, chat_id, key, text, turn)
+                await self._obey(person, chat_id, asked, turn)
+            elif text:
+                pressed = await self._status(person, chat_id, text, turn)
+            else:
+                await self._help(person, chat_id, turn)
+        finally:
+            if pressed:
+                await self._forget_word(message)
 
-    async def _obey(self, person: Person, chat_id: int, asked: Command | None) -> None:
-        before = self._live.figures.pop(chat_id, None)
-        match asked.name if asked is not None else "help":
+    async def _obey(
+        self, person: Person, chat_id: int, asked: Command, turn: Turn | None
+    ) -> None:
+        match asked.name:
             case "status":
-                name = None if asked is None else asked.argument
-                if not await self._status(person, chat_id, name):
-                    await self._status(person, chat_id, None)
+                await self._status(person, chat_id, asked.argument, turn)
             case "queue":
-                await self.cards.write(chat_id, None, await self._queue(person))
+                await self.cards.put(chat_id, await self._queue(person), turn=turn)
             case "camera":
-                await self._cameras(person, chat_id)
+                await self._cameras(person, chat_id, turn)
             case "history":
                 listed = await self._pages.of_history(person, chat_id, 0)
-                await self.cards.write(chat_id, None, listed)
+                await self.cards.put(chat_id, listed, turn=turn)
             case "stats":
-                if chat_id > 0:
-                    await self._client.send(
-                        chat_id,
-                        say(person.locale, "stats.pick"),
-                        [],
-                        menu=topics_menu(person.locale),
-                    )
-                await self._figures(person, chat_id, TelegramTopic.OVERVIEW, None)
-            case "topic" if asked is not None and asked.argument is not None:
+                works = isinstance(analytics_configuration(), DuckDBConfig)
+                if turn is not None and works:
+                    await self._bring_topics(person, chat_id, turn)
+                await self._figures(person, chat_id, TelegramTopic.OVERVIEW, turn)
+            case "topic" if asked.argument is not None:
                 topic = TelegramTopic(asked.argument)
-                await self._figures(person, chat_id, topic, before)
-            case "back":
-                text = say(person.locale, "menu.main")
-                await self._client.send(chat_id, text, [], menu=menu(person.locale))
+                await self._figures(person, chat_id, topic, turn)
+            case "back" if turn is not None:
+                await self._bring_main(person, chat_id, "menu.main", turn)
             case _:
-                await self._client.send(
-                    chat_id,
-                    help_text(person.locale, keys=chat_id > 0),
-                    [],
-                    menu=menu(person.locale) if chat_id > 0 else None,
-                )
+                await self._help(person, chat_id, turn)
+
+    async def _say(
+        self, person: Person, chat_id: int, key: str, turn: Turn | None
+    ) -> None:
+        await self.cards.put(chat_id, Page(say(person.locale, key)), turn=turn)
+
+    async def _help(self, person: Person, chat_id: int, turn: Turn | None) -> None:
+        text = help_text(person.locale, keys=turn is not None)
+        if turn is None:
+            await self._client.send(chat_id, text, [])
+        else:
+            await self._bring(chat_id, text, menu(person.locale), {}, turn)
+
+    async def _bring(
+        self,
+        chat_id: int,
+        text: str,
+        keys: Keyboard,
+        cameras: Mapping[str, int],
+        turn: Turn,
+    ) -> None:
+        """Change the keys under a private chat, with a message that says so.
+
+        The message before goes only after the new one is there. Telegram may take
+        the keys away with the message that brought them.
+        """
+        screen = turn.screen
+        async with self._live.writing(chat_id):
+            turn.check()
+            helper = await self._client.send(chat_id, text, [], menu=keys)
+            before, screen.helper = screen.helper, helper
+            screen.cameras, screen.figures = cameras, None
+            if before is not None:
+                await self._forget(chat_id, before)
+
+    async def _bring_main(
+        self, person: Person, chat_id: int, key: str, turn: Turn
+    ) -> None:
+        text = say(person.locale, key)
+        await self._bring(chat_id, text, menu(person.locale), {}, turn)
+
+    async def _bring_topics(self, person: Person, chat_id: int, turn: Turn) -> None:
+        text = say(person.locale, "stats.pick")
+        await self._bring(chat_id, text, topics_menu(person.locale), {}, turn)
+
+    async def _translate_keys(
+        self, person: Person, chat_id: int, key: Command, word: str, turn: Turn
+    ) -> None:
+        """Change keys that are still in the language the person had before."""
+        if speaks(person.locale, word) or key.name in _BRING_KEYS:
+            return
+        if key.name == "topic":
+            await self._bring_topics(person, chat_id, turn)
+        else:
+            await self._bring_main(person, chat_id, "menu.main", turn)
 
     async def _forget_word(self, message: Message) -> None:
         """Take a pressed key out of the chat, which keeps only what it asked for."""
+        await self._forget(message.chat.id, message.message_id)
+
+    async def _forget(self, chat_id: int, message_id: int) -> None:
         try:
-            await self._client.delete(message.chat.id, message.message_id)
+            await self._client.delete(chat_id, message_id)
         except BotError as exc:
-            logger.info("telegram kept the word of a key: %s", exc)
+            logger.info("telegram kept a message: %s", exc)
 
     async def _figures(
-        self,
-        person: Person,
-        chat_id: int,
-        topic: TelegramTopic,
-        before: Figures | None,
+        self, person: Person, chat_id: int, topic: TelegramTopic, turn: Turn | None
     ) -> None:
         """The statistics of a topic, in place of those that end the chat already."""
+        before = None if turn is None else turn.screen.figures
         period = TelegramPeriod.WEEK if before is None else before.period
         page = await self._pages.of_statistics(person, chat_id, topic, period)
         place = None if before is None else before.place
         try:
-            place = await self.cards.write(chat_id, place, page)
+            place = await self.cards.put(chat_id, page, turn=turn, instead_of=place)
         except BotError as exc:
             if place is None or exc.status != httpx.codes.BAD_REQUEST:
                 raise
-            place = await self.cards.write(chat_id, None, page)
-        if chat_id > 0:
-            self._live.figures[chat_id] = Figures(place, period)
+            place = await self.cards.put(chat_id, page, turn=turn)
+        if turn is not None and place.message_id in turn.screen.pages:
+            turn.screen.figures = Figures(place, period)
 
     async def _link(self, message: Message, code: str) -> None:
         in_group = message.chat.is_group
@@ -243,7 +343,10 @@ class Conversation:
                 chat_id=message.chat.id,
                 title=message.chat.title,
             )
-            return None if chat is None else (chat, notifications_enabled(session))
+            if chat is None:
+                return None
+            channel = session.get_one(NotificationChannel, chat.channel_id)
+            return chat, notifications_enabled(session) and channel.enabled
 
         linked = await in_session(redeem)
         keys = None
@@ -267,35 +370,58 @@ class Conversation:
             return
         person = await in_session(lambda session: links.person_of(session, sender.id))
         if person is not None:
-            await self._status(person, message.chat.id, None)
+            self._live.screens[message.chat.id].cameras = {}
+            await self._status(person, message.chat.id, None, None)
 
-    async def _status(self, person: Person, chat_id: int, name: str | None) -> bool:
+    async def _status(
+        self, person: Person, chat_id: int, name: str | None, turn: Turn | None
+    ) -> bool:
         """The printers, or the one called ``name``. One alone opens at once.
 
-        ``False`` when no printer answers to the name. Nothing is written then.
+        ``False`` when no printer answers to the name, which the chat is told.
         """
         found = await self.cards.printers(person)
-        only = found[0] if len(found) == 1 and name is None else None
-        board = only or boards.named(found, name)
-        if board is not None:
-            await self.cards.show(person, chat_id, person.locale, board.printer_id)
-            return True
-        if name is not None:
+        named = found if name is None else boards.named(found, name)
+        if len(named) == 1:
+            await self.cards.show(
+                person, chat_id, person.locale, named[0].printer_id, turn=turn
+            )
+        elif name is None:
+            await self.cards.show_all(person, chat_id, person.locale, found, turn=turn)
+        elif named:
+            choice = await in_session(
+                lambda session: saved(
+                    session, boards.printers(session, chat_id, person.locale, named)
+                )
+            )
+            await self.cards.put(chat_id, choice, turn=turn)
+        else:
+            await self._say_unknown(person, chat_id, name, turn)
             return False
-        await self.cards.show_all(person, chat_id, person.locale, found)
         return True
+
+    async def _say_unknown(
+        self, person: Person, chat_id: int, name: str, turn: Turn | None
+    ) -> None:
+        shown = name if len(name) <= _LONGEST_NAME else f"{name[:_LONGEST_NAME]}…"
+        text = say(person.locale, "status.unknown", name=html.escape(shown))
+        if turn is None:
+            await self._client.send(chat_id, text, [])
+        else:
+            await self._bring(chat_id, text, menu(person.locale), {}, turn)
 
     async def _turn_to(self, message: Message, opened: Opened) -> None:
         """Show the page a button leads to in place of its message."""
-        button, person, chat_id = opened.button, opened.person, message.chat.id
+        button, person, chat_id = opened.button, opened.reader, message.chat.id
         if button.topic is not None and button.period is not None:
             page = await self._pages.of_statistics(
                 person, chat_id, button.topic, button.period
             )
             place = await self._replace(message, page)
-            shown = self._live.figures.get(chat_id)
+            screen = self._live.screens[chat_id]
+            shown = screen.figures
             if shown is not None and shown.place.message_id == place.message_id:
-                self._live.figures[chat_id] = Figures(place, button.period)
+                screen.figures = Figures(place, button.period)
         elif button.page is not None:
             page = await self._pages.of_history(person, chat_id, button.page)
             await self._replace(message, page)
@@ -307,11 +433,7 @@ class Conversation:
 
     async def _replace(self, message: Message, page: Page) -> Place:
         """Turn a message into a page."""
-        chat_id = message.chat.id
-        async with self._live.writing(chat_id):
-            if self._live.follows(chat_id, message.message_id):
-                self._live.drop(chat_id)
-            return await self.cards.write(chat_id, _place(message), page)
+        return await self.cards.put(message.chat.id, page, instead_of=_place(message))
 
     async def _show_print(
         self,
@@ -323,8 +445,7 @@ class Conversation:
         just: boards.Just | None = None,
     ) -> None:
         """One ended print. Without it the history takes its place."""
-        person, button, chat_id = opened.person, opened.button, message.chat.id
-
+        person, button, chat_id = opened.reader, opened.button, message.chat.id
         page, job_id = button.page or 0, button.job_id
 
         def composed(session: Session) -> tuple[ChatMessage, int, int | None] | None:
@@ -360,7 +481,7 @@ class Conversation:
         )
         kept = message.photos if button.view is TelegramView.PRINT else ()
         photos = kept if photo is None else [photo]
-        await self.cards.write(chat_id, _place(message), Page.of(shown, photos))
+        await self._replace(message, Page.of(shown, photos))
 
     async def _queue(self, person: Person) -> Page:
         response = await self._as_person(
@@ -390,7 +511,7 @@ class Conversation:
 
         return await in_session(named)
 
-    async def _cameras(self, person: Person, chat_id: int) -> None:
+    async def _cameras(self, person: Person, chat_id: int, turn: Turn | None) -> None:
         def seen(session: Session) -> list[tuple[int, str]]:
             user = session.get_one(User, person.user_id)
             ids = cameras.visible_camera_printers(session, user)
@@ -402,37 +523,42 @@ class Conversation:
             return [(printer_id, name) for printer_id, name in rows if printer_id]
 
         names = await in_session(seen)
+        printer_ids = [printer_id for printer_id, _ in names]
         if not names:
-            await self._client.send(chat_id, say(person.locale, "camera.none"), [])
-        elif len(names) == 1:
-            if not await self.cards.show(
-                person, chat_id, person.locale, names[0][0], needs_photo=True
-            ):
-                text = say(person.locale, "camera.failed")
-                await self._client.send(chat_id, text, [])
-        elif chat_id > 0:
-            await self._client.send(
+            await self._say(person, chat_id, "camera.none", turn)
+            return
+        if len(names) == 1:
+            shown = await self.cards.show(
+                person,
                 chat_id,
-                say(person.locale, "camera.pick"),
-                [],
-                menu=names_menu(
-                    person.locale, [name for _, name in names[: boards.SHOWN_AT_ONCE]]
-                ),
-            )
-            await self.cards.album(
-                person, chat_id, person.locale, [printer_id for printer_id, _ in names]
+                person.locale,
+                printer_ids[0],
+                turn=turn,
+                needs_photo=True,
             )
         else:
-            await self.cards.album(
-                person, chat_id, person.locale, [printer_id for printer_id, _ in names]
+            if turn is not None:
+                keys = camera_keys(person.locale, names[: boards.SHOWN_AT_ONCE])
+                await self._bring(
+                    chat_id,
+                    say(person.locale, "camera.pick"),
+                    names_menu(person.locale, keys),
+                    {fold(label): printer_id for label, printer_id in keys.items()},
+                    turn,
+                )
+            shown = await self.cards.album(
+                person, chat_id, person.locale, printer_ids, turn
             )
+        if not shown:
+            await self._say(person, chat_id, "camera.failed", turn)
+        if turn is None and len(names) > 1:
             choice = await in_session(
                 lambda session: saved(
                     session,
                     boards.camera_choice(session, chat_id, person.locale, names),
                 )
             )
-            await self.cards.write(chat_id, None, Page.of(choice))
+            await self.cards.put(chat_id, Page.of(choice))
 
     async def _pressed(self, press: Press, *, late: bool) -> None:
         message = press.message
@@ -452,7 +578,7 @@ class Conversation:
         if opened.refusal is not None:
             await self._reply(press, say(person.locale, f"refused.{opened.refusal}"))
             if opened.refusal == "expired":
-                await self._show(message, opened)
+                await self._show(message, opened, photograph=True)
             return
         action = button.action
         if action is TelegramAction.SHOW_CAMERA:
@@ -463,55 +589,77 @@ class Conversation:
             if action is TelegramAction.SHOW_PRINT:
                 await self._show_print(message, opened, photograph=True)
             elif action is TelegramAction.SHOW_PRINTER and button.printer_id:
-                await self.cards.show(
+                if not await self.cards.show(
                     person,
                     chat_id,
                     opened.locale,
                     button.printer_id,
                     instead_of=_card_place(message, button),
-                )
+                ):
+                    await self._turn_to(message, opened)
             elif action is TelegramAction.BACK:
                 await self._show(message, opened)
             else:
                 await self._turn_to(message, opened)
             return
         if action in buttons.CONFIRMED_FIRST and not button.confirmed:
+            if not await in_session(
+                lambda session: messages.still_stands(session, button)
+            ):
+                await self._over(press, message, opened)
+                return
             await self._reply(press, None)
             await self._show(message, opened, question=action)
             return
         await self._act(press, message, opened)
 
+    async def _over(self, press: Press, message: Message, opened: Opened) -> None:
+        """Say that what the button was for has changed, and show what is there now."""
+        await self._reply(press, say(opened.person.locale, "refused.over"))
+        await self._show(message, opened, photograph=True)
+
     async def _show_camera(
         self, press: Press, message: Message, opened: Opened
     ) -> None:
+        """Photograph a printer. A slow camera does not keep the button waiting."""
         printer_id = opened.button.printer_id
-        if printer_id is not None and await self.cards.show(
-            opened.person,
-            message.chat.id,
-            opened.locale,
-            printer_id,
-            instead_of=_card_place(message, opened.button),
-            needs_photo=True,
-        ):
-            await self._reply(press, None)
-        else:
-            await self._reply(press, say(opened.person.locale, "camera.failed"))
+        if printer_id is None:
+            raise ValueError("a camera button names its printer")
+        showing = asyncio.ensure_future(
+            self.cards.show(
+                opened.person,
+                message.chat.id,
+                opened.locale,
+                printer_id,
+                instead_of=_card_place(message, opened.button),
+                needs_photo=True,
+            )
+        )
+        try:
+            await asyncio.wait({showing}, timeout=_ACKNOWLEDGED_WITHIN_SECONDS)
+            answered = not showing.done()
+            if answered:
+                await self._reply(press, None)
+            shown = await showing
+        finally:
+            showing.cancel()
+        if not answered:
+            failed = None if shown else say(opened.person.locale, "camera.failed")
+            await self._reply(press, failed)
+        elif not shown:
+            text = say(opened.locale, "camera.failed")
+            await self._client.send(message.chat.id, text, [])
 
     async def _act(self, press: Press, message: Message, opened: Opened) -> None:
         """Do what the button says, once, and show what came of it."""
         person, button = opened.person, opened.button
         asked = await in_session(lambda session: requests.of(session, button))
-        if asked is None:
-            await self._reply(press, say(person.locale, "refused.over"))
-            await self._show(message, opened)
-            return
-        if not await in_session(
+        if asked is None or not await in_session(
             lambda session: buttons.claim(
                 session, button.token, person.user_id, utcnow()
             )
         ):
-            await self._reply(press, say(person.locale, "refused.over"))
-            await self._show(message, opened)
+            await self._over(press, message, opened)
             return
         try:
             response = await self._as_person(
@@ -529,7 +677,7 @@ class Conversation:
         await in_session(lambda session: _record(session, person, button, result))
         if result.refusal is not None:
             await self._reply(press, say(person.locale, f"refused.{result.refusal}"))
-            await self._show(message, opened)
+            await self._show(message, opened, photograph=result.refusal == "over")
             return
         did = messages.outcome_line(
             person.locale, button.action, person.username, result.outcome
@@ -546,6 +694,7 @@ class Conversation:
         message: Message,
         opened: Opened,
         *,
+        photograph: bool = False,
         question: TelegramAction | None = None,
         just: boards.Just | None = None,
     ) -> None:
@@ -564,8 +713,8 @@ class Conversation:
                     opened.locale,
                     button.printer_id,
                     instead_of=_card_place(message, button),
-                    photograph=False,
-                    question=question,
+                    photograph=photograph,
+                    question=None if question is None else (question, button.job_id),
                     just=just,
                 )
             ):
@@ -623,14 +772,28 @@ def _card_place(message: Message, button: TelegramButton) -> Place | None:
     return replace(place, photos=())
 
 
+def _is_busy(exc: httpx.HTTPError) -> bool:
+    return (
+        isinstance(exc, httpx.HTTPStatusError)
+        and exc.response.status_code == httpx.codes.SERVICE_UNAVAILABLE
+    )
+
+
 def _may(session: Session, person: Person, button: TelegramButton) -> bool:
-    if button.action in buttons.READING:
+    reads = button.action in buttons.READING
+    if reads and (button.action not in _OF_A_PRINTER or button.printer_id is None):
         return True
     if button.printer_id is None:
         return False
-    needed = PrinterRole.CONTROL if button.action in _CONTROL else PrinterRole.PRINT
     user = session.get_one(User, person.user_id)
     role = printer_rbac.effective_printer_role(session, user, button.printer_id)
+    if button.action is TelegramAction.SHOW_CAMERA and not cameras.can_view(
+        session, user, button.printer_id
+    ):
+        return False
+    if reads:
+        return role is not None
+    needed = PrinterRole.CONTROL if button.action in _CONTROL else PrinterRole.PRINT
     return printer_rbac.role_allows(role, needed)
 
 

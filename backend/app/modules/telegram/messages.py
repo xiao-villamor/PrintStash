@@ -30,6 +30,7 @@ from app.db.models import (
     User,
 )
 from app.db.models.failure_alerts import FailureAlertState
+from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.modules.identity import printer_rbac
 from app.modules.notifications.bot_chats import ChatMessage, Keyboard
@@ -118,6 +119,39 @@ def _expected(state: PrintJobState, done: Sequence[TelegramButton]) -> PrintJobS
     return FOLLOWS[asked[-1].action]
 
 
+def bed_waits(session: Session, job: PrintJob) -> bool:
+    """Whether the bed still holds this print. One that prints again is free."""
+    if job.operator_gate_state is not OperatorGateState.PENDING:
+        return False
+    another = session.exec(
+        select(PrintJob.id)
+        .where(
+            PrintJob.printer_id == job.printer_id,
+            col(PrintJob.id) != job.id,
+            col(PrintJob.state).in_(_RUNNING),
+            live(PrintJob),
+        )
+        .limit(1)
+    ).first()
+    return another is None
+
+
+def still_stands(session: Session, button: TelegramButton) -> bool:
+    """Whether the print of a button is still in the state that the button needs."""
+    job = (
+        None
+        if button.job_id is None
+        else session.get(PrintJob, button.job_id, populate_existing=True)
+    )
+    if job is None or job.deleted_at is not None:
+        return False
+    if button.action is TelegramAction.RELEASE_BED:
+        return bed_waits(session, job)
+    if button.action is TelegramAction.REPRINT:
+        return repeats.can_repeat(job)
+    return job.state in _RUNNING
+
+
 def about_ended(
     session: Session, job: PrintJob, done: Sequence[TelegramButton]
 ) -> list[TelegramAction]:
@@ -126,7 +160,7 @@ def about_ended(
     actions = []
     if review["can_review"] and review["review"] is None:
         actions += [TelegramAction.REVIEW_GOOD, TelegramAction.REVIEW_BAD]
-    if job.operator_gate_state is OperatorGateState.PENDING:
+    if bed_waits(session, job):
         actions.append(TelegramAction.RELEASE_BED)
     repeated = any(
         button.action is TelegramAction.REPRINT

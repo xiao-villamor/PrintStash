@@ -142,6 +142,29 @@ class TestRedeem:
         assert db_session.exec(select(TelegramChat.chat_id)).all() == [99]
         assert len(db_session.exec(select(NotificationChannel)).all()) == 1
 
+    @pytest.mark.parametrize("kind", TelegramChatKind)
+    def test_linking_again_keeps_what_the_chat_wants_to_hear(
+        self, db_session: Session, ana: User, kind: TelegramChatKind
+    ) -> None:
+        person = kind is TelegramChatKind.PERSON
+        ana.is_superuser = True
+        chat = build_telegram_chat(
+            db_session, ana if person else None, chat_id=77 if person else -77
+        )
+        channel = db_session.get_one(NotificationChannel, chat.channel_id)
+        channel.enabled, channel.include_photo = False, False
+        channel.events_json = '["print_failed"]'
+        db_session.commit()
+        build_telegram_pairing(
+            db_session, ana, code="again", kind=kind, locale=BotLocale.FRENCH
+        )
+        again = _redeem(db_session, "again", kind, chat.chat_id)
+        assert again is not None and again.channel_id == channel.id
+        assert again.locale is BotLocale.FRENCH
+        db_session.refresh(channel)
+        assert (channel.enabled, channel.include_photo) == (False, False)
+        assert channel.events_json == '["print_failed"]'
+
     def test_a_phone_that_changes_hands_leaves_its_first_owner(
         self, db_session: Session, ana: User
     ) -> None:

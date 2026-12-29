@@ -33,6 +33,16 @@ _HEARD = json.dumps(["message", "callback_query"])
 
 _BROKEN = (httpx.NetworkError, httpx.RemoteProtocolError, httpx.ConnectTimeout)
 _TRY_AGAIN_AFTER = (0.3, 1.0)
+_LONGEST_WAIT_SECONDS = 30
+_WAITS_ITS_TURN = frozenset(
+    {
+        "sendMessage",
+        "sendRichMessage",
+        "sendMediaGroup",
+        "editMessageText",
+        "editMessageCaption",
+    }
+)
 
 
 def telegram_http() -> httpx.AsyncClient:
@@ -118,8 +128,14 @@ def _keys(menu: Keyboard) -> dict[str, object]:
 
 
 class BotClient:
-    def __init__(self, token: str) -> None:
+    """Calls the Bot API. ``topic_id`` is the topic of a forum it writes in."""
+
+    def __init__(self, token: str, topic_id: int | None = None) -> None:
         self._token = token
+        self._topic_id = topic_id
+
+    def within(self, topic_id: int) -> "BotClient":
+        return BotClient(self._token, topic_id)
 
     async def _call(
         self,
@@ -129,7 +145,30 @@ class BotClient:
         photos: Mapping[str, NotificationPhoto] | None = None,
         timeout: httpx.Timeout = _TIMEOUT,
     ) -> object:
-        payload = {k: v for k, v in (fields or {}).items() if v is not None}
+        """Call a method. A message waits once for as long as Telegram asks."""
+        given = dict(fields or {})
+        if self._topic_id is not None and method.startswith("send"):
+            given["message_thread_id"] = self._topic_id
+        try:
+            return await self._ask(method, given, photos=photos, timeout=timeout)
+        except BotError as exc:
+            wait = exc.retry_after
+            if method not in _WAITS_ITS_TURN or wait is None:
+                raise
+            if wait > _LONGEST_WAIT_SECONDS:
+                raise
+        await asyncio.sleep(wait)
+        return await self._ask(method, given, photos=photos, timeout=timeout)
+
+    async def _ask(
+        self,
+        method: str,
+        fields: Mapping[str, object],
+        *,
+        photos: Mapping[str, NotificationPhoto] | None,
+        timeout: httpx.Timeout,
+    ) -> object:
+        payload = {k: v for k, v in fields.items() if v is not None}
         for pause in _TRY_AGAIN_AFTER:
             try:
                 response = await self._post(method, payload, photos, timeout)
@@ -276,7 +315,7 @@ class BotClient:
 
     async def send_album(
         self, chat_id: int, photos: Sequence[tuple[NotificationPhoto, str]]
-    ) -> None:
+    ) -> list[int]:
         """Send two to ten photos together, each with its caption."""
         media = [
             {
@@ -287,15 +326,22 @@ class BotClient:
             }
             for number, (_photo, caption) in enumerate(photos)
         ]
-        await self._call(
+        sent = await self._call(
             "sendMediaGroup",
             {"chat_id": str(chat_id), "media": media},
             photos={f"photo{n}": photo for n, (photo, _) in enumerate(photos)},
         )
+        return [_number(each) for each in sent] if isinstance(sent, list) else []
 
     async def delete(self, chat_id: int, message_id: int) -> None:
         await self._call(
             "deleteMessage", {"chat_id": chat_id, "message_id": message_id}
+        )
+
+    async def delete_all(self, chat_id: int, message_ids: Sequence[int]) -> None:
+        """Take messages out of a chat. Those that are gone already do not matter."""
+        await self._call(
+            "deleteMessages", {"chat_id": chat_id, "message_ids": list(message_ids)}
         )
 
     async def taking_photo(self, chat_id: int) -> None:

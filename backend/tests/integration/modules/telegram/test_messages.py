@@ -503,25 +503,23 @@ class TestPrinters:
 
 
 class TestNamed:
-    FLEET = ("Voron", "Voron 2.4", "Ender 3", "Ender 5")
+    FLEET = ("Voron", "Voron 2.4", "Ender 3", "Ender 5", "Bambú")
 
     @pytest.mark.parametrize(
         ("written", "found"),
         [
-            ("voron", "Voron"),
-            (" VORON 2 ", "Voron 2.4"),
-            ("ender", None),
-            ("der", None),
-            ("  ", None),
-            (None, None),
+            ("voron", ["Voron"]),
+            (" VORON 2 ", ["Voron 2.4"]),
+            ("ender", ["Ender 3", "Ender 5"]),
+            ("bambu", ["Bambú"]),
+            ("der", []),
         ],
     )
-    def test_opens_only_the_printer_that_is_meant(
-        self, written: str | None, found: str | None
+    def test_finds_the_printers_that_are_meant(
+        self, written: str, found: list[str]
     ) -> None:
         fleet = [_board(n, name) for n, name in enumerate(self.FLEET, start=1)]
-        named = boards.named(fleet, written)
-        assert (None if named is None else named.name) == found
+        assert [each.name for each in boards.named(fleet, written)] == found
 
 
 class TestCard:

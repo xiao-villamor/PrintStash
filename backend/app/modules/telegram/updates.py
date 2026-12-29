@@ -38,6 +38,13 @@ class Message(BaseModel):
     photo: list[object] | None = None
     rich_message: dict[str, object] | None = None
     migrate_to_chat_id: int | None = None
+    is_topic_message: bool = False
+    message_thread_id: int | None = None
+
+    @property
+    def topic_id(self) -> int | None:
+        """The topic of a forum it is in. A thread of replies elsewhere is none."""
+        return self.message_thread_id if self.is_topic_message else None
 
     @property
     def photos(self) -> tuple[str, ...]:
@@ -71,7 +78,7 @@ def command(text: str | None, username: str) -> Command | None:
         return None
     asked = name.casefold()
     return Command(
-        name=command_names().get(asked, asked),
+        name=asked if asked == "start" else command_names().get(asked, "help"),
         argument=rest[0].strip() if rest else None,
     )
 

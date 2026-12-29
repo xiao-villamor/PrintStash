@@ -175,7 +175,7 @@
   "outcome.cancelled": "Cancelled",
   "stats.prints": "Prints",
   "stats.success": "Success",
-  "stats.filament": "Filament used",
+  "stats.filament": "Filament",
   "stats.others": "Others",
   "stats.by_printer": "Prints by printer",
   "stats.no_printer": "No printer",
@@ -213,5 +213,7 @@
   "span.month": "30 days",
   "span.year": "1 year",
   "span.all_time": "All",
-  "stats.pick": "Choose below what you want to see."
+  "stats.pick": "Choose below what you want to see.",
+  "camera.waiting": "Waiting for the camera…",
+  "status.unknown": "No printer is called “{name}”. Write /help to see what I can do."
 }

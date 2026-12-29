@@ -2,7 +2,8 @@
 
 import json
 import re
-from collections.abc import Sequence
+import unicodedata
+from collections.abc import Collection, Sequence
 from datetime import date
 from functools import cache
 from itertools import batched
@@ -29,6 +30,12 @@ def say(locale: BotLocale, key: str, **values: object) -> str:
     return catalogue(locale)[key].format(**values)
 
 
+def fold(text: str) -> str:
+    """The text without case or accents, as people write it on a phone."""
+    parts = unicodedata.normalize("NFKD", text.strip().casefold())
+    return "".join(each for each in parts if not unicodedata.combining(each))
+
+
 MENU = ("status", "camera", "queue", "history", "stats")
 COMMANDS = (*MENU, "help")
 
@@ -52,8 +59,24 @@ def topics_menu(locale: BotLocale) -> list[list[dict[str, str]]]:
     return [*(list(row) for row in batched(topics, 3, strict=False)), _back(locale)]
 
 
-def names_menu(locale: BotLocale, names: Sequence[str]) -> list[list[dict[str, str]]]:
-    """A key for each printer. Its name, written or pressed, opens it."""
+def camera_keys(
+    locale: BotLocale, printers: Sequence[tuple[int, str]]
+) -> dict[str, int]:
+    """The printer behind the words of each key, which no other key has."""
+    keys: dict[str, int] = {}
+    taken = {fold(say(locale, "menu.back"))}
+    for printer_id, name in printers:
+        label, copies = name.strip(), 1
+        while fold(label) in taken:
+            copies += 1
+            label = f"{name.strip()} ({copies})"
+        taken.add(fold(label))
+        keys[label] = printer_id
+    return keys
+
+
+def names_menu(locale: BotLocale, names: Collection[str]) -> list[list[dict[str, str]]]:
+    """A key for each printer, which opens it."""
     keys = [{"text": name} for name in names]
     return [*(list(row) for row in batched(keys, 2, strict=False)), _back(locale)]
 
@@ -90,6 +113,13 @@ def menu_names() -> dict[str, tuple[str, str | None]]:
         for locale in BotLocale
         for name in (*MENU, "back")
     }
+
+
+def speaks(locale: BotLocale, word: str) -> bool:
+    """Whether the bot writes ``word`` on a key in this language."""
+    keys = [f"menu.{name}" for name in (*MENU, "back")]
+    keys += [f"topic.{topic.value}" for topic in TelegramTopic]
+    return word.strip().casefold() in {say(locale, key).casefold() for key in keys}
 
 
 def duration(locale: BotLocale, seconds: float) -> str:

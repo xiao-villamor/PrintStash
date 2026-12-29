@@ -175,6 +175,19 @@ class TestBot:
         reader.wake()
         await until(lambda: world.polls)
 
+    async def test_a_change_after_the_server_stopped_is_harmless(
+        self, printstash: Api
+    ) -> None:
+        reader = BotReader(printstash)
+
+        async def served() -> None:
+            reader.start()
+            await reader.stop()
+
+        await asyncio.to_thread(asyncio.run, served())
+
+        reader.wake()
+
     async def test_a_removed_bot_is_no_longer_listened_to(
         self,
         db_session: Session,

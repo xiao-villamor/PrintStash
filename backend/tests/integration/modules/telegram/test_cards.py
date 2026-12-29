@@ -9,6 +9,7 @@ from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import (
+    BotLocale,
     Printer,
     PrinterRole,
     PrinterStatus,
@@ -24,6 +25,7 @@ from app.modules.telegram import cards
 from app.modules.telegram.cards import LiveCards
 from app.modules.telegram.conversation import Conversation
 from app.modules.telegram.links import Person
+from app.modules.telegram.updates import Update
 from tests.factories import (
     a_gcode_artifact,
     build_print_job,
@@ -156,13 +158,27 @@ class TestOpenCard:
         await conversation.cards.keep_up()
         assert "No longer updates by itself. Press Refresh." in world.last.text
 
-    async def test_one_card_follows_in_a_chat(
+    async def test_a_new_card_takes_the_place_of_the_last(
         self, world: TelegramWorld, chat: TelegramChat, hear: Hear
     ) -> None:
         await _open(world, hear)
+        first = world.last
         await _open(world, hear)
-        first, second = world.messages
-        assert "No longer updates" in first.text and "Updates by itself" in second.text
+        assert len(world.messages) == 1 and world.last is not first
+        assert "Updates by itself" in world.last.text and first.edits == 0
+
+    async def test_one_that_cannot_be_deleted_says_that_it_stops(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        conversation: Conversation,
+        hear: Hear,
+    ) -> None:
+        await _open(world, hear)
+        first = world.last
+        conversation._live.screens[70].pages = ()
+        await _open(world, hear)
+        assert "No longer updates" in first.text
 
     async def test_a_group_gets_a_card_that_stays_still(
         self,
@@ -218,7 +234,7 @@ class TestOpenCard:
         await conversation.cards.keep_up()
         assert printstash.calls == [] and world.messages == []
 
-    async def test_a_silent_camera_leaves_the_last_photo(
+    async def test_a_silent_camera_takes_its_old_photo_away(
         self,
         world: TelegramWorld,
         chat: TelegramChat,
@@ -231,7 +247,88 @@ class TestOpenCard:
         printstash.answers["/snapshot"] = httpx.Response(502)
         wait(LATER)
         await conversation.cards.keep_up()
-        assert world.last.photo == jpeg_bytes()
+        assert world.last.photo is None
+        assert "The camera did not answer. Updates by itself" in world.last.text
+
+    async def test_speaks_the_language_chosen_since(
+        self,
+        db_session: Session,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        conversation: Conversation,
+        hear: Hear,
+        wait: Callable[[float], None],
+    ) -> None:
+        await _open(world, hear)
+        chat.locale = BotLocale.SPANISH
+        db_session.commit()
+        wait(LATER)
+        await conversation.cards.keep_up()
+        assert "Pausar" in world.last.labels
+
+
+class TestSlowCamera:
+    @pytest.fixture
+    def slow(
+        self, conversation: Conversation, monkeypatch: pytest.MonkeyPatch
+    ) -> asyncio.Event:
+        """A camera that answers once this is set."""
+        answer = asyncio.Event()
+        monkeypatch.setattr(cards, "_FRAME_WITHIN_SECONDS", 0.05)
+        real = conversation.cards._photograph
+
+        async def take(person: Person, printer_id: int) -> NotificationPhoto | None:
+            await answer.wait()
+            return await real(person, printer_id)
+
+        monkeypatch.setattr(conversation.cards, "_photograph", take)
+        return answer
+
+    async def _until(self, world: TelegramWorld, words: str) -> None:
+        async with asyncio.timeout(5):
+            while not world.messages or words not in world.last.text:
+                await asyncio.sleep(0.01)
+
+    async def test_does_not_hold_the_card(
+        self, world: TelegramWorld, chat: TelegramChat, hear: Hear, slow: asyncio.Event
+    ) -> None:
+        opening = asyncio.create_task(_open(world, hear))
+        await self._until(world, "Waiting for the camera")
+        assert world.last.photo is None and "Pause" in world.last.labels
+        slow.set()
+        await opening
+        assert world.last.photo == jpeg_bytes() and len(world.messages) == 1
+        assert "Waiting" not in world.last.text
+
+    async def test_that_never_answers_is_said_on_the_card(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        hear: Hear,
+        slow: asyncio.Event,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(cards, "_PHOTO_WITHIN_SECONDS", 0.3)
+        await _open(world, hear)
+        assert "The camera did not answer." in world.last.text
+        assert "See camera" in world.last.labels
+
+    async def test_does_not_write_over_a_question(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        conversation: Conversation,
+        hear: Hear,
+        slow: asyncio.Event,
+    ) -> None:
+        opening = asyncio.create_task(_open(world, hear))
+        await self._until(world, "Waiting for the camera")
+        world.press(world.last, "Cancel print", sender=70)
+        *_, press = await world.updates(None, 0)
+        await conversation.hear(Update.model_validate(press), late=False)
+        slow.set()
+        await opening
+        assert "Yes, cancel it" in world.last.labels
 
 
 class TestUsedCard:

@@ -130,11 +130,14 @@ def _draw_tiles(canvas: Canvas, top: float, tiles: Sequence[Tile]) -> None:
         measured(tile.value, size, Weight.STRONG) > room for tile in tiles
     ):
         size -= 2
+    small = 26
+    while small > 20 and any(measured(tile.label, small) > room for tile in tiles):
+        small -= 1
     for number, tile in enumerate(tiles):
         left = MARGIN + number * (width + gap)
         canvas.box(left, top, left + width, top + _TILES, TILE, radius=20)
-        label = fitted(tile.label, room, 26)
-        canvas.text(left + 20, top + 42, label, 26, colour=QUIET)
+        label = fitted(tile.label, room, small)
+        canvas.text(left + 20, top + 42, label, small, colour=QUIET)
         value = fitted(tile.value, room, size, Weight.STRONG)
         canvas.text(left + 20, top + 98, value, size, weight=Weight.STRONG)
 

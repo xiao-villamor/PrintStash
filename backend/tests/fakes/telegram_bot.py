@@ -56,6 +56,7 @@ class Sent:
     menu: list[str] = field(default_factory=list)
     photos: list[str] = field(default_factory=list)
     is_rich: bool = False
+    topic_id: int | None = None
 
     @property
     def labels(self) -> list[str]:
@@ -91,6 +92,7 @@ class TelegramWorld:
         self.token = TOKEN
         self.webhook = ""
         self.refuse: dict[str, tuple[int, str]] = {}
+        self.retry_after: int | None = None
         self.polls: list[int | None] = []
         self._updates: deque[dict[str, object]] = deque()
         self._next = 1000
@@ -425,10 +427,18 @@ def build_bot_app(world: TelegramWorld) -> Starlette:
             sent = Sent(0, chat_id, "")
             answer = _write_rich(world, sent, body, files)
             sent.message_id = world.number()
+            topic = body.get("message_thread_id")
+            sent.topic_id = None if topic is None else int(str(topic))
             world.messages.append(sent)
             return answer | {"message_id": sent.message_id}
         if method == "sendChatAction":
             world.actions.append(str(body["action"]))
+            return True
+        if method == "deleteMessages":
+            numbers = body["message_ids"]
+            assert isinstance(numbers, list) and 1 <= len(numbers) <= 100
+            for each in numbers:
+                world.forget(each)
             return True
         number = int(str(body["message_id"]))
         if method == "deleteMessage":
@@ -471,6 +481,7 @@ def build_bot_app(world: TelegramWorld) -> Starlette:
                     "ok": False,
                     "error_code": exc.status,
                     "description": exc.description,
+                    "parameters": {"retry_after": world.retry_after},
                 },
                 status_code=exc.status,
             )

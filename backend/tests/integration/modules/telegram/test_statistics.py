@@ -149,15 +149,12 @@ class TestStatistics:
         self, world: TelegramWorld, hear: Hear
     ) -> None:
         await _open(world, hear)
+        keys, figures = world.messages
         world.write("Queue", sender=70)
         world.write("Costs", sender=70)
         await hear()
-        assert [message.photo is not None for message in world.messages] == [
-            False,
-            True,
-            False,
-            True,
-        ]
+        assert world.messages[0] is keys and len(world.messages) == 2
+        assert world.last is not figures and world.last.photo is not None
 
     async def test_deleted_figures_are_sent_again(
         self, world: TelegramWorld, hear: Hear
@@ -220,6 +217,7 @@ class TestWithoutFigures:
     ) -> None:
         await _open(world, hear)
         assert world.last.text == _said(AnalyticsUnavailableReason.DISABLED)
+        assert not any(message.menu for message in world.messages)
 
     @pytest.mark.usefixtures("analytics")
     async def test_says_when_they_are_being_prepared(

@@ -213,5 +213,7 @@
   "span.month": "30日",
   "span.year": "1年",
   "span.all_time": "全期間",
-  "stats.pick": "下のキーで表示する内容を選んでください。"
+  "stats.pick": "下のキーで表示する内容を選んでください。",
+  "camera.waiting": "カメラの応答を待っています…",
+  "status.unknown": "「{name}」という名前のプリンターはありません。/help でできることを確認できます。"
 }

@@ -102,6 +102,7 @@ class BotReader:
     async def stop(self) -> None:
         """Stop listening and let the actions already pressed end."""
         self._stopping = True
+        self._loop = None
         self._changed.set()
         task, self._task = self._task, None
         if task is not None:

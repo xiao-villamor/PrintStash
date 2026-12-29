@@ -389,6 +389,13 @@ def _render_failure(exc: renderers.RenderError, *, subject: str) -> SendFailure:
     return SendFailure(NotificationFailure.RENDER_FAILED)
 
 
+def _unresolved_failure(url: str, *, subject: str) -> SendFailure:
+    """A name nobody could resolve now, as when the network is down. It may later."""
+    host = urlsplit(url).hostname or url
+    logger.warning("notification %s failed to send: %s not found", subject, host)
+    return SendFailure(NotificationFailure.UNREACHABLE)
+
+
 def _blocked_failure(url: str, *, subject: str) -> SendFailure:
     host = urlsplit(url).hostname or url
     logger.warning("notification %s blocked: %s is not a public host", subject, host)
@@ -534,7 +541,9 @@ async def _transmit(
     """
     try:
         target = await asyncio.to_thread(resolve_public_target, req.url)
-    except UnsafeUrlError:
+    except UnsafeUrlError as exc:
+        if exc.reason == "url_dns_resolution_failed":
+            return SendAttempt(_unresolved_failure(req.url, subject=subject))
         return SendAttempt(_blocked_failure(req.url, subject=subject), permanent=True)
     try:
         async with _client_for(target) as client:

@@ -841,6 +841,30 @@ class TestDeliveryJob:
         assert delivery.status == NotificationDeliveryStatus.FAILED  # permanent
         assert delivery.last_failure is NotificationFailure.BLOCKED_HOST
 
+    def test_a_name_that_does_not_resolve_is_tried_again(
+        self, printer: Printer, db_session
+    ):
+        """A home network that is down for a minute must not lose a notice."""
+        set_notifications_enabled(db_session, True)
+        ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        notifications.enqueue_for_event(
+            db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+        )
+        db_session.commit()
+
+        with patch.object(
+            notifications,
+            "resolve_public_target",
+            side_effect=UnsafeUrlError("url_dns_resolution_failed"),
+        ):
+            _deliver_due()
+
+        db_session.expire_all()
+        delivery = _deliveries(db_session, ch.id)[0]
+        assert delivery.status == NotificationDeliveryStatus.PENDING
+        assert delivery.next_retry_at is not None
+        assert delivery.last_failure is NotificationFailure.UNREACHABLE
+
     def test_success_resets_consecutive_failures(self, printer: Printer, db_session):
         set_notifications_enabled(db_session, True)
         ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])

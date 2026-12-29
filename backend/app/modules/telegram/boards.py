@@ -35,7 +35,7 @@ from app.modules.telegram.messages import (
     pairs,
 )
 from app.modules.telegram.rich import Page, Row
-from app.modules.telegram.texts import duration, print_name, say
+from app.modules.telegram.texts import duration, fold, print_name, say
 from app.schemas.fleet import FleetPrinterBoardRead
 
 SHOWN_AT_ONCE = 20
@@ -246,16 +246,13 @@ def printers(
 
 
 def named(
-    boards: Sequence[FleetPrinterBoardRead], text: str | None
-) -> FleetPrinterBoardRead | None:
-    """The only printer whose name is, or begins with, what the person wrote."""
-    wanted = "" if text is None else text.strip().casefold()
-    if not wanted:
-        return None
-    exact = [board for board in boards if board.name.casefold() == wanted]
-    begins = [board for board in boards if board.name.casefold().startswith(wanted)]
-    found = exact or begins
-    return found[0] if len(found) == 1 else None
+    boards: Sequence[FleetPrinterBoardRead], text: str
+) -> list[FleetPrinterBoardRead]:
+    """The printers whose name is, or begins with, what the person wrote."""
+    wanted = fold(text)
+    exact = [board for board in boards if fold(board.name) == wanted]
+    begins = [board for board in boards if fold(board.name).startswith(wanted)]
+    return exact or begins
 
 
 def caption(locale: BotLocale, board: FleetPrinterBoardRead) -> str:
@@ -284,13 +281,14 @@ def card(
     *,
     pictured: bool = False,
     alone: bool = False,
-    question: TelegramAction | None = None,
+    question: tuple[TelegramAction, int | None] | None = None,
     just: Just | None = None,
 ) -> ChatMessage:
     """One printer, with what the person can do on it now.
 
     ``pictured`` says that the message shows a photo of it already, and ``alone``
-    that the person has no other printer to go back to.
+    that the person has no other printer to go back to. ``question`` is what to
+    confirm and the print it is about, which need not be the one that prints now.
     """
     reader = Reader(user)
     role = reader.role(session, board.printer_id)
@@ -335,13 +333,11 @@ def card(
         return Buttons(session, locale, subject, CARD_LIFETIME)
 
     if question is not None:
-        lines += ["", bold(say(locale, f"ask.{question.value}"))]
-        job_id = (
-            waiting if question is TelegramAction.RELEASE_BED else board.current_job_id
-        )
+        action, job_id = question
+        lines += ["", bold(say(locale, f"ask.{action.value}"))]
         return ChatMessage(
             "\n".join(lines),
-            about(job_id).question(question, camera=camera),
+            about(job_id).question(action, camera=camera),
             shows_photo=False,
         )
     running = about(board.current_job_id)

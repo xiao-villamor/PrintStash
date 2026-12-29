@@ -459,6 +459,7 @@
     "app/modules/telegram/reader.py",
     "app/modules/telegram/requests.py",
     "app/modules/telegram/rich.py",
+    "app/modules/telegram/screens.py",
     "app/modules/telegram/setup.py",
     "app/modules/telegram/statistics.py",
     "app/modules/telegram/texts.py",

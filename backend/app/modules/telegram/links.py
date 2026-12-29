@@ -121,13 +121,35 @@ def report(session: Session, bot_id: int, problem: TelegramBotProblem | None) ->
     session.commit()
 
 
+def _forget_buttons(session: Session, chat: TelegramChat) -> None:
+    session.exec(
+        delete(TelegramButton).where(col(TelegramButton.chat_id) == chat.chat_id)
+    )
+
+
+def _open_channel(session: Session, name: str) -> int:
+    """The channel of a chat that is new, which hears what most people want."""
+    channel = NotificationChannel(
+        name=f"Telegram · {name}"[:128],
+        target=NotificationTarget.TELEGRAM,
+        events_json=json.dumps([event.value for event in FIRST_EVENTS]),
+    )
+    session.add(channel)
+    session.flush()
+    return stored_id(channel)
+
+
+def _wake(channel: NotificationChannel) -> None:
+    """Turn a channel on again that failures turned off. A person's choice stays."""
+    if channel.consecutive_failures:
+        channel.enabled, channel.consecutive_failures = True, 0
+
+
 def _forget(session: Session, chats: Collection[TelegramChat]) -> None:
     """Drop chats with the channels they are, before the rows that name them."""
     for chat in chats:
         channel_id = chat.channel_id
-        session.exec(
-            delete(TelegramButton).where(col(TelegramButton.chat_id) == chat.chat_id)
-        )
+        _forget_buttons(session, chat)
         session.exec(
             delete(NotificationDelivery).where(
                 col(NotificationDelivery.channel_id) == channel_id
@@ -234,7 +256,8 @@ def redeem(
     """Link the chat a code was sent from. ``None`` when the code is of no use.
 
     A code works once, before it expires, in the kind of chat it was made for,
-    and while the account that made it may still make it.
+    and while the account that made it may still make it. Somebody who is linked
+    already, or a group that is, keeps the channel with what it was told to send.
     """
     now = utcnow()
     found = session.exec(
@@ -276,24 +299,28 @@ def redeem(
     ).all()
     audit.set_audit_context(actor_id=user.id, ip="telegram")
     try:
-        _forget(session, replaced)
+        chat = next(
+            (each for each in replaced if (each.kind, each.user_id) == (kind, owner)),
+            None,
+        )
+        _forget(session, [each for each in replaced if each is not chat])
         name = user.username if owner is not None else (title or "Telegram")
-        channel = NotificationChannel(
-            name=f"Telegram · {name}"[:128],
-            target=NotificationTarget.TELEGRAM,
-            events_json=json.dumps([event.value for event in FIRST_EVENTS]),
-        )
-        session.add(channel)
-        session.flush()
-        chat = TelegramChat(
-            kind=kind,
-            chat_id=chat_id,
-            bot_id=bot_id,
-            channel_id=stored_id(channel),
-            user_id=owner,
-            name=name[:128],
-            locale=pairing.locale,
-        )
+        if chat is None:
+            chat = TelegramChat(
+                kind=kind,
+                chat_id=chat_id,
+                bot_id=bot_id,
+                channel_id=_open_channel(session, name),
+                user_id=owner,
+                name=name[:128],
+                locale=pairing.locale,
+            )
+        else:
+            _forget_buttons(session, chat)
+            _wake(session.get_one(NotificationChannel, chat.channel_id))
+            chat.chat_id, chat.bot_id = chat_id, bot_id
+            chat.name, chat.locale = name[:128], pairing.locale
+            chat.linked_at = now
         session.add(chat)
         session.commit()
     finally:

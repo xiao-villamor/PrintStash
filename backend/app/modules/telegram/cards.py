@@ -9,6 +9,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import Enum, auto
 from functools import partial
 from typing import TypeVar
 
@@ -17,7 +18,7 @@ from sqlmodel import Session
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
-from app.db.models import BotLocale, TelegramAction, TelegramPeriod, User
+from app.db.models import BotLocale, TelegramAction, User
 from app.db.session import get_session_factory
 from app.modules.notifications.notification_renderers import NotificationPhoto
 from app.modules.printing import cameras
@@ -28,6 +29,7 @@ from app.modules.telegram.frames import KEPT_SECONDS, Frames
 from app.modules.telegram.links import Person
 from app.modules.telegram.requests import AsPerson
 from app.modules.telegram.rich import Page, Photo
+from app.modules.telegram.screens import Place, Screen, Turn
 from app.modules.telegram.texts import say
 from app.schemas.fleet import FleetPrinterBoardRead, FleetSummary
 from app.schemas.printer_cameras import CameraCatalog
@@ -41,6 +43,7 @@ _SETTLES_AFTER_SECONDS = 8.0
 _PHOTO_WITHIN_SECONDS = 8.0
 _FRAME_WITHIN_SECONDS = 2.5
 _FRAME_IS_NEW_SECONDS = 30.0
+_PHOTO_IS_NEW_SECONDS = 3.0
 _T = TypeVar("_T")
 
 
@@ -60,18 +63,6 @@ def saved(session: Session, message: _T) -> _T:
     buttons.prune(session, utcnow())
     session.commit()
     return message
-
-
-@dataclass(frozen=True)
-class Place:
-    """A message of the bot that is already in a chat.
-
-    ``photos`` are the names that Telegram gave to those it shows.
-    """
-
-    chat_id: int
-    message_id: int
-    photos: tuple[str, ...] = ()
 
 
 def drawn_photo(content: bytes) -> NotificationPhoto:
@@ -98,20 +89,26 @@ class Following:
     until: float
 
 
-@dataclass(frozen=True)
-class Figures:
-    """The statistics at the end of a private chat, which its keys turn."""
+class _Camera(Enum):
+    """What a camera did for one card."""
 
-    place: Place
-    period: TelegramPeriod
+    NONE = auto()
+    SEEN = auto()
+    WAITING = auto()
+    SILENT = auto()
 
 
 class LiveCards:
-    """The card each private chat follows, at most one. Outlives a conversation."""
+    """What each private chat shows and follows. Outlives a conversation.
+
+    A chat follows at most one card. ``frames`` are the small photos of the lists
+    and ``photos`` the whole ones of the cards.
+    """
 
     def __init__(self) -> None:
         self.frames = Frames(lambda: self.now())
-        self.figures: dict[int, Figures] = {}
+        self.photos = Frames(lambda: self.now())
+        self.screens: defaultdict[int, Screen] = defaultdict(Screen)
         self._cards: dict[int, Following] = {}
         self._writing: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
@@ -152,26 +149,38 @@ class LiveCards:
 
     def forget(self) -> None:
         self._cards.clear()
+        self.screens.clear()
 
 
 @dataclass(frozen=True)
 class _Seen:
     board: FleetPrinterBoardRead
     alone: bool
+    camera: _Camera
     photo: NotificationPhoto | None
 
 
-def _noted(locale: BotLocale, page: Page, key: str) -> Page:
+def _noted(locale: BotLocale, page: Page, *keys: str) -> Page:
     refresh = say(locale, "button.show_printer")
-    return replace(page, note=say(locale, key, refresh=refresh))
+    notes = [say(locale, key, refresh=refresh) for key in keys]
+    return replace(page, note=" ".join(notes)) if notes else page
 
 
-def _as_followed(locale: BotLocale, page: Page) -> Page:
-    """A card that needs no Refresh button, which opens its last row."""
-    *rows, (_refresh, *others) = page.keyboard
-    return _noted(
-        locale, replace(page, keyboard=[*rows, others] if others else rows), "live.on"
-    )
+def _finished(locale: BotLocale, page: Page, camera: _Camera, *, follows: bool) -> Page:
+    """A card with what it says below: its camera, and that it follows its print.
+
+    One that follows needs no Refresh button, which opens its last row.
+    """
+    notes = []
+    if camera is _Camera.WAITING:
+        notes.append("camera.waiting")
+    elif camera is _Camera.SILENT:
+        notes.append("camera.failed")
+    if follows:
+        *rows, (_refresh, *others) = page.keyboard
+        page = replace(page, keyboard=[*rows, others] if others else rows)
+        notes.append("live.on")
+    return _noted(locale, page, *notes)
 
 
 class Cards:
@@ -194,23 +203,39 @@ class Cards:
         locale: BotLocale,
         printer_id: int,
         *,
+        turn: Turn | None = None,
         instead_of: Place | None = None,
         photograph: bool = True,
         needs_photo: bool = False,
-        question: TelegramAction | None = None,
+        question: tuple[TelegramAction, int | None] | None = None,
         just: boards.Just | None = None,
     ) -> bool:
         """Write the card, in a new message or in one that is there.
 
         ``False`` when the person has no such printer, or when the card was only
-        wanted for a photo and there is none. Nothing is written then.
+        wanted for a photo and there is none. Nothing is written then. A slow camera
+        does not hold a private chat: its photo comes a moment after the card.
+        ``question`` is what to confirm, and the print that it is about.
         """
+        alone = chat_id > 0
         seen = await self._look(
-            person, chat_id, printer_id, photograph=photograph, announce=True
+            person,
+            chat_id,
+            printer_id,
+            photograph=photograph,
+            within=_FRAME_WITHIN_SECONDS if alone else _PHOTO_WITHIN_SECONDS,
+            announce=True,
         )
-        if seen is None or (needs_photo and seen.photo is None):
+        if seen is None:
             return False
-        kept = [] if instead_of is None else instead_of.photos
+        waits = alone and seen.camera is _Camera.WAITING
+        if not waits and seen.camera is _Camera.WAITING:
+            seen = replace(seen, camera=_Camera.SILENT)
+        if needs_photo and seen.camera in {_Camera.NONE, _Camera.SILENT}:
+            return False
+        kept: Sequence[Photo] = ()
+        if instead_of is not None and (waits or not photograph):
+            kept = instead_of.photos
         photos = kept if seen.photo is None else [seen.photo]
         message = await in_session(
             lambda session: saved(
@@ -221,7 +246,7 @@ class Cards:
                     locale,
                     session.get_one(User, person.user_id),
                     seen.board,
-                    pictured=bool(photos),
+                    pictured=waits or bool(photos),
                     alone=seen.alone,
                     question=question,
                     just=just,
@@ -229,38 +254,82 @@ class Cards:
             )
         )
         page = Page.of(message, photos)
-        follows = question is None and chat_id > 0 and boards.is_busy(seen.board)
+        busy = boards.is_busy(seen.board)
+        follows = question is None and alone and (busy or waits)
+        card = None
         async with self._live.writing(chat_id):
+            if turn is not None:
+                turn.check()
             earlier = self._live.drop(chat_id) if question is None else None
-            place = await self.write(
+            place, gone = await self._land(
                 chat_id,
                 instead_of,
-                _as_followed(locale, page) if follows else page,
+                _finished(locale, page, seen.camera, follows=follows and busy),
             )
             if follows:
                 now = self._live.now()
                 soon = LIVE_EVERY_SECONDS if just is None else _SETTLES_AFTER_SECONDS
-                self._live.follow(
-                    Following(
-                        place=place,
-                        printer_id=printer_id,
-                        job_id=seen.board.current_job_id,
-                        listed=[printer_id],
-                        frames={},
-                        shown=page,
-                        locale=locale,
-                        due=now + soon,
-                        until=now + LIVE_FOR_SECONDS,
-                    )
+                card = Following(
+                    place=place,
+                    printer_id=printer_id,
+                    job_id=seen.board.current_job_id,
+                    listed=[printer_id],
+                    frames={},
+                    shown=page,
+                    locale=locale,
+                    due=now + soon,
+                    until=now + LIVE_FOR_SECONDS,
                 )
-        await self._leave(earlier, instead_of, place)
+                self._live.follow(card)
+        await self._leave(earlier, [place.message_id, *gone])
+        if waits and card is not None:
+            came = await self._photo_of(person, printer_id, _PHOTO_WITHIN_SECONDS)
+            if self._live.is_current(card):
+                await self._follow(card, silent=came is not _Camera.SEEN)
         return True
 
-    async def _leave(self, earlier: Following | None, *used: Place | None) -> None:
+    async def put(
+        self,
+        chat_id: int,
+        page: Page,
+        *,
+        turn: Turn | None = None,
+        instead_of: Place | None = None,
+    ) -> Place:
+        """Write a page that follows nothing, in a new message or in one that is there."""
+        async with self._live.writing(chat_id):
+            if turn is not None:
+                turn.check()
+            earlier = None
+            if instead_of is None or self._live.follows(chat_id, instead_of.message_id):
+                earlier = self._live.drop(chat_id)
+            place, gone = await self._land(chat_id, instead_of, page)
+        await self._leave(earlier, [place.message_id, *gone])
+        return place
+
+    async def _land(
+        self, chat_id: int, place: Place | None, page: Page
+    ) -> tuple[Place, Collection[int]]:
+        """Write a page. Returns where, and the messages that it took out of the chat."""
+        written = await self.write(chat_id, place, page)
+        if place is None:
+            return written, await self._tidy(chat_id, [written.message_id])
+        if chat_id > 0:
+            self._live.screens[chat_id].keep(place.message_id)
+        return written, ()
+
+    async def _tidy(self, chat_id: int, numbers: Sequence[int]) -> Collection[int]:
+        """Leave only the last answer in a private chat. A group keeps them all."""
+        if chat_id < 0:
+            return ()
+        gone = self._live.screens[chat_id].turned(numbers)
+        if gone:
+            await self._quietly(self._client.delete_all(chat_id, gone))
+        return gone
+
+    async def _leave(self, earlier: Following | None, used: Collection[int]) -> None:
         """Say on the card before that it follows no longer, if it is still there."""
-        if earlier is not None and earlier.place.message_id not in {
-            place.message_id for place in used if place is not None
-        }:
+        if earlier is not None and earlier.place.message_id not in used:
             await self._quietly(self._rest(earlier))
 
     async def show_all(
@@ -270,6 +339,7 @@ class Cards:
         locale: BotLocale,
         found: Sequence[FleetPrinterBoardRead],
         *,
+        turn: Turn | None = None,
         instead_of: Place | None = None,
     ) -> None:
         """Write the list of the printers, which follows them while any prints.
@@ -290,8 +360,10 @@ class Cards:
         page = replace(page, photos=list(photos.values()))
         busy = any(boards.is_busy(board) for board in found)
         async with self._live.writing(chat_id):
+            if turn is not None:
+                turn.check()
             earlier = self._live.drop(chat_id)
-            place = await self.write(
+            place, gone = await self._land(
                 chat_id,
                 instead_of,
                 _noted(locale, page, "live.on") if alone and busy else page,
@@ -312,7 +384,7 @@ class Cards:
                         until=now + LIVE_FOR_SECONDS,
                     )
                 )
-        await self._leave(earlier, instead_of, place)
+        await self._leave(earlier, [place.message_id, *gone])
 
     async def _frames(
         self,
@@ -379,6 +451,7 @@ class Cards:
         chat_id: int,
         locale: BotLocale,
         printer_ids: Collection[int],
+        turn: Turn | None = None,
     ) -> bool:
         """A photo of each printer, those that print first. ``False`` without any."""
         await self._quietly(self._client.taking_photo(chat_id))
@@ -402,12 +475,18 @@ class Cards:
             for board, photo in zip(found, taken, strict=False)
             if photo is not None
         ]
-        if len(photos) == 1:
-            photo, words = photos[0]
-            await self._client.send_page(chat_id, Page(words, photos=[photo]))
-        elif photos:
-            await self._client.send_album(chat_id, photos)
-        return bool(photos)
+        if len(photos) < 2:
+            for photo, words in photos:
+                await self.put(chat_id, Page(words, photos=[photo]), turn=turn)
+            return bool(photos)
+        async with self._live.writing(chat_id):
+            if turn is not None:
+                turn.check()
+            earlier = self._live.drop(chat_id)
+            numbers = await self._client.send_album(chat_id, photos)
+            gone = await self._tidy(chat_id, numbers)
+        await self._leave(earlier, gone)
+        return True
 
     async def _in_time(
         self, person: Person, printer_id: int, seconds: float
@@ -415,8 +494,20 @@ class Cards:
         try:
             async with asyncio.timeout(seconds):
                 return await self._photograph(person, printer_id)
-        except TimeoutError:
+        except TimeoutError, httpx.HTTPError:
             return None
+
+    async def _photo_of(
+        self, person: Person, printer_id: int, within: float
+    ) -> _Camera:
+        """Ask a camera for a photo of now, and wait at most ``within`` seconds."""
+        photos = self._live.photos
+        if photos.recent(printer_id, _PHOTO_IS_NEW_SECONDS) is not None:
+            return _Camera.SEEN
+        take = partial(self._in_time, person, printer_id, _PHOTO_WITHIN_SECONDS)
+        if await photos.look(printer_id, take, within):
+            return _Camera.SEEN
+        return _Camera.WAITING if photos.is_looking(printer_id) else _Camera.SILENT
 
     async def keep_up(self) -> None:
         """Bring the cards that are due up to date."""
@@ -435,9 +526,10 @@ class Cards:
         printer_id: int,
         *,
         photograph: bool,
+        within: float,
         announce: bool,
     ) -> _Seen | None:
-        async def picture() -> NotificationPhoto | None:
+        async def picture() -> _Camera:
             if not photograph or not await in_session(
                 lambda session: (
                     printer_id
@@ -446,16 +538,21 @@ class Cards:
                     )
                 )
             ):
-                return None
-            if announce:
-                await self._quietly(self._client.taking_photo(chat_id))
-            return await self._in_time(person, printer_id, _PHOTO_WITHIN_SECONDS)
+                return _Camera.NONE
+            if not announce:
+                return await self._photo_of(person, printer_id, within)
+            camera, _ = await asyncio.gather(
+                self._photo_of(person, printer_id, within),
+                self._quietly(self._client.taking_photo(chat_id)),
+            )
+            return camera
 
-        found, photo = await asyncio.gather(self.printers(person), picture())
+        found, camera = await asyncio.gather(self.printers(person), picture())
         board = next((each for each in found if each.printer_id == printer_id), None)
         if board is None:
             return None
-        return _Seen(board, len(found) == 1, photo)
+        photo = self._live.photos.recent(printer_id) if camera is _Camera.SEEN else None
+        return _Seen(board, len(found) == 1, camera, photo)
 
     async def _photograph(
         self, person: Person, printer_id: int
@@ -484,9 +581,10 @@ class Cards:
         photos = await self._client.edit_page(chat_id, place.message_id, page)
         return place if photos is None else replace(place, photos=photos)
 
-    async def _follow(self, card: Following) -> None:
+    async def _follow(self, card: Following, *, silent: bool = False) -> None:
+        """Bring a card up to date. ``silent`` says that its camera just failed."""
         try:
-            await self._bring_up_to_date(card)
+            await self._bring_up_to_date(card, silent=silent)
         except BotError as exc:
             logger.info("telegram card not updated: %s", exc)
             if exc.status == httpx.codes.BAD_REQUEST and self._live.is_current(card):
@@ -502,7 +600,7 @@ class Cards:
             wait = max(LIVE_EVERY_SECONDS, seconds or 0)
             self._live.follow(replace(card, due=self._live.now() + wait))
 
-    async def _bring_up_to_date(self, card: Following) -> None:
+    async def _bring_up_to_date(self, card: Following, *, silent: bool) -> None:
         chat_id = card.place.chat_id
         if self._live.now() >= card.until:
             self._live.drop(chat_id)
@@ -516,20 +614,28 @@ class Cards:
             None
             if person is None
             else await self._look(
-                person, chat_id, card.printer_id, photograph=True, announce=False
+                person,
+                chat_id,
+                card.printer_id,
+                photograph=not silent,
+                within=_PHOTO_WITHIN_SECONDS,
+                announce=False,
             )
         )
         if person is None or seen is None:
             if self._live.is_current(card):
                 self._live.drop(chat_id)
             return
-        photos = card.place.photos if seen.photo is None else [seen.photo]
+        locale = person.locale
+        photos = [] if seen.photo is None else [seen.photo]
+        silent = silent or seen.camera in {_Camera.WAITING, _Camera.SILENT}
+        camera = _Camera.SILENT if silent else seen.camera
 
         def composed(session: Session) -> Page:
             written = boards.card(
                 session,
                 chat_id,
-                card.locale,
+                locale,
                 session.get_one(User, person.user_id),
                 seen.board,
                 pictured=bool(photos),
@@ -551,7 +657,7 @@ class Cards:
             place = await self.write(
                 chat_id,
                 card.place,
-                _as_followed(card.locale, message) if busy else message,
+                _finished(locale, message, camera, follows=busy),
             )
             if not busy:
                 self._live.drop(chat_id)
@@ -562,6 +668,7 @@ class Cards:
                     place=place,
                     job_id=seen.board.current_job_id,
                     shown=message,
+                    locale=locale,
                     due=self._live.now() + LIVE_EVERY_SECONDS,
                 )
             )
@@ -576,8 +683,10 @@ class Cards:
                 self._live.drop(chat_id)
             return
 
+        locale = person.locale
+
         def composed(session: Session) -> Page:
-            page = boards.printers(session, chat_id, card.locale, found)
+            page = boards.printers(session, chat_id, locale, found)
             if _listed(found) != card.listed or _labels(page) != _labels(card.shown):
                 return saved(session, page)
             session.rollback()
@@ -599,7 +708,7 @@ class Cards:
             place = await self.write(
                 chat_id,
                 card.place,
-                _noted(card.locale, page, "live.on") if busy else page,
+                _noted(locale, page, "live.on") if busy else page,
             )
             if not busy:
                 self._live.drop(chat_id)
@@ -611,6 +720,7 @@ class Cards:
                     listed=_listed(found),
                     frames=_sent(photos, place),
                     shown=page,
+                    locale=locale,
                     due=self._live.now() + LIVE_EVERY_SECONDS,
                 )
             )

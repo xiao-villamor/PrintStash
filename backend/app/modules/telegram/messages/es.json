@@ -213,5 +213,7 @@
   "span.month": "30 días",
   "span.year": "1 año",
   "span.all_time": "Todo",
-  "stats.pick": "Elige abajo qué quieres ver."
+  "stats.pick": "Elige abajo qué quieres ver.",
+  "camera.waiting": "Esperando a la cámara…",
+  "status.unknown": "Ninguna impresora se llama «{name}». Escribe /ayuda para ver qué puedo hacer."
 }
