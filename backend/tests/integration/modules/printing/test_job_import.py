@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from unittest.mock import AsyncMock, patch
@@ -1126,6 +1127,21 @@ class TestBedOfTheLastRun:
         assert self._gates(db_session, printer) == [
             OperatorGateState.NOT_REQUIRED,
             OperatorGateState.PENDING,
+        ]
+
+    def test_a_print_begun_with_an_old_date_can_be_the_newest(
+        self, db_session, printer
+    ):
+        old_date = replace(
+            _provider_run(SECOND_START - 3 * 86400, SECOND_END, run_id="2"),
+            corrected_start=datetime.fromtimestamp(SECOND_START, tz=UTC),
+        )
+
+        _sync(db_session, printer, [old_date, _provider_run(run_id="1")])
+
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.PENDING,
+            OperatorGateState.NOT_REQUIRED,
         ]
 
     def test_a_run_first_seen_already_over_holds_it(

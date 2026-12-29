@@ -830,7 +830,7 @@ def _hold_newest_bed(
 ) -> int | None:
     """The job that keeps the bed from now on because of the newest run."""
     if recorded is None:
-        run_key = newest.started_at, newest.run.run_id
+        run_key = newest.began_at, newest.run.run_id
         recorded = session.get_one(PrintJob, created[run_key])
     job = recorded if isinstance(recorded, PrintJob) else None
     sync = session.get(PrinterHistorySync, printer.id)
@@ -839,7 +839,7 @@ def _hold_newest_bed(
         printer,
         job,
         dispatch_leases.LastRunOnBed(
-            started_at=newest.started_at,
+            started_at=newest.began_at,
             finished_at=newest.finished_at,
             read_before=sync.synced_at if sync is not None else None,
         ),
@@ -1163,7 +1163,7 @@ def import_runs(
         },
     )
     if selected and model_id is None and not recover_only:
-        newest = selected[-1]
+        newest = max(selected, key=lambda run: (run.began_at, run.index))
         holder = _hold_newest_bed(
             session, printer, newest, pairs.get(newest.index), identities
         )
