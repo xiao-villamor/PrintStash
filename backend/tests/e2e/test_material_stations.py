@@ -95,6 +95,13 @@ class TestMaterialStations:
                 id="four-qidi-boxes",
             ),
             pytest.param(
+                "qidi_box_extras",
+                4,
+                ("qidi_box:0:1", "sensor", "PLA", "QIDI", "#1F6FEB", None),
+                ["loaded", "empty", "loaded", "unknown"],
+                id="qidi-q2",
+            ),
+            pytest.param(
                 "happy_hare",
                 8,
                 (
@@ -170,6 +177,40 @@ class TestMaterialStations:
         ) == first
         assert [slot["state"] for slot in slots[:4]] == states
         assert {slot["stale"] for slot in slots} == {False}
+
+    @pytest.mark.parametrize("device", ["qidi_box_extras"], indirect=True)
+    async def test_a_qidi_box_that_goes_silent_keeps_its_slots_as_stale(
+        self,
+        api: httpx.AsyncClient,
+        e2e_db: Session,
+        superuser_headers: dict[str, str],
+        device: tuple[RunningServer, MockState],
+    ) -> None:
+        server, state = device
+        printer = build_printer(e2e_db, moonraker_url=server.base_url)
+
+        async with _watching(printer):
+            await _slots_once(
+                api,
+                superuser_headers,
+                printer,
+                lambda rows: bool(rows) and not rows[0]["stale"],
+            )
+            state.station["box_extras"] = {"boxes": None}
+
+            slots = await _slots_once(
+                api,
+                superuser_headers,
+                printer,
+                lambda rows: all(row["stale"] for row in rows),
+            )
+
+        assert [slot["material_type"] for slot in slots] == [
+            "PLA",
+            None,
+            "PETG-CF",
+            "PETG",
+        ]
 
     @pytest.mark.parametrize("device", ["happy_hare"], indirect=True)
     async def test_follows_a_spool_that_is_taken_out(

@@ -28,6 +28,10 @@ from .moonraker_lanes import (
     lane_material_slots,
 )
 from .qidi_box import QIDI_BOX_OBJECTS, QidiFilaments, qidi_box_material_slots
+from .qidi_box_extras import (
+    QIDI_BOX_EXTRAS_OBJECTS,
+    qidi_box_extras_material_slots,
+)
 from .snapmaker_u1 import SNAPMAKER_U1_OBJECTS, snapmaker_u1_material_slots
 from .station_slots import MAX_STATION_SLOTS, Slot, StationUnreadable
 
@@ -66,12 +70,17 @@ StationReport = StationSlots | NoStation | StationUnread
 
 @dataclass(frozen=True, slots=True)
 class _StationReader:
-    """``needs`` is the object without which a printer cannot have the station."""
+    """``needs`` is the object without which a printer cannot have the station.
+
+    A station that ``goes_silent`` names no slots while it is off, so a printer
+    that lists its object and says nothing has an unread station, not none.
+    """
 
     station: MaterialStation
     needs: str
     objects: Mapping[str, list[str] | None]
     read: Callable[[Mapping[str, Any], QidiFilaments | None], list[Slot] | None]
+    goes_silent: bool = False
 
 
 def _read_cfs(
@@ -86,6 +95,13 @@ _READERS = (
         "multi_color_controller",
         QIDI_BOX_OBJECTS,
         qidi_box_material_slots,
+    ),
+    _StationReader(
+        MaterialStation.QIDI_BOX,
+        "box_extras",
+        QIDI_BOX_EXTRAS_OBJECTS,
+        qidi_box_extras_material_slots,
+        goes_silent=True,
     ),
     _StationReader(
         MaterialStation.CREALITY_CFS, "box", CREALITY_CFS_OBJECTS, _read_cfs
@@ -218,16 +234,19 @@ class StationTracker:
         Klipper lists few objects while it starts or after a configuration error,
         so only a ready printer can be said to have no station.
         """
+        silent = False
         for reader in self._readers:
             try:
                 slots = reader.read(self._status, self.qidi_filaments)
             except StationUnreadable:
                 return StationUnread()
             if slots is None:
+                silent |= reader.goes_silent
                 continue
             if len(slots) > MAX_STATION_SLOTS:
                 return StationUnread()
             return StationSlots(reader.station, tuple(slots))
-        if not self._ready or (not self._announced and self._lanes == NoStation()):
+        unproven = silent or not self._announced
+        if not self._ready or (unproven and self._lanes == NoStation()):
             return StationUnread()
         return self._lanes
