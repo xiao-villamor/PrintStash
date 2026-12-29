@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PrintRequestsPage from "@/pages/print-requests";
-import { aModel, aPrinter, aRevision } from "@/test-support/factories";
+import { aModel, aPrinter, aRevision, printerAccess } from "@/test-support/factories";
 import {
   json,
   memberSession,
@@ -41,6 +41,7 @@ function renderRequests(
       [`GET ${API}`]: json({ items: [row], next_before_id: null }),
       [`GET ${API}/5`]: json(row),
       "GET /api/v1/models/7": json(aModel({ id: 7, name: "Wall hook", files: [] })),
+      "GET /api/v1/printers": json([aPrinter({ id: 3 })]),
       ...routes,
     },
     ...options,
@@ -161,13 +162,42 @@ describe("answering a request", () => {
     expect(screen.queryByRole("dialog", { name: "Prepare print" })).toBeNull();
   });
 
-  it("keeps printing away from an account that cannot queue", async () => {
-    renderRequests(
+  it("lets a member who may print prepare it without the administrator's reads", async () => {
+    const { requests } = renderRequests(
       { status: "accepted" },
-      { auth: memberSession(), routes: { "GET /api/v1/models/7": json(slicedModel) } },
+      {
+        auth: memberSession(),
+        routes: {
+          "GET /api/v1/models/7": json({ ...slicedModel, effective_role: "edit" }),
+          "GET /api/v1/printers": json([aPrinter({ id: 3 })]),
+        },
+      },
     );
     const detail = await openRequest();
-    expect(within(detail).getByRole("button", { name: "Mark ready" })).toBeVisible();
+    await userEvent.click(await within(detail).findByRole("button", { name: "Prepare print" }));
+    const prepare = await screen.findByRole("dialog", { name: "Prepare print" });
+    expect(within(prepare).getByRole("spinbutton", { name: "Copies" })).toHaveValue(3);
+    expect(requests().filter(({ url }) => url.endsWith("/printer-files"))).toEqual([]);
+  });
+
+  it.each([
+    ["only views the collection", "view" as const, true],
+    ["may print on no printer", "edit" as const, false],
+  ])("keeps printing away from a member who %s", async (_, effective_role, can_print) => {
+    renderRequests(
+      { status: "accepted" },
+      {
+        auth: memberSession(),
+        routes: {
+          "GET /api/v1/models/7": json({ ...slicedModel, effective_role }),
+          "GET /api/v1/printers": json([aPrinter({ access: printerAccess({ can_print }) })]),
+        },
+      },
+    );
+    const detail = await openRequest();
+    await waitFor(() =>
+      expect(within(detail).getByRole("button", { name: "Mark ready" })).toBeEnabled(),
+    );
     expect(within(detail).queryByRole("button", { name: "Prepare print" })).toBeNull();
   });
 

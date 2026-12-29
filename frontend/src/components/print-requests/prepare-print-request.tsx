@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { SendToButtons } from "@/components/model-detail/send-to-buttons";
+import { useSentFiles } from "@/components/model-detail/use-sent-files";
 import { cardRevisions } from "@/features/library/card-detail";
-import { modelDetailOptions, modelPrinterFilesOptions } from "@/features/library/model-detail";
+import { modelDetailOptions } from "@/features/library/model-detail";
 import { uiText } from "@/lib/locale";
 import { usePrintRequestDecisions } from "@/lib/queries/print-requests";
 import { toast } from "@/lib/toast";
@@ -19,23 +20,14 @@ export function PreparePrintRequest({
   const { linkJobs } = usePrintRequestDecisions();
   if (request.model_id === null) throw new Error("A request without its Model cannot be prepared");
   const model = useQuery(modelDetailOptions(request.model_id));
-  const printerFiles = useQuery(modelPrinterFilesOptions(request.model_id));
+  const sentFiles = useSentFiles(request.model_id);
   if (!model.data) return null;
   return (
     <div className="hidden">
       <SendToButtons
         modelName={request.model_name}
         gcodeFiles={cardRevisions(model.data)}
-        printerFiles={printerFiles.data ?? []}
-        printerFilesUnavailable={
-          printerFiles.isError
-            ? {
-                error: printerFiles.error,
-                retry: () => void printerFiles.refetch(),
-                retrying: printerFiles.isFetching,
-              }
-            : undefined
-        }
+        {...sentFiles}
         open
         onOpenChange={(open) => !open && onClose()}
         initialDeliveryMode="queue"

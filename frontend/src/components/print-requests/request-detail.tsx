@@ -12,11 +12,11 @@ import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cardRevisions } from "@/features/library/card-detail";
 import { modelDetailOptions } from "@/features/library/model-detail";
-import { useAuth } from "@/lib/auth-context";
 import { userMessage } from "@/lib/errors";
 import { formatCalendarDate } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
+import { usePrinters } from "@/lib/queries";
 import { printRequestOptions, usePrintRequestDecisions } from "@/lib/queries/print-requests";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -64,12 +64,15 @@ function LoadedRequest({
   onClose: () => void;
   onPrepare: (request: PrintRequestRead) => void;
 }) {
-  const { user } = useAuth();
   const { accept, decline, ready } = usePrintRequestDecisions();
   const [declining, setDeclining] = useState(false);
   const model = useQuery(modelDetailOptions(request.model_id));
   const open = request.status !== "ready" && request.status !== "declined";
-  const canPrint = user?.is_superuser === true && request.model_id !== null;
+  const printers = usePrinters();
+  const role = model.data?.effective_role;
+  const canPrint =
+    (role === "edit" || role === "admin") &&
+    printers.data?.some((printer) => printer.access.can_print) === true;
   const sliced = cardRevisions(model.data).length > 0;
   const busy = accept.isPending || ready.isPending;
 
@@ -122,7 +125,7 @@ function LoadedRequest({
               <Button
                 type="button"
                 loading={accept.isPending}
-                disabled={model.isLoading}
+                disabled={model.isLoading || printers.isLoading}
                 onClick={() => void doAccept()}
               >
                 {uiText("requests.accept")}

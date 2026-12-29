@@ -49,9 +49,9 @@ number counts the requests that still need something from you.
 
 1. Open a request and choose **Accept** or **Decline**. You can add a short message
    when you decline.
-2. If the Model has a sliced file and you are an administrator, **Prepare print**
-   opens with the quantity filled in. Nothing prints or queues until you confirm
-   it there.
+2. If the Model has a sliced file, **Prepare print** opens with the quantity filled
+   in. It needs the Edit role on the collection and the Print role on a printer.
+   Nothing prints or queues until you confirm it there.
 3. The visitor's page changes to **Printing** when one of those prints starts.
 4. Choose **Mark ready** when they can collect it.
 
