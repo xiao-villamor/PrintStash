@@ -317,6 +317,7 @@ def _printer_history_rows(printer_id: int, window: StatsWindow):
             ).label("filename"),
             print_outcome().label("state"),
             col(PrintJob.state).label("printer_state"),
+            col(PrintJob.started_at),
             projected_failure_category(),
             anchor.label("occurred_at"),
             case(
@@ -453,7 +454,11 @@ def printer_print_history_jobs(
     ).all()
     photos = print_photos.finish_photo_ids(session, {row["id"] for row in page[:limit]})
     reviews = print_reviews.for_jobs(
-        session, {row["id"]: row["printer_state"] for row in page[:limit]}
+        session,
+        {
+            row["id"]: print_reviews.Run(row["printer_state"], row["started_at"])
+            for row in page[:limit]
+        },
     )
     return PrintHistoryJobsRead(
         items=[

@@ -397,23 +397,42 @@ class TestPrintVerdicts:
 
         assert print_statistics(db_session, MARCH) == before
 
-    def test_a_verdict_never_rewrites_a_cancelled_print(
+    def test_a_stopped_print_counts_once_as_its_verdict(
         self, db_session, make_finished_print, make_print_review
     ) -> None:
+        make_finished_print(state=PrintJobState.CANCELLED)
         make_print_review(make_finished_print(state=PrintJobState.CANCELLED))
+        make_print_review(
+            make_finished_print(state=PrintJobState.CANCELLED),
+            verdict=PrintVerdict.GOOD,
+        )
 
-        outcomes = print_statistics(db_session, MARCH).outcomes
+        result = print_statistics(db_session, MARCH)
 
-        assert (outcomes.failed, outcomes.cancelled) == (0, 1)
+        assert (
+            result.total_prints,
+            result.outcomes.failed,
+            result.outcomes.cancelled,
+        ) == (1, 1, 1)
 
 
 class TestPrinterPrintHistoryJobs:
+    @pytest.mark.parametrize(
+        "reported", [PrintJobState.COMPLETED, PrintJobState.CANCELLED]
+    )
     def test_lists_a_print_marked_bad_under_failed(
-        self, db_session, make_printer, make_finished_print, make_print_review
+        self,
+        db_session,
+        make_printer,
+        make_finished_print,
+        make_print_review,
+        reported,
     ) -> None:
         printer = make_printer()
         make_finished_print(printer=printer)
-        bad = make_finished_print(printer=printer)
+        bad = make_finished_print(
+            printer=printer, state=reported, started_at=datetime(2026, 3, 2)
+        )
         make_print_review(bad, failure_category=FailureCategory.ADHESION)
 
         [row] = printer_print_history_jobs(
@@ -426,7 +445,7 @@ class TestPrinterPrintHistoryJobs:
             revision=None,
         ).items
 
-        assert (row.id, row.state) == (bad.id, "completed")
+        assert (row.id, row.state) == (bad.id, reported)
         assert row.review is not None
         assert row.review.failure_category is FailureCategory.ADHESION
         assert row.failure_category is FailureCategory.ADHESION

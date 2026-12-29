@@ -18,22 +18,30 @@ import { formatCost, timeAgo } from "@/lib/format";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { SpoolPicker } from "@/components/spool-picker";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import type { FailureCategory, FileRead, ModelPrintJobRead } from "@/types";
 import {
+  OptionalFailureCategoryField,
   PrintFailureCategoryControl,
   PrintFailureCategoryField,
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
-import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
+import {
+  finishPhotoOf,
+  PrintPhoto,
+  PrintReviewControl,
+  suggestedVerdict,
+  useReviewPrint,
+} from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
 
 import { formatPlateEstimate } from "./format-plate-estimate";
-import { PRINT_JOB_PRESENTATION } from "./presentation";
+import { PrintStateBadge, RecordedRunField } from "./recorded-runs";
+import { defaultRunChoice, recordedRuns, type RunChoice } from "./run-choice";
 import { Modal } from "@/components/ui/modal";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
@@ -70,12 +78,6 @@ const RECORD_OUTCOMES: readonly { value: RecordOutcome; label: string }[] = [
   },
 ];
 
-const OUTCOME_DOT = {
-  completed: "bg-success",
-  failed: "bg-destructive",
-  cancelled: "bg-warning",
-} satisfies Record<RecordOutcome, string>;
-
 function printJobErrorText(job: ModelPrintJobRead, error: string): string {
   if (job.source === "manual") return error;
   const key = `printHistory.error.${error}`;
@@ -84,18 +86,20 @@ function printJobErrorText(job: ModelPrintJobRead, error: string): string {
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
 }
 
+const VERDICT_OUTCOME = { good: "completed", bad: "failed" } as const;
+
+function suggestedOutcome(
+  run: ModelPrintJobRead | undefined,
+  asked: RecordOutcome | null,
+): RecordOutcome | null {
+  const verdict = run ? suggestedVerdict(run) : null;
+  return verdict ? VERDICT_OUTCOME[verdict] : asked;
+}
+
 function JobOutcome({ job }: { job: ModelPrintJobRead }) {
-  const present = PRINT_JOB_PRESENTATION[job.state];
-  const outcomeDot =
-    job.state === "completed" || job.state === "failed" || job.state === "cancelled"
-      ? OUTCOME_DOT[job.state]
-      : "bg-muted-foreground";
   return (
     <div className="flex flex-col items-start gap-2">
-      <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
-        <span aria-hidden className={`size-2 shrink-0 rounded-full ${outcomeDot}`} />
-        {job.state === "completed" ? uiText("Success") : present.label}
-      </Badge>
+      <PrintStateBadge state={job.state} className="min-w-24" />
       <PrintPhoto
         photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
         className="w-24"
@@ -147,21 +151,34 @@ export function PrintHistorySection({
   // `null` is "nothing selected"; the empty-string the <select> needs for that is
   // produced at the JSX boundary, so the ids stay numbers everywhere else.
   const [selectedPrinterId, setSelectedPrinterId] = useState<number | null>(null);
+  const [runCause, setRunCause] = useState<FailureCategory | null | undefined>(undefined);
   // When the printer isn't a registered one, log against this free-text name.
   const [adhocPrinter, setAdhocPrinter] = useState(false);
   const [adhocPrinterName, setAdhocPrinterName] = useState("");
   const [selectedFileId, setSelectedFileId] = useState<number | null>(
     initialEntry?.fileId ?? revisionFilter ?? gcodeFiles[0]?.id ?? null,
   );
+  const [runChoice, setRunChoice] = useState<RunChoice | null>(() =>
+    defaultRunChoice(recordedRuns(jobs, selectedFileId)),
+  );
   const selectedRevision = gcodeFiles.find((file) => file.id === selectedFileId);
   const estimatedFilament = selectedRevision?.metadata?.filament_weight_g;
   const [selectedSpool, setSelectedSpool] = useState<SpoolChoice | null>(null);
-  const [jobState, setJobState] = useState<RecordOutcome | null>(initialEntry?.state ?? null);
+  const [chosenOutcome, setChosenOutcome] = useState<RecordOutcome | null>(null);
   const [startedAt, setStartedAt] = useState("");
   const [finishedAt, setFinishedAt] = useState("");
   const [jobError, setJobError] = useState("");
   const [failureCategory, setFailureCategory] = useState<FailureCategory>("unknown");
   const [submitting, setSubmitting] = useState(false);
+
+  const runs = recordedRuns(jobs, selectedFileId);
+  const run = runs.find((candidate) => candidate.id === runChoice);
+  const chosenRun = runChoice === "unlisted" ? runChoice : (run?.id ?? null);
+  const reviewPrint = useReviewPrint(modelId);
+  const jobState = chosenOutcome ?? suggestedOutcome(run, initialEntry?.state ?? null);
+  const cause = runCause === undefined ? (run?.review?.failure_category ?? null) : runCause;
+  const onlyPrinterId = printers.length === 1 ? printers[0].id : null;
+  const manualPrinterId = adhocPrinter ? null : (selectedPrinterId ?? onlyPrinterId);
 
   // Spoolman inventory — only surfaced when the integration is enabled.
   const client = useQueryClient();
@@ -179,15 +196,25 @@ export function PrintHistorySection({
   >([]);
   const [importDone, setImportDone] = useState(false);
 
+  function chooseRun(choice: RunChoice | null) {
+    setRunChoice(choice);
+    setChosenOutcome(null);
+    setRunCause(undefined);
+  }
+
+  function chooseRevision(fileId: number | null) {
+    setSelectedFileId(fileId);
+    chooseRun(defaultRunChoice(recordedRuns(jobs, fileId)));
+  }
+
   function openAdd() {
     setShowAdd(true);
     setMode("manual");
     setSelectedPrinterId(null);
     setAdhocPrinter(false);
     setAdhocPrinterName("");
-    setSelectedFileId(revisionFilter ?? gcodeFiles[0]?.id ?? null);
+    chooseRevision(revisionFilter ?? gcodeFiles[0]?.id ?? null);
     setSelectedSpool(null);
-    setJobState(null);
     setStartedAt("");
     setFinishedAt("");
     setJobError("");
@@ -199,42 +226,69 @@ export function PrintHistorySection({
 
   const manualPrinterReady = adhocPrinter
     ? adhocPrinterName.trim().length > 0
-    : !!selectedPrinterId;
+    : manualPrinterId !== null;
 
   // The first unmet requirement, in the order the dialog asks for them.
   const blockedReason =
-    jobState === null
-      ? uiText("Choose the observed outcome.")
-      : !selectedFileId
-        ? uiText("Choose revision")
-        : !manualPrinterReady
-          ? uiText("Choose the printer that ran it.")
-          : needsSpoolReview
-            ? uiText("spoolman.selection.footer")
-            : null;
+    chosenRun === null
+      ? uiText("Choose the print.")
+      : jobState === null
+        ? uiText("Choose the observed outcome.")
+        : run
+          ? null
+          : !selectedFileId
+            ? uiText("Choose revision")
+            : !manualPrinterReady
+              ? uiText("Choose the printer that ran it.")
+              : needsSpoolReview
+                ? uiText("spoolman.selection.footer")
+                : null;
 
   function closeRecord() {
     setShowAdd(false);
     onDraftClosed?.();
   }
 
-  async function submitManual() {
-    if (submitting || blockedReason !== null || jobState === null || !selectedFileId) return;
+  async function submitResult() {
+    if (submitting || blockedReason !== null || jobState === null) return;
+    await (run ? submitReview(run.id, jobState) : submitManual(jobState));
+  }
+
+  async function submitReview(jobId: number, outcome: RecordOutcome) {
+    setSubmitting(true);
+    try {
+      await reviewPrint(
+        jobId,
+        outcome === "completed"
+          ? { verdict: "good" }
+          : { verdict: "bad", ...(cause !== null && { failure_category: cause }) },
+      );
+      closeRecord();
+      toast.success(uiText("Result saved"));
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function submitManual(outcome: RecordOutcome) {
+    if (!selectedFileId) return;
     if (selectedSpool && !currentSpool(selectedSpool, currentPickerStock(client) ?? [])) return;
     setSubmitting(true);
     try {
       const job = await createManualPrintJob(modelId, {
-        printer_id: adhocPrinter ? null : selectedPrinterId,
+        printer_id: manualPrinterId,
         printer_name: adhocPrinter ? adhocPrinterName.trim() : null,
         file_id: selectedFileId,
-        state: jobState,
+        state: outcome,
         spool_id: selectedSpool?.spool_id ?? null,
         spool_name: selectedSpool?.spool_name ?? null,
         spool_filament_id: selectedSpool?.spool_filament_id ?? null,
         started_at: startedAt || null,
         finished_at: finishedAt || null,
-        error: jobState === "completed" ? null : jobError.trim() || null,
-        ...(jobState === "failed" && { failure_category: failureCategory }),
+        error: outcome === "completed" ? null : jobError.trim() || null,
+        ...(outcome === "failed" && { failure_category: failureCategory }),
       });
       onJobCreated(job);
       closeRecord();
@@ -283,6 +337,10 @@ export function PrintHistorySection({
       setImporting(false);
     }
   }
+
+  const outcomeOptions = run
+    ? RECORD_OUTCOMES.filter((outcome) => outcome.value !== "cancelled")
+    : RECORD_OUTCOMES;
 
   const visibleJobs =
     revisionFilter === null ? jobs : jobs.filter((job) => job.file_id === revisionFilter);
@@ -382,12 +440,12 @@ export function PrintHistorySection({
               {mode === "manual" ? (
                 <Button
                   size="sm"
-                  onClick={submitManual}
+                  onClick={submitResult}
                   loading={submitting}
                   disabled={blockedReason !== null}
                   aria-describedby={blockedReason ? `${formId}-reason` : undefined}
                 >
-                  {uiText("Save record")}
+                  {uiText(run ? "Save" : "Save record")}
                 </Button>
               ) : (
                 <Button
@@ -417,7 +475,7 @@ export function PrintHistorySection({
               )
                 return;
               event.preventDefault();
-              void submitManual();
+              void submitResult();
             }}
           >
             {mode === "manual" ? (
@@ -434,169 +492,190 @@ export function PrintHistorySection({
                     {uiText("Import from printer")}
                   </Button>
                 </div>
-                <fieldset className="min-w-0">
-                  <legend className="mb-1.5 text-sm font-medium">
-                    {uiText("Observed outcome")}
-                  </legend>
-                  <div className="grid grid-cols-3 gap-2">
-                    {RECORD_OUTCOMES.map((outcome) => (
-                      <label
-                        key={outcome.value}
-                        className="flex min-h-11 cursor-action items-center gap-3 rounded-lg border border-border bg-card px-3 text-sm hover:bg-muted has-checked:border-muted-foreground has-checked:bg-accent has-focus-visible:outline-2 has-focus-visible:outline-ring"
-                      >
-                        <input
-                          type="radio"
-                          name={`${formId}-outcome`}
-                          className="size-4 shrink-0 accent-primary"
-                          checked={jobState === outcome.value}
-                          onChange={() => setJobState(outcome.value)}
-                        />
-                        {outcome.label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <OptionPicker
-                    label={uiText("G-code Revision")}
-                    searchPlaceholder={uiText("Search revisions")}
-                    value={selectedFileId}
-                    options={gcodeFiles.map((file) => ({
-                      value: file.id,
-                      label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}${file.revision_label ? ` · ${file.revision_label}` : ""}`,
-                      description: file.original_filename,
-                    }))}
-                    onChange={setSelectedFileId}
-                  />
-                  <OptionPicker
-                    label={uiText("Printer")}
-                    searchPlaceholder={uiText("Search printers")}
-                    value={selectedPrinterId}
-                    placeholder={uiText("Choose printer")}
-                    options={printers.map((printer) => ({
-                      value: printer.id,
-                      label: printer.name,
-                    }))}
-                    onChange={(printerId) => {
-                      setAdhocPrinter(false);
-                      setSelectedPrinterId(printerId);
-                    }}
-                    other={{
-                      label: uiText("Other (not listed)…"),
-                      selected: adhocPrinter,
-                      onSelect: () => {
-                        setAdhocPrinter(true);
-                        setSelectedPrinterId(null);
-                      },
-                    }}
-                  />
-                </div>
-                {adhocPrinter && (
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium" htmlFor={`${formId}-3`}>
-                      {uiText("Printer name")}
-                    </label>
-                    <Input
-                      id={`${formId}-3`}
-                      value={adhocPrinterName}
-                      onChange={(e) => setAdhocPrinterName(e.target.value)}
-                      maxLength={128}
-                      placeholder={uiText("e.g. Garage Prusa MK4")}
-                    />
-                  </div>
-                )}
-                <div className="grid gap-3 md:grid-cols-2">
-                  <FormField label={uiText("Started")} htmlFor={`${formId}-6`} optional>
-                    <Input
-                      id={`${formId}-6`}
-                      type="datetime-local"
-                      value={startedAt}
-                      onChange={(e) => setStartedAt(e.target.value)}
-                    />
-                  </FormField>
-                  <FormField label={uiText("Finished")} htmlFor={`${formId}-7`} optional>
-                    <Input
-                      id={`${formId}-7`}
-                      type="datetime-local"
-                      value={finishedAt}
-                      onChange={(e) => setFinishedAt(e.target.value)}
-                    />
-                  </FormField>
-                </div>
-                {estimatedFilament != null && (
-                  <p className="text-sm text-muted-foreground">
-                    {uiText("Filament estimate")} ·{" "}
-                    {formatPlateEstimate("filament_weight_g", estimatedFilament)} ·{" "}
-                    {uiText("G-code estimate")}
-                  </p>
-                )}
-                {spoolmanEnabled && spoolsQuery.isError && (
-                  <ErrorState
-                    title={uiText("Couldn't load Spoolman spools.")}
-                    message={spoolmanErrorMessage(spoolsQuery.error)}
-                    retryLabel={uiText("Retry")}
-                    onRetry={() => void spoolsQuery.refetch()}
-                    retrying={spoolsQuery.isFetching}
-                  />
-                )}
-                {spoolmanEnabled && spools.length > 0 && (
-                  <SpoolPicker
-                    label={`${uiText("Spool")} ${uiText("(optional)")}`}
-                    inventory={spools}
-                    value={selectedSpool?.spool_id ?? null}
-                    selectionChanged={needsSpoolReview}
-                    onChange={(value) => {
-                      const choice =
-                        value === null ? null : spools.find((spool) => spool.id === value);
-                      if (choice !== undefined)
-                        setSelectedSpool(choice ? chooseSpool(choice) : null);
-                    }}
+                <OptionPicker
+                  label={uiText("G-code Revision")}
+                  searchPlaceholder={uiText("Search revisions")}
+                  value={selectedFileId}
+                  options={gcodeFiles.map((file) => ({
+                    value: file.id,
+                    label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}${file.revision_label ? ` · ${file.revision_label}` : ""}`,
+                    description: file.original_filename,
+                  }))}
+                  onChange={chooseRevision}
+                />
+                {runs.length > 0 && (
+                  <RecordedRunField
+                    name={`${formId}-run`}
+                    runs={runs}
+                    value={chosenRun}
+                    onChange={chooseRun}
                     disabled={submitting}
                   />
                 )}
-                {needsSpoolReview &&
-                  (spools.length ? (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {uiText("spoolman.selection.required")}
-                    </p>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setSelectedSpool(null)}
-                    >
-                      {uiText("spoolman.selection.clear")}
-                    </Button>
-                  ))}
-                {(jobState === "failed" || jobState === "cancelled") && (
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium" htmlFor={`${formId}-8`}>
-                      {uiText("What went wrong")}
-                    </label>
-                    <textarea
-                      id={`${formId}-8`}
-                      rows={3}
-                      maxLength={1024}
-                      className={`${inputClasses} h-auto resize-none py-2`}
-                      ref={(node) => {
-                        if (initialEntry?.state === "failed") node?.setAttribute("autofocus", "");
+                {chosenRun !== null && (
+                  <fieldset className="min-w-0">
+                    <legend className="mb-1.5 text-sm font-medium">
+                      {uiText("Observed outcome")}
+                    </legend>
+                    <div className={cn("grid gap-2", run ? "grid-cols-2" : "grid-cols-3")}>
+                      {outcomeOptions.map((outcome) => (
+                        <label
+                          key={outcome.value}
+                          className="flex min-h-11 cursor-action items-center gap-3 rounded-lg border border-border bg-card px-3 text-sm hover:bg-muted has-checked:border-muted-foreground has-checked:bg-accent has-focus-visible:outline-2 has-focus-visible:outline-ring"
+                        >
+                          <input
+                            type="radio"
+                            name={`${formId}-outcome`}
+                            className="size-4 shrink-0 accent-primary"
+                            checked={jobState === outcome.value}
+                            onChange={() => setChosenOutcome(outcome.value)}
+                          />
+                          {outcome.label}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+                {run && jobState === "failed" && (
+                  <OptionalFailureCategoryField
+                    value={cause}
+                    onChange={setRunCause}
+                    disabled={submitting}
+                  />
+                )}
+                {chosenRun === "unlisted" && (
+                  <>
+                    <OptionPicker
+                      label={uiText("Printer")}
+                      searchPlaceholder={uiText("Search printers")}
+                      value={manualPrinterId}
+                      placeholder={uiText("Choose printer")}
+                      options={printers.map((printer) => ({
+                        value: printer.id,
+                        label: printer.name,
+                      }))}
+                      onChange={(printerId) => {
+                        setAdhocPrinter(false);
+                        setSelectedPrinterId(printerId);
                       }}
-                      value={jobError}
-                      onChange={(e) => setJobError(e.target.value)}
-                      placeholder={uiText("Describe what went wrong…")}
+                      other={{
+                        label: uiText("Other (not listed)…"),
+                        selected: adhocPrinter,
+                        onSelect: () => {
+                          setAdhocPrinter(true);
+                          setSelectedPrinterId(null);
+                        },
+                      }}
                     />
-                    <p className="mt-1.5 text-sm text-muted-foreground">
-                      {uiText("Saved with the record and shown in Activity.")}
-                    </p>
-                  </div>
-                )}
-                {jobState === "failed" && (
-                  <PrintFailureCategoryField
-                    value={failureCategory}
-                    onChange={setFailureCategory}
-                    disabled={submitting}
-                  />
+                    {adhocPrinter && (
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium" htmlFor={`${formId}-3`}>
+                          {uiText("Printer name")}
+                        </label>
+                        <Input
+                          id={`${formId}-3`}
+                          value={adhocPrinterName}
+                          onChange={(e) => setAdhocPrinterName(e.target.value)}
+                          maxLength={128}
+                          placeholder={uiText("e.g. Garage Prusa MK4")}
+                        />
+                      </div>
+                    )}
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <FormField label={uiText("Started")} htmlFor={`${formId}-6`} optional>
+                        <Input
+                          id={`${formId}-6`}
+                          type="datetime-local"
+                          value={startedAt}
+                          onChange={(e) => setStartedAt(e.target.value)}
+                        />
+                      </FormField>
+                      <FormField label={uiText("Finished")} htmlFor={`${formId}-7`} optional>
+                        <Input
+                          id={`${formId}-7`}
+                          type="datetime-local"
+                          value={finishedAt}
+                          onChange={(e) => setFinishedAt(e.target.value)}
+                        />
+                      </FormField>
+                    </div>
+                    {estimatedFilament != null && (
+                      <p className="text-sm text-muted-foreground">
+                        {uiText("Filament estimate")} ·{" "}
+                        {formatPlateEstimate("filament_weight_g", estimatedFilament)} ·{" "}
+                        {uiText("G-code estimate")}
+                      </p>
+                    )}
+                    {spoolmanEnabled && spoolsQuery.isError && (
+                      <ErrorState
+                        title={uiText("Couldn't load Spoolman spools.")}
+                        message={spoolmanErrorMessage(spoolsQuery.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={() => void spoolsQuery.refetch()}
+                        retrying={spoolsQuery.isFetching}
+                      />
+                    )}
+                    {spoolmanEnabled && spools.length > 0 && (
+                      <SpoolPicker
+                        label={`${uiText("Spool")} ${uiText("(optional)")}`}
+                        inventory={spools}
+                        value={selectedSpool?.spool_id ?? null}
+                        selectionChanged={needsSpoolReview}
+                        onChange={(value) => {
+                          const choice =
+                            value === null ? null : spools.find((spool) => spool.id === value);
+                          if (choice !== undefined)
+                            setSelectedSpool(choice ? chooseSpool(choice) : null);
+                        }}
+                        disabled={submitting}
+                      />
+                    )}
+                    {needsSpoolReview &&
+                      (spools.length ? (
+                        <p role="status" className="text-sm text-muted-foreground">
+                          {uiText("spoolman.selection.required")}
+                        </p>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setSelectedSpool(null)}
+                        >
+                          {uiText("spoolman.selection.clear")}
+                        </Button>
+                      ))}
+                    {(jobState === "failed" || jobState === "cancelled") && (
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium" htmlFor={`${formId}-8`}>
+                          {uiText("What went wrong")}
+                        </label>
+                        <textarea
+                          id={`${formId}-8`}
+                          rows={3}
+                          maxLength={1024}
+                          className={`${inputClasses} h-auto resize-none py-2`}
+                          ref={(node) => {
+                            if (initialEntry?.state === "failed")
+                              node?.setAttribute("autofocus", "");
+                          }}
+                          value={jobError}
+                          onChange={(e) => setJobError(e.target.value)}
+                          placeholder={uiText("Describe what went wrong…")}
+                        />
+                        <p className="mt-1.5 text-sm text-muted-foreground">
+                          {uiText("Saved with the record and shown in Activity.")}
+                        </p>
+                      </div>
+                    )}
+                    {jobState === "failed" && (
+                      <PrintFailureCategoryField
+                        value={failureCategory}
+                        onChange={setFailureCategory}
+                        disabled={submitting}
+                      />
+                    )}
+                  </>
                 )}
               </div>
             ) : (

@@ -1,8 +1,10 @@
-"""A person says how a completed print came out, and what follows from it.
+"""A person says how a print came out, and what follows from it.
 
 The verdict may change what Statistics counts and what a revision is worth, but
 never what the printer reported, and never a status someone chose by hand.
 """
+
+from datetime import datetime
 
 import pytest
 from sqlmodel import Session, select
@@ -21,12 +23,15 @@ from app.db.models import (
     User,
 )
 from app.modules.administration import runtime_config
+from app.modules.analytics.print_facts import print_outcome
 from app.modules.library import commands
 from app.modules.printing import multipart_builds, print_results, print_reviews
+from app.modules.printing.print_reviews import Run
 from app.schemas.models import FileRevisionUpdate
 from app.schemas.multipart_builds import BuildConfirm
 
 GOOD, BAD = PrintVerdict.GOOD, PrintVerdict.BAD
+STARTED = datetime(2026, 8, 10, 9)
 
 
 @pytest.fixture
@@ -54,6 +59,14 @@ def completed(make_print_job, file, printer):
         return job
 
     return _completed
+
+
+@pytest.fixture
+def stopped(make_print_job, file, printer) -> PrintJob:
+    """A print someone cancelled while the printer was running it."""
+    return make_print_job(
+        file, printer=printer, state=PrintJobState.CANCELLED, started_at=STARTED
+    )
 
 
 def _status(session: Session, file: File) -> FileRevisionStatus | None:
@@ -93,17 +106,49 @@ class TestSetReview:
 
     @pytest.mark.parametrize(
         "state",
-        [PrintJobState.PRINTING, PrintJobState.FAILED, PrintJobState.CANCELLED],
+        [PrintJobState.PRINTING, PrintJobState.FAILED],
     )
-    def test_only_a_completed_print_has_a_verdict(
+    def test_a_print_in_another_state_has_no_verdict(
         self, db_session, owner, make_print_job, file, state
     ) -> None:
-        job = make_print_job(file, state=state)
+        job = make_print_job(file, state=state, started_at=STARTED)
 
         with pytest.raises(OperationError) as refused:
             print_reviews.set_review(db_session, owner, job.id, GOOD, None)
 
-        assert refused.value.code == "review_requires_completed_print"
+        assert refused.value.code == "review_requires_ended_print"
+
+    def test_a_print_cancelled_before_it_started_has_no_verdict(
+        self, db_session, owner, make_print_job, file
+    ) -> None:
+        job = make_print_job(file, state=PrintJobState.CANCELLED, started_at=None)
+
+        with pytest.raises(OperationError) as refused:
+            print_reviews.set_review(db_session, owner, job.id, BAD, None)
+
+        assert refused.value.code == "review_requires_ended_print"
+
+    @pytest.mark.parametrize(
+        ("verdict", "outcome"),
+        [(BAD, PrintJobState.FAILED), (GOOD, PrintJobState.COMPLETED)],
+    )
+    def test_a_stopped_print_counts_as_its_verdict(
+        self, db_session, owner, stopped, verdict, outcome
+    ) -> None:
+        print_reviews.set_review(db_session, owner, stopped.id, verdict, None)
+
+        counted = db_session.exec(
+            select(print_outcome()).where(PrintJob.id == stopped.id)
+        ).one()
+        assert counted is outcome
+
+    def test_a_verdict_keeps_the_cancellation_the_printer_reported(
+        self, db_session, owner, stopped
+    ) -> None:
+        print_reviews.set_review(db_session, owner, stopped.id, BAD, None)
+
+        db_session.refresh(stopped)
+        assert stopped.state is PrintJobState.CANCELLED
 
     def test_a_stranger_learns_nothing(self, db_session, completed, make_user) -> None:
         job = completed(db_session)
@@ -250,6 +295,16 @@ class TestClearReview:
 
         assert _status(db_session, file) is None
 
+    @pytest.mark.parametrize("verdict", [GOOD, BAD])
+    def test_a_stopped_print_proves_nothing_once_unanswered(
+        self, db_session, owner, stopped, file, verdict
+    ) -> None:
+        print_reviews.set_review(db_session, owner, stopped.id, verdict, None)
+
+        print_reviews.clear_review(db_session, owner, stopped.id)
+
+        assert _status(db_session, file) is None
+
 
 class TestBuildPrints:
     @pytest.fixture
@@ -291,7 +346,7 @@ class TestBuildPrints:
         _, made = attempt
 
         asked = print_reviews.for_jobs(
-            db_session, {made.job_id: PrintJobState.COMPLETED}
+            db_session, {made.job_id: Run(PrintJobState.COMPLETED, None)}
         )
 
         assert asked[made.job_id] == {"review": None, "can_review": False}
@@ -301,22 +356,27 @@ class TestBuildPrints:
 
 
 class TestForJobs:
-    def test_asks_only_about_completed_prints(
+    def test_asks_only_about_prints_that_ran_to_an_end(
         self, db_session, make_print_job, make_print_review, file
     ) -> None:
         printing = make_print_job(file, state=PrintJobState.PRINTING)
         waiting = make_print_job(file, state=PrintJobState.COMPLETED)
         judged = make_print_job(file, state=PrintJobState.COMPLETED)
-        make_print_review(judged, verdict=GOOD)
-
-        rows = print_reviews.for_jobs(
-            db_session, {job.id: job.state for job in (printing, waiting, judged)}
+        stopped = make_print_job(
+            file, state=PrintJobState.CANCELLED, started_at=STARTED
         )
+        never_ran = make_print_job(file, state=PrintJobState.CANCELLED, started_at=None)
+        make_print_review(judged, verdict=GOOD)
+        jobs = (printing, waiting, judged, stopped, never_ran)
 
-        assert [rows[job.id]["can_review"] for job in (printing, waiting, judged)] == [
+        rows = print_reviews.for_jobs(db_session, {job.id: Run.of(job) for job in jobs})
+
+        assert [rows[job.id]["can_review"] for job in jobs] == [
             False,
             True,
             True,
+            True,
+            False,
         ]
         assert rows[waiting.id]["review"] is None
         assert rows[judged.id]["review"].verdict is GOOD
@@ -327,7 +387,9 @@ class TestForJobs:
         job = make_print_job(file, state=PrintJobState.COMPLETED)
         make_print_review(job)
 
-        rows = print_reviews.for_jobs(db_session, {job.id: job.state}, may_review=False)
+        rows = print_reviews.for_jobs(
+            db_session, {job.id: Run.of(job)}, may_review=False
+        )
 
         assert rows[job.id]["review"].verdict is BAD
         assert rows[job.id]["can_review"] is False

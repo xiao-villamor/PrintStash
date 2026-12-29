@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { PrintReviewControl } from "@/features/printers/outcomes";
 import { json, renderApp, type RenderAppResult, type RouteTable } from "@/test-support/render";
-import type { PrintReviewRead } from "@/types";
+import type { PrintJobState, PrintReviewRead } from "@/types";
 
 const QUESTION = "Did it come out well?";
 const PATH = "/api/v1/print-jobs/7/review";
@@ -22,16 +22,18 @@ function renderReview(
   {
     review = null,
     can_review = true,
+    state = "completed",
     variant = "prompt",
   }: {
     review?: PrintReviewRead | null;
     can_review?: boolean;
+    state?: PrintJobState;
     variant?: "prompt" | "compact";
   } = {},
   routes: RouteTable = {},
 ) {
   return renderApp(
-    <PrintReviewControl job={{ id: 7, review, can_review }} modelId={3} variant={variant} />,
+    <PrintReviewControl job={{ id: 7, state, review, can_review }} modelId={3} variant={variant} />,
     { routes },
   );
 }
@@ -100,6 +102,16 @@ describe("PrintReviewControl", () => {
       const dialog = within(screen.getByRole("dialog", { name: QUESTION }));
       expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
       await userEvent.click(dialog.getByRole("radio", { name: "Yes" }));
+      expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+
+    it("suggests No for a print that was stopped", async () => {
+      renderReview({ variant: "compact", state: "cancelled" });
+
+      await userEvent.click(screen.getByRole("button", { name: QUESTION }));
+
+      const dialog = within(screen.getByRole("dialog", { name: QUESTION }));
+      expect(dialog.getByRole("radio", { name: "No" })).toBeChecked();
       expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 

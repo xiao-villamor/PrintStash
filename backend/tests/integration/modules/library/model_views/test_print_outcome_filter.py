@@ -27,6 +27,7 @@ from app.db.models import (
     File,
     Model,
     PrintJobState,
+    PrintVerdict,
     User,
 )
 from app.modules.library import outliner
@@ -64,16 +65,20 @@ PRINTED = {
     "queued",
     "private",
     "came-out-bad",
+    "stopped-bad",
+    "stopped-good",
 }
 
 FILTERED = [
     pytest.param(
         {"print_outcome": [COMPLETED]},
-        {"completed", "mixed", "twice", "private"},
+        {"completed", "mixed", "twice", "private", "stopped-good"},
         id="completed",
     ),
     pytest.param(
-        {"print_outcome": [FAILED]}, {"failed", "mixed", "came-out-bad"}, id="failed"
+        {"print_outcome": [FAILED]},
+        {"failed", "mixed", "came-out-bad", "stopped-bad"},
+        id="failed",
     ),
     pytest.param({"print_outcome": [CANCELLED]}, {"cancelled"}, id="cancelled"),
     pytest.param({"print_outcome": [QUEUED]}, {"queued"}, id="queued"),
@@ -82,20 +87,22 @@ FILTERED = [
     ),
     pytest.param(
         {"print_outcome": [COMPLETED, FAILED]},
-        {"completed", "failed", "mixed", "twice", "private", "came-out-bad"},
+        PRINTED - {"cancelled", "queued"},
         id="two-outcomes",
     ),
     pytest.param(
+        {"print_outcome": [COMPLETED, CANCELLED]},
+        PRINTED - {"failed", "came-out-bad", "stopped-bad", "queued"},
+        id="all-but-failed",
+    ),
+    pytest.param(
+        {"print_outcome": [FAILED, CANCELLED]},
+        {"failed", "mixed", "came-out-bad", "stopped-bad", "cancelled"},
+        id="all-but-completed",
+    ),
+    pytest.param(
         {"print_outcome": [COMPLETED, FAILED, CANCELLED]},
-        {
-            "completed",
-            "failed",
-            "cancelled",
-            "mixed",
-            "twice",
-            "private",
-            "came-out-bad",
-        },
+        PRINTED - {"queued"},
         id="every-ending",
     ),
     pytest.param(
@@ -105,7 +112,7 @@ FILTERED = [
     ),
     pytest.param(
         {"print_outcome": [FAILED], "printed": True},
-        {"failed", "mixed", "came-out-bad"},
+        {"failed", "mixed", "came-out-bad", "stopped-bad"},
         id="printed-with-an-outcome",
     ),
     pytest.param(
@@ -115,7 +122,7 @@ FILTERED = [
     ),
     pytest.param(
         {"print_outcome": [COMPLETED], "printed_after": datetime(2026, 8, 1)},
-        {"completed", "twice", "private"},
+        {"completed", "twice", "private", "stopped-good"},
         id="outcome-inside-a-date-range",
     ),
     pytest.param(
@@ -161,17 +168,20 @@ def workshop(db_session: Session, shared: Collection) -> None:
     printed("job-trashed", (COMPLETED, {"deleted_at": utcnow()}))
     printed("job-absorbed", (FAILED, {"dedupe_absorbed_at": utcnow()}))
     printed("never")
-    disliked = build_model(db_session, "came-out-bad", collection=shared)
-    build_print_review(
-        db_session,
-        build_print_job(
+    judged = {
+        "came-out-bad": (COMPLETED, PrintVerdict.BAD),
+        "stopped-bad": (CANCELLED, PrintVerdict.BAD),
+        "stopped-good": (CANCELLED, PrintVerdict.GOOD),
+    }
+    for name, (state, verdict) in judged.items():
+        job = build_print_job(
             db_session,
-            build_file(db_session, disliked),
-            state=COMPLETED,
+            build_file(db_session, build_model(db_session, name, collection=shared)),
+            state=state,
             finished_at=AUGUST,
             actual_duration_s=60,
-        ),
-    )
+        )
+        build_print_review(db_session, job, verdict=verdict)
     printed("private", (COMPLETED, {}), collection=private)
     printed("model-trashed", (COMPLETED, {}), (FAILED, {}), trashed=True)
     unattributed = db_session.exec(
@@ -215,7 +225,7 @@ class TestPrintOutcomeFilter:
 
 
 class TestPrintOutcomeFacet:
-    def test_counts_a_print_marked_bad_as_failed(
+    def test_counts_a_judged_print_as_its_verdict(
         self, db_session: Session, workshop: None
     ) -> None:
         admin = build_user(db_session, superuser=True)
@@ -223,8 +233,8 @@ class TestPrintOutcomeFacet:
         counted = facets.facets(db_session, admin, ModelFilters()).print_outcome
 
         assert {item.value: item.count for item in counted} == {
-            "completed": 4,
-            "failed": 3,
+            "completed": 5,
+            "failed": 4,
             "cancelled": 1,
         }
 

@@ -1,12 +1,15 @@
-"""Did a completed print come out well? One verdict per attempt.
+"""Did a print come out well? One verdict per attempt.
 
-The verdict is a person's; the printer's own state never changes. A bad print
+A person may judge a completed print, and one stopped after it started. The
+verdict is theirs; the printer's own state never changes. A bad print
 counts as failed in Statistics and takes back a ``known_good`` that PrintStash
 gave the revision for this print alone. A print that belongs to a multipart
 build is not asked about twice: confirming its pieces records the verdict.
 """
 
 from collections.abc import Collection, Mapping
+from datetime import datetime
+from typing import NamedTuple, Self
 
 from sqlmodel import Session, col, select
 
@@ -26,10 +29,28 @@ from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
+from app.modules.analytics.print_facts import REVIEWED_STATES
 from app.modules.identity import printer_rbac
 from app.modules.printing import print_results
 from app.modules.work import events
 from app.schemas.print_reviews import PrintReviewFields, PrintReviewRead
+
+
+class Run(NamedTuple):
+    """What the printer said about an attempt, which decides if it can be judged."""
+
+    state: PrintJobState
+    started_at: datetime | None
+
+    @classmethod
+    def of(cls, job: PrintJob) -> Self:
+        return cls(job.state, job.started_at)
+
+    @property
+    def can_be_judged(self) -> bool:
+        if self.state is PrintJobState.CANCELLED:
+            return self.started_at is not None
+        return self.state in REVIEWED_STATES
 
 
 def _in_builds(session: Session, job_ids: Collection[int]) -> set[int]:
@@ -45,30 +66,26 @@ def _in_builds(session: Session, job_ids: Collection[int]) -> set[int]:
 
 
 def for_jobs(
-    session: Session, states: Mapping[int, PrintJobState], *, may_review: bool = True
+    session: Session, runs: Mapping[int, Run], *, may_review: bool = True
 ) -> dict[int, PrintReviewFields]:
     """The verdict of each listed job, and whether the reader may give one."""
-    completed = [
-        job_id for job_id, state in states.items() if state is PrintJobState.COMPLETED
-    ]
+    ended = [job_id for job_id, run in runs.items() if run.can_be_judged]
     reviews = (
         {
             review.job_id: PrintReviewRead.model_validate(review)
             for review in session.exec(
-                select(PrintReview).where(col(PrintReview.job_id).in_(completed))
+                select(PrintReview).where(col(PrintReview.job_id).in_(ended))
             )
         }
-        if completed
+        if ended
         else {}
     )
     open_jobs = (
-        set(completed) - _in_builds(session, completed)
-        if completed and may_review
-        else set()
+        set(ended) - _in_builds(session, ended) if ended and may_review else set()
     )
     return {
         job_id: {"review": reviews.get(job_id), "can_review": job_id in open_jobs}
-        for job_id in states
+        for job_id in runs
     }
 
 
@@ -89,8 +106,8 @@ def _reviewable(session: Session, user: User, job_id: int) -> PrintJob:
             raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
     elif not user.is_superuser:
         raise OperationError("print_job_not_found", kind=ErrorKind.NOT_FOUND)
-    if job.state is not PrintJobState.COMPLETED:
-        raise OperationError("review_requires_completed_print", kind=ErrorKind.CONFLICT)
+    if not Run.of(job).can_be_judged:
+        raise OperationError("review_requires_ended_print", kind=ErrorKind.CONFLICT)
     if _in_builds(session, [job_id]):
         raise OperationError("review_belongs_to_build", kind=ErrorKind.CONFLICT)
     return job
@@ -134,7 +151,7 @@ def set_review(
     verdict: PrintVerdict,
     category: FailureCategory | None,
 ) -> PrintReviewRead:
-    """Say how a completed print came out, replacing an earlier verdict."""
+    """Say how a print came out, replacing an earlier verdict."""
     begin_write(session, immediate=True)
     job = _reviewable(session, user, job_id)
     model_id = job.model_id
@@ -147,7 +164,7 @@ def set_review(
 
 
 def clear_review(session: Session, user: User, job_id: int) -> None:
-    """Remove a verdict; a revision it had demoted counts the print again."""
+    """Remove a verdict; the revision is worth what the printer reported again."""
     begin_write(session, immediate=True)
     job = _reviewable(session, user, job_id)
     model_id = job.model_id
@@ -155,10 +172,12 @@ def clear_review(session: Session, user: User, job_id: int) -> None:
     if review is None:
         session.rollback()
         return
-    demoted = review.verdict is PrintVerdict.BAD
+    verdict = review.verdict
     session.delete(review)
     session.flush()
-    if demoted and auto_mark_known_good_enabled(session):
+    if job.state is not PrintJobState.COMPLETED:
+        print_results.withdraw_promotion(session, job.file_id)
+    elif verdict is PrintVerdict.BAD and auto_mark_known_good_enabled(session):
         print_results.promote(session, [job.file_id])
     session.commit()
     published(model_id)

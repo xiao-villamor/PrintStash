@@ -30,6 +30,9 @@ _TERMINAL_STATES = (
     PrintJobState.CANCELLED,
 )
 
+REVIEWED_STATES = (PrintJobState.COMPLETED, PrintJobState.CANCELLED)
+"""The endings a person may judge; a failed print already says how it came out."""
+
 
 @dataclass(frozen=True)
 class MonthlyPrinterTotals:
@@ -67,31 +70,56 @@ class DashboardPrint(NamedTuple):
     estimated_time_s: int | None
 
 
-def _came_out_bad() -> ColumnElement[bool]:
-    return (col(PrintJob.state) == PrintJobState.COMPLETED) & col(PrintJob.id).in_(
+def _came_out_bad(*reported: PrintJobState) -> ColumnElement[bool]:
+    return col(PrintJob.state).in_(reported) & col(PrintJob.id).in_(
         select(col(PrintReview.job_id)).where(
             col(PrintReview.verdict) == PrintVerdict.BAD
         )
     )
 
 
+def _stopped_but_good() -> ColumnElement[bool]:
+    good = (
+        select(col(PrintReview.job_id))
+        .where(
+            col(PrintReview.job_id) == col(PrintJob.id),
+            col(PrintReview.verdict) == PrintVerdict.GOOD,
+        )
+        .correlate(PrintJob)
+        .exists()
+    )
+    return (col(PrintJob.state) == PrintJobState.CANCELLED) & good
+
+
 def print_outcome() -> ColumnElement[PrintJobState]:
     """The result a print counts as, which a person may correct.
 
-    A print its printer completed and someone marked as bad counts as failed.
+    A completed or stopped print counts as the verdict someone gave it.
     ``PrintJob.state`` keeps what the printer reported.
     """
-    failed = literal(PrintJobState.FAILED, inspect(PrintJob).columns["state"].type)
-    return case((_came_out_bad(), failed), else_=col(PrintJob.state))
+    state = inspect(PrintJob).columns["state"].type
+    return case(
+        (_came_out_bad(*REVIEWED_STATES), literal(PrintJobState.FAILED, state)),
+        (_stopped_but_good(), literal(PrintJobState.COMPLETED, state)),
+        else_=col(PrintJob.state),
+    )
 
 
 def counts_as(outcomes: Sequence[PrintJobState]) -> ColumnElement[bool]:
     """``print_outcome()`` is one of these, in a form the state index can answer."""
-    reported = col(PrintJob.state).in_(outcomes)
+    counted = col(PrintJob.state).in_(outcomes)
+    failed = PrintJobState.FAILED in outcomes
+    judged_bad = [
+        state for state in REVIEWED_STATES if (state in outcomes) is not failed
+    ]
+    if judged_bad:
+        bad = _came_out_bad(*judged_bad)
+        counted = counted | bad if failed else counted & ~bad
     completed = PrintJobState.COMPLETED in outcomes
-    if completed is (PrintJobState.FAILED in outcomes):
-        return reported
-    return reported & ~_came_out_bad() if completed else reported | _came_out_bad()
+    if completed is not (PrintJobState.CANCELLED in outcomes):
+        good = _stopped_but_good()
+        counted = counted | good if completed else counted & ~good
+    return counted
 
 
 def projected_failure_category():
@@ -106,7 +134,10 @@ def projected_failure_category():
             col(PrintJob.state) == PrintJobState.FAILED,
             func.coalesce(col(PrintFailure.category), FailureCategory.UNKNOWN.value),
         ),
-        (_came_out_bad(), func.coalesce(reason, FailureCategory.UNKNOWN.value)),
+        (
+            _came_out_bad(*REVIEWED_STATES),
+            func.coalesce(reason, FailureCategory.UNKNOWN.value),
+        ),
     ).label("failure_category")
 
 

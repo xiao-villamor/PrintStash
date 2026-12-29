@@ -379,6 +379,214 @@ describe("PrintHistorySection", () => {
     });
   });
 
+  describe("answering for a print already in the history", () => {
+    const finished = aPrintJob({
+      id: 41,
+      can_review: true,
+      plate_index: 2,
+      started_at: "2026-01-01T09:00:00Z",
+      finished_at: "2026-01-01T11:30:00Z",
+      planned_spools: [
+        { tool_index: null, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+      ],
+    });
+    const stopped = aPrintJob({
+      id: 42,
+      can_review: true,
+      state: "cancelled",
+      printer_name: "Prusa",
+    });
+    const review = { verdict: "bad", failure_category: null, reviewed_at: FROZEN_NOW };
+    const REVIEWS = {
+      "PUT /api/v1/print-jobs/41/review": json(review),
+      "PUT /api/v1/print-jobs/42/review": json(review),
+      "POST /api/v1/models/1/print-jobs": json(aPrintJob({ id: 50 })),
+    };
+    const asked = { fileId: 20, state: "completed" as const };
+    const prints = () => within(screen.getByRole("group", { name: "Which print was it?" }));
+    const put = (app: ReturnType<typeof renderHistory>) =>
+      app.requestsWithMethod("PUT").map(({ url, body }) => ({ url, body: JSON.parse(body ?? "") }));
+
+    it("tells the prints of the revision apart", () => {
+      renderHistory({ jobs: [finished, stopped], initialEntry: asked });
+
+      const row = prints().getByRole("radio", { name: /Voron · Plate 2/ });
+      expect(row).toHaveAccessibleName(/Jan 1, 2026.*30.*PLA Red.*Success/);
+      expect(prints().getByRole("radio", { name: /Prusa.*Cancelled/ })).toBeVisible();
+    });
+
+    it("lists the print that ended last first", () => {
+      const older = aPrintJob({ ...stopped, finished_at: "2025-12-01T00:00:00Z" });
+      renderHistory({ jobs: [older, finished], initialEntry: asked });
+
+      expect(
+        prints()
+          .getAllByRole("radio")
+          .map((radio) => radio.closest("label")?.textContent),
+      ).toEqual([
+        expect.stringMatching(/^Voron/),
+        expect.stringMatching(/^Prusa/),
+        "Another print that is not listed",
+      ]);
+    });
+
+    it("judges the print without recording another one", async () => {
+      const user = userEvent.setup();
+      const app = renderHistory({ jobs: [finished], initialEntry: asked, routes: REVIEWS });
+
+      expect(prints().getByRole("radio", { name: /Voron/ })).toBeChecked();
+      await user.click(screen.getByRole("radio", { name: "Failed" }));
+      await user.click(screen.getByRole("button", { name: "What went wrong? (optional)" }));
+      await user.click(screen.getByRole("option", { name: "Adhesion" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(put(app)).toEqual([
+        {
+          url: "/api/v1/print-jobs/41/review",
+          body: { verdict: "bad", failure_category: "adhesion" },
+        },
+      ]);
+      expect(app.requestsWithMethod("POST")).toEqual([]);
+    });
+
+    it("waits for a choice between several unanswered prints", async () => {
+      const user = userEvent.setup();
+      const app = renderHistory({
+        jobs: [finished, stopped],
+        initialEntry: asked,
+        routes: REVIEWS,
+      });
+      expect(screen.getByText("Choose the print.")).toBeVisible();
+      expect(screen.queryByRole("group", { name: "Observed outcome" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save record" })).toBeDisabled();
+
+      await user.click(prints().getByRole("radio", { name: /Voron/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(put(app)).toEqual([
+          { url: "/api/v1/print-jobs/41/review", body: { verdict: "good" } },
+        ]),
+      );
+    });
+
+    it("suggests Failed for a print that was stopped", async () => {
+      renderHistory({ jobs: [stopped], initialEntry: asked });
+
+      expect(screen.getByRole("radio", { name: "Failed" })).toBeChecked();
+      expect(screen.queryByRole("radio", { name: "Cancelled" })).not.toBeInTheDocument();
+    });
+
+    it("lets a stopped print be a success", async () => {
+      const user = userEvent.setup();
+      const app = renderHistory({ jobs: [stopped], initialEntry: asked, routes: REVIEWS });
+
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(put(app)).toEqual([
+          { url: "/api/v1/print-jobs/42/review", body: { verdict: "good" } },
+        ]),
+      );
+    });
+
+    it("starts from the answer a print already has", async () => {
+      const user = userEvent.setup();
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            ...finished,
+            review: { verdict: "bad", failure_category: "clog", reviewed_at: FROZEN_NOW },
+          }),
+        ],
+        initialEntry: asked,
+      });
+
+      await user.click(prints().getByRole("radio", { name: /Came out badly · Nozzle clog/ }));
+
+      expect(screen.getByRole("radio", { name: "Failed" })).toBeChecked();
+    });
+
+    it("still records a print that is not listed", async () => {
+      const user = userEvent.setup();
+      const app = renderHistory({ jobs: [finished], initialEntry: asked, routes: REVIEWS });
+
+      await user.click(prints().getByRole("radio", { name: "Another print that is not listed" }));
+      await user.click(screen.getByRole("button", { name: "Save record" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(app.requestsWithMethod("PUT")).toEqual([]);
+    });
+
+    it("keeps a hand-written draft when a print ends meanwhile", async () => {
+      const user = userEvent.setup();
+      const section = (jobs: ModelPrintJobRead[]) => (
+        <PrintHistorySection
+          jobs={jobs}
+          initialEntry={{ fileId: 20, state: "failed" }}
+          modelId={1}
+          gcodeFiles={[aGcode()]}
+          onJobCreated={() => {}}
+          onCategorySaved={() => {}}
+        />
+      );
+      const app = renderApp(section([]), {
+        seed: [
+          [queryKeys.printers, [aPrinter({ id: 4, name: "Voron" })]],
+          [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
+        ],
+      });
+      await user.type(screen.getByRole("textbox", { name: "What went wrong" }), "Corner lifted");
+
+      app.rerender(section([finished]));
+
+      expect(prints().getByRole("radio", { name: /Voron/ })).not.toBeChecked();
+      expect(screen.getByRole("textbox", { name: "What went wrong" })).toHaveValue("Corner lifted");
+    });
+
+    it("shows a failed print without asking about it again", () => {
+      renderHistory({ jobs: [aPrintJob({ state: "failed" })], initialEntry: asked });
+
+      expect(prints().getByRole("radio", { name: /Voron.*Failed/ })).toBeDisabled();
+      expect(
+        prints().getByRole("radio", { name: "Another print that is not listed" }),
+      ).toBeChecked();
+    });
+
+    it.each([
+      ["another revision with the same file name", { file_id: 21 }],
+      ["a job cancelled before it started", { state: "cancelled" as const, started_at: null }],
+      ["a print that is still running", { state: "printing" as const }],
+    ])("leaves out %s", (_label, over) => {
+      renderHistory({
+        jobs: [aPrintJob({ ...over, can_review: false })],
+        initialEntry: asked,
+      });
+
+      expect(screen.queryByRole("group", { name: "Which print was it?" })).toBeNull();
+    });
+
+    it("keeps the choice when the server refuses the answer", async () => {
+      const user = userEvent.setup();
+      renderHistory({
+        jobs: [stopped],
+        initialEntry: asked,
+        routes: {
+          "PUT /api/v1/print-jobs/42/review": json({ detail: "review_belongs_to_build" }, 409),
+        },
+      });
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText("The pieces confirmed in the build already answer this."),
+      ).toBeVisible();
+      expect(prints().getByRole("radio", { name: /Prusa/ })).toBeChecked();
+    });
+  });
+
   describe("logging a print by hand", () => {
     const stock = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });
     it("hides private inventory from a member even with a warm cache", async () => {
@@ -491,6 +699,47 @@ describe("PrintHistorySection", () => {
       );
     });
 
+    it("starts from the only registered printer", async () => {
+      const user = userEvent.setup();
+      const app = renderHistory({
+        jobs: [],
+        routes: { "POST /api/v1/models/1/print-jobs": json(aPrintJob({ id: 31 })) },
+      });
+      await openForm(user);
+
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await user.click(screen.getByRole("button", { name: "Save record" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body ?? "{}")).toMatchObject({
+        printer_id: 4,
+        started_at: null,
+        finished_at: null,
+        spool_id: null,
+      });
+    });
+
+    it("replaces the only registered printer with another one", async () => {
+      const user = userEvent.setup();
+      const app = renderHistory({
+        jobs: [],
+        routes: { "POST /api/v1/models/1/print-jobs": json(aPrintJob({ id: 31 })) },
+      });
+      await openForm(user);
+
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await user.click(screen.getByRole("button", { name: /^Printer$/ }));
+      await user.click(screen.getByRole("button", { name: "Other (not listed)…" }));
+      await user.type(screen.getByRole("textbox", { name: "Printer name" }), "Garage MK4");
+      await user.click(screen.getByRole("button", { name: "Save record" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body ?? "{}")).toMatchObject({
+        printer_id: null,
+        printer_name: "Garage MK4",
+      });
+    });
+
     it("shows a spool list Spoolman could not answer as an error with Retry", async () => {
       const user = userEvent.setup();
       const { route } = renderHistory({
@@ -518,7 +767,8 @@ describe("PrintHistorySection", () => {
 
     it("validates the next required result field before saving", async () => {
       const user = userEvent.setup();
-      renderHistory();
+      const printers = [aPrinter({ id: 4, name: "Voron" }), aPrinter({ id: 5, name: "Prusa" })];
+      renderHistory({ seed: [[queryKeys.printers, printers]] });
       await openForm(user);
       const save = screen.getByRole("button", { name: "Save record" });
 
@@ -614,7 +864,11 @@ describe("PrintHistorySection", () => {
 
     it("keeps an incomplete failure note as a draft", async () => {
       const user = userEvent.setup();
-      const view = renderHistory({ initialEntry: { fileId: 20, state: "failed" } });
+      const printers = [aPrinter({ id: 4, name: "Voron" }), aPrinter({ id: 5, name: "Prusa" })];
+      const view = renderHistory({
+        initialEntry: { fileId: 20, state: "failed" },
+        seed: [[queryKeys.printers, printers]],
+      });
       await user.type(
         await screen.findByRole("textbox", { name: "What went wrong" }),
         "Corner lifted",
