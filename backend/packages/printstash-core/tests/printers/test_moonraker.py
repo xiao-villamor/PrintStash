@@ -1975,7 +1975,7 @@ class TestLastRun:
     @pytest.mark.parametrize("klipper", ["startup", "shutdown", "error"])
     @pytest.mark.parametrize("state", ["standby", "complete", "error", "paused"])
     @pytest.mark.asyncio
-    async def test_a_klipper_that_is_not_ready_is_what_it_answers(
+    async def test_a_klipper_that_is_not_ready_shows_no_print_state(
         self, klipper: str, state: str
     ) -> None:
         """``print_stats`` alone would let a start through."""
@@ -1990,7 +1990,7 @@ class TestLastRun:
             asked = {name: shown[name] for name in request.url.params}
             return httpx.Response(200, json={"result": {"status": asked}})
 
-        assert (await _client(handler).last_run()).state == klipper
+        assert (await _client(handler).last_run()).state == "not_ready"
 
     @pytest.mark.parametrize("state", ["printing", "paused"])
     @pytest.mark.asyncio
@@ -3262,6 +3262,48 @@ class TestUnseenEnd:
         reports = await self._reported([self.RUNNING, last], monkeypatch)
 
         assert [report["state"] for report in reports] == ["standby"]
+
+    @pytest.mark.asyncio
+    async def test_a_history_that_does_not_answer_holds_nothing_back(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(moonraker, "_UNSEEN_END_TIMEOUT", 0.05)
+        asked = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal asked
+            if request.url.path != "/server/history/list":
+                return httpx.Response(404)
+            asked += 1
+            if asked > 1:
+                await asyncio.Event().wait()
+            return httpx.Response(200, json={"result": {"jobs": [self.RUNNING]}})
+
+        stop = asyncio.Event()
+        shown = {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+        messages: list[object] = [
+            _subscribe_result(1, shown),
+            _notice("notify_status_update", self.CLEARED, 5.0),
+        ]
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(_FakeWebSocket(messages)),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ),
+        )
+        states: list[str] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            states.append(status["print_stats"]["state"])
+            if states[-1] == "standby":
+                stop.set()
+
+        async with asyncio.timeout(3):
+            await client.subscribe(on_status, stop_event=stop, reconnect=False)
+        await client.aclose()
+
+        assert states == ["printing", "standby"]
 
 
 class TestUnchangedIdle:

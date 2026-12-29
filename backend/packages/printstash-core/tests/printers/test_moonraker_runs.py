@@ -127,6 +127,32 @@ class TestRunFromHistoryJob:
             run.filament_used_mm,
         ) == (None, None, None, None)
 
+    @pytest.mark.parametrize("end_time", [None, 0.0], ids=["current", "migrated"])
+    def test_the_energy_a_run_starts_with_is_not_measured(self, end_time) -> None:
+        """Moving its database to SQL, Moonraker writes a missing end as zero."""
+        run = run_from_history_job(
+            _job(
+                status="interrupted",
+                end_time=end_time,
+                filament_used=0.0,
+                auxiliary_data=[
+                    {
+                        "provider": "sensor plug",
+                        "name": "energy",
+                        "units": "kWh",
+                        "value": 0,
+                    }
+                ],
+            )
+        )
+
+        assert run is not None
+        assert (run.energy_kwh, run.energy_fields, run.filament_used_mm) == (
+            None,
+            (),
+            None,
+        )
+
     def test_a_run_that_ended_before_it_extruded_used_nothing(self) -> None:
         run = run_from_history_job(
             _job(status="cancelled", print_duration=0.0, filament_used=0.0)

@@ -55,6 +55,7 @@ from .moonraker_objects import (
     run_start,
 )
 from .moonraker_runs import (
+    AnnouncedRun,
     HistoryEntryError,
     IdleTracker,
     RunTracker,
@@ -182,7 +183,9 @@ _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
 _UNSEEN_END_READS = 5
 _UNSEEN_END_RETRY_S = 0.3
+_UNSEEN_END_TIMEOUT = 5.0
 _KLIPPER_NOT_READY = frozenset({"startup", "shutdown", "error"})
+_NOT_READY = "not_ready"
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
 _UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
 _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
@@ -433,8 +436,9 @@ class MoonrakerClient:
     async def _shown_print(self) -> tuple[str | None, str | None]:
         """The state and file Klipper shows now, each None when it is missing.
 
-        ``print_stats`` keeps its last state while Klipper is not ready, so the
-        state is then Klipper's own.
+        ``print_stats`` keeps its last state while Klipper is not ready, and a
+        failed print shares the word "error" with a Klipper that did not start,
+        so the state is then a word of its own.
         """
         status = await self._query_objects(
             {"print_stats": ["state", "filename"], "webhooks": ["state"]}
@@ -448,7 +452,7 @@ class MoonrakerClient:
         webhooks = webhooks if isinstance(webhooks, Mapping) else {}
         state, filename = stats.get("state"), stats.get("filename")
         if webhooks.get("state") in _KLIPPER_NOT_READY:
-            state = webhooks["state"]
+            state = _NOT_READY
         return (
             state.lower() if isinstance(state, str) and state else None,
             filename if isinstance(filename, str) and filename else None,
@@ -1362,15 +1366,24 @@ class _StatusSubscription:
         run = self._runs.lost_run(status)
         if run is None:
             return
+        try:
+            async with asyncio.timeout(_UNSEEN_END_TIMEOUT):
+                state = await self._ending_in_history(run)
+        except TimeoutError:
+            return
+        if state is not None:
+            await self._on_status({"print_stats": {"state": state}})
+
+    async def _ending_in_history(self, run: AnnouncedRun) -> str | None:
         for attempt in range(_UNSEEN_END_READS):
             if attempt:
                 await asyncio.sleep(_UNSEEN_END_RETRY_S)
             job = await self._client.latest_history_job()
             if job is None:
-                return
+                return None
             if (state := run.ending_in(job)) is not None:
-                await self._on_status({"print_stats": {"state": state}})
-                return
+                return state
+        return None
 
     async def _read_lanes(self) -> None:
         try:

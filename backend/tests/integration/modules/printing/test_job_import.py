@@ -723,6 +723,7 @@ def _provider_run(
     print_duration_s: float | None = None,
     filament_used_mm: float | None = None,
     spools: tuple[RunSpools, ...] = (),
+    cut_short: bool = False,
 ) -> ProviderRun:
     return ProviderRun(
         filename=filename,
@@ -735,6 +736,7 @@ def _provider_run(
         print_duration_s=print_duration_s,
         filament_used_mm=filament_used_mm,
         spools=spools,
+        cut_short=cut_short,
     )
 
 
@@ -1092,6 +1094,62 @@ class TestRecordedRunCompletion:
         # The attempt keeps the end PrintStash observed.
         assert job.finished_at == _instant(FIRST_START + 300)
         assert _failure(db_session, job) is None
+
+    @pytest.mark.parametrize(
+        ("state", "error", "energy_kwh", "end"),
+        [
+            pytest.param(PrintJobState.COMPLETED, None, None, SECOND_END, id="ended"),
+            pytest.param(
+                PrintJobState.FAILED,
+                "provider_job_disappeared",
+                0.2,
+                FIRST_END,
+                id="never-seen-to-end",
+            ),
+        ],
+    )
+    def test_a_record_cut_short_does_not_measure_a_print_that_went_on(
+        self,
+        db_session,
+        gcode,
+        printer,
+        make_print_job,
+        state,
+        error,
+        energy_kwh,
+        end,
+    ):
+        """Moonraker stopped at the first end, and the print at the second."""
+        job = make_print_job(
+            gcode,
+            printer=printer,
+            state=state,
+            source="vault",
+            error=error,
+            provider_job_id="17",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(SECOND_END),
+        )
+
+        _sync(
+            db_session,
+            printer,
+            [
+                _provider_run(
+                    outcome=RunOutcome.FAILED,
+                    status="server_exit",
+                    run_id="17",
+                    energy_kwh=0.2,
+                    cut_short=True,
+                )
+            ],
+        )
+
+        attempt = db_session.exec(select(ProductionAttempt)).one()
+        assert db_session.get_one(PrintJob, job.id).energy_kwh == energy_kwh
+        assert attempt.energy_kwh == energy_kwh
+        assert attempt.finished_at == _instant(end)
 
     def test_keeps_an_outcome_printstash_recorded(
         self, db_session, gcode, printer, make_print_job
