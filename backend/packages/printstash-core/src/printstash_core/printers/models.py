@@ -79,6 +79,10 @@ class FileRefusal(StrEnum):
     """Why the printer's own storage stopped a start, each one proof of no start."""
 
     NOT_VISIBLE = "printer_file_not_visible"
+    LIST_TOO_LARGE = "printer_file_list_too_large"
+
+
+FEED_MAPPING_UNSUPPORTED = "feed_mapping_unsupported"
 
 
 class PrintCommandFailure(StrEnum):

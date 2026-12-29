@@ -14,7 +14,9 @@ from app.modules.printing.dispatch_readiness import proves_no_start
 
 
 class TestProvesNoStart:
-    @pytest.mark.parametrize("code", [*StartRefusal, *FileRefusal])
+    @pytest.mark.parametrize(
+        "code", [*StartRefusal, *FileRefusal, "feed_mapping_unsupported"]
+    )
     def test_accepts_a_refusal(self, code: str) -> None:
         assert proves_no_start(code)
 

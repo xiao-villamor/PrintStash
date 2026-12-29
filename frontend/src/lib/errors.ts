@@ -231,6 +231,7 @@ const ERROR_MESSAGES = {
   printer_command_in_progress: "printer_command_in_progress",
   printer_command_unconfirmed: "printer_command_unconfirmed",
   printer_file_not_visible: "printer_file_not_visible",
+  printer_file_list_too_large: "printer_file_list_too_large",
   bambu_state_unknown: "bambu_state_unknown",
   bambu_developer_mode_off: "bambu_developer_mode_off",
   bambu_not_printing: "bambu_not_printing",

@@ -68,7 +68,8 @@ you added the printer. Other older jobs require a separate history import.
   printing. Creator 5 models can report four nozzle temperatures. A valid
   tool selection identifies the active nozzle. AD5X material slots share one
   nozzle. Negative chamber readings on Creator 5 are unavailable readings.
-- **Creality LAN** keeps the last reported fields across partial updates.
+- **Creality LAN** keeps the last reported fields across partial updates and
+  answers the printer's heartbeat, without which it can close the connection.
   At a new print, PrintStash can read one additional greeting to confirm
   counters omitted by the firmware. Print progress can fall after reaching
   100%. The printer's final state decides the outcome.
@@ -142,6 +143,13 @@ VAULT_NATIVE_PRINTER_QUEUES='{"flashforge:7:http://forge.local:8898":"enabled","
 Remove an entry and recreate the services to disable dispatch. A changed
 address requires a new entry. Keep the existing connection available until
 outstanding jobs and holds have been resolved.
+
+On a stock Creality printer, PrintStash reads the file list (up to 16 MiB) before
+the start. A busy printer, a missing file, a longer list or a printer that stops
+answering is reported as such, and nothing is started. When the printer reports a
+connected CFS, PrintStash never starts a print through this connection, not even
+one with a single filament: it cannot choose a CFS slot yet. The queued job waits
+with that reason. Start it on the printer. None of this has been tried on a printer.
 
 ## Sliced G-code archives (since 0.16.0)
 
@@ -1295,8 +1303,10 @@ advance one reading with `POST /emulator/advance`.
 ### Creality
 
 Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
-the initial WebSocket greeting and subsequent changes without sending
-commands. The HTTP advance endpoint controls the emulator.
+the initial WebSocket greeting and subsequent changes, and sends only the answer
+to a heartbeat. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
+drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
+and start a file, and `--cfs` reports a connected CFS. Those three are synthetic.
 
 | Trace | Evidence |
 | --- | --- |

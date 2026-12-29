@@ -57,12 +57,15 @@ class _StartOutcomeUnknown(ElegooCentauriError):
 
 
 class _FileNotVisible(ElegooCentauriError):
+    """The printer answered a start that it cannot find the file.
+
+    Elegoo's own SDK (elegoo-link) gives each model's code this meaning.
+    """
+
     def __init__(self) -> None:
         super().__init__(FileRefusal.NOT_VISIBLE, code=FileRefusal.NOT_VISIBLE)
 
 
-# How each model answers a start for a file it cannot find, as Elegoo's SDK
-# (elegoo-link) names them: SDCP_PRINT_CTRL_ACK_NOT_FOUND and PRINT_FILE_NOT_FOUND.
 _CARBON_FILE_NOT_FOUND = 2
 _CARBON_2_FILE_NOT_FOUND = 1021
 _FILE_VISIBLE_RETRIES = 5

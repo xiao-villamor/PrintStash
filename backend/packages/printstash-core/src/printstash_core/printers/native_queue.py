@@ -13,7 +13,12 @@ from uuid import UUID
 import httpx
 from websockets.exceptions import WebSocketException
 
-from .creality_lan import control_print, creality_address, start_listed_file
+from .creality_lan import (
+    StartNotSent,
+    control_print,
+    creality_address,
+    start_listed_file,
+)
 from .duet import DuetClient, duet_address
 from .flashforge import FlashForgeClient
 from .models import (
@@ -334,6 +339,8 @@ class NativeQueue:
         _validate(name)
         try:
             await self._write(_Action.START, name, path)
+        except StartNotSent:
+            raise
         except ProviderError as exc:
             if exc.code == "provider_command_rejected":
                 raise

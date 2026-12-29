@@ -53,13 +53,13 @@ describe("getErrorMessage for print commands", () => {
 });
 
 describe("getErrorMessage for a file the printer could not find", () => {
-  it.each([["printer_file_not_visible", "does not see this file yet"]])(
-    "explains %s",
-    (code, words) => {
-      expect(getErrorMessage(code)).toContain(words);
-      expect(getErrorMessage(code)).toContain("nothing was started");
-    },
-  );
+  it.each([
+    ["printer_file_not_visible", "does not see this file yet"],
+    ["printer_file_list_too_large", "Delete old files"],
+  ])("explains %s", (code, words) => {
+    expect(getErrorMessage(code)).toContain(words);
+    expect(getErrorMessage(code)).toContain("nothing was started");
+  });
 });
 
 describe("ApiError", () => {
