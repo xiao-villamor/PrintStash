@@ -1,7 +1,8 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyImport } from "@/lib/lazy-component";
 import type { CollectionRead } from "@/types";
 
-const CollectionShareDialog = lazy(() =>
+const CollectionShareDialog = lazyImport(() =>
   import("@/components/collection-share-dialog").then((module) => ({
     default: module.CollectionShareDialog,
   })),

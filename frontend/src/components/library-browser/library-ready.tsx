@@ -24,20 +24,22 @@ import type { LibraryModelCards } from "./use-library-model-cards";
 import type { LibraryReady } from "./use-library-ready";
 import type { LibrarySurface } from "./use-library-surface";
 
-/** What can start now, then what needs a look first; or why there is nothing. */
-export function LibraryReadyResults({
-  reads: { ready, check, sections },
-  surface,
-  inspection,
-  cards,
-  onShowAll,
-}: {
+export interface ReadyResultsProps {
   reads: LibraryReady;
   surface: LibrarySurface;
   inspection: LibraryInspection;
   cards: LibraryModelCards;
   onShowAll: () => void;
-}) {
+}
+
+/** What can start now, then what needs a look first; or why there is nothing. */
+export function ReadyResults({
+  reads: { ready, check, sections },
+  surface,
+  inspection,
+  cards,
+  onShowAll,
+}: ReadyResultsProps) {
   const { t } = useI18n();
   const composer = useCardComposer();
   const failed = ready.query.isError ? ready.query : check.query.isError ? check.query : null;

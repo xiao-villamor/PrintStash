@@ -90,7 +90,8 @@ const vague = aPrintableModel({
 });
 
 describe("LibraryReadyResults", () => {
-  beforeAll(async function loadPrintComposer() {
+  beforeAll(async function loadDeferredCode() {
+    await import("@/components/library-browser/library-ready");
     await import("@/components/model-detail/send-to-buttons");
   });
 

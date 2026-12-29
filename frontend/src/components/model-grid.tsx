@@ -37,7 +37,7 @@ import { NewCollectionDialog } from "./library-browser/library-new-collection";
 import { LibraryNotices } from "./library-browser/library-notices";
 import { LibraryPagination } from "./library-browser/library-pagination";
 import { SaveLibraryViewDialog } from "./library-browser/library-saved-views";
-import { LibraryReadyResults } from "./library-browser/library-ready";
+import { LibraryReadyResults } from "./library-browser/library-ready-results";
 import { LibraryScroller } from "./library-browser/library-scroller";
 import { LibrarySelectionBar } from "./library-browser/library-selection-bar";
 import { ModelGridSkeleton } from "./library-browser/library-skeletons";
