@@ -50,3 +50,26 @@ time, and somebody looking at the dialog would wait for a backup.
 The [connection test](../../backend/app/api/v1/printers.py) runs the checks of
 **Diagnostics** on a printer that is not stored. A wrong access code is then
 corrected in the form. A printer that is switched off can still be added.
+
+## One place finds `.local` names
+
+Printers are reached over HTTP, WebSockets, MQTT and FTPS, by four libraries. All of
+them [dial through one module](../../backend/packages/printstash-core/src/printstash_core/printers/dialing.py),
+which asks the network for a `.local` name and changes only the address dialled. The
+URL keeps the name, so the `Host` header and the certificate check still use it.
+
+An answer must be a private IPv4 address. It is reused for a minute, a missing one for
+15 seconds. Without an answer the system resolver decides, so an entry in
+`extra_hosts` still works. Moonraker has its own connection pool for this reason:
+Spoolman and single sign-on share the other one, and their names are not printers.
+
+## The server keeps OctoPrint's key
+
+OctoPrint's Application Keys plugin gives a key to whoever holds the token of a
+request. The [request](../../backend/app/modules/printing/octoprint_keys.py) is a row
+for the administrator who made it, bound to one address, with both secrets encrypted.
+The browser holds its ID, and the connection test and the save look the key up.
+A row lasts five minutes while waiting and as long again once allowed.
+
+PrintStash asks OctoPrint only while a browser waits, so closing the dialog ends the
+exchange: OctoPrint drops a request nobody has asked about for five seconds.

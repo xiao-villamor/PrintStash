@@ -612,8 +612,9 @@ If a printer shows as offline, open it and run **Diagnostics**:
 
 - **Use the printer's IP address**, for example `http://192.168.1.50:7125`.
   Names ending in `.local` (`mk4.local`, `octopi.local`) are resolved with
-  multicast DNS, which does not reach the container, so they usually fail. The
-  **Printer address** check names this case. Give the printer a fixed address
+  multicast DNS, which does not cross Docker's bridge. They work with
+  [host networking](#printer-discovery-and-host-networking) or without Docker.
+  The **Printer address** check names this case. Give the printer a fixed address
   with a DHCP reservation in your router so the IP does not change.
 - **Turn on the printer's local network access.** Bambu printers need LAN-only
   mode, plus developer mode on recent firmware; Elegoo Centauri Carbon 2 needs
@@ -634,7 +635,8 @@ default bridge network hides the announcements printers send, so there it finds
 them by asking each address of a range you allow. This needs no change to your
 deployment.
 
-To hear announcements too, run the container on the host's network. This works
+To hear announcements and reach printers by their `.local` names, run the
+container on the host's network. This works
 on Linux with the one-container `docker-compose.yml`:
 
 1. Under `services.printstash`, add `network_mode: host` and remove the `ports`
