@@ -1074,6 +1074,8 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
         and not 0 < progress < 1
     ):
         progress = job.progress
+    if new_state is PrintJobState.COMPLETED:
+        progress = 1.0
     if abs(progress - job.progress) > 1e-3:
         job.progress = progress
         changed = True
