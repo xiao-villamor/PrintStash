@@ -1,0 +1,22 @@
+{
+  "title": "バックアップを復元しました。次の項目を再入力してください",
+  "description": "ファイルとライブラリは元に戻りました。次の項目について、このサーバーで使用できる認証情報がバックアップにありませんでした。続行すると再度サインインが必要になるので、控えておいてください。",
+  "storageDescription": "ライブラリは元に戻りましたが、保存先の認証情報を再入力するまでファイルは開けません。次の項目について、このサーバーで使用できる認証情報がバックアップにありませんでした。続行すると再度サインインが必要になるので、控えておいてください。",
+  "named": "{kind}：{name}",
+  "continue": "続行",
+  "kind.storage": "ファイルの保存先",
+  "kind.sign_in_provider": "シングルサインオンのクライアントシークレット",
+  "kind.backup_storage": "バックアップ用バケット",
+  "kind.spoolman": "Spoolman の API キー",
+  "kind.printer": "プリンター",
+  "kind.camera": "カメラ（再追加が必要）",
+  "kind.energy_meter": "電力計の接続",
+  "kind.failure_detector": "失敗検出サーバーのトークン",
+  "kind.storage_connection": "リモートストレージ",
+  "kind.storage_migration": "未完了のストレージ移行（最初からやり直し）",
+  "kind.notification_channel": "通知チャンネル（オフ）",
+  "kind.telegram_bot": "Telegramボット",
+  "kind.model_site": "モデルサイトのアカウント",
+  "kind.ai_endpoint": "AI サービス（キーを使用していた場合）",
+  "kind.import": "サインインが必要なサイトからのインポート"
+}

@@ -44,7 +44,6 @@ def world(monkeypatch: pytest.MonkeyPatch) -> TelegramWorld:
 def reader(app: FastAPI) -> Iterator[_Reader]:
     app.state.telegram_reader = _Reader()
     yield app.state.telegram_reader
-    del app.state.telegram_reader
 
 
 @pytest.fixture

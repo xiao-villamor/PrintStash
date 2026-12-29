@@ -74,7 +74,6 @@ async def listening(
         yield
     finally:
         await reader.stop()
-        del app.state.telegram_reader
 
 
 async def until[T](look: Callable[[], T]) -> T:

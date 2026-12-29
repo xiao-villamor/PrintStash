@@ -88,14 +88,14 @@ export function TelegramPairingDialog({
       onClose={onClose}
       title={text(`connect.${kind}`)}
       description={view.phase === "linked" ? undefined : text(`connect.${kind}.how`)}
-      className="settings-dialog sm:max-w-110"
+      className="settings-dialog sm:max-w-md"
       footer={
         <Button variant={view.phase === "linked" ? "default" : "outline"} onClick={onClose}>
           {uiText(view.phase === "linked" ? "Done" : "Close")}
         </Button>
       }
     >
-      <div className="grid min-h-84 content-center justify-items-center gap-4">{body()}</div>
+      <div className="grid min-h-80 content-center justify-items-center gap-4">{body()}</div>
     </Modal>
   );
 }

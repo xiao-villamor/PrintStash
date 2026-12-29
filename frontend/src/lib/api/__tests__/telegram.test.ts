@@ -14,6 +14,7 @@ import {
   removeTelegramBot,
   saveTelegramBot,
 } from "@/lib/api/telegram";
+import { getSessionVersion } from "@/lib/session-transport";
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
 const BOT = {
@@ -73,11 +74,19 @@ describe("chooseTelegramLanguage", () => {
   it("sends the language", async () => {
     respondWith(null, 204);
 
-    await chooseTelegramLanguage("es");
+    await chooseTelegramLanguage("es", getSessionVersion());
 
     expect(lastCall().url).toContain("/api/v1/telegram/language");
     expect(lastCall().init.method).toBe("PUT");
     expect(lastBody()).toEqual({ locale: "es" });
+  });
+
+  it("sends nothing once the session that chose has ended", async () => {
+    await expect(chooseTelegramLanguage("es", getSessionVersion() - 1)).rejects.toThrow(
+      "request_session_changed",
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

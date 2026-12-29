@@ -521,6 +521,8 @@
 }
 
 .settings-qr {
+  width: 224px;
+  height: 224px;
   background: var(--paper);
   color: var(--ink-on-light);
   shape-rendering: crispEdges;

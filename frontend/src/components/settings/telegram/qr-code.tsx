@@ -16,7 +16,7 @@ export function QrCode({ value, label }: { value: string; label: string }) {
       role="img"
       aria-label={label}
       viewBox={`0 0 ${size} ${size}`}
-      className="settings-qr size-56 rounded-md"
+      className="settings-qr rounded-md"
     >
       <path d={modulesPath(data)} fill="currentColor" />
     </svg>

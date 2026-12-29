@@ -1,4 +1,5 @@
 import { getJson, jsonHeaders, requestApi, type GetJsonOptions } from "@/lib/api/request";
+import { requireSessionVersion } from "@/lib/session-transport";
 import type {
   TelegramBot,
   TelegramBotDraft,
@@ -45,8 +46,13 @@ export function disconnectTelegram(options: GetJsonOptions = {}): Promise<void> 
   return requestApi<void>(`${TELEGRAM}/me`, { method: "DELETE", signal: options.signal });
 }
 
-export function chooseTelegramLanguage(locale: TelegramLocale): Promise<void> {
-  return requestApi<void>(`${TELEGRAM}/language`, {
+/** Sent only for the session that chose, which may have ended while this module loaded. */
+export async function chooseTelegramLanguage(
+  locale: TelegramLocale,
+  session: number,
+): Promise<void> {
+  requireSessionVersion(session);
+  await requestApi<void>(`${TELEGRAM}/language`, {
     method: "PUT",
     headers: jsonHeaders(),
     body: JSON.stringify({ locale }),
