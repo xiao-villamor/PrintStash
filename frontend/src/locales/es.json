@@ -2488,6 +2488,8 @@
   "materials.toolhead": "Cabezal {number}",
   "materials.multiMaterialUnit": "Unidad multimaterial",
   "materials.gate": "Puerta {number}",
+  "materials.filamentLanes": "Carriles de filamento",
+  "materials.lane": "Carril {number}",
   "materials.noSensorReading": "Sin lectura de sensor",
   "materials.spoolmanSpoolReference": "Spoolman n.º {number} (sin verificar)",
   "materials.slotObservationUnknown": "Hora de observación desconocida",

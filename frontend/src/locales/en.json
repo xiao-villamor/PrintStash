@@ -2488,6 +2488,8 @@
   "materials.toolhead": "Toolhead {number}",
   "materials.multiMaterialUnit": "Multi-material unit",
   "materials.gate": "Gate {number}",
+  "materials.filamentLanes": "Filament lanes",
+  "materials.lane": "Lane {number}",
   "materials.noSensorReading": "No sensor reading",
   "materials.spoolmanSpoolReference": "Spoolman #{number} (unverified)",
   "materials.slotObservationUnknown": "Observation time unknown",

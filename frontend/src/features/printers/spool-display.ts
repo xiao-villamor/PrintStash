@@ -56,17 +56,22 @@ export function spoolIdentityLabel(id: number, name: string | null): string {
   return label ? `#${id} · ${label}` : `#${id}`;
 }
 
-/** The spool number a material station gives an occupied slot. Its inventory is unverified. */
+/**
+ * The spool number a material station gives a slot. Its inventory is unverified.
+ * Written lanes never prove a spool, so theirs stands beside an unknown state.
+ */
 export function stationSpoolReference(
   slot: Pick<MaterialSlotRead, "source" | "state" | "external_spool_id" | "stale">,
 ): string | null {
-  if (slot.stale || slot.state !== "loaded" || slot.external_spool_id == null) return null;
+  const described = slot.state === "loaded" || slot.source === "moonraker_lanes";
+  if (slot.stale || !described || slot.external_spool_id == null) return null;
   const number = slot.external_spool_id;
   switch (slot.source) {
     case "qidi_box":
       return uiText("materials.filamanSpoolReference", { number });
     case "snapmaker_u1":
     case "happy_hare":
+    case "moonraker_lanes":
       return uiText("materials.spoolmanSpoolReference", { number });
     default:
       return null;

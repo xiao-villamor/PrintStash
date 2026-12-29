@@ -229,12 +229,20 @@ as an advisory only.
   does not keep the CFS serial number or RFID data, and does not show the
   external spool holder. This reader follows a K2 capture and has not yet been
   tried against a live printer.
-- The slots of a QIDI Box, a Happy Hare or ACE unit and a Snapmaker U1 play no
-  part in compatibility checks, routing or spool selection, and aren't mapped to
-  a slicer tool. A report PrintStash cannot read leaves the last slots marked as
-  stale. PrintStash reads up to 64 slots and changes nothing on the printer.
-  These readers follow the published interfaces and have not been tried on a
-  printer.
+- Moonraker on any other Klipper printer shows the lanes that AFC or a community
+  firmware writes to Moonraker's `lane_data`, as **Filament lanes**. The list
+  records what was entered, not what a sensor sees, so every lane reads as
+  unknown beside its material, brand, color and spool number. AFC lists a lane
+  once for each virtual tool; lanes with the same spool number appear once.
+  PrintStash reads the list when it connects and after a lane changes, and at
+  most once a minute during a print. It shows no new lanes when two programs
+  write different data for the same lane.
+- The slots of a QIDI Box, a Happy Hare or ACE unit, a Snapmaker U1 and written
+  lanes play no part in compatibility checks, routing or spool selection, and
+  aren't mapped to a slicer tool. A report PrintStash cannot read leaves the
+  last slots marked as stale. PrintStash reads up to 64 slots and changes
+  nothing on the printer. These readers follow the published interfaces and
+  have not been tried on a printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 **Prepare print** lists the filaments the print needs beside the slots of the

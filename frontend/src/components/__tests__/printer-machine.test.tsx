@@ -160,3 +160,23 @@ describe("MachineMaterials with a Snapmaker U1", () => {
     ]);
   });
 });
+
+describe("MachineMaterials with written lanes", () => {
+  it("shows what was written beside an unknown state", () => {
+    renderDesk([
+      boxSlot(1, {
+        slot_key: "moonraker_lanes:0:1",
+        source: "moonraker_lanes",
+        state: "unknown",
+        presence_basis: "unknown",
+        material_type: "PETG",
+        external_spool_id: 32,
+      }),
+    ]);
+
+    const lanes = within(screen.getByRole("region", { name: "Filament lanes" }));
+    expect(lanes.getByRole("listitem")).toHaveTextContent(
+      "Lane 1unknown · PETGSpoolman #32 (unverified)",
+    );
+  });
+});

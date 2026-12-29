@@ -2488,6 +2488,8 @@
   "materials.toolhead": "Druckkopf {number}",
   "materials.multiMaterialUnit": "Multimaterial-Einheit",
   "materials.gate": "Fach {number}",
+  "materials.filamentLanes": "Filamentspuren",
+  "materials.lane": "Spur {number}",
   "materials.noSensorReading": "Kein Sensorwert",
   "materials.spoolmanSpoolReference": "Spoolman Nr. {number} (nicht verifiziert)",
   "materials.slotObservationUnknown": "Beobachtungszeit unbekannt",

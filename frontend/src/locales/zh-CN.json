@@ -2472,6 +2472,8 @@
   "materials.toolhead": "工具头 {number}",
   "materials.multiMaterialUnit": "多材料单元",
   "materials.gate": "通道 {number}",
+  "materials.filamentLanes": "耗材通路",
+  "materials.lane": "通路 {number}",
   "materials.noSensorReading": "无传感器读数",
   "materials.spoolmanSpoolReference": "Spoolman #{number}（未验证）",
   "materials.slotObservationUnknown": "观测时间未知",

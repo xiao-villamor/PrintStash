@@ -100,6 +100,17 @@ test.describe("Material stations", () => {
     ]);
   });
 
+  test("shows written lanes without claiming a spool", async ({ page }) => {
+    await openMaterials(page, "moonraker_lanes", [
+      { key: "0:0", basis: "unknown", state: "unknown", material: "PLA", spool: 31 },
+      { key: "0:1", basis: "unknown", state: "unknown" },
+    ]);
+
+    await expect(
+      page.getByRole("region", { name: "Filament lanes" }).getByRole("listitem"),
+    ).toHaveText([/Lane 0\s*unknown · PLA\s*Spoolman #31/, /Lane 1\s*unknown$/]);
+  });
+
   test("fits a station with 64 long-named slots", async ({ page }) => {
     await openMaterials(
       page,

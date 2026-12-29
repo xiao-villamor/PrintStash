@@ -2472,6 +2472,8 @@
   "materials.toolhead": "ツールヘッド {number}",
   "materials.multiMaterialUnit": "マルチマテリアルユニット",
   "materials.gate": "ゲート {number}",
+  "materials.filamentLanes": "フィラメントレーン",
+  "materials.lane": "レーン {number}",
   "materials.noSensorReading": "センサーの読み取りなし",
   "materials.spoolmanSpoolReference": "Spoolman #{number}（未検証）",
   "materials.slotObservationUnknown": "観測時刻は不明",

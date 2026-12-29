@@ -103,6 +103,7 @@ const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
   "creality_cfs",
   "snapmaker_u1",
   "happy_hare",
+  "moonraker_lanes",
 ]);
 
 function sourceLabel(slot: MaterialSlotRead): string {

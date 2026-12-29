@@ -2488,6 +2488,8 @@
   "materials.toolhead": "Tête {number}",
   "materials.multiMaterialUnit": "Unité multi-matériaux",
   "materials.gate": "Voie {number}",
+  "materials.filamentLanes": "Lignes de filament",
+  "materials.lane": "Ligne {number}",
   "materials.noSensorReading": "Aucune lecture de capteur",
   "materials.spoolmanSpoolReference": "Spoolman n° {number} (non vérifié)",
   "materials.slotObservationUnknown": "Heure d’observation inconnue",
