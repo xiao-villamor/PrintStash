@@ -45,9 +45,7 @@ from app.modules.work.sources import (
     idle_mark,
     idle_window,
     park_unless_woken,
-    wake,
 )
-from app.modules.work.submission import nudge_after_commit
 
 DISPATCH_DEFINITION = "printing.dispatch"
 SUBJECT = "fleet/queue"
@@ -69,25 +67,6 @@ def provider_builder():
     from app.modules.printing.printer_provider import build_provider_registry
 
     return build_provider_registry()
-
-
-def wake_dispatch() -> None:
-    """New or released fleet work: unpark the dispatcher and nudge it."""
-    from app.modules.work import nudge
-
-    clear_idle(JobKind.PRINTING_DISPATCH)
-    nudge(JobKind.PRINTING_DISPATCH)
-
-
-def wake_dispatch_after_commit(session: Session) -> None:
-    """Release waiting work together with the change that makes it routable.
-
-    The wake is part of the caller's transaction: rolling back leaves the
-    dispatcher parked. Which job may start, and where, is still the drain's
-    decision.
-    """
-    wake(session, JobKind.PRINTING_DISPATCH)
-    nudge_after_commit(session, JobKind.PRINTING_DISPATCH)
 
 
 class DispatchSource:

@@ -60,9 +60,9 @@ from app.modules.printing import (
     spool_consumption,
 )
 from app.modules.printing.costing import job_metadata
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.job_lifecycle import PRINT_JOB
-from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
     BAMBU_ID_FIELDS,
     NO_ACTIVE_JOB_STATES,

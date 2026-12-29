@@ -46,6 +46,7 @@ from app.modules.printing import (
     fleet,
     fleet_overview,
     history_sync,
+    history_wait,
     needs_you,
     printer_jobs,
     start_schedule,
@@ -536,7 +537,7 @@ class TestReleaseBed:
                 return HistoryPage(tuple(after[:limit]), complete=len(after) <= limit)
 
         for _ in range(2):
-            history_sync.mark_unread(stored_id(printer))
+            history_wait.mark_unread(stored_id(printer))
             history_sync.sync_printer(stored_id(printer), lambda _printer: History())
 
         assert notices() == expected
@@ -565,7 +566,7 @@ class TestReleaseBed:
                 return HistoryPage(tuple(after[:limit]), complete=len(after) <= limit)
 
         def read() -> None:
-            history_sync.mark_unread(stored_id(printer))
+            history_wait.mark_unread(stored_id(printer))
             history_sync.sync_printer(stored_id(printer), lambda _printer: History())
 
         for _ in range(2):

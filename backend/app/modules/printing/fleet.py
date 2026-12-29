@@ -64,7 +64,7 @@ from app.modules.media.sliced_gcode import (
 from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
-    history_sync,
+    history_wait,
     materials,
     print_spools,
     printer_refusals,
@@ -158,7 +158,7 @@ def build_routing_snapshot(
     """
     now = utcnow()
     printer_rows = session.exec(
-        select(Printer, PrinterDispatchLease.job_id, history_sync.unread(now))
+        select(Printer, PrinterDispatchLease.job_id, history_wait.unread(now))
         .outerjoin(
             PrinterDispatchLease,
             col(PrinterDispatchLease.printer_id) == col(Printer.id),

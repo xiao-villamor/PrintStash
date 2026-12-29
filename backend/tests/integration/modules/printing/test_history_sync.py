@@ -41,7 +41,7 @@ from app.db.models import (
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.stored_ids import stored_id
-from app.modules.printing import fleet, history_sync, production_attempts
+from app.modules.printing import fleet, history_sync, history_wait, production_attempts
 from app.modules.printing.jobs import DispatchSource
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.sources import mark_idle
@@ -570,7 +570,7 @@ class TestQueueWaitsForTheRead:
         return fleet.printers_ready_for_work(session, [stored_id(printer)]) == [printer]
 
     def test_until_the_read_ends(self, db_session, printer) -> None:
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
         assert not self._takes_work(db_session, printer)
 
         _sync(db_session, printer, _History())
@@ -585,7 +585,7 @@ class TestQueueWaitsForTheRead:
         ],
     )
     def test_a_read_that_fails_ends_the_wait(self, db_session, printer, error) -> None:
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
 
         _sync(db_session, printer, _History(error=error))
 
@@ -594,8 +594,8 @@ class TestQueueWaitsForTheRead:
     @pytest.mark.parametrize(
         ("waited", "takes_work"),
         [
-            pytest.param(history_sync.READ_WAIT - timedelta(seconds=5), False, id="in"),
-            pytest.param(history_sync.READ_WAIT, True, id="over"),
+            pytest.param(history_wait.READ_WAIT - timedelta(seconds=5), False, id="in"),
+            pytest.param(history_wait.READ_WAIT, True, id="over"),
         ],
     )
     def test_a_read_that_never_ends_blocks_it_only_so_long(
@@ -616,10 +616,10 @@ class TestQueueWaitsForTheRead:
     ) -> None:
         class ReconnectsMeanwhile(_History):
             async def print_history(self, *, since, limit):
-                history_sync.mark_unread(stored_id(printer))
+                history_wait.mark_unread(stored_id(printer))
                 return await super().print_history(since=since, limit=limit)
 
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
 
         _sync(db_session, printer, ReconnectsMeanwhile())
 
@@ -633,7 +633,7 @@ class TestQueueWaitsForTheRead:
         monkeypatch.setattr(history_sync, "MAX_PAGES", 1)
         start = printer.created_at + timedelta(hours=1)
         history = _History([_run(start), _run(start + timedelta(hours=1))])
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
 
         assert not _sync(db_session, printer, history).complete
         printer_jobs = _attempts(db_session, printer)
@@ -676,7 +676,7 @@ class TestQueueWaitsForTheRead:
     def test_other_printers_never_wait(self, db_session, overrides) -> None:
         printer = build_printer(db_session, status=PrinterStatus.READY, **overrides)
 
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
 
         assert self._takes_work(db_session, printer)
         assert db_session.get(PrinterHistorySync, printer.id) is None
@@ -688,7 +688,7 @@ class TestQueueWaitsForTheRead:
         for each in (printer, free):
             build_history_sync(db_session, each)
 
-        history_sync.mark_all_unread()
+        history_wait.mark_all_unread()
 
         assert not self._takes_work(db_session, printer)
         assert self._takes_work(db_session, free)
@@ -699,7 +699,7 @@ class TestQueueWaitsForTheRead:
     def test_starting_marks_a_printer_whose_history_was_never_read(
         self, db_session, printer
     ) -> None:
-        history_sync.mark_all_unread()
+        history_wait.mark_all_unread()
 
         assert not self._takes_work(db_session, printer)
         assert len(_pending(db_session)) == 1
@@ -716,7 +716,7 @@ class TestQueueWaitsForTheRead:
             finished_at=utcnow(),
             operator_gate_state=OperatorGateState.PENDING,
         )
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
 
         _printer, reason = fleet.choose_printer(
             db_session,
@@ -732,7 +732,7 @@ class TestQueueWaitsForTheRead:
         build_print_job(
             db_session, a_gcode_artifact(db_session, "Cube"), printer=printer
         )
-        history_sync.mark_unread(stored_id(printer))
+        history_wait.mark_unread(stored_id(printer))
         mark_idle(JobKind.PRINTING_DISPATCH, seconds=30)
         assert DispatchSource().pending(db_session, now=utcnow(), limit=1) == []
 

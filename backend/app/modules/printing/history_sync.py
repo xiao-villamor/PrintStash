@@ -17,8 +17,7 @@ in the future: once they are all read, the next read starts at the newest run
 that is not, or every print after the clock is corrected would stay hidden.
 
 On a printer that waits until somebody removes the part, the queue also waits for
-that read. What it finds may be a part on the bed, and the printer already says it
-is ready. ``mark_unread`` starts that wait and ``unread`` ends it.
+that read: see :mod:`history_wait`.
 """
 
 from __future__ import annotations
@@ -27,15 +26,12 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from printstash_core.printers import (
-    Capability,
     HistoryCursor,
     PrintHistoryClient,
     ProviderError,
     ProviderRun,
 )
-from sqlalchemy import ColumnElement, DateTime, and_, func, literal, or_
-from sqlalchemy.dialects.postgresql import insert as postgres_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -56,7 +52,8 @@ from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.printing import job_import, needs_you
-from app.modules.printing.jobs import wake_dispatch_after_commit
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
+from app.modules.printing.history_wait import history_providers
 from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobOutcome, WorkItem
 from app.modules.work.submission import nudge_after_commit
@@ -67,30 +64,11 @@ RESYNC_INTERVAL = timedelta(hours=1)
 PAGE_SIZE = job_import.HISTORY_PAGE_SIZE
 # Pages read in one Job; a longer backlog continues in the next one.
 MAX_PAGES = 10
-READ_WAIT = timedelta(minutes=5)
-"""The longest the queue waits for a read that never ends.
-
-A read that fails ends the wait at once.
-"""
 MAX_RECOVERY_RUNS = job_import.MODEL_IMPORT_MAX_PAGES * job_import.HISTORY_PAGE_SIZE
 _SUBJECT_PREFIX = "printer/"
 # The provider refused to read history now (a Centauri Carbon while it
 # prints). The next request or the resync interval tries again.
 _DEFERRED_CODES = frozenset({"provider_busy"})
-
-
-def history_providers() -> frozenset[PrinterProvider]:
-    """Providers whose printers keep a history PrintStash can read."""
-    from app.modules.printing.printer_provider import (
-        PROVIDERS,
-        capabilities_for_provider,
-    )
-
-    return frozenset(
-        provider
-        for provider in PROVIDERS
-        if capabilities_for_provider(provider).supports(Capability.PRINT_HISTORY)
-    )
 
 
 def subject_key(printer_id: int) -> str:
@@ -128,72 +106,6 @@ def request_for(printer_id: int) -> None:
             return
         if request(session, printer):
             session.commit()
-
-
-def mark_unread(printer_id: int) -> None:
-    """Make the queue wait until the history of this printer is read.
-
-    Called before the printer's status can say ready again, because the queue
-    acts on that status at once.
-    """
-    with get_session_factory().scoped_session() as session:
-        printer = session.get(Printer, printer_id)
-        if (
-            printer is None
-            or not printer.operator_release_required
-            or printer.provider not in history_providers()
-        ):
-            return
-        sync = session.get(PrinterHistorySync, printer_id)
-        if sync is None:
-            sync = PrinterHistorySync(printer_id=printer_id)
-        sync.requested_at = utcnow()
-        sync.attempted_at = None
-        session.add(sync)
-        session.commit()
-
-
-def mark_all_unread() -> None:
-    """The same for every such printer, before a process runs the queue.
-
-    The stored status is from before PrintStash stopped, or from a restored
-    backup, and may still say ready.
-    """
-    with get_session_factory().scoped_session() as session:
-        insert = (
-            sqlite_insert
-            if session.get_bind().dialect.name == "sqlite"
-            else postgres_insert
-        )
-        mark = {"requested_at": utcnow().replace(tzinfo=None), "attempted_at": None}
-        waits = select(
-            col(Printer.id),
-            *(literal(value, DateTime()) for value in mark.values()),
-        ).where(
-            live(Printer),
-            col(Printer.operator_release_required).is_(True),
-            col(Printer.provider).in_(sorted(history_providers())),
-        )
-        session.execute(
-            insert(PrinterHistorySync)
-            .from_select(["printer_id", *mark], waits)
-            .on_conflict_do_update(index_elements=["printer_id"], set_=mark)
-        )
-        session.commit()
-
-
-def unread(now: datetime) -> ColumnElement[bool]:
-    """Whether a printer may hold a part from a print nobody saw.
-
-    A read answers it only if it began after the mark. The wait is bounded, so a
-    read that never ends cannot keep the printer from the queue.
-    """
-    return and_(
-        col(Printer.operator_release_required).is_(True),
-        col(Printer.provider).in_(sorted(history_providers())),
-        col(PrinterHistorySync.attempted_at).is_(None),
-        col(PrinterHistorySync.requested_at) > now - READ_WAIT,
-    )
 
 
 class HistorySyncSource:

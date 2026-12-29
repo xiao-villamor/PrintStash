@@ -260,7 +260,7 @@ def start(
     stale window.
     """
     global _runtime
-    from app.modules.printing.history_sync import mark_all_unread
+    from app.modules.printing.history_wait import mark_all_unread
     from app.modules.work import events
     from app.modules.work.jobs import jobs
 
@@ -406,7 +406,7 @@ def after_restore() -> None:
     A process that held its work behind an interrupted restore starts it
     now, on the restored database.
     """
-    from app.modules.printing.history_sync import mark_all_unread
+    from app.modules.printing.history_wait import mark_all_unread
     from app.modules.work.service import supersede_restored
     from app.modules.work.submission import forget_queued_passes, nudge_all
 

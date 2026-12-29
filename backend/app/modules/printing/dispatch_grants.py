@@ -27,7 +27,7 @@ from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.administration import audit
 from app.modules.identity.printer_rbac import require_printer_role
-from app.modules.printing.jobs import wake_dispatch_after_commit
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.native_dispatch import (
     GrantSource,
     authorization,
