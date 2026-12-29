@@ -95,11 +95,10 @@ def has_status(reply: dict[str, Any]) -> bool:
     return status is not None and "print_stats" in status
 
 
-def test_covers_every_provider():
-    assert OVER_HTTP.keys() | WITH_FIXED_PORTS == set(PrinterProvider)
-
-
 class TestLocalNames:
+    def test_covers_every_provider(self):
+        assert OVER_HTTP.keys() | WITH_FIXED_PORTS == set(PrinterProvider)
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("provider", list(OVER_HTTP))
     async def test_reads_a_printer_by_name(self, lan, provider):

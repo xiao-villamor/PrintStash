@@ -33,7 +33,7 @@ def requested(
 
 class TestSummary:
     @pytest.mark.parametrize("superuser", [False, True], ids=["member", "superuser"])
-    def test_reads_links_and_requests_through_an_index(
+    def test_reads_the_summary_through_an_index(
         self,
         db_session: Session,
         sql_statements: StatementLog,
