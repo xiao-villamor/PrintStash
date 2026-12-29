@@ -865,9 +865,7 @@ class BambuClient:
         status |= reported_device(print_report)
         status |= self._ams.follow(print_report, complete=full_status)
         status |= self._nozzles.follow(print_report, complete=full_status)
-        if isinstance(print_report, dict) and (
-            "ams" in print_report or "vt_tray" in print_report
-        ):
+        if "ams" in print_report or "vt_tray" in print_report:
             for slot in self._normalize_ams_slots(
                 {key: value for key, value in print_report.items() if key != "vir_slot"}
             ):
