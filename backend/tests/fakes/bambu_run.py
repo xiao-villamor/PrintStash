@@ -104,6 +104,11 @@ class BambuRun:
         else:
             self.full()
 
+    @property
+    def sent(self) -> SentJob:
+        """The job the printer accepted last."""
+        return self._job
+
     def accept(self, job: SentJob, *, url: str | None = None) -> None:
         """Answer ``project_file``. The previous job stays in every status."""
         self.answer(
@@ -139,6 +144,11 @@ class BambuRun:
         """A print chosen on the screen, which no ``project_file`` announces."""
         self._job = job
         self.prepare()
+
+    def start_naming_only_the_file(self, job: SentJob) -> None:
+        """An A1 prepares a print with its file and leaves out the job name."""
+        self._job = job
+        self.change(gcode_state="PREPARE", gcode_file=self._file(job))
 
     def run(self) -> None:
         self.change(gcode_state="RUNNING", mc_percent=0, layer_num=0, stg_cur=0)

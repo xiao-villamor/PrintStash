@@ -105,6 +105,53 @@ class TestBeginningRun:
         assert shown.report == begins
         assert shown.artifact_path is None
 
+    @pytest.mark.parametrize("file", ["vase.gcode.3mf", "/cache/vase.3mf"])
+    def test_does_not_lend_them_to_a_run_that_only_names_another_file(self, file):
+        begins = {"gcode_state": "PREPARE", "gcode_file": file}
+
+        shown = _follow({"gcode_state": "FINISH", **OLD}, _sent(), begins)
+
+        assert shown.report == begins
+        assert shown.artifact_path is None
+
+    @pytest.mark.parametrize(
+        ("title", "file"),
+        [
+            ("cube", "cube.3mf"),
+            ("cube", "cube.gcode.3mf"),
+            ("cube.gcode", "cube.gcode.3mf"),
+            ("A cube", "cube.3mf"),
+            ("cube", "/data/Metadata/plate_1.gcode"),
+            ("cube", ""),
+        ],
+    )
+    def test_lends_them_to_a_run_that_names_the_same_file(self, title, file):
+        sent = _sent(NEW | {"subtask_name": title})
+        begins = {"gcode_state": "PREPARE", "gcode_file": file}
+
+        shown = _follow({"gcode_state": "FINISH", **OLD}, sent, begins)
+
+        assert shown.report["subtask_id"] == "1742"
+        assert shown.artifact_path == PATH
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            {"subtask_id": "0", "task_id": "0", "subtask_name": "vase"},
+            {"subtask_name": "vase"},
+        ],
+    )
+    def test_a_run_named_later_takes_nothing_from_the_accepted_one(self, other):
+        shown = _follow(
+            {"gcode_state": "FINISH", **OLD},
+            _sent(),
+            {"gcode_state": "FINISH", **other},
+            {"gcode_state": "PREPARE"},
+        )
+
+        assert shown.report == {"gcode_state": "PREPARE", **other}
+        assert shown.artifact_path is None
+
     def test_forgets_the_names_of_the_run_before(self):
         finished = {"gcode_state": "FINISH", "task_id": "9012"}
 
@@ -241,3 +288,55 @@ class TestRunThatNeverPrinted:
         shown = _follow({**failed, **OLD}, _sent(), {**failed, **NEW})
 
         assert shown.report == failed
+
+    @pytest.mark.parametrize("rested", ["IDLE", "FAILED"])
+    @pytest.mark.parametrize("named", [{}, NEW])
+    def test_a_new_result_belongs_to_the_accepted_run(self, rested, named):
+        shown = _follow(
+            {"gcode_state": rested, **OLD},
+            _sent(),
+            {"gcode_state": "FINISH", "print_error": 0x05004008, **named},
+        )
+
+        assert shown.report == {
+            "gcode_state": "FAILED",
+            "print_error": 0x05004008,
+            **NEW,
+        }
+
+    @pytest.mark.parametrize("state", ["FINISH", "FAILED"])
+    def test_a_new_result_of_the_old_run_leaves_the_accepted_one_waiting(self, state):
+        old = {"gcode_state": state, **OLD}
+        reports = ({"gcode_state": "IDLE", **OLD}, _sent(), old)
+
+        assert _follow(*reports).report == old
+        begun = _follow(*reports, {"gcode_state": "PREPARE"})
+        assert begun.report == {"gcode_state": "PREPARE", **NEW}
+
+    @pytest.mark.parametrize("code", [0x05004008, "83902472"])
+    def test_does_not_finish_when_only_its_refusal_is_seen(self, code):
+        refused = {"gcode_state": "FINISH", "print_error": code, **NEW}
+
+        assert _follow(refused).report["gcode_state"] == "FAILED"
+        assert _follow(refused, {"mc_percent": 0}, refused).report["gcode_state"] == (
+            "FAILED"
+        )
+
+    @pytest.mark.parametrize("code", [0, None, "", "unreadable", 0x0300400C])
+    def test_finishes_with_any_other_code(self, code):
+        finish = {"gcode_state": "FINISH", "print_error": code, **NEW}
+
+        assert _follow(finish).report == finish
+
+
+class TestBeginningSeen:
+    @pytest.mark.parametrize("state", ["FINISH", "FAILED"])
+    def test_does_not_vouch_for_a_run_first_seen_at_its_end(self, state):
+        assert not _follow({"gcode_state": state, **NEW}).seen_to_begin
+        assert not _follow({"gcode_state": state, **NEW}, {"x": 1}).seen_to_begin
+
+    @pytest.mark.parametrize(
+        "before", [{"gcode_state": "RUNNING"}, {"gcode_state": "IDLE", **OLD}]
+    )
+    def test_vouches_for_a_run_it_followed(self, before):
+        assert _follow(before, _sent(), {"gcode_state": "FAILED"}).seen_to_begin

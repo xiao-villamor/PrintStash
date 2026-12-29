@@ -8,18 +8,27 @@ print is then recorded as somebody else's.
 """
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.models import BambuConfig, ProviderError
 from sqlmodel import col, select
 
+from app.core.time import utcnow
 from app.db.models import PrinterProvider, PrintJob, PrintJobState
 from app.modules.printing import printer_hub
 from app.modules.printing.printer_hub import PrinterHub
-from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from tests.factories import (
+    a_gcode_artifact,
+    build_model,
+    build_print_job,
+    build_printer,
+)
+from tests.factories.printable import SlicedPlate, build_printable_plates
 from tests.fakes.bambu_run import (
     CANCELLED,
+    START_FAILED,
     UNREADABLE_FILE,
     BambuRun,
     Reporting,
@@ -72,6 +81,33 @@ class Watched:
             plate_index=1,
             **recorded,
         )
+
+    def sent(self, ago, *, before="complete", estimate=None):
+        """When the new job was sent, and what the printer showed just before."""
+        project = build_printable_plates(
+            self._session,
+            build_model(self._session, "Timed cube"),
+            {1: SlicedPlate(seconds=estimate)},
+        )
+        self.new.file_id, self.new.model_id = project.id, project.model_id
+        self.new.start_requested_at = utcnow() - ago
+        self.new.last_run_before_start = {
+            "state": before,
+            "filename": OLD.file,
+            "run_id": None,
+            "started_at": None,
+        }
+        self._session.add(self.new)
+        self._session.commit()
+
+    async def reconnect(self, printer):
+        """Lose the connection and hear only how the printer stands now."""
+        assert self.printer.id is not None
+        await self._hub._provider_offline(self.printer.id, "lost")
+        self.client = PrinterWithoutTheFile()
+        self._read = len(printer.reports)
+        printer.full()
+        return await self.follow(printer)
 
     async def follow(self, printer):
         """Read what the printer said since last time."""
@@ -199,6 +235,45 @@ class TestHandleStatus:
 
         assert await watched.follow(printer) is PrintJobState.FAILED
 
+    @pytest.mark.asyncio
+    async def test_an_old_code_found_on_reconnecting_does_not_cancel_the_job(
+        self, watched
+    ):
+        printer = BambuRun(Reporting.EVERYTHING, OLD, "FAILED", CANCELLED)
+        printer.accept(NEW)
+        printer.prepare()
+        printer.run()
+        await watched.follow(printer)
+        await watched.reconnect(printer)
+        printer.clear_code()
+        printer.fail(UNREADABLE_FILE)
+
+        assert await watched.follow(printer) is PrintJobState.FAILED
+
+    @FAMILIES
+    @pytest.mark.parametrize("ended", ["FAILED", "IDLE"])
+    @pytest.mark.asyncio
+    async def test_a_start_refused_without_preparing_does_not_stay_open(
+        self, watched, reporting, ended
+    ):
+        printer = BambuRun(reporting, OLD, ended)
+        printer.accept(NEW)
+        printer.name_next_job(NEW)
+        printer.refuse_start()
+
+        assert await watched.follow(printer) is PrintJobState.FAILED
+
+    @pytest.mark.asyncio
+    async def test_a_print_of_another_file_is_not_the_job_that_never_began(
+        self, watched
+    ):
+        printer = BambuRun(Reporting.CHANGES, OLD)
+        printer.accept(NEW)
+        printer.start_naming_only_the_file(SentJob("vase"))
+        printer.run()
+
+        assert await watched.follow(printer) is PrintJobState.STARTED
+
     @FAMILIES
     @pytest.mark.asyncio
     async def test_keeps_one_job_through_a_pause(self, watched, reporting):
@@ -246,6 +321,87 @@ class TestHandleStatus:
         [external] = watched.others()
         assert external.state is PrintJobState.COMPLETED
         assert watched.old.state is PrintJobState.COMPLETED
+
+
+class TestReconnectBeforeTheStart:
+    """The connection is lost while the old result carries the new name."""
+
+    @pytest.mark.parametrize(
+        ("ended", "before"),
+        [("FINISH", "complete"), ("FAILED", "error"), ("FAILED", "cancelled")],
+    )
+    @pytest.mark.asyncio
+    async def test_keeps_the_job_open_until_it_begins(self, watched, ended, before):
+        watched.sent(timedelta(seconds=210), before=before)
+        printer = BambuRun(Reporting.EVERYTHING, OLD, ended)
+        printer.accept(NEW)
+        printer.name_next_job(NEW)
+        await watched.follow(printer)
+
+        assert await watched.reconnect(printer) is PrintJobState.STARTED
+
+        printer.prepare()
+        printer.run()
+        assert await watched.follow(printer) is PrintJobState.PRINTING
+        printer.finish()
+        assert await watched.follow(printer) is PrintJobState.COMPLETED
+        assert watched.others() == []
+
+    @FAMILIES
+    @pytest.mark.parametrize(
+        ("ago", "estimate", "state"),
+        [
+            (timedelta(minutes=29), 3600, PrintJobState.STARTED),
+            (timedelta(minutes=31), 3600, PrintJobState.COMPLETED),
+            (timedelta(minutes=4), 60, PrintJobState.STARTED),
+            (timedelta(minutes=6), None, PrintJobState.COMPLETED),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_completes_a_job_only_when_there_was_time_to_print_it(
+        self, watched, reporting, ago, estimate, state
+    ):
+        watched.sent(ago, estimate=estimate)
+        printer = BambuRun(reporting, NEW)
+
+        assert await watched.reconnect(printer) is state
+
+    @pytest.mark.parametrize(
+        ("ago", "before"),
+        [(timedelta(minutes=1), "complete"), (timedelta(minutes=6), "error")],
+    )
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_tells_a_failure_that_cannot_be_the_old_one(
+        self, watched, reporting, ago, before
+    ):
+        watched.sent(ago, before=before, estimate=3600)
+        printer = BambuRun(reporting, NEW, "FAILED", UNREADABLE_FILE)
+
+        assert await watched.reconnect(printer) is PrintJobState.FAILED
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_never_completes_a_start_refused_meanwhile(self, watched, reporting):
+        watched.sent(timedelta(minutes=2))
+        printer = BambuRun(reporting, NEW, "FINISH", START_FAILED)
+
+        assert await watched.reconnect(printer) is PrintJobState.FAILED
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_completes_at_once_a_job_that_was_seen_printing(
+        self, watched, reporting
+    ):
+        watched.sent(timedelta(minutes=2), estimate=3600)
+        printer = BambuRun(reporting, OLD)
+        printer.accept(NEW)
+        printer.prepare()
+        printer.run()
+        await watched.follow(printer)
+        printer.finish()
+
+        assert await watched.reconnect(printer) is PrintJobState.COMPLETED
 
 
 class TestCapture:

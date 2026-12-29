@@ -18,6 +18,7 @@ from .conftest import make_client
 CANCELLED = 0x0300400C
 CANCELLED_ON_NEW_FIRMWARE = 0x0500400E
 CLOG = 0x03008004
+UNREADABLE = 0x05004003
 
 
 def _states(*reports):
@@ -127,6 +128,21 @@ class TestFollow:
             ending.follow(state, error, now=0)
 
         assert ending.follow("FAILED", CANCELLED, now=100) == "cancelled"
+
+    @pytest.mark.parametrize("later", [0, CLOG])
+    def test_a_code_found_on_connecting_goes_when_the_run_outlives_it(self, later):
+        ending = RunEnding()
+        ending.follow("RUNNING", CANCELLED, now=0)
+        ending.follow("RUNNING", later, now=1)
+
+        assert ending.follow("FAILED", UNREADABLE, now=100) == "failed"
+
+    def test_a_code_found_on_connecting_counts_when_the_run_ends_with_it(self):
+        ending = RunEnding()
+        ending.follow("RUNNING", CANCELLED, now=0)
+
+        assert ending.follow("FAILED", None, now=4) == "cancelled"
+        assert ending.follow("FAILED", 0, now=6) == "cancelled"
 
     def test_waits_when_the_failure_shows_only_an_older_code(self):
         ending = RunEnding()
