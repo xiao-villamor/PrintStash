@@ -291,6 +291,11 @@ class TestNormalizeStatus:
 
         assert status["print_stats"]["filename"] == "project-3"
 
+    def test_ids_that_come_alone_rename_nothing(self) -> None:
+        status = make_client()._normalize_status({"print": {"project_id": "project-3"}})
+
+        assert "filename" not in status["print_stats"]
+
     def test_reduces_a_windows_style_path_to_its_filename(self) -> None:
         status = make_client()._normalize_status(
             {"print": {"gcode_file": "\\cache\\plate_1.gcode"}}

@@ -21,6 +21,7 @@ from app.db.models import (
     PrinterProvider,
     PrintJob,
     PrintJobState,
+    PrintTelemetrySummary,
     ProductionAttempt,
 )
 from app.modules.printing import printer_hub
@@ -31,6 +32,7 @@ from tests.factories import (
     build_print_job,
     build_printer,
 )
+from tests.factories.analytics import build_print_telemetry_summary
 from tests.factories.printable import SlicedPlate, build_printable_plates
 from tests.fakes.bambu_run import (
     CANCELLED,
@@ -133,6 +135,23 @@ class Watched:
 
     def last_heard(self, job, ago):
         job.updated_at = utcnow() - ago
+        self._session.add(job)
+        self._session.commit()
+
+    def ended_without_printing(self, state):
+        """A job that left the queue, or whose upload never arrived."""
+        build_print_job(
+            self._session,
+            a_gcode_artifact(self._session),
+            printer=self.printer,
+            state=state,
+            remote_filename="plate.gcode.3mf",
+            finished_at=utcnow(),
+        )
+
+    def change(self, job, **values):
+        for name, value in values.items():
+            setattr(job, name, value)
         self._session.add(job)
         self._session.commit()
 
@@ -489,6 +508,57 @@ class TestIdsThatComeLate:
         assert job.external_display_name == SCREEN.name
 
     @FAMILIES
+    @pytest.mark.asyncio
+    async def test_keeps_one_job_when_only_the_ids_are_sent(self, watched, reporting):
+        printer = BambuRun(reporting, OLD)
+        printer.start_without_ids(SCREEN)
+        printer.run()
+        await watched.follow(printer)
+        printer.change(
+            subtask_id=SCREEN.run_id, task_id=SCREEN.run_id, project_id=SCREEN.run_id
+        )
+        printer.finish()
+        await watched.follow(printer)
+
+        [job] = watched.others()
+        assert job.state is PrintJobState.COMPLETED
+        assert job.remote_filename != SCREEN.run_id
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_the_ids_of_an_earlier_print_do_not_split_the_new_one(
+        self, watched, reporting
+    ):
+        printer = BambuRun(reporting, OLD)
+        printer.start_unannounced(SCREEN)
+        printer.run()
+        printer.finish()
+        printer.start_without_ids(SCREEN)
+        printer.run()
+        await watched.follow(printer)
+        printer.name_ids()
+        printer.finish()
+        await watched.follow(printer)
+
+        assert [job.state for job in watched.others()] == [PrintJobState.COMPLETED] * 2
+
+    @pytest.mark.asyncio
+    async def test_a_sent_job_takes_its_ids_after_a_restart(self, watched):
+        watched.sent(timedelta(seconds=30))
+        printer = BambuRun(Reporting.CHANGES, OLD)
+        printer.accept(NEW)
+        await watched.follow(printer)
+        await watched.restart(printer)
+        printer.start_naming_only_the_file(NEW)
+        printer.run()
+        assert await watched.follow(printer) is PrintJobState.PRINTING
+        printer.name_ids()
+        printer.finish()
+
+        assert await watched.follow(printer) is PrintJobState.COMPLETED
+        assert watched.others() == []
+
+    @FAMILIES
     @pytest.mark.parametrize(
         ("away", "jobs"), [(timedelta(minutes=5), 1), (timedelta(hours=3), 2)]
     )
@@ -710,6 +780,85 @@ class TestPowerCut:
         await watched.follow(printer)
 
         assert watched.new.operator_gate_state is OperatorGateState.NOT_REQUIRED
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_asks_for_the_bed_after_a_hold_was_lifted(self, watched, reporting):
+        watched.change(watched.printer, operator_release_required=True)
+        printer = await self._half_printed(watched, reporting, NEW)
+        printer.power_cycle()
+        await watched.follow(printer)
+        watched.answer_for_the_bed(watched.new, OperatorGateState.HELD)
+        printer.go_on_after_power_cut(20)
+        printer.finish()
+        await watched.follow(printer)
+
+        assert watched.new.operator_gate_state is OperatorGateState.PENDING
+
+    @FAMILIES
+    @pytest.mark.parametrize("state", [PrintJobState.CANCELLED, PrintJobState.FAILED])
+    @pytest.mark.asyncio
+    async def test_a_job_that_never_printed_does_not_keep_it_closed(
+        self, watched, reporting, state
+    ):
+        printer = await self._half_printed(watched, reporting, NEW)
+        printer.power_cycle()
+        await watched.follow(printer)
+        watched.ended_without_printing(state)
+        printer.go_on_after_power_cut(20)
+
+        assert await watched.follow(printer) is PrintJobState.PRINTING
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_another_print_of_the_same_project_is_another_job(
+        self, watched, reporting
+    ):
+        printer = BambuRun(reporting, OLD)
+        for run_id in (SCREEN.run_id, "1801"):
+            job = SentJob(SCREEN.name, run_id, project="900")
+            printer.start_unannounced(job)
+            printer.run()
+            printer.print_layers(50)
+            await watched.restart(printer)
+            printer.power_cycle()
+            await watched.follow(printer)
+
+        assert [job.external_task_id for job in watched.others()] == ["1800", "1801"]
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_shows_the_cost_it_was_started_with_again(self, watched, reporting):
+        rates = {
+            "currency": "USD",
+            "machine_per_hour": 40,
+            "material_per_kg": 1000,
+            "slicer_seconds": 7200,
+            "slicer_grams": 200,
+        }
+        watched.change(watched.new, production_rates=rates)
+        printer = await self._half_printed(watched, reporting, NEW)
+        printer.power_cycle()
+        await watched.follow(printer)
+        printer.go_on_after_power_cut(20)
+        await watched.follow(printer)
+
+        assert watched.new.production_cost["machine"] == 80
+        assert watched.new.production_cost["material"] == 200
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_drops_the_temperatures_of_the_first_part(
+        self, watched, reporting, db_session
+    ):
+        printer = await self._half_printed(watched, reporting, NEW)
+        printer.power_cycle()
+        await watched.follow(printer)
+        build_print_telemetry_summary(db_session, watched.new)
+        printer.go_on_after_power_cut(20)
+        await watched.follow(printer)
+
+        assert db_session.exec(select(PrintTelemetrySummary)).all() == []
 
     @FAMILIES
     @pytest.mark.asyncio

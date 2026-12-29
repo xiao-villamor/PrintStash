@@ -310,6 +310,23 @@ class TestCompletedPrint:
         ] * 2
         assert inventory.charged == []
 
+    def test_a_print_resumed_after_a_power_cut_is_charged_once(
+        self, db_session, inventory, sent, report, work_engine
+    ) -> None:
+        job = sent()
+        report("printing", 0.5, external_current_layer=20)
+        report("standby")
+        work_engine.drain()
+        db_session.refresh(job)
+        assert job.state is PrintJobState.FAILED
+        report("printing", 0.5, external_current_layer=20, run_first_layer=20)
+
+        report("complete", 1.0)
+        work_engine.drain()
+
+        assert inventory.charged == [(1, 30.0), (2, 10.0)]
+        assert _stock(db_session).state is StockAttemptState.SETTLED
+
     def test_a_repeated_end_charges_nothing_more(
         self, inventory, sent, report, work_engine
     ) -> None:

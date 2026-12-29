@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from printstash_core.printers import ProviderRun, RunOutcome, RunSpools
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func
 from sqlmodel import Session, col, create_engine, select
 
 from app.db.migrate import run_migrations
@@ -62,7 +64,7 @@ from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.production_costing import JobCostRates
 from tests.containers import fresh_postgres_database
-from tests.factories import build_filament_profile, build_print_job
+from tests.factories import build_filament_profile, build_history_sync
 
 FIRST_START = 1_700_000_000.25
 FIRST_END = FIRST_START + 600
@@ -196,6 +198,11 @@ def gcode(make_model, make_file) -> File:
 @pytest.fixture
 def printer(make_printer) -> Printer:
     return make_printer(name="Voron", moonraker_url="http://10.0.0.1:7125")
+
+
+@pytest.fixture
+def make_history_sync(db_session):
+    return partial(build_history_sync, db_session)
 
 
 class TestRunIdentity:
@@ -672,6 +679,50 @@ class TestRevisionNames:
         ] == [(captured.id, archive.id)]
 
 
+class TestClockChangedDuringARun:
+    """The start is three days old, because the host booted without the time."""
+
+    RUN = ProviderRun(
+        filename="Benchy.gcode",
+        started_at=datetime.fromtimestamp(FIRST_START - 3 * 86400, tz=UTC),
+        corrected_start=datetime.fromtimestamp(FIRST_START, tz=UTC),
+        finished_at=datetime.fromtimestamp(FIRST_END, tz=UTC),
+        outcome=RunOutcome.COMPLETED,
+        status="completed",
+        run_id="000001",
+        print_duration_s=540.0,
+        total_duration_s=600.0,
+    )
+
+    def test_a_new_attempt_spans_the_print(self, gcode, printer, db_session):
+        for _ in range(2):
+            _sync(db_session, printer, [self.RUN])
+
+        [attempt] = db_session.exec(select(ProductionAttempt)).all()
+        assert (attempt.started_at, attempt.finished_at) == (
+            _instant(FIRST_START),
+            _instant(FIRST_END),
+        )
+        assert attempt.provider_started_at == _instant(FIRST_START - 3 * 86400)
+
+    def test_the_print_seen_live_is_the_same_one(
+        self, gcode, printer, make_print_job, db_session
+    ):
+        seen = make_print_job(
+            gcode,
+            printer=printer,
+            remote_filename="Benchy.gcode",
+            state=PrintJobState.COMPLETED,
+            source="external",
+            started_at=_instant(FIRST_START + 2),
+            finished_at=_instant(FIRST_END + 3),
+        )
+
+        _sync(db_session, printer, [self.RUN])
+
+        assert [job.id for job in _printer_attempts(db_session, printer)] == [seen.id]
+
+
 class TestStatistics:
     def test_counts_each_imported_reprint(self, db_session, gcode, printer):
         _import(
@@ -836,6 +887,51 @@ class TestPrinterWideImport:
         assert (job.id, job.provider_job_id) == (watched.id, "64f0c2")
         assert job.state is (PrintJobState.COMPLETED if error else recorded)
 
+    @pytest.mark.parametrize("seconds", [2, 10])
+    @pytest.mark.parametrize("ahead", [timedelta(), timedelta(days=1)])
+    def test_recognizes_a_creality_print_whose_history_starts_later(
+        self, db_session, gcode, printer, make_print_job, seconds, ahead
+    ):
+        printer.provider = PrinterProvider.CREALITY_LAN
+        make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.CANCELLED,
+            source="external",
+            provider_job_id="64f0c2",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START) - ahead,
+            finished_at=_instant(FIRST_END) - ahead,
+        )
+        reported = _provider_run(FIRST_START + seconds, outcome=RunOutcome.FAILED)
+
+        _sync(db_session, printer, [reported])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.state is PrintJobState.CANCELLED
+
+    def test_keeps_a_creality_print_apart_from_a_quick_restart(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        printer.provider = PrinterProvider.CREALITY_LAN
+        restarted = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="external",
+            provider_job_id="64f0c2",
+            provider_started_at=_instant(FIRST_START + 10),
+            started_at=_instant(FIRST_START + 10),
+            finished_at=_instant(FIRST_END),
+        )
+        stopped = _provider_run(end=FIRST_START + 5, outcome=RunOutcome.FAILED)
+
+        _sync(db_session, printer, [stopped, _provider_run(FIRST_START + 10)])
+
+        first, second = _printer_attempts(db_session, printer)
+        assert (first.state, first.source) == (PrintJobState.FAILED, "printer_history")
+        assert (second.id, second.state) == (restarted.id, PrintJobState.COMPLETED)
+
     def test_assumes_no_material_for_a_creality_length(self, db_session, printer):
         printer.provider = PrinterProvider.CREALITY_LAN
         db_session.add(printer)
@@ -891,46 +987,6 @@ class TestPrinterWideImport:
             "mystery.gcode",
         )
         assert job.artifact_evidence == "metadata_only"
-
-    def test_a_run_only_history_knows_holds_no_bed(self, db_session, printer):
-        """Its part may have been taken off long ago."""
-        printer.operator_release_required = True
-        db_session.commit()
-
-        _sync(db_session, printer, [_provider_run(filename="mystery.gcode")])
-
-        [job] = _printer_attempts(db_session, printer)
-        assert job.operator_gate_state is OperatorGateState.NOT_REQUIRED
-
-    def test_history_ending_an_open_run_started_there_holds_no_bed(
-        self, db_session, printer
-    ):
-        """History can close a run months after somebody cleared the bed."""
-        printer.operator_release_required = True
-        file_id, _model_id = ensure_unattributed_artifact(db_session)
-        build_print_job(
-            db_session,
-            db_session.get_one(File, file_id),
-            printer=printer,
-            source="external",
-            state=PrintJobState.PRINTING,
-            remote_filename="mystery.gcode",
-            provider_job_id="9",
-            provider_started_at=_instant(FIRST_START),
-            started_at=_instant(FIRST_START),
-        )
-
-        _sync(
-            db_session,
-            printer,
-            [_provider_run(run_id="9", filename="mystery.gcode")],
-        )
-
-        [job] = _printer_attempts(db_session, printer)
-        assert (job.state, job.operator_gate_state) == (
-            PrintJobState.COMPLETED,
-            OperatorGateState.NOT_REQUIRED,
-        )
 
     def test_keeps_the_spools_an_unattributed_run_reported(self, db_session, printer):
         run = _provider_run(
@@ -1006,6 +1062,405 @@ class TestPrinterWideImport:
 
         [job] = _printer_attempts(db_session, printer)
         assert job.energy_kwh == pytest.approx(0.42)
+
+
+class TestBedOfTheLastRun:
+    """A print nobody saw end leaves its part until something shows otherwise.
+
+    Only the printer's newest run can still be on the bed, and history tells of it
+    after the fact. What the printer or a person did since decides.
+    """
+
+    LATER = SECOND_END + 3600
+
+    @pytest.fixture
+    def printer(self, make_printer) -> Printer:
+        return make_printer(operator_release_required=True)
+
+    @pytest.fixture
+    def recorded(self, db_session, make_print_job):
+        """A job this printer already has, at the times of a run."""
+
+        def build(printer, start, end=None, **overrides) -> PrintJob:
+            file_id, _model_id = ensure_unattributed_artifact(db_session)
+            overrides.setdefault("started_at", _instant(start))
+            overrides.setdefault("state", PrintJobState.COMPLETED)
+            overrides.setdefault("source", "external")
+            overrides.setdefault("remote_filename", "mystery.gcode")
+            return make_print_job(
+                db_session.get_one(File, file_id),
+                printer=printer,
+                finished_at=None if end is None else _instant(end),
+                **overrides,
+            )
+
+        return build
+
+    @staticmethod
+    def _gates(session: Session, printer: Printer) -> list[OperatorGateState]:
+        return [
+            job.operator_gate_state
+            for job in session.exec(
+                select(PrintJob)
+                .where(PrintJob.printer_id == printer.id)
+                .order_by(
+                    func.coalesce(PrintJob.provider_started_at, PrintJob.started_at)
+                )
+            )
+        ]
+
+    @pytest.mark.parametrize("outcome", list(RunOutcome))
+    def test_a_run_nobody_saw_holds_the_bed(self, db_session, printer, outcome):
+        [result] = _sync(db_session, printer, [_provider_run(outcome=outcome)])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.operator_gate_state is OperatorGateState.PENDING
+        assert result.holds_bed_as == job.id
+
+    def test_only_the_newest_of_several_holds_it(self, db_session, printer):
+        _sync(
+            db_session,
+            printer,
+            [_provider_run(run_id="1"), _provider_run(SECOND_START, SECOND_END)],
+        )
+
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        ]
+
+    def test_a_print_begun_with_an_old_date_can_be_the_newest(
+        self, db_session, printer
+    ):
+        old_date = replace(
+            _provider_run(SECOND_START - 3 * 86400, SECOND_END, run_id="2"),
+            corrected_start=datetime.fromtimestamp(SECOND_START, tz=UTC),
+        )
+
+        _sync(db_session, printer, [old_date, _provider_run(run_id="1")])
+
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.PENDING,
+            OperatorGateState.NOT_REQUIRED,
+        ]
+
+    def test_a_run_first_seen_already_over_holds_it(
+        self, db_session, printer, recorded
+    ):
+        """After a reconnect the printer repeats its last result before history."""
+        recorded(
+            printer,
+            FIRST_START,
+            FIRST_END,
+            started_at=None,
+            provider_job_id="9",
+            provider_started_at=_instant(FIRST_START),
+        )
+
+        _sync(
+            db_session,
+            printer,
+            [_provider_run(run_id="9", filename="mystery.gcode")],
+        )
+
+        assert self._gates(db_session, printer) == [OperatorGateState.PENDING]
+
+    def test_a_watched_run_that_ended_unseen_holds_it(
+        self, db_session, printer, recorded
+    ):
+        recorded(
+            printer,
+            FIRST_START,
+            state=PrintJobState.PRINTING,
+            provider_job_id="9",
+            provider_started_at=_instant(FIRST_START),
+        )
+
+        _sync(
+            db_session,
+            printer,
+            [_provider_run(run_id="9", filename="mystery.gcode")],
+        )
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.state, job.operator_gate_state) == (
+            PrintJobState.COMPLETED,
+            OperatorGateState.PENDING,
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            OperatorGateState.PENDING,
+            OperatorGateState.RELEASED,
+            OperatorGateState.HELD,
+        ],
+    )
+    def test_a_run_asks_only_once(self, db_session, printer, answer):
+        run = _provider_run()
+        _sync(db_session, printer, [run])
+        [job] = _printer_attempts(db_session, printer)
+        job.operator_gate_state = answer
+        db_session.commit()
+
+        [again] = _sync(db_session, printer, [run])
+
+        assert again.holds_bed_as is None
+        assert self._gates(db_session, printer) == [answer]
+
+    @pytest.mark.parametrize(
+        "later",
+        [
+            pytest.param({"source": "vault"}, id="sent-by-printstash"),
+            pytest.param({"source": "external"}, id="started-at-the-printer"),
+            pytest.param({"source": "manual"}, id="logged-by-a-person"),
+            pytest.param(
+                {"state": PrintJobState.PRINTING, "source": "vault"}, id="running-now"
+            ),
+            pytest.param(
+                {
+                    "started_at": None,
+                    "state": PrintJobState.CANCELLED,
+                    "provider_started_at": _instant(LATER),
+                },
+                id="on-the-printers-clock",
+            ),
+        ],
+    )
+    def test_a_print_that_began_later_cleared_the_bed(
+        self, db_session, printer, recorded, later
+    ):
+        ended = None if later.get("state") is PrintJobState.PRINTING else self.LATER + 1
+        recorded(printer, self.LATER, ended, remote_filename="another.gcode", **later)
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.NOT_REQUIRED] * 2
+
+    @pytest.mark.parametrize(
+        ("start", "end", "other"),
+        [
+            pytest.param(
+                FIRST_START - 900, FIRST_START - 60, {}, id="an-earlier-print"
+            ),
+            pytest.param(
+                LATER,
+                LATER,
+                {"source": "vault", "state": PrintJobState.FAILED, "error": "refused"},
+                id="a-start-that-never-printed",
+            ),
+        ],
+    )
+    def test_what_did_not_print_later_leaves_the_part(
+        self, db_session, printer, recorded, start, end, other
+    ):
+        other_job = recorded(
+            printer, start, end, remote_filename="another.gcode", **other
+        )
+
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        assert result.holds_bed_as not in (None, other_job.id)
+
+    def test_a_later_print_on_another_printer_leaves_the_part(
+        self, db_session, printer, recorded, make_printer
+    ):
+        recorded(make_printer(name="Other"), self.LATER, self.LATER + 60)
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.PENDING]
+
+    @pytest.mark.parametrize(
+        ("decided", "gate"),
+        [
+            pytest.param(FIRST_START - 1, OperatorGateState.PENDING, id="before-it"),
+            pytest.param(FIRST_END, OperatorGateState.PENDING, id="as-it-ended"),
+            pytest.param(FIRST_END + 1, OperatorGateState.NOT_REQUIRED, id="after-it"),
+        ],
+    )
+    def test_a_release_counts_only_after_the_run_ended(
+        self, db_session, printer, recorded, decided, gate
+    ):
+        recorded(
+            printer,
+            FIRST_START - 900,
+            FIRST_START - 60,
+            remote_filename="another.gcode",
+            operator_gate_state=OperatorGateState.RELEASED,
+            operator_decided_at=_instant(decided),
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.RELEASED, gate]
+
+    @pytest.mark.parametrize(
+        "earlier",
+        [
+            pytest.param(
+                {
+                    "operator_gate_state": OperatorGateState.RELEASED,
+                    "operator_decided_at": _instant(LATER + 120),
+                },
+                id="release",
+            ),
+            pytest.param({"source": "vault"}, id="print"),
+        ],
+    )
+    def test_a_slow_printer_clock_does_not_clear_the_bed(
+        self, db_session, printer, recorded, make_history_sync, earlier
+    ):
+        """PrintStash read the history after that, and the run was not in it."""
+        recorded(
+            printer,
+            self.LATER,
+            self.LATER + 60,
+            remote_filename="another.gcode",
+            **earlier,
+        )
+        make_history_sync(printer, synced_at=_instant(self.LATER + 600))
+
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        assert result.holds_bed_as is not None
+
+    def test_a_newer_run_takes_the_hold_from_an_older_one(self, db_session, printer):
+        _sync(db_session, printer, [_provider_run()])
+
+        _sync(db_session, printer, [_provider_run(SECOND_START, SECOND_END)])
+
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        ]
+
+    def test_a_newer_run_already_released_still_takes_it(
+        self, db_session, printer, recorded
+    ):
+        _sync(db_session, printer, [_provider_run()])
+        recorded(
+            printer,
+            SECOND_START,
+            SECOND_END,
+            provider_started_at=_instant(SECOND_START),
+            operator_gate_state=OperatorGateState.RELEASED,
+            operator_decided_at=_instant(SECOND_END - 60),
+        )
+        newest = _provider_run(SECOND_START, SECOND_END, filename="mystery.gcode")
+
+        _sync(db_session, printer, [newest])
+
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.RELEASED,
+        ]
+
+    def test_a_newer_run_leaves_the_hold_of_a_print_printstash_sent(
+        self, db_session, printer, recorded
+    ):
+        recorded(
+            printer,
+            FIRST_START,
+            FIRST_END,
+            source="vault",
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+
+        _sync(db_session, printer, [_provider_run(SECOND_START, SECOND_END)])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.PENDING] * 2
+
+    def test_a_run_whose_job_was_deleted_still_replaces_the_older_one(
+        self, db_session, printer, recorded
+    ):
+        _sync(db_session, printer, [_provider_run()])
+        purged = recorded(printer, SECOND_START, SECOND_END, provider_job_id="9")
+        purged.provider_started_at = _instant(SECOND_START)
+        production_attempts.record(db_session, purged)
+        db_session.commit()
+        db_session.delete(purged)
+        db_session.commit()
+        newest = _provider_run(
+            SECOND_START, SECOND_END, run_id="9", filename="mystery.gcode"
+        )
+
+        [result] = _sync(db_session, printer, [newest])
+
+        assert result.holds_bed_as is None
+        assert self._gates(db_session, printer) == [OperatorGateState.NOT_REQUIRED]
+
+    def test_a_print_a_person_logged_asks_nothing(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        make_print_job(
+            gcode, printer=printer, state=PrintJobState.COMPLETED, source="manual"
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.NOT_REQUIRED]
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            pytest.param({"operator_release_required": False}, id="setting-off"),
+            pytest.param(
+                {
+                    "provider": PrinterProvider.ULTIMAKER,
+                    "operator_release_required": True,
+                },
+                id="queue-cannot-print-there",
+            ),
+        ],
+    )
+    def test_a_printer_that_waits_for_nobody_asks_nothing(
+        self, db_session, make_printer, overrides
+    ):
+        printer = make_printer(**overrides)
+
+        _sync(db_session, printer, [_provider_run(run_id="9")])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.NOT_REQUIRED]
+
+    def test_a_model_import_leaves_the_bed_to_the_sync(
+        self, db_session, gcode, printer
+    ):
+        """It skips what the printer ran of other Models since."""
+        run = _provider_run()
+        job_import.import_runs(
+            db_session, printer_id=printer.id, runs=[run], model_id=gcode.model_id
+        )
+        assert self._gates(db_session, printer) == [OperatorGateState.NOT_REQUIRED]
+
+        _sync(db_session, printer, [run])
+
+        assert self._gates(db_session, printer) == [OperatorGateState.PENDING]
+
+    def test_its_cost_does_not_grow_with_the_history(
+        self, db_session, printer, recorded, sql_statements
+    ):
+        _sync(db_session, printer, [_provider_run()])
+        costs = []
+        for page, older in enumerate((2, 60), start=1):
+            for index in range(older):
+                start = FIRST_START + page * 10_000 + index * 10
+                recorded(
+                    printer,
+                    start,
+                    start + 5,
+                    operator_gate_state=OperatorGateState.RELEASED,
+                    operator_decided_at=_instant(start + 6),
+                )
+            start = FIRST_START + page * 10_000 + 5_000
+            with sql_statements.recording():
+                [result] = _sync(
+                    db_session, printer, [_provider_run(start, start + 60)]
+                )
+            assert result.holds_bed_as is not None
+            costs.append((sql_statements.count, sql_statements.max_bound_parameters))
+
+        assert costs[0] == costs[1]
 
 
 class TestRecordedRunCompletion:

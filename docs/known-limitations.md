@@ -17,8 +17,10 @@ for published builds.
   by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
-- A print PrintStash learns about only from the printer's history does not hold
-  the bed. See [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- A print that starts and ends at the printer while PrintStash is away holds the
+  bed only if the printer keeps a history PrintStash can read. On PrusaLink, or if
+  that read fails, the queue may start the next print on top of the part. See
+  [waiting for the bed](provider-support.md#waiting-for-the-bed).
 - Until a Creality CFS reconnects after a restart, the queue cannot see it and
   may start a file with several filaments.
 - PrintStash does not start prints on a stock Creality printer with a CFS
@@ -36,6 +38,9 @@ for published builds.
 - After a power cut a Bambu print can still be recorded as two jobs, for example
   when an X1, P2 or H2 loses the print's IDs or the cut comes in the first two
   layers. A start that the printer drops without a code stays open.
+- On Klipper, a print resumed after a power cut is two jobs when the firmware prints
+  a generated file from zero, as QIDI does, or when its spool was verified. None of
+  this has been tried on a printer.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - An Elegoo Centauri accepts few connections at once. If PrintStash reports a

@@ -62,6 +62,7 @@ from .bambu_feeds import (
     tray_state,
 )
 from .bambu_nozzles import NozzleReader
+from .bambu_reports import OrderedReports
 from .bambu_run_start import RunStart, ShownRun
 from .bambu_run_state import (
     FAILURE_GRACE_S,
@@ -776,7 +777,12 @@ class BambuClient:
         filename = (
             Path(str(gcode_file).replace("\\", "/")).name
             if gcode_file
-            else print_report.get("subtask_name") or print_report.get("project_id")
+            else print_report.get("subtask_name")
+            or (
+                print_report.get("project_id")
+                if "gcode_state" in print_report
+                else None
+            )
         )
         if filename:
             print_stats["filename"] = str(filename)
@@ -1294,7 +1300,11 @@ class BambuClient:
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None:
-        """Subscribe with the existing direct-status callback shape."""
+        """Tell ``on_status`` each report, one at a time and in order.
+
+        A lost connection is raised once everything heard before it was told.
+        No call to ``on_status`` is left running when this ends.
+        """
 
         if stop_event is not None and stop_event.is_set():
             return
@@ -1306,22 +1316,12 @@ class BambuClient:
         failure = {"print_stats": {"state": self._STATE_TO_MOONRAKER["failed"]}}
         failure_timer: asyncio.TimerHandle | None = None
 
-        async def dispatch(*statuses: dict[str, Any]) -> None:
-            for status in statuses:
-                if not disconnected.is_set():
-                    await on_status(status)
+        reports = OrderedReports(self._logger)
+        interpreting = threading.Lock()
 
-        def publish(*statuses: dict[str, Any]) -> None:
-            future = asyncio.run_coroutine_threadsafe(dispatch(*statuses), loop)
-            future.add_done_callback(
-                lambda result: (
-                    loop.call_soon_threadsafe(first_status.set)
-                    if result.exception() is None
-                    else self._logger.warning(
-                        "bambu status callback failed: %s", result.exception()
-                    )
-                )
-            )
+        async def tell(status: dict[str, Any]) -> None:
+            await on_status(status)
+            first_status.set()
 
         def watch_failure() -> None:
             nonlocal failure_timer
@@ -1331,12 +1331,14 @@ class BambuClient:
         def tell_failure_in_time() -> None:
             nonlocal failure_timer
             failure_timer = None
-            if left := self._run_ending.held_for(time.monotonic()):
-                failure_timer = loop.call_later(left, tell_failure_in_time)
-            elif self._run_ending.settle():
-                publish(failure)
+            with interpreting:
+                if left := self._run_ending.held_for(time.monotonic()):
+                    failure_timer = loop.call_later(left, tell_failure_in_time)
+                elif self._run_ending.settle():
+                    reports.put(partial(tell, failure), takes_room=False)
 
         def on_disconnect(*_args: object) -> None:
+            reports.close()
             loop.call_soon_threadsafe(disconnected.set)
 
         def on_connect(
@@ -1374,23 +1376,21 @@ class BambuClient:
             if self._message_observer is not None:
                 self._message_observer(body)
             firmware = reported_firmware(body)
-            if firmware:
-                asyncio.run_coroutine_threadsafe(dispatch(firmware), loop)
-            if not isinstance(body.get("print"), dict):
+            shows_status = isinstance(body.get("print"), dict)
+            if not (firmware or shows_status) or not reports.wait_for_room():
                 return
-            shown = self._run_start.follow(body["print"])
-            told = (
-                [failure]
-                if self._run_ending.leaves_failure(shown.report.get("gcode_state"))
-                else []
-            )
-            normalized = self._normalize_shown(
-                shown, full_status=self._is_full_status(body), hold_failure=True
-            )
-            if normalized:
-                told.append(normalized)
-            if told:
-                publish(*told)
+            steps = [partial(on_status, firmware)] if firmware else []
+            with interpreting:
+                if shows_status:
+                    shown = self._run_start.follow(body["print"])
+                    if self._run_ending.leaves_failure(shown.report.get("gcode_state")):
+                        steps.append(partial(tell, failure))
+                    normalized = self._normalize_shown(
+                        shown, full_status=self._is_full_status(body), hold_failure=True
+                    )
+                    if normalized:
+                        steps.append(partial(tell, normalized))
+                reports.put(*steps)
             if self._run_ending.held_for(time.monotonic()) is not None:
                 loop.call_soon_threadsafe(watch_failure)
 
@@ -1398,31 +1398,42 @@ class BambuClient:
         client.on_connect = on_connect
         client.on_disconnect = on_disconnect
         client.on_message = on_message
+        applying = asyncio.create_task(reports.run())
         try:
-            host = await dial_host_async(self.host)
-            client.connect(host, 8883, keepalive=30)
-            client.loop_start()
             try:
-                await asyncio.wait_for(connected.wait(), timeout=10.0)
-            except TimeoutError:
-                raise ProviderError(
-                    "bambu_mqtt_connect_timeout", code="provider_timeout"
-                ) from None
-            if connection_error:
-                raise connection_error[0]
-            if stop_event is None:
-                await asyncio.wait_for(first_status.wait(), timeout=10.0)
-                return
-            async with asyncio.TaskGroup() as waiters:
-                stopped = waiters.create_task(stop_event.wait())
-                dropped = waiters.create_task(disconnected.wait())
-                await asyncio.wait(
-                    (stopped, dropped), return_when=asyncio.FIRST_COMPLETED
-                )
-                stopped.cancel()
-                dropped.cancel()
+                host = await dial_host_async(self.host)
+                client.connect(host, 8883, keepalive=30)
+                client.loop_start()
+                try:
+                    await asyncio.wait_for(connected.wait(), timeout=10.0)
+                except TimeoutError:
+                    raise ProviderError(
+                        "bambu_mqtt_connect_timeout", code="provider_timeout"
+                    ) from None
+                if connection_error:
+                    raise connection_error[0]
+                if stop_event is None:
+                    await asyncio.wait_for(first_status.wait(), timeout=10.0)
+                    return
+                async with asyncio.TaskGroup() as waiters:
+                    stopped = waiters.create_task(stop_event.wait())
+                    dropped = waiters.create_task(disconnected.wait())
+                    await asyncio.wait(
+                        (stopped, dropped, applying),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    stopped.cancel()
+                    dropped.cancel()
+            finally:
+                reports.close()
+                try:
+                    client.disconnect()
+                finally:
+                    client.loop_stop()
             if self._run_ending.settle():
-                await on_status(failure)
+                reports.put(partial(tell, failure), takes_room=False)
+            reports.finish()
+            await applying
             if disconnected.is_set() and not stop_event.is_set():
                 raise ProviderError(
                     "bambu_mqtt_disconnected", code="provider_transport_error"
@@ -1430,10 +1441,8 @@ class BambuClient:
         finally:
             if failure_timer is not None:
                 failure_timer.cancel()
-            try:
-                client.disconnect()
-            finally:
-                client.loop_stop()
+            applying.cancel()
+            await asyncio.wait({applying})
 
     async def subscribe_snapshots(
         self,

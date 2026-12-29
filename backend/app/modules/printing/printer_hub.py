@@ -33,6 +33,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.core.topology import shared_runtime, try_lease
+from app.core.worker_context import finish_in_thread
 from app.db.models import (
     JobKind,
     NotificationEventType,
@@ -48,6 +49,7 @@ from app.modules.printing import (
     dispatch_leases,
     finish_photos,
     history_sync,
+    history_wait,
     spool_consumption,
 )
 from app.modules.printing.energy import idle
@@ -531,6 +533,7 @@ class PrinterHub:
                     raise ProviderError(
                         "provider_invalid_response", code="provider_invalid_response"
                     )
+                await self._wait_for_history(printer_id)
                 if initial_status:
                     await self._handle_status(
                         printer_id,
@@ -582,6 +585,19 @@ class PrinterHub:
                         self._clear_live_print(printer_id)
                         self._runs.last_writes.pop(printer_id, None)
 
+    async def _wait_for_history(self, printer_id: int) -> None:
+        """Keep the queue off the bed before the status can say ready.
+
+        The read itself is requested once the live run is known, so that both
+        do not record the same print.
+        """
+        if printer_id in self._history_requested or not begin_mutating_operation():
+            return
+        try:
+            await asyncio.to_thread(history_wait.mark_unread, printer_id)
+        finally:
+            end_mutating_operation()
+
     async def _request_history_after_connect(self, printer_id: int) -> None:
         """Ask for a history read once per connection.
 
@@ -612,7 +628,7 @@ class PrinterHub:
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
         if begin_mutating_operation():
             try:
-                await asyncio.to_thread(self._forget_snapshot, printer_id)
+                await finish_in_thread(self._forget_snapshot, printer_id)
             finally:
                 end_mutating_operation()
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
@@ -651,7 +667,7 @@ class PrinterHub:
     ) -> None:
         if begin_mutating_operation():
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     self._persist_snapshot,
                     printer_id,
                     deepcopy(snap),
@@ -908,7 +924,7 @@ class PrinterHub:
             isinstance(slots, list) or isinstance(tools, list)
         ) and begin_mutating_operation():
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     record_material_report,
                     self._session_factory,
                     printer_id,
@@ -991,7 +1007,7 @@ class PrinterHub:
         if not begin_mutating_operation():
             return
         try:
-            await asyncio.to_thread(
+            await finish_in_thread(
                 record_station_report,
                 self._session_factory,
                 printer_id,
@@ -1035,7 +1051,7 @@ class PrinterHub:
                 else None
             )
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     self._mark_status_db, printer_id, status, error, interval
                 )
             except Exception:
@@ -1131,7 +1147,7 @@ class PrinterHub:
             writeback = self._sync_active_job_db
             if usage.observed is not None:
                 writeback = partial(writeback, usage=usage)
-            reconciled = await asyncio.to_thread(
+            reconciled = await finish_in_thread(
                 writeback, printer_id, ms_state, filename, progress, print_stats
             )
             self._job_sync_breakers.pop(printer_id, None)

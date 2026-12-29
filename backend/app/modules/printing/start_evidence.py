@@ -15,6 +15,7 @@ this server's, so they are weaker, and :class:`RunAge` says so.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timedelta
 from enum import Enum
 
@@ -50,6 +51,7 @@ A working Moonraker or PrusaLink answers its two requests well within a second,
 and a loaded one within a few. Queued starts are sent one after another, so the
 other printers wait for this answer.
 """
+_MOONRAKER_ID = re.compile("[0-9A-F]{6,8}")
 _IDLE_STATES = frozenset({"standby", "ready", "idle"})
 
 
@@ -214,19 +216,38 @@ def _age_by_clocks(
     return RunAge.UNKNOWN
 
 
+def runs_since(before: LastRun, run_id: str | None) -> int | None:
+    """How many runs after ``before`` Moonraker gave this ID, if it was after.
+
+    It counts its history jobs, so their order survives a change of the
+    printer's clock. It uses a number again only when the newest jobs were
+    deleted, so an ID that is not higher proves nothing.
+    """
+    if (
+        before.run_id is None
+        or run_id is None
+        or not _MOONRAKER_ID.fullmatch(before.run_id)
+        or not _MOONRAKER_ID.fullmatch(run_id)
+    ):
+        return None
+    later = int(run_id, 16) - int(before.run_id, 16)
+    return later if later > 0 else None
+
+
 def recorded_run_age(job: PrintJob, run: ReportedRun) -> RunAge:
     """Place a run from the printer's own history before or after ``job``'s start.
 
     A history also holds runs older than the last one, so a different identity
-    proves nothing here. Both starts come from the printer's clock, and their
-    order survives any error in it.
+    proves nothing here. A count of the printer's runs orders them whatever its
+    clock says. Failing that, both starts come from that clock, and their order
+    survives any error in it but not a correction between them.
     """
     if _began_too_late(job, run.started_at):
         return RunAge.LATER
     before = last_run_before(job)
     if before is None:
         return RunAge.UNKNOWN
-    if before.history_empty:
+    if before.history_empty or runs_since(before, run.run_id) is not None:
         return RunAge.NEW
     if _compare_identity(before, run):
         return RunAge.PREVIOUS

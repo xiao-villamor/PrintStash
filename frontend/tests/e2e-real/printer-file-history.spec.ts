@@ -188,7 +188,7 @@ test.describe("printer Files and Jobs", () => {
           },
         });
         expect(sent.ok()).toBe(true);
-        expect((await sent.json()).result.item.path).toBe(path);
+        expect((await sent.json()).item.path).toBe(path);
       }
 
       // ── Browse deeper folders, search, then remove an actual remote file ──

@@ -16,7 +16,7 @@ from app.db.models import User
 from app.db.session import get_session
 from app.modules.printing import reservation_review
 from app.modules.printing import spool_reservations as stock
-from app.modules.printing.jobs import wake_dispatch
+from app.modules.printing.dispatch_wake import wake_dispatch
 from app.schemas.editing import EditPrecondition
 from app.schemas.spool_reservations import (
     AttemptAccountingDecision,

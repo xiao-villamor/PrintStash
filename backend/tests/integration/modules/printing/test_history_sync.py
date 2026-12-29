@@ -27,19 +27,30 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
+    JobKind,
+    OperatorGateState,
     Printer,
     PrinterHistorySync,
     PrinterProvider,
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    RoutingStrategy,
     WorkPriority,
 )
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
-from app.modules.printing import history_sync, production_attempts
+from app.db.stored_ids import stored_id
+from app.modules.printing import fleet, history_sync, history_wait, production_attempts
+from app.modules.printing.jobs import DispatchSource
 from app.modules.work.contracts import JobOutcome
-from tests.factories import a_gcode_artifact, build_printer
+from app.modules.work.sources import mark_idle
+from tests.factories import (
+    a_gcode_artifact,
+    build_history_sync,
+    build_print_job,
+    build_printer,
+)
 
 SOURCE = history_sync.HistorySyncSource()
 ADDED = datetime(2026, 1, 1, 12)
@@ -78,6 +89,26 @@ class _History:
             complete=len(after) <= limit,
             total_runs=self.total_runs,
         )
+
+
+class _FailsEverySecondRead(_History):
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        page = await super().print_history(since=since, limit=limit)
+        if len(self.asked) % 2 == 0:
+            raise ProviderError("timed out", code="provider_timeout")
+        return page
+
+
+class _AnswersOnce(_History):
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        page = await super().print_history(since=since, limit=limit)
+        if len(self.asked) > 1:
+            raise _silence()
+        return page
+
+
+def _silence() -> ProviderError:
+    return ProviderError("no answer", code="provider_history_unanswered")
 
 
 def _requested(session: Session, printer: Printer) -> PrinterHistorySync:
@@ -159,6 +190,54 @@ class TestRequests:
         assert SOURCE.next_due(db_session, now=now) == due
         assert SOURCE.next_due(db_session, now=due) is None
         assert len(_pending(db_session, now=due)) == 1
+
+    def test_a_printer_without_a_history_is_asked_again_a_day_later(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History(error=_silence()))
+        attempted = db_session.get_one(PrinterHistorySync, printer.id).attempted_at
+        assert attempted is not None
+
+        now = attempted.replace(tzinfo=UTC)
+        due = now + timedelta(days=1)
+        assert SOURCE.next_due(db_session, now=now) == due
+        assert _pending(db_session, now=due - timedelta(seconds=1)) == []
+        assert len(_pending(db_session, now=due)) == 1
+
+    def test_a_printer_without_a_history_does_not_delay_the_others(
+        self, db_session, printer
+    ) -> None:
+        quiet = build_printer(db_session, name="K1C")
+        _requested(db_session, quiet)
+        _sync(db_session, quiet, _History(error=_silence()))
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History())
+        attempted = db_session.get_one(PrinterHistorySync, printer.id).attempted_at
+        silent = db_session.get_one(PrinterHistorySync, quiet.id)
+        silent.requested_at = silent.attempted_at = attempted - timedelta(hours=2)
+        db_session.add(silent)
+        db_session.commit()
+
+        now = attempted.replace(tzinfo=UTC)
+        due = now + history_sync.RESYNC_INTERVAL
+        assert SOURCE.next_due(db_session, now=now) == due
+        (item,) = _pending(db_session, now=due)
+        assert item.subject_key == history_sync.subject_key(printer.id)
+
+    def test_a_printer_without_a_history_is_asked_when_requested(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History(error=_silence()))
+
+        _requested(db_session, printer)
+        assert len(_pending(db_session)) == 1
+        run = _run(printer.created_at + timedelta(hours=1))
+        report = _sync(db_session, printer, _History(runs=[run]))
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert (report.imported, sync.last_error) == (1, None)
 
     def test_no_room_in_the_lane_reports_nothing(self, db_session, printer) -> None:
         _requested(db_session, printer)
@@ -326,7 +405,7 @@ class TestSync:
         history = _History(runs=[ahead])
         _sync(db_session, printer, history)
         sync = db_session.get_one(PrinterHistorySync, printer.id)
-        assert sync.cursor == sync.attempted_at
+        assert sync.cursor == printer.created_at
 
         corrected = _run(utcnow() + timedelta(minutes=1), filename="corrected.gcode")
         history.runs.insert(0, corrected)
@@ -337,6 +416,54 @@ class TestSync:
             "corrected.gcode",
             "ahead.gcode",
         ]
+
+    def test_a_clock_running_ahead_keeps_the_print_under_way(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        history = _History(runs=[_run(utcnow() + timedelta(days=30))])
+        under_way = _run(utcnow() - timedelta(minutes=10), filename="under-way.gcode")
+        _sync(db_session, printer, history)
+
+        history.runs.insert(0, under_way)
+        report = _sync(db_session, printer, history)
+
+        assert report.imported == 1
+
+    def test_a_position_left_in_the_future_is_given_up(
+        self, db_session, printer
+    ) -> None:
+        sync = _requested(db_session, printer)
+        sync.cursor = utcnow() + timedelta(days=30)
+        db_session.add(sync)
+        db_session.commit()
+        hidden = _run(utcnow() - timedelta(hours=1), filename="hidden.gcode")
+        history = _History(runs=[hidden])
+
+        reports = [_sync(db_session, printer, history) for _ in range(3)]
+
+        assert [report.read for report in reports] == [0, 1, 0]
+        assert [job.remote_filename for job in _attempts(db_session, printer)] == [
+            "hidden.gcode"
+        ]
+
+    def test_a_backlog_dated_ahead_advances_through_failed_reads(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        _requested(db_session, printer)
+        start = utcnow() + timedelta(days=30)
+        history = _FailsEverySecondRead(
+            runs=[
+                replace(_run(start + timedelta(hours=hour)), run_id=f"{hour}")
+                for hour in range(3)
+            ]
+        )
+
+        for _ in range(3):
+            _sync(db_session, printer, history)
+
+        assert len(_attempts(db_session, printer)) == 3
 
     def test_a_long_backlog_dated_ahead_ends(
         self, db_session, printer, monkeypatch
@@ -405,6 +532,53 @@ class TestSync:
         # Not read again until a new request or the interval.
         assert _pending(db_session) == []
 
+    def test_silence_from_the_first_read_means_no_history(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+
+        report = _sync(db_session, printer, _History(error=_silence()))
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert report.error == sync.last_error == "history_unsupported"
+        assert sync.attempted_at is not None
+        assert (sync.synced_at, sync.cursor) == (None, None)
+
+    def test_silence_after_an_answer_is_an_error(self, db_session, printer) -> None:
+        run = _run(printer.created_at + timedelta(hours=1))
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History(runs=[run]))
+        before = db_session.get_one(PrinterHistorySync, printer.id)
+        read_at, cursor = before.synced_at, before.cursor
+
+        report = _sync(db_session, printer, _History(error=_silence()))
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert report.error == sync.last_error == "provider_history_unanswered"
+        assert (sync.synced_at, sync.cursor) == (read_at, cursor)
+
+    def test_silence_after_the_first_page_is_an_error(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        start = printer.created_at + timedelta(hours=1)
+        _requested(db_session, printer)
+        history = _AnswersOnce(
+            runs=[
+                replace(_run(start + timedelta(hours=hour)), run_id=f"{hour}")
+                for hour in range(2)
+            ]
+        )
+
+        reports = [_sync(db_session, printer, history) for _ in range(2)]
+
+        assert [report.error for report in reports] == [
+            "provider_history_unanswered",
+            "provider_history_unanswered",
+        ]
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert (sync.synced_at, sync.cursor) == (None, start)
+
     def test_an_unexpected_failure_is_recorded_not_raised(
         self, db_session, printer
     ) -> None:
@@ -452,6 +626,37 @@ class TestStep:
         assert ctx.outcome is None
         assert ctx.fields["result"]["error"] == "provider_busy"
 
+    def test_a_printer_without_a_history_does_not_fail_the_job(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        ctx: Any = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(
+            ctx,
+            lambda _printer: _History(error=_silence()),
+        )
+
+        assert ctx.outcome is None
+        assert ctx.fields["result"]["error"] == "history_unsupported"
+
+    @pytest.mark.parametrize(
+        "code",
+        ["provider_timeout", "provider_transport_error", "provider_invalid_response"],
+    )
+    def test_a_first_read_that_breaks_fails_the_job(
+        self, db_session, printer, code
+    ) -> None:
+        _requested(db_session, printer)
+        ctx: Any = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(
+            ctx,
+            lambda _printer: _History(error=ProviderError("broken", code=code)),
+        )
+
+        assert (ctx.outcome, ctx.fields["error"]) == (JobOutcome.FAILED, code)
+
     def test_an_unreachable_printer_fails_the_job(self, db_session, printer) -> None:
         _requested(db_session, printer)
         down = _History(error=ProviderError("refused", code="provider_unreachable"))
@@ -482,6 +687,384 @@ class TestStep:
             "recorded_runs": 1,
             "complete": True,
             "error": None,
+        }
+
+
+class TestQueueWaitsForTheRead:
+    """A printer says it is ready before its history says what lies on its bed."""
+
+    @pytest.fixture
+    def printer(self, db_session: Session) -> Printer:
+        return build_printer(
+            db_session,
+            status=PrinterStatus.READY,
+            operator_release_required=True,
+            created_at=utcnow() - timedelta(days=1),
+        )
+
+    @staticmethod
+    def _takes_work(session: Session, printer: Printer) -> bool:
+        session.expire_all()
+        return fleet.printers_ready_for_work(session, [stored_id(printer)]) == [printer]
+
+    def test_until_the_read_ends(self, db_session, printer) -> None:
+        history_wait.mark_unread(stored_id(printer))
+        assert not self._takes_work(db_session, printer)
+
+        _sync(db_session, printer, _History())
+
+        assert self._takes_work(db_session, printer)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(ProviderError("no", code="provider_timeout"), id="refused"),
+            pytest.param(RuntimeError("bug"), id="crashed"),
+        ],
+    )
+    def test_a_read_that_fails_ends_the_wait(self, db_session, printer, error) -> None:
+        history_wait.mark_unread(stored_id(printer))
+
+        _sync(db_session, printer, _History(error=error))
+
+        assert self._takes_work(db_session, printer)
+
+    @pytest.mark.parametrize(
+        ("waited", "takes_work"),
+        [
+            pytest.param(history_wait.READ_WAIT - timedelta(seconds=5), False, id="in"),
+            pytest.param(history_wait.READ_WAIT, True, id="over"),
+        ],
+    )
+    def test_a_read_that_never_ends_blocks_it_only_so_long(
+        self, db_session, printer, waited, takes_work
+    ) -> None:
+        build_history_sync(
+            db_session,
+            printer,
+            requested_at=utcnow() - waited,
+            attempted_at=None,
+            synced_at=None,
+        )
+
+        assert self._takes_work(db_session, printer) is takes_work
+
+    def test_a_read_that_began_before_the_mark_does_not_answer_it(
+        self, db_session, printer
+    ) -> None:
+        class ReconnectsMeanwhile(_History):
+            async def print_history(self, *, since, limit):
+                history_wait.mark_unread(stored_id(printer))
+                return await super().print_history(since=since, limit=limit)
+
+        history_wait.mark_unread(stored_id(printer))
+
+        _sync(db_session, printer, ReconnectsMeanwhile())
+
+        assert not self._takes_work(db_session, printer)
+        assert len(_pending(db_session)) == 1
+
+    def test_a_long_backlog_keeps_it_waiting_to_the_end(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        monkeypatch.setattr(history_sync, "MAX_PAGES", 1)
+        start = printer.created_at + timedelta(hours=1)
+        history = _History([_run(start), _run(start + timedelta(hours=1))])
+        history_wait.mark_unread(stored_id(printer))
+
+        assert not _sync(db_session, printer, history).complete
+        printer_jobs = _attempts(db_session, printer)
+        assert [job.operator_gate_state for job in printer_jobs] == [
+            OperatorGateState.PENDING
+        ]
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert (sync.attempted_at, sync.synced_at) == (None, None)
+
+        assert _sync(db_session, printer, history).complete
+        assert [job.operator_gate_state for job in _attempts(db_session, printer)] == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        ]
+        db_session.refresh(sync)
+        assert sync.synced_at == sync.attempted_at is not None
+
+    def test_the_end_of_a_watched_print_makes_it_wait_for_nothing(
+        self, db_session, printer
+    ) -> None:
+        build_history_sync(db_session, printer)
+
+        _requested(db_session, printer)
+
+        assert self._takes_work(db_session, printer)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            pytest.param({"operator_release_required": False}, id="setting-off"),
+            pytest.param(
+                {
+                    "operator_release_required": True,
+                    "provider": PrinterProvider.PRUSALINK,
+                },
+                id="keeps-no-history",
+            ),
+        ],
+    )
+    def test_other_printers_never_wait(self, db_session, overrides) -> None:
+        printer = build_printer(db_session, status=PrinterStatus.READY, **overrides)
+
+        history_wait.mark_unread(stored_id(printer))
+
+        assert self._takes_work(db_session, printer)
+        assert db_session.get(PrinterHistorySync, printer.id) is None
+
+    def test_starting_marks_only_printers_that_wait_for_their_bed(
+        self, db_session, printer
+    ) -> None:
+        free = build_printer(db_session, name="Free", status=PrinterStatus.READY)
+        for each in (printer, free):
+            build_history_sync(db_session, each)
+
+        history_wait.mark_all_unread()
+
+        assert not self._takes_work(db_session, printer)
+        assert self._takes_work(db_session, free)
+        assert [item.subject_key for item in _pending(db_session)] == [
+            f"printer/{printer.id}"
+        ]
+
+    def test_starting_marks_a_printer_whose_history_was_never_read(
+        self, db_session, printer
+    ) -> None:
+        history_wait.mark_all_unread()
+
+        assert not self._takes_work(db_session, printer)
+        assert len(_pending(db_session)) == 1
+
+    def test_a_bed_that_waits_for_its_release_keeps_saying_so(
+        self, db_session, printer
+    ) -> None:
+        artifact = a_gcode_artifact(db_session, "Cube")
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            finished_at=utcnow(),
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+        history_wait.mark_unread(stored_id(printer))
+
+        _printer, reason = fleet.choose_printer(
+            db_session,
+            RoutingStrategy.MANUAL,
+            printer.id,
+            snapshot=fleet.build_routing_snapshot(db_session, {stored_id(artifact)}),
+            file_id=artifact.id,
+        )
+
+        assert reason == "bed_release_required"
+
+    def test_the_end_of_the_read_wakes_the_queue(self, db_session, printer) -> None:
+        build_print_job(
+            db_session, a_gcode_artifact(db_session, "Cube"), printer=printer
+        )
+        history_wait.mark_unread(stored_id(printer))
+        mark_idle(JobKind.PRINTING_DISPATCH, seconds=30)
+        assert DispatchSource().pending(db_session, now=utcnow(), limit=1) == []
+
+        _sync(db_session, printer, _History())
+
+        assert len(DispatchSource().pending(db_session, now=utcnow(), limit=1)) == 1
+
+
+class TestBedAfterAClockRanAhead:
+    """A run dated ahead comes back in every read until its date has passed."""
+
+    @pytest.fixture
+    def printer(self, db_session: Session) -> Printer:
+        return build_printer(
+            db_session,
+            status=PrinterStatus.READY,
+            operator_release_required=True,
+            created_at=utcnow() - timedelta(days=60),
+        )
+
+    @staticmethod
+    def _gates(session: Session, printer: Printer) -> dict[str, OperatorGateState]:
+        return {
+            job.remote_filename: job.operator_gate_state
+            for job in _attempts(session, printer)
+        }
+
+    @staticmethod
+    def _answer(session: Session, printer: Printer, answer: OperatorGateState) -> None:
+        [job] = _attempts(session, printer)
+        job.operator_gate_state = answer
+        if answer is OperatorGateState.RELEASED:
+            job.operator_decided_at = utcnow() - timedelta(hours=1)
+        session.add(job)
+        session.commit()
+
+    @pytest.fixture
+    def ahead(self, db_session, printer) -> _History:
+        """The history of a printer whose only run is dated a month ahead."""
+        _requested(db_session, printer)
+        history = _History([_run(utcnow() + timedelta(days=30), filename="ahead")])
+        _sync(db_session, printer, history)
+        assert self._gates(db_session, printer) == {"ahead": OperatorGateState.PENDING}
+        return history
+
+    @pytest.mark.parametrize(
+        ("answer", "left"),
+        [
+            (OperatorGateState.RELEASED, OperatorGateState.RELEASED),
+            (OperatorGateState.PENDING, OperatorGateState.NOT_REQUIRED),
+        ],
+    )
+    def test_a_run_dated_right_after_it_holds_the_bed(
+        self, db_session, printer, ahead, answer, left
+    ) -> None:
+        self._answer(db_session, printer, answer)
+        ahead.runs.insert(0, _run(utcnow() - timedelta(minutes=15), filename="right"))
+
+        for _ in range(3):
+            _sync(db_session, printer, ahead)
+
+            assert self._gates(db_session, printer) == {
+                "right": OperatorGateState.PENDING,
+                "ahead": left,
+            }
+
+    def test_a_release_after_the_clock_was_corrected_is_not_asked_again(
+        self, db_session, printer, ahead
+    ) -> None:
+        ahead.runs.insert(0, _run(utcnow() - timedelta(minutes=15), filename="right"))
+        _sync(db_session, printer, ahead)
+        [right] = [
+            job
+            for job in _attempts(db_session, printer)
+            if job.remote_filename == "right"
+        ]
+        right.operator_gate_state = OperatorGateState.RELEASED
+        right.operator_decided_at = right.updated_at = utcnow()
+        db_session.add(right)
+        db_session.commit()
+
+        for _ in range(2):
+            _sync(db_session, printer, ahead)
+
+            assert self._gates(db_session, printer) == {
+                "right": OperatorGateState.RELEASED,
+                "ahead": OperatorGateState.NOT_REQUIRED,
+            }
+
+    def test_a_purged_run_dated_ahead_takes_no_hold(
+        self, db_session, printer, ahead
+    ) -> None:
+        [purged] = _attempts(db_session, printer)
+        db_session.delete(purged)
+        db_session.commit()
+        ahead.runs.insert(0, _run(utcnow() - timedelta(minutes=15), filename="right"))
+
+        for _ in range(2):
+            _sync(db_session, printer, ahead)
+
+            assert self._gates(db_session, printer) == {
+                "right": OperatorGateState.PENDING
+            }
+
+    def test_a_print_watched_since_replaces_a_run_whatever_its_date(
+        self, db_session, printer
+    ) -> None:
+        """A clock a few minutes ahead dates only the last print in the future."""
+        build_history_sync(db_session, printer, synced_at=utcnow() - timedelta(hours=5))
+        started = utcnow() - timedelta(minutes=4)
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Cube"),
+            printer=printer,
+            source="external",
+            remote_filename="watched",
+            state=PrintJobState.COMPLETED,
+            started_at=started,
+            provider_started_at=utcnow() + timedelta(minutes=6),
+            finished_at=started + timedelta(minutes=3),
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+        missed = _run(utcnow() - timedelta(hours=1), filename="missed")
+
+        _sync(db_session, printer, _History([missed]))
+
+        assert self._gates(db_session, printer) == {
+            "missed": OperatorGateState.NOT_REQUIRED,
+            "watched": OperatorGateState.PENDING,
+        }
+
+    def test_a_print_seen_ending_keeps_its_hold(
+        self, db_session, printer, ahead
+    ) -> None:
+        self._answer(db_session, printer, OperatorGateState.RELEASED)
+        started = utcnow() - timedelta(minutes=15)
+        seen = _run(started, filename="seen")
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Cube"),
+            printer=printer,
+            source="external",
+            remote_filename="seen",
+            state=PrintJobState.COMPLETED,
+            started_at=started,
+            provider_started_at=started,
+            finished_at=started + timedelta(minutes=10),
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+        ahead.runs.insert(0, seen)
+
+        _sync(db_session, printer, ahead)
+
+        assert self._gates(db_session, printer)["seen"] is OperatorGateState.PENDING
+
+    def test_a_clock_still_ahead_holds_for_the_newest_run(
+        self, db_session, printer, ahead
+    ) -> None:
+        self._answer(db_session, printer, OperatorGateState.RELEASED)
+        ahead.runs.append(_run(utcnow() + timedelta(days=31), filename="next"))
+
+        _sync(db_session, printer, ahead)
+
+        assert self._gates(db_session, printer) == {
+            "ahead": OperatorGateState.RELEASED,
+            "next": OperatorGateState.PENDING,
+        }
+
+    def test_an_upgrade_asks_nothing_about_a_run_recorded_long_ago(
+        self, db_session, printer
+    ) -> None:
+        """A position left ahead is given up, and the known runs are read again."""
+        long_ago = utcnow() - timedelta(days=20)
+        run = _run(long_ago, filename="old")
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Cube"),
+            printer=printer,
+            source="printer_history",
+            remote_filename="old",
+            state=PrintJobState.COMPLETED,
+            started_at=long_ago,
+            provider_started_at=long_ago,
+            finished_at=long_ago + timedelta(minutes=10),
+            created_at=long_ago + timedelta(hours=1),
+            updated_at=long_ago + timedelta(hours=1),
+        )
+        build_history_sync(db_session, printer, cursor=utcnow() + timedelta(days=10))
+        history = _History([run])
+
+        assert [_sync(db_session, printer, history).read for _ in range(2)] == [0, 1]
+
+        assert self._gates(db_session, printer) == {
+            "old": OperatorGateState.NOT_REQUIRED
         }
 
 

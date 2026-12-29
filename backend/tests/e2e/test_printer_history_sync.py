@@ -17,6 +17,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core_testkit import mock_creality, mock_ultimaker
 from sqlmodel import col, select
 
@@ -145,6 +146,41 @@ class TestPrinterHistorySync:
             "clip.gcode",
             240,
         )
+
+    @pytest.mark.asyncio
+    async def test_a_creality_that_never_answers_fails_no_job(
+        self, api, superuser_headers, e2e_db, work_engine, monkeypatch
+    ):
+        monkeypatch.setattr(
+            CrealityLanClient,
+            "from_config",
+            lambda config: CrealityLanClient(config.base_url, timeout=0.5),
+        )
+        emulator, device = mock_creality.create_app("k2-plus")
+        server = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                name="Workshop K1C",
+                provider=PrinterProvider.CREALITY_LAN,
+                creality_url=f"ws://127.0.0.1:{server.port}",
+            )
+            assert printer.id is not None
+            history_sync.request_for(printer.id)
+            await asyncio.to_thread(work_engine.drain)
+        finally:
+            server.stop()
+
+        assert device.history_requests == 1
+        response = await api.get(
+            "/api/v1/jobs",
+            headers=superuser_headers,
+            params={"kind": "printing.history_sync", "include_system": True},
+        )
+        assert response.status_code == 200, response.text
+        (job,) = response.json()
+        assert (job["state"], job["error"]) == ("completed", None)
+        assert job["result"]["error"] == "history_unsupported"
 
     @pytest.mark.asyncio
     async def test_recovers_ultimaker_outcomes_once(

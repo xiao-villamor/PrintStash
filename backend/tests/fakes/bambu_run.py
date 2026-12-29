@@ -38,6 +38,8 @@ class SentJob:
     name: str
     run_id: str = "0"
     layers: int = 40
+    project: str | None = None
+    """The ID its prints share, or None for one of its own."""
 
     @property
     def file(self) -> str:
@@ -47,7 +49,7 @@ class SentJob:
         return {
             "subtask_id": self.run_id,
             "task_id": self.run_id,
-            "project_id": self.run_id,
+            "project_id": self.project or self.run_id,
             "profile_id": "0",
             "subtask_name": self.name,
         }

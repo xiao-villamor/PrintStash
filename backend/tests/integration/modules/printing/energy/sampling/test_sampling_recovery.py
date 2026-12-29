@@ -32,6 +32,7 @@ from app.db.models import (
 from app.db.models.energy import EnergyHealth, EnergyReading, EnergyWork
 from app.db.models.energy import EnergyProvider as ConnectionProvider
 from app.db.session import get_session_factory
+from app.modules.printing import dispatch_wake
 from app.modules.printing import jobs as printer_jobs
 from app.modules.printing.energy import (
     EnergyError,
@@ -340,7 +341,7 @@ class TestSamplingRecovery:
         try:
             run_pass(ENERGY)
             durable.wait_for(entered.is_set)
-            printer_jobs.wake_dispatch()
+            dispatch_wake.wake_dispatch()
             durable.wait_for(dispatch_started)
             assert not read_finished.is_set()
             provider.start.assert_awaited_once_with(filename)

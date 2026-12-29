@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any, Self
 
 import httpx
@@ -72,6 +73,7 @@ _STATES = {
     "halted": "attention",
 }
 _CLOSING = ("busy", "cancelling", "changingTool")
+_FAREWELL_S = 3
 
 
 def _mapping(value: object) -> dict[str, Any]:
@@ -371,23 +373,42 @@ class DuetClient(PollingMonitor):
             return status
         return {**status, **held}
 
-    @asynccontextmanager
-    async def session(self, transport: httpx.AsyncBaseTransport) -> AsyncGenerator[str]:
+    async def _connect(self, transport: httpx.AsyncBaseTransport) -> str:
         config = self._require_config(DuetConfig)
-        origin = duet_address(config.base_url)
-        connect = origin.join("/machine/connect")
+        connect = duet_address(config.base_url).join("/machine/connect")
         if config.password is not None:
             connect = connect.copy_add_param("password", config.password)
-        key = _session_key(await self._get(transport, connect))
+        return _session_key(await self._get(transport, connect))
+
+    async def _disconnect(self, transport: httpx.AsyncBaseTransport, key: str) -> None:
+        origin = duet_address(self._require_config(DuetConfig).base_url)
+        await self._get(
+            transport, origin.join("/machine/disconnect"), key=key, expected=204
+        )
+
+    @asynccontextmanager
+    async def session(self, transport: httpx.AsyncBaseTransport) -> AsyncGenerator[str]:
+        key = await self._connect(transport)
         completed = False
         try:
             yield key
             completed = True
         finally:
             try:
-                await self._get(
-                    transport, origin.join("/machine/disconnect"), key=key, expected=204
-                )
+                await self._disconnect(transport, key)
             except ProviderError, httpx.HTTPError:
                 if completed:
                     raise
+
+    @asynccontextmanager
+    async def command_session(
+        self, transport: httpx.AsyncBaseTransport
+    ) -> AsyncGenerator[str]:
+        """A session whose end neither delays nor changes the result of a command."""
+        key = await self._connect(transport)
+        try:
+            yield key
+        finally:
+            with suppress(TimeoutError, ProviderError, httpx.HTTPError):
+                async with asyncio.timeout(_FAREWELL_S):
+                    await self._disconnect(transport, key)

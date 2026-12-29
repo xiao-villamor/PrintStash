@@ -19,7 +19,7 @@ from printstash_core.printers.models import (
     telemetry_diameter,
     telemetry_number,
 )
-from sqlalchemy import ColumnElement, or_, update
+from sqlalchemy import ColumnElement, delete, or_, update
 from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
@@ -34,6 +34,8 @@ from app.db.models import (
     PrinterProvider,
     PrintJob,
     PrintJobState,
+    PrintTelemetrySummary,
+    ProductionAttempt,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
@@ -51,6 +53,7 @@ from app.modules.printing import (
     feed_changes,
     finish_photos,
     history_sync,
+    interrupted_runs,
     needs_you,
     print_results,
     production_attempts,
@@ -60,9 +63,9 @@ from app.modules.printing import (
     spool_consumption,
 )
 from app.modules.printing.costing import job_metadata
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.job_lifecycle import PRINT_JOB
-from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
     BAMBU_ID_FIELDS,
     NO_ACTIVE_JOB_STATES,
@@ -395,7 +398,9 @@ def _reconcile_report(
             return None
         if report.provider in MONITORING_PROVIDERS:
             _stage_disappeared_jobs(session, report.printer_id, superseded=True)
-        job = _record_external_run(session, report)
+        job = interrupted_runs.resume(session, report) or _record_external_run(
+            session, report
+        )
     assert job.id is not None
     job_id = job.id
     watched_live = memory.watched_job_id(report.printer_id) == job_id
@@ -424,9 +429,13 @@ def _reopen(session: Session, vanished: PrintJob) -> PrintJob:
     assert job is not None
     job.finished_at = None
     job.error = None
-    job.production_cost = None
-    if job.operator_gate_state is OperatorGateState.PENDING:
-        job.operator_gate_state = OperatorGateState.NOT_REQUIRED
+    production_costing.restore_launch_cost(job)
+    session.exec(
+        delete(PrintTelemetrySummary).where(
+            col(PrintTelemetrySummary.print_job_id) == vanished.id
+        )
+    )
+    job.operator_gate_state = OperatorGateState.NOT_REQUIRED
     return job
 
 
@@ -498,10 +507,10 @@ def _match_report(
             return Matched(job)
     now = utcnow()
     job = run_matching.match_typed_identity(report, jobs)
-    if job is None and report.bambu:
+    if report.bambu and (job is None or job.finished_at is not None):
         job = next(
             (row for row in jobs.unfinished if run_continuity.goes_on(row, report)),
-            None,
+            job,
         )
     if job is None:
         job = next(
@@ -550,9 +559,24 @@ class PrinterJobs(run_matching.RecordedJobs):
         )
 
     def last_ended(self) -> PrintJob | None:
-        """The job of the last run that ended, whenever it was queued."""
+        """The job of the last run that ended, whenever it was queued.
+
+        One that ended without a run says nothing: it left the queue or its
+        upload failed. An unknown outcome may have run.
+        """
+        ran = (
+            select(ProductionAttempt.id)
+            .where(
+                ProductionAttempt.job_id == PrintJob.id,
+                col(ProductionAttempt.is_current),
+            )
+            .exists()
+        )
         return self._session.exec(
-            self._history.where(col(PrintJob.finished_at).is_not(None))
+            self._history.where(
+                col(PrintJob.finished_at).is_not(None),
+                ran | (col(PrintJob.error) == dispatch_leases.OUTCOME_UNKNOWN),
+            )
             .order_by(
                 col(PrintJob.finished_at).desc(),
                 col(PrintJob.created_at).desc(),
@@ -798,7 +822,7 @@ def _stage_disappeared_jobs(
             end_observed=False,
             terminal_usage=True,
         )
-        dispatch_leases.hold_bed(job, printer, seen_running=not superseded)
+        dispatch_leases.hold_bed(job, printer, part_left=not superseded)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)
@@ -1147,7 +1171,7 @@ def _settle_finished_run(
     dispatch_leases.hold_bed(
         job,
         session.get(Printer, job.printer_id),
-        seen_running=job.started_at is not None,
+        part_left=job.started_at is not None,
     )
     needs_you.bed_occupied(session, job)
     return staged

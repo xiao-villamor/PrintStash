@@ -12,9 +12,9 @@ from app.db.models.energy_tariffs import EnergyTariff, TariffKind
 from app.db.scopes import live
 from app.db.transactions import read_snapshot, rollback_on_failure
 from app.modules.printing import start_schedule
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.energy.connections import require_admin
 from app.modules.printing.energy.tariff_revisions import calendar_for, revision_at
-from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.schemas.energy_tariffs import (
     CalendarRead,
     CalendarWrite,
