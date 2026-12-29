@@ -715,7 +715,7 @@ class PrinterHub:
         self,
         printer_id: int,
         state: str,
-        facts: dict[str, Any],
+        facts: dict[str, object],
         received_at: datetime,
         is_first_report: bool,
         active: bool,
