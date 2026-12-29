@@ -7,9 +7,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from math import isfinite
-from typing import Any
 
-from sqlalchemy import null, union_all, update
+from sqlalchemy import Row, null, union_all, update
 from sqlalchemy.orm import Bundle
 from sqlmodel import Session, col, select
 
@@ -161,13 +160,13 @@ def read_material_states(
             )
             .where(col(Printer.id).in_(printer_ids), live(Printer))
         ).all()
-    found: dict[int, list[Any]] = defaultdict(list)
+    found: dict[int, list[Row]] = defaultdict(list)
     for entry in snapshot:
         found[entry.printer.id].append(entry)
     return {printer_id: _material_state(rows) for printer_id, rows in found.items()}
 
 
-def _material_state(snapshot: Sequence[Any]) -> PrinterMaterialStateRead:
+def _material_state(snapshot: Sequence[Row]) -> PrinterMaterialStateRead:
     printer = snapshot[0].printer
     provider_current = (
         printer.provider_material_sync_enabled
