@@ -90,6 +90,11 @@ def create_app(
         if api_key and x_api_key != api_key:
             raise HTTPException(status_code=401, detail="Invalid API key")
 
+    @app.get("/plugin/appkeys/probe", status_code=204)
+    async def appkeys_probe() -> Response:
+        """OctoPrint answers this one to strangers: its key plugin is installed."""
+        return Response(status_code=204)
+
     @app.get("/api/version")
     async def version(x_api_key: Optional[str] = Header(None)) -> dict:
         _check_key(x_api_key)
