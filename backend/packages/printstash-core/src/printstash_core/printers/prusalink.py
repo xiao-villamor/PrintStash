@@ -33,6 +33,7 @@ from .models import (
 )
 
 _MAX_SPEED_PERCENT = 999
+_MAX_FOLDERS = 500
 
 
 class PrusaLinkError(RuntimeError):
@@ -108,6 +109,50 @@ def _listing_kind(item: Mapping[str, object]) -> str | None:
     return kind.upper() if kind else None
 
 
+def _listing_entries(
+    body: object, folder: str
+) -> list[tuple[str, Mapping[str, object]]]:
+    """What one folder holds, by path. A folder that lists its own content is read here."""
+    if isinstance(body, dict):
+        if _listing_kind(body) not in {None, "FOLDER"} or (
+            "children" in body and "files" in body
+        ):
+            raise _invalid_response()
+        body = body.get("children", body.get("files"))
+    if not isinstance(body, list):
+        raise _invalid_response()
+    entries: list[tuple[str, Mapping[str, object]]] = []
+    for item in body:
+        if not isinstance(item, dict) or "files" in item:
+            raise _invalid_response()
+        is_folder = _listing_kind(item) == "FOLDER"
+        path = _entry_path(item, folder, is_folder=is_folder)
+        if "children" not in item:
+            entries.append((path, item))
+        elif is_folder:
+            entries += _listing_entries(item, path)
+        else:
+            raise _invalid_response()
+    return entries
+
+
+def _entry_path(item: Mapping[str, object], folder: str, *, is_folder: bool) -> str:
+    """The path that reaches an entry, and that a job of it reports.
+
+    Buddy firmware reports a job's folder by its short name and its file by the long one.
+    """
+    display_name = _listing_text(item, "display_name")
+    name = _listing_text(item, "name") or display_name
+    path = _listing_text(item, "path")
+    if path is not None:
+        return path
+    if name is None:
+        raise _invalid_response()
+    if display_name is not None and "/" not in display_name and not is_folder:
+        name = display_name
+    return f"{folder}/{name}" if folder else name
+
+
 def _slicer_grams(meta: object) -> float | None:
     if not isinstance(meta, dict):
         return None
@@ -157,6 +202,27 @@ def _display_name(value: object) -> str | None:
     ):
         return value
     return None
+
+
+def _job_filename(file: Mapping[str, Any]) -> str | None:
+    """The printed file as a listing names it: its folder on the storage, then itself.
+
+    ``name`` is an 8.3 name in Buddy firmware, which no upload of PrintStash has.
+    ``path`` is the folder there, and the whole path on a Raspberry Pi.
+    """
+    name = file.get("name")
+    shown = _display_name(file.get("display_name"))
+    if shown is None or "/" in shown:
+        shown = name
+    if not isinstance(shown, str) or not shown:
+        return None
+    path = file.get("path")
+    if not isinstance(path, str) or not path.startswith("/"):
+        return shown
+    folders = PurePosixPath(path).parts[2:]
+    if folders and folders[-1] in (name, shown):
+        folders = folders[:-1]
+    return "/".join((*folders, shown))
 
 
 class _ReplayableFileStream(httpx.AsyncByteStream):
@@ -417,7 +483,7 @@ class PrusaLinkClient:
             else None
         )
         grams = _slicer_grams(meta)
-        filename = file_data.get("name") or job_data.get("filename")
+        filename = _job_filename(file_data) or job_data.get("filename")
         run_id = _run_id(job_data.get("id"))
         attention = (
             raw_state == "attention" or str(printer.get("state")).lower() == "attention"
@@ -497,40 +563,25 @@ class PrusaLinkClient:
         }
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        storage = await self._storage(prefer_writable=True)
-        body = _inventory_document(await self._send("GET", f"/api/v1/files/{storage}/"))
-        if isinstance(body, dict):
-            if _listing_kind(body) not in {None, "FOLDER"} or (
-                "children" in body and "files" in body
-            ):
-                raise _invalid_response()
-            files = body.get("children", body.get("files"))
-        else:
-            files = body
-        if not isinstance(files, list):
-            raise _invalid_response()
-        result: list[Mapping[str, Any]] = []
+        """Read every folder of the storage, or fail without a partial answer.
 
-        def append_items(items: list[Any], parent: str = "") -> None:
-            for item in items:
-                if not isinstance(item, dict) or "files" in item:
-                    raise _invalid_response()
-                display_name = _listing_text(item, "display_name")
-                name = _listing_text(item, "name") or display_name
-                path = _listing_text(item, "path")
-                if path is None:
-                    if name is None:
-                        raise _invalid_response()
-                    path = f"{parent}/{name}" if parent else name
+        A listing names the folders in it and leaves out what they hold. Files keep
+        the long name they were stored under, which is also what a job reports.
+        """
+        storage = await self._storage(prefer_writable=True)
+        result: list[Mapping[str, Any]] = []
+        folders = [""]
+        for folder in folders:
+            if len(folders) > _MAX_FOLDERS:
+                raise _invalid_response()
+            target = self._file_path(folder) if folder else ""
+            response = await self._send("GET", f"/api/v1/files/{storage}/{target}")
+            entries = _listing_entries(_inventory_document(response), folder)
+            for path, item in entries:
                 kind = _listing_kind(item)
                 if kind == "FOLDER":
-                    children = item.get("children")
-                    if not isinstance(children, list):
-                        raise _invalid_response()
-                    append_items(children, path)
+                    folders.append(path)
                     continue
-                if "children" in item:
-                    raise _invalid_response()
                 if kind == "FIRMWARE":
                     continue
                 modified = item.get("m_timestamp")
@@ -538,15 +589,15 @@ class PrusaLinkClient:
                     {
                         "storage_root": storage,
                         "path": path,
-                        "filename": display_name or name or path,
+                        "filename": _listing_text(item, "display_name")
+                        or _listing_text(item, "name")
+                        or path,
                         "size": item.get("size"),
                         "modified": modified
                         if modified is not None
                         else item.get("modified"),
                     }
                 )
-
-        append_items(files)
         return result
 
     async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:

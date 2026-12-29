@@ -40,6 +40,7 @@ from printstash_core_testkit import (
 )
 from printstash_core_testkit.mock_octoprint import create_app as create_octoprint_app
 from printstash_core_testkit.mock_printer import MockState, create_app
+from printstash_core_testkit.mock_prusalink import create_app as create_prusalink_app
 
 
 def _sim(now: list[float]) -> PrintSim:
@@ -210,6 +211,61 @@ class TestOctoPrintStart:
 
         assert flags() == (True, True, False)
         assert flags() == (False, False, True)
+
+
+class TestPrusaLinkJob:
+    """Both programs forget a job when it ends, and keep showing how it ended."""
+
+    @pytest.mark.parametrize("storage", ["/usb", "/local"])
+    def test_a_finished_print_leaves_no_job(self, storage: str) -> None:
+        app, sim = create_prusalink_app(storage_path=storage, print_seconds=600)
+        client = TestClient(app)
+        sim.start("existing.gcode")
+        running = client.get("/api/v1/status").json()
+        sim.seek(1.0)
+
+        ended = client.get("/api/v1/status").json()
+
+        assert (running["printer"]["state"], running["job"]["id"]) == ("PRINTING", 1)
+        assert ended["printer"]["state"] == "FINISHED"
+        assert "job" not in ended
+        assert client.get("/api/v1/job").status_code == 204
+
+    def test_buddy_attention_is_a_paused_job_that_does_not_resume(self) -> None:
+        app, sim = create_prusalink_app(storage_path="/usb", print_seconds=600)
+        client = TestClient(app)
+        sim.start("existing.gcode")
+        sim.pause()
+        app.state.needs_attention = True
+
+        state = client.get("/api/v1/status").json()["printer"]["state"]
+
+        assert (state, client.get("/api/v1/job").json()["state"]) == (
+            "ATTENTION",
+            "PAUSED",
+        )
+        assert client.put("/api/v1/job/1/resume").status_code == 409
+
+    def test_a_command_for_another_job_is_not_found(self) -> None:
+        app, sim = create_prusalink_app(storage_path="/usb", print_seconds=600)
+        sim.start("existing.gcode")
+
+        assert TestClient(app).delete("/api/v1/job/9").status_code == 404
+        assert sim.state == "printing"
+
+    @pytest.mark.parametrize(
+        ("overwrite", "status"), [("?0", 409), ("?1", 201)], ids=["keep", "replace"]
+    )
+    def test_replaces_a_file_only_when_asked(self, overwrite: str, status: int) -> None:
+        app, _sim = create_prusalink_app(storage_path="/usb")
+
+        reply = TestClient(app).put(
+            "/api/v1/files/usb/existing.gcode",
+            content=b"G28",
+            headers={"Overwrite": overwrite},
+        )
+
+        assert reply.status_code == status
 
 
 class TestRecorder:

@@ -857,6 +857,7 @@ class TestPrinterFiles:
             [
                 {key: [part, populated]},
                 {key: [part, folder]},
+                *([] if octoprint else [{"name": "models", "type": "FOLDER"}]),
                 {key: [part, {**folder, "children": []}]},
             ]
         )
@@ -915,6 +916,35 @@ class TestPrinterFiles:
         )
         self._check_inventory_recovery(client, auth_headers, db_session, printer, file)
 
+    def test_keeps_an_upload_that_prusalink_lists_by_its_short_name(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        _, file = self._setup_file(db_session)
+        listed = {"name": "BRACKE~1.BGC", "display_name": "bracket__sent.bgcode"}
+        printer = self._inventory_printer(
+            db_session,
+            monkeypatch,
+            PrinterProvider.PRUSALINK,
+            iter([{"type": "FOLDER", "children": [{**listed, "type": "PRINT_FILE"}]}]),
+        )
+        sent = upsert_printer_file(
+            db_session,
+            printer_id=printer.id,
+            file_id=file.id,
+            remote_filename="bracket__sent.bgcode",
+            matched_by="upload_history",
+            storage_root="local",
+        )
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/files/sync", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        [row] = response.json()
+        assert (row["id"], row["remote_filename"]) == (sent.id, "bracket__sent.bgcode")
+        assert row["missing_since"] is None
+
     def test_accepts_short_names_without_display_labels(
         self, client, auth_headers, db_session, monkeypatch
     ):
@@ -941,7 +971,7 @@ class TestPrinterFiles:
         assert {file["remote_filename"] for file in response.json()} == {
             "CUBE~1.GCO",
             "CUBE~2.GCO",
-            "CUBE~3.GCO",
+            "cube.gcode",
         }
 
     @staticmethod
@@ -965,7 +995,7 @@ class TestPrinterFiles:
         def respond(request):
             if not octoprint and request.url.path == "/api/v1/storage":
                 return next(storage) if storage is not None else httpx.Response(404)
-            assert request.url.path == endpoint
+            assert request.url.path.startswith(endpoint)
             return httpx.Response(200, json=next(replies))
 
         monkeypatch.setattr(

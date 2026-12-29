@@ -1,11 +1,15 @@
 # pyright: basic
-"""A mock OctoPrint REST service for client contract tests.
+"""A mock OctoPrint service for client contract tests.
 
 Speaks the subset of the stable OctoPrint API the client drives: version,
 printer/job status, recursive file listing (with folders, to exercise
-``_flatten_files``), multipart upload, delete, select+print start, and the
-``/api/job`` pause/resume/cancel command endpoint. ``X-Api-Key`` only — no
-digest auth in real OctoPrint installs.
+``_flatten_files``), multipart upload, delete, select+print start, the
+``/api/job`` pause/resume/cancel command endpoint, and the push socket with its
+state messages and print events. ``X-Api-Key`` only — no digest auth in real
+OctoPrint installs.
+
+OctoPrint outlives the printer behind it. ``app.state.link`` says what became of
+that connection, and OctoPrint then answers ``/api/printer`` with 409.
 
 Hands out keys the way the bundled Application Keys plugin does. ``POST
 /emulator/keys/{decision}`` stands for the person at OctoPrint: ``allow``, ``deny``, or
@@ -23,23 +27,62 @@ Run standalone::
 from __future__ import annotations
 
 import argparse
+import asyncio
 import secrets
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import (
+    FastAPI,
+    Header,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import UploadFile
 
 from .print_sim import PrintSim
 
-# print_stats.state -> OctoPrint state flags, mirrors OctoPrintClient._normalize_status.
-_ACTIVE_FLAGS = {
-    "printing": {"printing": True, "ready": False},
-    "paused": {"paused": True, "ready": False},
-    "cancelled": {"printing": True, "cancelling": True, "ready": False},
-    "error": {"error": True, "closedOrError": True, "ready": False},
+PUSH_INTERVAL_S = 0.5
+
+
+class PrinterLink(StrEnum):
+    """OctoPrint's connection to its printer, by the text it shows for it."""
+
+    OPERATIONAL = "Operational"
+    OFFLINE = "Offline"
+    CONNECTING = "Connecting"
+    LOST = "Offline after error"
+
+
+_FLAGS = (
+    "operational",
+    "printing",
+    "cancelling",
+    "pausing",
+    "resuming",
+    "finishing",
+    "closedOrError",
+    "error",
+    "paused",
+    "ready",
+    "sdReady",
+)
+_LINK_FLAGS = {
+    PrinterLink.OFFLINE: {"closedOrError"},
+    PrinterLink.CONNECTING: set[str](),
+    PrinterLink.LOST: {"closedOrError", "error"},
+}
+_PRINT_FLAGS = {
+    "printing": ("Printing", {"operational", "printing"}),
+    "paused": ("Paused", {"operational", "paused"}),
+    "cancelled": ("Cancelling", {"operational", "printing", "cancelling"}),
+    "error": ("Error", {"closedOrError", "error"}),
 }
 
 
@@ -118,11 +161,15 @@ def create_app(
     cancel_seconds: float = 4.0,
     chamber: tuple[float, float | None] | None = None,
     application_keys: bool = True,
+    push: bool = True,
+    stored: Sequence[str] = (),
 ) -> tuple[FastAPI, PrintSim]:
     """Build the service and the print it simulates.
 
     OctoPrint counts a cancel as printing until it finishes
     (``MachineCom.PRINTING_STATES``), which takes ``cancel_seconds`` here.
+    ``stored`` names more files, with their folders. Without ``push`` the socket is
+    missing, as behind a proxy that does not pass it on.
     """
     sim = PrintSim(
         total_mm=total_mm, total_seconds=total_seconds, print_seconds=print_seconds
@@ -130,19 +177,27 @@ def create_app(
     files: list[dict[str, Any]] = [
         {
             "type": "machinecode",
-            "name": "existing.gcode",
-            "path": "existing.gcode",
+            "name": path.rpartition("/")[2],
+            "path": path,
             "size": 42,
-            "date": time.time(),
+            "date": int(time.time()),
         }
+        for path in ("existing.gcode", *stored)
     ]
     app = FastAPI()
+    app.state.link = PrinterLink.OPERATIONAL
     cancel_began: list[float] = []
     granted: set[str] = set()
+    sessions: set[str] = set()
 
     def _settle() -> None:
-        """Latch a completed print, and end a cancel that has taken its time."""
+        """Latch a completed print, and end a cancel that has taken its time.
+
+        A lost connection ends the print and deselects its file.
+        """
         sim.progress()
+        if app.state.link is not PrinterLink.OPERATIONAL:
+            sim.emergency_stop()
         if sim.state != "cancelled":
             cancel_began.clear()
         elif not cancel_began:
@@ -151,9 +206,77 @@ def create_app(
             cancel_began.clear()
             sim.state = "standby"
 
+    def _state() -> dict[str, Any]:
+        _settle()
+        if app.state.link is PrinterLink.OPERATIONAL:
+            text, raised = _PRINT_FLAGS.get(
+                sim.state, ("Operational", {"operational", "ready"})
+            )
+        else:
+            text, raised = app.state.link.value, _LINK_FLAGS[app.state.link]
+        return {"text": text, "flags": {flag: flag in raised for flag in _FLAGS}}
+
+    def _require_operational() -> dict[str, Any]:
+        state = _state()
+        if not state["flags"]["operational"]:
+            raise HTTPException(status_code=409, detail="Printer is not operational")
+        return state
+
+    def _job() -> dict[str, Any]:
+        """The selected file and its print, which a lost connection forgets.
+
+        A file stays selected after its print. A finished one keeps its figures and a
+        cancelled one loses them.
+        """
+        state = _state()
+        selected = sim.filename
+        known = next((item for item in files if item["path"] == selected), {})
+        begun = bool(selected) and (sim.is_active() or sim.state == "complete")
+        elapsed = sim.elapsed()
+        return {
+            "job": {
+                "file": {
+                    "name": selected.rpartition("/")[2] or None,
+                    "path": selected or None,
+                    "display": selected.rpartition("/")[2] or None,
+                    "origin": "local" if selected else None,
+                    "size": known.get("size"),
+                    "date": known.get("date"),
+                },
+                "estimatedPrintTime": None,
+                "filament": None,
+            },
+            "progress": {
+                "completion": round(sim.progress() * 100, 2) if begun else None,
+                "filepos": None,
+                "printTime": round(elapsed) if begun else None,
+                "printTimeLeft": max(0, round(sim.total_seconds - elapsed))
+                if begun
+                else None,
+                "printTimeLeftOrigin": "linear" if begun else None,
+            },
+            "state": state,
+        }
+
+    def _temperature() -> dict[str, dict[str, float | None]]:
+        active = sim.is_active()
+        temperature: dict[str, dict[str, float | None]] = {
+            "bed": {
+                "actual": 60.0 if active else 25.0,
+                "target": 60.0 if active else 0.0,
+            },
+            "tool0": {
+                "actual": 210.0 if active else 25.0,
+                "target": 210.0 if active else 0.0,
+            },
+        }
+        if chamber is not None:
+            temperature["chamber"] = {"actual": chamber[0], "target": chamber[1]}
+        return temperature
+
     def _require_ready() -> None:
         """OctoPrint 1.10.3 selects no file while it has a print (``is_ready``)."""
-        _settle()
+        _require_operational()
         if sim.is_active() or sim.state in ("cancelled", "error"):
             raise HTTPException(
                 status_code=409,
@@ -175,61 +298,24 @@ def create_app(
     @app.get("/api/printer")
     async def printer(x_api_key: Optional[str] = Header(None)) -> dict:
         _check_key(x_api_key)
-        _settle()
-        flags = {
-            "operational": True,
-            "printing": False,
-            "paused": False,
-            "cancelling": False,
-            "error": False,
-            "closedOrError": False,
-            "ready": True,
-        }
-        flags.update(_ACTIVE_FLAGS.get(sim.state, {}))
-        active = sim.is_active()
-        temperature: dict[str, dict[str, float | None]] = {
-            "bed": {
-                "actual": 60.0 if active else 25.0,
-                "target": 60.0 if active else 0.0,
-            },
-            "tool0": {
-                "actual": 210.0 if active else 25.0,
-                "target": 210.0 if active else 0.0,
-            },
-        }
-        if chamber is not None:
-            temperature["chamber"] = {"actual": chamber[0], "target": chamber[1]}
         return {
-            "state": {"text": sim.state, "flags": flags},
-            "temperature": temperature,
+            "state": _require_operational(),
+            "temperature": _temperature(),
+            "sd": {"ready": False},
         }
 
     @app.get("/api/job")
     async def job(x_api_key: Optional[str] = Header(None)) -> dict:
         _check_key(x_api_key)
-        progress = sim.progress()
-        elapsed = sim.elapsed()
-        return {
-            "job": {
-                "file": {"name": sim.filename, "path": sim.filename}
-                if sim.filename
-                else {},
-            },
-            "progress": {
-                "completion": round(progress * 100, 2),
-                "printTime": round(elapsed, 2),
-                "printTimeLeft": round(sim.total_seconds - elapsed)
-                if sim.is_active()
-                else None,
-            },
-            "state": sim.state,
-        }
+        reported = _job()
+        return {**reported, "state": reported["state"]["text"]}
 
     @app.post("/api/job")
     async def job_command(
         request: Request, x_api_key: Optional[str] = Header(None)
     ) -> Response:
         _check_key(x_api_key)
+        _require_operational()
         body = await request.json()
         command = body.get("command")
         action = body.get("action")
@@ -249,12 +335,30 @@ def create_app(
             raise HTTPException(status_code=400, detail="Unknown command")
         return Response(status_code=204)
 
+    def _folder(folder: str) -> list[dict[str, Any]]:
+        prefix = f"{folder}/" if folder else ""
+        inside = [item for item in files if item["path"].startswith(prefix)]
+        names = {item["path"][len(prefix) :].partition("/")[::2] for item in inside}
+        return [
+            {
+                "type": "folder",
+                "name": name,
+                "path": f"{prefix}{name}",
+                "children": _folder(f"{prefix}{name}"),
+            }
+            for name in sorted({name for name, rest in names if rest})
+        ] + [
+            {**item, "origin": "local"}
+            for item in inside
+            if "/" not in item["path"][len(prefix) :]
+        ]
+
     @app.get("/api/files")
     async def list_files(
         recursive: bool = False, x_api_key: Optional[str] = Header(None)
     ) -> dict:
         _check_key(x_api_key)
-        return {"files": files}
+        return {"files": _folder("")}
 
     @app.post("/api/files/local")
     async def upload(
@@ -298,6 +402,10 @@ def create_app(
         path: str, x_api_key: Optional[str] = Header(None)
     ) -> Response:
         _check_key(x_api_key)
+        if sim.is_active() and sim.filename == path:
+            raise HTTPException(status_code=409, detail="File is currently in use")
+        if not any(item["path"] == path for item in files):
+            raise HTTPException(status_code=404)
         files[:] = [f for f in files if f["path"] != path]
         return Response(status_code=204)
 
@@ -306,12 +414,74 @@ def create_app(
         path: str, request: Request, x_api_key: Optional[str] = Header(None)
     ) -> Response:
         _check_key(x_api_key)
+        if not any(item["path"] == path for item in files):
+            raise HTTPException(status_code=404)
         body = await request.json()
         if body.get("command") == "select":
             _require_ready()
             if body.get("print"):
                 sim.start(path)
         return Response(status_code=204)
+
+    def _ended(before: tuple[str, str]) -> list[dict[str, Any]]:
+        """The events of the print that was under way in ``before`` and now is over.
+
+        A cancel announces itself twice, as cancelled and then as failed.
+        """
+        state, path = before
+        if state not in ("printing", "paused", "cancelled") or (
+            sim.is_active() or sim.state == "cancelled"
+        ):
+            return []
+        if sim.state == "complete":
+            endings = [("PrintDone", None)]
+        elif app.state.link is not PrinterLink.OPERATIONAL or sim.state == "error":
+            endings = [("PrintFailed", "error")]
+        else:
+            endings = [("PrintCancelled", None), ("PrintFailed", "cancelled")]
+        payload = {"name": path.rpartition("/")[2], "path": path, "origin": "local"}
+        return [
+            {"type": kind, "payload": payload | ({"reason": why} if why else {})}
+            for kind, why in endings
+        ]
+
+    async def _follow(ws: WebSocket) -> None:
+        kind = "history"
+        before = (sim.state, sim.filename)
+        while True:
+            reported = _job()
+            for event in _ended(before):
+                await ws.send_json({"event": event})
+            connected = app.state.link is PrinterLink.OPERATIONAL
+            before = (sim.state, sim.filename)
+            temps = [{"time": int(time.time()), **_temperature()}] if connected else []
+            await ws.send_json(
+                {kind: {**reported, "temps": temps, "logs": [], "messages": []}}
+            )
+            kind = "current"
+            await asyncio.sleep(PUSH_INTERVAL_S)
+
+    if push:
+
+        @app.post("/api/login")
+        async def login(x_api_key: Optional[str] = Header(None)) -> dict[str, str]:
+            _check_key(x_api_key)
+            session = secrets.token_hex(16)
+            sessions.add(session)
+            return {"name": "printstash", "session": session}
+
+        @app.websocket("/sockjs/websocket")
+        async def push_socket(ws: WebSocket) -> None:
+            await ws.accept()
+            try:
+                await ws.send_json({"connected": {"version": "1.11.3"}})
+                offered = str((await ws.receive_json()).get("auth", ""))
+                if offered.partition(":")[2] not in sessions:
+                    await ws.send_json({"reauthRequired": {"reason": "stale"}})
+                    return
+                await _follow(ws)
+            except WebSocketDisconnect:
+                return
 
     return app, sim
 

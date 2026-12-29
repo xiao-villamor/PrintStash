@@ -212,6 +212,16 @@ class TestPush:
             }
         }
 
+    def test_a_terminal_event_names_the_folder_of_its_file(self) -> None:
+        payload = {"name": "a.gcode", "path": "parts/a.gcode", "origin": "local"}
+
+        status = OctoPrintClient._event_status(
+            {"type": "PrintDone", "payload": payload}
+        )
+
+        assert status is not None
+        assert status["print_stats"]["filename"] == "parts/a.gcode"
+
     @pytest.mark.parametrize(
         "event",
         [

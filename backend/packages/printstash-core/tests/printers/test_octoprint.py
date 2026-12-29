@@ -1205,7 +1205,11 @@ class TestStatusStateMapping:
                 id="cancelling",
             ),
             pytest.param({"error": True}, 0.0, "error", id="error"),
-            pytest.param({"closedOrError": True}, 0.0, "error", id="closed-or-error"),
+            pytest.param(
+                {"error": True, "closedOrError": True}, 0.0, "error", id="failed"
+            ),
+            pytest.param({"closedOrError": True}, 0.0, "shutdown", id="closed"),
+            pytest.param({"operational": False}, 100.0, "shutdown", id="connecting"),
             pytest.param({}, 100.0, "complete", id="complete-at-100"),
             pytest.param({}, 99.9, "complete", id="complete-at-boundary"),
             pytest.param({}, 99.8, "standby", id="below-boundary-is-standby"),
@@ -1235,6 +1239,44 @@ class TestStatusStateMapping:
         # still set is a print about to end, not one that ended. Reading the
         # percentage alone closes the job record while the nozzle is moving.
         assert snapshot.state == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("Offline", "shutdown", id="off"),
+            pytest.param("Offline after error", "shutdown", id="cable-pulled"),
+            pytest.param("Opening serial connection", "shutdown", id="connecting"),
+            pytest.param("Error", "error", id="firmware-error"),
+            pytest.param(None, "shutdown", id="no-text"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reads_a_refused_printer_from_its_job(
+        self, text: str | None, expected: str
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/printer":
+                return httpx.Response(409)
+            return httpx.Response(200, json={"job": {"file": {}}, "state": text})
+
+        snapshot = await _client(handler).query_snapshot()
+
+        assert (snapshot.state, snapshot.print.message or None) == (expected, text)
+
+    def test_a_cable_pulled_by_push_is_no_firmware_error(self) -> None:
+        flags = {"error": True, "closedOrError": True, "operational": False}
+        payload = {"state": {"text": "Offline after error", "flags": flags}}
+
+        status = OctoPrintClient._push_status(payload)
+
+        assert status["print_stats"]["state"] == "shutdown"
+
+    def test_names_a_file_with_its_folder(self) -> None:
+        file = {"name": "cube.gcode", "path": "parts/cube.gcode"}
+
+        status = OctoPrintClient._normalize_status({}, {"job": {"file": file}})
+
+        assert status["print_stats"]["filename"] == "parts/cube.gcode"
 
     @pytest.mark.asyncio
     async def test_reports_standby_for_a_printer_with_no_file(self) -> None:

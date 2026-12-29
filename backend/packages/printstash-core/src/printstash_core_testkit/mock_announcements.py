@@ -14,9 +14,17 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from zeroconf import DNSIncoming, DNSOutgoing, DNSRecord
+from zeroconf import (
+    DNSIncoming,
+    DNSOutgoing,
+    DNSPointer,
+    DNSRecord,
+    DNSService,
+    DNSText,
+)
 
 _RESPONSE = 0x8400
+_PTR, _TXT, _SRV, _IN, _TTL = 12, 16, 33, 1, 120
 
 Reply = Callable[[bytes], bytes | None]
 
@@ -37,7 +45,8 @@ def bambu_notify(
         "Cache-Control: max-age=1800\r\n"
         f"DevModel.bambu.com: {model}\r\nDevName.bambu.com: {name}\r\n"
         "DevSignal.bambu.com: -44\r\nDevConnect.bambu.com: lan\r\n"
-        "DevBind.bambu.com: free\r\n\r\n"
+        "DevBind.bambu.com: free\r\nDevseclink.bambu.com: secure\r\n"
+        "DevVersion.bambu.com: 01.08.02.00\r\n\r\n"
     ).encode()
 
 
@@ -77,6 +86,20 @@ def centauri_carbon_2(question: bytes) -> bytes | None:
             },
         }
     ).encode()
+
+
+def prusalink_on_a_pi(hostname: str = "shelf-pi") -> list[DNSRecord]:
+    """PrusaLink's three services on a Raspberry Pi, one of them for old slicers."""
+    records: list[DNSRecord] = []
+    for service in ("prusalink", "http", "octoprint"):
+        kind = f"_{service}._tcp.local."
+        name = f"PrusaLink at {hostname}.{kind}"
+        records += [
+            DNSPointer(kind, _PTR, _IN, _TTL, name),
+            DNSService(name, _SRV, _IN, _TTL, 0, 0, 80, f"{hostname}.local."),
+            DNSText(name, _TXT, _IN, _TTL, b"\x06path=/"),
+        ]
+    return records
 
 
 def dns_answers(question: bytes, records: list[DNSRecord]) -> bytes | None:
