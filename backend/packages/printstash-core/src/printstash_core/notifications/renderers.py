@@ -124,8 +124,10 @@ def _fmt_duration(seconds: int | None) -> str | None:
 
 def _need(context: NotificationContext) -> list[str]:
     need = PrinterNeed(context["need"])
-    cause = context.get("cause")
-    lines = [f"What it needs: {_NEEDS[need]}{f' ({cause})' if cause else ''}"]
+    code = context.get("fault_code")
+    reasons = [context.get("cause"), f"printer error {code}" if code else None]
+    detail = ", ".join(reason for reason in reasons if reason)
+    lines = [f"What it needs: {_NEEDS[need]}{f' ({detail})' if detail else ''}"]
     if context.get("waiting"):
         lines.append(f"Prints waiting: {context['waiting']}")
     return lines

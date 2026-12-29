@@ -9,11 +9,14 @@ from types import MappingProxyType
 
 from printstash_core.notifications import PrinterNeed
 from printstash_core.printers import PrintStage
+from printstash_core.printers.bambu_faults import FaultCause, stopping_fault
 from sqlmodel import Session, col, func, select
 
 from app.db.models import (
     NotificationEventType,
     OperatorGateState,
+    Printer,
+    PrinterProvider,
     PrintJob,
     PrintJobState,
     RoutingStrategy,
@@ -38,6 +41,16 @@ _CAUSES: Mapping[object, str] = MappingProxyType(
         PrintStage.PAUSED_NOZZLE_CLOGGED: "the nozzle is clogged",
     }
 )
+_FAULTS: Mapping[FaultCause | None, str] = MappingProxyType(
+    {
+        FaultCause.BED_TEMPERATURE_SENSOR: "the bed temperature sensor reads wrong",
+        FaultCause.FILAMENT_NOT_FED: "the AMS could not feed the filament",
+        FaultCause.FILAMENT_RUNOUT: "the filament ran out",
+        FaultCause.WRONG_BUILD_PLATE: (
+            "the build plate is not the one the file was sliced for"
+        ),
+    }
+)
 
 
 def _tell(
@@ -58,12 +71,32 @@ def paused(
     """A running print stopped, unless a person paused it at the printer or here.
 
     ``asked`` says that somebody pressed Pause in PrintStash. A cause named by the
-    printer is still news.
+    printer is still news, whether by its stage or by the error of the print.
     """
     stage = print_stats.get("stage")
+    if stage == PrintStage.PAUSED_BY_USER:
+        return
     cause = _CAUSES.get(stage)
-    if stage != PrintStage.PAUSED_BY_USER and not (asked and cause is None):
+    if cause is not None:
         _tell(session, job, PrinterNeed.PAUSED, cause=cause)
+        return
+    printer = session.get(Printer, job.printer_id)
+    fault = (
+        stopping_fault(print_stats.get("message"))
+        if printer is not None and printer.provider is PrinterProvider.BAMBU_LAN
+        else None
+    )
+    if fault is not None:
+        code, known = fault
+        _tell(
+            session,
+            job,
+            PrinterNeed.PAUSED,
+            cause=_FAULTS.get(known),
+            fault_code=code,
+        )
+    elif not asked:
+        _tell(session, job, PrinterNeed.PAUSED, cause=None)
 
 
 def bed_occupied(session: Session, job: PrintJob) -> None:

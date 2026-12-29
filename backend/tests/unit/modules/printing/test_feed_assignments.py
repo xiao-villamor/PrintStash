@@ -8,9 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.db.models import FeedHoldReason, MaterialSlotState
+from app.db.models import (
+    FeedHoldReason,
+    MaterialSlotState,
+    PrinterProvider,
+)
 from app.modules.printing import feed_assignments
 from app.schemas.feed_assignments import FeedSelection
+from tests.factories import printer_config
 
 SELECTION = FeedSelection(
     filament_index=0,
@@ -27,6 +32,54 @@ def _observed_slot(**fields: object) -> SimpleNamespace:
         "color_hex": "#ff0000",
     }
     return SimpleNamespace(**(values | fields))
+
+
+class TestStartsOneFilamentOnly:
+    @pytest.mark.parametrize(
+        ("prefix", "keys", "closed"),
+        [
+            pytest.param("01P", ["ams:0:0", "ams:128:0"], False, id="normal-and-ht"),
+            pytest.param("01P", ["ams:128:0", "external"], True, id="only-ht"),
+            pytest.param("01P", ["external"], False, id="no-ams"),
+            pytest.param("26A", ["ams:0:0"], True, id="model-without-assignment"),
+        ],
+    )
+    def test_closes_a_printer_whose_loaded_ams_takes_no_assignment(
+        self, prefix: str, keys: list[str], closed: bool
+    ) -> None:
+        printer = printer_config(
+            "Workshop",
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_serial=f"{prefix}00A000000001",
+        )
+        state = SimpleNamespace(slots=[SimpleNamespace(slot_key=key) for key in keys])
+        assert (
+            feed_assignments.starts_one_filament_only(
+                printer,
+                state,  # pyright: ignore[reportArgumentType]
+            )
+            is closed
+        )
+
+
+class TestUnassignedReason:
+    @pytest.mark.parametrize(
+        ("keys", "filaments", "reason"),
+        [
+            pytest.param(["external"], 2, None, id="no-ams"),
+            pytest.param(["ams:0:0"], 0, FeedHoldReason.STATE_UNKNOWN, id="unread"),
+            pytest.param(["ams:0:0", "ams:128:0"], 1, None, id="one-filament"),
+            pytest.param(
+                ["ams:0:0", "ams:128:0"], 2, FeedHoldReason.REQUIRED, id="normal-and-ht"
+            ),
+            pytest.param(["ams:128:0"], 1, None, id="one-filament-only-ht"),
+            pytest.param(["ams:128:0"], 2, FeedHoldReason.UNSUPPORTED, id="only-ht"),
+        ],
+    )
+    def test_names_why_a_plate_without_feeds_waits(
+        self, keys: list[str], filaments: int, reason: FeedHoldReason | None
+    ) -> None:
+        assert feed_assignments.unassigned_reason(keys, filaments) == reason
 
 
 class TestSelectionReason:

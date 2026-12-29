@@ -44,6 +44,8 @@ from .conftest import (
 )
 
 PRINTING_REPORT = {"print": {"gcode_state": "RUNNING", "mc_percent": 50}}
+FAILED_REPORT = {"print": {"gcode_state": "FAILED", "mc_percent": 50}}
+CANCELLED_REPORT = {"print": {"print_error": 0x0300400C}}
 PROJECT_REPORT = {
     "print": {
         "command": "project_file",
@@ -52,6 +54,27 @@ PROJECT_REPORT = {
         "subtask_name": "Benchy",
     }
 }
+
+
+async def _states_until(
+    count: int, reports: list[object], *, grace: float, linger: float = 0
+) -> list[str]:
+    """The states a live session tells, until ``count`` of them were told."""
+    stop = asyncio.Event()
+    wire = ScriptedMqttClient(messages=reports)
+    client = make_client(mqtt_client_factory=lambda: wire, failure_grace=grace)
+    states: list[str] = []
+
+    async def on_status(status: dict[str, Any]) -> None:
+        state = status.get("print_stats", {}).get("state")
+        if state is not None:
+            states.append(state)
+        if len(states) == count:
+            asyncio.get_running_loop().call_later(linger, stop.set)
+
+    async with asyncio.timeout(2):
+        await client.subscribe_status(on_status, stop_event=stop)
+    return states
 
 
 class TestSubscribeStatus:
@@ -280,6 +303,47 @@ class TestSubscribeStatus:
         # otherwise receive this printer's access code for all of them.
         assert error.value.code == "bambu_serial_mismatch"
         assert wire.calls[-2:] == [("disconnect",), ("loop_stop",)]
+
+    @pytest.mark.asyncio
+    async def test_tells_a_failure_nobody_explained_when_the_wait_ends(self) -> None:
+        states = await _states_until(2, [PRINTING_REPORT, FAILED_REPORT], grace=0.05)
+
+        assert states == ["printing", "error"]
+
+    @pytest.mark.asyncio
+    async def test_a_cancellation_named_after_the_failure_is_the_only_end(
+        self,
+    ) -> None:
+        reports = [PRINTING_REPORT, FAILED_REPORT, CANCELLED_REPORT]
+
+        states = await _states_until(2, reports, grace=0.05, linger=0.15)
+
+        assert states == ["printing", "cancelled"]
+
+    @pytest.mark.asyncio
+    async def test_the_next_run_starts_after_the_held_failure_is_told(self) -> None:
+        reports = [PRINTING_REPORT, FAILED_REPORT, PRINTING_REPORT]
+
+        states = await _states_until(3, reports, grace=60)
+
+        assert states == ["printing", "error", "printing"]
+
+    @pytest.mark.asyncio
+    async def test_a_lost_connection_tells_the_held_failure(self) -> None:
+        wire = ScriptedMqttClient(messages=[PRINTING_REPORT, FAILED_REPORT])
+        client = make_client(mqtt_client_factory=lambda: wire, failure_grace=60)
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+            if len(received) == 2:
+                wire.on_disconnect(wire, None, None, 128, None)
+
+        async with asyncio.timeout(2):
+            with pytest.raises(ProviderError, match="bambu_mqtt_disconnected"):
+                await client.subscribe_status(on_status, stop_event=asyncio.Event())
+
+        assert received[-1] == {"print_stats": {"state": "error"}}
 
 
 class TestSubscribeSnapshots:

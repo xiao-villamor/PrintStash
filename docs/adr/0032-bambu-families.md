@@ -26,4 +26,10 @@ A printer that refuses one command refuses the next. Failing only the job would 
 
 ## Remember a cancellation for the run
 
-Bambu has no cancelled state. It reports `FAILED` and sends the cancellation as an error code, in a report of its own that is cleared seconds later. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/bambu_run_state.py) remembers the code until the next run starts. A job already closed as failed is not reopened when the code arrives afterwards.
+Bambu has no cancelled state. It reports `FAILED` and sends the cancellation as an error code, in a report of its own that is cleared seconds later. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/bambu_run_state.py) remembers the code until the next run starts.
+
+The code can also arrive after `FAILED`; one published H2D recording shows 4.2 seconds. The live session therefore holds a failure that carries no code for up to 10 seconds, more than twice that delay. The rest of each report still passes. The cancellation code turns the held failure into a cancellation. An error code, the end of the wait, another run or a lost connection tells the failure. A failure with its own code is told at once, and a single status query never waits.
+
+Closing the job first and correcting it later would mean undoing a sent notice, a failure category, a filament settlement and a retry offer. Waiting leaves nothing to undo. The cost is that a real failure without a code is announced up to 10 seconds late.
+
+The timer belongs to the connection and only tells what the printer already said. It is not background work: a session that ends tells the failure immediately, and a restarted server reads it again from the printer's full report. A job already closed as failed is not reopened when a code arrives after the wait.

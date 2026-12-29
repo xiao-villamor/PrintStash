@@ -1,10 +1,11 @@
 """Persist physical feed choices for one attempt and prepare the provider input."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from printstash_core.printers.bambu_feeds import (
     FeedAssignment,
     ProjectFeeds,
+    assignable_tray,
     feed_address,
     supported_printer,
 )
@@ -35,13 +36,33 @@ from app.schemas.materials import PrinterMaterialStateRead
 def starts_one_filament_only(printer: Printer, state: PrinterMaterialStateRead) -> bool:
     """Whether a loaded AMS closes this printer to prints of several filaments.
 
-    Its model has no feed assignment, and such a print needs one.
+    Such a print needs a feed assignment, which its model or its AMS lacks.
     """
+    trays = [key for slot in state.slots if (key := slot.slot_key).startswith("ams:")]
     return (
         printer.provider is PrinterProvider.BAMBU_LAN
-        and not supported_printer(printer.bambu_serial or "")
-        and any(slot.slot_key.startswith("ams:") for slot in state.slots)
+        and bool(trays)
+        and not (
+            supported_printer(printer.bambu_serial or "")
+            and any(assignable_tray(key) for key in trays)
+        )
     )
+
+
+def unassigned_reason(
+    slot_keys: Iterable[str], filaments: int
+) -> FeedHoldReason | None:
+    """Why a plate without chosen feeds waits on a printer that has these slots."""
+    trays = [key for key in slot_keys if key.startswith("ams:")]
+    if not trays:
+        return None
+    if not filaments:
+        return FeedHoldReason.STATE_UNKNOWN
+    if filaments == 1:
+        return None
+    if any(assignable_tray(key) for key in trays):
+        return FeedHoldReason.REQUIRED
+    return FeedHoldReason.UNSUPPORTED
 
 
 def selections_for_jobs(
@@ -119,12 +140,11 @@ def validate(
         if row.source == MaterialSource.BAMBU_AMS and not row.stale
     }
     if not selections:
-        if any(key.startswith("ams:") for key in slots):
-            if not needs:
-                raise _conflict(FeedHoldReason.STATE_UNKNOWN)
-            if len(needs) > 1:
-                raise _conflict(FeedHoldReason.REQUIRED)
+        if reason := unassigned_reason(slots, len(needs)):
+            raise _conflict(reason)
         return
+    if len(needs) > 1 and starts_one_filament_only(printer, state):
+        raise _conflict(FeedHoldReason.UNSUPPORTED)
     need_by_index = {need.tool_index: need for need in needs}
     indexes = {selection.filament_index for selection in selections}
     if not count or not needs:

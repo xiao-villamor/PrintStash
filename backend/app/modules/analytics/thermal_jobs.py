@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 
+from printstash_core.printers.bambu_families import has_chamber_sensor
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
@@ -11,6 +12,8 @@ from app.db.models import (
     JobKind,
     LaneName,
     Metadata,
+    Printer,
+    PrinterProvider,
     PrintJob,
     PrintJobState,
     PrintTelemetrySummary,
@@ -27,6 +30,18 @@ from app.modules.work import jobs
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 
 _TERMINAL = (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED)
+
+
+def _measures_chamber(printer: Printer | None) -> bool:
+    """Whether stored chamber samples came from a sensor.
+
+    Bambu models without one were once sampled with the constant they report.
+    """
+    return (
+        printer is None
+        or printer.provider is not PrinterProvider.BAMBU_LAN
+        or has_chamber_sensor(printer.bambu_serial or "")
+    )
 
 
 def _pending_ids(
@@ -98,6 +113,11 @@ def _summarize(ctx: JobContext) -> None:
         ).first()
         nozzle = metadata.nozzle_temperature_c if metadata else None
         bed = metadata.bed_temperature_c if metadata else None
+        chamber = (
+            "chamber_c"
+            if _measures_chamber(session.get(Printer, job.printer_id))
+            else "NULL"
+        )
         start = ensure_utc(job.started_at)
         end = ensure_utc(job.finished_at)
         from app.modules.analytics.duckdb_projection import connect
@@ -105,7 +125,7 @@ def _summarize(ctx: JobContext) -> None:
         with connect(config.path) as analytics:
             cursor = analytics.execute(
                 f"""
-                SELECT sampled_at, nozzle_c, bed_c, chamber_c, {sample_seconds(analytics)}
+                SELECT sampled_at, nozzle_c, bed_c, {chamber}, {sample_seconds(analytics)}
                 FROM printer_telemetry
                 WHERE printer_id = ? AND print_job_id = ? AND sampled_at BETWEEN ? AND ?
                   AND state != 'offline'

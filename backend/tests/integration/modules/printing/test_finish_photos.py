@@ -185,12 +185,13 @@ class TestRequest:
         assert camera.asked == 1
 
 
-class TestFinalUnloading:
+class TestPrintedOut:
+    @pytest.mark.parametrize("stage", ["final_filament_unloading", "finishing"])
     def test_photographs_the_print_before_the_printer_reports_its_end(
-        self, db_session, printer, camera, report, work_engine
+        self, db_session, printer, camera, report, work_engine, stage
     ) -> None:
         report(printer, "printing", 0.99)
-        report(printer, "printing", 1.0, stage="final_filament_unloading")
+        report(printer, "printing", 1.0, stage=stage)
 
         work_engine.drain()
 
@@ -198,11 +199,12 @@ class TestFinalUnloading:
         assert job.state is PrintJobState.PRINTING
         assert [photo.job_id for photo in _photos(db_session)] == [job.id]
 
+    @pytest.mark.parametrize("stage", ["final_filament_unloading", "finishing"])
     def test_the_end_takes_no_second_photo(
-        self, db_session, printer, camera, report, work_engine
+        self, db_session, printer, camera, report, work_engine, stage
     ) -> None:
         report(printer, "printing", 0.99)
-        report(printer, "printing", 1.0, stage="final_filament_unloading")
+        report(printer, "printing", 1.0, stage=stage)
         work_engine.drain()
 
         report(printer, "complete")
@@ -237,13 +239,27 @@ class TestFinalUnloading:
 
         assert len(_photos(db_session)) == 1
 
-    def test_one_unloading_asks_once(
+    @pytest.mark.parametrize("stage", ["final_filament_unloading", "finishing"])
+    def test_one_end_asks_once(
+        self, db_session, printer, camera, report, work_engine, monkeypatch, stage
+    ) -> None:
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
+        camera.failures = 100
+        report(printer, "printing", 0.99)
+        report(printer, "printing", 1.0, stage=stage)
+        work_engine.drain()
+
+        report(printer, "printing", 1.0, stage=stage)
+
+        assert _owed(db_session) == []
+
+    def test_the_steps_that_end_a_print_ask_once_between_them(
         self, db_session, printer, camera, report, work_engine, monkeypatch
     ) -> None:
         monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
         camera.failures = 100
         report(printer, "printing", 0.99)
-        report(printer, "printing", 1.0, stage="final_filament_unloading")
+        report(printer, "printing", 0.99, stage="finishing")
         work_engine.drain()
 
         report(printer, "printing", 1.0, stage="final_filament_unloading")

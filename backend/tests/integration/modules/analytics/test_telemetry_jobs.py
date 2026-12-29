@@ -85,7 +85,7 @@ def _bambu(chamber):
         pushall_report={"print": report},
     )
     return BambuLanProvider(
-        "printer.invalid", "TEST-SERIAL", "test-code", mqtt_client_factory=factory
+        "printer.invalid", "00M00A000000001", "test-code", mqtt_client_factory=factory
     )
 
 

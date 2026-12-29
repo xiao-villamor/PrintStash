@@ -164,6 +164,16 @@ is about and its code, with a link to Bambu Lab's page. A fact the printer does 
 **Not reported**. This follows the messages others have documented and has not
 been tried on a real Bambu printer.
 
+The notice for a paused print names the cause the printer gives with its stage.
+Without one, the notice carries the code of the active print error, and its
+cause when Bambu publishes what the code means.
+
+Some models, such as the A1, end a print without reporting that they unload the
+filament. PrintStash then reads the end from two signs together: every layer is
+printed and the printer reports the last step of the print. The
+[photo of the finished print](cameras.md#photo-when-a-print-ends) is taken then.
+This has not been tried on a printer.
+
 For every integration, **Diagnostics** checks each part of the connection and says what to
 do about a failure. An administrator of the printer can also:
 
@@ -186,7 +196,11 @@ as an advisory only.
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
   merged with the last full state. AMS units are named A to D and their trays A1
-  to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. The
+  to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. A unit
+  that numbers itself outside those ranges, such as the AMS lite of an A2L, is
+  named by its model and its slots count from 1. Two such units of one model are
+  numbered apart, and an unknown model keeps the printer's number.
+  Lists that know only the feed, such as spool reservations, show that number too. The
   printer page shows the humidity, temperature and remaining drying time each
   unit reports. Units without a percentage show the printer's own grade, from 1
   (humid) to 5 (dry). Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
@@ -924,7 +938,8 @@ Current behavior:
 
 - local MQTT status, including nozzle and bed readings and targets and
   part-cooling output, current layer counts, estimated minutes remaining, chamber
-  temperature and SD card presence when supplied by the installed firmware
+  temperature and SD card presence when supplied by the installed firmware. A1,
+  A1 mini, A2L, P1P and P1S have no chamber sensor, so they show no chamber temperature
 - upload plain-text G-code and sliced Library projects over LAN FTPS. File transfers offer the authenticated TLS session on the passive data connection for firmware that requires session reuse. When a printer confirms an upload late, never or with an error, PrintStash compares the size of the file on the printer instead of sending it again
 - use **Files → Sync printer files** to browse G-code and 3MF files under
   `/cache`, including nested folders. **Start** accepts plain-text G-code and a PrintStash-uploaded project with a recorded plate. For other projects, import the sliced Revision and select its plate.
@@ -989,8 +1004,10 @@ Safety rules:
 - When a queued start is refused for missing permission or not accepted, that job
   fails and routing to the printer pauses with the reason. Turn on LAN Only and
   Developer Mode, choose **Resume routing**, then retry the job.
-- A print cancelled at the printer is recorded as cancelled. If the printer first
-  reports a failure and names the cancellation later, the job stays failed.
+- A print cancelled at the printer is recorded as cancelled. The printer can report
+  a failure first and name the cancellation seconds later, so PrintStash waits up
+  to 10 seconds before it records a failure that has no error code. A failure with
+  a code is recorded at once.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
   print. Otherwise use **Resolve print outcome** in the queue's Recent view.
@@ -1078,7 +1095,13 @@ Physical firmware validation is pending.
 | P1P, P1S, X1, X1 Carbon, X1E | Standard AMS, AMS 2 Pro and external spool |
 | P2S, H2S | AMS 2 Pro, standard AMS and external spool |
 | H2D, H2D Pro, H2C, X2D, A2L and other models | `feed_mapping_unsupported` |
-| AMS-HT and rack systems | `feed_mapping_unsupported` |
+| AMS HT, rack systems and any other AMS outside units A to D | Cannot be assigned |
+
+A connected AMS HT does not stop a multicolor plate whose filaments all come from
+normal trays. This is implemented, not tried on a printer: PrintStash assumes that
+the numbers of units A to D stay the same beside an AMS HT. Watch the first layers.
+With only an AMS HT connected, a plate can use one filament, which the printer
+chooses. A plate with several filaments is refused with `feed_mapping_unsupported`.
 
 For a completed sliced 3MF, Statistics uses the weight and filament cost
 for the selected plate. If the plate has no total weight, PrintStash can

@@ -494,19 +494,49 @@ class TestCompatibilityRank:
 
 class TestAmsFeedHolds:
     @pytest.mark.parametrize(
-        ("weights", "synced", "expected"),
+        ("trays", "weights", "synced", "expected"),
         [
-            pytest.param({0: 5.0}, True, None, id="one-filament"),
+            pytest.param(["0:0", "0:1"], {0: 5.0}, True, None, id="one-filament"),
             pytest.param(
-                {0: 5.0, 1: 5.0}, True, FeedHoldReason.REQUIRED, id="several-filaments"
+                ["0:0", "0:1"],
+                {0: 5.0, 1: 5.0},
+                True,
+                FeedHoldReason.REQUIRED,
+                id="several-filaments",
             ),
-            pytest.param({}, True, FeedHoldReason.STATE_UNKNOWN, id="unread-plate"),
-            pytest.param({0: 5.0, 1: 5.0}, False, None, id="ams-not-synced"),
+            pytest.param(
+                ["0:0", "0:1", "128:0"],
+                {0: 5.0, 1: 5.0},
+                True,
+                FeedHoldReason.REQUIRED,
+                id="several-filaments-beside-an-ams-ht",
+            ),
+            pytest.param(
+                ["128:0", "129:0"], {0: 5.0}, True, None, id="one-filament-only-ams-ht"
+            ),
+            pytest.param(
+                ["128:0", "129:0"],
+                {0: 5.0, 1: 5.0},
+                True,
+                FeedHoldReason.UNSUPPORTED,
+                id="several-filaments-only-ams-ht",
+            ),
+            pytest.param(
+                ["0:0", "0:1"],
+                {},
+                True,
+                FeedHoldReason.STATE_UNKNOWN,
+                id="unread-plate",
+            ),
+            pytest.param(
+                ["0:0", "0:1"], {0: 5.0, 1: 5.0}, False, None, id="ams-not-synced"
+            ),
         ],
     )
     def test_asks_for_the_trays_a_plate_cannot_guess(
         self,
         db_session: Session,
+        trays: list[str],
         weights: dict[int, float | None],
         synced: bool,
         expected: FeedHoldReason | None,
@@ -517,11 +547,11 @@ class TestAmsFeedHolds:
             status=PrinterStatus.READY,
             provider_material_sync_enabled=synced,
         )
-        for tray in range(2):
+        for tray in trays:
             build_material_slot(
                 db_session,
                 printer,
-                slot_key=f"ams:0:{tray}",
+                slot_key=f"ams:{tray}",
                 source=MaterialSource.BAMBU_AMS,
             )
         file = build_file(

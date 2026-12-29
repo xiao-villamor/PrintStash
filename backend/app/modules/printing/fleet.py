@@ -604,13 +604,9 @@ def choose_printer(
             for selection in assignments:
                 if reason := feed_assignments.selection_reason(selection, slots):
                     return reason
-        elif any(key.startswith("ams:") for key in slots):
-            needs = snapshot.requirements_by_plate.get((file_id, plate_index), [])
-            if not needs:
-                return FeedHoldReason.STATE_UNKNOWN
-            if len(needs) > 1:
-                return FeedHoldReason.REQUIRED
-        return None
+            return None
+        needs = snapshot.requirements_by_plate.get((file_id, plate_index), [])
+        return feed_assignments.unassigned_reason(slots, len(needs))
 
     if strategy == RoutingStrategy.MANUAL:
         printer = next(

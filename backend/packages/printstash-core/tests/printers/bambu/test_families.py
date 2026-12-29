@@ -13,6 +13,7 @@ from printstash_core.printers.bambu_families import (
     StartBlock,
     family_named_by,
     family_of,
+    has_chamber_sensor,
     start_block,
 )
 from printstash_core.printers.bambu_feeds import supported_printer
@@ -90,6 +91,19 @@ class TestFamilies:
             and not family.several_nozzles
         }
         assert models == {"P2S", "H2S"}
+
+    def test_names_the_models_without_a_chamber_sensor(self):
+        models = {family.model for family in FAMILIES if not family.chamber_sensor}
+        assert models == {"P1P", "P1S", "A1 mini", "A1", "A2L"}
+
+
+class TestHasChamberSensor:
+    @pytest.mark.parametrize(
+        ("prefix", "reports"),
+        [("00M", True), ("093", True), ("01P", False), ("039", False), ("ZZZ", False)],
+    )
+    def test_trusts_the_older_reading_only_from_a_known_sensor(self, prefix, reports):
+        assert has_chamber_sensor(f"{prefix}00A000000000") is reports
 
 
 class TestStartBlock:

@@ -452,6 +452,11 @@ temperature is an internal printer measurement and is not a measurement of
 the room. Differences in failure rates by temperature can guide diagnosis,
 but these figures alone cannot identify the cause of a failed print.
 
+Older versions recorded a constant 5 °C for the chamber of Bambu Lab printers
+that have no chamber sensor. An upgrade removes it from the summary of each
+print, so findings stop counting those prints as cold. The printer's own
+temperature history keeps the flat line until those readings expire.
+
 ## Printer telemetry history
 
 Open a printer's **Telemetry** tab to see its recorded state, temperatures,

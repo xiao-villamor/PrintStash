@@ -295,14 +295,16 @@ class TestStartProject:
         assert start["ams_mapping2"][0] == {"ams_id": 0, "slot_id": 1}
 
     @pytest.mark.asyncio
-    async def test_refuses_feeds_beside_an_ams_ht(self):
+    async def test_an_ams_ht_does_not_change_the_feeds_of_a_normal_ams(self):
         report = _full_report(3)
         report["ams"]["ams"].append({"id": "128", "info": 4, "tray": []})
         wire = StartSession("IDLE", report=report)
-        with pytest.raises(ProviderError, match="feed_mapping_unsupported"):
-            await _client_for("22E00A000000000", wire).start_project(
-                "cube.3mf", 2, "1742", feeds=_assignment()
-            )
+        await _client_for("22E00A000000000", wire).start_project(
+            "cube.3mf", 2, "1742", feeds=_assignment()
+        )
+        start = _sent_project(wire)
+        assert start["ams_mapping"] == [1, -1, -1]
+        assert start["ams_mapping2"][0] == {"ams_id": 0, "slot_id": 1}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

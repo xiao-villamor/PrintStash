@@ -37,6 +37,7 @@ class FaultCause(StrEnum):
     BED_TEMPERATURE_SENSOR = "bed_temperature_sensor"
     FILAMENT_NOT_FED = "filament_not_fed"
     FILAMENT_RUNOUT = "filament_runout"
+    WRONG_BUILD_PLATE = "wrong_build_plate"
 
 
 _SEVERITIES = MappingProxyType(
@@ -63,6 +64,7 @@ _HEALTH_CAUSES = MappingProxyType(
 _FEED_CAUSES = MappingProxyType(
     {0x8006: FaultCause.FILAMENT_NOT_FED, 0x8011: FaultCause.FILAMENT_RUNOUT}
 )
+_PRINT_CAUSES = MappingProxyType({0x05008051: FaultCause.WRONG_BUILD_PLATE})
 
 
 def _word(value: object) -> int | None:
@@ -122,8 +124,21 @@ def _print_error(value: object) -> dict[str, str | None] | None:
     if error is None or cancelled_at_the_printer(error):
         return None
     part = _PARTS.get(error >> 24)
-    cause = _FEED_CAUSES.get(error & 0xFFFF) if part is FaultPart.AMS else None
+    cause = (
+        _FEED_CAUSES.get(error & 0xFFFF)
+        if part is FaultPart.AMS
+        else _PRINT_CAUSES.get(error)
+    )
     return _fault(_grouped(error), None, part, cause)
+
+
+def stopping_fault(error: object) -> tuple[str, FaultCause | None] | None:
+    """The code of a print error and its cause when known, or None without a fault."""
+    fault = _print_error(error)
+    code = fault_code(fault["code"]) if fault else None
+    if fault is None or code is None:
+        return None
+    return code, FaultCause(fault["cause"]) if fault["cause"] else None
 
 
 class FaultReader:

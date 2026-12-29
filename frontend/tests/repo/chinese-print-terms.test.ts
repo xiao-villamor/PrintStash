@@ -8,7 +8,12 @@ const CATALOGS = [
   "src/features/printers/observed/messages/zh-CN.json",
   "src/components/settings/notification-targets/messages/zh-CN.json",
 ];
-const BUILD_PLATE = new Set(["Build plate grid", "viewer.showBed", "viewer.hideBed"]);
+const BUILD_PLATE = new Set([
+  "Build plate grid",
+  "fault.wrong_build_plate",
+  "viewer.showBed",
+  "viewer.hideBed",
+]);
 
 function entries(): [string, string][] {
   return CATALOGS.flatMap((path) => {
