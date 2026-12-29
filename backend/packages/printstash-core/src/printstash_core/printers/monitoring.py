@@ -119,6 +119,14 @@ class MonitoringClient(ABC):
     async def query_snapshot(self) -> PrinterSnapshot:
         return PrinterSnapshot.from_legacy_payload(await self.query_status())
 
+    async def model_code(self) -> str | None:
+        """Take a live reading and return the model the printer reported.
+
+        ``None`` means the printer answered without naming its model.
+        """
+        await self.query_status()
+        return None
+
     async def server_info(self) -> Never:
         _unsupported()
 
