@@ -57,7 +57,7 @@ export function unsavedPrinterSettings(printer: PrinterRead, draft: PrinterSetti
 
 export type UnsavedPrinterSettings = ReturnType<typeof unsavedPrinterSettings>;
 /** Cards after the form that save each change at once, so they hold no unsaved edit. */
-export type PrinterSettingsCompanionId = "cameras" | "failureAlerts";
+export type PrinterSettingsCompanionId = "dispatchGrant" | "cameras" | "failureAlerts";
 export type PrinterSettingsSectionId =
   | keyof UnsavedPrinterSettings
   | PrinterSettingsCompanionId

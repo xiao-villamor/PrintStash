@@ -254,6 +254,12 @@ const ERROR_MESSAGES = {
   part_cooling_fan_unavailable: "The printer did not report a controllable part cooling fan.",
   operation_not_supported_for_provider: "This action is unavailable for the printer integration.",
   provider_invalid_response: "The provider sent an invalid response. Try again later.",
+  dispatch_model_unsupported: "dispatchGrant.refused.unsupported",
+  dispatch_model_unknown: "dispatchGrant.refused.unknown",
+  dispatch_connection_changed: "dispatchGrant.refused.changed",
+  dispatch_not_allowed: "dispatchGrant.refused.withdrawn",
+  dispatch_grant_not_applicable: "dispatchGrant.refused.notApplicable",
+  dispatch_needs_server_pairing: "dispatchGrant.needsServer",
   provider_transport_error:
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",

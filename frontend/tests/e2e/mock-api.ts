@@ -2171,6 +2171,17 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   if (url.pathname === "/api/v1/failure-detector") {
     return sendJson(res, { detector: null, public_url: null });
   }
+  if (/^\/api\/v1\/printers\/\d+\/dispatch-grant$/.test(url.pathname)) {
+    return sendJson(res, {
+      state: "off",
+      address: "http://192.168.1.50:8898",
+      machines: ["Flashforge Adventurer 5M", "Flashforge Adventurer 5M Pro"],
+      evidence: ["live_status", "upload", "start", "pause", "resume", "cancel"].map((action) => ({
+        action,
+        level: "emulator_only",
+      })),
+    });
+  }
   if (/^\/api\/v1\/printers\/\d+\/failure-alerts$/.test(url.pathname)) {
     return sendJson(res, {
       enabled: false,

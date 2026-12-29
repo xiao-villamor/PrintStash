@@ -201,6 +201,12 @@ export function providerCredential(printer: PrinterRead) {
   }
 }
 
+/** PrintStash only watches these printers until a superuser allows it to send. */
+export function needsDispatchGrant(provider: PrinterProvider) {
+  const { capabilities } = SHARED_PRINTER_CONTRACT.providers[provider];
+  return !capabilities.some((capability) => capability === "start");
+}
+
 export function isMonitoringOnly({ capabilities }: PrinterRead) {
   return (
     capabilities.can_live_status &&
