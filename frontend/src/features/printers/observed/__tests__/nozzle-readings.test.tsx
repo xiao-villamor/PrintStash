@@ -22,7 +22,7 @@ async function readings(snapshot: PrinterSnapshot) {
 }
 
 describe("NozzleReadings", () => {
-  it("shows the reading and target of each nozzle, from left to right", async () => {
+  it("shows each nozzle from left to right", async () => {
     expect(await readings(TWO)).toEqual([
       ["Left nozzle", "Active", "218.4 °C", "Target 220 °C"],
       ["Right nozzle", "38 °C", "Target 0 °C"],
