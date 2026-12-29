@@ -43,6 +43,8 @@ from .types import (
     PrintSpoolRole,
     RestoreHoldReason,
     RoutingStrategy,
+    ScheduleHoldReason,
+    StartMode,
 )
 
 
@@ -400,13 +402,30 @@ LIVE_FAILURE_PREDICATE = text(
 LIVE_UNKNOWN_DISPATCH_PREDICATE = text(
     f"{LIVE_FAILURE_PREDICATE.text} AND error = '{DISPATCH_OUTCOME_UNKNOWN}'"
 )
+SCHEDULED_START_PREDICATE = text("state = 'QUEUED' AND scheduled_start_at IS NOT NULL")
 
 
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
-        enum_check("hold_reason", (FeedHoldReason, RestoreHoldReason)),
-        enum_check("hold_reason_before_restore", FeedHoldReason),
+        enum_check(
+            "hold_reason", (FeedHoldReason, RestoreHoldReason, ScheduleHoldReason)
+        ),
+        enum_check("hold_reason_before_restore", (FeedHoldReason, ScheduleHoldReason)),
+        enum_check("start_mode", StartMode),
+        CheckConstraint(
+            "(start_mode IS NULL) = (scheduled_start_at IS NULL)",
+            name="start_mode_has_time",
+        ),
+        CheckConstraint(
+            "(start_mode IS NOT NULL AND start_mode = 'cheapest')"
+            " = (latest_start_at IS NOT NULL)",
+            name="cheapest_has_latest_start",
+        ),
+        CheckConstraint(
+            "latest_start_at IS NULL OR latest_start_at >= scheduled_start_at",
+            name="start_before_latest",
+        ),
         Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
         Index("ix_print_jobs_model_history", "model_id", "created_at"),
         Index(
@@ -476,6 +495,12 @@ class PrintJob(SQLModel, table=True):
             sqlite_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
             postgresql_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
         ),
+        Index(
+            "ix_print_jobs_scheduled_start",
+            "scheduled_start_at",
+            sqlite_where=SCHEDULED_START_PREDICATE,
+            postgresql_where=SCHEDULED_START_PREDICATE,
+        ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
     )
@@ -544,12 +569,27 @@ class PrintJob(SQLModel, table=True):
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
     provider_started_at: Optional[NaiveDatetime] = None
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
-    hold_reason: FeedHoldReason | RestoreHoldReason | None = Field(
+    hold_reason: FeedHoldReason | RestoreHoldReason | ScheduleHoldReason | None = Field(
         default=None,
-        sa_column=Column(EnumText((FeedHoldReason, RestoreHoldReason)), nullable=True),
+        sa_column=Column(
+            EnumText((FeedHoldReason, RestoreHoldReason, ScheduleHoldReason)),
+            nullable=True,
+        ),
     )
-    hold_reason_before_restore: FeedHoldReason | None = Field(
-        default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
+    hold_reason_before_restore: FeedHoldReason | ScheduleHoldReason | None = Field(
+        default=None,
+        sa_column=Column(EnumText((FeedHoldReason, ScheduleHoldReason)), nullable=True),
+    )
+    start_mode: StartMode | None = Field(
+        default=None,
+        sa_column=Column(EnumText(StartMode), nullable=True),
+        description="Null starts as soon as a printer is free.",
+    )
+    scheduled_start_at: NaiveDatetime | None = Field(
+        default=None, description="The dispatcher leaves the job alone before this."
+    )
+    latest_start_at: NaiveDatetime | None = Field(
+        default=None, description="The last start accepted for the cheapest mode."
     )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     # Durable command boundary survives lease release and worker reconnects.

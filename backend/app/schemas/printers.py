@@ -25,6 +25,7 @@ from app.db.models import (
     PrinterStatus,
     PrintJobState,
     RoutingStrategy,
+    StartMode,
 )
 from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
@@ -552,6 +553,9 @@ class PrintJobRead(BaseModel):
     queue_position: int
     provider_job_id: Optional[str]
     hold_reason: str | None = None
+    start_mode: StartMode | None = None
+    scheduled_start_at: Optional[UtcInstant] = None
+    latest_start_at: Optional[UtcInstant] = None
     # Fleet can explain a pause without exposing the administrator's inventory.
     stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)

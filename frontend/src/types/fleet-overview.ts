@@ -9,6 +9,7 @@ interface WorkshopJob {
   id: number;
   state: PrintJobState;
   model: { id: number; name: string; thumbnail_url: string | null } | null;
+  start_at?: string | null;
 }
 
 export interface WorkshopIncident {

@@ -112,6 +112,25 @@
   align-self: stretch;
   gap: 6px;
 }
+.queue-register-decisions {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.queue-register-decisions:empty {
+  display: none;
+}
+@container queue (width >= 90rem) {
+  .queue-register-columns,
+  .queue-register-row {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 0.95fr) 336px;
+  }
+  .queue-register-decisions {
+    flex: 0 1 auto;
+  }
+}
 .queue-register-columns span:last-child {
   text-align: end;
 }

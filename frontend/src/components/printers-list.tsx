@@ -13,6 +13,7 @@ import {
   CameraViewer,
 } from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
+import { upcomingStart } from "@/features/printers/start-schedule";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
 import { knownUiText, uiText } from "@/lib/locale";
@@ -929,6 +930,11 @@ function FleetPrinterCard({
                       <span className="truncate" title={row.next_job_name}>
                         {row.next_job_name}
                       </span>
+                      {upcomingStart(row.next_start_at) && (
+                        <span className="shrink-0 text-muted-foreground">
+                          {upcomingStart(row.next_start_at)}
+                        </span>
+                      )}
                     </div>
                   )}
                   {hold && <p className="font-medium text-warning">{hold}</p>}

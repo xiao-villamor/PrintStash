@@ -274,6 +274,9 @@ export interface FeedAssignment extends FeedSelection {
 export interface PrintJobRead extends PrintJobFields {
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
+  start_mode?: "at_time" | "cheapest" | null;
+  scheduled_start_at?: string | null;
+  latest_start_at?: string | null;
   stock_held?: boolean;
   actual_duration_s?: number | null;
   production_cost?: JobProductionCost | null;
@@ -488,11 +491,35 @@ export interface FleetSummary {
     next_job_id: number | null;
     next_job_name: string | null;
     next_priority: JobPriority | null;
+    next_start_at?: string | null;
     drain_mode: boolean;
     maintenance: boolean;
     pending_operator_release: boolean;
   }>;
 }
+
+/** When a queued print may start. Instants carry a UTC offset. */
+export type StartRequest =
+  | { mode: "asap" }
+  | { mode: "at_time"; at: string }
+  | { mode: "cheapest"; latest_start_at: string };
+
+export type CheapestStart =
+  | {
+      status: "available";
+      start_at: string;
+      saving_percent: number | null;
+      saving_amount: number | null;
+      currency: string;
+    }
+  | {
+      status: "unavailable";
+      reason:
+        | "cheapest_start_needs_printer"
+        | "cheapest_start_no_tariff"
+        | "cheapest_start_fixed_tariff"
+        | "cheapest_start_no_estimate";
+    };
 
 export interface QueueJobCreate {
   feed_assignment?: FeedSelection[];
@@ -510,6 +537,7 @@ export interface QueueJobCreate {
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
   compatibility_confirmation?: string;
+  start?: StartRequest;
 }
 
 export interface QueueJobUpdate {
@@ -522,6 +550,7 @@ export interface QueueJobUpdate {
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
   compatibility_confirmation?: string;
+  start?: StartRequest;
 }
 
 export interface MaterialToolRead {

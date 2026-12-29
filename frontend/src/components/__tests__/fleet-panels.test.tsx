@@ -18,7 +18,7 @@
 
 import { anEditingBase } from "@/test-support/factories";
 import "@testing-library/jest-dom/vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +29,7 @@ import {
   type FleetMaintenanceDeps,
   type FleetQueueDeps,
 } from "@/components/fleet-panels";
+import { localMinute, startTime } from "@/features/printers/start-schedule";
 import { defaultQueryApi, QueryApiProvider, type QueryApi } from "@/lib/queries";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import { clearLogin, retirePrivateSessionScope } from "@/lib/auth-store";
@@ -658,6 +659,118 @@ describe("FleetQueuePanel", () => {
         }),
       ),
     );
+  });
+
+  describe("a scheduled job", () => {
+    const start = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 8 * 3_600_000);
+    const scheduled = (overrides: Partial<PrintJobRead> = {}) =>
+      makeJob({
+        start_mode: "at_time",
+        scheduled_start_at: start.toISOString(),
+        ...overrides,
+      });
+
+    it("shows its start on the row", () => {
+      renderQueuePanel({ jobs: [scheduled(), makeJob({ id: 2 })] });
+
+      expect(screen.getAllByText(`Starts ${startTime(start)}`)).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: /Start .* now/ })).toHaveLength(1);
+    });
+
+    it("drops the schedule on Start now", async () => {
+      const job = scheduled();
+      updateJob.mockResolvedValue(job);
+      renderQueuePanel({ jobs: [job] });
+      await userEvent.click(screen.getByRole("button", { name: "Start bracket.gcode now" }));
+
+      expect(updateJob).toHaveBeenCalledWith(job.id, {
+        start: { mode: "asap" },
+        expected_updated_at: job.updated_at,
+      });
+    });
+
+    it("explains a missed latest start beside Start now", () => {
+      renderQueuePanel({
+        jobs: [
+          scheduled({
+            start_mode: "cheapest",
+            hold_reason: "start_window_missed",
+            scheduled_start_at: "2026-07-14T02:00:00Z",
+            latest_start_at: "2026-07-14T08:00:00Z",
+          }),
+        ],
+      });
+
+      expect(
+        screen.getByText("The latest start passed. Start it now or choose another time."),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: "Start bracket.gcode now" })).toBeEnabled();
+      expect(screen.queryByText(/^Starts/)).not.toBeInTheDocument();
+    });
+
+    it("starts the waiting copies of a batch from its heading", async () => {
+      updateJob.mockResolvedValue(makeJob());
+      renderQueuePanel({
+        jobs: [
+          scheduled({ id: 4, batch_id: 3, copy_index: 1 }),
+          scheduled({ id: 5, batch_id: 3, copy_index: 2 }),
+        ],
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Start batch #3 now" }));
+
+      expect(screen.queryByRole("button", { name: /Start bracket/ })).not.toBeInTheDocument();
+      expect(updateJob).toHaveBeenCalledExactlyOnceWith(
+        4,
+        expect.objectContaining({ start: { mode: "asap" } }),
+      );
+    });
+
+    it("keeps its start when an edit changes something else", async () => {
+      const job = scheduled({ scheduled_start_at: "2026-07-14T02:00:00Z" });
+      updateJob.mockResolvedValue(job);
+      renderQueuePanel({ jobs: [job] });
+      await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+      await userEvent.selectOptions(dialog.getByLabelText("Priority"), "rush");
+      await userEvent.click(dialog.getByRole("button", { name: "Save job" }));
+
+      expect(updateJob).toHaveBeenCalledWith(job.id, {
+        priority: "rush",
+        expected_updated_at: job.updated_at,
+      });
+    });
+
+    it("moves to another time from the edit dialog", async () => {
+      const job = scheduled({ batch_id: 3 });
+      updateJob.mockResolvedValue(job);
+      renderQueuePanel({ jobs: [job] });
+      await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+      const at = localMinute(new Date(start.getTime() + 3_600_000));
+      expect(dialog.getByLabelText("Start at")).toHaveValue(localMinute(start));
+      fireEvent.change(dialog.getByLabelText("Start at"), { target: { value: at } });
+      expect(
+        dialog.getByText("The start applies to every waiting copy of the batch."),
+      ).toBeVisible();
+      await userEvent.click(dialog.getByRole("button", { name: "Save job" }));
+
+      expect(updateJob).toHaveBeenCalledWith(job.id, {
+        start: { mode: "at_time", at: new Date(at).toISOString() },
+        expected_updated_at: job.updated_at,
+      });
+    });
+
+    it("will not save a past time", async () => {
+      renderQueuePanel({ jobs: [scheduled()] });
+      await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+      fireEvent.change(dialog.getByLabelText("Start at"), {
+        target: { value: "2020-01-01T00:00" },
+      });
+
+      expect(dialog.getByText("Choose a time in the future.")).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Save job" })).toBeDisabled();
+    });
   });
 
   it("limits manual destinations to printers the operator can schedule", async () => {

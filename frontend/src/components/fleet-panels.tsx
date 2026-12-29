@@ -1,4 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueueStartField } from "@/features/printers/start-field";
+import {
+  changesStart,
+  jobStartDraft,
+  newStartDraft,
+  type StartDraft,
+  upcomingStart,
+  useStartSchedule,
+  waitsForStart,
+} from "@/features/printers/start-schedule";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
 import { currentLocale } from "@/lib/locale";
@@ -75,7 +85,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
-import { QueueSection, WaitingJobs } from "./fleet-queue-rows";
+import { QueueSection, StartNowButton, WaitingJobs } from "./fleet-queue-rows";
 import { DURATION, useMountTransition } from "@printstash/ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
@@ -97,6 +107,7 @@ function drainReasonText(reason: string | null): string {
 }
 
 interface QueueEditDraft {
+  start: StartDraft;
   strategy: RoutingStrategy;
   printerId: string;
   priority: JobPriority;
@@ -108,6 +119,7 @@ interface QueueEditDraft {
 
 function editDraft(job: PrintJobRead): QueueEditDraft {
   return {
+    start: jobStartDraft(job),
     strategy: job.routing_strategy,
     printerId: job.printer_id == null ? "" : String(job.printer_id),
     priority: job.priority ?? "normal",
@@ -275,6 +287,7 @@ function FarmDispatchBoard({
                     <small>
                       {[
                         row.next_priority && knownUiText(row.next_priority),
+                        upcomingStart(row.next_start_at),
                         depth > 1 && uiText("{value1} queued", { value1: depth }),
                         next?.blocked_reason && knownUiText(next.blocked_reason),
                       ]
@@ -307,6 +320,7 @@ function queueSnapshot(jobs: PrintJobRead[]) {
   return { jobs, queued: jobs.filter((job) => job.state === "queued") };
 }
 
+const NO_START = newStartDraft();
 const NO_QUEUED_JOBS: PrintJobRead[] = [];
 
 export function FleetQueuePanel({
@@ -588,6 +602,22 @@ export function FleetQueuePanel({
     draftPrinter?.id === editTarget?.printer_id ? editTarget?.feed_assignment : undefined,
   );
 
+  const startChanged = !!draft && !!editTarget && changesStart(draft.start, editTarget);
+  const start = useStartSchedule({
+    draft: draft?.start ?? NO_START,
+    target:
+      editTarget && draft
+        ? {
+            fileId: editTarget.file_id,
+            plateIndex: draftPlate ?? null,
+            strategy: draft.strategy,
+            printerId: draftPrinter?.id ?? null,
+            targetGroup: draft.targetGroup.trim() || null,
+          }
+        : null,
+    unchanged: !startChanged,
+  });
+
   const editKey =
     editTarget && draft && editSession === sessionVersion
       ? JSON.stringify([
@@ -647,6 +677,7 @@ export function FleetQueuePanel({
     )
       return;
     if (draft.strategy === "manual" && !draftPrinter) return;
+    if (startChanged && !start.request) return;
     const payload: QueueJobUpdate = { expected_updated_at: editTarget.updated_at };
     const targetGroup = draft.targetGroup.trim() || null;
     const queuePosition = Math.max(1, Number(draft.queuePosition) || 1);
@@ -667,6 +698,7 @@ export function FleetQueuePanel({
     ) {
       payload.compatibility_policy = draft.compatibilityPolicy;
     }
+    if (startChanged && start.request) payload.start = start.request;
     if (queuePosition !== editTarget.queue_position) payload.queue_position = queuePosition;
     if (draftPrinter && feeds.assignments[draftPrinter.id]) {
       const assignment = feeds.assignments[draftPrinter.id];
@@ -730,6 +762,27 @@ export function FleetQueuePanel({
     const resolved = await mutate(resolveTarget.id, () => resolveJob(resolveTarget.id, resolution));
     if (resolved) setResolveTarget(null);
   }
+
+  const startNowAction = useCallback(
+    (job: PrintJobRead) => {
+      if (!waitsForStart(job)) return null;
+      return (
+        <StartNowButton
+          job={job}
+          disabled={busy === job.id}
+          onClick={() =>
+            void mutate(job.id, () =>
+              updateJob(job.id, {
+                start: { mode: "asap" },
+                expected_updated_at: job.updated_at,
+              }),
+            )
+          }
+        />
+      );
+    },
+    [busy, mutate, updateJob],
+  );
 
   const restoredReleaseAction = useCallback(
     (job: PrintJobRead) => {
@@ -949,6 +1002,7 @@ export function FleetQueuePanel({
                   loading={busy === editTarget.id}
                   disabled={
                     (draft.strategy === "manual" && !draftPrinter) ||
+                    start.problem !== null ||
                     !Number.isInteger(Number(draft.queuePosition)) ||
                     Number(draft.queuePosition) < 1 ||
                     feeds.loading ||
@@ -1019,6 +1073,16 @@ export function FleetQueuePanel({
                 <p className="text-sm text-warning">{queueHoldLabel(editTarget.hold_reason)}</p>
               )}
               {feeds.fields}
+              <div className="space-y-2 border-t border-border pt-4">
+                <QueueStartField
+                  draft={draft.start}
+                  schedule={start}
+                  onChange={(next) => setDraft({ ...draft, start: next })}
+                />
+                {startChanged && editTarget.batch_id != null && (
+                  <p className="text-sm text-muted-foreground">{uiText("fleet.start.batch")}</p>
+                )}
+              </div>
               <fieldset className="space-y-4 border-t border-border pt-4">
                 <legend className="pr-3 text-sm font-semibold">{uiText("Queue settings")}</legend>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -1123,6 +1187,7 @@ export function FleetQueuePanel({
                 actions={(job) =>
                   !canActOnFocus(job) ? null : job.state === "queued" ? (
                     <>
+                      {startNowAction(job)}
                       {restoredReleaseAction(job)}
                       {stockReviewAction(job)}
                       <Button variant="outline" size="sm" onClick={() => beginEdit(job)}>
@@ -1296,6 +1361,7 @@ export function FleetQueuePanel({
                   printerNames={printerNames}
                   busy={busy}
                   releaseAction={restoredReleaseAction}
+                  startAction={startNowAction}
                   stockAction={stockReviewAction}
                   mutate={mutate}
                   updateJob={updateJob}
