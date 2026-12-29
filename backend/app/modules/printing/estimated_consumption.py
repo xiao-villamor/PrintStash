@@ -10,16 +10,22 @@ inventory. The ``printing.spool_estimate`` Job then sends each receipt once. A
 print that stopped early pays for the filament its toolpath feeds up to the
 last layer, or for its progress when the toolpath cannot tell.
 
+When the AMS goes on with a tray nobody chose, each spool pays for the part it
+fed. That tray's spool is unknown, so its receipt waits until a person says
+which one was in it.
+
 A request whose answer was lost is never repeated. It stays for review.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 
-from printstash_core.gcode.layer_shares import shares_fed_by_layer
+from printstash_core.gcode.layer_shares import shares_fed_by_layers
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -43,7 +49,13 @@ from app.db.models.spool_consumption import SpoolConsumptionState as State
 from app.db.session import get_session_factory
 from app.modules.media.sliced_gcode import is_container, plate_requirements
 from app.modules.media.three_mf_preview import EmbeddedGcodeError, iter_plate_gcode
-from app.modules.printing import print_spools, spool_reservations, spoolman_editing
+from app.modules.printing import (
+    feed_changes,
+    print_spools,
+    spool_reservations,
+    spoolman_editing,
+)
+from app.modules.printing.feed_changes import RunPosition, Stretch
 from app.modules.printing.spoolman import SpoolmanClient, SpoolmanError
 from app.modules.storage.artifact_content import ArtifactContentError, resolve
 from app.modules.work.async_steps import run_async
@@ -63,24 +75,11 @@ ESTIMATING_PROVIDERS = frozenset({PrinterProvider.BAMBU_LAN})
 
 _FLIGHT = timedelta(seconds=30)
 _REQUEST_TIMEOUT_S = 10.0
+_LEAST_GRAMS = 0.01
 _WAITING = Reason.INTERRUPTED_BEFORE_DISPATCH
 
-
-@dataclass(frozen=True)
-class RunPosition:
-    """How far a print had got. A printer may forget both when it stops."""
-
-    progress: float
-    layer: int
-
-    @classmethod
-    def of(cls, job: PrintJob) -> RunPosition:
-        return cls(job.progress, job.external_current_layer or 0)
-
-    def furthest(self, other: RunPosition) -> RunPosition:
-        return RunPosition(
-            max(self.progress, other.progress), max(self.layer, other.layer)
-        )
+type _Span = dict[str, float | None]
+"""The planned grams of a tool and the layers between which one spool fed it."""
 
 
 def _writable(config: SystemConfig | None) -> bool:
@@ -92,26 +91,110 @@ def _writable(config: SystemConfig | None) -> bool:
     )
 
 
-def _planned_tools(session: Session, job: PrintJob) -> dict[int, dict[str, float]]:
-    """The planned grams of each filament, by the spool that feeds it."""
-    assert job.id is not None
-    if job.plate_index is None:
-        return {}
-    weights = {
-        need.tool_index: need.used_g
-        for need in plate_requirements(session, job.file_id, job.plate_index)[1]
-    }
+@dataclass(frozen=True)
+class _Planned:
+    spool_id: int
+    grams: float
+
+
+def _planned_tools(
+    session: Session, job: PrintJob, demands: Mapping[int, Decimal]
+) -> dict[int, _Planned] | None:
+    """The spool and the reserved grams of each filament.
+
+    ``None`` when the plan does not say how the spools share the filaments.
+    """
+    if job.id is None or job.plate_index is None:
+        return None
+    needs = plate_requirements(session, job.file_id, job.plate_index)[1]
+    weights = {need.tool_index: need.used_g for need in needs}
     plan = print_spools.spools_for_jobs(session, [job.id]).get(
         job.id, print_spools.EMPTY
     )
-    tools: dict[int, dict[str, float]] = {}
+    tools: dict[int, _Planned] = {}
+    totals: defaultdict[int, float] = defaultdict(float)
     for entry in plan.planned:
-        fed = weights if entry.tool_index is None else {entry.tool_index}
-        for tool in fed:
+        spool_id = entry.spool.spool_id
+        for tool in weights if entry.tool_index is None else (entry.tool_index,):
             grams = weights.get(tool)
-            if grams is not None:
-                tools.setdefault(entry.spool.spool_id, {})[str(tool)] = grams
-    return tools
+            if not grams:
+                return None
+            tools[tool] = _Planned(spool_id, grams)
+            totals[spool_id] += grams
+    if totals.keys() != demands.keys():
+        return None
+    return {
+        tool: _Planned(
+            planned.spool_id,
+            planned.grams * float(demands[planned.spool_id]) / totals[planned.spool_id],
+        )
+        for tool, planned in tools.items()
+    }
+
+
+_START = RunPosition(0.0, 0)
+
+
+@dataclass
+class _Owed:
+    grams: float = 0.0
+    spans: list[_Span] = field(default_factory=list)
+
+    def add(self, tool: int, grams: float, stretch: Stretch) -> None:
+        since = (stretch.since or _START).progress
+        until = stretch.until.progress if stretch.until else 1.0
+        self.grams += grams * max(until - since, 0.0)
+        self.spans.append(
+            {
+                "tool": tool,
+                "grams": grams,
+                "since": stretch.since.layer if stretch.since else None,
+                "until": stretch.until.layer if stretch.until else None,
+            }
+        )
+
+    @property
+    def spans_to_weigh(self) -> list[_Span] | None:
+        """The layers to read in the toolpath, when they can say more."""
+        bounds = [span[edge] for span in self.spans for edge in ("since", "until")]
+        known = [layer for layer in bounds if layer is not None]
+        return self.spans if known and all(known) else None
+
+
+type _Feed = tuple[int | None, str | None]
+"""A planned spool, or the tray nobody chose whose spool is unknown."""
+
+
+def _owed(
+    session: Session,
+    job: PrintJob,
+    demands: Mapping[int, Decimal],
+    end: RunPosition | None,
+) -> dict[_Feed, _Owed] | None:
+    """What each spool fed, or ``None`` when only a person can tell."""
+    assert job.id is not None
+    planned = _planned_tools(session, job, demands)
+    parts = feed_changes.stretches(session, job.id, (planned or {}).keys(), end)
+    if parts is None:
+        return None
+    if planned is None:
+        if feed_changes.took_over(session, job.id):
+            return None
+        part = end.progress if end else 1.0
+        return {
+            (spool, None): _Owed(float(grams) * part)
+            for spool, grams in demands.items()
+        }
+    owed: defaultdict[_Feed, _Owed] = defaultdict(_Owed)
+    for tool, filament in planned.items():
+        for stretch in parts[tool]:
+            feed: _Feed = (
+                (filament.spool_id, None)
+                if stretch.feed is None
+                else (None, stretch.feed)
+            )
+            owed[feed].add(tool, filament.grams, stretch)
+    return dict(owed)
 
 
 def stage(
@@ -148,18 +231,22 @@ def stage(
     demands = spool_reservations.unsettled_demands(session, production.id)
     if not demands:
         return
-    part, layer = 1.0, None
-    tools: dict[int, dict[str, float]] = {}
+    end = None
     if job.state is not PrintJobState.COMPLETED:
-        part = min(reached.progress, 1.0)
-        layer = reached.layer or None
-        if part <= 0 and layer is not None and job.external_total_layers:
-            part = min(layer / job.external_total_layers, 1.0)
-        if part <= 0:
+        end = reached
+        if end.progress <= 0 and end.layer and job.external_total_layers:
+            end = RunPosition(
+                min(end.layer / job.external_total_layers, 1.0), end.layer
+            )
+        if end.progress <= 0:
             return
-        if layer is not None:
-            tools = _planned_tools(session, job)
-    for spool_id, grams in demands.items():
+    owed = _owed(session, job, demands, end)
+    if owed is None:
+        return
+    for (spool_id, feed), debt in owed.items():
+        spans = debt.spans_to_weigh
+        if debt.grams <= 0 and spans is None:
+            continue
         session.add(
             SpoolConsumptionReceipt(
                 print_job_ref=job.id,
@@ -168,15 +255,15 @@ def stage(
                 printer_id=printer.id,
                 printer_name=printer.name,
                 spool_id=spool_id,
-                grams=float(grams) * part,
+                feed_key=feed,
+                grams=max(debt.grams, _LEAST_GRAMS),
                 basis=Basis.ESTIMATED,
-                stopped_layer=layer if spool_id in tools else None,
-                planned_tools_g=tools.get(spool_id),
+                fed_spans=spans,
                 spool_selection_target=job.spool_selection_target,
                 settings_epoch=edit.edit_epoch,
                 settings_version=edit.edit_version,
                 state=State.NEEDS_REVIEW,
-                reason=_WAITING,
+                reason=_WAITING if feed is None else Reason.SPOOL_NOT_CHOSEN,
                 finished_at=ensure_utc(job.finished_at).replace(tzinfo=None),
             )
         )
@@ -194,14 +281,14 @@ def _attempt_id(subject: str) -> int:
     return int(value)
 
 
-def _receipts(session: Session, attempt_id: int, reason: Reason):
+def _receipts(session: Session, attempt_id: int, *reasons: Reason):
     return session.exec(
         select(SpoolConsumptionReceipt)
         .where(
             SpoolConsumptionReceipt.production_attempt_id == attempt_id,
             SpoolConsumptionReceipt.basis == Basis.ESTIMATED,
             SpoolConsumptionReceipt.state == State.NEEDS_REVIEW,
-            SpoolConsumptionReceipt.reason == reason,
+            col(SpoolConsumptionReceipt.reason).in_(reasons),
         )
         .order_by(col(SpoolConsumptionReceipt.id))
         .with_for_update()
@@ -234,20 +321,38 @@ class SpoolEstimateSource:
 
 
 @dataclass(frozen=True)
-class _StoppedPrint:
+class _Toolpath:
     file: File
     plate_index: int
-    layer: int
+    layers: frozenset[int]
 
 
-def _stopped_print(session: Session, attempt_id: int) -> _StoppedPrint | None:
-    """The toolpath to read for a stopped print, if it is still the one it ran."""
-    receipt = next(
-        (row for row in _receipts(session, attempt_id, _WAITING) if row.stopped_layer),
-        None,
-    )
+def _unweighed(session: Session, attempt_id: int) -> list[SpoolConsumptionReceipt]:
+    return [
+        receipt
+        for receipt in _receipts(session, attempt_id, _WAITING, Reason.SPOOL_NOT_CHOSEN)
+        if receipt.fed_spans
+    ]
+
+
+def _bounds(receipt: SpoolConsumptionReceipt) -> set[int]:
+    return {
+        int(layer)
+        for span in receipt.fed_spans or ()
+        for layer in (span["since"], span["until"])
+        if layer is not None
+    }
+
+
+def _toolpath(session: Session, attempt_id: int) -> _Toolpath | None:
+    """The toolpath that tells what each spool fed, if it is still the one it ran."""
+    layers = {
+        layer
+        for receipt in _unweighed(session, attempt_id)
+        for layer in _bounds(receipt)
+    }
     production = session.get(ProductionAttempt, attempt_id)
-    if receipt is None or receipt.stopped_layer is None or production is None:
+    if not layers or production is None:
         return None
     file = session.get(File, production.file_id)
     if (
@@ -258,48 +363,60 @@ def _stopped_print(session: Session, attempt_id: int) -> _StoppedPrint | None:
     ):
         return None
     session.expunge(file)
-    return _StoppedPrint(file, production.plate_index, receipt.stopped_layer)
+    return _Toolpath(file, production.plate_index, frozenset(layers))
 
 
-def _fed_shares(stopped: _StoppedPrint) -> dict[int, float]:
+def _fed_shares(toolpath: _Toolpath) -> dict[int, dict[int, float]]:
     try:
-        with resolve(stopped.file).materialize() as path:
-            return shares_fed_by_layer(
-                iter_plate_gcode(path, stopped.plate_index), stopped.layer
+        with resolve(toolpath.file).materialize() as path:
+            return shares_fed_by_layers(
+                iter_plate_gcode(path, toolpath.plate_index), toolpath.layers
             )
     except (ArtifactContentError, EmbeddedGcodeError, ValueError) as error:
         logger.info(
-            "The toolpath of file %s cannot weigh a stopped print (%s)",
-            stopped.file.id,
+            "The toolpath of file %s cannot weigh a print (%s)",
+            toolpath.file.id,
             type(error).__name__,
         )
         return {}
 
 
 def _weigh(
-    tools: Mapping[str, float] | None, shares: Mapping[int, float]
+    spans: Sequence[_Span], shares: Mapping[int, Mapping[int, float]]
 ) -> float | None:
-    if not tools or any(int(tool) not in shares for tool in tools):
-        return None
-    return sum(grams * shares[int(tool)] for tool, grams in tools.items())
+    total = 0.0
+    for span in spans:
+        tool, grams = span["tool"], span["grams"]
+        assert tool is not None and grams is not None
+        reached = []
+        for layer, unbounded in ((span["since"], 0.0), (span["until"], 1.0)):
+            share = (
+                unbounded
+                if layer is None
+                else shares.get(int(layer), {}).get(int(tool))
+            )
+            if share is None:
+                return None
+            reached.append(share)
+        total += grams * max(reached[1] - reached[0], 0.0)
+    return total
 
 
-def _weigh_stopped_print(attempt_id: int) -> None:
-    """Replace the progress estimate of a stopped print with its toolpath's."""
+def _weigh_print(attempt_id: int) -> None:
+    """Replace the estimates made from progress with the toolpath's own."""
     with get_session_factory().scoped_session() as session:
-        stopped = _stopped_print(session, attempt_id)
-    if stopped is None:
+        toolpath = _toolpath(session, attempt_id)
+    if toolpath is None:
         return
-    shares = _fed_shares(stopped)
-    if not shares:
-        return
+    shares = _fed_shares(toolpath)
     with get_session_factory().scoped_session() as session:
         spool_reservations.lock_stock(session)
-        for receipt in _receipts(session, attempt_id, _WAITING):
-            grams = _weigh(receipt.planned_tools_g, shares)
-            if grams is None:
+        receipts = _unweighed(session, attempt_id)
+        weights = [_weigh(receipt.fed_spans or (), shares) for receipt in receipts]
+        for receipt, grams in zip(receipts, weights, strict=True):
+            receipt.fed_spans = None
+            if None in weights or grams is None:
                 continue
-            receipt.stopped_layer = None
             if grams <= 0:
                 session.delete(receipt)
                 continue
@@ -321,9 +438,14 @@ class _Charge:
     api_key: str | None
 
 
-def _waiting_spools(attempt_id: int) -> list[int]:
+def _waiting(attempt_id: int) -> list[tuple[int, int]]:
+    """The receipts to send, each with its spool."""
     with get_session_factory().scoped_session() as session:
-        return [row.spool_id for row in _receipts(session, attempt_id, _WAITING)]
+        return [
+            (row.id, row.spool_id)
+            for row in _receipts(session, attempt_id, _WAITING)
+            if row.id is not None and row.spool_id is not None
+        ]
 
 
 def _refusal(session: Session, receipt: SpoolConsumptionReceipt) -> Reason | None:
@@ -342,7 +464,7 @@ def _refusal(session: Session, receipt: SpoolConsumptionReceipt) -> Reason | Non
     return None
 
 
-def _claim(attempt_id: int, spool_id: int) -> _Charge | None:
+def _claim(attempt_id: int, receipt_id: int, spool_id: int) -> _Charge | None:
     """Commit to sending one receipt. From here on it is never sent again."""
     with get_session_factory().scoped_session() as session:
         spool_reservations.lock_stock(session)
@@ -350,13 +472,13 @@ def _claim(attempt_id: int, spool_id: int) -> _Charge | None:
             (
                 row
                 for row in _receipts(session, attempt_id, _WAITING)
-                if row.spool_id == spool_id
+                if row.id == receipt_id and row.spool_id == spool_id
             ),
             None,
         )
         if receipt is None:
             return None
-        assert receipt.id is not None and receipt.grams is not None
+        assert receipt.grams is not None
         assert receipt.spool_selection_target is not None
         receipt.edit_version += 1
         refusal = _refusal(session, receipt)
@@ -374,7 +496,7 @@ def _claim(attempt_id: int, spool_id: int) -> _Charge | None:
         receipt.dispatch_started_at = now
         receipt.flight_until = now + _FLIGHT
         charge = _Charge(
-            receipt.id,
+            receipt_id,
             receipt.edit_version,
             receipt.spool_selection_target,
             spool_id,
@@ -433,13 +555,13 @@ def _charge(ctx: JobContext) -> None:
     the claim uses up the only request that spool gets.
     """
     attempt_id = _attempt_id(ctx.subject_key)
-    _weigh_stopped_print(attempt_id)
+    _weigh_print(attempt_id)
     charged = 0
-    for spool_id in _waiting_spools(attempt_id):
+    for receipt_id, spool_id in _waiting(attempt_id):
         client = _current_client()
         if client is not None:
             run_async(client.get_spool(spool_id))
-        charge = _claim(attempt_id, spool_id)
+        charge = _claim(attempt_id, receipt_id, spool_id)
         if charge is None:
             continue
         sender = SpoolmanClient(

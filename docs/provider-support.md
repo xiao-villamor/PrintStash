@@ -484,9 +484,18 @@ Bambu Studio, or with an unknown weight, deducts nothing.
 - A print that stopped without reporting progress or a layer deducts nothing.
   Settle it in [Review accounting](#account-for-a-finished-print).
 
-If the AMS switches to a backup spool by itself, the whole weight still goes to
-the spool you chose. Correct both spools in Spoolman. The same goes for any
-estimate you want to change after Spoolman confirmed it.
+When a spool runs out and the AMS goes on with a backup tray, the spool you
+chose pays only for the part it fed. PrintStash cannot know which spool is in the
+other tray, so that part waits in **Settings → Spoolman → Consumption to
+review**. Open it, pick the spool and select **Deduct**.
+
+If nobody can tell which filament moved to that tray, nothing is deducted and the
+print waits in Review accounting. Printers that
+[cannot take a feed assignment](#bambu-lab-models) do not say which tray
+feeds, so the spool you chose pays for the whole print. The change of tray was
+tested on an emulator, not on a real AMS.
+
+Correct an estimate that Spoolman already confirmed in Spoolman itself.
 
 If Spoolman does not answer before the request, PrintStash tries again for a
 short time and then leaves the receipt for review. You can retry it from the

@@ -11,7 +11,10 @@ from sqlmodel import Session
 
 from alembic import command
 from app.db.models import JobKind
-from app.db.models.spool_consumption import SpoolConsumptionBasis
+from app.db.models.spool_consumption import (
+    SpoolConsumptionBasis,
+    SpoolConsumptionReason,
+)
 from tests.factories import build_job
 from tests.factories.ops import build_spool_consumption_receipt
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
@@ -69,15 +72,30 @@ class TestEstimatedSpoolUseMigration:
         assert before
         assert _rows(engine, triggers) == before
 
-    def test_upgrade_refuses_a_layer_on_a_measurement(self, migrated) -> None:
+    @pytest.mark.parametrize(
+        "change", ["spool_id = NULL", "feed_key = 'ams:0:1'", "fed_spans = '[]'"]
+    )
+    def test_upgrade_refuses_an_unknown_tray_on_a_measurement(
+        self, migrated, change: str
+    ) -> None:
         config, engine = migrated
         with engine.begin() as connection:
             connection.execute(text(OLD_RECEIPT))
         command.upgrade(config, AFTER)
 
         with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(text(f"UPDATE spool_consumption_receipts SET {change}"))
+
+    def test_a_downgraded_receipt_needs_its_spool_again(self, migrated) -> None:
+        config, engine = migrated
+        with engine.begin() as connection:
+            connection.execute(text(OLD_RECEIPT))
+        command.upgrade(config, AFTER)
+        command.downgrade(config, BEFORE)
+
+        with pytest.raises(IntegrityError), engine.begin() as connection:
             connection.execute(
-                text("UPDATE spool_consumption_receipts SET stopped_layer = 3")
+                text("UPDATE spool_consumption_receipts SET spool_id = NULL")
             )
 
     def test_downgrade_drops_only_the_estimates(self, migrated) -> None:
@@ -92,6 +110,15 @@ class TestEstimatedSpoolUseMigration:
                 1,
                 finished_at=FINISHED,
                 spool_id=8,
+                basis=SpoolConsumptionBasis.ESTIMATED,
+            )
+            build_spool_consumption_receipt(
+                session,
+                1,
+                finished_at=FINISHED,
+                spool_id=None,
+                feed_key="ams:0:1",
+                reason=SpoolConsumptionReason.SPOOL_NOT_CHOSEN,
                 basis=SpoolConsumptionBasis.ESTIMATED,
             )
             build_job(session, kind=JobKind.PRINTING_SPOOL_ESTIMATE)

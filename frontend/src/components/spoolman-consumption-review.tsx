@@ -2,10 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SettingsCard, SettingsEmptyRow, SettingsStatus } from "@/components/settings-card";
 import { SETTINGS_FIELD } from "@/components/settings-controls";
+import { ReceiptSpool, type ChargedSpool } from "@/components/spoolman-receipt-spool";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
 import { RadioOption } from "@/components/ui/radio-option";
+import { feedLabel } from "@/features/printers/slot-banks";
 import { parseApiError } from "@/lib/errors";
 import { formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -63,6 +65,12 @@ function isDenied(status: number): boolean {
 function ReceiptFacts({ receipt }: { receipt: SpoolmanConsumptionReceipt }) {
   const locale = useUiLocale();
   const date = parseApiInstant(receipt.finished_at);
+  const grams = formatNumber(receipt.grams, {
+    style: "unit",
+    unit: "gram",
+    unitDisplay: "short",
+    maximumFractionDigits: 2,
+  });
   return (
     <div className="min-w-0 space-y-0.5">
       <p className="font-medium">
@@ -72,15 +80,15 @@ function ReceiptFacts({ receipt }: { receipt: SpoolmanConsumptionReceipt }) {
         })}
       </p>
       <p className="text-xs text-muted-foreground">
-        {uiText(receiptAmounts[receipt.basis], {
-          spool: formatNumber(receipt.spool_id, { useGrouping: false }),
-          grams: formatNumber(receipt.grams, {
-            style: "unit",
-            unit: "gram",
-            unitDisplay: "short",
-            maximumFractionDigits: 2,
-          }),
-        })}
+        {receipt.spool_id === null
+          ? uiText("spoolman.review.estimatedTray", {
+              tray: feedLabel(receipt.feed_key ?? ""),
+              grams,
+            })
+          : uiText(receiptAmounts[receipt.basis], {
+              spool: formatNumber(receipt.spool_id, { useGrouping: false }),
+              grams,
+            })}
         {date && (
           <>
             {" · "}
@@ -94,6 +102,51 @@ function ReceiptFacts({ receipt }: { receipt: SpoolmanConsumptionReceipt }) {
       </p>
       <p className="text-xs text-muted-foreground">{spoolmanConsumptionReason(receipt.reason)}</p>
     </div>
+  );
+}
+
+type Answer = SpoolmanConsumptionResolution | "charge";
+
+function ReceiptAnswers({
+  choice,
+  onChoose,
+  spool,
+  onSpool,
+  unknownSpool,
+  disabled,
+}: {
+  choice: Answer | null;
+  onChoose: (answer: Answer) => void;
+  spool: ChargedSpool | null;
+  onSpool: (spool: ChargedSpool | null) => void;
+  unknownSpool: boolean;
+  disabled: boolean;
+}) {
+  const name = useId();
+  return (
+    <fieldset disabled={disabled} className="space-y-0.5">
+      <legend className="mb-1 text-sm font-medium">
+        {uiText(unknownSpool ? "spoolman.review.trayChoice" : "spoolman.review.choice")}
+      </legend>
+      {unknownSpool && (
+        <RadioOption name={name} checked={choice === "charge"} onChange={() => onChoose("charge")}>
+          {uiText("spoolman.review.charge")}
+        </RadioOption>
+      )}
+      {unknownSpool && choice === "charge" && (
+        <ReceiptSpool value={spool} onChange={onSpool} disabled={disabled} />
+      )}
+      {resolutionChoices.map((option) => (
+        <RadioOption
+          key={option}
+          name={name}
+          checked={choice === option}
+          onChange={() => onChoose(option)}
+        >
+          {uiText(resolutionLabels[option])}
+        </RadioOption>
+      ))}
+    </fieldset>
   );
 }
 
@@ -112,10 +165,10 @@ function ReceiptReviewDialog({
   onResolved: (receipt: SpoolmanConsumptionReceipt) => void;
   onHistoryChanged: () => void;
 }) {
-  const choiceName = useId();
   const query = useQuery(spoolmanConsumptionReceiptOptions(session, receiptId));
   const command = useSpoolmanReceiptResolution(session);
-  const [resolution, setResolution] = useState<SpoolmanConsumptionResolution | null>(null);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [spool, setSpool] = useState<ChargedSpool | null>(null);
   const [busy, setBusy] = useState(false);
   const [needsLatest, setNeedsLatest] = useState(false);
   const [notice, setNotice] = useState<"checked" | "failed" | "historyChanged" | null>(null);
@@ -125,6 +178,8 @@ function ReceiptReviewDialog({
   const queryStatus = parseApiError(query.error).status;
   const denied = isDenied(queryStatus);
   const receipt = query.isError || notice === "historyChanged" ? undefined : query.data;
+  const unknownSpool = receipt?.reason === "spool_not_chosen";
+  const choice = answer ?? (unknownSpool ? "charge" : null);
   const canSubmit = receipt?.can_reconcile && !needsLatest && !query.isFetching && !busy;
 
   useEffect(() => {
@@ -144,7 +199,7 @@ function ReceiptReviewDialog({
     if (previous && row.edit_epoch !== previous.edit_epoch) {
       // The same numeric ID may refer to a different attempt after restoration.
       // Make the operator reopen it from a freshly read list before editing.
-      setResolution(null);
+      setAnswer(null);
       setNotice("historyChanged");
       onHistoryChanged();
       return;
@@ -169,18 +224,25 @@ function ReceiptReviewDialog({
       return;
     }
     attempted.current = null;
+    if (row.reason !== "spool_not_chosen")
+      setAnswer((current) => (current === "charge" ? null : current));
     setNeedsLatest(false);
     setNotice("checked");
   }
 
   async function submit() {
-    if (!receipt || !resolution || !canSubmit || pendingCommand.current) return;
+    if (!receipt || !choice || !canSubmit || pendingCommand.current) return;
+    if (choice === "charge" && !spool) return;
     pendingCommand.current = true;
     attempted.current = { edit_epoch: receipt.edit_epoch, edit_version: receipt.edit_version };
     setBusy(true);
     setNotice(null);
     try {
-      const saved = await command.resolve(receipt, resolution);
+      const saved =
+        choice !== "charge"
+          ? await command.resolve(receipt, choice)
+          : spool && (await command.charge(receipt, spool));
+      if (!saved) return;
       if (session === getSessionVersion()) onResolved(saved);
     } catch (error) {
       if (session !== getSessionVersion()) return;
@@ -210,7 +272,9 @@ function ReceiptReviewDialog({
       dismissible={!busy}
       variant="confirmation"
       title={uiText("spoolman.review.dialog")}
-      description={uiText("spoolman.review.localOnly")}
+      description={uiText(
+        choice === "charge" ? "spoolman.review.chargeHelp" : "spoolman.review.localOnly",
+      )}
       footer={
         <>
           <Button variant="outline" disabled={busy} onClick={onClose} data-autofocus="">
@@ -218,11 +282,11 @@ function ReceiptReviewDialog({
           </Button>
           {receipt?.can_reconcile && (
             <Button
-              disabled={!resolution || !canSubmit}
+              disabled={!choice || (choice === "charge" && !spool) || !canSubmit}
               loading={busy}
               onClick={() => void submit()}
             >
-              {uiText("spoolman.review.record")}
+              {uiText(choice === "charge" ? "spoolman.review.deduct" : "spoolman.review.record")}
             </Button>
           )}
         </>
@@ -245,7 +309,9 @@ function ReceiptReviewDialog({
               <p>{uiText(resolutionLabels[receipt.resolution])}</p>
             ) : (
               <>
-                <p className="text-sm">{uiText(effectInstructions[receipt.effect])}</p>
+                {!unknownSpool && (
+                  <p className="text-sm">{uiText(effectInstructions[receipt.effect])}</p>
+                )}
                 {!receipt.target_matches_current && (
                   <p className="text-sm">{uiText("spoolman.review.originalTarget")}</p>
                 )}
@@ -269,21 +335,14 @@ function ReceiptReviewDialog({
               </div>
             ) : null}
             {receipt.can_reconcile && (
-              <fieldset disabled={!canSubmit} className="space-y-0.5">
-                <legend className="mb-1 text-sm font-medium">
-                  {uiText("spoolman.review.choice")}
-                </legend>
-                {resolutionChoices.map((choice) => (
-                  <RadioOption
-                    key={choice}
-                    name={choiceName}
-                    checked={resolution === choice}
-                    onChange={() => setResolution(choice)}
-                  >
-                    {uiText(resolutionLabels[choice])}
-                  </RadioOption>
-                ))}
-              </fieldset>
+              <ReceiptAnswers
+                choice={choice}
+                onChoose={setAnswer}
+                spool={spool}
+                onSpool={setSpool}
+                unknownSpool={unknownSpool}
+                disabled={!canSubmit}
+              />
             )}
           </>
         )}
@@ -310,6 +369,15 @@ function ReceiptReviewDialog({
       </div>
     </Modal>
   );
+}
+
+function settledMessage({ resolution, spool_id }: SpoolmanConsumptionReceipt): string | null {
+  if (resolution)
+    return uiText("spoolman.review.saved", { resolution: uiText(resolutionLabels[resolution]) });
+  if (spool_id === null) return null;
+  return uiText("spoolman.review.deducting", {
+    spool: formatNumber(spool_id, { useGrouping: false }),
+  });
 }
 
 function ReceiptList({
@@ -385,7 +453,7 @@ function ConsumptionReview({ session }: { session: number }) {
   const query = useSpoolmanConsumption(session, filter);
   const denied = refused || isDenied(parseApiError(query.error).status);
   const receipts = denied ? undefined : query.data?.pages.flatMap((page) => page.items);
-  const resolution = settled?.resolution;
+  const outcome = settled && settledMessage(settled);
 
   useEffect(() => {
     if (settled && !denied) focusStatus.current?.focus({ preventScroll: true });
@@ -425,9 +493,9 @@ function ConsumptionReview({ session }: { session: number }) {
       }
     >
       <div className="space-y-2" aria-busy={query.isFetching}>
-        {!denied && resolution && (
+        {!denied && outcome && (
           <p ref={focusStatus} tabIndex={-1} role="status" className="py-2 text-sm text-foreground">
-            {uiText("spoolman.review.saved", { resolution: uiText(resolutionLabels[resolution]) })}
+            {outcome}
           </p>
         )}
         {query.isPending && !denied && (

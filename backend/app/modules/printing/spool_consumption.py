@@ -618,6 +618,7 @@ def _claim(
                 session.delete(receipt)
                 session.commit()
             return None
+        assert receipt.spool_id is not None
         now = utcnow()
         reason, instance_id = _decision(
             completion.measured.start.observation, observation, receipt.spool_id

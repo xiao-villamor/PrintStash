@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { numberFormat } from "@printstash/domain/format";
-import { amsTrayName } from "@/features/printers/slot-banks";
+import { feedLabel } from "@/features/printers/slot-banks";
 import { spoolIdentityLabel, spoolLocationLabel } from "@/features/printers/spool-display";
 import type { ApiError } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
@@ -86,12 +86,6 @@ export function ReservationStockLine({ stock }: { stock: ReservationStock }) {
       ))}
     </dl>
   );
-}
-
-function feedLabel(key: string) {
-  if (key === "external") return uiText("External spool");
-  const ams = /^ams:(\d+):(\d+)$/.exec(key);
-  return ams ? `AMS ${amsTrayName(ams[1], ams[2])}` : key;
 }
 
 const releaseBlockerMessages = {

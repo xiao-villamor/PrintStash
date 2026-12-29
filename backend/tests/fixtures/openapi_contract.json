@@ -45597,6 +45597,17 @@
             "title": "Effect",
             "type": "string"
           },
+          "feed_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Key"
+          },
           "finished_at": {
             "format": "date-time",
             "title": "Finished At",
@@ -45660,8 +45671,15 @@
             "title": "Resolved At"
           },
           "spool_id": {
-            "title": "Spool Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Id"
           },
           "state": {
             "enum": [
@@ -45685,6 +45703,7 @@
           "printer_id",
           "printer_name",
           "spool_id",
+          "feed_key",
           "grams",
           "basis",
           "state",
@@ -45722,6 +45741,7 @@
           "spool_selection_target_changed",
           "attempt_unverified",
           "attempt_identity_collision",
+          "spool_not_chosen",
           "interrupted_before_dispatch",
           "dispatch_outcome_unknown",
           "applied"
@@ -45750,6 +45770,29 @@
         ],
         "title": "SpoolConsumptionResolution",
         "type": "string"
+      },
+      "SpoolConsumptionSpool": {
+        "additionalProperties": false,
+        "description": "The spool that was in a tray nobody chose for the print.",
+        "properties": {
+          "spool_id": {
+            "minimum": 1.0,
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_selection_target": {
+            "maxLength": 70,
+            "minLength": 1,
+            "title": "Spool Selection Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spool_id",
+          "spool_selection_target"
+        ],
+        "title": "SpoolConsumptionSpool",
+        "type": "object"
       },
       "SpoolOwnershipRead": {
         "properties": {
@@ -90414,6 +90457,99 @@
           }
         ],
         "summary": "Reconcile Receipt",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/consumption-receipts/{receipt_id}/spool": {
+      "post": {
+        "operationId": "choose_receipt_spool_api_v1_spoolman_consumption_receipts__receipt_id__spool_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolConsumptionSpool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolConsumptionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Choose Receipt Spool",
         "tags": [
           "spoolman"
         ]

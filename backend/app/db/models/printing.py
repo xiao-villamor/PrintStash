@@ -33,6 +33,7 @@ from .types import (
     CompatibilityPolicy,
     DispatchResolution,
     FailureCategory,
+    FeedChangeKind,
     FeedHoldReason,
     JobPriority,
     MaterialSlotState,
@@ -791,6 +792,33 @@ class PrintJobFeedAssignment(SQLModel, table=True):
     spool_replaced: bool = False
     assigned_by: int = Field(foreign_key="users.id")
     assigned_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrintJobFeedChange(SQLModel, table=True):
+    """A tray nobody chose that began to feed a print, and where in the print."""
+
+    __tablename__ = "print_job_feed_changes"
+    __table_args__ = (
+        enum_check("kind", FeedChangeKind),
+        CheckConstraint(
+            "(kind = 'takeover') = (from_slot IS NOT NULL)", name="takeover_source"
+        ),
+    )
+
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    sequence: int = Field(primary_key=True)
+    kind: FeedChangeKind = Field(
+        sa_column=Column(EnumText(FeedChangeKind), nullable=False)
+    )
+    from_slot: str | None = Field(default=None, max_length=64)
+    to_slot: str = Field(max_length=64)
+    progress: float
+    layer: int
+    observed_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrintJobStartOption(SQLModel, table=True):

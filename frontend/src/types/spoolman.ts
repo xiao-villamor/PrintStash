@@ -91,6 +91,7 @@ export type SpoolmanConsumptionReason =
   | "spool_mismatch"
   | "attempt_unverified"
   | "attempt_identity_collision"
+  | "spool_not_chosen"
   | "interrupted_before_dispatch"
   | "dispatch_outcome_unknown"
   | "spool_selection_unverified"
@@ -109,7 +110,8 @@ export interface SpoolmanConsumptionReceipt extends EditingBase {
   print_job_id: number;
   printer_id: number;
   printer_name: string;
-  spool_id: number;
+  spool_id: number | null;
+  feed_key: string | null;
   grams: number;
   basis: "measured" | "estimated";
   state: "applied" | "needs_review" | "reconciled";

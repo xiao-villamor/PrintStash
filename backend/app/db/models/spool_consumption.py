@@ -47,6 +47,7 @@ class SpoolConsumptionReason(StrEnum):
     SPOOL_SELECTION_TARGET_CHANGED = "spool_selection_target_changed"
     ATTEMPT_UNVERIFIED = "attempt_unverified"
     ATTEMPT_IDENTITY_COLLISION = "attempt_identity_collision"
+    SPOOL_NOT_CHOSEN = "spool_not_chosen"
     INTERRUPTED_BEFORE_DISPATCH = "interrupted_before_dispatch"
     DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
     APPLIED = "applied"
@@ -66,9 +67,10 @@ class SpoolConsumptionBasis(StrEnum):
     ESTIMATED = "estimated"
     """The slicer's weight, for a printer that measures nothing. One per spool.
 
-    It belongs to one execution of its job. For a print that stopped early it
-    keeps the last layer and the planned grams of each filament the spool feeds,
-    until its grams are worked out from the toolpath.
+    It belongs to one execution of its job. ``fed_spans`` keeps the planned grams
+    of each filament with the layers this spool fed, until its grams are worked
+    out from the toolpath. ``feed_key`` names a tray nobody chose for the print.
+    Its spool is unknown until a person says which one was in it.
     """
 
 
@@ -86,14 +88,28 @@ class SpoolConsumptionReceipt(SQLModel, table=True):
             sqlite_where=text("basis = 'measured'"),
             postgresql_where=text("basis = 'measured'"),
         ),
+        Index(
+            "uq_spool_consumption_estimate",
+            "production_attempt_id",
+            "spool_id",
+            unique=True,
+            sqlite_where=text("feed_key IS NULL"),
+            postgresql_where=text("feed_key IS NULL"),
+        ),
         UniqueConstraint(
-            "production_attempt_id", "spool_id", name="uq_spool_consumption_estimate"
+            "production_attempt_id", "feed_key", name="uq_spool_consumption_feed"
         ),
         UniqueConstraint("physical_key", name="uq_spool_consumption_physical_key"),
         CheckConstraint("spool_id > 0", name="spool_positive"),
         CheckConstraint(
-            "stopped_layer IS NULL OR (stopped_layer > 0 AND basis = 'estimated')",
-            name="stopped_layer",
+            "basis = 'estimated' OR (feed_key IS NULL AND fed_spans IS NULL)",
+            name="estimated_feed",
+        ),
+        CheckConstraint(
+            "(spool_id IS NOT NULL AND reason <> 'spool_not_chosen')"
+            " OR (spool_id IS NULL AND feed_key IS NOT NULL"
+            " AND state <> 'applied' AND dispatch_started_at IS NULL)",
+            name="spool_known",
         ),
         CheckConstraint("grams IS NULL OR grams > 0", name="grams_positive"),
         CheckConstraint(
@@ -145,13 +161,13 @@ class SpoolConsumptionReceipt(SQLModel, table=True):
     production_attempt_id: int | None = Field(
         default=None, foreign_key="production_attempts.id", ondelete="SET NULL"
     )
-    stopped_layer: int | None = None
-    planned_tools_g: dict[str, float] | None = Field(
+    feed_key: str | None = Field(default=None, max_length=64)
+    fed_spans: list[dict[str, float | None]] | None = Field(
         default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
     )
     printer_id: int
     printer_name: str = Field(max_length=128)
-    spool_id: int
+    spool_id: int | None = None
     grams: float | None = None
     observed_diameter_mm: float | None = None
     observed_density_g_cm3: float | None = None

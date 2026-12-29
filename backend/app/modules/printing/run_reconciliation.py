@@ -47,6 +47,7 @@ from app.modules.printing import (
     estimated_consumption,
     failure_categories,
     feed_assignments,
+    feed_changes,
     finish_photos,
     history_sync,
     needs_you,
@@ -735,7 +736,7 @@ def _apply_report(
     new_state = _JOB_STATES.get(report.state, job.state)
     if new_state in _FINISHED_JOB_STATES:
         dispatch_leases.lock_stock_settlement(session, [job])
-    reached = estimated_consumption.RunPosition.of(job)
+    reached = feed_changes.RunPosition.of(job)
     changed = _fill_reported_fields(job, print_stats)
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
@@ -745,6 +746,7 @@ def _apply_report(
     if was_printing and new_state is PrintJobState.PAUSED:
         needs_you.paused(session, job, print_stats, asked=pause_asked)
     changed |= _advance_progress(job, new_state, progress)
+    changed |= feed_changes.observe(session, job, print_stats)
     just_finished = new_state in _FINISHED_JOB_STATES and job.finished_at is None
     if just_finished:
         changed = True
@@ -786,7 +788,7 @@ def _apply_report(
             just_finished=just_finished,
             receipt_id=consumption.receipt_id if consumption else None,
             watched_live=watched_live,
-            reached=reached.furthest(estimated_consumption.RunPosition.of(job)),
+            reached=reached.furthest(feed_changes.RunPosition.of(job)),
         )
         session.commit()
         if just_finished:
@@ -1019,7 +1021,7 @@ def _record_change(
     just_finished: bool,
     receipt_id: int | None,
     watched_live: bool,
-    reached: estimated_consumption.RunPosition,
+    reached: feed_changes.RunPosition,
 ) -> None:
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()

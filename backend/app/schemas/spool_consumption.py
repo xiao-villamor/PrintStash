@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models.spool_consumption import (
     SpoolConsumptionBasis,
@@ -47,7 +47,8 @@ class SpoolConsumptionRead(EditingBase):
     print_job_id: int
     printer_id: int
     printer_name: str
-    spool_id: int
+    spool_id: int | None
+    feed_key: str | None
     grams: float
     basis: SpoolConsumptionBasis
     state: Literal["applied", "needs_review", "reconciled"]
@@ -64,6 +65,14 @@ class SpoolConsumptionRead(EditingBase):
 class SpoolConsumptionPage(BaseModel):
     items: list[SpoolConsumptionRead]
     next_cursor: str | None
+
+
+class SpoolConsumptionSpool(BaseModel):
+    """The spool that was in a tray nobody chose for the print."""
+
+    model_config = ConfigDict(extra="forbid")
+    spool_id: int = Field(ge=1)
+    spool_selection_target: str = Field(min_length=1, max_length=70)
 
 
 class SpoolConsumptionReconcile(BaseModel):

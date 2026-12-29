@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 
 _MAX_LINE_BYTES = 64 * 1024
 _MAX_TOOL = 63
@@ -31,17 +31,19 @@ def _lines(chunks: Iterable[bytes]) -> Iterator[bytes]:
         yield held
 
 
-def shares_fed_by_layer(
-    chunks: Iterable[bytes], stopped_layer: int
-) -> dict[int, float]:
-    """The part of each tool's filament fed once ``stopped_layer`` is complete.
+def shares_fed_by_layers(
+    chunks: Iterable[bytes], layers: Collection[int]
+) -> dict[int, dict[int, float]]:
+    """The part of each tool's filament fed once each of ``layers`` is complete.
 
-    Layers count from one, as the printer reports them. The result has only the
-    tools that feed filament. It is empty when the toolpath has no layer marks
-    or never reaches that layer, because then the layer says nothing.
+    Layers count from one, as the printer reports them. Every answer has the
+    tools that feed filament and no others. A layer the toolpath never reaches
+    has no answer, and none has one when the toolpath marks no layers, because
+    then the layer says nothing.
     """
     fed: defaultdict[int, float] = defaultdict(float)
-    at_stop: dict[int, float] | None = None
+    at_layer: dict[int, dict[int, float]] = {}
+    waiting = sorted(layers, reverse=True)
     layer = tool = 0
     position = 0.0
     absolute = True
@@ -67,13 +69,15 @@ def shares_fed_by_layer(
             layer += 1
         else:
             continue
-        if layer > stopped_layer and at_stop is None:
-            at_stop = dict(fed)
-    if layer < stopped_layer or layer == 0:
-        return {}
-    stop = fed if at_stop is None else at_stop
+        while waiting and layer > waiting[-1]:
+            at_layer[waiting.pop()] = dict(fed)
+    if layer > 0 and layer in waiting:
+        at_layer[layer] = dict(fed)
     return {
-        index: min(max(stop.get(index, 0.0) / total, 0.0), 1.0)
-        for index, total in fed.items()
-        if total > 0
+        reached: {
+            index: min(max(partial.get(index, 0.0) / total, 0.0), 1.0)
+            for index, total in fed.items()
+            if total > 0
+        }
+        for reached, partial in at_layer.items()
     }

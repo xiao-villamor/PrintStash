@@ -99,19 +99,18 @@ export function useSpoolmanReceiptResolution(session: number) {
     void client.invalidateQueries({ queryKey: key });
   }
 
-  async function resolve(
+  async function send(
     receipt: SpoolmanConsumptionReceipt,
-    resolution: SpoolmanConsumptionResolution,
+    write: (options: {
+      base: EditingBase;
+      signal: AbortSignal;
+    }) => Promise<SpoolmanConsumptionReceipt>,
   ) {
     requireSessionVersion(session);
     if (lifecycle.isBusy()) throw new Error("Spoolman receipt command already pending");
     const controller = lifecycle.begin();
     try {
-      const base = captureEditingBase(receipt);
-      const saved = await api.reconcileSpoolmanConsumption(receipt.id, resolution, {
-        base,
-        signal: controller.signal,
-      });
+      const saved = await write({ base: captureEditingBase(receipt), signal: controller.signal });
       controller.signal.throwIfAborted();
       await publish(saved);
       controller.signal.throwIfAborted();
@@ -121,7 +120,15 @@ export function useSpoolmanReceiptResolution(session: number) {
     }
   }
 
-  return { resolve, publish };
+  return {
+    resolve: (receipt: SpoolmanConsumptionReceipt, resolution: SpoolmanConsumptionResolution) =>
+      send(receipt, (options) => api.reconcileSpoolmanConsumption(receipt.id, resolution, options)),
+    charge: (
+      receipt: SpoolmanConsumptionReceipt,
+      spool: { id: number; selection_target: string },
+    ) => send(receipt, (options) => api.chooseSpoolmanReceiptSpool(receipt.id, spool, options)),
+    publish,
+  };
 }
 
 export function useSpoolmanCommands(canEdit: boolean) {

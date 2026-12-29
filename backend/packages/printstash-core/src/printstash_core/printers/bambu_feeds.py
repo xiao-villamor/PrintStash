@@ -7,9 +7,12 @@ from typing import Any
 
 from .bambu_families import AmsKind, family_of
 from .bambu_start_options import StartOption
-from .models import ProviderError
+from .models import ProviderError, telemetry_counter
 
 _UNREPORTED_AMS = 0
+_AMS_UNITS = 4
+_TRAYS_PER_UNIT = 4
+_EXTERNAL_TRAY = 254
 _AMS_ADDRESS = re.compile(r"ams:([0-3]):([0-3])")
 _RGB = re.compile(r"[0-9A-F]{6}")
 
@@ -102,6 +105,22 @@ def ams_units(report: dict[str, Any]) -> dict[str, dict[str, Any]] | None:
         return None
     identified = {str(unit["id"]): unit for unit in units}
     return identified if len(identified) == len(units) else None
+
+
+def active_feed(report: dict[str, Any]) -> str | None:
+    """The feed a single-nozzle printer draws from, when its report names one.
+
+    The AMS numbers its trays across units, four to a unit, and 254 is the
+    external spool. A printer with nothing loaded reports 255.
+    """
+    root = report.get("ams")
+    tray = telemetry_counter(root.get("tray_now")) if isinstance(root, dict) else None
+    if tray == _EXTERNAL_TRAY:
+        return "external"
+    if tray is None or tray >= _AMS_UNITS * _TRAYS_PER_UNIT:
+        return None
+    unit, position = divmod(tray, _TRAYS_PER_UNIT)
+    return f"ams:{unit}:{position}"
 
 
 def _fail(code: str) -> None:

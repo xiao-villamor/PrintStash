@@ -193,6 +193,7 @@
     "app/modules/printing/external_artifacts.py",
     "app/modules/printing/failure_categories.py",
     "app/modules/printing/feed_assignments.py",
+    "app/modules/printing/feed_changes.py",
     "app/modules/printing/feed_fit.py",
     "app/modules/printing/filament.py",
     "app/modules/printing/filament_sync.py",

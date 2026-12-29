@@ -67,6 +67,36 @@ describe("PrinterSettings", () => {
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
   });
 
+  it("keeps the save bar after the cards that save by themselves", () => {
+    renderApp(
+      <PrinterSettings
+        printer={aPrinter({ id: 7 })}
+        canEdit
+        companions={[{ id: "failureAlerts", content: <h2>Failure alerts</h2> }]}
+      />,
+      { routes: { "GET /api/v1/printer-profiles": json([]) } },
+    );
+
+    const card = screen.getByRole("heading", { name: "Failure alerts" });
+    const save = screen.getByRole("button", { name: "Save changes" });
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+
+    expect(within(nav).getByRole("button", { name: "Failure alerts" })).toBeVisible();
+    expect(screen.getByLabelText("Notes").compareDocumentPosition(card)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(card.compareDocumentPosition(save)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("saves the form from the bar outside it", async () => {
+    const { requestsWithMethod } = showSettings();
+    await userEvent.type(screen.getByLabelText("Notes"), "Left of the door");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(JSON.parse(requestsWithMethod("PATCH")[0].body)).toEqual({ notes: "Left of the door" });
+  });
+
   it("shows the address a slicer uses for this printer", () => {
     showSettings({}, aPrinter({ id: 7 }));
 

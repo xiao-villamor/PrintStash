@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { Fragment, useId, useRef } from "react";
 
 import { FieldErrors } from "@/components/ui/field-errors";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
@@ -9,7 +9,7 @@ import { PrinterConnectionSection } from "./printer-connection-section";
 import { PrinterCostingSection } from "./printer-costing-section";
 import { PrinterSettingsActions } from "./printer-settings-actions";
 import { PrinterSettingsSection } from "./printer-settings-layout";
-import { PrinterSettingsNav } from "./printer-settings-nav";
+import { PrinterSettingsNav, type PrinterSettingsCompanion } from "./printer-settings-nav";
 import {
   PrinterIdentitySection,
   PrinterNotesField,
@@ -20,7 +20,8 @@ import {
   usePrinterSettingsForm,
   type PrinterSettingsFormOptions,
 } from "./use-printer-settings-form";
-import "./printer-settings.css";
+
+const NO_COMPANIONS: readonly PrinterSettingsCompanion[] = [];
 
 /** Edit one printer's identity, connection and scheduling, on its page or in a dialog. */
 export function PrinterSettings({
@@ -28,15 +29,19 @@ export function PrinterSettings({
   onRemove,
   onDiagnostics,
   onMaintenance,
+  companions = NO_COMPANIONS,
   ...options
 }: PrinterSettingsFormOptions & {
   onCancel?: () => void;
   onRemove?: () => void;
   onDiagnostics?: () => void;
   onMaintenance?: () => void;
+  companions?: readonly PrinterSettingsCompanion[];
 }) {
   useUiLocale();
   const { canEdit, modalActions } = options;
+  const pageFormId = useId();
+  const formId = modalActions?.formId ?? pageFormId;
   const element = useRef<HTMLFormElement>(null);
   const form = usePrinterSettingsForm(element, options);
   const { compact, validation, review } = form;
@@ -51,55 +56,66 @@ export function PrinterSettings({
   return (
     <div className={compact ? undefined : "printer-settings-layout"}>
       {!compact && (
-        <PrinterSettingsNav unsaved={form.unsaved} canEdit={canEdit} canSchedule={canSchedule} />
+        <PrinterSettingsNav
+          unsaved={form.unsaved}
+          canEdit={canEdit}
+          canSchedule={canSchedule}
+          companions={companions}
+        />
       )}
-      <FieldErrors errors={validation.errors}>
-        <form
-          id={modalActions?.formId}
-          ref={element}
-          {...validation.formProps}
-          onSubmit={form.submit}
-          className={compact ? "divide-y divide-border" : "min-w-0 space-y-4"}
-        >
-          <PrinterIdentitySection {...fields} />
-          {canEdit && <PrinterCostingSection {...fields} />}
-          <PrinterConnectionSection {...fields} onDiagnostics={onDiagnostics} />
-          {canSchedule && <PrinterSchedulingSection {...fields} onMaintenance={onMaintenance} />}
-          {!compact && canSchedule && <PrinterSlicerSection printerId={form.printer.id} />}
-          {(!compact || !canSchedule) && (
-            <PrinterSettingsSection
-              compact={compact}
-              id="notes"
-              title={uiText("Operator notes")}
-              description={uiText("Visible to everyone who can see this printer.")}
-            >
-              <PrinterNotesField {...fields} />
-            </PrinterSettingsSection>
-          )}
-          {!canEdit && (
-            <p className="text-xs text-warning">{uiText("Sign in to edit printer settings.")}</p>
-          )}
-          {form.error && (
-            <p role="alert" className="text-xs text-destructive">
-              {form.error}
-            </p>
-          )}
-          <PrinterSettingsActions
-            form={form}
-            modalActions={modalActions}
-            onCancel={onCancel}
-            onRemove={onRemove}
-          />
-          <PrinterSettingsReview
-            canSave={Boolean(form.draft.name.trim())}
-            state={review.state}
-            original={form.printer}
-            onReview={review.open}
-            onAdopt={review.adopt}
-            onSave={review.save}
-          />
-        </form>
-      </FieldErrors>
+      <div className={compact ? undefined : "min-w-0 space-y-4"}>
+        <FieldErrors errors={validation.errors}>
+          <form
+            id={formId}
+            ref={element}
+            {...validation.formProps}
+            onSubmit={form.submit}
+            className={compact ? "divide-y divide-border" : "space-y-4"}
+          >
+            <PrinterIdentitySection {...fields} />
+            {canEdit && <PrinterCostingSection {...fields} />}
+            <PrinterConnectionSection {...fields} onDiagnostics={onDiagnostics} />
+            {canSchedule && <PrinterSchedulingSection {...fields} onMaintenance={onMaintenance} />}
+            {!compact && canSchedule && <PrinterSlicerSection printerId={form.printer.id} />}
+            {(!compact || !canSchedule) && (
+              <PrinterSettingsSection
+                compact={compact}
+                id="notes"
+                title={uiText("Operator notes")}
+                description={uiText("Visible to everyone who can see this printer.")}
+              >
+                <PrinterNotesField {...fields} />
+              </PrinterSettingsSection>
+            )}
+            {!canEdit && (
+              <p className="text-xs text-warning">{uiText("Sign in to edit printer settings.")}</p>
+            )}
+            {form.error && (
+              <p role="alert" className="text-xs text-destructive">
+                {form.error}
+              </p>
+            )}
+            <PrinterSettingsReview
+              canSave={Boolean(form.draft.name.trim())}
+              state={review.state}
+              original={form.printer}
+              onReview={review.open}
+              onAdopt={review.adopt}
+              onSave={review.save}
+            />
+          </form>
+        </FieldErrors>
+        {companions.map(({ id, content }) => (
+          <Fragment key={id}>{content}</Fragment>
+        ))}
+        <PrinterSettingsActions
+          form={form}
+          formId={formId}
+          modalActions={modalActions}
+          onCancel={onCancel}
+          onRemove={onRemove}
+        />
+      </div>
     </div>
   );
 }

@@ -244,6 +244,10 @@ def unsettled_demands(
 def _open_estimates(
     session: Session, production_attempt_id: int
 ) -> list[SpoolConsumptionReceipt]:
+    """The estimates of the spools this print reserved.
+
+    A tray nobody chose reserved nothing, so its receipt holds no stock.
+    """
     return list(
         session.exec(
             select(SpoolConsumptionReceipt)
@@ -251,6 +255,7 @@ def _open_estimates(
                 SpoolConsumptionReceipt.production_attempt_id == production_attempt_id,
                 SpoolConsumptionReceipt.basis == SpoolConsumptionBasis.ESTIMATED,
                 SpoolConsumptionReceipt.state == SpoolConsumptionState.NEEDS_REVIEW,
+                col(SpoolConsumptionReceipt.feed_key).is_(None),
             )
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -294,6 +299,7 @@ def _close_estimates(
             raise OperationError(
                 "stock_accounting_not_reviewable", kind=ErrorKind.CONFLICT
             )
+        assert receipt.spool_id is not None
         receipt.state = SpoolConsumptionState.RECONCILED
         receipt.resolution = resolutions[receipt.spool_id]
         receipt.resolved_at = now

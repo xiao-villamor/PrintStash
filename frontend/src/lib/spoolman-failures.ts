@@ -31,6 +31,7 @@ const consumptionReasons = {
   spool_mismatch: "spoolman.reason.spoolMismatch",
   attempt_unverified: "spoolman.reason.attemptUnverified",
   attempt_identity_collision: "spoolman.reason.attemptCollision",
+  spool_not_chosen: "spoolman.reason.spoolNotChosen",
   interrupted_before_dispatch: "spoolman.reason.interrupted",
   dispatch_outcome_unknown: "spoolman.reason.outcomeUnknown",
   spool_selection_unverified: "spoolman.reason.spoolSelectionUnverified",

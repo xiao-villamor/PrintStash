@@ -94,6 +94,17 @@ class PrintJobState(str, Enum):
     FAILED = "failed"
 
 
+class FeedChangeKind(StrEnum):
+    """What a print drawing from a new tray means."""
+
+    FIRST = "first"
+    """The tray the printer picked for a print nobody chose a tray for."""
+    TAKEOVER = "takeover"
+    """It took over from a tray of this print."""
+    UNEXPLAINED = "unexplained"
+    """It feeds this print, and nothing says which filament."""
+
+
 class FeedHoldReason(StrEnum):
     REQUIRED = "feed_assignment_required"
     SLOT_EMPTY = "feed_slot_empty"

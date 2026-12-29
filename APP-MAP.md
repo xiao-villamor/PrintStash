@@ -358,7 +358,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Queue → bed release** — [operator_decision](backend/app/modules/printing/fleet.py) records the operator’s decision to release or hold the printer. Start with [test_releases_the_gate_when_the_operator_says_the_machine_is_ready](backend/tests/integration/modules/printing/fleet/test_operator_decision.py).
 - **Next queued print** — [dispatch_leases](backend/app/modules/printing/dispatch_leases.py) holds the printer until release. [Bed release](backend/tests/e2e/test_bed_release.py) checks that the next print waits on the emulator.
 
-**Bambu print → spool.** [estimated_consumption](backend/app/modules/printing/estimated_consumption.py) charges the slicer's weights to the spools of a printer that measures nothing. [Estimated consumption tests](backend/tests/integration/modules/printing/test_estimated_consumption.py) check that a charge is sent once and only for a print PrintStash sent.
+**Bambu print → spool.** [estimated_consumption](backend/app/modules/printing/estimated_consumption.py) charges the slicer's weights to the spools of a printer that measures nothing. [feed_changes](backend/app/modules/printing/feed_changes.py) follows an AMS that goes on with another tray. [Estimated consumption tests](backend/tests/integration/modules/printing/test_estimated_consumption.py) check that a charge is sent once and only for a print PrintStash sent.
 
 **Print result → spool.** [spool_consumption](backend/app/modules/printing/spool_consumption.py) claims each physical print once before Spoolman is told. [TestSpoolConsumption](backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) checks that a print registered twice deducts once.
 

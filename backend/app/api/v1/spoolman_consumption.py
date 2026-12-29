@@ -30,6 +30,7 @@ from app.schemas.spool_consumption import (
     SpoolConsumptionPage,
     SpoolConsumptionRead,
     SpoolConsumptionReconcile,
+    SpoolConsumptionSpool,
     SpoolOwnershipRead,
 )
 from app.schemas.spool_consumption import (
@@ -174,6 +175,27 @@ def reconcile_receipt(
         receipt_id,
         precondition,
         body.resolution,
+    )
+    response.headers["ETag"] = spool_consumption_admin.receipt_etag(receipt)
+    return receipt
+
+
+@router.post("/consumption-receipts/{receipt_id}/spool")
+def choose_receipt_spool(
+    receipt_id: int,
+    body: SpoolConsumptionSpool,
+    response: Response,
+    session: Session = Depends(get_session),
+    actor: User = Depends(require_superuser),
+    precondition: EditPrecondition = Depends(edit_precondition),
+) -> SpoolConsumptionRead:
+    receipt = spool_consumption_admin.choose_spool(
+        session,
+        actor,
+        receipt_id,
+        precondition,
+        body.spool_id,
+        body.spool_selection_target,
     )
     response.headers["ETag"] = spool_consumption_admin.receipt_etag(receipt)
     return receipt

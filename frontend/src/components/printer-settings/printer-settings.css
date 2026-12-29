@@ -58,7 +58,7 @@
 
 .printer-settings-bar {
   position: sticky;
-  bottom: 16px;
+  bottom: 0;
   z-index: 10;
   display: flex;
   flex-wrap: wrap;

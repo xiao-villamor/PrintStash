@@ -494,7 +494,8 @@ for published builds.
   detection. Other providers require manual feed state.
 - On Bambu Lab printers, Spoolman write-back deducts
   [the slicer's weight](provider-support.md#bambu-lab-printers), not a measurement. When the AMS
-  changes to a backup spool, the chosen spool still pays for the whole print.
+  changes to a backup tray, you have to say which spool was in it. This was
+  tested on an emulator only.
 - On other printers, automatic write-back needs a live, identified Moonraker run.
   Reconnects, incomplete controller information or a lost response may require
   [manual reconciliation](provider-support.md#review-a-consumption-record).
