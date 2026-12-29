@@ -26,6 +26,7 @@
 ### Fixed
 
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
+- **Bambu Lab readings.** The chamber shows its real temperature, or none on models without a sensor, instead of a constant 5 °C, and the upgrade removes that value from past prints. A cancellation that arrives seconds after the failure is no longer announced as a failure, so a failure without a code can take up to 10 seconds to appear. Normal AMS trays can be assigned while an AMS HT is connected. The notice of a paused print has the printer's error code, the A1 is photographed before it moves the bed, and an AMS lite on an A2L goes by its name. None of this has been tried on a printer.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.

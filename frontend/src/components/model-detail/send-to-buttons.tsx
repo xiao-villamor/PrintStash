@@ -936,8 +936,8 @@ export function SendToButtons({
     ? uiText("Choose a revision")
     : feeds.loading
       ? uiText("Loading AMS feeds…")
-      : feeds.invalid
-        ? uiText("Assign a feed for each filament.")
+      : feeds.problem
+        ? feeds.problem
         : usesSpoolChoice && spoolChanged
           ? uiText("spoolman.selection.footer")
           : sliced && !plateReady

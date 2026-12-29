@@ -68,16 +68,20 @@ export function useProjectFeeds(
     const unassignable =
       hasAms && filaments.length > 1 && !slots.some((slot) => ASSIGNABLE_TRAY.test(slot.slot_key));
     if (!filaments.length || unassignable) {
+      const problem = hasAms
+        ? queueHoldLabel(unassignable ? "feed_mapping_unsupported" : "feed_state_unknown")
+        : null;
       return {
         printerId: target.id,
         assignments: [],
         invalid: hasAms,
+        problem,
         loading: read.isPending,
-        field: hasAms ? (
+        field: problem && (
           <p key={target.id} className="text-sm text-warning">
-            {queueHoldLabel(unassignable ? "feed_mapping_unsupported" : "feed_state_unknown")}
+            {problem}
           </p>
-        ) : null,
+        ),
       };
     }
     const useAssignment = filaments.length > 1 && hasAms;
@@ -223,6 +227,7 @@ export function useProjectFeeds(
       printerId: target.id,
       assignments: selections,
       invalid,
+      problem: invalid ? queueHoldLabel("feed_assignment_required") : null,
       loading: read.isPending,
       field,
     };
@@ -233,6 +238,7 @@ export function useProjectFeeds(
       pickers.map((picker) => [picker.printerId, picker.assignments]),
     ),
     invalid: pickers.some((picker) => picker.invalid),
+    problem: pickers.find((picker) => picker.problem)?.problem ?? null,
     loading: pickers.some((picker) => picker.loading),
     fields: fields.length ? fields : null,
   };

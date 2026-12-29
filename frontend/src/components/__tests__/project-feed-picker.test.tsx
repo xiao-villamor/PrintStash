@@ -62,6 +62,7 @@ function Harness({ filaments, stored }: { filaments: PlateFilament[]; stored?: F
       <output aria-label="state">
         {JSON.stringify({
           invalid: feeds.invalid,
+          problem: feeds.problem,
           loading: feeds.loading,
           assigned: feeds.assignments[7],
         })}
@@ -130,7 +131,11 @@ describe("useProjectFeeds", () => {
       await screen.findByText("Feed assignment is unavailable for this printer or AMS."),
     ).toBeVisible();
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(state()).toMatchObject({ invalid: true, assigned: [] });
+    expect(state()).toMatchObject({
+      invalid: true,
+      problem: "Feed assignment is unavailable for this printer or AMS.",
+      assigned: [],
+    });
   });
 
   it("leaves one filament to the printer when only an AMS HT is loaded", async () => {
@@ -144,7 +149,10 @@ describe("useProjectFeeds", () => {
     const second = await screen.findByRole("group", { name: /^Filament 2/ });
     expect(within(second).getByText("No loaded feed has PETG.")).toBeVisible();
     expect(within(second).queryByRole("radio")).toBeNull();
-    expect(state().invalid).toBe(true);
+    expect(state()).toMatchObject({
+      invalid: true,
+      problem: "Assign a feed for each filament.",
+    });
   });
 
   it("lets a single filament leave the choice to the printer", async () => {
