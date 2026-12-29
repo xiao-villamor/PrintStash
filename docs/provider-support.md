@@ -880,6 +880,12 @@ These states also count as a print in progress:
   until they end.
 - **OctoPrint:** a cancel that has not finished.
 
+A Bambu keeps showing `FAILED` until its next print. That is how the last print
+ended, and the printer takes a new one. PrintStash shows it as ready and goes on
+with the queue, still waiting for the bed when the printer is set to ask. While
+the printer reports an active fault, or does not say, nothing starts and the
+queued job says that someone has to clear the error. Not tried on a printer.
+
 An OctoPrint whose printer is off or not connected yet shows as offline. A queued
 job waits for it, and a direct start is refused with `printer_not_ready`. OctoPrint
 ends a print whose connection is lost, so the job fails, at the latest when the
@@ -1530,8 +1536,16 @@ Raw G-code commands and measured filament consumption are not supported.
 PrusaLink's job ID tells a reprint finished while PrintStash was disconnected
 apart from the previous run of the same file. PrusaLink keeps no job history, so
 a run that starts and ends while PrintStash is away is not recorded. It also
-forgets the job the moment a print ends, and then shows only Finished or
-Stopped. PrintStash can tell which job that was only if it was watching.
+forgets the job the moment a print ends, and then shows only Finished, Stopped
+or Error. PrintStash can tell which job that was only if it was watching, or if
+it lost sight of its one open job for less than five minutes, too short for
+another print. Any other end reads as **Print outcome unknown**, not as a failed
+print. A Raspberry Pi shows the result for about eleven seconds, Prusa's own
+firmware until someone dismisses it.
+
+An error at the printer without a job ends the print that was running as failed.
+An error that still names a job decides nothing, because the firmware also gives
+that answer for a state it does not know. Not tried on a printer.
 
 PrusaLink does not say which tool or MMU slot is printing. The temperature of a
 multi-tool XL is that of its active tool.
@@ -1560,6 +1574,7 @@ The socket reports OctoPrint's brief cancelling state and its print-done,
 cancelled and failed events, so a cancelled print is recorded as cancelled.
 OctoPrint keeps only the latest run of each file and counts a cancel as a
 failure, so history recovers at most one run per file, as completed or failed.
+A failed print shows a reason only when OctoPrint gives an error text.
 Physical-printer coverage is still expanding, so supervise first prints after
 adding or updating an OctoPrint device.
 
@@ -1695,6 +1710,7 @@ everything, with the old values nothing has replaced yet.
 | A code left from before a start is still in the first `RUNNING` reports | The H2D Pro log above |
 | A start without Developer Mode is repeated with `err_code` and no `result` | [Refused start](https://github.com/hapo31/pi_wedge/issues/10). Bambu publishes no text for this code |
 | `result` `FAIL` with the reason `ERROR STATE` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72) |
+| A new print accepted while the state is still `FAILED` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72), and three clients that start from it: [first](https://github.com/DMontgomery40/bambu-printer-mcp/pull/133), [second](https://github.com/polimero-app/melt/pull/81), [third](https://github.com/ypMrg/omarchy-bambu-companion/issues/11). None says what happens with an active fault |
 | `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
 | A print resumed after a power cut under its file name, first paused and then running | [A1 mini 01.08.01.00 log](https://github.com/kainpl/bamdude/issues/115). The layer went on from 25 to 26. The log does not show the IDs |
 | A file left on the card printed again from the start after a power cycle | [Owner's report from several A1](https://github.com/maziggy/bambuddy/issues/1542) |
