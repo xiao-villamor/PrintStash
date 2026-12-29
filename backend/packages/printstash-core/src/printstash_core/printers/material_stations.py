@@ -45,6 +45,7 @@ class MaterialStation(StrEnum):
     HAPPY_HARE = "happy_hare"
     MOONRAKER_LANES = "moonraker_lanes"
     FLASHFORGE_STATION = "flashforge_station"
+    ELEGOO_CANVAS = "elegoo_canvas"
 
 
 @dataclass(frozen=True, slots=True)

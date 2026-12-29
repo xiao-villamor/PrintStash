@@ -7,6 +7,9 @@ pycentauri's registration, request, reply and timeout code over
 ``FakeCentauriConnection`` replaces the whole connection. The recordings the
 frames follow are listed in ``docs/provider-support.md``.
 
+A printer given a ``MockCanvas`` has one: the Carbon 1 says so in its status and
+answers command 324, and the Carbon 2 answers method 2005 and pushes every change.
+
 ``start_faults`` decides what happens to the first start commands, one fault each,
 so a test can retry against a printer that answers normally afterwards.
 """
@@ -17,7 +20,7 @@ import asyncio
 import json
 import threading
 from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -87,6 +90,64 @@ class FirstPush(Enum):
 
 _FULL_PUSH_PERIOD_S = 5.0
 
+CC1_CANVAS_STATUS = 324
+CC2_CANVAS_STATUS = 2005
+
+
+def _tray(number: int, status: int, *told: str) -> dict[str, Any]:
+    material, brand, color = told
+    return {
+        "tray_id": number,
+        "brand": brand,
+        "filament_type": material,
+        "filament_name": f"{material} Sample",
+        "filament_code": "0x0000",
+        "filament_color": color,
+        "min_nozzle_temp": 200,
+        "max_nozzle_temp": 240,
+        "status": status,
+    }
+
+
+@dataclass
+class MockCanvas:
+    """One unit: a spool, an empty tray with an old record, one in use, a new tray.
+
+    The new tray was never set up, so its names are leftovers of memory.
+    """
+
+    connected: bool = True
+    answers: bool = True
+    questions: int = 0
+    trays: list[dict[str, Any]] = field(
+        default_factory=lambda: [
+            _tray(0, 1, "PLA", "ELEGOO", "#1F6FEB"),
+            _tray(1, 0, "ABS", "ELEGOO", "#2B8A3E"),
+            _tray(2, 2, "PETG-CF", "Sample Maker", "#E8590C"),
+            _tray(3, 1, "\ufffd\x01q", "\x7f", "#000000")
+            | {"min_nozzle_temp": 0, "max_nozzle_temp": 0},
+        ]
+    )
+
+    def described(self) -> dict[str, Any]:
+        return {
+            "auto_refill": False,
+            "active_canvas_id": 0,
+            "active_tray_id": 2,
+            "canvas_list": [
+                {
+                    "canvas_id": 0,
+                    "connected": int(self.connected),
+                    "tray_list": [dict(tray) for tray in self.trays],
+                }
+            ],
+        }
+
+    def answer(self) -> dict[str, Any] | None:
+        """What it says when asked, or None when no reply is sent."""
+        self.questions += 1
+        return self.described() if self.answers else None
+
 
 def _status_payload(sim: PrintSim) -> dict[str, Any]:
     """One SDCP status. A printer at rest keeps the last code, but not the job."""
@@ -143,6 +204,7 @@ def start_cc1_server(
     first_push: FirstPush = FirstPush.AT_ONCE,
     print_info: Mapping[str, object] | None = None,
     max_clients: int = CC1_MAX_CLIENTS,
+    canvas: MockCanvas | None = None,
 ) -> RunningCentauriServer:
     """Run SDCP v3 over a real loopback WebSocket for CC1 tests.
 
@@ -165,6 +227,8 @@ def start_cc1_server(
             steps.pop()()
         status = _status_payload(sim)
         status["PrintInfo"].update(print_info or {})
+        if canvas is not None:
+            status["AmsConnectStatus"] = int(canvas.connected)
         await ws.send(_cc1_push("Status", status))
 
     async def push(ws, period: float) -> None:  # noqa: ANN001
@@ -190,15 +254,15 @@ def start_cc1_server(
             data = message.get("Data", {})
             cmd = int(data.get("Cmd", -1))
             command_data = data.get("Data", {})
-            ack = 0
+            content: dict[str, Any] = {"Ack": 0}
             if cmd == int(sdcp.Cmd.START_PRINT):
                 fault = _fault_of_next(start_faults, starts)
                 sim.progress()
                 starts.append(sim.state)
                 if fault is StartFault.REFUSE:
-                    ack = 1
+                    content["Ack"] = 1
                 elif fault is StartFault.FILE_NOT_FOUND:
-                    ack = 2
+                    content["Ack"] = 2
                 else:
                     sim.start(command_data["Filename"])
                 if fault is StartFault.CLOSE:
@@ -212,6 +276,11 @@ def start_cc1_server(
                 sim.resume()
             elif cmd == int(sdcp.Cmd.STOP_PRINT):
                 sim.cancel()
+            elif cmd == CC1_CANVAS_STATUS:
+                described = None if canvas is None else canvas.answer()
+                if described is None:
+                    continue
+                content = described
             await ws.send(
                 json.dumps(
                     {
@@ -221,7 +290,7 @@ def start_cc1_server(
                             "Cmd": cmd,
                             "RequestID": data.get("RequestID"),
                             "MainboardID": MAINBOARD_ID,
-                            "Data": {"Ack": ack},
+                            "Data": content,
                         },
                     }
                 )
@@ -309,8 +378,10 @@ class SimulatedCC2Broker:
         start_faults: Sequence[StartFault] = (),
         access_code: str = "mock",
         full: bool = False,
+        canvas: MockCanvas | None = None,
     ) -> None:
         self.sim = sim
+        self.canvas = canvas
         self.start_faults = start_faults
         self.access_code = access_code
         self.full = full
@@ -343,6 +414,11 @@ class SimulatedCC2Broker:
                     {"method": 6000, "result": delta},
                 )
 
+    def push_canvas(self) -> None:
+        """Every change of the Canvas is pushed with its whole description."""
+        if self.canvas is not None:
+            self.push({"canvas_info": self.canvas.described()})
+
     def handle(self, method: int, params: dict[str, Any]) -> dict[str, Any] | None:
         """The result of one request, or None when no reply is sent."""
         self.sim.progress()
@@ -373,6 +449,11 @@ class SimulatedCC2Broker:
             self.sim.start(params["filename"])
             if fault is not None:
                 return None
+        if method == CC2_CANVAS_STATUS and self.canvas is not None:
+            described = self.canvas.answer()
+            if described is None:
+                return None
+            return {"error_code": 0, "canvas_info": described}
         return {"error_code": 0}
 
 

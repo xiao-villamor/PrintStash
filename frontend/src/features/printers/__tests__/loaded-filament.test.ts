@@ -67,6 +67,7 @@ describe("loadedFilament", () => {
     "happy_hare",
     "moonraker_lanes",
     "flashforge_station",
+    "elegoo_canvas",
   ] satisfies MaterialSlotRead["source"][])("with a %s station", (source) => {
     it.each([
       ["the needed material", blackPetg],

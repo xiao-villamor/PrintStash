@@ -27,6 +27,7 @@ from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import dial_host_async
+from .elegoo_canvas import CanvasWatch
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
     CHAMBER_SENSOR,
@@ -417,6 +418,7 @@ def _registration_refusal(payload: str | bytes) -> str | None:
 
 class _Carbon2Printer(CC2Printer):
     registration_refusal: str | None = None
+    pushed_canvas: object = None
 
     def _on_message(self, client: Any, userdata: Any, msg: Any) -> None:
         """Keep why the printer refused this client; pycentauri takes any reply as yes."""
@@ -446,6 +448,7 @@ class _Carbon2Printer(CC2Printer):
 
     def _apply_push(self, result: dict[str, Any]) -> None:
         """Expire the previous job's readings before pycentauri merges the delta."""
+        self.pushed_canvas = result.get("canvas_info", self.pushed_canvas)
         if self._last_full_result is not None and self._latest_status is not None:
             previous = self._last_full_result.get("print_status")
             active = (
@@ -876,6 +879,11 @@ class ElegooCentauriClient:
         stop_event: asyncio.Event | None = None,
     ) -> None:
         connection = await self._live_connector(False)
+        canvas = CanvasWatch(
+            connection,
+            asyncio.get_running_loop().time,
+            carbon_2=isinstance(connection, _Carbon2Printer),
+        )
         try:
             updates = aiter(connection.watch())
             while stop_event is None or not stop_event.is_set():
@@ -889,7 +897,11 @@ class ElegooCentauriClient:
                     raise ElegooCentauriError(
                         "Centauri status stream timed out"
                     ) from exc
-                await on_status(self.normalize_status(status, connection=connection))
+                await on_status(
+                    self.normalize_status(status, connection=connection)
+                    | canvas.status(status)
+                )
+                await canvas.ask()
         except PrinterError as exc:
             raise ElegooCentauriError(str(exc)) from exc
         except _CONNECTION_LOST as exc:

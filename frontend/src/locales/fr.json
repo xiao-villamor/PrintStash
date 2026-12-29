@@ -2503,6 +2503,7 @@
   "materials.filamentLanes": "Lignes de filament",
   "materials.lane": "Ligne {number}",
   "materials.materialStation": "Station de matériaux",
+  "materials.canvasUnit": "Canvas {number}",
   "materials.slotInUse": "Utilisé",
   "materials.noSensorReading": "Aucune lecture de capteur",
   "materials.spoolmanSpoolReference": "Spoolman n° {number} (non vérifié)",

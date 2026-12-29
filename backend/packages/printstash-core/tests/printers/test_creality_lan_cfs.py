@@ -292,7 +292,7 @@ class TestCfsWatch:
 
         assert _report(watch) == StationUnread()
 
-    def test_waits_for_the_list_and_not_for_a_part_of_it(self, watch: CfsWatch) -> None:
+    def test_a_part_of_the_answer_is_no_answer(self, watch: CfsWatch) -> None:
         watch.hear({"boxsInfo": {"enable": 1}})
         assert watch.status() == {}
 

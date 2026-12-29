@@ -1483,7 +1483,7 @@ class TestSubscribeStatus:
         await publisher.client().subscribe_status(collect, stop_event=stop)
 
         assert readings == [0.81, 0.81, None, 0.04, None, 1.0, None, 0.0]
-        assert publisher.methods == [1002]
+        assert publisher.methods == [1002, 2005]
 
     @pytest.mark.asyncio
     async def test_keeps_the_native_fan_with_each_push(self) -> None:
@@ -1523,7 +1523,7 @@ class TestSubscribeStatus:
             (0.5, 0.05),
             (252 / 255, 0.05),
         ]
-        assert publisher.methods == [1002]
+        assert publisher.methods == [1002, 2005]
 
     @pytest.mark.asyncio
     async def test_isolates_carbon_2_statistics_across_pushes(self) -> None:
@@ -1587,7 +1587,7 @@ class TestSubscribeStatus:
             ("b", None, None),
             ("b", None, None),
         ]
-        assert publisher.methods == [1002]
+        assert publisher.methods == [1002, 2005]
 
     @pytest.mark.asyncio
     async def test_distinguishes_queued_carbon_2_readings(self) -> None:

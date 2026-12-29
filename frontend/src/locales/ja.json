@@ -2487,6 +2487,7 @@
   "materials.filamentLanes": "フィラメントレーン",
   "materials.lane": "レーン {number}",
   "materials.materialStation": "マテリアルステーション",
+  "materials.canvasUnit": "Canvas {number}",
   "materials.slotInUse": "使用中",
   "materials.noSensorReading": "センサーの読み取りなし",
   "materials.spoolmanSpoolReference": "Spoolman #{number}（未検証）",
