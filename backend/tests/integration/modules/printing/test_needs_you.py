@@ -10,7 +10,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from printstash_core.printers import PrintStage
+from printstash_core.printers import PrintStage, ProviderError
 from printstash_core.printers.bambu_controls import ControlRefusal, refuse
 from sqlmodel import Session, col, select
 
@@ -105,6 +105,39 @@ def running(db_session: Session, printer: Printer, artifact: File) -> PrintJob:
     )
 
 
+@pytest.fixture
+def press(client: TestClient, auth_headers, printer, running, monkeypatch):
+    """Press a control in PrintStash. The printer accepts it or refuses."""
+
+    def control(action: str, refusal: ProviderError | None = None) -> None:
+        async def answer(_provider) -> dict[str, object]:
+            if refusal is not None:
+                raise refusal
+            return {}
+
+        monkeypatch.setattr(
+            f"app.modules.printing.bambu_adapter.BambuLanProvider.{action}", answer
+        )
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/{action}", headers=auth_headers
+        )
+        assert (response.status_code == 200) is (refusal is None), response.text
+
+    return control
+
+
+@pytest.fixture
+def report(client: TestClient, printer):
+    """What the printer says next, heard by the process that took the press."""
+
+    def heard(state: str, **stats: object) -> None:
+        client.app.state.printer_hub._sync_active_job_db(
+            printer.id, state, FILE, 0.4, stats
+        )
+
+    return heard
+
+
 class TestPaused:
     @pytest.mark.parametrize(
         ("stage", "cause"),
@@ -144,45 +177,54 @@ class TestPaused:
 
         assert notices() == []
 
-    def test_a_pause_that_was_never_sent_silences_nothing(
-        self, client: TestClient, auth_headers, printer, running, notices, monkeypatch
+    @pytest.mark.parametrize(
+        "refusal",
+        [
+            pytest.param(refuse(ControlRefusal.READ_ONLY), id="never-sent"),
+            pytest.param(
+                ProviderError("no", code="provider_command_rejected"),
+                id="refused-by-the-printer",
+            ),
+        ],
+    )
+    def test_a_pause_that_was_refused_silences_nothing(
+        self, press, report, notices, refusal
     ) -> None:
-        async def refused(_provider) -> dict[str, object]:
-            raise refuse(ControlRefusal.READ_ONLY)
+        press("pause", refusal)
 
-        monkeypatch.setattr(
-            "app.modules.printing.bambu_adapter.BambuLanProvider.pause", refused
-        )
-        response = client.post(
-            f"/api/v1/printers/{printer.id}/pause", headers=auth_headers
-        )
-        assert response.status_code == 409, response.text
-
-        client.app.state.printer_hub._sync_active_job_db(
-            printer.id, "paused", FILE, 0.4, {}
-        )
+        report("paused")
 
         assert notices() == [{"need": "paused", "cause": None}]
 
     def test_a_pause_pressed_in_printstash_is_silent(
-        self, client: TestClient, auth_headers, printer, running, notices, monkeypatch
+        self, press, report, notices
     ) -> None:
-        async def accepted(_provider) -> dict[str, object]:
-            return {}
+        press("pause")
 
-        monkeypatch.setattr(
-            "app.modules.printing.bambu_adapter.BambuLanProvider.pause", accepted
-        )
-        response = client.post(
-            f"/api/v1/printers/{printer.id}/pause", headers=auth_headers
-        )
-        assert response.status_code == 200, response.text
-
-        client.app.state.printer_hub._sync_active_job_db(
-            printer.id, "paused", FILE, 0.4, {}
-        )
+        report("paused")
 
         assert notices() == []
+
+    @pytest.mark.parametrize("seen", [True, False])
+    def test_a_pause_after_a_resume_is_news(self, press, report, notices, seen) -> None:
+        press("pause")
+        if seen:
+            report("paused")
+        press("resume")
+        report("printing")
+
+        report("paused")
+
+        assert len(notices()) == 1
+
+    def test_a_cause_named_by_the_printer_is_news_after_pressing_pause(
+        self, press, report, notices
+    ) -> None:
+        press("pause")
+
+        report("paused", stage=PrintStage.PAUSED_FILAMENT_RUNOUT)
+
+        assert notices() == [{"need": "paused", "cause": "the filament ran out"}]
 
 
 class TestReleaseBed:

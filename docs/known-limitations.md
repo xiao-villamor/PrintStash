@@ -339,7 +339,7 @@ for published builds.
   Pause, when a bed waits to be released while another print is queued for that
   printer, and when PrintStash puts a queued print on hold. Only Bambu Lab printers
   say why they paused. On other printers, pausing on the printer's own screen also
-  sends it.
+  sends it, and so can a Pause pressed in PrintStash when several API processes run.
 - Message formatting is fixed (no per-channel templates), and there is no
   separate "printer back online" event.
 - A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see

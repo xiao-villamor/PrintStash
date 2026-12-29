@@ -139,9 +139,9 @@ class RunMemory:
     last_writes: dict[int, SyncWrite] = field(default_factory=dict)
     pauses_asked: dict[int, float] = field(default_factory=dict)
 
-    def pause_was_asked(self, printer_id: int) -> bool:
-        """Whether somebody pressed Pause in PrintStash a moment ago."""
-        asked = self.pauses_asked.get(printer_id)
+    def take_asked_pause(self, printer_id: int) -> bool:
+        """Whether the pause just seen was pressed in PrintStash. It answers once."""
+        asked = self.pauses_asked.pop(printer_id, None)
         return asked is not None and time.monotonic() - asked < PAUSE_TAKES_EFFECT_S
 
     def watched_job_id(self, printer_id: int) -> int | None:
@@ -326,7 +326,8 @@ def _reconcile_report(
         pending_start=pending_start,
         watched_live=watched_live,
         printed_out=memory.just_printed_out(report.printer_id, print_stats),
-        pause_asked=memory.pause_was_asked(report.printer_id),
+        pause_asked=report.state == "paused"
+        and memory.take_asked_pause(report.printer_id),
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -735,8 +736,8 @@ def _apply_report(
     changed |= capture is not None
     was_printing = job.state is PrintJobState.PRINTING
     changed |= _enter_state(session, job, new_state, printer, print_stats)
-    if was_printing and new_state is PrintJobState.PAUSED and not pause_asked:
-        needs_you.paused(session, job, print_stats)
+    if was_printing and new_state is PrintJobState.PAUSED:
+        needs_you.paused(session, job, print_stats, asked=pause_asked)
     changed |= _advance_progress(job, new_state, progress)
     just_finished = new_state in _FINISHED_JOB_STATES and job.finished_at is None
     if just_finished:

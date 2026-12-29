@@ -52,11 +52,18 @@ def _tell(
     )
 
 
-def paused(session: Session, job: PrintJob, print_stats: Mapping[str, object]) -> None:
-    """A running print stopped, unless the printer says that a person paused it."""
+def paused(
+    session: Session, job: PrintJob, print_stats: Mapping[str, object], *, asked: bool
+) -> None:
+    """A running print stopped, unless a person paused it at the printer or here.
+
+    ``asked`` says that somebody pressed Pause in PrintStash. A cause named by the
+    printer is still news.
+    """
     stage = print_stats.get("stage")
-    if stage != PrintStage.PAUSED_BY_USER:
-        _tell(session, job, PrinterNeed.PAUSED, cause=_CAUSES.get(stage))
+    cause = _CAUSES.get(stage)
+    if stage != PrintStage.PAUSED_BY_USER and not (asked and cause is None):
+        _tell(session, job, PrinterNeed.PAUSED, cause=cause)
 
 
 def bed_occupied(session: Session, job: PrintJob) -> None:

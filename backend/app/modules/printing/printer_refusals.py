@@ -15,7 +15,10 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import Printer, PrinterProvider, PrintJob
 from app.modules.printing import dispatch_leases, production_attempts
-from app.modules.printing.dispatch_readiness import proves_no_start
+from app.modules.printing.dispatch_readiness import (
+    REFUSED_BY_THE_PRINTER,
+    proves_no_start,
+)
 
 
 def start_block_of(printer: Printer) -> StartBlock | None:
@@ -28,6 +31,11 @@ def start_block_of(printer: Printer) -> StartBlock | None:
 def failure_status(code: str) -> int:
     """409 for a command that was never sent, 502 for one that failed or may not have."""
     return 409 if code in ControlRefusal else 502
+
+
+def was_refused(code: str) -> bool:
+    """Whether the printer certainly did not act on a control with this error."""
+    return code in ControlRefusal or code == REFUSED_BY_THE_PRINTER
 
 
 def require_startable(printer: Printer) -> None:
