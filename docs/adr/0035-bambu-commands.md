@@ -42,10 +42,12 @@ Each printer keeps its own proof. The rule is the same for all: read the printer
 
 ## Skip an object only while one remains
 
-Klipper's `exclude_object` takes any name, even one that the print does not have, and cannot take a skip back. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker_objects.py) therefore reads the print before each command. It refuses a name that this print does not announce, and a request made while another file was printing. A pause is not a reason to refuse: people pause the print to look at the part that failed.
+Klipper's `exclude_object` takes any name, even one that the print does not have, and cannot take a skip back. The [client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker_objects.py) therefore reads the print before each command. It refuses a name that this print does not announce, and a request made in another print. The same file can be printed twice in a row, so the list carries when its run began, worked out from the time the printer has been printing. A pause is not a reason to refuse: people pause the print to look at the part that failed.
 
 The last object left is refused too. Skipping it would leave the printer moving to the end over a print of nothing. Cancelling is what the person means, and it has its own button.
 
 Only the list of skipped objects proves the skip. A skip whose answer was lost succeeds when that list shows it. One that Klipper accepted and does not show is an unknown outcome.
+
+Klipper runs commands in order, so a skip can wait for minutes behind the heating of the bed and still take effect. The client remembers each skip that the list does not show, for as long as that run lasts, and counts it as done when it protects the last object. The memory is in the process: a restart of PrintStash loses it.
 
 The names and outlines can be large, and PrintStash stores the status on every change. The status therefore holds two counts. The names are read from the printer when a person opens the list.

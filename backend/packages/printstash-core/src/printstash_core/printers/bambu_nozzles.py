@@ -66,7 +66,7 @@ class NozzleReader:
         device = report.get("device")
         extruder = device.get("extruder") if isinstance(device, dict) else None
         if not isinstance(extruder, dict):
-            return {}
+            return self._all_unknown() if complete and self._count >= _PAIR else {}
         entries = _entries(extruder.get("info"))
         state = nozzle_state(extruder.get("state"))
         if state is not None:
@@ -83,6 +83,15 @@ class NozzleReader:
         if state is not None or complete:
             status["toolhead"] = {"extruder": self._active(state)}
         return status
+
+    def _all_unknown(self) -> dict[str, object]:
+        return {
+            **{
+                f"temperature_sensor nozzle T{index}": self._reading(index, {})
+                for index in range(self._count)
+            },
+            "toolhead": {"extruder": None},
+        }
 
     def _reading(
         self, index: int, entries: Mapping[int, Mapping[str, object]]

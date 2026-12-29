@@ -37,7 +37,9 @@ class TestParseIfMatch:
         assert base == EditingBase(edit_epoch=EPOCH, edit_version=3)
 
     def test_accepts_a_tag_without_a_declared_contract(self) -> None:
-        base = parse_if_match("vault-config", EditPrecondition(if_match=_tag("vault-config")))
+        base = parse_if_match(
+            "vault-config", EditPrecondition(if_match=_tag("vault-config"))
+        )
 
         assert base == EditingBase(edit_epoch=EPOCH, edit_version=3)
 

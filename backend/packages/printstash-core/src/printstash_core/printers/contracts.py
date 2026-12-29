@@ -145,7 +145,9 @@ class ObjectSkipClient(Protocol):
 
     async def print_objects(self) -> PrintObjects: ...
 
-    async def skip_object(self, name: str, filename: str) -> Mapping[str, Any]: ...
+    async def skip_object(
+        self, name: str, filename: str, started_at: datetime | None
+    ) -> Mapping[str, Any]: ...
 
 
 CONTROL_CLIENTS: Mapping[PrinterControl, type] = MappingProxyType(

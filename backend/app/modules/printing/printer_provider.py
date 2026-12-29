@@ -503,9 +503,11 @@ class MoonrakerProvider(_HistoryProvider[MoonrakerClient]):
         with self._operation("query_status"):
             return await self.client.print_objects()
 
-    async def skip_object(self, name: str, filename: str) -> dict[str, JsonValue]:
+    async def skip_object(
+        self, name: str, filename: str, started_at: datetime | None
+    ) -> dict[str, JsonValue]:
         with self._operation("run_gcode"):
-            return await self.client.skip_object(name, filename)
+            return await self.client.skip_object(name, filename, started_at)
 
     async def home(self, axes: tuple[MotionAxis, ...]) -> dict[str, JsonValue]:
         with self._operation("run_gcode"):

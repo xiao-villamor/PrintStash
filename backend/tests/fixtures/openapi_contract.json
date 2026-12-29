@@ -32331,10 +32331,23 @@
             },
             "title": "Objects",
             "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           }
         },
         "required": [
           "filename",
+          "started_at",
           "objects"
         ],
         "title": "PrintObjectsRead",
@@ -45448,7 +45461,7 @@
       },
       "SkipObject": {
         "additionalProperties": false,
-        "description": "The object, and the print in which the person saw it.",
+        "description": "The object, and the run of the file in which the person saw it.",
         "properties": {
           "filename": {
             "maxLength": 1024,
@@ -45461,11 +45474,24 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           }
         },
         "required": [
           "name",
-          "filename"
+          "filename",
+          "started_at"
         ],
         "title": "SkipObject",
         "type": "object"

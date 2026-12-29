@@ -242,6 +242,8 @@ const ERROR_MESSAGES = {
   print_changed: "print_changed",
   print_object_not_found: "print_object_not_found",
   print_object_last: "print_object_last",
+  print_object_name_unsafe: "print_object_name_unsafe",
+  print_object_skip_unproven: "print_object_skip_unproven",
   printer_command_outcome_unknown: "printer_command_outcome_unknown",
   start_option_unsupported: "start_option_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",

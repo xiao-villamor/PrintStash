@@ -263,7 +263,7 @@ Snapmaker U1, show each of their nozzles in the same place.
 Requests for upkeep, such as lubricating the lead screws or changing the air
 filter, are listed under **Maintenance**, apart from the faults. They stay until
 someone confirms them on the printer. PrintStash moves a message there only when
-Bambu publishes its code as a notification that asks for upkeep. Any other code
+Bambu publishes its code with a text that asks for upkeep. Any other code
 stays a fault. Neither has been tried on a printer.
 
 The notice for a paused print names the cause the printer gives with its stage.

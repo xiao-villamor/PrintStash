@@ -38,7 +38,11 @@ class TestSkipPrintObject:
             chosen = listed["objects"][41]["name"]
             reply = await api.post(
                 f"{route}/skip",
-                json={"name": chosen, "filename": listed["filename"]},
+                json={
+                    "name": chosen,
+                    "filename": listed["filename"],
+                    "started_at": listed["started_at"],
+                },
                 headers=superuser_headers,
             )
             after = (await api.get(route, headers=superuser_headers)).json()

@@ -138,6 +138,10 @@ def _decode_message(payload: bytes) -> object:
     return body
 
 
+def _succeeded(answer: Mapping[str, Any]) -> bool:
+    return str(answer.get("result")).lower() == "success"
+
+
 class BambuClient:
     """Bambu LAN transport constructed solely from :class:`BambuConfig`."""
 
@@ -456,7 +460,13 @@ class BambuClient:
         gate: Callable[[dict[str, Any]], bool],
         settle: Callable[[dict[str, Any], dict[str, Any]], None],
         doubt: Doubt,
+        proven: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
+        """Publish one command and judge it by its answer.
+
+        With ``proven``, only a refusal is believed. Success takes a report that
+        shows it.
+        """
         [(root, request)] = payload.items()
         shown_before: dict[str, Any] = {}
 
@@ -469,7 +479,13 @@ class BambuClient:
             )
 
         def accepts(body: dict[str, Any]) -> bool:
-            return acknowledges(body) and "result" in body[root]
+            answered = acknowledges(body) and "result" in body[root]
+            if proven is None:
+                return answered
+            if answered:
+                return not _succeeded(body[root])
+            report = body.get("print")
+            return isinstance(report, dict) and proven(report)
 
         def read_first(report: dict[str, Any]) -> bool:
             shown_before.update(report)
@@ -486,7 +502,7 @@ class BambuClient:
             )
             answer = response.get(root, {})
             if "result" in answer:
-                if str(answer["result"]).lower() != "success":
+                if not _succeeded(answer):
                     raise rejected_command(answer)
             elif response:
                 settle(shown_before, response["print"])
@@ -502,6 +518,7 @@ class BambuClient:
             gate=command.wanted,
             settle=command.settle,
             doubt=Doubt.CONTROL,
+            proven=command.shown if command.immediate else None,
         )
 
     def _ftps_client(self) -> FTP_TLS:

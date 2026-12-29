@@ -56,7 +56,7 @@
   "nozzle.right": "Right nozzle",
   "nozzle.title": "Nozzles",
   "maintenance.title": "Maintenance",
-  "maintenance.check_hotend_latch": "Check the hotend latch for wear.",
+  "maintenance.replace_hotend_latch": "Replace the hotend latch and clean the rack rods.",
   "maintenance.clean_air_filter": "Clean or replace the air filter.",
   "maintenance.clean_carbon_rods": "Clean the carbon rods.",
   "maintenance.clean_hotend_changer": "Clean and lubricate the hotend changer.",

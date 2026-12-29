@@ -18,6 +18,8 @@
   "print_changed": "Une autre impression est en cours sur l’imprimante, rien n’a donc été envoyé.",
   "print_object_not_found": "L’imprimante n’indique pas cet objet dans l’impression en cours.",
   "print_object_last": "C’est le dernier objet restant. Pour l’arrêter, annulez l’impression.",
+  "print_object_name_unsafe": "PrintStash ne peut pas envoyer le nom de cet objet à l’imprimante.",
+  "print_object_skip_unproven": "Un objet ignoré auparavant n’est pas encore confirmé : celui-ci est peut-être le dernier. Attendez l’imprimante.",
   "printer_command_outcome_unknown": "L’imprimante n’a pas confirmé la commande. Vérifiez l’imprimante avant de réessayer.",
   "start_option_unsupported": "Cette imprimante ne prend pas en charge une option d’impression choisie.",
   "bambuSetup.serialHint": "Affiché dans les informations de l’appareil sur l’imprimante.",

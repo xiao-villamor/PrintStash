@@ -233,10 +233,17 @@ def klipper(db_session, plate):
     return build_printer(db_session, name="Voron", moonraker_url=plate[1])
 
 
-def _skip(client, printer, headers, name="CLIP 1", filename="plate.gcode"):
+def _skip(
+    client,
+    printer,
+    headers,
+    name="CLIP 1",
+    filename="plate.gcode",
+    started_at=None,
+):
     return client.post(
         f"/api/v1/printers/{printer.id}/objects/skip",
-        json={"name": name, "filename": filename},
+        json={"name": name, "filename": filename, "started_at": started_at},
         headers=headers,
     )
 
@@ -319,6 +326,9 @@ class TestSkipPrintObject:
         [
             pytest.param({"name": "GHOST"}, "print_object_not_found", id="ghost"),
             pytest.param({"filename": "old.gcode"}, "print_changed", id="old-print"),
+            pytest.param(
+                {"started_at": "2026-01-01T09:00:00Z"}, "print_changed", id="old-run"
+            ),
         ],
     )
     def test_sends_nothing_that_this_print_does_not_announce(
@@ -345,7 +355,10 @@ class TestSkipPrintObject:
         )
         assert len(_commands(plate[0])) == 1
 
-    @pytest.mark.parametrize("body", [{"name": ""}, {"filename": ""}])
+    @pytest.mark.parametrize(
+        "body",
+        [{"name": ""}, {"filename": ""}, {"started_at": "2026-01-01T09:00:00"}],
+    )
     def test_refuses_a_request_that_names_nothing(
         self, client, auth_headers, klipper, body
     ):

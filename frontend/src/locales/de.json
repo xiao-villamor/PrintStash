@@ -18,6 +18,8 @@
   "print_changed": "Auf dem Drucker läuft jetzt ein anderer Druck, deshalb wurde nichts gesendet.",
   "print_object_not_found": "Der Drucker nennt dieses Objekt im aktuellen Druck nicht.",
   "print_object_last": "Das ist das letzte übrige Objekt. Brich den Druck ab, um es zu stoppen.",
+  "print_object_name_unsafe": "PrintStash kann den Namen dieses Objekts nicht an den Drucker senden.",
+  "print_object_skip_unproven": "Ein früheres Überspringen ist noch nicht bestätigt, daher könnte dies das letzte Objekt sein. Warte auf den Drucker.",
   "printer_command_outcome_unknown": "Der Drucker hat den Befehl nicht bestätigt. Sieh am Drucker nach, bevor du es erneut versuchst.",
   "start_option_unsupported": "Dieser Drucker unterstützt eine der gewählten Druckoptionen nicht.",
   "bambuSetup.serialHint": "Steht am Drucker in den Geräteinformationen.",

@@ -56,7 +56,7 @@
   "nozzle.right": "右喷嘴",
   "nozzle.title": "喷嘴",
   "maintenance.title": "维护",
-  "maintenance.check_hotend_latch": "检查热端锁扣是否磨损。",
+  "maintenance.replace_hotend_latch": "更换热端锁扣，并清洁热端架的导杆。",
   "maintenance.clean_air_filter": "清洁或更换空气滤芯。",
   "maintenance.clean_carbon_rods": "清洁碳杆。",
   "maintenance.clean_hotend_changer": "清洁并润滑热端更换机构。",

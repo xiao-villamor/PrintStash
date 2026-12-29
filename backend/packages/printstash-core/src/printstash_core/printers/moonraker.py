@@ -50,7 +50,9 @@ from .moonraker_objects import (
     EXCLUDE_OBJECT_OBJECTS,
     PRINT_OBJECTS_QUERY,
     ObjectCounts,
+    UnprovenSkips,
     print_objects,
+    run_start,
     skip_script,
 )
 from .moonraker_runs import (
@@ -208,6 +210,7 @@ _COMMAND_LOCKS: WeakValueDictionary[
 ] = WeakValueDictionary()
 
 _PRINT_COMMANDS_RUNNING: dict[str, object] = {}
+_UNPROVEN_SKIPS: dict[str, UnprovenSkips] = {}
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -877,18 +880,22 @@ class MoonrakerClient:
         if not filename:
             raise MachineControlError(MachineControlConflict.UNAVAILABLE)
         reading = report["result"]["status"].get("exclude_object")
-        return PrintObjects(filename, print_objects(reading))
+        return PrintObjects(
+            filename, print_objects(reading), run_start(snapshot.print.total_duration)
+        )
 
-    async def skip_object(self, name: str, filename: str) -> dict[str, Any]:
-        """Leave out one object of the print of ``filename``, which is final.
+    async def skip_object(
+        self, name: str, filename: str, started_at: datetime | None
+    ) -> dict[str, Any]:
+        """Leave out one object of one run of ``filename``, which is final.
 
         Klipper neither checks the name nor keeps one object for itself, so both
-        are decided here, on a reading taken after every earlier command. Only the
-        reading that follows proves the skip, whatever the command answered.
+        are decided here, on a new reading and on the skips it does not show yet.
+        Only the reading that follows proves the skip, whatever the command answered.
         """
         async with self._command_lock():
             shown = await self.print_objects()
-            if shown.filename != filename:
+            if not shown.is_run(filename, started_at):
                 raise MachineControlError(MachineControlConflict.PRINT_CHANGED)
             wanted = shown.named(name)
             if wanted is None:
@@ -897,20 +904,36 @@ class MoonrakerClient:
                 return {"result": "ok"}
             if shown.left == 1:
                 raise MachineControlError(MachineControlConflict.LAST_OBJECT)
+            unproven = self._unproven_skips(shown) | {name}
+            if shown.left <= len(unproven):
+                raise MachineControlError(MachineControlConflict.SKIP_UNPROVEN)
             script = skip_script(name)
             if script is None:
-                raise MachineControlError(MachineControlConflict.UNAVAILABLE)
+                raise MachineControlError(MachineControlConflict.OBJECT_NAME_UNSAFE)
+            _UNPROVEN_SKIPS[self.base_url] = UnprovenSkips(
+                shown.filename, shown.started_at, unproven
+            )
             try:
                 await self._send_gcode(script)
             except MoonrakerError as exc:
                 self._logger.info("moonraker skip object unanswered: %s", exc)
             try:
-                after = (await self.print_objects()).named(name)
+                proof = await self.print_objects()
             except (MoonrakerError, MachineControlError) as exc:
                 raise _CommandOutcomeUnknown() from exc
+            after = proof.named(name)
             if after is None or not after.skipped:
                 raise _CommandOutcomeUnknown()
+            self._unproven_skips(proof)
             return {"result": "ok"}
+
+    def _unproven_skips(self, shown: PrintObjects) -> frozenset[str]:
+        """The names sent and not shown as skipped, kept only while there are any."""
+        kept = _UNPROVEN_SKIPS.get(self.base_url)
+        names = frozenset() if kept is None else kept.within(shown)
+        if not names:
+            _UNPROVEN_SKIPS.pop(self.base_url, None)
+        return names
 
     async def emergency_stop(self) -> dict[str, Any]:
         return await self._request("POST", "/printer/emergency_stop")

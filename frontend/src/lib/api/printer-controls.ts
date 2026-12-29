@@ -6,8 +6,8 @@ type Control =
   | { path: "speed-profile"; body: { profile: SpeedProfile } }
   | { path: "objects/skip"; body: SkippedObject };
 
-/** An object and the print in which the person saw it. */
-export type SkippedObject = { name: string; filename: string };
+/** An object and the run of the file in which the person saw it. */
+export type SkippedObject = { name: string } & Pick<PrintObjects, "filename" | "started_at">;
 
 function command(id: number, { path, body }: Control): Promise<void> {
   return requestApi(`/api/v1/printers/${id}/${path}`, {
@@ -29,6 +29,6 @@ export function getPrintObjects(id: number, options?: GetJsonOptions): Promise<P
   return requestApi(`/api/v1/printers/${id}/objects`, { signal: options?.signal });
 }
 
-export function skipPrintObject(id: number, { name, filename }: SkippedObject): Promise<void> {
-  return command(id, { path: "objects/skip", body: { name, filename } });
+export function skipPrintObject(id: number, body: SkippedObject): Promise<void> {
+  return command(id, { path: "objects/skip", body });
 }

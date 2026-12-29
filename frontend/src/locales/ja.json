@@ -18,6 +18,8 @@
   "print_changed": "プリンターでは別の印刷が行われているため、何も送信しませんでした。",
   "print_object_not_found": "現在の印刷に、このオブジェクトはありません。",
   "print_object_last": "残っている最後のオブジェクトです。止めるには印刷をキャンセルしてください。",
+  "print_object_name_unsafe": "このオブジェクトの名前はプリンターに送信できません。",
+  "print_object_skip_unproven": "前のスキップがまだ確認されていないため、これが最後のオブジェクトかもしれません。プリンターを待ってください。",
   "printer_command_outcome_unknown": "プリンターがコマンドを確認しませんでした。もう一度試す前にプリンターを確認してください。",
   "start_option_unsupported": "このプリンターは選択した印刷オプションの一部に対応していません。",
   "bambuSetup.serialHint": "プリンターのデバイス情報に表示されます。",

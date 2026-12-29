@@ -18,6 +18,8 @@
   "print_changed": "Another print is on the printer now, so nothing was sent.",
   "print_object_not_found": "The printer does not list this object in the current print.",
   "print_object_last": "This is the last object left. To stop it, cancel the print.",
+  "print_object_name_unsafe": "PrintStash cannot send this object’s name to the printer.",
+  "print_object_skip_unproven": "An earlier skip is not confirmed yet, so this may be the last object. Wait for the printer.",
   "printer_command_outcome_unknown": "The printer did not confirm the command. Check the printer before you try again.",
   "start_option_unsupported": "This printer does not support a print option you chose.",
   "bambuSetup.serialHint": "Shown in the device information on the printer.",
