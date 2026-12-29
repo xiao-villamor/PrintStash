@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -952,7 +953,7 @@ def create_channel(
 
 
 def _refuse_kept_secret_elsewhere(
-    saved: Dict[str, Any], wanted: Dict[str, Any], secrets: set
+    saved: Mapping[str, object], wanted: Mapping[str, object], secrets: set[str]
 ) -> None:
     """A stored key belongs to its server: another one needs it typed again."""
     if (saved.get("server_url") or "") == (wanted.get("server_url") or ""):
