@@ -19,6 +19,7 @@ export const notificationKeys = {
   settings: ["notification-settings", "channels"] as const,
   deliveries: ["notification-settings", "deliveries", 25] as const,
   reach: ["notification-settings", "reach"] as const,
+  telegram: ["notification-settings", "telegram"] as const,
 };
 export function notificationSettingsOptions(api: NotificationTransport = notificationApi) {
   return queryOptions({
@@ -181,6 +182,7 @@ export function useNotificationCommands(
           (before) =>
             before && { ...before, channels: before.channels.filter((row) => row.id !== id) },
         );
+        await client.invalidateQueries({ queryKey: notificationKeys.telegram });
         await client.invalidateQueries({ queryKey: notificationKeys.deliveries });
       }),
     test: (id: number, session: number) =>

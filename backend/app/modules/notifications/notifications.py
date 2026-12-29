@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import or_
+from sqlalchemy import delete, or_
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -57,12 +57,14 @@ from app.db.models import (
     Printer,
     PrintJob,
     SystemConfig,
+    TelegramChat,
     User,
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
+from app.modules.notifications import bot_chats, photo_delivery
 from app.modules.notifications import notification_renderers as renderers
-from app.modules.notifications import photo_delivery
 from app.modules.notifications.links import maintenance_link, public_link
 
 logger = get_logger(__name__)
@@ -225,6 +227,7 @@ def alert_reach(
             channel, event_type, printer_id, explicitly_subscribed=True
         )
     ]
+    channels = bot_chats.allowed(session, channels, printer_id)
     if any(_channel_subscribes(row, event_type, printer_id) for row in channels):
         return AlertReach.SENT
     return AlertReach.NOT_CHOSEN if channels else AlertReach.NO_CHANNEL
@@ -293,6 +296,7 @@ def enqueue_for_event(
         matching = [
             c for c in channels if _channel_subscribes(c, event_type, printer_id)
         ]
+    matching = bot_chats.allowed(session, matching, printer_id)
     if not matching:
         return 0
 
@@ -561,8 +565,18 @@ async def _send_one(item: Dict[str, Any]) -> None:
     delivery_id = item["delivery_id"]
     channel_id = item["channel_id"]
     subject = f"delivery {delivery_id}"
+    message: bot_chats.ChatMessage | None = item["message"]
     try:
-        req = renderers.render(item["target"], item["context"], item["config"])
+        req = (
+            renderers.render(item["target"], item["context"], item["config"])
+            if message is None
+            else renderers.telegram_message(
+                item["config"]["bot_token"],
+                item["config"]["chat_id"],
+                message.text,
+                message.keyboard,
+            )
+        )
     except renderers.RenderError as exc:
         # Config/render errors are not transient — fail without burning retries.
         await asyncio.to_thread(
@@ -618,8 +632,19 @@ async def _send_one(item: Dict[str, Any]) -> None:
     )
 
 
+def _withhold(session: Session, delivery: NotificationDelivery) -> None:
+    """End a delivery whose chat may no longer hear it. The channel did not fail."""
+    delivery.status = NotificationDeliveryStatus.FAILED
+    delivery.last_failure = NotificationFailure.CANCELLED
+    delivery.updated_at = utcnow()
+    session.add(delivery)
+    session.commit()
+
+
 def _claim_delivery(
-    delivery_id: int, read_photo: photo_delivery.PhotoReader
+    delivery_id: int,
+    read_photo: photo_delivery.PhotoReader,
+    compose: bot_chats.Composer,
 ) -> Dict[str, Any] | None:
     """Claim one delivery for its Job: PENDING (or its own stale SENDING) -> SENDING.
 
@@ -677,7 +702,27 @@ def _claim_delivery(
                 session.add(delivery)
                 session.commit()
                 return None
-        context, photo = photo_delivery.resolve(session, channel, delivery, context)
+        chat = bot_chats.chat_of(session, channel)
+        message = None
+        if chat is not None:
+            config = bot_chats.credentials(session, chat)
+            if not config or not bot_chats.allowed(
+                session, [channel], delivery.printer_id
+            ):
+                _withhold(session, delivery)
+                return None
+            message = compose(session, chat, delivery, context)
+        pictured = photo_delivery.carries(channel) and (
+            message is None or message.shows_photo
+        )
+        live_printer_id = (
+            photo_delivery.live_printer(channel, delivery, context, now=now)
+            if pictured
+            else None
+        )
+        context, photo = photo_delivery.resolve(
+            session, channel, delivery, context, pictured=pictured
+        )
         delivery.status = NotificationDeliveryStatus.SENDING
         delivery.updated_at = now
         session.add(delivery)
@@ -688,18 +733,27 @@ def _claim_delivery(
             "target": channel.target,
             "config": config,
             "context": context,
+            "message": message,
             "photo": photo_delivery.load(photo, read_photo),
+            "live_printer_id": live_printer_id,
             "attempts": delivery.attempts,
         }
 
 
-def deliver(delivery_id: int, read_photo: photo_delivery.PhotoReader) -> bool:
+def deliver(
+    delivery_id: int,
+    read_photo: photo_delivery.PhotoReader,
+    photograph: photo_delivery.Photographer,
+    compose: bot_chats.Composer,
+) -> bool:
     """Send one delivery now. ``False`` when it was not pending."""
     from app.modules.work.async_steps import run_async
 
-    item = _claim_delivery(delivery_id, read_photo)
+    item = _claim_delivery(delivery_id, read_photo, compose)
     if item is None:
         return False
+    if item["live_printer_id"] is not None:
+        item["photo"] = photo_delivery.take(item["live_printer_id"], photograph)
     run_async(_send_one(item))
     return True
 
@@ -772,14 +826,20 @@ def _channel_partition(subject: str) -> str:
     return subject.split("/", 2)[1]
 
 
-def definitions(read_photo: photo_delivery.PhotoReader):
+def definitions(
+    read_photo: photo_delivery.PhotoReader,
+    photograph: photo_delivery.Photographer,
+    compose: bot_chats.Composer,
+):
     from app.db.models import LaneName
     from app.modules.work.contracts import JobDefinition, Step
     from app.modules.work.sources import fixed, scheduled
 
     def deliver_step(ctx) -> None:
         delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
-        ctx.update(result={"sent": deliver(delivery_id, read_photo)})
+        ctx.update(
+            result={"sent": deliver(delivery_id, read_photo, photograph, compose)}
+        )
 
     return [
         scheduled(
@@ -838,7 +898,10 @@ def _secret_keys(target: NotificationTarget) -> set:
 
 
 def serialize_channel(
-    channel: NotificationChannel, *, mask: bool = True
+    channel: NotificationChannel,
+    chat: TelegramChat | None = None,
+    *,
+    mask: bool = True,
 ) -> Dict[str, Any]:
     """Project a channel to an API dict, masking secret config values.
 
@@ -882,6 +945,7 @@ def serialize_channel(
         "include_photo": channel.include_photo,
         "config": out_config,
         "config_flags": has,
+        "telegram_chat": None if chat is None else chat.kind.value,
         "events": events,
         "printer_ids": printer_ids,
         "last_status": channel.last_status,
@@ -898,7 +962,8 @@ def list_channels(session: Session) -> List[Dict[str, Any]]:
     channels = session.exec(
         select(NotificationChannel).order_by(NotificationChannel.id)  # type: ignore[arg-type]
     ).all()
-    return [serialize_channel(c) for c in channels]
+    chats = {chat.channel_id: chat for chat in session.exec(select(TelegramChat))}
+    return [serialize_channel(c, chats.get(stored_id(c))) for c in channels]
 
 
 class NotificationConfigError(ValueError):
@@ -934,12 +999,16 @@ def _is_http_url(value: str) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.hostname)
 
 
+def _require_events(events: List[str]) -> None:
+    if not events:
+        raise NotificationConfigError("select at least one event")
+
+
 def validate_channel(
     target: NotificationTarget, config: Dict[str, Any], events: List[str]
 ) -> None:
     """Raise :class:`NotificationConfigError` if a channel's state is unusable."""
-    if not events:
-        raise NotificationConfigError("select at least one event")
+    _require_events(events)
     config = config or {}
     for field in _REQUIRED_CONFIG_FIELDS.get(target, []):
         value = config.get(field)
@@ -1039,7 +1108,12 @@ def update_channel(
             merged = json.loads(channel.config_json or "{}")
         except TypeError, ValueError:
             merged = {}
-    validate_channel(channel.target, merged, final_events)
+    if bot_chats.chat_of(session, channel) is None:
+        validate_channel(channel.target, merged, final_events)
+    else:
+        _require_events(final_events)
+        if merged:
+            raise NotificationConfigError("this chat is configured by its bot")
 
     if name is not None:
         channel.name = name
@@ -1069,6 +1143,12 @@ def update_channel(
 
 
 def delete_channel(session: Session, channel: NotificationChannel) -> None:
+    """Delete a channel with its delivery history, which nothing else keeps."""
+    session.execute(
+        delete(NotificationDelivery).where(
+            col(NotificationDelivery.channel_id) == channel.id
+        )
+    )
     session.delete(channel)
     session.commit()
 
@@ -1143,6 +1223,9 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
                 config = json.loads(channel.config_json or "{}")
             except TypeError, ValueError:
                 config = {}
+            chat = bot_chats.chat_of(session, channel)
+            if chat is not None:
+                config = bot_chats.credentials(session, chat)
             return {"target": channel.target, "config": config}
 
     loaded = await asyncio.to_thread(_load)
@@ -1236,6 +1319,7 @@ def enqueue_storage_event(
         if _channel_subscribes(row, event_type, None)
         and (not channel_ids or row.id in channel_ids)
     ]
+    matching = bot_chats.allowed(session, matching, None)
     deliveries: list[NotificationDelivery] = []
     for channel in matching:
         assert channel.id is not None

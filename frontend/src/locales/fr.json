@@ -2830,6 +2830,7 @@
   "settings.backupLost.storage_connection": "Stockage distant",
   "settings.backupLost.storage_migration": "Déplacement de stockage inachevé, à relancer",
   "settings.backupLost.notification_channel": "Canal de notification, désactivé",
+  "settings.backupLost.telegram_bot": "Bot Telegram",
   "settings.backupLost.model_site": "Compte de site de modèles",
   "settings.backupLost.ai_endpoint": "Service d’IA, s’il utilisait une clé",
   "settings.backupLost.import": "Importation depuis un site avec connexion",
@@ -9649,5 +9650,9 @@
   "alertReach.send": "L’envoyer à {channel}",
   "workshop.setup.backups": "Sauvegardez chaque nuit",
   "workshop.setup.backupsHelp": "Une copie de la bibliothèque est gardée sur cet ordinateur. Les réglages permettent d’ajouter un autre emplacement.",
-  "workshop.setup.backupsAction": "Activer"
+  "workshop.setup.backupsAction": "Activer",
+  "telegram.error.tokenRefused": "Telegram ne reconnaît pas ce jeton. Copiez-le à nouveau depuis @BotFather.",
+  "telegram.error.botInUse": "Un autre programme utilise déjà ce bot. Créez-en un nouveau pour PrintStash.",
+  "telegram.error.unreachable": "PrintStash n’a pas pu joindre Telegram. Vérifiez la connexion internet du serveur et réessayez.",
+  "telegram.error.notConfigured": "Le bot Telegram a été retiré. Un administrateur doit en ajouter un autre."
 }

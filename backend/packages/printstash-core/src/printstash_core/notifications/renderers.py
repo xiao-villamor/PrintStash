@@ -274,12 +274,31 @@ def render_telegram(
     job_url = _http_link(context, "job_url")
     if job_url:
         text += f'\n<a href="{html.escape(job_url, quote=True)}">Open print</a>'
+    return telegram_message(token, chat_id, text, api_base=api_base)
+
+
+def telegram_message(
+    token: str,
+    chat_id: str,
+    text: str,
+    *,
+    keyboard: list[list[dict[str, str]]] | None = None,
+    api_base: str | None = None,
+) -> OutboundRequest:
+    """A Bot API ``sendMessage`` request for HTML ``text`` and its inline buttons."""
     resolved_api_base = TELEGRAM_API_BASE if api_base is None else api_base
+    message: dict[str, object] = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+    }
+    if keyboard:
+        message["reply_markup"] = {"inline_keyboard": keyboard}
     return OutboundRequest(
         method="POST",
         url=f"{resolved_api_base}/bot{token}/sendMessage",
         headers={"Content-Type": "application/json"},
-        json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+        json=message,
     )
 
 

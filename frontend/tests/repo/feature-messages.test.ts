@@ -8,6 +8,7 @@ import { SUPPORTED_LOCALES } from "@/lib/locale";
 
 const DIRECTORIES = [
   "src/components/settings/notification-targets/messages",
+  "src/components/settings/telegram/messages",
   "src/features/printers/bambu/messages",
   "src/features/printers/observed/messages",
 ];

@@ -334,11 +334,26 @@ for published builds.
 
 ## Notifications
 
-- Notifications are opt-in, off by default, and superuser-managed.
+- Notifications are opt-in, off by default, and superuser-managed. Saving the first
+  Telegram bot turns them on if no channel exists.
 - Channels cover printer, print, print request, storage and Statistics events,
   delivered to generic webhooks, Discord, Telegram, ntfy, Bark, WeCom, Feishu
   or DingTalk. Bark, Feishu and DingTalk receive no photos. Bark and the WeCom,
   Feishu and DingTalk robots have not been checked against the real services.
+- The Telegram bot answers buttons and commands only while PrintStash runs. A
+  message whose buttons are older than seven days no longer acts. It has been
+  tested with a real bot and emulated printers, not yet with a real printer.
+- In a private chat, only the last list or printer opened updates itself, once a
+  minute for an hour. In a group, messages stay as they were sent. The list names
+  20 printers, and the others open by name. With more than six, it shows the
+  cameras of the first four.
+- The bot's lists and charts need a current Telegram app. Its statistics count
+  days in UTC, and an installation without the Docker image needs a Chinese or
+  Japanese system font (WenQuanYi Micro Hei or Noto Sans CJK) to draw those scripts.
+- The Telegram bot cannot send files to a printer, start a print from the library
+  or silence itself for a while. Mute the chat in Telegram instead.
+- **Print again** in Telegram repeats the same file, plate, printer and filament
+  slots. A print that needs another choice has to be queued in PrintStash.
 - Channel secrets (webhook URLs, bot tokens, signing secrets) are encrypted at
   rest in the database, like the other configured secrets, and read APIs mask
   them. Keep your install on a trusted network.

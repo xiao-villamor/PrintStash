@@ -13,5 +13,7 @@
   "photo.none": "PrintStash ne peut pas envoyer de photos à {target} : ce canal n’envoie que du texte.",
   "photo.after_text": "{target} affiche la photo dans un second message.",
   "status.sent": "Envoyée",
-  "status.pending": "En attente"
+  "status.pending": "En attente",
+  "telegram.person": "Telegram, discussion privée",
+  "telegram.group": "Telegram, groupe"
 }

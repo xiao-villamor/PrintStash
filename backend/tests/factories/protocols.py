@@ -115,6 +115,10 @@ from app.db.models import (
     SubjectCaption,
     SystemConfig,
     Tag,
+    TelegramBot,
+    TelegramButton,
+    TelegramChat,
+    TelegramPairing,
     User,
     UserSearchPreferences,
     VaultAuditEvent,
@@ -696,6 +700,10 @@ __all__ = [
     "MakeFailureDetector",
     "MakeFailureSettings",
     "MakeFailureWatch",
+    "MakeTelegramBot",
+    "MakeTelegramButton",
+    "MakeTelegramChat",
+    "MakeTelegramPairing",
     "MakePrinterCamera",
     "MakePrinter",
     "MakeDiscoveredPrinter",
@@ -958,3 +966,30 @@ class MakeNotificationDelivery(Protocol):
         printer: Printer | None = None,
         **overrides: Any,
     ) -> NotificationDelivery: ...
+
+
+class MakeTelegramBot(Protocol):
+    def __call__(self, **fields: Any) -> TelegramBot: ...
+
+
+class MakeTelegramChat(Protocol):
+    def __call__(
+        self,
+        user: User | None = None,
+        *,
+        events: list[str] | None = None,
+        channel: NotificationChannel | None = None,
+        **fields: Any,
+    ) -> TelegramChat: ...
+
+
+class MakeTelegramButton(Protocol):
+    def __call__(
+        self, *, chat: TelegramChat | None = None, **fields: Any
+    ) -> TelegramButton: ...
+
+
+class MakeTelegramPairing(Protocol):
+    def __call__(
+        self, user: User | None = None, *, code: str | None = None, **fields: Any
+    ) -> TelegramPairing: ...

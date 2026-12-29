@@ -184,6 +184,10 @@ const ERROR_MESSAGES = {
   slicer_print_cancelled: "slicer.refused.cancelled",
   slicer_print_interrupted: "slicer.refused.interrupted",
   slicer_print_restored: "slicer.refused.restored",
+  telegram_token_refused: "telegram.error.tokenRefused",
+  telegram_bot_in_use: "telegram.error.botInUse",
+  telegram_unreachable: "telegram.error.unreachable",
+  telegram_bot_not_configured: "telegram.error.notConfigured",
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",

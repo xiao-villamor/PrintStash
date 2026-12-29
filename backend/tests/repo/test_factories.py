@@ -53,18 +53,23 @@ from app.db.models import (
     MultipartModel,
     MultipartModelStar,
     MultipartModelTagLink,
+    NotificationChannel,
     PrinterProvider,
     PrintJobState,
     PrintPhotoKind,
+    TelegramChatKind,
 )
 from app.db.scopes import live, trashed
 from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
+from app.modules.notifications import bot_chats
 from app.modules.printing import cameras, print_photos
 from app.modules.printing.failure_alerts.alerts import open_alerts
 from app.modules.printing.failure_alerts.watches import WatchSource
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.telegram import buttons as telegram_buttons
+from app.modules.telegram import links as telegram_links
 from tests import factories
 from tests.factories.library_scale import build_library_at_scale
 
@@ -1398,6 +1403,66 @@ class TestPrinterPurgeFactories:
         )
 
         assert delivery.printer_id == printer.id
+
+
+class TestBuildTelegram:
+    def test_a_private_chat_speaks_for_its_person(self, db_session):
+        user = factories.build_user(db_session)
+
+        chat = factories.build_telegram_chat(db_session, user)
+
+        person = telegram_links.person_of(db_session, chat.chat_id)
+        assert person is not None
+        assert person.user_id == user.id
+
+    def test_a_group_speaks_for_nobody(self, db_session):
+        chat = factories.build_telegram_chat(db_session)
+
+        assert telegram_links.person_of(db_session, chat.chat_id) is None
+
+    @pytest.mark.parametrize("private", [True, False], ids=["private", "group"])
+    def test_a_chat_is_reached_through_its_channel(self, db_session, private):
+        bot = factories.build_telegram_bot(db_session)
+        user = factories.build_user(db_session) if private else None
+        chat = factories.build_telegram_chat(db_session, user)
+        channel = db_session.get_one(NotificationChannel, chat.channel_id)
+
+        assert bot_chats.chat_of(db_session, channel) == chat
+        assert bot_chats.credentials(db_session, chat) == {
+            "bot_token": bot.access_token,
+            "chat_id": str(chat.chat_id),
+        }
+
+    def test_groups_never_collide(self, db_session):
+        chats = [factories.build_telegram_chat(db_session) for _ in range(2)]
+
+        assert len({chat.chat_id for chat in chats}) == len(chats)
+
+    def test_a_button_works_once(self, db_session):
+        user = factories.build_user(db_session)
+        chat = factories.build_telegram_chat(db_session, user)
+        button = factories.build_telegram_button(db_session, chat=chat)
+        now = utcnow()
+
+        assert button.chat_id == chat.chat_id
+        assert not telegram_buttons.is_expired(button, now)
+        assert telegram_buttons.claim(db_session, button.token, user.id, now)
+
+    def test_a_pairing_links_the_chat_of_its_user(self, db_session):
+        user = factories.build_user(db_session)
+        factories.build_telegram_pairing(db_session, user, code="open-sesame")
+
+        chat = telegram_links.redeem(
+            db_session,
+            1,
+            "open-sesame",
+            kind=TelegramChatKind.PERSON,
+            chat_id=77,
+            title=None,
+        )
+
+        assert chat is not None
+        assert chat.user_id == user.id
 
 
 class TestBuildTrashedMultipartModel:

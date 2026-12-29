@@ -60,6 +60,7 @@ from printstash_core.notifications import (
     render_webhook,
     render_wecom,
     summary_lines,
+    telegram_message,
 )
 from printstash_core.notifications.renderers import (
     TELEGRAM_API_BASE,
@@ -507,6 +508,33 @@ class TestRenderTelegram:
     def test_refuses_a_channel_with_no_chat_id(self) -> None:
         with pytest.raises(RenderError):
             render_telegram(_context(), {"bot_token": "t"})
+
+
+class TestTelegramMessage:
+    def test_offers_its_buttons_under_the_text(self) -> None:
+        keyboard = [[{"text": "Pause", "callback_data": "token"}]]
+
+        request = telegram_message("t", "-100", "<b>Voron</b>", keyboard=keyboard)
+
+        assert request.method == "POST"
+        assert request.url == f"{TELEGRAM_API_BASE}/bott/sendMessage"
+        assert request.json == {
+            "chat_id": "-100",
+            "text": "<b>Voron</b>",
+            "parse_mode": "HTML",
+            "reply_markup": {"inline_keyboard": keyboard},
+        }
+
+    @pytest.mark.parametrize("keyboard", [None, []], ids=["none", "empty"])
+    def test_names_no_keyboard_without_a_button(self, keyboard) -> None:
+        request = telegram_message("t", "-100", "Idle", keyboard=keyboard)
+
+        assert request.json == {"chat_id": "-100", "text": "Idle", "parse_mode": "HTML"}
+
+    def test_routes_through_an_explicit_api_base(self) -> None:
+        request = telegram_message("t", "c", "Idle", api_base="http://telegram.test")
+
+        assert request.url == "http://telegram.test/bott/sendMessage"
 
 
 class TestRenderNtfy:

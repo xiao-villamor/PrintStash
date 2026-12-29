@@ -28,7 +28,8 @@ from app.db.models import (
     PrintPhotoKind,
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
-from app.modules.notifications import notifications, photo_delivery
+from app.modules.notifications import bot_chats, notifications, photo_delivery
+from app.modules.notifications.notification_renderers import NotificationPhoto
 from app.modules.printing import print_photos
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
@@ -60,6 +61,10 @@ ACCEPTED = {
     NotificationTarget.FEISHU: {"code": 0},
     NotificationTarget.DINGTALK: {"errcode": 0},
 }
+
+
+def _written_by_the_bot(*_args) -> bot_chats.ChatMessage:
+    raise AssertionError("only a chat of the bot has a message written for it")
 
 
 def _has_photo(body: bytes) -> bool:
@@ -375,7 +380,12 @@ class TestDeliveredPhoto:
         )
 
         announce()
-        notifications.deliver(_delivery(db_session).id, print_photos.read_original)
+        notifications.deliver(
+            _delivery(db_session).id,
+            print_photos.read_original,
+            lambda _printer_id: None,
+            _written_by_the_bot,
+        )
 
         assert receiver.pictured == [True]
         delivery = _delivery(db_session)
@@ -392,6 +402,152 @@ class TestDeliveredPhoto:
         work_engine.drain()
 
         assert receiver.pictured == [False]
+
+
+class Camera:
+    """The camera of a printer: what it was asked for, and how it answers."""
+
+    def __init__(self) -> None:
+        self.asked: list[int] = []
+        self.answer: Callable[[], NotificationPhoto | None] = lambda: NotificationPhoto(
+            jpeg_bytes(), "image/jpeg", "camera.jpg"
+        )
+
+    def photograph(self, printer_id: int) -> NotificationPhoto | None:
+        self.asked.append(printer_id)
+        return self.answer()
+
+
+def _broken_camera() -> NotificationPhoto | None:
+    raise RuntimeError("camera unplugged")
+
+
+SHOWN_LIVE = [
+    pytest.param(NotificationEventType.PRINT_CANCELLED, {}, id="cancelled"),
+    pytest.param(
+        NotificationEventType.PRINTER_NEEDS_YOU, {"need": "paused"}, id="paused"
+    ),
+    pytest.param(
+        NotificationEventType.PRINTER_NEEDS_YOU,
+        {"need": "release_bed"},
+        id="release-bed",
+    ),
+]
+
+
+class TestLivePhoto:
+    @pytest.fixture
+    def camera(self) -> Camera:
+        return Camera()
+
+    @pytest.fixture
+    def send(self, db_session, camera, announce):
+        """Announce an event and send it, as long after it as ``late`` says."""
+
+        def _send(
+            event: NotificationEventType,
+            context: dict[str, object],
+            *,
+            late: timedelta = timedelta(0),
+        ) -> None:
+            announce(event, context=context)
+            delivery = _delivery(db_session)
+            delivery.created_at = utcnow() - late
+            db_session.add(delivery)
+            db_session.commit()
+            notifications.deliver(
+                delivery.id,
+                print_photos.read_original,
+                camera.photograph,
+                _written_by_the_bot,
+            )
+
+        return _send
+
+    @pytest.mark.parametrize(("event", "context"), SHOWN_LIVE)
+    def test_shows_the_printer_as_it_is_now(
+        self, job, channel, send, receiver, camera, event, context
+    ) -> None:
+        channel()
+
+        send(event, context)
+
+        assert receiver.pictured == [True]
+        assert camera.asked == [job.printer_id]
+
+    @pytest.mark.parametrize(
+        ("event", "context"),
+        [
+            pytest.param(NotificationEventType.PRINT_COMPLETED, {}, id="completed"),
+            pytest.param(NotificationEventType.PRINTER_OFFLINE, {}, id="offline"),
+            pytest.param(
+                NotificationEventType.PRINTER_NEEDS_YOU,
+                {"need": "print_held"},
+                id="held",
+            ),
+        ],
+    )
+    def test_an_event_that_shows_nothing_new_asks_no_camera(
+        self, channel, send, receiver, camera, event, context
+    ) -> None:
+        channel()
+
+        send(event, context)
+
+        assert receiver.pictured == [False]
+        assert camera.asked == []
+
+    @pytest.mark.parametrize(
+        ("target", "include_photo"),
+        [
+            pytest.param(NotificationTarget.WEBHOOK, True, id="webhook"),
+            pytest.param(NotificationTarget.BARK, True, id="takes-no-photo"),
+            pytest.param(NotificationTarget.DISCORD, False, id="switched-off"),
+        ],
+    )
+    def test_a_channel_that_shows_no_photo_asks_no_camera(
+        self, channel, send, receiver, camera, target, include_photo
+    ) -> None:
+        channel(target, include_photo=include_photo)
+
+        send(NotificationEventType.PRINT_CANCELLED, {})
+
+        assert receiver.pictured == [False]
+        assert camera.asked == []
+
+    @pytest.mark.parametrize(
+        ("late", "pictured"),
+        [
+            pytest.param(timedelta(minutes=4, seconds=50), True, id="in-time"),
+            pytest.param(timedelta(minutes=5, seconds=1), False, id="too-late"),
+        ],
+    )
+    def test_a_late_notice_shows_no_other_moment(
+        self, channel, send, receiver, late, pictured
+    ) -> None:
+        channel()
+
+        send(NotificationEventType.PRINT_CANCELLED, {}, late=late)
+
+        assert receiver.pictured == [pictured]
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(lambda: None, id="no-camera"),
+            pytest.param(_broken_camera, id="broken"),
+        ],
+    )
+    def test_a_camera_that_gives_nothing_never_costs_the_text(
+        self, db_session, channel, send, receiver, camera, answer
+    ) -> None:
+        channel()
+        camera.answer = answer
+
+        send(NotificationEventType.PRINT_CANCELLED, {})
+
+        assert receiver.pictured == [False]
+        assert _delivery(db_session).status is NotificationDeliveryStatus.SENT
 
 
 class TestWaitForPhoto:

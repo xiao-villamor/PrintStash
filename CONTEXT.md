@@ -381,6 +381,15 @@ accepted, ready or declined, and may be linked to the prints that answer it.
 Accepting one queues nothing.
 _Avoid_: order, job, queue entry
 
+### Telegram
+
+**Linked chat**:
+A Telegram chat that the vault's bot may write to: the private chat of one user, who
+proved it with a one-time code, or a group that an administrator connected.
+A press acts as the user linked to the Telegram account that made it, so a group
+grants nothing.
+_Avoid_: Subscriber, bot user
+
 ### Background work
 
 **Job**:

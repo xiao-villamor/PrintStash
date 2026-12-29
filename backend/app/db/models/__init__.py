@@ -448,6 +448,18 @@ from .storage import (
     StorageFailureDomainDeclaration as StorageFailureDomainDeclaration,
 )
 from .storage import StoragePublicationLocator as StoragePublicationLocator
+from .telegram import BotLocale as BotLocale
+from .telegram import TelegramAction as TelegramAction
+from .telegram import TelegramBot as TelegramBot
+from .telegram import TelegramBotProblem as TelegramBotProblem
+from .telegram import TelegramButton as TelegramButton
+from .telegram import TelegramChat as TelegramChat
+from .telegram import TelegramChatKind as TelegramChatKind
+from .telegram import TelegramOutcome as TelegramOutcome
+from .telegram import TelegramPairing as TelegramPairing
+from .telegram import TelegramPeriod as TelegramPeriod
+from .telegram import TelegramTopic as TelegramTopic
+from .telegram import TelegramView as TelegramView
 from .types import (
     SENTINEL_FILE_HASH as SENTINEL_FILE_HASH,
 )

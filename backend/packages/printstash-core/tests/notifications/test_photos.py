@@ -15,6 +15,7 @@ from printstash_core.notifications import (
     photo_message,
     render,
     takes_photo,
+    telegram_message,
 )
 from printstash_core.notifications.photos import WECOM_IMAGE_BYTES
 
@@ -62,6 +63,27 @@ class TestAttachPhoto:
         )
 
         assert request is None
+
+    def test_a_telegram_photo_keeps_its_buttons_as_a_form_field(self):
+        keyboard = [[{"text": "Pause", "callback_data": "token"}]]
+        message = telegram_message("1:A", "-100", "Paused", keyboard=keyboard)
+
+        request = attach_photo(NotificationTarget.TELEGRAM, message, PHOTO)
+
+        assert request is not None and request.form is not None
+        assert json.loads(request.form["reply_markup"]) == {"inline_keyboard": keyboard}
+        sent = httpx.Request(
+            request.method, request.url, data=request.form, files=request.files
+        ).read()
+        assert request.form["reply_markup"].encode() in sent
+
+    def test_a_telegram_photo_without_buttons_names_no_keyboard(self):
+        request = _attached(
+            NotificationTarget.TELEGRAM, {"bot_token": "1:A", "chat_id": "-100"}
+        )
+
+        assert request is not None and request.form is not None
+        assert "reply_markup" not in request.form
 
     def test_ntfy_moves_the_text_to_a_header(self):
         request = _attached(NotificationTarget.NTFY, {"topic": "t", "token": "tk"})

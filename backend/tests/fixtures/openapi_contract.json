@@ -3598,6 +3598,19 @@
         "title": "Body_upload_document_image_api_v1_documents__document_id__images_post",
         "type": "object"
       },
+      "BotLocale": {
+        "description": "A language the bot speaks: the languages of the interface.",
+        "enum": [
+          "en",
+          "es",
+          "fr",
+          "de",
+          "ja",
+          "zh-CN"
+        ],
+        "title": "BotLocale",
+        "type": "string"
+      },
       "BrowseCardRevision": {
         "properties": {
           "file_id": {
@@ -7601,6 +7614,17 @@
           },
           "target": {
             "$ref": "#/components/schemas/NotificationTarget"
+          },
+          "telegram_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramChatKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for a chat of the installation's own bot, which has no token."
           }
         },
         "required": [
@@ -7613,6 +7637,7 @@
           "include_photo",
           "config",
           "config_flags",
+          "telegram_chat",
           "events",
           "printer_ids",
           "last_status",
@@ -47656,6 +47681,199 @@
           "has_more"
         ],
         "title": "TariffScheduleRead",
+        "type": "object"
+      },
+      "TelegramBotProblem": {
+        "description": "Why the bot hears nothing.",
+        "enum": [
+          "unauthorized",
+          "another_reader",
+          "webhook",
+          "unreachable"
+        ],
+        "title": "TelegramBotProblem",
+        "type": "string"
+      },
+      "TelegramBotRead": {
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramBotProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bot hears nothing. Null while it listens."
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "locale",
+          "problem",
+          "updated_at"
+        ],
+        "title": "TelegramBotRead",
+        "type": "object"
+      },
+      "TelegramBotState": {
+        "properties": {
+          "bot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramBotRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "bot"
+        ],
+        "title": "TelegramBotState",
+        "type": "object"
+      },
+      "TelegramBotWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale",
+            "description": "The language for people the bot does not know yet."
+          },
+          "token": {
+            "description": "The token that BotFather gives for the bot.",
+            "format": "password",
+            "title": "Token",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "token",
+          "locale"
+        ],
+        "title": "TelegramBotWrite",
+        "type": "object"
+      },
+      "TelegramChatKind": {
+        "enum": [
+          "person",
+          "group"
+        ],
+        "title": "TelegramChatKind",
+        "type": "string"
+      },
+      "TelegramLinkRead": {
+        "properties": {
+          "bot_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no bot is configured.",
+            "title": "Bot Username"
+          },
+          "linked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller linked their Telegram. Null when they have not.",
+            "title": "Linked At"
+          }
+        },
+        "required": [
+          "bot_username",
+          "linked_at"
+        ],
+        "title": "TelegramLinkRead",
+        "type": "object"
+      },
+      "TelegramPairingCreated": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "url": {
+            "description": "Opens Telegram and links one chat, once.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "expires_at"
+        ],
+        "title": "TelegramPairingCreated",
+        "type": "object"
+      },
+      "TelegramPairingRead": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/TelegramPairingState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "TelegramPairingRead",
+        "type": "object"
+      },
+      "TelegramPairingState": {
+        "enum": [
+          "waiting",
+          "linked",
+          "expired"
+        ],
+        "title": "TelegramPairingState",
+        "type": "string"
+      },
+      "TelegramPairingWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TelegramChatKind"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/BotLocale"
+          }
+        },
+        "required": [
+          "kind",
+          "locale"
+        ],
+        "title": "TelegramPairingWrite",
         "type": "object"
       },
       "TelemetryInterval": {
@@ -92885,6 +93103,234 @@
         "summary": "Delete a tag",
         "tags": [
           "taxonomy"
+        ]
+      }
+    },
+    "/api/v1/telegram/bot": {
+      "delete": {
+        "description": "Forget the bot and every chat linked to it.",
+        "operationId": "remove_telegram_bot_api_v1_telegram_bot_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "get": {
+        "operationId": "read_telegram_bot_api_v1_telegram_bot_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramBotState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "put": {
+        "description": "Ask Telegram who the token belongs to, then use that bot.",
+        "operationId": "save_telegram_bot_api_v1_telegram_bot_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramBotWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramBotState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save Telegram Bot",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/me": {
+      "delete": {
+        "operationId": "unlink_my_telegram_api_v1_telegram_me_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Unlink My Telegram",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "get": {
+        "operationId": "read_my_telegram_api_v1_telegram_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramLinkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read My Telegram",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/pairings": {
+      "post": {
+        "description": "A link that connects the caller's own chat or, for administrators, a group.",
+        "operationId": "create_telegram_pairing_api_v1_telegram_pairings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramPairingWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramPairingCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Telegram Pairing",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/api/v1/telegram/pairings/{pairing_id}": {
+      "get": {
+        "operationId": "read_telegram_pairing_api_v1_telegram_pairings__pairing_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pairing_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Pairing Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramPairingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Telegram Pairing",
+        "tags": [
+          "telegram"
         ]
       }
     }

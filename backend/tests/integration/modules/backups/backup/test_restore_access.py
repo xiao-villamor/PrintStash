@@ -24,29 +24,51 @@ from fastapi.testclient import TestClient
 from mcp.server.auth.provider import AuthorizationParams, TokenError
 from pydantic import AnyUrl
 from sqlalchemy import text
-from sqlmodel import delete, select
+from sqlmodel import Session, delete, select
 from starlette.websockets import WebSocketDisconnect
 
 from app.api.live_access import ACCESS_UNVERIFIABLE, ACCESS_WITHDRAWN
+from app.core.time import utcnow
 from app.db.models import (
     ApiKey,
     AuditLog,
+    BotLocale,
     BrowserDevice,
     Collection,
     File,
+    InsightKind,
+    InsightSubscription,
     McpOAuthRecord,
+    NotificationChannel,
+    NotificationDelivery,
     RefreshToken,
     ShareLink,
+    TelegramButton,
+    TelegramChat,
+    TelegramPairing,
     User,
 )
 from app.db.stored_ids import stored_id
+from app.modules.analytics.insight_subscriptions import set_insight_subscription
 from app.modules.backups.backup import creation, restore_journal
 from app.modules.backups.backup import snapshot as backup_snapshot
 from app.modules.identity import mcp_oauth
 from app.modules.identity.mcp_oauth import READ_SCOPE, PrintStashOAuth
 from app.modules.ingestion import provider_connections
+from app.modules.telegram import links as telegram_links
+from app.modules.telegram.api import BotIdentity
 from tests._bounds import received_until_closed
-from tests.factories import build_collection, build_printer, build_user
+from tests.factories import (
+    build_collection,
+    build_notification_channel,
+    build_notification_delivery,
+    build_printer,
+    build_telegram_bot,
+    build_telegram_button,
+    build_telegram_chat,
+    build_telegram_pairing,
+    build_user,
+)
 from tests.factories.identity import PASSWORD
 from tests.integration._backup_harness import (
     BackupEnv,
@@ -595,6 +617,180 @@ class TestRestoredMcpGrants:
         assert not grant.rotate()
 
 
+def _rows(vault: Vault, *columns) -> list[set[object]]:
+    with vault.env.new_session() as session:
+        return [set(session.exec(select(column))) for column in columns]
+
+
+@dataclass
+class LinkedChat:
+    """A chat linked before the backup, with everything that hangs from it."""
+
+    vault: Vault
+    channel_id: int
+    other_channel_id: int
+
+    def linked(self) -> bool:
+        """Whether it is still linked. Nothing of it may outlive the link."""
+        chats, channels, deliveries, insights = _rows(
+            self.vault,
+            TelegramChat.channel_id,
+            NotificationChannel.id,
+            NotificationDelivery.channel_id,
+            InsightSubscription.channel_id,
+        )
+        assert {self.other_channel_id} == (channels & deliveries & insights) - {
+            self.channel_id
+        }
+        alive = {
+            self.channel_id in found
+            for found in (chats, channels, deliveries, insights)
+        }
+        assert len(alive) == 1, "part of an unlinked chat was left behind"
+        return alive.pop()
+
+
+def _link(vault: Vault, username: str | None) -> LinkedChat:
+    """Link the private chat of ``username``, or a group."""
+    with vault.env.new_session() as session:
+        admin = session.exec(select(User).where(User.username == ADMIN)).one()
+        user = (
+            None
+            if username is None
+            else session.exec(select(User).where(User.username == username)).one()
+        )
+        build_telegram_bot(session)
+        chat = build_telegram_chat(session, user)
+        other = build_notification_channel(session)
+        for channel_id in (chat.channel_id, stored_id(other)):
+            channel = session.get_one(NotificationChannel, channel_id)
+            build_notification_delivery(session, channel)
+            set_insight_subscription(
+                session, admin, channel_id, InsightKind.FILAMENT_DRIFT, True
+            )
+        return LinkedChat(vault, chat.channel_id, stored_id(other))
+
+
+def _chat(session: Session) -> TelegramChat:
+    return session.exec(select(TelegramChat)).one()
+
+
+def _member(session: Session) -> User:
+    return session.exec(select(User).where(User.username == MEMBER)).one()
+
+
+def _unlink(session: Session) -> None:
+    session.delete(session.get_one(NotificationChannel, _chat(session).channel_id))
+
+
+def _use_another_bot(session: Session) -> None:
+    telegram_links.save_bot(
+        session,
+        _member(session),
+        "2:another-placeholder",
+        BotIdentity(2, "another_bot"),
+        BotLocale.ENGLISH,
+    )
+
+
+def _use_another_phone(session: Session) -> None:
+    _chat(session).chat_id += 1
+
+
+def _give_the_phone_away(session: Session) -> None:
+    _chat(session).user_id = build_user(session, "newcomer").id
+
+
+def _deactivate(session: Session) -> None:
+    _member(session).is_active = False
+
+
+def _remove(session: Session) -> None:
+    _member(session).deleted_at = utcnow()
+
+
+class TestRestoredTelegramChats:
+    @pytest.mark.parametrize("username", [MEMBER, None], ids=["person", "group"])
+    def test_keeps_a_chat_that_was_still_linked(
+        self, vault: Vault, username: str | None
+    ) -> None:
+        chat = _link(vault, username)
+        backup = creation.create_backup()
+
+        assert vault.restore(backup.id) == 200
+
+        assert chat.linked()
+        (closure,) = vault.closures()
+        assert closure["telegram_chats_kept"] == 1
+        assert closure["telegram_chats_revoked"] == 0
+
+    @pytest.mark.parametrize(
+        ("username", "change"),
+        [
+            pytest.param(MEMBER, _unlink, id="unlinked"),
+            pytest.param(None, _unlink, id="group-unlinked"),
+            pytest.param(MEMBER, _use_another_bot, id="another-bot"),
+            pytest.param(None, _use_another_bot, id="group-of-another-bot"),
+            pytest.param(MEMBER, _use_another_phone, id="another-telegram-account"),
+            pytest.param(MEMBER, _give_the_phone_away, id="another-person"),
+            pytest.param(MEMBER, _deactivate, id="deactivated"),
+            pytest.param(MEMBER, _remove, id="removed"),
+        ],
+    )
+    def test_unlinks_a_chat_that_stopped_working_since(
+        self,
+        vault: Vault,
+        username: str | None,
+        change: Callable[[Session], None],
+    ) -> None:
+        chat = _link(vault, username)
+        backup = creation.create_backup()
+        with vault.env.new_session() as session:
+            session.exec(delete(NotificationDelivery))
+            change(session)
+            session.commit()
+
+        assert vault.restore(backup.id) == 200
+
+        assert not chat.linked()
+        (closure,) = vault.closures()
+        assert closure["telegram_chats_kept"] == 0
+        assert closure["telegram_chats_revoked"] == 1
+
+    def test_unlinks_the_chat_of_an_account_the_backup_has_deactivated(
+        self, vault: Vault
+    ) -> None:
+        chat = _link(vault, MEMBER)
+        with vault.env.new_session() as session:
+            _deactivate(session)
+            session.commit()
+        backup = creation.create_backup()
+        with vault.env.new_session() as session:
+            _member(session).is_active = True
+            session.commit()
+
+        assert vault.restore(backup.id) == 200
+
+        assert not chat.linked()
+
+    def test_leaves_no_button_or_invitation_of_before(self, vault: Vault) -> None:
+        _link(vault, MEMBER)
+        with vault.env.new_session() as session:
+            delivery = session.exec(select(NotificationDelivery)).first()
+            assert delivery is not None
+            chat = _chat(session)
+            build_telegram_button(session, chat=chat)
+            build_telegram_button(session, chat=chat, delivery_id=delivery.id)
+            build_telegram_pairing(session, _member(session))
+        backup = creation.create_backup()
+
+        assert vault.restore(backup.id) == 200
+
+        assert _rows(vault, TelegramButton.token, TelegramPairing.id) == [set(), set()]
+        (closure,) = vault.closures()
+        assert closure["one_time_codes"] == 1
+
+
 class TestRestoredOneTimeCodes:
     def test_refuses_a_pairing_code_issued_before(self, vault: Vault) -> None:
         code = _ok(
@@ -783,6 +979,8 @@ class TestCloseRestoredAccess:
                 "share_links_revoked": 2,
                 "mcp_grants_kept": 1,
                 "mcp_grants_revoked": 0,
+                "telegram_chats_kept": 0,
+                "telegram_chats_revoked": 0,
             }
         ]
         with vault.env.new_session() as session:

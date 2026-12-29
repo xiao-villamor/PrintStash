@@ -173,6 +173,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Trash → restore or purge, approve the removal of expired items | `lib/queries/settings-trash.ts` `lib/api/gc.ts` | `admin.py` `models.py` | `library/trash.py` `backups/gc_planner.py` `backups/backup/receipt_cleanup.py` `storage/storage_deletion.py` | `library.py` `backups.py` |
 | Work → inspect executors and change lane limits | `components/background-work-panel.tsx` `features/work/queries.ts` | `work.py` | `administration/work_overview.py` `work/service.py` `work/executors.py` | `work.py` |
 | Notifications → configure channels and event subscriptions | `components/notifications-panel.tsx` `components/settings/notification-targets/` `components/insight-notification-settings.tsx` `components/alert-reach.tsx` | `notifications.py` | `notifications/editing.py` `notifications/notifications.py` `printing/needs_you.py` | `notifications.py` |
+| Notifications → Telegram bot, connect a person or a group | `components/settings/telegram/` `lib/queries/settings-telegram.ts` | `telegram.py` | `telegram/links.py` `telegram/reader.py` `telegram/conversation.py` `telegram/messages.py` `telegram/rich.py` `telegram/charts.py` `notifications/bot_chats.py` | `telegram.py` |
 | Previews and GPU → configure rendering and worker limits | `components/preview-appearance.tsx` `components/mesh-workers-section.tsx` `components/gpu-server-status.tsx` | `config.py` `mesh_workers.py` `system.py` | `administration/mesh_workers_config.py` `media/compute_render.py` | `administration.py` |
 
 **Shared URLs.** `/settings?section=design` selects appearance and startup preferences. All section keys live in `SETTINGS_SECTION_LABELS` in `frontend/src/lib/settings-sections.ts`. Change visibility in `SettingsPanel` in `frontend/src/components/settings-panel.tsx` and content in `frontend/src/components/settings/`. `/printers?tab=queue&job={id}` uses `FocusedFleetQueue`. The other fleet views are fleet, maintenance and analytics. For an individual printer, `allowedPrinterTab` in `frontend/src/components/printer-page/use-printer-tabs.ts` checks grants and capabilities. `/statistics?tab=costs&view=lots` opens the administrator ledger in `CostWorkspace` in `frontend/src/features/printers/cost-workspace.tsx`. Other cost views are reports, shipments and expenses.
@@ -388,6 +389,8 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 - **Notification delivery → after commit** — [enqueue_for_event](backend/app/modules/notifications/notifications.py) schedules delivery after the caller commits. Start with [test_an_enqueued_event_is_delivered_once_its_transaction_commits](backend/tests/integration/modules/notifications/test_notifications.py).
 
+- **Telegram press → printer** — [Conversation](backend/app/modules/telegram/conversation.py) answers a button or a command as the linked person, through the HTTP API. Start with [test_acts_as_the_person_who_pressed](backend/tests/integration/modules/telegram/test_conversation.py).
+
 **Storage → inventory.** The [Model and collection breakdowns](backend/app/modules/storage/storage_inventory.py) use [accessible_live_model_ids_stmt](backend/app/modules/identity/rbac.py) to scope totals to readable Models. [Inventory tests](backend/tests/e2e/test_storage_inventory.py) check that private collections stay hidden. [ownership_snapshot](backend/app/modules/storage/storage_utils.py) uses [cover_filename](backend/app/modules/storage/collection_images.py) to retain saved collection images [even in the trash](backend/tests/integration/modules/storage/test_storage_utils.py).
 
 - **Storage → quota** — [CapacityPolicy](backend/app/modules/storage/capacity_policy.py) allows a write that exactly fits after reservations and headroom. Start with [test_allows_exact_remaining_capacity](backend/tests/unit/modules/storage/test_capacity_policy.py).
@@ -486,6 +489,7 @@ All paths in this section start at `frontend/`.
 | `storage_connections.py` | `GET /storage-connections` | `list_connections` |
 | `system.py` | `POST /system/restart` | `restart` |
 | `taxonomy.py` | `GET /collections/children` | `list_collection_children` |
+| `telegram.py` | `GET /telegram/bot` | `read_telegram_bot` |
 | `vault_migration.py` | `POST /storage/migrations/preflight` | `preflight` |
 | `work.py` | `GET /admin/work` | `overview` |
 

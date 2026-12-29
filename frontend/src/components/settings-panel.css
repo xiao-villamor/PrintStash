@@ -520,6 +520,12 @@
   color: var(--muted-foreground);
 }
 
+.settings-qr {
+  background: var(--paper);
+  color: var(--ink-on-light);
+  shape-rendering: crispEdges;
+}
+
 .settings-footnote {
   max-width: 80ch;
   padding: 8px 0 12px;

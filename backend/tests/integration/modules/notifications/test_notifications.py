@@ -31,7 +31,7 @@ from app.db.models import (
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.analytics.insight_subscriptions import set_insight_subscription
-from app.modules.notifications import notifications
+from app.modules.notifications import bot_chats, notifications
 from app.modules.printing import print_photos
 from tests.factories import build_notification_delivery, build_printer, build_user
 
@@ -80,6 +80,16 @@ def _http_returning(status_code=200, text="", headers=None):
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
     return client
+
+
+def _written_by_the_bot(*_args) -> bot_chats.ChatMessage:
+    raise AssertionError("only a chat of the bot has a message written for it")
+
+
+def _claim(delivery_id: int):
+    return notifications._claim_delivery(
+        delivery_id, print_photos.read_original, _written_by_the_bot
+    )
 
 
 def _client_factory(client):
@@ -379,7 +389,7 @@ class TestClaimDelivery:
         db_session.add(delivery)
         db_session.commit()
 
-        item = notifications._claim_delivery(delivery.id, print_photos.read_original)
+        item = _claim(delivery.id)
 
         assert item is not None
         assert (item["config"], item["context"]) == ({}, {})
@@ -398,11 +408,16 @@ class TestClaimDelivery:
 
         # A resubmitted Job for a delivery another attempt already sent must
         # not send it twice.
+        assert _claim(delivery.id) is None
         assert (
-            notifications._claim_delivery(delivery.id, print_photos.read_original)
-            is None
+            notifications.deliver(
+                delivery.id,
+                print_photos.read_original,
+                lambda _printer_id: None,
+                _written_by_the_bot,
+            )
+            is False
         )
-        assert notifications.deliver(delivery.id, print_photos.read_original) is False
 
     @pytest.mark.parametrize(
         ("subscribed", "context", "claimed"),
@@ -434,7 +449,7 @@ class TestClaimDelivery:
             context_json=json.dumps(context),
         )
 
-        item = notifications._claim_delivery(delivery.id, print_photos.read_original)
+        item = _claim(delivery.id)
 
         db_session.refresh(delivery)
         assert (item is not None) is claimed
@@ -448,10 +463,7 @@ class TestClaimDelivery:
         )
 
     def test_a_missing_delivery_is_not_claimed(self):
-        assert (
-            notifications._claim_delivery(999_999_999, print_photos.read_original)
-            is None
-        )
+        assert _claim(999_999_999) is None
 
 
 class TestRecordResult:

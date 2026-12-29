@@ -36,6 +36,15 @@ def render_telegram(context: Dict[str, Any], config: Dict[str, Any]) -> Outbound
     return _core.render_telegram(context, config, api_base=TELEGRAM_API_BASE)
 
 
+def telegram_message(
+    token: str, chat_id: str, text: str, keyboard: list[list[dict[str, str]]]
+) -> OutboundRequest:
+    """A message of the installation's own bot, with its buttons."""
+    return _core.telegram_message(
+        token, chat_id, text, keyboard=keyboard, api_base=TELEGRAM_API_BASE
+    )
+
+
 RENDERERS: Dict[
     NotificationTarget,
     Callable[[Dict[str, Any], Dict[str, Any]], OutboundRequest],
@@ -112,4 +121,5 @@ __all__ = [
     "render_wecom",
     "summary_lines",
     "takes_photo",
+    "telegram_message",
 ]

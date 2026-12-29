@@ -2814,6 +2814,7 @@
   "settings.backupLost.storage_connection": "远程存储",
   "settings.backupLost.storage_migration": "未完成的存储迁移（需重新开始）",
   "settings.backupLost.notification_channel": "通知渠道（已关闭）",
+  "settings.backupLost.telegram_bot": "Telegram 机器人",
   "settings.backupLost.model_site": "模型网站账号",
   "settings.backupLost.ai_endpoint": "AI 服务（如果使用了密钥）",
   "settings.backupLost.import": "来自需登录网站的导入",
@@ -9526,5 +9527,9 @@
   "alertReach.send": "发送到 {channel}",
   "workshop.setup.backups": "每晚备份",
   "workshop.setup.backupsHelp": "资料库的副本保存在这台电脑上。可在设置中添加其他位置。",
-  "workshop.setup.backupsAction": "开启"
+  "workshop.setup.backupsAction": "开启",
+  "telegram.error.tokenRefused": "Telegram 无法识别此令牌。请从 @BotFather 重新复制。",
+  "telegram.error.botInUse": "另一个程序已在使用此机器人。请为 PrintStash 新建一个。",
+  "telegram.error.unreachable": "PrintStash 无法连接 Telegram。请检查服务器的网络连接后重试。",
+  "telegram.error.notConfigured": "Telegram 机器人已被移除。需要管理员重新添加。"
 }
