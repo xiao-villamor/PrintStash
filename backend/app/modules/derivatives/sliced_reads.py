@@ -1,11 +1,13 @@
 """Read published plate estimates and meshless archive images for sliced Artifacts."""
 
 import json
+from collections.abc import Collection
 from functools import lru_cache
 
 from sqlalchemy import BindParameter, bindparam, cast, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Session, col
+from sqlmodel import select as select_rows
 
 from app.db.models import (
     ArtifactDerivative,
@@ -15,21 +17,43 @@ from app.db.models import (
     FileType,
 )
 from app.db.scopes import live
-from app.modules.derivatives import records
+from app.modules.derivatives.kinds import recipes_for
 from app.modules.media.sliced_archive import ArchiveImage, SlicedGeometry
 from app.schemas.plates import GcodePlateMetadataRead
 
 
 def plate_metadata(session: Session, file: File) -> list[GcodePlateMetadataRead]:
     """Return plate estimates from the current published metadata derivative."""
-    row = records.rows_for(session, file).get(DerivativeKind.METADATA)
-    if row is None or row.state is not DerivativeState.READY:
-        return []
-    output = json.loads(row.output_json)
-    return [
-        GcodePlateMetadataRead.model_validate(item)
-        for item in output.get("plate_metadata", [])
-    ]
+    assert file.id is not None
+    return plate_metadata_for(session, [file]).get(file.id, [])
+
+
+def plate_metadata_for(
+    session: Session, files: Collection[File]
+) -> dict[int, list[GcodePlateMetadataRead]]:
+    """Plate estimates of several Artifacts, from one statement."""
+    recipes = {
+        file.id: recipes_for(file).get(DerivativeKind.METADATA)
+        for file in files
+        if file.id is not None
+    }
+    if not recipes:
+        return {}
+    rows = session.exec(
+        select_rows(ArtifactDerivative).where(
+            col(ArtifactDerivative.file_id).in_(recipes)
+        )
+    )
+    return {
+        row.file_id: [
+            GcodePlateMetadataRead.model_validate(item)
+            for item in json.loads(row.output_json).get("plate_metadata", [])
+        ]
+        for row in rows
+        if row.kind is DerivativeKind.METADATA
+        and row.state is DerivativeState.READY
+        and row.recipe_version == recipes[row.file_id]
+    }
 
 
 def meshless_archive_rows(dialect: str, model_ids: BindParameter):

@@ -60,6 +60,7 @@ from tests.factories import (
     grant_collection_role,
     grant_printer_role,
 )
+from tests.factories.printable import build_free_printer, build_printable
 
 RESOURCE = "https://vault.example.test/mcp"
 ISSUER = "https://vault.example.test"
@@ -261,6 +262,31 @@ class TestRemoteMcp:
         options = result["structuredContent"]["options"]
         assert [row["estimated_cost_per_run"] for row in options] == [2, 4]
         assert options[0]["file_id"] == candidate.id
+
+    async def test_finds_what_can_print_now(self, remote, e2e_db):
+        actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert actor is not None
+        folder = build_collection(e2e_db, "Ready models")
+        grant_collection_role(e2e_db, actor, folder, CollectionRole.EDIT)
+        grant_printer_role(e2e_db, actor, build_free_printer(e2e_db), PrinterRole.PRINT)
+        build_printable(e2e_db, build_model(e2e_db, "Clip", collection=folder))
+        build_printable(e2e_db, build_model(e2e_db, "Private"))
+
+        result = await printer_tool(
+            remote, "find_printable_now", bearer="printer-reader", within_minutes=60
+        )
+
+        [item] = result["structuredContent"]["items"]
+        assert (item["model"]["name"], item["printer_name"]) == ("Clip", "Workhorse")
+        assert item["reasons"] == []
+
+    async def test_what_can_print_now_needs_the_printer_grant(self, remote):
+        result = await printer_tool(
+            remote, "find_printable_now", bearer="library-editor"
+        )
+
+        assert result["isError"]
+        assert "403" in result["content"][0]["text"]
 
     async def test_print_statistics_requires_admin_grant(self, remote):
         response = await printer_tool(remote, "get_print_statistics", bearer="valid")
@@ -523,6 +549,7 @@ class TestRemoteMcp:
             "prepare_home_layout": read,
             "get_artifact_cost": read,
             "get_print_options": read,
+            "find_printable_now": read,
             "list_print_queue": read,
             "enqueue_print": {**destructive, "idempotentHint": True},
             "update_queued_print": destructive,

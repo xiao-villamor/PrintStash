@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from printstash_core.gcode import declared_print_artifact_format
-from printstash_core.printers import PrintArtifactFormat
+from printstash_core.printers import PrintArtifactFormat, ProviderCapabilities
 from sqlalchemy import ColumnElement, NotNullable, and_, case, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -309,6 +309,41 @@ def _idle(session: Session, printer: Printer, snapshot: RoutingSnapshot | None) 
     )
 
 
+def _can_take_work(
+    session: Session,
+    printer: Printer,
+    capabilities: ProviderCapabilities | None,
+    snapshot: RoutingSnapshot | None,
+) -> bool:
+    return (
+        capabilities is not None
+        and can_schedule_printer(effective_capabilities(printer, capabilities))
+        and _idle(session, printer, snapshot)
+    )
+
+
+def printers_ready_for_work(
+    session: Session,
+    printer_ids: Collection[int],
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+) -> list[Printer]:
+    """Which of ``printer_ids`` would accept a start now, the default one first."""
+    snapshot = build_routing_snapshot(session)
+    ready = [
+        printer
+        for printer in snapshot.printers
+        if printer.id in printer_ids
+        and _can_take_work(
+            session,
+            printer,
+            routing_capabilities(capabilities, printer.provider),
+            snapshot,
+        )
+    ]
+    return sorted(ready, key=lambda printer: not printer.is_default)
+
+
 def effective_physical_slots(
     printer: Printer, rows: Iterable[PrinterMaterialSlot]
 ) -> list[PrinterMaterialSlot]:
@@ -531,12 +566,7 @@ def choose_printer(
         ).accepts_format(artifact_format)
 
     def ready(printer: Printer) -> bool:
-        caps = support[printer.provider]
-        return (
-            caps is not None
-            and can_schedule_printer(effective_capabilities(printer, caps))
-            and _idle(session, printer, snapshot)
-        )
+        return _can_take_work(session, printer, support[printer.provider], snapshot)
 
     def feed_reason(printer: Printer) -> str | None:
         if (

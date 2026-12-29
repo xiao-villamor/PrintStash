@@ -7554,6 +7554,24 @@
         "title": "ChannelUpdate",
         "type": "object"
       },
+      "CheckReason": {
+        "description": "One fact that must be confirmed by a person before starting.",
+        "enum": [
+          "material_unknown",
+          "feed_unknown",
+          "feed_choice",
+          "sliced_for_unknown",
+          "sliced_for_other",
+          "printer_model_unknown",
+          "nozzle_unknown",
+          "printer_nozzle_unknown",
+          "weight_unknown",
+          "spool_uncertain",
+          "time_unknown"
+        ],
+        "title": "CheckReason",
+        "type": "string"
+      },
       "CleanupRequest": {
         "properties": {
           "backup_id": {
@@ -15963,7 +15981,7 @@
             "items": {
               "$ref": "#/components/schemas/Placement"
             },
-            "maxItems": 16,
+            "maxItems": 17,
             "title": "Widgets",
             "type": "array"
           }
@@ -16029,7 +16047,7 @@
             "items": {
               "$ref": "#/components/schemas/Placement"
             },
-            "maxItems": 16,
+            "maxItems": 17,
             "title": "Widgets",
             "type": "array"
           }
@@ -16057,7 +16075,8 @@
           "printer_activity",
           "spools",
           "clock",
-          "system_load"
+          "system_load",
+          "ready_to_print"
         ],
         "title": "HomeWidget",
         "type": "string"
@@ -26556,6 +26575,16 @@
         "title": "NotCalculatedVolumeRead",
         "type": "object"
       },
+      "NothingPrintable": {
+        "enum": [
+          "no_printer",
+          "no_free_printer",
+          "no_loaded_filament",
+          "no_match"
+        ],
+        "title": "NothingPrintable",
+        "type": "string"
+      },
       "NotificationFailure": {
         "description": "Why the last notification attempt failed.\n\nStored instead of the receiver's own text, which can echo webhook URLs or\ntokens. The UI translates each value; HTTP failures also keep the status.",
         "enum": [
@@ -31046,6 +31075,178 @@
           }
         },
         "title": "PrintSummaryRead",
+        "type": "object"
+      },
+      "PrintableGroup": {
+        "enum": [
+          "ready",
+          "check"
+        ],
+        "title": "PrintableGroup",
+        "type": "string"
+      },
+      "PrintableModel": {
+        "properties": {
+          "choice": {
+            "$ref": "#/components/schemas/RevisionChoice"
+          },
+          "estimated_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Time S"
+          },
+          "filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament G"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelListItem"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for a sliced 3MF, which has plates.",
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Facts to confirm before starting. Empty when it can start now.",
+            "items": {
+              "$ref": "#/components/schemas/CheckReason"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "revision_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Label"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "sliced_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The machine named in the G-code.",
+            "title": "Sliced For"
+          }
+        },
+        "required": [
+          "model",
+          "printer_id",
+          "printer_name",
+          "file_id",
+          "filename",
+          "revision_number",
+          "revision_label",
+          "choice",
+          "plate_index",
+          "estimated_time_s",
+          "filament_g",
+          "sliced_for",
+          "reasons"
+        ],
+        "title": "PrintableModel",
+        "type": "object"
+      },
+      "PrintablePage": {
+        "properties": {
+          "filament_amounts": {
+            "description": "Whether remaining filament was compared with the estimate.",
+            "enum": [
+              "available",
+              "not_configured",
+              "unavailable"
+            ],
+            "title": "Filament Amounts",
+            "type": "string"
+          },
+          "items": {
+            "description": "May be shorter than the limit while next_cursor is set.",
+            "items": {
+              "$ref": "#/components/schemas/PrintableModel"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "nothing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NothingPrintable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the list ended without an item on this page."
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "nothing",
+          "filament_amounts"
+        ],
+        "title": "PrintablePage",
         "type": "object"
       },
       "PrintedRevision": {
@@ -35645,6 +35846,39 @@
         "title": "RateInsight",
         "type": "object"
       },
+      "ReadyFilter": {
+        "additionalProperties": false,
+        "description": "The saved form of \"Ready to print\"; an empty one means any printer.",
+        "properties": {
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "within_s": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Within S"
+          }
+        },
+        "title": "ReadyFilter",
+        "type": "object"
+      },
       "Reason": {
         "enum": [
           "ready",
@@ -37203,6 +37437,15 @@
         "title": "RevisionBatchResult",
         "type": "object"
       },
+      "RevisionChoice": {
+        "enum": [
+          "recommended",
+          "known_good",
+          "untested"
+        ],
+        "title": "RevisionChoice",
+        "type": "string"
+      },
       "RollAccountingDecision": {
         "additionalProperties": false,
         "properties": {
@@ -37665,6 +37908,17 @@
               }
             ],
             "title": "Q"
+          },
+          "ready": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadyFilter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the view lists what can print now."
           },
           "revision_status": {
             "items": {
@@ -66251,6 +66505,529 @@
           }
         ],
         "summary": "Read four authorized collection cover references without card metadata",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/browse/printable": {
+      "get": {
+        "operationId": "browse_printable_api_v1_models_browse_printable_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "collection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direct",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Direct",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Tag",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_presence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "any",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Presence"
+            }
+          },
+          {
+            "in": "query",
+            "name": "favorites",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Favorites",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileType"
+              },
+              "title": "File Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "material_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Material Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slicer_name",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Slicer Name",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_model",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Printer Model",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_status",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              "title": "Revision Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "print_outcome",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/PrintJobState"
+              },
+              "title": "Print Outcome",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "vault",
+                  "external"
+                ],
+                "type": "string"
+              },
+              "title": "Storage",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded Before"
+            }
+          },
+          {
+            "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+            "in": "query",
+            "name": "printed_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+              "title": "Printed After"
+            }
+          },
+          {
+            "description": "Exclusive finished_at upper bound.",
+            "in": "query",
+            "name": "printed_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive finished_at upper bound.",
+              "title": "Printed Before"
+            }
+          },
+          {
+            "description": "Inclusive actual PrintJob duration; null durations do not match.",
+            "in": "query",
+            "name": "print_duration_min_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive actual PrintJob duration; null durations do not match.",
+              "title": "Print Duration Min S"
+            }
+          },
+          {
+            "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+            "in": "query",
+            "name": "print_duration_max_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+              "title": "Print Duration Max S"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_similar_candidates",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Similar Candidates"
+            }
+          },
+          {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ModelSort",
+              "default": "date-desc"
+            }
+          },
+          {
+            "description": "Only this printer; omit it for any available printer.",
+            "in": "query",
+            "name": "ready_printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this printer; omit it for any available printer.",
+              "title": "Ready Printer Id"
+            }
+          },
+          {
+            "description": "Longest estimated print time, in seconds.",
+            "in": "query",
+            "name": "ready_within_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 60,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest estimated print time, in seconds.",
+              "title": "Ready Within S"
+            }
+          },
+          {
+            "description": "ready: Models whose recorded facts allow a start now. check: Models with a fact missing. Either may return an item of the other kind; an item's reasons decide.",
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PrintableGroup",
+              "default": "ready",
+              "description": "ready: Models whose recorded facts allow a start now. check: Models with a fact missing. Either may return an item of the other kind; an item's reasons decide."
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 60,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintablePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Models a free printer can start with the filament it has loaded",
         "tags": [
           "models"
         ]
