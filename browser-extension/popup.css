@@ -87,6 +87,7 @@ html[data-detached] body.popup {
 }
 
 #capture-content {
+  position: relative;
   overflow-x: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -803,8 +804,10 @@ button:disabled,
   gap: var(--space-12);
 }
 
-/* Each view scrolls inside the fixed popup; the margin leaves room for focus rings. */
+/* Each view scrolls inside the fixed popup; the margin leaves room for focus rings.
+   Positioned, so focusing a visually hidden input never scrolls the page itself. */
 .popup-view {
+  position: relative;
   flex: 1;
   min-height: 0;
   margin: calc(-1 * var(--space-4));
