@@ -457,3 +457,18 @@ describe("isConnectionFailure", () => {
     expect(isConnectionFailure(cause)).toBe(false);
   });
 });
+
+describe("a print sent from a slicer that was not queued", () => {
+  it.each([
+    "slicer_upload_missing",
+    "slicer_key_not_allowed",
+    "slicer_print_cancelled",
+    "slicer_print_interrupted",
+    "slicer_print_restored",
+  ])("explains %s", (code) => {
+    const generic = getErrorMessage("unknown");
+
+    expect(getErrorMessage(code)).not.toBe(generic);
+    expect(getErrorMessage(code)).not.toContain("slicer.");
+  });
+});

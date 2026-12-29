@@ -12,6 +12,7 @@ import { TaskList } from "@/components/task-list";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { setLocale, uiMessage } from "@/lib/locale";
 import { clearCompletedTasks, createTask, listTasks, type TaskItem } from "@/lib/task-center";
+import { aJob } from "@/test-support/factories";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 function task(overrides: Partial<TaskItem> = {}): TaskItem {
@@ -470,6 +471,51 @@ describe("interrupted upload controls", () => {
         uploadSessionId: sessionId,
       }),
     );
+  });
+});
+
+describe("a refused print from a slicer", () => {
+  const retryPath = "/api/v1/jobs/slicer-print/retry";
+
+  function renderRefusedPrint(retry: Response) {
+    const id = createTask({
+      title: "Print of bracket.gcode",
+      status: "failed",
+      jobId: "slicer-print",
+      jobKind: "printing.slicer_queue",
+      retryable: true,
+    });
+    const savedTask = () => listTasks().find((item) => item.id === id);
+    const initial = savedTask();
+    if (!initial) throw new Error("Missing refused print task");
+    renderApp(<TaskList tasks={[initial]} onClear={clearCompletedTasks} />, {
+      routes: { [`POST ${retryPath}`]: retry },
+    });
+    return savedTask;
+  }
+
+  afterEach(clearCompletedTasks);
+
+  it("retries in place", async () => {
+    const savedTask = renderRefusedPrint(
+      json(aJob({ job_id: "slicer-print", kind: "printing.slicer_queue", state: "queued" })),
+    );
+    expect(screen.queryByRole("link", { name: "Review and retry" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(savedTask()?.status).toBe("pending"));
+  });
+
+  it("stays refused when the server cannot retry it", async () => {
+    const savedTask = renderRefusedPrint(json({ detail: "job_subject_gone" }, 410));
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This request could not be completed",
+    );
+    expect(savedTask()?.status).toBe("failed");
   });
 });
 

@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RevisionsTab } from "@/components/model-detail/revisions-tab";
 import { clearLogin } from "@/lib/auth-store";
+import { aMetadata } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ArtifactOutcomeRead, FileRead, ModelPrinterFileRead, ModelRead } from "@/types";
 
@@ -132,6 +133,30 @@ afterEach(() => {
 });
 
 describe("RevisionsTab", () => {
+  describe("where a slicer upload was filed", () => {
+    const note = "Several Models have this source file, so this G-code was kept on its own.";
+
+    it("says why G-code with an ambiguous source has its own Model", async () => {
+      renderRevisions({
+        revisions: [
+          aRevision({ metadata: aMetadata({ native_context: { source_match: "ambiguous" } }) }),
+        ],
+      });
+
+      expect(await screen.findByText(note)).toBeVisible();
+    });
+
+    it("says nothing when the source was clear", async () => {
+      renderRevisions({
+        revisions: [aRevision({ metadata: aMetadata({ native_context: { source_match: null } }) })],
+      });
+
+      await screen.findByText("part_0.2mm.gcode");
+
+      expect(screen.queryByText(note)).toBeNull();
+    });
+  });
+
   it("shows the selected revision filename once", async () => {
     renderRevisions({ revisions: [aRevision()] });
 

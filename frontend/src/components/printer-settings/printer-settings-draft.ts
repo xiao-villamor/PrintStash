@@ -56,7 +56,7 @@ export function unsavedPrinterSettings(printer: PrinterRead, draft: PrinterSetti
 }
 
 export type UnsavedPrinterSettings = ReturnType<typeof unsavedPrinterSettings>;
-export type PrinterSettingsSectionId = keyof UnsavedPrinterSettings;
+export type PrinterSettingsSectionId = keyof UnsavedPrinterSettings | "slicer";
 
 function connectionUpdate(
   printer: PrinterRead,

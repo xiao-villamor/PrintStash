@@ -15,6 +15,7 @@ import {
   PrinterNotesField,
   PrinterSchedulingSection,
 } from "./printer-settings-sections";
+import { PrinterSlicerSection } from "./printer-slicer-section";
 import {
   usePrinterSettingsForm,
   type PrinterSettingsFormOptions,
@@ -64,6 +65,7 @@ export function PrinterSettings({
           {canEdit && <PrinterCostingSection {...fields} />}
           <PrinterConnectionSection {...fields} onDiagnostics={onDiagnostics} />
           {canSchedule && <PrinterSchedulingSection {...fields} onMaintenance={onMaintenance} />}
+          {!compact && canSchedule && <PrinterSlicerSection printerId={form.printer.id} />}
           {(!compact || !canSchedule) && (
             <PrinterSettingsSection
               compact={compact}

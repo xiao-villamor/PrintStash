@@ -103,6 +103,7 @@ const JOB_LABELS = {
   "printing.energy": "energy.jobLabel",
   "printing.settle": "energy.settleLabel",
   "printing.backfill": "energy.backfillLabel",
+  "printing.slicer_queue": "slicer.jobLabel",
   "printing.energy_retention": "energy.retentionLabel",
   "search.caption": "Captions",
   "search.caption_queue": "Caption queue",

@@ -69,6 +69,11 @@ export function listingLocation(currentItem: string): string {
 
 function titleForJob(job: JobStatus): MessageDescriptor | string {
   if (job.kind === "ingestion.archive_inspect") return uiMessage("Prepare archive");
+  if (job.kind === "printing.slicer_queue") {
+    return job.current_item
+      ? uiMessage("slicer.taskTitle", { name: job.current_item })
+      : uiMessage("slicer.jobLabel");
+  }
   if (job.kind.startsWith("ingestion.") && job.kind !== "ingestion.scratch_cleanup") {
     return uiMessage("Import");
   }
@@ -134,13 +139,20 @@ export function needsArchiveReview(task: TaskItem): boolean {
   );
 }
 
+/** A failed Job that runs again from its own row; an import goes through Pending Imports. */
+export function retriesInPlace(task: TaskItem): boolean {
+  return (
+    task.jobKind === "printing.slicer_queue" && task.status === "failed" && task.retryable === true
+  );
+}
+
 const TASK_EVENT = "printstash:tasks-changed";
 const OWNER_KEY = "printstash:task-owner:v1";
 const STORAGE_KEY = "printstash:import-tasks:v1";
 const DISMISSED_JOBS_KEY = "printstash:dismissed-import-jobs:v1";
 const TERMINAL_EVENT = "printstash:import-job-terminal";
 const EMITTED_TERMINALS_KEY = "printstash:emitted-import-terminals:v1";
-const SCHEDULED_BACKUP_NOTICE_MS = 24 * 60 * 60 * 1000;
+const UNSEEN_JOB_NOTICE_MS = 24 * 60 * 60 * 1000;
 
 declare global {
   interface WindowEventMap {
@@ -457,7 +469,8 @@ export function attachTaskToImportJob(taskId: string, jobId: string): void {
     detail: uiMessage("Queued · continues in background"),
   });
   const terminal = terminalJobs.get(jobId);
-  if (terminal) applyJob(terminal, null, { epoch: taskStoreEpoch, version: getSessionVersion() });
+  if (terminal)
+    applyJob(terminal, new Set(), { epoch: taskStoreEpoch, version: getSessionVersion() });
   wakeImportJobSync();
 }
 
@@ -633,11 +646,31 @@ function rejectLostJob(jobId: string): void {
   terminalWaiters.delete(jobId);
 }
 
-function applyJob(
-  job: JobStatus,
-  recentScheduledTerminalId: string | null,
-  scope: TaskScope,
-): void {
+/** Follows a failed task's Job again after the server accepted its retry. */
+export function resumeRetriedJob(taskId: string, job: JobStatus): void {
+  updateTask(taskId, {
+    status: taskStatusOf(job.state),
+    jobState: job.state,
+    jobReason: job.error,
+    detail: detailForJob(job),
+    progress: 0,
+    retryable: job.retryable,
+    error: job.error,
+    serverUpdatedAt: job.updated_at,
+  });
+  wakeImportJobSync();
+}
+
+function isRefusedSlicerPrint(job: JobStatus): boolean {
+  return job.kind === "printing.slicer_queue" && job.state === "failed";
+}
+
+function endedRecently(job: JobStatus): boolean {
+  const endedAt = parseApiInstant(job.updated_at);
+  return endedAt !== null && Date.now() - endedAt.getTime() <= UNSEEN_JOB_NOTICE_MS;
+}
+
+function applyJob(job: JobStatus, unseenNoticeIds: ReadonlySet<string>, scope: TaskScope): void {
   assertTaskScope(scope);
   if (dismissedJobIds.has(job.job_id)) return;
   const existing = tasks.find(
@@ -647,9 +680,7 @@ function applyJob(
   // tracked job can still observe completion after a reload. Do not turn that
   // history into new Task Center rows: repeated syncs could otherwise evict
   // freshly queued browser-local uploads before they receive their job IDs.
-  // The latest recent scheduled backup is the exception: it may have finished
-  // before this browser saw it running.
-  if (!existing && isTerminal(job) && job.job_id !== recentScheduledTerminalId) {
+  if (!existing && isTerminal(job) && !unseenNoticeIds.has(job.job_id)) {
     if (!jobsEndedBeforePageOpened?.has(job.job_id)) publishTerminal(job, scope);
     return;
   }
@@ -970,13 +1001,14 @@ async function readSnapshot(
         latest === null || isEarlierApiInstant(latest.updated_at, job.updated_at) ? job : latest,
       null,
     );
-  const scheduledAt = parseApiInstant(latestScheduledTerminal?.updated_at);
-  const recentScheduledTerminalId =
-    latestScheduledTerminal !== null &&
-    scheduledAt !== null &&
-    Date.now() - scheduledAt.getTime() <= SCHEDULED_BACKUP_NOTICE_MS
-      ? latestScheduledTerminal.job_id
-      : null;
+  const unseenNoticeIds = new Set(
+    response
+      .filter(
+        (job) =>
+          (job === latestScheduledTerminal || isRefusedSlicerPrint(job)) && endedRecently(job),
+      )
+      .map((job) => job.job_id),
+  );
   jobsEndedBeforePageOpened ??= new Set(
     response
       .filter((job) => {
@@ -1002,7 +1034,7 @@ async function readSnapshot(
 
   jobs
     .filter((job) => !claimedJobIds.has(job.job_id))
-    .forEach((job) => applyJob(job, recentScheduledTerminalId, scope));
+    .forEach((job) => applyJob(job, unseenNoticeIds, scope));
 
   const unavailableDetail =
     "Task status is no longer available. It may have finished while this browser was disconnected.";
