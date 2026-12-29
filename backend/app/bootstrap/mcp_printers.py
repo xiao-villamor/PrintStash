@@ -108,9 +108,13 @@ def register_printer_tools(
         group: PrintableGroup = PrintableGroup.READY,
         limit: Annotated[int, Field(ge=1, le=50)] = 10,
         cursor: Annotated[str, Field(max_length=4096)] | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Find Models a free printer can start now with its loaded filament. An item with an empty reasons list is ready; otherwise reasons lists what a person must check. Use group='check' for Models with missing facts. Pass next_cursor back to continue, even after an empty page."""
-        params: dict[str, Any] = {"q": query, "group": group.value, "limit": limit}
+        params: dict[str, str | int] = {
+            "q": query,
+            "group": group.value,
+            "limit": limit,
+        }
         if printer_id is not None:
             params["ready_printer_id"] = printer_id
         if within_minutes is not None:
