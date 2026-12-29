@@ -84,6 +84,7 @@ export function BottomNavBar({ canBrowsePrinters = false }: { canBrowsePrinters?
       : { href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
   ];
   const moreActive = [
+    "/requests",
     "/statistics",
     "/materials",
     "/settings",

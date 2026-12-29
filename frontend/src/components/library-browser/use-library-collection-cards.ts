@@ -26,6 +26,7 @@ export function useCollectionCards(
   navigation: LibraryNavigation,
   selection: LibrarySelection,
   onDropModel: CardProps["onDropModel"],
+  onShare: (collection: CollectionRead) => void,
 ) {
   const { regenerateThumbnails } = useTaxonomyCommands();
   const [target, setTarget] = useState<{
@@ -85,6 +86,7 @@ export function useCollectionCards(
         onEditCover: canManage(collection, "cover")
           ? () => setTarget({ entry, id, action: "cover" })
           : undefined,
+        onShare: canManage(collection, "cover") ? () => onShare(collection) : undefined,
         onRegenerateThumbnails: canManage(collection, "cover")
           ? () => void regenerate(collection)
           : undefined,

@@ -363,6 +363,9 @@ from .search import SearchReconciliationState as SearchReconciliationState
 from .search_expansion import SearchExpansion as SearchExpansion
 from .search_expansion import SearchExpansionTerm as SearchExpansionTerm
 from .search_preferences import UserSearchPreferences as UserSearchPreferences
+from .sharing import PrintRequest as PrintRequest
+from .sharing import PrintRequestJob as PrintRequestJob
+from .sharing import PrintRequestState as PrintRequestState
 from .shipments import Shipment as Shipment
 from .shipments import ShipmentClaim as ShipmentClaim
 from .shipments import ShipmentCommand as ShipmentCommand

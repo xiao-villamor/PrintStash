@@ -28,15 +28,19 @@ from app.db.models import (
     InboxItemState,
     Model,
     MultipartModel,
+    PrintRequest,
+    ShareLink,
 )
 from app.modules.library import trash
 from tests.factories import (
     build_collection,
+    build_collection_share_link,
     build_document,
     build_external_library,
     build_inbox_item,
     build_model,
     build_multipart_model,
+    build_print_request,
     build_user,
     grant_collection_role,
 )
@@ -209,6 +213,21 @@ class TestHardDeleteCollection:
         db_session.commit()
 
         assert db_session.exec(select(CollectionPermission)).all() == []
+
+    def test_ends_its_public_links_with_their_requests(
+        self, db_session: Session
+    ) -> None:
+        target = build_collection(db_session, "Target", trashed=True)
+        link = build_collection_share_link(
+            db_session, target, build_user(db_session), allow_requests=True
+        )
+        build_print_request(db_session, link, build_model(db_session))
+
+        trash.hard_delete_collection(db_session, target)
+        db_session.commit()
+
+        assert db_session.exec(select(ShareLink)).all() == []
+        assert db_session.exec(select(PrintRequest)).all() == []
 
     def test_refuses_a_remaining_child(self, db_session: Session) -> None:
         parent = build_collection(db_session, "Parent", trashed=True)

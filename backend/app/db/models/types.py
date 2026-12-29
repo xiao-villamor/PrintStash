@@ -346,6 +346,7 @@ class JobKind(StrEnum):
     SEARCH_INDEX = "search.index"
     SEARCH_PROJECT = "search.project"
     SEARCH_REPAIR = "search.repair"
+    SHARING_REQUEST_RETENTION = "sharing.request_retention"
     SIMILARITY_ANALYZE = "similarity.analyze"
     SIMILARITY_VERIFY = "similarity.verify"
     SOURCES_SCAN = "sources.scan"
@@ -500,6 +501,7 @@ class NotificationEventType(str, Enum):
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
     ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
+    PRINT_REQUEST_RECEIVED = "print_request_received"
 
 
 class NotificationTarget(str, Enum):

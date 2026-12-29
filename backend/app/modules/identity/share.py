@@ -54,6 +54,13 @@ def is_active(link: ShareLink) -> bool:
     return link.revoked_at is None and ensure_utc(link.expires_at) > utcnow()
 
 
+def shared_model_id(link: ShareLink) -> int:
+    """The Model of a Model link. A Collection link must not get this far."""
+    if link.model_id is None:
+        raise RuntimeError("share_link_without_model")
+    return link.model_id
+
+
 def to_read(link: ShareLink) -> ShareLinkRead:
     try:
         selected_ids = _selected_file_ids(link)
@@ -63,7 +70,7 @@ def to_read(link: ShareLink) -> ShareLinkRead:
         active = False
     return ShareLinkRead(
         id=stored_id(link),
-        model_id=link.model_id,
+        model_id=shared_model_id(link),
         expires_at=link.expires_at,
         revoked_at=link.revoked_at,
         allow_download=link.allow_download,
@@ -185,7 +192,7 @@ def resolve_share(session: Session, token: str) -> ShareLink:
     link = session.exec(
         select(ShareLink).where(ShareLink.token_hash == token_digest(token))
     ).first()
-    if link is None or not is_active(link):
+    if link is None or link.model_id is None or not is_active(link):
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)
     _selected_file_ids(link)
     model = session.get(Model, link.model_id)

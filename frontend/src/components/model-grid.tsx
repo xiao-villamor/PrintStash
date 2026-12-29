@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { FolderArchives } from "@/components/folder-archives";
 import { LibraryCollectionsRegion } from "@/components/library-collections-region";
 import { ModelGalleryDrag } from "@/components/model-gallery-drag";
@@ -13,7 +13,7 @@ import { useI18n } from "@/lib/i18n";
 import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useThumbnailArrivals } from "@/lib/use-thumbnail-arrivals";
 import { cn } from "@/lib/utils";
-import type { ModelListItem, PrinterRead, TagRead } from "@/types";
+import type { CollectionRead, ModelListItem, PrinterRead, TagRead } from "@/types";
 import { activeLibraryFilters } from "./library-browser/active-library-filters";
 import { LibraryActiveFilters } from "./library-browser/library-active-filters";
 import { LibraryBatchActions } from "./library-browser/library-batch-actions";
@@ -90,6 +90,12 @@ import { useLibraryUpload } from "./library-browser/use-library-upload";
 import { useMultipartDraft } from "./library-browser/use-multipart-draft";
 import { useToolbarMenu } from "./library-browser/use-toolbar-menu";
 
+const CollectionShareDialog = lazy(() =>
+  import("@/components/collection-share-dialog").then((module) => ({
+    default: module.CollectionShareDialog,
+  })),
+);
+
 export interface BrowserInitialData {
   models: ModelListItem[];
   tags: TagRead[];
@@ -156,12 +162,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const creation = useCollectionCreation(reader, address, destination, access);
   const multipart = useMultipartDraft(destination.collection, result.href);
   const tagEditors = useLibraryTagEditors();
+  const [sharing, setSharing] = useState<CollectionRead | null>(null);
   const collectionCards = useCollectionCards(
     reader,
     result,
     navigation,
     selection,
     access.canUpload ? treeCommands.moveModel : undefined,
+    setSharing,
   );
   const modelCards = useLibraryModelCards(result, selection, inspection, tagEditors, {
     tags: catalogs.tags,
@@ -206,6 +214,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       menu={menu}
       canCreate={access.editsFolder}
       onNewMultipart={() => multipart.start()}
+      onShare={
+        result.collection && reader.canEdit(result.collection)
+          ? () => setSharing(result.collection)
+          : undefined
+      }
     />
   );
   const nothingListed =
@@ -443,6 +456,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           canWrite={reader.isAuthenticated}
         />
         <CollectionCoverDialog cards={collectionCards} refresh={result.refresh} />
+        {sharing && (
+          <Suspense fallback={null}>
+            <CollectionShareDialog collection={sharing} onClose={() => setSharing(null)} />
+          </Suspense>
+        )}
         <LibraryBatchActions
           selection={selection}
           result={result}

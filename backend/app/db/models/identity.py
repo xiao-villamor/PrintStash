@@ -7,12 +7,15 @@ from pydantic import NaiveDatetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    false,
     true,
 )
 from sqlalchemy.orm import Mapped, column_property
@@ -237,17 +240,48 @@ BrowserDevice.database_epoch = column_property(
 
 
 class ShareLink(SQLModel, table=True):
-    """A public, expiring, read-only capability to view a single Model.
+    """A public, expiring capability to view one Model or one Collection.
 
-    Possession of the (unguessable) token grants access to exactly one model —
-    never the rest of the vault, never any mutation. Only the SHA-256 of the
+    Possession of the (unguessable) token grants access to that target only,
+    never the rest of the vault. A Collection link may also accept print
+    requests, the one thing its holder can write. Only the SHA-256 of the
     token is stored; the raw token is shown once at creation.
     """
 
     __tablename__ = "share_links"
+    __table_args__ = (
+        CheckConstraint(
+            "(model_id IS NULL) <> (collection_id IS NULL)", name="one_target"
+        ),
+        CheckConstraint(
+            "collection_id IS NOT NULL OR NOT (include_descendants OR allow_requests)",
+            name="collection_options",
+        ),
+        CheckConstraint(
+            "model_id IS NOT NULL OR "
+            "(design_version_id IS NULL AND selected_file_ids_json IS NULL)",
+            name="model_options",
+        ),
+        Index("ix_share_links_requests_owner", "allow_requests", "created_by"),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    model_id: int = Field(foreign_key="models.id", index=True)
+    model_id: Optional[int] = Field(default=None, foreign_key="models.id", index=True)
+    collection_id: Optional[int] = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("collections.id", ondelete="CASCADE"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    include_descendants: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
+    allow_requests: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
     token_hash: str = Field(max_length=64, unique=True, index=True)
 
     expires_at: NaiveDatetime = Field(index=True)

@@ -19,6 +19,7 @@ from app.db.models import (
     ApiKey,
     BrowserDevice,
     BrowserPairingCode,
+    Collection,
     Model,
     ProviderOAuthState,
     RefreshToken,
@@ -83,8 +84,15 @@ def read_live(session: Session) -> UsableCredentials:
         share_links=frozenset(
             session.exec(
                 select(ShareLink.token_hash)
-                .join(Model, col(Model.id) == col(ShareLink.model_id))
-                .where(col(ShareLink.revoked_at).is_(None), live(Model))
+                .outerjoin(Model, col(Model.id) == col(ShareLink.model_id))
+                .outerjoin(
+                    Collection, col(Collection.id) == col(ShareLink.collection_id)
+                )
+                .where(
+                    col(ShareLink.revoked_at).is_(None),
+                    (col(Model.id).is_not(None) & live(Model))
+                    | (col(Collection.id).is_not(None) & live(Collection)),
+                )
             )
         ),
         mcp_grants=mcp_oauth.live_grants(session),

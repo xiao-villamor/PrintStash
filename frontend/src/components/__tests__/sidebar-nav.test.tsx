@@ -266,6 +266,32 @@ describe("SidebarNav", () => {
     });
   });
 
+  describe("the print requests entry", () => {
+    const summary = "GET /api/v1/print-requests/summary";
+
+    it("counts the open requests", async () => {
+      renderNav({ routes: { [summary]: json({ visible: true, open: 4 }) } });
+      const entry = await screen.findByRole("link", { name: /Requests/ });
+      expect(entry).toHaveAttribute("href", "/requests");
+      expect(entry).toHaveTextContent("4");
+    });
+
+    it("caps a count that would not fit", async () => {
+      renderNav({ routes: { [summary]: json({ visible: true, open: 120 }) } });
+      expect(await screen.findByText("99+")).toBeInTheDocument();
+    });
+
+    it("stays away from an account that never shared", async () => {
+      const { requests } = renderNav({
+        routes: { [summary]: json({ visible: false, open: 0 }) },
+      });
+      await waitFor(() =>
+        expect(requests().map(({ url }) => url)).toContain("/api/v1/print-requests/summary"),
+      );
+      expect(screen.queryByRole("link", { name: /Requests/ })).toBeNull();
+    });
+  });
+
   describe("who is signed in", () => {
     it("names the signed-in user", () => {
       renderNav();

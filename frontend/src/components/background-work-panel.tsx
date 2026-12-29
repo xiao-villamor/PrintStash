@@ -113,6 +113,7 @@ const JOB_LABELS = {
   "search.index": "Search indexing",
   "search.project": "Search projection",
   "search.repair": "Search repair",
+  "sharing.request_retention": "sharing.retentionJob",
   "similarity.analyze": "Similarity analysis",
   "similarity.verify": "Similarity verification",
   "sources.scan": "Library scans",

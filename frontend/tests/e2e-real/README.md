@@ -396,6 +396,10 @@ destination, single upload and exact bytes on the Moonraker emulator without
 starting a print. A separate case checks that cancellation creates no job
 or remote file.
 
+`collection-sharing.spec.ts` shares a Collection, asks for two copies from a browser
+without an account, accepts them into the print queue and marks them ready. A second
+case revokes the link while the visitor is on the page.
+
 Dropdown placement covers Statistics customization at phone width, an open-menu
 resize, a short viewport, and member Model actions. Checkbox choices survive a
 reload; Escape returns focus to the Model action trigger.

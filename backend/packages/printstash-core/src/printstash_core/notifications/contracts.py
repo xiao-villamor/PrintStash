@@ -22,6 +22,7 @@ class NotificationEventType(str, Enum):
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
     ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
+    PRINT_REQUEST_RECEIVED = "print_request_received"
 
 
 class NotificationTarget(str, Enum):
