@@ -31,6 +31,11 @@ for published builds.
   the printer's own fan. Operate the printer from a single application during
   manual motion.
 - The Creality K2, QIDI and Rinkhals setups have not been tried on a printer.
+- The reasons Elegoo and UltiMaker printers give for a stop, and finding Prusa
+  printers on the network, have not been tried on a printer.
+- After a power cut a Bambu print can still be recorded as two jobs, for example
+  when an X1, P2 or H2 loses the print's IDs or the cut comes in the first two
+  layers. A start that the printer drops without a code stays open.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - An Elegoo Centauri accepts few connections at once. If PrintStash reports a
