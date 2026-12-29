@@ -256,7 +256,12 @@ def _queue(ctx: JobContext) -> None:
         )
         return
     assert refusal is not None
-    ctx.finish(JobOutcome.FAILED, current_item=filename, error=refusal, retryable=True)
+    ctx.finish(
+        JobOutcome.FAILED,
+        current_item=filename,
+        error=refusal,
+        retryable=refusal != SlicerPrintRefusal.KEY_NOT_ALLOWED,
+    )
 
 
 def _cancel(session: Session, subject: str) -> None:
