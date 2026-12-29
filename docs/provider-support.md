@@ -99,13 +99,16 @@ printer yet.
 | Detector | Finds | Evidence it accepts | Networking |
 | --- | --- | --- | --- |
 | Bambu Lab announcements (beta) | Bambu Lab printers | The SSDP `NOTIFY` a printer repeats on UDP `2021` and `1990`, when its `Location` is the address that sent it | Host, `macvlan` or `ipvlan` |
-| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
+| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, PrusaLink on a Raspberry Pi, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
 | Elegoo broadcast (beta) | Centauri Carbon and Carbon 2 | Answers to one broadcast on UDP `3000` and `52700` | Host, `macvlan` or `ipvlan` |
 | Address search | Moonraker, OctoPrint, PrusaLink, UltiMaker, stock Creality, Centauri Carbon and Carbon 2 | A known answer to a read without credentials on TCP `80`, `5000`, `7125` and `9999`, and UDP `3000` and `52700` | Any |
 
 Duet, Flashforge and Raise3D have no answer that identifies them without a login,
-so add them by hand. So is PrusaLink on a Raspberry Pi, whose login prompt does
-not name the program. A stock Creality printer that also runs Moonraker is offered
+so add them by hand. An address search does not find PrusaLink on a Raspberry Pi
+either, because its login prompt does not name the program. It is found by its
+announcement, which it makes under OctoPrint's service for older slicers.
+
+A stock Creality printer that also runs Moonraker is offered
 as Moonraker. A K2, K2 Pro or K2 Plus that also names its model on port `9999` is
 offered with the [Creality K2 family](#creality-k2-family) setup.
 
@@ -841,11 +844,15 @@ These states also count as a print in progress:
 
 - **PrusaLink:** Attention and Error. Both wait for a person and can hide a print
   that has not ended. A job in Attention shows as paused, as Prusa's own
-  firmware reports it.
+  firmware reports it. Busy counts too: loading filament or a self-test at the
+  printer shows as printing, without a file.
 - **Elegoo:** homing, file and printer checks, levelling, preheating and
   resonance testing. The same steps run from the printer's menu refuse a start
   until they end.
 - **OctoPrint:** a cancel that has not finished.
+
+An OctoPrint whose printer is off or not connected yet shows as offline. A queued
+job waits for it, and a direct start is refused with `printer_not_ready`.
 
 What happens when the printer does not answer within five seconds, or answers
 with an error, depends on whether the printer itself refuses a start while it
@@ -972,10 +979,16 @@ PrintStash can mark a previously listed file as missing. If the printer reports
 an error or sends a damaged listing, the Files tab keeps the last confirmed
 inventory. Retry the sync when the printer can return a complete list.
 
-For OctoPrint and PrusaLink, a folder must include its contents. An explicit
-empty list confirms that the folder is empty. A folder entry without its list
-of children leaves the contents unknown and stops the sync. PrusaLink can
-still identify a file by its short name when its display label is missing.
+For OctoPrint and PrusaLink, an explicit empty list confirms that a folder is
+empty. An OctoPrint folder without its list of children leaves the contents
+unknown and stops the sync. PrusaLink lists folders without what they hold, so
+PrintStash asks for each one. If one of them cannot be read, or there are more
+than 500, the sync stops.
+
+Files on PrusaLink appear under their full names. Prusa's own firmware also
+gives each a short name such as `BRACKE~1.BGC`, which PrintStash uses only when
+the full name is missing. An inventory saved by an older PrintStash can still
+hold short names, so sync the files once before starting one of them.
 
 PrintStash links a listed file to a Library Revision by the first evidence that
 fits:
@@ -1468,7 +1481,12 @@ filename stays the same.
 Raw G-code commands and measured filament consumption are not supported.
 PrusaLink's job ID tells a reprint finished while PrintStash was disconnected
 apart from the previous run of the same file. PrusaLink keeps no job history, so
-a run that starts and ends while PrintStash is away is not recorded.
+a run that starts and ends while PrintStash is away is not recorded. It also
+forgets the job the moment a print ends, and then shows only Finished or
+Stopped. PrintStash can tell which job that was only if it was watching.
+
+PrusaLink does not say which tool or MMU slot is printing. The temperature of a
+multi-tool XL is that of its active tool.
 BGCODE is validated locally before transfer, keeps its `.bgcode` suffix, and is
 uploaded as `application/octet-stream`; upload never implies start. Other
 providers remain plain-text-only until their capability contract declares
@@ -1586,6 +1604,48 @@ start that way. Those answers are synthetic.
 | `ad5x`, `ad5x-finish` | [Running job](https://github.com/relayforge-ai/peoples-slicer/blob/942cdcfb04ad88c15dbcbdaa8de80e62883e6a5a/fixtures/ad5x/detail_response.json) and [paired printing and completion readings](https://github.com/tombanbury-cyber/hass_flashforge/blob/c8b4abed9b0059bd05f42b745342a4d7e8560c99/tests/http_response.py#L132-L268) with the same estimated weight |
 | `creator5-printing`, `creator5` | Separate [printing](https://github.com/fisromildojr/favo3d_vigia/blob/977fa18ac3aa23975bdb5a7bc2d0d185d0d95a9d/tests/captures/creator5_api.json) and [completed](https://github.com/fbechevarria/Forge/blob/09f28dd9e2a34fbd58c2aaf82bd09948d7d216ef/tools/phase0/creator5_detail_sample.json) samples with four toolheads |
 | `creator5-pro` | [Owner's tool change and cancellation sequence](https://github.com/danm1989/spoolio-orcaslicer/issues/25#issuecomment-8047561128) |
+
+### PrusaLink
+
+`printstash_core_testkit.mock_prusalink` plays the two programs called PrusaLink.
+`--storage-path /usb` is the one in Prusa's firmware for the MINI, MK3.5, MK3.9,
+MK4, XL and CORE One. `/local` is the one on a Raspberry Pi. All its values are
+synthetic.
+
+| Behaviour | Evidence |
+| --- | --- |
+| Printing, with a job in both answers | [CORE One with MMU3](https://github.com/sargonas/filabridge/issues/36), [CORE One](https://github.com/pubeldev/prusa_exporter/issues/114), [MINI+ 6.4.0](https://github.com/prusa3d/Prusa-Firmware-Buddy/issues/5217) |
+| Finished and stopped, without a job | The same CORE One and MINI+ reports |
+| Attention, with the job called paused and a refused resume | [CORE One 6.4.0](https://github.com/prusa3d/Prusa-Firmware-Buddy/issues/5488) |
+| Short and full file names | The CORE One reports, and [the firmware's job answer](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/link_content/basic_gets.cpp#L392-L463) |
+| Folders without their content, refusals and login prompts | The [firmware's API](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/link_content/prusa_link_api_v1.cpp) and [file answers](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/cf37f497cc034886fbd0d87f95111f624ae99c1c/lib/WUI/nhttp/file_info.cpp#L232-L263) |
+| Raspberry Pi answers and announcements | [PrusaLink's job answer](https://github.com/prusa3d/Prusa-Link/blob/f9c30a56109688ed5669c430b9dd2a595d57adf9/prusa/link/web/main.py#L566-L603), [file answers](https://github.com/prusa3d/Prusa-Link/blob/f9c30a56109688ed5669c430b9dd2a595d57adf9/prusa/link/web/files.py) and [announcements](https://github.com/prusa3d/Prusa-Link/blob/f9c30a56109688ed5669c430b9dd2a595d57adf9/prusa/link/service_discovery.py) |
+
+No recording was found for the MK4, MK3.9 or XL, nor for a Raspberry Pi. Their
+behaviour comes from the source alone. The emulator does not simulate a running
+transfer, an expired login or an unplugged USB drive.
+
+### OctoPrint
+
+`printstash_core_testkit.mock_octoprint` answers requests and pushes states and
+print events over the socket. `app.state.link` disconnects its printer. All its
+values are synthetic.
+
+| Behaviour | Evidence |
+| --- | --- |
+| State texts and flags, with the printer off or in error | [Three recorded states](https://community.octoprint.org/t/how-do-i-interpret-printer-state-string-in-my-plugin/16128) and [OctoPrint 1.11.3](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/printer/standard.py) |
+| `409` from `/api/printer` while the printer is off | [Printer API](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/server/api/printer.py) |
+| The job after a print, a cancel or a lost connection | [Printer state](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/printer/standard.py) and [job API](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/server/api/job.py) |
+| Push messages and login | [Push socket](https://github.com/OctoPrint/OctoPrint/blob/1.11.3/src/octoprint/server/util/sockjs.py) |
+
+No recording was found of Klipper behind OctoPrint, of a printer with several tools
+or of a plugin that changes these answers.
+
+### Announcements
+
+The Bambu Lab packet follows [published captures](https://gist.github.com/Alex-Schaefer/72a9e2491a42da2ef99fb87601955cc3).
+PrusaLink's services follow its source. Published answers of a Centauri Carbon 2
+were not found again for this comparison.
 
 ### Creality
 

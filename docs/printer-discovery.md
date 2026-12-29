@@ -83,7 +83,9 @@ A printer leaves the list after three searches without an answer, or after a wee
   Docker's default network, enter it by hand.
 - **Another subnet or VLAN**: announcements stay inside one network. Add the range
   in Settings and run an address search.
-- **Duet, Flashforge, Raise3D and PrusaLink on a Raspberry Pi**: enter them by hand.
+- **PrusaLink on a Raspberry Pi**: only its announcement is recognised, so an
+  address search does not find it. Behind Docker's default network, enter it by hand.
+- **Duet, Flashforge and Raise3D**: enter them by hand.
 
 [Provider support](provider-support.md#finding-printers-on-the-network) lists what
 each detector accepts. The Bambu Lab and Elegoo detectors are in beta: they follow
