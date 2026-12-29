@@ -1095,8 +1095,10 @@ Current behavior:
   macro ends, so PrintStash waits up to 120 seconds. Until then it refuses other
   controls for that printer, except the emergency stop, and starts no print on
   it. Without an answer it says that the command is unconfirmed and never repeats
-  it: look at the printer. The proxy in the PrintStash image waits longer than
-  that. Behind your own reverse proxy, allow at least 150 seconds for a response
+  it: look at the printer. Every control of any printer is answered within
+  130 seconds, including the wait for an earlier one. The proxy in the PrintStash
+  image waits longer. Behind your own reverse proxy, allow at least 150 seconds
+  for a response
 - skip one object of a print that runs or is paused, for Control operators. It
   needs `[exclude_object]` in the Klipper configuration and a file whose slicer
   labels its objects. Skipping cannot be undone. The last object left cannot be
