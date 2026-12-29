@@ -131,7 +131,6 @@ pub(super) fn arranged_3mf(
             Ok(written)
         })();
         if result.is_err() {
-            // Best effort: the caller's workspace is discarded with the job.
             let _ = std::fs::remove_file(&destination);
         }
         result

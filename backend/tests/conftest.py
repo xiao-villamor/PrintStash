@@ -800,19 +800,23 @@ def native_3mf(
     Keep the viewer encoder disabled here. Draining 3MF work probes it and
     would cache the temporary module beyond this fixture's lifetime.
 
-    Both the canonical 3MF writer and the slicer project converter load from
-    the module built here. Only these tests see it: it leaves ``sys.modules``,
+    The canonical and arranged 3MF writers and the slicer project converter load
+    from the module built here. Only these tests see it: it leaves ``sys.modules``,
     ``sys.path`` and the workers' ``PYTHONPATH`` with the test, so every other
     test keeps running without it, as the PR lanes' environment does.
     """
     import importlib
 
-    from app.modules.media import canonical_3mf, project_conversion
+    from app.modules.media import arranged_3mf, canonical_3mf, project_conversion
     from tests.fixtures.native_extension import importable
 
     with importable(monkeypatch, native_extension_dir):
         module = importlib.import_module("printstash_native")
-        for entry in (canonical_3mf.WRITER, project_conversion.CONVERTER):
+        for entry in (
+            arranged_3mf.WRITER,
+            canonical_3mf.WRITER,
+            project_conversion.CONVERTER,
+        ):
             monkeypatch.setattr(entry, "_module", module)
         yield module
 

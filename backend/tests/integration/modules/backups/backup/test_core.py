@@ -47,6 +47,7 @@ import app.modules.backups.backup.restore_phases as backup_restore_phases
 import app.modules.backups.backup.snapshot as backup_snapshot
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
+import app.modules.library.multipart_export.requests as export_requests
 import app.modules.storage.storage_backend.contracts as storage_contracts
 import app.modules.storage.storage_backend.local as storage_local
 import app.modules.storage.storage_ownership as backup_ownership
@@ -662,6 +663,18 @@ class TestCreateBackup:
         assert "manifest.json" in names
         # Two blobs captured under files/.
         assert sum(1 for n in names if n.startswith("files/") and n != "files/") == 2
+
+    def test_a_kept_3mf_export_stays_out(self, backup_env: BackupEnv) -> None:
+        seed_model_with_blob(backup_env, name="Widget", content=b"solid widget\n")
+        exported = export_requests.file_path("a" * 64, 1)
+        exported.parent.mkdir(parents=True)
+        exported.write_bytes(b"arranged")
+
+        meta = backup_creation.create_backup()
+
+        assert meta.file_count == 1
+        with tarfile.open(meta.path, "r:gz") as archive:
+            assert not [name for name in archive.getnames() if "_exports" in name]
 
     def test_a_file_lost_after_the_census_fails_the_backup(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch

@@ -33,6 +33,7 @@ from app.api.v1 import (
     mesh_workers,
     models,
     multipart_builds,
+    multipart_exports,
     multipart_models,
     notifications,
     outliner,
@@ -90,6 +91,7 @@ api_router.include_router(outliner.router)
 
 install_optional_routes(api_router)
 api_router.include_router(multipart_models.router)
+api_router.include_router(multipart_exports.router)
 api_router.include_router(multipart_builds.router)
 api_router.include_router(saved_views.router)
 install_search_routes(api_router)

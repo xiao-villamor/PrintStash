@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.modules.media import mesh_isolation
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
@@ -34,7 +34,7 @@ from app.modules.media.stl_isolation import (
 
 _ZIP_MAGIC = b"PK\x03\x04"
 # The success frame: magic, size and SHA-256 (``stl_isolation``).
-_REPLY_LIMIT = 44
+MANIFEST_REPLY_BYTES = 44
 
 
 @contextmanager
@@ -68,19 +68,12 @@ def prepare_output(
         workspace=workspace,
         sources=(MeshSource(source, source_suffix),),
         work=GeometryWork(),
-        reply_limit=_REPLY_LIMIT,
+        reply_limit=MANIFEST_REPLY_BYTES,
     ) as (reply, directory):
         manifest = decode(reply.payload)
-        if manifest.size > output_bytes:
-            raise MeshWorkerError(ThumbnailFailureReason.RESOURCE_LIMIT)
-        with open_worker_output(directory / output_name) as stream:
-            identity = FileIdentity.of(os.fstat(stream.fileno()))
-            # A digest alone cannot certify an empty or foreign file.
-            if stream.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
-                raise MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED)
-            stream.seek(0)
-            if identity.size != manifest.size or manifest_for(stream) != manifest:
-                raise MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED)
+        with verified_package(
+            directory / output_name, manifest, output_bytes=output_bytes
+        ) as (stream, identity):
             prepared = PreparedSTL(
                 directory / output_name,
                 manifest.size,
@@ -92,6 +85,24 @@ def prepare_output(
             )
             prepared.verify()
             yield prepared
+
+
+@contextmanager
+def verified_package(
+    path: Path, manifest: STLManifest, *, output_bytes: int
+) -> Iterator[tuple[BinaryIO, FileIdentity]]:
+    """Hold a worker's package open once it is the file its reply described."""
+    if manifest.size > output_bytes:
+        raise MeshWorkerError(ThumbnailFailureReason.RESOURCE_LIMIT)
+    with open_worker_output(path) as stream:
+        identity = FileIdentity.of(os.fstat(stream.fileno()))
+        # A digest alone cannot certify an empty or foreign file.
+        if stream.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
+            raise MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED)
+        stream.seek(0)
+        if identity.size != manifest.size or manifest_for(stream) != manifest:
+            raise MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED)
+        yield stream, identity
 
 
 def worker_memory_bytes() -> int:

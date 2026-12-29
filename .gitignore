@@ -154,6 +154,7 @@ screenshots/gif-frames/
 !/docs/adr/0026-design-versions.md
 !/docs/adr/0027-geometry-comparison.md
 !/docs/adr/0028-portable-dashboards.md
+!/docs/adr/0029-arranged-3mf-exports.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

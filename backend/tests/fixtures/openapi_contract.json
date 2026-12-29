@@ -12927,6 +12927,312 @@
         "title": "ExpenseVersionRead",
         "type": "object"
       },
+      "ExportBedRead": {
+        "properties": {
+          "pieces": {
+            "items": {
+              "$ref": "#/components/schemas/ExportPiecesRead"
+            },
+            "title": "Pieces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pieces"
+        ],
+        "title": "ExportBedRead",
+        "type": "object"
+      },
+      "ExportBeds": {
+        "description": "Which beds to write when the pieces need more than one.",
+        "enum": [
+          "all",
+          "first"
+        ],
+        "title": "ExportBeds",
+        "type": "string"
+      },
+      "ExportFileRead": {
+        "properties": {
+          "depth_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Mm"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "width_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width Mm"
+          }
+        },
+        "required": [
+          "id",
+          "model_name",
+          "filename"
+        ],
+        "title": "ExportFileRead",
+        "type": "object"
+      },
+      "ExportLayoutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bed_depth_mm": {
+            "maximum": 5000.0,
+            "minimum": 10.0,
+            "title": "Bed Depth Mm",
+            "type": "number"
+          },
+          "bed_width_mm": {
+            "maximum": 5000.0,
+            "minimum": 10.0,
+            "title": "Bed Width Mm",
+            "type": "number"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportPartSelection"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array"
+          },
+          "spacing_mm": {
+            "default": 4,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Spacing Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "parts",
+          "bed_width_mm",
+          "bed_depth_mm"
+        ],
+        "title": "ExportLayoutRequest",
+        "type": "object"
+      },
+      "ExportOptionsRead": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportPartRead"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "unavailable_parts": {
+            "title": "Unavailable Parts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parts",
+          "unavailable_parts"
+        ],
+        "title": "ExportOptionsRead",
+        "type": "object"
+      },
+      "ExportPartRead": {
+        "description": "One part of the set. ``files`` starts with the suggested one.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "quantity",
+          "files"
+        ],
+        "title": "ExportPartRead",
+        "type": "object"
+      },
+      "ExportPartSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "File Id",
+            "type": "integer"
+          },
+          "part_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Part Id",
+            "type": "integer"
+          },
+          "quantity": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part_id",
+          "file_id",
+          "quantity"
+        ],
+        "title": "ExportPartSelection",
+        "type": "object"
+      },
+      "ExportPiecesRead": {
+        "properties": {
+          "part_id": {
+            "title": "Part Id",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part_id",
+          "quantity"
+        ],
+        "title": "ExportPiecesRead",
+        "type": "object"
+      },
+      "ExportPlanRead": {
+        "description": "What the export would hold, from the sizes already measured.",
+        "properties": {
+          "beds": {
+            "items": {
+              "$ref": "#/components/schemas/ExportBedRead"
+            },
+            "maxItems": 20,
+            "title": "Beds",
+            "type": "array"
+          },
+          "too_large": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Too Large",
+            "type": "array"
+          },
+          "unmeasured": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unmeasured",
+            "type": "array"
+          }
+        },
+        "required": [
+          "beds",
+          "too_large",
+          "unmeasured"
+        ],
+        "title": "ExportPlanRead",
+        "type": "object"
+      },
+      "ExportRefusal": {
+        "description": "Why a part has no file that can be exported.",
+        "enum": [
+          "no_mesh",
+          "unsupported_format"
+        ],
+        "title": "ExportRefusal",
+        "type": "string"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bed_depth_mm": {
+            "maximum": 5000.0,
+            "minimum": 10.0,
+            "title": "Bed Depth Mm",
+            "type": "number"
+          },
+          "bed_width_mm": {
+            "maximum": 5000.0,
+            "minimum": 10.0,
+            "title": "Bed Width Mm",
+            "type": "number"
+          },
+          "beds": {
+            "$ref": "#/components/schemas/ExportBeds",
+            "default": "all"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportPartSelection"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array"
+          },
+          "spacing_mm": {
+            "default": 4,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Spacing Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "parts",
+          "bed_width_mm",
+          "bed_depth_mm"
+        ],
+        "title": "ExportRequest",
+        "type": "object"
+      },
       "ExternalLibraryArchiveMode": {
         "description": "What a library source's archive files (ZIP, 7z, RAR, tar) become.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source. An indexed archive is also read, without\nbeing copied or changed, and the models inside it are indexed where they\nlie, the archive and its folders becoming collections.",
         "enum": [
@@ -17387,6 +17693,8 @@
           "ingestion.url_selection",
           "ingestion.samples",
           "ingestion.scratch_cleanup",
+          "library.export_cleanup",
+          "library.multipart_export",
           "notifications.deliver",
           "notifications.retention",
           "printing.dispatch",
@@ -72237,6 +72545,58 @@
         ]
       }
     },
+    "/api/v1/multipart-exports/{export_id}/files/{number}": {
+      "get": {
+        "description": "One file of an export, for the user who made it, until it expires.",
+        "operationId": "download_export_api_v1_multipart_exports__export_id__files__number__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download Export",
+        "tags": [
+          "multipart-models"
+        ]
+      }
+    },
     "/api/v1/multipart-models": {
       "get": {
         "operationId": "list_multipart_models_api_v1_multipart_models_get",
@@ -73084,6 +73444,168 @@
           }
         ],
         "summary": "Serve a multipart model's uploaded cover",
+        "tags": [
+          "multipart-models"
+        ]
+      }
+    },
+    "/api/v1/multipart-models/{multipart_model_id}/export": {
+      "get": {
+        "description": "The parts this user can export, each with the files to choose from.",
+        "operationId": "export_options_api_v1_multipart_models__multipart_model_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "multipart_model_id",
+            "required": true,
+            "schema": {
+              "title": "Multipart Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportOptionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Export Options",
+        "tags": [
+          "multipart-models"
+        ]
+      },
+      "post": {
+        "description": "Write the 3MF in a Job; the same request again returns the same Job.",
+        "operationId": "create_export_api_v1_multipart_models__multipart_model_id__export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "multipart_model_id",
+            "required": true,
+            "schema": {
+              "title": "Multipart Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Export",
+        "tags": [
+          "multipart-models"
+        ]
+      }
+    },
+    "/api/v1/multipart-models/{multipart_model_id}/export/plan": {
+      "post": {
+        "description": "How many beds the selection needs, without writing anything.",
+        "operationId": "plan_export_api_v1_multipart_models__multipart_model_id__export_plan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "multipart_model_id",
+            "required": true,
+            "schema": {
+              "title": "Multipart Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportLayoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportPlanRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Plan Export",
         "tags": [
           "multipart-models"
         ]

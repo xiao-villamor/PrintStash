@@ -639,6 +639,8 @@ export type JobKind =
   | "ingestion.url_selection"
   | "ingestion.samples"
   | "ingestion.scratch_cleanup"
+  | "library.export_cleanup"
+  | "library.multipart_export"
   | "notifications.deliver"
   | "notifications.retention"
   | "printing.dispatch"
