@@ -83,7 +83,7 @@ test.describe("OpenDesign shell", () => {
 
     await account.focus();
     await account.press("Enter");
-    const row = page.getByRole("menuitem", { name: "Statistics" });
+    const row = page.getByRole("menuitem", { name: "Settings" });
     await row.focus();
 
     await expect(row).toHaveCSS("border-radius", "6px");

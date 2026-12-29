@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Camera,
@@ -40,17 +40,20 @@ function searchHref(query: string, mode: SearchMode, base: string, parse = false
 }
 
 export function LibrarySearch({
-  placement = "header",
+  placement = "page",
   recent = [],
   onSearchCommit,
   onRecentRemove,
   onRecentClear,
+  trailing,
 }: {
-  placement?: "header" | "sidebar" | "mobile";
+  placement?: "page" | "sidebar" | "mobile";
   recent?: readonly string[];
   onSearchCommit?: (query: string) => void;
   onRecentRemove?: (query: string) => void;
   onRecentClear?: () => void;
+  /** What the field found, read at its end. */
+  trailing?: ReactNode;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -208,9 +211,7 @@ export function LibrarySearch({
   return (
     <div
       className={
-        sidebar
-          ? "flex min-h-0 min-w-0 flex-1 flex-col px-3"
-          : "shell-search ml-auto flex min-w-0 max-w-[382px] flex-1 items-center"
+        sidebar ? "flex min-h-0 min-w-0 flex-1 flex-col px-3" : "flex min-w-0 flex-1 items-center"
       }
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) onSearchCommit?.(value.trim());
@@ -251,6 +252,7 @@ export function LibrarySearch({
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
         />
+        {trailing}
         <div className="flex shrink-0 items-center gap-0.5">
           {desktop && !value && !showAi && !showCamera && (
             <kbd

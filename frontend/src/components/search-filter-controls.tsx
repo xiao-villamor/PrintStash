@@ -76,19 +76,18 @@ export function SearchFilterControls({
   filters,
   q,
   sort,
-  showQuery = true,
+  leading,
   actions,
   onChange,
 }: {
   filters: SavedViewFilters;
   q: string;
   sort: ModelSort;
-  showQuery?: boolean;
+  leading: ReactNode;
   actions: ReactNode;
   onChange: (filters: SavedViewFilters, q: string, sort: ModelSort) => void;
 }) {
   const { t } = useI18n();
-  const [query, setQuery] = useState(q);
   const filtersFormId = useId();
   const [addOpen, setAddOpen] = useState(false);
   const [addKey, setAddKey] = useState("tag");
@@ -110,25 +109,9 @@ export function SearchFilterControls({
   }
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <form
-          key={q}
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onChange(filters, query, sort);
-          }}
-        >
-          {showQuery && (
-            <Input
-              className="min-w-0 flex-1 basis-full sm:basis-auto"
-              aria-label={t("aiSearch.residualQuery")}
-              defaultValue={q}
-              maxLength={512}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          )}
-          {showQuery && <Button type="submit">{t("aiSearch.applySearch")}</Button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {leading}
+        <div className="ml-auto flex flex-wrap items-center gap-2 @max-[34rem]/options:w-full">
           <Button
             type="button"
             variant="outline"
@@ -143,29 +126,26 @@ export function SearchFilterControls({
             <SlidersHorizontal className="h-4 w-4" aria-hidden />
             {uiText("Filters")}
           </Button>
-          <label className="flex items-center gap-2 text-xs">
-            <span className="@max-[23rem]/options:sr-only">{t("aiSearch.sort")}</span>
-            <select
-              aria-label={t("aiSearch.sort")}
-              className={FILTER_SELECT}
-              value={sort}
-              onChange={(event) =>
-                onChange(
-                  filters,
-                  q,
-                  searchSorts.find((value) => value === event.target.value) ?? "relevance",
-                )
-              }
-            >
-              {searchSorts.map((value) => (
-                <option key={value} value={value}>
-                  {t(`aiSearch.sort.${value}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </form>
-        {actions}
+          <select
+            aria-label={t("aiSearch.sort")}
+            className={FILTER_SELECT}
+            value={sort}
+            onChange={(event) =>
+              onChange(
+                filters,
+                q,
+                searchSorts.find((value) => value === event.target.value) ?? "relevance",
+              )
+            }
+          >
+            {searchSorts.map((value) => (
+              <option key={value} value={value}>
+                {t(`aiSearch.sort.${value}`)}
+              </option>
+            ))}
+          </select>
+          {actions}
+        </div>
       </div>
       {chips.length > 0 && (
         <div className="flex flex-wrap gap-2" aria-label={t("aiSearch.activeFilters")}>

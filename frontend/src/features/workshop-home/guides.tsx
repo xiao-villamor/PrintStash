@@ -1,9 +1,9 @@
 /**
- * The first things Home says: an administrator's setup checklist, checked off
+ * The first things Home says: the setup steps an administrator has left, read
  * from what the workshop already holds, and a member's tour of what they can
  * reach. Either can be put away, and the checklist leaves once it is done.
  */
-import { Check, FolderClosed, Printer, Search, Upload, type LucideIcon } from "lucide-react";
+import { FolderClosed, Printer, Search, Upload, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { MeasureBar } from "@/components/statistics/measure-bar";
@@ -76,29 +76,19 @@ function GuideRow({
   marker,
   title,
   help,
-  done = false,
   action,
 }: {
   marker: ReactNode;
   title: string;
   help: string;
-  done?: boolean;
   action?: ReactNode;
 }) {
   return (
     <li className="flex min-h-16 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
       {marker}
       <div className="min-w-0 flex-1 basis-64">
-        <p
-          className={
-            done
-              ? "text-sm font-medium text-muted-foreground line-through"
-              : "text-sm font-medium text-foreground"
-          }
-        >
-          {title}
-        </p>
-        {!done && <p className="text-sm text-muted-foreground">{help}</p>}
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <p className="text-sm text-muted-foreground">{help}</p>
       </div>
       {action}
     </li>
@@ -161,8 +151,9 @@ export function SetupChecklist({
     people: users.isError ? null : (users.data?.length ?? 0) > 1,
   } satisfies Record<SetupStep, boolean | null>;
   const steps = SETUP_ORDER.filter((step) => done[step] !== null);
-  const finished = steps.filter((step) => done[step]).length;
-  if (finished === steps.length) return null;
+  const left = steps.filter((step) => !done[step]);
+  if (left.length === 0) return null;
+  const finished = steps.length - left.length;
   return (
     <Panel
       title={t("workshop.setup.title")}
@@ -179,37 +170,27 @@ export function SetupChecklist({
       }
     >
       <ol className="divide-y divide-border">
-        {steps.map((step) => {
+        {left.map((step) => {
           const copy = SETUP_STEPS[step];
-          const complete = done[step] === true;
           return (
             <GuideRow
               key={step}
-              done={complete}
               title={t(copy.title)}
               help={t(copy.help)}
               marker={
-                complete ? (
-                  <span className="grid size-6 shrink-0 place-items-center rounded-full bg-success/15 text-success">
-                    <Check aria-hidden className="size-3" />
-                    <span className="sr-only">{t("workshop.setup.done")}</span>
-                  </span>
-                ) : (
-                  <span
-                    aria-hidden
-                    className="size-6 shrink-0 rounded-full border border-dashed border-border-strong"
-                  />
-                )
+                <span
+                  aria-hidden
+                  className="size-6 shrink-0 rounded-full border border-dashed border-border-strong"
+                />
               }
               action={
-                !complete &&
-                (step === "backups" && config.data?.automatic_local_backup_enabled ? (
+                step === "backups" && config.data?.automatic_local_backup_enabled ? (
                   <StartBackups config={config.data} />
                 ) : (
                   <Link href={copy.href} className={actionStyle}>
                     {t(copy.action)}
                   </Link>
-                ))
+                )
               }
             />
           );
@@ -269,7 +250,7 @@ export function MemberWelcome({
             icon: Upload,
             title: "workshop.welcome.import",
             help: "workshop.welcome.importHelp",
-            action: "workshop.import",
+            action: "Upload",
             href: "/?upload=1",
           } satisfies WelcomeItem,
         ]

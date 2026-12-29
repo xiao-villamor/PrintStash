@@ -86,8 +86,8 @@ describe("Search results", () => {
   it("keeps result type filters visible", async () => {
     results();
     await screen.findByRole("link", { name: "Desk bracket" });
-    expect(screen.getByRole("group", { name: "Result types" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Document" })).toBeVisible();
+    expect(screen.getByRole("radiogroup", { name: "Result types" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Documents" })).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "Search mode" })).toBeNull();
   });
   it("changes the result layout without repeating the search", async () => {
@@ -146,13 +146,8 @@ describe("Search results", () => {
     const user = userEvent.setup();
     const app = results({ at: "/search?q=bracket&type=model" });
     await screen.findByRole("link", { name: "Desk bracket" });
-    await user.click(screen.getByRole("button", { name: "All results" }));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "All results" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      ),
-    );
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "All" })).toBeChecked());
     expect(app.requests().some(({ url }) => url.includes("types%5B%5D=model"))).toBe(true);
     await waitFor(() =>
       expect(
@@ -479,7 +474,7 @@ describe("Search results", () => {
   it("applies Subject filters through the canonical URL", async () => {
     const user = userEvent.setup();
     const app = results();
-    await user.click(screen.getByRole("button", { name: "Document" }));
+    await user.click(screen.getByRole("radio", { name: "Documents" }));
     await waitFor(() =>
       expect(app.requests().some((request) => request.url.includes("types%5B%5D=document"))).toBe(
         true,
@@ -494,7 +489,7 @@ describe("Search results", () => {
     );
     app.route({ "GET /api/v1/search/status": json(searchStatus({ legs: ["thumbnail"] })) });
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Image search" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Search by image" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Desk bracket" })).toBeVisible();
   });
   it("retries unavailable personal preferences without claiming parser consent", async () => {

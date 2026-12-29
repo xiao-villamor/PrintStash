@@ -268,7 +268,7 @@ test.describe("Workspace navigation", () => {
     await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Home", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await page.getByRole("main").getByRole("link", { name: "Search", exact: true }).first().click();
+    await page.goto("/search");
     await expect(page.getByRole("searchbox", { name: "Search library" })).toBeInViewport();
     const library = nav.getByRole("link", { name: "Library", exact: true });
     await expect(library).toHaveAttribute("aria-current", "page");

@@ -86,7 +86,6 @@ export function WorkspaceMenu({
         ...(printersInQuickAccess
           ? []
           : [favorites, profiles, similar, ...(isAdmin ? [trash] : [])]),
-        ...(isAdmin ? [statistics] : []),
         settings,
       ];
 

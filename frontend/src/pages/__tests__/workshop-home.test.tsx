@@ -2,6 +2,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rememberVaultView } from "@/lib/last-collection";
+import { SidebarNav } from "@/components/sidebar-nav";
 import { AppShell } from "@/components/app-shell";
 import { rememberCollectionId, setStartupPage } from "@/features/workshop-home/entry";
 import type { FleetHistory } from "@/lib/api/analytics";
@@ -172,7 +173,7 @@ describe("Workshop Home", () => {
   it("keeps a native Library link explicit when Home is the startup page", async () => {
     setStartupPage(1, "/home");
     try {
-      renderApp(<WorkshopHome />, {
+      renderApp(<SidebarNav />, {
         at: "/home",
         auth: adminSession({ verified: true }),
         routes: routes(),
@@ -189,7 +190,7 @@ describe("Workshop Home", () => {
   it("updates native Library destinations immediately when the startup choice changes", async () => {
     setStartupPage(1, "/");
     try {
-      renderApp(<WorkshopHome />, {
+      renderApp(<SidebarNav />, {
         at: "/home",
         auth: adminSession({ verified: true }),
         routes: routes(),
@@ -232,8 +233,9 @@ describe("Workshop Home", () => {
         }),
       ).toHaveAttribute("href", "/?c=current&cid=23&v=docs");
       expect(
-        within(screen.getByRole("main")).getByRole("link", { name: "Library" }),
-      ).toHaveAttribute("href", "/?type=all");
+        within(screen.getByRole("main")).queryByRole("link", { name: "Library" }),
+        "the rail already goes to the Library",
+      ).not.toBeInTheDocument();
     } finally {
       localStorage.removeItem("printstash.last-verified-collection.1");
       localStorage.removeItem("printstash.last.view.1");
@@ -650,7 +652,7 @@ describe("Workshop Home", () => {
     expect(heatmap).toHaveTextContent("50%");
   });
 
-  it("checks off the setup steps a new workshop has already done", async () => {
+  it("lists only the setup steps that are left", async () => {
     showGuides();
     renderApp(<WorkshopHome />, {
       at: "/home",
@@ -671,9 +673,9 @@ describe("Workshop Home", () => {
     ]) {
       expect(within(setup).getByRole("link", { name })).toHaveAttribute("href", href);
     }
-    // A second account already exists, so inviting reads as done and offers nothing.
-    expect(within(setup).getByText("Invite people")).toHaveClass("line-through");
-    expect(within(setup).queryByRole("link", { name: "Invite" })).not.toBeInTheDocument();
+    // A second account already exists, so inviting is no longer listed.
+    expect(within(setup).queryByText("Invite people")).not.toBeInTheDocument();
+    expect(within(setup).getAllByRole("listitem")).toHaveLength(5);
     // The steps say how to fill the library; its list says it is empty for now.
     const models = await screen.findByRole("region", { name: "Models" });
     expect(await within(models).findByText("No recent models.")).toBeVisible();
@@ -703,7 +705,7 @@ describe("Workshop Home", () => {
     within(setup).getByRole("button", { name: "Turn on" }).click();
 
     await waitFor(() =>
-      expect(within(setup).getByText("Back up every night")).toHaveClass("line-through"),
+      expect(within(setup).queryByText("Back up every night")).not.toBeInTheDocument(),
     );
     expect(JSON.parse(requestsWithMethod("PUT")[0]!.body)).toEqual({
       automatic_backups_enabled: true,
@@ -831,8 +833,8 @@ describe("Workshop Home", () => {
       "href",
       "/printers",
     );
-    // Without an editable collection there is nowhere to import into.
-    expect(within(welcome).queryByRole("link", { name: "Import" })).not.toBeInTheDocument();
+    // Without an editable collection there is nowhere to upload to.
+    expect(within(welcome).queryByRole("link", { name: "Upload" })).not.toBeInTheDocument();
     expect(
       await within(welcome).findByText(
         "Nothing is shared with you yet. Ask an administrator for access to a collection.",

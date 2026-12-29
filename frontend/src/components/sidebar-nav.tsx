@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BarChart3,
   Bookmark,
   FolderClosed,
   House,
@@ -43,6 +44,7 @@ type RailDestination =
   | "inbox"
   | "requests"
   | "printers"
+  | "statistics"
   | "materials"
   | "profiles"
   | "trash";
@@ -70,6 +72,13 @@ const requestsItem: NavItem = {
 
 const utilityItems: NavItem[] = [
   { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
+  {
+    id: "statistics",
+    href: "/statistics",
+    labelKey: "nav.statistics",
+    icon: BarChart3,
+    adminOnly: true,
+  },
   {
     id: "materials",
     href: "/materials",
@@ -141,6 +150,8 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
         return pathname.startsWith("/requests");
       case "printers":
         return pathname.startsWith("/printers");
+      case "statistics":
+        return pathname.startsWith("/statistics");
       case "materials":
         return pathname === "/materials" || pathname === "/materials/";
       case "profiles":

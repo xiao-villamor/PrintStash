@@ -110,6 +110,21 @@ describe("SidebarNav", () => {
       );
     });
 
+    it("opens Statistics from the rail and marks it as the current page", () => {
+      renderNav({ at: "/statistics", auth: adminSession() });
+
+      const link = screen.getByRole("link", { name: "Statistics" });
+      expect(link).toHaveAttribute("href", "/statistics");
+      expect(link).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("link", { name: "Printers" })).not.toHaveAttribute("aria-current");
+    });
+
+    it("leaves Statistics out of a member's rail", () => {
+      renderNav({ auth: memberSession() });
+
+      expect(screen.queryByRole("link", { name: "Statistics" })).not.toBeInTheDocument();
+    });
+
     it("links to the inbox", () => {
       renderNav();
 
