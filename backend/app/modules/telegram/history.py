@@ -88,7 +88,10 @@ def entries(session: Session, jobs: Sequence[PrintJobRead]) -> list[Entry]:
             )
         ).all()
     )
-    reviews = print_reviews.for_jobs(session, {job.id: job.state for job in jobs})
+    reviews = print_reviews.for_jobs(
+        session,
+        {job.id: print_reviews.Run(job.state, job.started_at) for job in jobs},
+    )
     photos = dict(
         session.exec(
             select(col(PrintPhoto.job_id), col(PrintPhoto.id)).where(
@@ -225,7 +228,8 @@ def card(
     """One ended print, with what the person can still say or do about it."""
     job_id = stored_id(job)
     file = job_names.job_files(session, user, [job]).get(job.file_id)
-    review = print_reviews.for_jobs(session, {job_id: job.state})[job_id]["review"]
+    runs = {job_id: print_reviews.Run.of(job)}
+    review = print_reviews.for_jobs(session, runs)[job_id]["review"]
     printer = session.get_one(Printer, job.printer_id)
     lines = [
         bold(print_name(job_names.display_name(job, file))),
