@@ -37,6 +37,7 @@ from printstash_core.mesh.measurements import (
     encode_volume,
 )
 from printstash_core.search.passages import SearchSubject, SubjectType
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc, utcnow
@@ -54,11 +55,16 @@ from app.db.models import (
     MultipartModelTagLink,
     PrinterProvider,
     PrintJobState,
+    PrintPhotoKind,
 )
 from app.db.scopes import live, trashed
 from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
+from app.modules.printing import cameras, print_photos
+from app.modules.printing.failure_alerts.alerts import open_alerts
+from app.modules.printing.failure_alerts.watches import WatchSource
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests import factories
 from tests.factories.library_scale import build_library_at_scale
 
@@ -73,6 +79,57 @@ class TestGeneratedIdentities:
         assert model.thumbnail_file_id is None
         assert cover.size_bytes > 0
         assert len(cover.sha256) == 64
+
+    def test_print_photo_builder_gives_a_print_one_finish_photo(self, db_session):
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+        )
+        photo = factories.build_print_photo(db_session, job)
+
+        with pytest.raises(IntegrityError):
+            factories.build_print_photo(db_session, job)
+
+        db_session.rollback()
+        assert photo.kind is PrintPhotoKind.FINISH
+
+    def test_stored_print_photo_builder_owns_readable_bytes(self, db_session):
+        backend = get_backend()
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+        )
+
+        photo = factories.build_stored_print_photo(db_session, backend, job)
+
+        assert print_photos.read_photo(photo).data == factories.jpeg_bytes()
+
+    def test_camera_grant_builder_opens_the_camera(self, db_session):
+        printer = factories.build_printer(db_session)
+        viewer = factories.build_user(db_session)
+
+        factories.grant_camera_role(db_session, viewer, printer)
+
+        cameras.require_view(db_session, viewer, printer.id)
+
+    def test_failure_alert_builders_describe_a_watched_print(self, db_session):
+        printer = factories.build_printer(db_session)
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        factories.build_failure_detector(db_session)
+        factories.build_failure_settings(db_session, printer)
+        factories.build_failure_watch(db_session, job, due=False)
+
+        alert = factories.build_failure_alert(db_session, job)
+
+        source = WatchSource()
+        assert source.pending(db_session, now=utcnow(), limit=1) == []
+        assert source.next_due(db_session, now=utcnow()) is not None
+        assert open_alerts(db_session) == [(alert, job)]
 
     def test_search_dependency_builder_tracks_removed_sources(self, db_session):
         from app.db.projections import ContentSource
@@ -496,6 +553,41 @@ class TestBuildPrintJob:
         assert job.model_id == model.id
 
 
+class TestBuildDiscoveredPrinter:
+    def test_is_offered_until_it_is_added(self, db_session: Session) -> None:
+        from app.modules.printing.discovery import store
+
+        found = factories.build_discovered_printer(db_session)
+        assert store.candidates(db_session) == [found]
+
+        factories.build_printer(
+            db_session, moonraker_url=f"http://{found.host}:{found.port}"
+        )
+
+        assert store.candidates(db_session) == []
+
+
+class TestBuildOctoPrintKeyRequest:
+    def test_gives_its_key_to_its_owner_once_allowed(self, db_session: Session) -> None:
+        from app.core.errors import OperationError
+        from app.modules.printing import octoprint_keys
+
+        owner = factories.build_user(db_session)
+        waiting = factories.build_octoprint_key_request(db_session, owner)
+        allowed = factories.build_octoprint_key_request(db_session, owner, allowed=True)
+
+        with pytest.raises(OperationError):
+            octoprint_keys.key_for(
+                db_session, waiting.owner_user_id, waiting.id, waiting.address
+            )
+        assert (
+            octoprint_keys.key_for(
+                db_session, allowed.owner_user_id, allowed.id, allowed.address
+            )
+            == allowed.api_key
+        )
+
+
 class TestBuildPrinterFile:
     @pytest.mark.parametrize("plate", [None, 10])
     def test_preserves_selected_plate(self, db_session: Session, plate) -> None:
@@ -698,7 +790,7 @@ class TestBuildAuditFinding:
         # That code plus OPEN is a switch rather than a record: while it stands,
         # no ownership proof is trustworthy and nothing may be deleted.
         with pytest.raises(UnsafeStorageDeleteError):
-            trash._require_destructive_maintenance_safe(db_session)
+            trash.require_destructive_maintenance_safe(db_session)
 
     def test_another_open_finding_does_not(self, db_session: Session) -> None:
         from app.modules.library import trash
@@ -708,7 +800,7 @@ class TestBuildAuditFinding:
 
         factories.build_audit_finding(db_session, run, code="orphan_blob")
 
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
 
 class TestScenarios:

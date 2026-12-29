@@ -26,6 +26,10 @@ testkit = [
     "uvicorn[standard]>=0.30,<1",
     "wsproto>=1.2,<2",
 ]
+testkit-camera = [
+    "numpy>=2.5.5,<3",
+    "pillow>=13.0.0,<14",
+]
 mesh = [
     "scipy>=1.18.1,<2",
     "numpy>=2.5.5,<3",
@@ -37,11 +41,19 @@ bambu = [
 elegoo = [
     "pycentauri>=0.6.5,<1",
 ]
+discovery = [
+    "httpx>=0.27,<0.30",
+    "websockets>=13,<18",
+    "ifaddr>=0.2,<1",
+    "zeroconf>=0.154.1,<1",
+]
 printers-all = [
     "httpx>=0.27,<0.30",
     "websockets>=13,<18",
     "paho-mqtt>=2.1,<3",
     "pycentauri>=0.6.5,<1",
+    "ifaddr>=0.2,<1",
+    "zeroconf>=0.154.1,<1",
 ]
 dev = [
     "hypothesis>=6.177.3,<7",

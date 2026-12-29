@@ -42,18 +42,27 @@ from app.db.models import (
     PrintJob,
     PrintJobSpool,
     PrintJobState,
+    PrintPhoto,
+    PrintRequestJob,
+    PrintRequestState,
 )
 from app.modules.derivatives import producers
 from app.modules.library import multipart_models, part_options, trash
 from app.modules.printing import dispatch_leases, print_spools
+from app.modules.storage.storage_deletion import process_storage_delete_intents
 from app.schemas.models import PartGroupWrite, PartOptionWrite
 from app.schemas.multipart_models import MultipartPartWrite
 from tests.factories import (
+    build_collection,
+    build_collection_share_link,
     build_model,
     build_multipart_model,
     build_print_job,
+    build_print_request,
+    build_print_request_job,
     build_printer,
     build_stored_file,
+    build_stored_print_photo,
     build_user,
     detached_collection,
     detached_file,
@@ -132,6 +141,33 @@ class TestHardDeleteFile:
 
         # The attempt goes with its revision, and its plan with the attempt.
         assert db_session.exec(select(PrintJobSpool)).all() == []
+
+    def test_removes_the_photos_of_its_prints(
+        self, db_session: Session, storage
+    ) -> None:
+        model = build_model(db_session, "photographed")
+        doomed, kept = (
+            build_stored_file(db_session, storage, model, filename=f"{name}.gcode")
+            for name in ("doomed", "kept")
+        )
+        photos = [
+            build_stored_print_photo(
+                db_session, storage, build_print_job(db_session, artifact)
+            )
+            for artifact in (doomed, kept)
+        ]
+        gone, stays = (
+            storage.print_photo_key(photo.job_id, photo.filename) for photo in photos
+        )
+        kept_id = photos[1].id
+
+        trash.hard_delete_file(db_session, doomed)
+        db_session.commit()
+        process_storage_delete_intents()
+
+        assert db_session.exec(select(PrintPhoto.id)).all() == [kept_id]
+        assert not storage.exists(gone)
+        assert storage.exists(stays)
 
     def test_frees_the_printer_its_print_reserved(
         self, db_session: Session, storage
@@ -452,6 +488,28 @@ class TestHardDeleteCollection:
 
 
 class TestHardDeleteModel:
+    def test_keeps_a_print_request_without_its_model_or_jobs(
+        self, db_session: Session, storage
+    ) -> None:
+        shelf = build_collection(db_session)
+        model = build_model(db_session, "Hook", collection=shelf)
+        file = build_stored_file(db_session, storage, model, filename="hook.gcode")
+        link = build_collection_share_link(
+            db_session, shelf, build_user(db_session), allow_requests=True
+        )
+        request = build_print_request(
+            db_session, link, model, state=PrintRequestState.ACCEPTED
+        )
+        job = build_print_job(db_session, file, state=PrintJobState.COMPLETED)
+        build_print_request_job(db_session, request, job)
+
+        trash.hard_delete_model(db_session, model, confirm_storage_risk=True)
+        db_session.commit()
+
+        db_session.expire_all()
+        assert (request.model_id, request.model_name) == (None, "Hook")
+        assert db_session.exec(select(PrintRequestJob)).all() == []
+
     def test_purge_removes_empty_multipart_parts(
         self, db_session: Session, storage
     ) -> None:

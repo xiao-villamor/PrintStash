@@ -5,6 +5,7 @@ import { useLibraryNavigationReads } from "@/features/library/navigation-reads";
 import type { LibraryViewMode } from "@/features/library/url";
 import { useRouter } from "@/lib/navigation";
 import { historyKeys } from "@/lib/search-filters";
+import type { ReadyFilter } from "@/types/ready-filter";
 import { useIntentPrefetch } from "@/lib/use-intent-prefetch";
 import type { LibraryAddress } from "./use-library-address";
 import type { LibraryDestination } from "./use-library-destination";
@@ -28,6 +29,8 @@ const FILTER_PARAMS = [
   "has_similar_candidates",
   "uploaded_after",
   "uploaded_before",
+  "ready",
+  "ready_within",
   ...historyKeys,
 ];
 
@@ -74,6 +77,10 @@ export function useLibraryNavigation(
       rememberLibraryView(view);
       clearItems();
       address.setView(view);
+    },
+    changeReady(ready: ReadyFilter | null) {
+      clearItems();
+      address.setReady(ready);
     },
     clearFilters({ keepLocation = false }: { keepLocation?: boolean } = {}) {
       clearItems();

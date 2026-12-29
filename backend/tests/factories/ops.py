@@ -51,6 +51,10 @@ from app.db.models import (
     NotificationChannel,
     NotificationTarget,
     PrinterProfile,
+    PrintJob,
+    PrintRequest,
+    PrintRequestJob,
+    PrintRequestState,
     RemoteDiscoveryDirectory,
     RemoteDiscoveryEntry,
     RemoteDiscoveryInventory,
@@ -628,6 +632,69 @@ def build_share_link(
     if revoked:
         overrides.setdefault("revoked_at", utcnow())
     return save(session, ShareLink(model_id=model.id, **overrides))
+
+
+def build_collection_share_link(
+    session: Session,
+    collection: Collection,
+    creator: User,
+    *,
+    token: str = SHARE_TOKEN,
+    expired: bool = False,
+    revoked: bool = False,
+    **overrides: Any,
+) -> ShareLink:
+    """A public link to one Collection, as *creator* sees it."""
+    reject_aliases(overrides, {"expires_at": "expired"} if expired else {})
+    reject_aliases(overrides, {"revoked_at": "revoked"} if revoked else {})
+    overrides.setdefault("token_hash", hashlib.sha256(token.encode()).hexdigest())
+    overrides.setdefault(
+        "expires_at",
+        utcnow() - timedelta(days=1) if expired else utcnow() + timedelta(days=7),
+    )
+    if revoked:
+        overrides.setdefault("revoked_at", utcnow())
+    return save(
+        session,
+        ShareLink(collection_id=collection.id, created_by=creator.id, **overrides),
+    )
+
+
+def build_print_request(
+    session: Session,
+    link: ShareLink,
+    model: Model,
+    *,
+    token: str | None = None,
+    state: PrintRequestState = PrintRequestState.RECEIVED,
+    **overrides: Any,
+) -> PrintRequest:
+    """A visitor's request through *link*. Decided states carry their dates."""
+    token = token or f"print-request-{nth('print_request')}"
+    overrides.setdefault("token_hash", hashlib.sha256(token.encode()).hexdigest())
+    overrides.setdefault("requester_name", "Robin")
+    overrides.setdefault("quantity", 1)
+    if state is not PrintRequestState.RECEIVED:
+        overrides.setdefault("accepted_at", utcnow() - timedelta(hours=1))
+    if state in (PrintRequestState.READY, PrintRequestState.DECLINED):
+        overrides.setdefault("closed_at", utcnow())
+    return save(
+        session,
+        PrintRequest(
+            share_link_id=link.id,
+            model_id=model.id,
+            model_name=model.name,
+            state=state,
+            **overrides,
+        ),
+    )
+
+
+def build_print_request_job(
+    session: Session, request: PrintRequest, job: PrintJob
+) -> PrintRequestJob:
+    """Say that *job* was made for *request*."""
+    return save(session, PrintRequestJob(request_id=request.id, print_job_id=job.id))
 
 
 def build_filament_profile(

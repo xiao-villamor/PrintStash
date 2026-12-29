@@ -36,6 +36,7 @@ prototypes separate from the application.
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |
 | `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
+| `mesh_bounds`, `arranged_3mf` | The bounds of one STL or 3MF, and several of them written as one 3MF of named objects with a build item per copy. `ARRANGED_3MF_ABI` gates both |
 | `encode_viewer_mesh` | Weld, order and quantize float32 triangles into the compact mesh the browser viewer decodes; `src/viewer_mesh.rs` documents the format and `VIEWER_MESH_ABI` gates it |
 
 `app/modules/media/native_render.py`, `native_camera.py`, `native_stl.py`,

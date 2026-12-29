@@ -32,7 +32,10 @@ import yaml
 from tests.paths import FIXTURES_DIR, REPO_ROOT
 
 # The regex location that lets mesh payloads out of the uncompressed JSON API.
-MESH_PATHS = r"^/api/v1/(files/\d+|share/[^/]+/files/\d+)/(stl|viewer-mesh)$"
+MESH_PATHS = (
+    r"^/api/v1/(files/\d+|share/[^/]+/files/\d+"
+    r"|shared-collections/[^/]+/files/[^/]+)/(stl|viewer-mesh)$"
+)
 # The regex location of the JSON reads the proxy compresses.
 COMPRESSED_READS = (
     r"^/api/v1/(models/(browse(/card-revisions|/selection)?|facets|\d+)|outliner/collections"
@@ -59,6 +62,7 @@ ASSESSED_PRINTING_READS = {
     "/api/v1/outliner/entries",
     "/api/v1/printers/{printer_id}/jobs",
 }
+SLICER_PATHS = r"^/slicer/(printers/\d+/)?api/"
 DESIGN_VERSION_LIST = r"^/api/v1/models/\d+/design-versions$"
 ASSESSED_DESIGN_READS = {"/api/v1/models/{model_id}/design-versions"}
 ASSESSED_READS = (
@@ -94,6 +98,47 @@ class TestFrontendNginxConf:
         assert "proxy_http_version 1.1;" in archive_location
         assert "proxy_pass http://api:8000;" in archive_location
 
+    @pytest.mark.parametrize(
+        ("path", "matches"),
+        [
+            ("/slicer/api/version", True),
+            ("/slicer/api/files/local", True),
+            ("/slicer/printers/7/api/files/local", True),
+            ("/slicer", False),
+            ("/slicer/printers/7", False),
+            ("/slicer/printers/x/api/version", False),
+            ("/other/slicer/api/version", False),
+        ],
+    )
+    def test_slicer_requests_reach_the_api(self, path: str, matches: bool) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        development = (_root() / "frontend" / "vite.config.ts").read_text()
+        pattern = SLICER_PATHS.replace("(", "(?:").replace("\\", "\\\\")
+
+        assert f"location ~ {SLICER_PATHS} {{" in conf
+        assert f'"{pattern}"' in development
+        assert bool(re.match(SLICER_PATHS, path)) is matches
+
+    def test_slicer_uploads_stream_to_the_api_like_other_uploads(self) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+
+        def directives(location: str) -> list[str]:
+            return conf.split(f"location {location} {{", 1)[1].split("}", 1)[0].split()
+
+        slicer = directives(f"~ {SLICER_PATHS}")
+        assert slicer == directives("= /api/v1/ingest/archive/inspect")
+        assert "client_max_body_size" not in slicer
+
+    def test_every_packaged_variant_serves_the_shared_proxy_template(self) -> None:
+        unified = (_root() / "backend" / "unified" / "Dockerfile").read_text()
+        frontend = (_root() / "frontend" / "Dockerfile").read_text()
+
+        assert "nginx.conf /etc/nginx/templates/default.conf.template" in frontend
+        assert (
+            "/etc/nginx/templates/default.conf.template /app/nginx-server.template"
+            in unified
+        )
+
     def test_frontend_nginx_compresses_static_text_but_not_api_responses(self) -> None:
         conf = (_root() / "frontend" / "nginx.conf").read_text()
 
@@ -112,6 +157,9 @@ class TestFrontendNginxConf:
             ("/api/v1/files/7/viewer-mesh", True),
             ("/api/v1/share/token/files/7/stl", True),
             ("/api/v1/share/token/files/7/viewer-mesh", True),
+            ("/api/v1/shared-collections/token/files/ref/stl", True),
+            ("/api/v1/shared-collections/token/files/ref/viewer-mesh", True),
+            ("/api/v1/shared-collections/token/files/ref/download", False),
             ("/api/v1/files/7/download", False),
             ("/api/v1/files/7/viewer-mesh/extra", False),
             ("/api/v1/models/7", False),

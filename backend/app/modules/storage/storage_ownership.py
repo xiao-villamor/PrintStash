@@ -74,6 +74,7 @@ _SMALL_HASH_KINDS = {
     "source_cover",
     "collection_image",
     "document_image",
+    "print_photo",
     "stl_cache",
     "derived_stl_cache",
 }

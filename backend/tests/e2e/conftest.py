@@ -74,6 +74,13 @@ class Fakes:
         return f"{self.base_url}/ntfy"
 
     @property
+    def bark_server(self) -> str:
+        return f"{self.base_url}/bark"
+
+    def robot_url(self, target: str) -> str:
+        return f"{self.base_url}/robot/{target}"
+
+    @property
     def webhook_url(self) -> str:
         return f"{self.base_url}/webhook"
 
@@ -170,6 +177,7 @@ async def api(e2e_db: Session) -> "httpx.AsyncClient":
     from app.core.http_client import close_http_client
     from app.db.session import get_session_factory
     from app.main import app
+    from app.modules.printing import moonraker
     from app.modules.printing.printer_hub import PrinterHub
     from app.modules.printing.printer_provider import (
         build_provider_registry,
@@ -192,6 +200,7 @@ async def api(e2e_db: Session) -> "httpx.AsyncClient":
     )
 
     await close_http_client()
+    await moonraker.close_http_client()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://app") as client:
         client.headers["Origin"] = "http://app"
@@ -202,6 +211,7 @@ async def api(e2e_db: Session) -> "httpx.AsyncClient":
             client.headers["X-PrintStash-Setup-CSRF"] = preparation.json()["csrf"]
         yield client
     await close_http_client()
+    await moonraker.close_http_client()
 
 
 @pytest.fixture

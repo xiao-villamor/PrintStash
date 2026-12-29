@@ -10,7 +10,7 @@
  */
 import { CREALITYCLOUD_DOWNLOAD_ORIGINS } from "./crealitycloud-capture.ts";
 import { CULTS_DOWNLOAD_ORIGINS } from "./cults-capture.ts";
-import { MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS } from "./makerworld-capture.ts";
+import { MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS, MAKERWORLD_CHINA } from "./makerworld-capture.ts";
 import { MYMINIFACTORY_DOWNLOAD_ORIGINS } from "./myminifactory-capture.ts";
 import { SOURCE_IMAGE_HOSTS } from "./source-gallery.ts";
 import { SOURCE_PROVIDERS, type SourceProviderCode } from "./source-providers.ts";
@@ -22,6 +22,7 @@ const hostOrigin = (host: string) => `https://${host}/*`;
 /** Download and API origins beyond the page and gallery hosts. */
 const TRANSFER_ORIGINS: Record<SourceProviderCode, readonly string[]> = {
   makerworld: MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS.map(hostOrigin),
+  makerworld_cn: MAKERWORLD_CHINA.downloadHosts.map(hostOrigin),
   // Printables serves its API, files and media from printables.com subdomains,
   // and its adapter accepts download links from any of them.
   printables: ["https://*.printables.com/*"],

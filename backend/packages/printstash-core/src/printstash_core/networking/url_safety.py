@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Iterable, cast
 from urllib.parse import urlsplit, urlunsplit
@@ -90,14 +90,24 @@ def resolve_public_target(
     return _validate_addresses(normalized, host, port, addresses, ip_validator)
 
 
+async def _as_named(host: str) -> str:
+    return host
+
+
 async def resolve_http_target(
-    url: str, *, ip_validator: Callable[[str], bool] = is_public_ip
+    url: str,
+    *,
+    ip_validator: Callable[[str], bool] = is_public_ip,
+    dial: Callable[[str], Awaitable[str]] = _as_named,
 ) -> PinnedTarget:
-    """Resolve and pin HTTP(S) using the event loop's DNS resolver."""
+    """Resolve and pin HTTP(S) using the event loop's DNS resolver.
+
+    ``dial`` may know a host's address already. What it returns is validated too.
+    """
     normalized, host, port = _http_endpoint(url)
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(
-            host, port, proto=socket.IPPROTO_TCP
+            await dial(host), port, proto=socket.IPPROTO_TCP
         )
     except socket.gaierror as exc:
         raise UnsafeUrlError("url_dns_resolution_failed") from exc

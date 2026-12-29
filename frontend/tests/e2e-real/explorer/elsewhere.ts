@@ -76,6 +76,14 @@ export const ELSEWHERE = {
     "previewArtifactBudget",
     "writeArtifactBudget",
   ),
+  "failure-alerts": of(
+    "printer settings",
+    "saveFailureDetector",
+    "removeFailureDetector",
+    "testFailureDetector",
+    "savePrinterFailureAlerts",
+    "dismissFailureAlert",
+  ),
   filaments: of(
     "materials",
     "createFilamentProfile",
@@ -139,6 +147,20 @@ export const ELSEWHERE = {
     "deleteNotificationChannel",
     "testNotificationChannel",
   ),
+  "octoprint-keys": of(
+    "printer settings",
+    "readOctoPrintKeySupport",
+    "askOctoPrintForKey",
+    "waitForOctoPrintKey",
+    "forgetOctoPrintKeyRequest",
+  ),
+  "printer-discovery": of(
+    "printer settings",
+    "saveDiscoverySettings",
+    "startPrinterDiscovery",
+    "testPrinterConnection",
+    "dismissDiscoveredPrinter",
+  ),
   "printer-profiles": of(
     "profiles",
     "createPrinterProfile",
@@ -176,6 +198,16 @@ export const ELSEWHERE = {
     "getSearchPreferences",
     "saveSearchPreferences",
     "parseSearch",
+  ),
+  sharing: of(
+    "sharing",
+    "createCollectionShare",
+    "revokeCollectionShare",
+    "sendPrintRequest",
+    "acceptPrintRequest",
+    "declinePrintRequest",
+    "markPrintRequestReady",
+    "linkPrintRequestJobs",
   ),
   shipments: of("materials", "previewShipment", "writeShipment"),
   "spool-reservations": of(

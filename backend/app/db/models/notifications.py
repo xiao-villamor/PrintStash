@@ -37,7 +37,10 @@ class NotificationChannel(SQLModel, table=True):
     """
 
     __tablename__ = "notification_channels"
-    __table_args__ = (enum_check("last_failure", NotificationFailure),)
+    __table_args__ = (
+        enum_check("target", NotificationTarget),
+        enum_check("last_failure", NotificationFailure),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     edit_version: int = Field(
@@ -46,8 +49,11 @@ class NotificationChannel(SQLModel, table=True):
     edit_identity: str = Field(default_factory=lambda: uuid4().hex, max_length=32)
     database_epoch: ClassVar[Mapped[str]]
     name: str = Field(max_length=128)
-    target: NotificationTarget = Field(index=True)
+    target: NotificationTarget = Field(
+        sa_column=Column(EnumText(NotificationTarget), nullable=False, index=True)
+    )
     enabled: bool = Field(default=True, index=True)
+    include_photo: bool = Field(default=True, sa_column_kwargs={"server_default": "0"})
 
     # Target-specific connection config (url, bot_token, chat_id, topic, ...).
     config_json: str = Field(

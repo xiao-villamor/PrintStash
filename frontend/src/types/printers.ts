@@ -5,6 +5,7 @@ import type {
 } from "@/generated/printer-contracts";
 import type { PrintJobFields } from "@/generated/print-job-fields";
 import type { EditingBase } from "./editing";
+import type { PrintOutcomeFields } from "./print-outcomes";
 import type { JobProductionCost } from "./production-costing";
 import type { PlannedSpoolWrite } from "./print-spools";
 
@@ -92,6 +93,8 @@ export interface PrinterRead extends EditingBase {
   model_name?: string | null;
   detected_model?: string | null;
   capabilities: PrinterCapabilities;
+  start_options?: StartOption[];
+  start_block?: "bambu_several_nozzles_unsupported" | "bambu_model_unknown" | null;
   access: PrinterAccess;
   notes: string | null;
   group: string | null;
@@ -156,6 +159,24 @@ export interface PrinterDiagnostics {
   ok: boolean;
 }
 
+/** Something a printer said, without what identifies it. `withheld` counts what was left out. */
+export interface PrinterMessage {
+  at: string;
+  kind: "message" | "status" | "problem";
+  content: ProviderJsonObject | null;
+  withheld: number;
+  problem: string | null;
+}
+
+/** `heard_here` is false when another process listens to the printer. */
+export interface PrinterMessages {
+  heard_here: boolean;
+  messages: PrinterMessage[];
+}
+
+/** A report written to be sent to someone else. Shown and copied as the server wrote it. */
+export type PrinterDiagnosticReport = ProviderJsonObject & { format: string };
+
 export interface MoonrakerConfigRead {
   printer_id: number;
   server_info: ProviderJsonObject;
@@ -204,6 +225,7 @@ export interface PrinterCreate {
   elegoo_centauri_mainboard_id?: string;
   octoprint_url?: string;
   octoprint_api_key?: string;
+  octoprint_key_request?: string;
   creality_url?: string;
   duet_url?: string;
   duet_password?: string;
@@ -270,9 +292,13 @@ export interface FeedAssignment extends FeedSelection {
   printer_estimated_usage_pct_points?: number | null;
 }
 
-export interface PrintJobRead extends PrintJobFields {
+/** A printer's own job list says how each print came out; a queue answer does not. */
+export interface PrintJobRead extends PrintJobFields, Partial<PrintOutcomeFields> {
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
+  start_mode?: "at_time" | "cheapest" | null;
+  scheduled_start_at?: string | null;
+  latest_start_at?: string | null;
   stock_held?: boolean;
   actual_duration_s?: number | null;
   production_cost?: JobProductionCost | null;
@@ -327,6 +353,7 @@ export interface PrintJobReproducibilityRead {
 }
 
 export interface SendToPrinter {
+  start_options?: StartOptions;
   feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;
@@ -340,7 +367,27 @@ export interface SendToPrinter {
   compatibility_confirmation?: string;
 }
 
+export type StartOption =
+  | "bed_levelling"
+  | "flow_calibration"
+  | "timelapse"
+  | "first_layer_inspection";
+
+/** What someone decided about a start. An absent option is the printer's decision. */
+export type StartOptions = Partial<Record<StartOption, boolean>>;
+
+export type SpeedProfile = "silent" | "standard" | "sport" | "ludicrous";
+
+export type CardFolder = "root" | "models" | "timelapse";
+
+export interface CardFileRead {
+  name: string;
+  size_bytes: number;
+  delete_etag: string;
+}
+
 export interface StartPrinterFile {
+  start_options?: StartOptions;
   feed_assignment?: FeedSelection[];
   remote_filename: string;
   file_id?: number | null;
@@ -362,6 +409,76 @@ export interface DashboardGroup {
 export type PrinterAxis = "x" | "y" | "z";
 export type PrinterTuning = "fan" | "speed" | "flow";
 
+/** What the printer does inside a print. A `paused_` stage says why it stopped. */
+export type PrintStage =
+  | "bed_leveling"
+  | "bed_heating"
+  | "bed_cooling"
+  | "vibration_calibration"
+  | "flow_calibration"
+  | "sensor_calibration"
+  | "temperature_check"
+  | "bed_scanning"
+  | "first_layer_inspection"
+  | "homing"
+  | "nozzle_cleaning"
+  | "hotend_heating"
+  | "hotend_cooling"
+  | "chamber_heating"
+  | "chamber_cooling"
+  | "filament_change"
+  | "filament_loading"
+  | "filament_unloading"
+  | "final_filament_unloading"
+  | "preparing"
+  | "paused_by_user"
+  | "paused_by_file"
+  | "paused_filament_runout"
+  | "paused_cover_open"
+  | "paused_nozzle_temperature"
+  | "paused_bed_temperature"
+  | "paused_chamber_temperature"
+  | "paused_skipped_step"
+  | "paused_ams_disconnected"
+  | "paused_fan"
+  | "paused_nozzle_covered"
+  | "paused_cutter"
+  | "paused_first_layer"
+  | "paused_nozzle_clogged";
+
+export type FaultSeverity = "fatal" | "serious" | "common" | "notice";
+export type FaultPart = "motion" | "mainboard" | "ams" | "toolhead" | "camera";
+export type FaultCause = "bed_temperature_sensor" | "filament_not_fed" | "filament_runout";
+
+export type PrinterFault = {
+  code: string;
+  severity: FaultSeverity | null;
+  part: FaultPart | null;
+  cause: FaultCause | null;
+};
+
+export type AmsModel = "ams" | "ams_lite" | "ams_2_pro" | "ams_ht" | "ams_3h" | "ams_3p";
+
+/** The condition of one AMS. `dryness` is the printer's own grade, 1 humid to 5 dry. */
+export type MaterialUnitCondition = {
+  unit: string;
+  name: string;
+  model: AmsModel | null;
+  humidity_percent: number | null;
+  dryness: number | null;
+  temperature: number | null;
+  drying_minutes: number | null;
+};
+
+/** Facts a printer reports about itself. An absent one is unknown. */
+export type PrinterDeviceFacts = {
+  firmware?: string;
+  wifi_dbm?: number;
+  developer_mode?: "on" | "off";
+  light_on?: boolean;
+  speed_profile?: SpeedProfile;
+};
+
 export interface PrinterSnapshot {
   print_stats?: {
     state?: string;
@@ -375,7 +492,11 @@ export interface PrinterSnapshot {
     external_current_layer?: number | null;
     external_total_layers?: number | null;
     message?: string;
+    stage?: PrintStage | null;
   };
+  faults?: { active: readonly PrinterFault[] };
+  material_units?: { units: readonly MaterialUnitCondition[] };
+  device?: PrinterDeviceFacts;
   virtual_sdcard?: {
     progress?: number | null;
     file_position?: number;
@@ -487,13 +608,39 @@ export interface FleetSummary {
     next_job_id: number | null;
     next_job_name: string | null;
     next_priority: JobPriority | null;
+    next_start_at?: string | null;
     drain_mode: boolean;
     maintenance: boolean;
     pending_operator_release: boolean;
+    failure_suspected: boolean;
   }>;
 }
 
+/** When a queued print may start. Instants carry a UTC offset. */
+export type StartRequest =
+  | { mode: "asap" }
+  | { mode: "at_time"; at: string }
+  | { mode: "cheapest"; latest_start_at: string };
+
+export type CheapestStart =
+  | {
+      status: "available";
+      start_at: string;
+      saving_percent: number | null;
+      saving_amount: number | null;
+      currency: string;
+    }
+  | {
+      status: "unavailable";
+      reason:
+        | "cheapest_start_needs_printer"
+        | "cheapest_start_no_tariff"
+        | "cheapest_start_fixed_tariff"
+        | "cheapest_start_no_estimate";
+    };
+
 export interface QueueJobCreate {
+  start_options?: StartOptions;
   feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;
@@ -509,6 +656,7 @@ export interface QueueJobCreate {
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
   compatibility_confirmation?: string;
+  start?: StartRequest;
 }
 
 export interface QueueJobUpdate {
@@ -521,6 +669,7 @@ export interface QueueJobUpdate {
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
   compatibility_confirmation?: string;
+  start?: StartRequest;
 }
 
 export interface MaterialToolRead {

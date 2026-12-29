@@ -13,6 +13,7 @@ from typing import Awaitable, Callable
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import LastRun, PrintArtifactFormat, StartRefusal
+from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
@@ -44,9 +45,11 @@ from app.modules.printing import (
     job_names,
     materials,
     print_spools,
+    printer_refusals,
     production_attempts,
     production_costing,
     spool_reservations,
+    start_options,
 )
 from app.modules.printing.dispatch_readiness import (
     StartRefused,
@@ -59,7 +62,6 @@ from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
     TransferReceipt,
-    project_subtask_id,
     reproducibility_payload,
     transfer_artifact,
 )
@@ -223,6 +225,8 @@ async def _admit_send(
     backend_provider: Callable[[], StorageBackend],
 ) -> _AdmittedSend:
     printer = require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
+    if payload.start_print:
+        printer_refusals.require_startable(printer)
     authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
     provider = provider_builder(printer)
     if not provider.capabilities.can_upload or (
@@ -244,6 +248,7 @@ async def _admit_send(
         feed_assignments.validate(
             session, printer, payload.file_id, plate_index, payload.feed_assignment
         )
+    start_options.validate(printer, plate_index, payload.start_options)
     confirmation = None
     if payload.start_print and bound:
         confirmation = materials.require_compatibility_confirmation(
@@ -463,7 +468,7 @@ def _commit_leased_upload(
         session.rollback()
         raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
     if transfer.native_project and payload.start_print:
-        job.provider_job_id = project_subtask_id(session, printer_id)
+        job.provider_job_id = dispatch_leases.project_subtask_id(session, printer_id)
     print_spools.stage_plan(
         session, job, transfer.spool_plan, selection_target=selection
     )
@@ -472,6 +477,7 @@ def _commit_leased_upload(
     if payload.feed_assignment:
         assert current_user.id is not None
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
+    start_options.choose(session, job, payload.start_options)
     if managed is not None:
         try:
             fleet.stage_stock_admission(
@@ -589,6 +595,7 @@ def _transfer_error_kind(code: str) -> ErrorKind:
         "spoolman_permission_denied": ErrorKind.FORBIDDEN,
         "spool_selection_target_changed": ErrorKind.PRECONDITION_FAILED,
         "edit_conflict": ErrorKind.PRECONDITION_FAILED,
+        START_OPTION_UNSUPPORTED: ErrorKind.CONFLICT,
     }.get(
         code,
         ErrorKind.CONFLICT

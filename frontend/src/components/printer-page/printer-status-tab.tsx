@@ -1,10 +1,12 @@
 import { PrinterControls } from "@/components/printer-controls";
 import { PrinterRecentRuns } from "@/components/printer-file-history";
 import { printerControlAvailability } from "@/features/printers/controls";
+import { PrintFailureNotice } from "@/features/printers/failure-alerts";
 import type { PrinterRead } from "@/types";
 import { PrinterCurrentWork } from "./printer-current-work";
 import { PrinterStatusRail } from "./printer-status-rail";
 import { PrinterTemperatures } from "./printer-temperatures";
+import type { PrinterCameras } from "./use-printer-cameras";
 import type { PrinterCommands } from "./use-printer-commands";
 import type { PrinterMachine } from "./use-printer-machine";
 import type { PrinterTabs } from "./use-printer-tabs";
@@ -15,6 +17,7 @@ import type { PrinterWork } from "./use-printer-work";
 export function PrinterStatusTab({
   printer,
   telemetry,
+  cameras,
   work,
   machine,
   commands,
@@ -23,6 +26,7 @@ export function PrinterStatusTab({
 }: {
   printer: PrinterRead;
   telemetry: PrinterTelemetry;
+  cameras: PrinterCameras;
   work: PrinterWork;
   machine: PrinterMachine;
   commands: PrinterCommands;
@@ -55,6 +59,14 @@ export function PrinterStatusTab({
           availability={availability}
           tabs={tabs}
           onAddJob={onAddJob}
+          notice={
+            <PrintFailureNotice
+              printer={printer}
+              printing={work.hasActivePrint}
+              canDismiss={printer.access.can_control}
+              onOpenCamera={cameras.canView ? () => tabs.open("cameras") : undefined}
+            />
+          }
         />
         <PrinterTemperatures
           printer={printer}

@@ -13,6 +13,7 @@ class NotificationEventType(str, Enum):
     PRINT_COMPLETED = "print_completed"
     PRINT_FAILED = "print_failed"
     PRINT_CANCELLED = "print_cancelled"
+    PRINT_FAILURE_SUSPECTED = "print_failure_suspected"
     PRINTER_OFFLINE = "printer_offline"
     STORAGE_REGRESSION = "storage_regression"
     STORAGE_RECOVERY = "storage_recovery"
@@ -22,6 +23,7 @@ class NotificationEventType(str, Enum):
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
     ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
+    PRINT_REQUEST_RECEIVED = "print_request_received"
 
 
 class NotificationTarget(str, Enum):
@@ -31,6 +33,10 @@ class NotificationTarget(str, Enum):
     DISCORD = "discord"
     TELEGRAM = "telegram"
     NTFY = "ntfy"
+    BARK = "bark"
+    WECOM = "wecom"
+    FEISHU = "feishu"
+    DINGTALK = "dingtalk"
 
 
 class RenderError(ValueError):
@@ -46,3 +52,6 @@ class OutboundRequest:
     headers: dict[str, str] = field(default_factory=dict)
     json: Any | None = None
     data: str | None = None
+    content: bytes | None = None
+    form: dict[str, str] | None = None
+    files: dict[str, tuple[str, bytes, str]] | None = None

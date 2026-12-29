@@ -34,6 +34,7 @@ from app.core import secrets
 from app.db.models import (
     ArtifactUploadSession,
     AuditLog,
+    FailureDetector,
     IngestRequest,
     McpOAuthKind,
     McpOAuthRecord,
@@ -48,6 +49,7 @@ from app.db.models import (
 from app.db.models.cameras import PrinterCamera
 from app.db.models.energy import EnergyConnection, EnergyCredential
 from app.db.models.inference import InferenceEndpoint
+from app.db.models.octoprint_keys import OctoPrintKeyRequest
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration import audit, runtime_config
@@ -162,6 +164,7 @@ def _rules() -> tuple[_Rule, ...]:
         ),
         _Rule(SystemConfig, (_cleared("spoolman_api_key"),), _Named(lost.SPOOLMAN)),
         _printer_rule(),
+        _Rule(OctoPrintKeyRequest, (_Drop(("app_token", "api_key")),)),
         _Rule(
             PrinterCamera,
             (_Drop(("url", "stream_url", "credential")),),
@@ -175,6 +178,9 @@ def _rules() -> tuple[_Rule, ...]:
             EnergyCredential,
             (_Drop(("endpoint", "username", "token")),),
             _Named(lost.ENERGY_METER, energy_name),
+        ),
+        _Rule(
+            FailureDetector, (_cleared("access_token"),), _Named(lost.FAILURE_DETECTOR)
         ),
         _Rule(
             StorageConnection,

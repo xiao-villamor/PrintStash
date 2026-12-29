@@ -24,6 +24,7 @@ from app.db.models import (
     ModelCover,
     ModelSourceCover,
     MultipartModel,
+    PrintPhoto,
 )
 from app.modules.storage.collection_images import cover_filename
 from app.modules.storage.storage_backend.contracts import StorageBackend
@@ -58,6 +59,21 @@ class StorageOwnershipSnapshot:
             for group in (self.primary, self.derived, self.embedded)
             for blob in group
         }
+
+
+def _photo_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.print_photo_key(photo.job_id, photo.filename),
+            resource_type="print_photo",
+            resource_id=photo.id,
+            expected_size=photo.size_bytes,
+            expected_sha256=photo.sha256,
+            display_name=photo.filename,
+        )
+        for photo in session.exec(select(PrintPhoto))
+        if photo.id is not None
+    ]
 
 
 def ownership_snapshot(
@@ -232,6 +248,7 @@ def ownership_snapshot(
                 display_name="multipart-cover.webp",
             )
         )
+    result.primary.extend(_photo_blobs(session, backend))
     if discover:
         result.discovered_keys.update(backend.walk_keys())
         # Local storage keeps derived objects under a separate root. S3's

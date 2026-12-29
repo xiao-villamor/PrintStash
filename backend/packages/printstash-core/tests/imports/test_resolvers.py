@@ -220,6 +220,8 @@ class TestClassifyPage:
             ("https://printables.com/model/3161", "printables"),
             ("https://makerworld.com/en/models/1123776-benchy", "makerworld"),
             ("https://assets.makerworld.com/en/models/1123776-benchy", "makerworld"),
+            ("https://makerworld.com.cn/zh/models/1123776-benchy", "makerworld_cn"),
+            ("https://www.makerworld.com.cn/models/1123776", "makerworld_cn"),
             ("https://www.thingiverse.com/thing:763622/files", "thingiverse"),
             ("https://www.thingiverse.com/things/763622/files", "thingiverse"),
         ],
@@ -234,6 +236,8 @@ class TestClassifyPage:
         [
             "https://evilmakerworld.com/en/models/1123776",
             "https://makerworld.com.attacker.test/models/1123776",
+            "https://makerworld.com.cn.attacker.test/models/1123776",
+            "https://evilmakerworld.com.cn/models/1123776",
             "https://printables.com.attacker.test/model/3161",
             "https://notprintables.com/model/3161",
         ],
@@ -262,6 +266,7 @@ class TestClassifyCollection:
             ("https://printables.com/@u/collections/3525050", "printables"),
             ("https://makerworld.com/en/collections/5600774-slug", "makerworld"),
             ("https://x.makerworld.com/collections/5600774", "makerworld"),
+            ("https://makerworld.com.cn/zh/collections/5600774", "makerworld_cn"),
         ],
     )
     def test_recognizes_a_collection_on_a_supported_host(

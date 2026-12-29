@@ -20,7 +20,7 @@ from app.db.models import (
 )
 from app.db.transactions import begin_write
 from app.modules.analytics.catalog_findings import subject_permission
-from app.modules.printing.fleet import add_maintenance_window
+from app.modules.printing.maintenance import add_maintenance_window
 from app.schemas.fleet import MaintenanceWindowCreate
 
 

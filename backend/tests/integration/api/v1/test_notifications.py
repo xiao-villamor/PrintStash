@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.core.url_safety import PinnedTarget
@@ -39,6 +40,16 @@ TARGET_CONFIG: dict[NotificationTarget, dict[str, str]] = {
     },
     NotificationTarget.TELEGRAM: {"bot_token": "bot-token", "chat_id": "123456"},
     NotificationTarget.NTFY: {"topic": "printstash"},
+    NotificationTarget.BARK: {"device_key": "device-key"},
+    NotificationTarget.WECOM: {"url": "https://wecom.example.test/send?key=robot-key"},
+    NotificationTarget.FEISHU: {
+        "url": "https://feishu.example.test/hook/robot-key",
+        "secret": "robot-secret",
+    },
+    NotificationTarget.DINGTALK: {
+        "url": "https://dingtalk.example.test/send?access_token=robot-key",
+        "secret": "robot-secret",
+    },
 }
 
 
@@ -209,6 +220,38 @@ class TestCreateChannel:
         assert body["config"]["url"] == MASK
         assert WEBHOOK_URL not in str(body)
 
+    @pytest.mark.parametrize(
+        ("target", "secrets"),
+        [
+            (NotificationTarget.BARK, {"device_key"}),
+            (NotificationTarget.WECOM, {"url"}),
+            (NotificationTarget.FEISHU, {"url", "secret"}),
+            (NotificationTarget.DINGTALK, {"url", "secret"}),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    def test_never_returns_what_lets_someone_post_to_a_group(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        target: NotificationTarget,
+        secrets: set[str],
+    ) -> None:
+        body = _create(
+            client, auth_headers, target=target.value, config=TARGET_CONFIG[target]
+        ).json()
+
+        assert body["config"] == dict.fromkeys(secrets, MASK)
+        stored = (
+            db_session.connection()
+            .execute(text("SELECT config_json FROM notification_channels"))
+            .scalar_one()
+        )
+        assert {
+            value for value in TARGET_CONFIG[target].values() if value in stored
+        } == set()
+
     def test_reports_secret_presence_as_a_flag(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -272,6 +315,27 @@ class TestCreateChannel:
         assert response.status_code == 400, response.text
         assert missing in response.json()["detail"]
 
+    @pytest.mark.parametrize(
+        ("target", "config"),
+        [
+            (NotificationTarget.BARK, {"device_key": "k", "server_url": "ftp://b"}),
+            (NotificationTarget.WECOM, {"url": "ftp://b"}),
+            (NotificationTarget.FEISHU, {"url": "ftp://b"}),
+            (NotificationTarget.DINGTALK, {"url": "ftp://b"}),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    def test_rejects_an_address_that_is_not_http_for_every_group_robot(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        target: NotificationTarget,
+        config: dict[str, str],
+    ) -> None:
+        response = _create(client, auth_headers, target=target.value, config=config)
+
+        assert response.status_code == 400, response.text
+
     def test_rejects_a_config_url_that_is_not_http(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -329,6 +393,11 @@ class TestCreateChannel:
 
         assert body["enabled"] is True
 
+    def test_sends_photos_on_a_new_channel_by_default(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        assert _create(client, auth_headers).json()["include_photo"] is True
+
     def test_rejects_a_non_superuser(
         self, client: TestClient, user_headers: UserHeaders
     ) -> None:
@@ -338,6 +407,77 @@ class TestCreateChannel:
 
 
 class TestUpdateChannel:
+    @pytest.mark.parametrize(
+        ("target", "config", "secret"),
+        [
+            (NotificationTarget.BARK, {"device_key": "k"}, "device_key"),
+            (NotificationTarget.NTFY, {"topic": "prints", "token": "t"}, "token"),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    @pytest.mark.parametrize(
+        ("typed", "status"),
+        [pytest.param("", 400, id="kept"), pytest.param("new", 200, id="typed-again")],
+    )
+    def test_never_sends_a_kept_key_to_another_server(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        target: NotificationTarget,
+        config: dict[str, str],
+        secret: str,
+        typed: str,
+        status: int,
+    ) -> None:
+        channel = _create(
+            client, auth_headers, target=target.value, config=config
+        ).json()
+
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel['id']}",
+            headers=auth_headers,
+            json={"config": {"server_url": "https://elsewhere.test", secret: typed}},
+        )
+
+        assert response.status_code == status, response.text
+
+    def test_stops_sending_photos(
+        self, client: TestClient, auth_headers: dict[str, str], channel_id: int
+    ) -> None:
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel_id}",
+            headers=auth_headers,
+            json={"include_photo": False},
+        )
+
+        assert response.json()["include_photo"] is False
+
+    def test_photo_choice_advances_the_edit_version(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        channel = _create(client, auth_headers, include_photo=True).json()
+
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel['id']}",
+            headers=auth_headers,
+            json={"include_photo": False},
+        )
+
+        assert response.json()["edit_version"] == channel["edit_version"] + 1
+
+    def test_another_edit_keeps_the_photo_choice(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        channel = _create(client, auth_headers, include_photo=False).json()
+
+        response = client.patch(
+            f"/api/v1/notifications/channels/{channel['id']}",
+            headers=auth_headers,
+            json={"name": "Renamed"},
+        )
+
+        assert response.json()["include_photo"] is False
+
     def test_renames_the_channel(
         self, client: TestClient, auth_headers: dict[str, str], channel_id: int
     ) -> None:

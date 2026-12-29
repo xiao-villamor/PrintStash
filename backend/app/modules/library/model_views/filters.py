@@ -20,6 +20,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.analytics.print_facts import counts_as
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.library import library_search
 from app.schemas.models import (
@@ -221,7 +222,7 @@ def print_job_predicates(filters: ModelFilters):
     """Date, outcome and real duration describe the same live PrintJob."""
     predicates = [live(PrintJob)]
     if filters.print_outcome:
-        predicates.append(col(PrintJob.state).in_(filters.print_outcome))
+        predicates.append(counts_as(filters.print_outcome))
     if filters.printed_after is not None:
         predicates.append(col(PrintJob.finished_at) >= filters.printed_after)
     if filters.printed_before is not None:

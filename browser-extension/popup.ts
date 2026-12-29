@@ -1329,7 +1329,12 @@ function connectionHost(config: Config) {
 }
 
 function isPackageSource(source: Source) {
-  return source === "MakerWorld" || source === "Creality Cloud" || source === "MakerOnline";
+  return (
+    source === "MakerWorld" ||
+    source === "MakerWorld China" ||
+    source === "Creality Cloud" ||
+    source === "MakerOnline"
+  );
 }
 
 function notifyLauncher(
@@ -1571,6 +1576,7 @@ function renderActivePage() {
   activeSource =
     classified === "Printables" ||
     classified === "MakerWorld" ||
+    classified === "MakerWorld China" ||
     classified === "Thingiverse" ||
     classified === "Cults" ||
     classified === "MyMiniFactory" ||
@@ -1846,6 +1852,7 @@ function isRichProvider(source: Source): source is Exclude<Source, "Direct file"
   return (
     source === "Printables" ||
     source === "MakerWorld" ||
+    source === "MakerWorld China" ||
     source === "Thingiverse" ||
     source === "Cults" ||
     source === "MyMiniFactory" ||

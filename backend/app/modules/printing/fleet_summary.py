@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from math import isfinite
 
 from sqlalchemy import func, or_, text, true
@@ -29,8 +30,9 @@ from app.db.models.printing import (
     PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
-from app.modules.printing import job_names
+from app.modules.printing import job_names, start_schedule
 from app.modules.printing.energy import bindings as energy_bindings
+from app.modules.printing.failure_alerts.alerts import printers_with_alerts
 from app.modules.printing.fleet import (
     active_maintenance_ids,
     effective_physical_slots,
@@ -72,10 +74,12 @@ def fleet_summary(
     )
     failed_jobs = _failed_print_count(session, printer_ids) if reads_jobs else 0
     ids = {int(row.id) for row in printers if row.id is not None}
-    maintained = active_maintenance_ids(session, ids, utcnow())
+    now = utcnow()
+    maintained = active_maintenance_ids(session, ids, now)
     slots = _material_slots(session, ids)
     tools = _tools(session, ids)
     power = energy_bindings.power_snapshots(session, ids)
+    failing = printers_with_alerts(session, ids)
     jobs_by_printer: defaultdict[int | None, list[PrintJob]] = defaultdict(list)
     for job in jobs:
         jobs_by_printer[job.printer_id].append(job)
@@ -88,7 +92,7 @@ def fleet_summary(
         for printer in printers
     }
     next_jobs = {
-        printer_id: _next_job(jobs_by_printer[printer_id])
+        printer_id: _next_job(jobs_by_printer[printer_id], now)
         for printer_id in current_jobs
     }
     shown = [job for job in (*current_jobs.values(), *next_jobs.values()) if job]
@@ -107,6 +111,7 @@ def fleet_summary(
                 "group": printer.group,
                 "drain_mode": printer.drain_mode,
                 "maintenance": printer_id in maintained,
+                "failure_suspected": printer_id in failing,
                 "telemetry": _fleet_telemetry(printer.status, snapshot),
                 "power": _fleet_power(power.get(printer_id)),
                 "nozzle_diameter_mm": _known_nozzle(printer, tools[printer_id]),
@@ -117,7 +122,7 @@ def fleet_summary(
                 **_current_print(
                     printer.status, snapshot, current_jobs[printer_id], files
                 ),
-                **_next_print(next_jobs[printer_id], files),
+                **_next_print(next_jobs[printer_id], files, now),
                 **_loaded_material(printer, slots[printer_id]),
             }
         )
@@ -288,11 +293,12 @@ def _current_print(
     }
 
 
-def _next_job(jobs: Iterable[PrintJob]) -> PrintJob | None:
-    """The queued job the printer takes next, in the queue's own order."""
+def _next_job(jobs: Iterable[PrintJob], now: datetime) -> PrintJob | None:
+    """The queued job the printer takes next: due ones in the queue's own order."""
     return min(
         (job for job in jobs if job.state == PrintJobState.QUEUED),
         key=lambda job: (
+            start_schedule.not_due_until(job, now) or datetime.min,
             _PRIORITY_RANK[job.priority],
             job.queue_position,
             job.created_at,
@@ -303,7 +309,7 @@ def _next_job(jobs: Iterable[PrintJob]) -> PrintJob | None:
 
 
 def _next_print(
-    upcoming: PrintJob | None, files: Mapping[int, job_names.JobFile]
+    upcoming: PrintJob | None, files: Mapping[int, job_names.JobFile], now: datetime
 ) -> dict[str, object]:
     return {
         "next_job_id": upcoming.id if upcoming is not None else None,
@@ -311,6 +317,9 @@ def _next_print(
         if upcoming is not None
         else None,
         "next_priority": upcoming.priority if upcoming is not None else None,
+        "next_start_at": start_schedule.not_due_until(upcoming, now)
+        if upcoming is not None
+        else None,
     }
 
 

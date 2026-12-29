@@ -9,10 +9,17 @@ interface WorkshopJob {
   id: number;
   state: PrintJobState;
   model: { id: number; name: string; thumbnail_url: string | null } | null;
+  start_at?: string | null;
 }
 
 export interface WorkshopIncident {
-  kind: "dispatch_outcome_unknown" | "paused" | "error" | "pending_release" | "blocked";
+  kind:
+    | "failure_suspected"
+    | "dispatch_outcome_unknown"
+    | "paused"
+    | "error"
+    | "pending_release"
+    | "blocked";
   updated_at: string;
   printer: WorkshopPrinter | null;
   job: WorkshopJob | null;

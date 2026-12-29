@@ -124,6 +124,21 @@ docker compose -p printstash-manual -f deploy/manual-testing/compose.yml \
 For the SQLite/no-identity mode, omit `--profile identity` and add only
 `--profile emulators`.
 
+#### Watch an emulated print through its camera
+
+Open `http://127.0.0.1:7125` for the Klipper emulator's bed. Load a G-code
+there, drop one on the picture, or send one from PrintStash. The page also
+moves the progress, turns the camera and shows failures such as spaghetti, a
+detached part or a camera that is offline.
+
+In PrintStash, add the printer as Klipper (Moonraker) with
+`http://mock-moonraker:7125`. Then add a camera of the type Moonraker webcam
+and choose Emulated camera. Every picture is marked as simulated.
+
+Tests can use the same API: `PUT /gcode?name=part.gcode&start=true` with the
+file as the body, `POST /control` with `{"progress": 0.5, "fault": "spaghetti"}`, and
+`GET /state`. Set `MOCK_PRINT_SECONDS` in the env file for a slower print.
+
 #### Replay native printer telemetry
 
 All five native monitors start with a print in progress and hold each reading

@@ -4,13 +4,14 @@ import { MoonrakerSpoolReference } from "@/components/printer-material-observati
 import { filamanSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
+import { AmsCondition } from "@/features/printers/observed";
 import { groupSlots, reportedSlots } from "@/features/printers/slot-banks";
 import { formatNumber } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { usePrinterArtworkPreference } from "@/lib/printer-card-display";
 import { providerLabel } from "@/lib/printer-providers";
-import type { MaterialSlotRead, PrinterRead } from "@/types";
+import type { MaterialSlotRead, PrinterRead, PrinterSnapshot } from "@/types";
 
 export function MachinePortrait({ printer }: { printer: PrinterRead }) {
   const choice = usePrinterArtworkPreference();
@@ -131,11 +132,13 @@ export function MachineMaterials({
   openMaterials,
   reportsMaterials,
   heading,
+  snapshot,
 }: {
   setup: ReturnType<typeof useMachineSetup>;
   openMaterials?: () => void;
   reportsMaterials: boolean;
   heading?: string;
+  snapshot?: PrinterSnapshot;
 }) {
   const slots = reportedSlots(setup.slots);
   const { banks, external, other } = groupSlots(slots);
@@ -152,9 +155,12 @@ export function MachineMaterials({
       </div>
       {slots.length > 0 ? (
         <div className="space-y-3">
-          {banks.map(({ bank, name, slots: positions }) => (
+          {banks.map(({ bank, unit, name, slots: positions }) => (
             <section key={bank} aria-label={name} className="space-y-2">
-              <h3 className="font-mono text-xs font-medium text-muted-foreground">{name}</h3>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <h3 className="font-mono text-xs font-medium text-muted-foreground">{name}</h3>
+                {snapshot && <AmsCondition snapshot={snapshot} unit={unit} />}
+              </div>
               <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {positions.map(({ label, slot }) => (
                   <li

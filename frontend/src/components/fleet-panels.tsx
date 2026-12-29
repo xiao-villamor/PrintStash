@@ -1,4 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  changesStart,
+  newStartDraft,
+  upcomingStart,
+  useStartSchedule,
+  waitsForStart,
+} from "@/features/printers/start-schedule";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
 import { currentLocale } from "@/lib/locale";
@@ -56,15 +63,7 @@ import {
   type MaintenanceApi,
 } from "@/features/printers/queries";
 import { toast } from "@/lib/toast";
-import type {
-  FleetSummary,
-  CompatibilityPolicy,
-  JobPriority,
-  PrinterRead,
-  PrintJobRead,
-  QueueJobUpdate,
-  RoutingStrategy,
-} from "@/types";
+import type { FleetSummary, PrinterRead, PrintJobRead, QueueJobUpdate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -75,11 +74,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
-import { QueueSection, WaitingJobs } from "./fleet-queue-rows";
+import { editDraft, type QueueEditDraft } from "./fleet-queue-draft";
+import { QueueEditForm } from "./fleet-queue-edit";
+import { QueueSection, StartNowButton, WaitingJobs } from "./fleet-queue-rows";
 import { DURATION, useMountTransition } from "@printstash/ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
-import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
+import { RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import { visibleQueue } from "@/lib/queue-lanes";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
@@ -88,45 +89,14 @@ import "./fleet-queue-workspace.css";
 const ACTIVE = new Set(["uploading", "started", "printing", "paused"]);
 
 const MANUAL_SOFT_DRAIN = "Manual soft drain";
+const COMMAND_REFUSALS = new Set(["bambu_commands_unauthorized", "bambu_command_not_accepted"]);
 
 function drainReasonText(reason: string | null): string {
   if (!reason) return uiText("Soft drain active");
   if (reason === MANUAL_SOFT_DRAIN) return uiText("fleet.manualSoftDrain");
+  if (COMMAND_REFUSALS.has(reason)) return knownUiText(reason);
   const hold = /^Operator hold after job ([1-9]\d*)$/.exec(reason);
   return hold ? uiText("fleet.operatorHoldAfterJob", { jobId: hold[1] }) : reason;
-}
-
-interface QueueEditDraft {
-  strategy: RoutingStrategy;
-  printerId: string;
-  priority: JobPriority;
-  targetGroup: string;
-  compatibilityPolicy: CompatibilityPolicy;
-  reselectedOverride?: boolean;
-  queuePosition: string;
-}
-
-function editDraft(job: PrintJobRead): QueueEditDraft {
-  return {
-    strategy: job.routing_strategy,
-    printerId: job.printer_id == null ? "" : String(job.printer_id),
-    priority: job.priority ?? "normal",
-    targetGroup: job.target_group ?? "",
-    compatibilityPolicy: job.compatibility_policy ?? "safe",
-    queuePosition: String(job.queue_position),
-  };
-}
-
-function parseRoutingStrategy(value: string): RoutingStrategy | null {
-  return value === "manual" || value === "default" || value === "least_busy" ? value : null;
-}
-
-function parseJobPriority(value: string): JobPriority | null {
-  return value === "low" || value === "normal" || value === "rush" ? value : null;
-}
-
-function parseCompatibilityPolicy(value: string): CompatibilityPolicy | null {
-  return value === "safe" || value === "allow_mismatch" ? value : null;
 }
 
 /**
@@ -275,6 +245,7 @@ function FarmDispatchBoard({
                     <small>
                       {[
                         row.next_priority && knownUiText(row.next_priority),
+                        upcomingStart(row.next_start_at),
                         depth > 1 && uiText("{value1} queued", { value1: depth }),
                         next?.blocked_reason && knownUiText(next.blocked_reason),
                       ]
@@ -307,6 +278,7 @@ function queueSnapshot(jobs: PrintJobRead[]) {
   return { jobs, queued: jobs.filter((job) => job.state === "queued") };
 }
 
+const NO_START = newStartDraft();
 const NO_QUEUED_JOBS: PrintJobRead[] = [];
 
 export function FleetQueuePanel({
@@ -588,6 +560,22 @@ export function FleetQueuePanel({
     draftPrinter?.id === editTarget?.printer_id ? editTarget?.feed_assignment : undefined,
   );
 
+  const startChanged = !!draft && !!editTarget && changesStart(draft.start, editTarget);
+  const start = useStartSchedule({
+    draft: draft?.start ?? NO_START,
+    target:
+      editTarget && draft
+        ? {
+            fileId: editTarget.file_id,
+            plateIndex: draftPlate ?? null,
+            strategy: draft.strategy,
+            printerId: draftPrinter?.id ?? null,
+            targetGroup: draft.targetGroup.trim() || null,
+          }
+        : null,
+    unchanged: !startChanged,
+  });
+
   const editKey =
     editTarget && draft && editSession === sessionVersion
       ? JSON.stringify([
@@ -647,6 +635,7 @@ export function FleetQueuePanel({
     )
       return;
     if (draft.strategy === "manual" && !draftPrinter) return;
+    if (startChanged && !start.request) return;
     const payload: QueueJobUpdate = { expected_updated_at: editTarget.updated_at };
     const targetGroup = draft.targetGroup.trim() || null;
     const queuePosition = Math.max(1, Number(draft.queuePosition) || 1);
@@ -667,6 +656,7 @@ export function FleetQueuePanel({
     ) {
       payload.compatibility_policy = draft.compatibilityPolicy;
     }
+    if (startChanged && start.request) payload.start = start.request;
     if (queuePosition !== editTarget.queue_position) payload.queue_position = queuePosition;
     if (draftPrinter && feeds.assignments[draftPrinter.id]) {
       const assignment = feeds.assignments[draftPrinter.id];
@@ -730,6 +720,27 @@ export function FleetQueuePanel({
     const resolved = await mutate(resolveTarget.id, () => resolveJob(resolveTarget.id, resolution));
     if (resolved) setResolveTarget(null);
   }
+
+  const startNowAction = useCallback(
+    (job: PrintJobRead) => {
+      if (!waitsForStart(job)) return null;
+      return (
+        <StartNowButton
+          job={job}
+          disabled={busy === job.id}
+          onClick={() =>
+            void mutate(job.id, () =>
+              updateJob(job.id, {
+                start: { mode: "asap" },
+                expected_updated_at: job.updated_at,
+              }),
+            )
+          }
+        />
+      );
+    },
+    [busy, mutate, updateJob],
+  );
 
   const restoredReleaseAction = useCallback(
     (job: PrintJobRead) => {
@@ -949,6 +960,7 @@ export function FleetQueuePanel({
                   loading={busy === editTarget.id}
                   disabled={
                     (draft.strategy === "manual" && !draftPrinter) ||
+                    start.problem !== null ||
                     !Number.isInteger(Number(draft.queuePosition)) ||
                     Number(draft.queuePosition) < 1 ||
                     feeds.loading ||
@@ -965,112 +977,15 @@ export function FleetQueuePanel({
           }
         >
           {editTarget && draft && (
-            <div className="space-y-5">
-              <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-4 bg-plate p-4 text-field">
-                <dt className="text-muted-foreground">{uiText("Revision")}</dt>
-                <dd className="break-all font-medium">{editTarget.display_name}</dd>
-              </dl>
-              <fieldset className="space-y-4 border-t border-border pt-4">
-                <legend className="pr-3 text-sm font-semibold">{uiText("Routing")}</legend>
-                <label className="block space-y-2 text-field font-medium">
-                  {uiText("Routing")}
-                  <select
-                    className={inputClasses}
-                    value={draft.strategy}
-                    onChange={(event) => {
-                      const strategy = parseRoutingStrategy(event.target.value);
-                      if (strategy) setDraft({ ...draft, strategy });
-                    }}
-                  >
-                    <option value="manual">{uiText("Choose printer")}</option>
-                    <option value="default">{uiText("Default printer")}</option>
-                    <option value="least_busy">{uiText("Least busy")}</option>
-                  </select>
-                </label>
-                {draft.strategy === "manual" && (
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Printer")}
-                    <select
-                      className={inputClasses}
-                      aria-label={uiText("Printer")}
-                      value={draft.printerId}
-                      onChange={(event) => setDraft({ ...draft, printerId: event.target.value })}
-                    >
-                      <option value="">{uiText("Choose printer")}</option>
-                      {destinations.map((printer) => (
-                        <option key={printer.id} value={printer.id}>
-                          {printer.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label className="block space-y-2 text-field font-medium">
-                  {uiText("Target group")}
-                  <Input
-                    value={draft.targetGroup}
-                    disabled={draft.strategy === "manual"}
-                    onChange={(event) => setDraft({ ...draft, targetGroup: event.target.value })}
-                    placeholder={uiText("Any group")}
-                  />
-                </label>
-              </fieldset>
-              {editTarget.hold_reason && (
-                <p className="text-sm text-warning">{queueHoldLabel(editTarget.hold_reason)}</p>
-              )}
-              {feeds.fields}
-              <fieldset className="space-y-4 border-t border-border pt-4">
-                <legend className="pr-3 text-sm font-semibold">{uiText("Queue settings")}</legend>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Priority")}
-                    <select
-                      className={inputClasses}
-                      value={draft.priority}
-                      onChange={(event) => {
-                        const priority = parseJobPriority(event.target.value);
-                        if (priority) setDraft({ ...draft, priority });
-                      }}
-                    >
-                      <option value="low">{uiText("Low")}</option>
-                      <option value="normal">{uiText("Normal")}</option>
-                      <option value="rush">{uiText("Rush")}</option>
-                    </select>
-                  </label>
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Queue position")}
-                    <Input
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={draft.queuePosition}
-                      onChange={(event) =>
-                        setDraft({ ...draft, queuePosition: event.target.value })
-                      }
-                    />
-                  </label>
-                </div>
-                <label className="block space-y-2 text-field font-medium">
-                  {uiText("Material compatibility")}
-                  <select
-                    className={inputClasses}
-                    value={draft.compatibilityPolicy}
-                    onChange={(event) => {
-                      const compatibilityPolicy = parseCompatibilityPolicy(event.target.value);
-                      if (compatibilityPolicy)
-                        setDraft({
-                          ...draft,
-                          compatibilityPolicy,
-                          reselectedOverride: compatibilityPolicy === "allow_mismatch",
-                        });
-                    }}
-                  >
-                    <option value="safe">{uiText("Require compatible material")}</option>
-                    <option value="allow_mismatch">{uiText("Allow mismatch")}</option>
-                  </select>
-                </label>
-              </fieldset>
-            </div>
+            <QueueEditForm
+              job={editTarget}
+              draft={draft}
+              destinations={destinations}
+              feedFields={feeds.fields}
+              start={start}
+              startChanged={startChanged}
+              onChange={setDraft}
+            />
           )}
         </Modal>
         <ConfirmModal
@@ -1123,6 +1038,7 @@ export function FleetQueuePanel({
                 actions={(job) =>
                   !canActOnFocus(job) ? null : job.state === "queued" ? (
                     <>
+                      {startNowAction(job)}
                       {restoredReleaseAction(job)}
                       {stockReviewAction(job)}
                       <Button variant="outline" size="sm" onClick={() => beginEdit(job)}>
@@ -1296,6 +1212,7 @@ export function FleetQueuePanel({
                   printerNames={printerNames}
                   busy={busy}
                   releaseAction={restoredReleaseAction}
+                  startAction={startNowAction}
                   stockAction={stockReviewAction}
                   mutate={mutate}
                   updateJob={updateJob}
@@ -1761,7 +1678,9 @@ export function FleetMaintenancePanel({
                         {printer.is_default ? `${uiText("Default printer")} · ` : ""}
                         {printer.drain_mode
                           ? drainReasonText(printer.drain_reason)
-                          : uiText(schedulable ? "Accepting scheduled work" : "Read-only")}
+                          : printer.start_block
+                            ? knownUiText(printer.start_block)
+                            : uiText(schedulable ? "Accepting scheduled work" : "Read-only")}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

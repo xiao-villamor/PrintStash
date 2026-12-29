@@ -821,6 +821,11 @@ export function RevisionsTab({
                           {f.revision_notes && (
                             <PropertyRow label={uiText("Notes")}>{f.revision_notes}</PropertyRow>
                           )}
+                          {f.metadata?.native_context?.source_match === "ambiguous" && (
+                            <PropertyRow label={uiText("designVersions.sourceFile")}>
+                              {uiText("slicer.sourceAmbiguous")}
+                            </PropertyRow>
+                          )}
                           <PropertyRow label={uiText("File")}>
                             <div className="min-w-0 space-y-0.5">
                               <p className="wrap-anywhere">{f.original_filename}</p>

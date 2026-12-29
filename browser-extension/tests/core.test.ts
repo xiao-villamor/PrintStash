@@ -194,6 +194,10 @@ test("rejects rich Printables capture before contacting the legacy inbox endpoin
 
 test("recognizes supported provider pages and direct model downloads", () => {
   assert.equal(classifyModelPage("https://makerworld.com/en/models/1234-widget"), "MakerWorld");
+  assert.equal(
+    classifyModelPage("https://makerworld.com.cn/zh/models/1234-widget"),
+    "MakerWorld China",
+  );
   assert.equal(classifyModelPage("https://www.makerworld.com/en/collections/42-parts"), null);
   assert.equal(
     classifyModelPage("https://www.printables.com/model/3161-3d-benchy/files"),
@@ -211,6 +215,7 @@ test("recognizes supported provider pages and direct model downloads", () => {
   assert.equal(classifyModelPage("https://cdn.example.com/archive/parts.ZIP#files"), "Direct file");
   assert.equal(classifyModelPage("https://example.com/model/3161"), null);
   assert.equal(classifyModelPage("https://evilmakerworld.com/models/123"), null);
+  assert.equal(classifyModelPage("https://makerworld.com.cn.evil.test/zh/models/123"), null);
   assert.equal(classifyModelPage("https://evil.makerworld.com/models/123"), null);
   assert.equal(classifyModelPage("https://evilthingiverse.com/thing:763622"), null);
   assert.equal(classifyModelPage("https://cdn.example.com/models/widget.pdf"), null);
@@ -672,6 +677,8 @@ describe("model title from a marketplace tab title", () => {
     ["Gear - Printables.com", "Printables", "Gear"],
     ["Vase | Thingiverse", "Thingiverse", "Vase"],
     ["Lamp – MakerWorld", "MakerWorld", "Lamp"],
+    ["鞋架 - 免费 3D 打印模型 - MakerWorld", "MakerWorld China", "鞋架"],
+    ["鞋架 - 免费 3D 打印模型下载 - MakerWorld", "MakerWorld China", "鞋架"],
     [
       "3D BENCHY by Prusa Research | Download free STL model | Printables.com",
       "Printables",

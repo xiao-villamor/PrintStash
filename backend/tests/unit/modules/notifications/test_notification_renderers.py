@@ -169,6 +169,29 @@ class TestRenderNtfy:
         assert "Actions" not in req.headers
 
 
+class TestJobLink:
+    JOB = "https://stash.example/printers/3?tab=jobs&job=42"
+
+    def test_discord_opens_the_print(self):
+        req = r.render_discord(_ctx(job_url=self.JOB), {"url": "https://d/x"})
+        assert req.json["embeds"][0]["description"] == f"[Open print]({self.JOB})"
+
+    def test_telegram_opens_the_print(self):
+        req = r.render_telegram(
+            _ctx(job_url=self.JOB), {"bot_token": "t", "chat_id": "c"}
+        )
+        escaped = self.JOB.replace("&", "&amp;")
+        assert f'<a href="{escaped}">Open print</a>' in req.json["text"]
+
+    def test_ntfy_opens_the_print_before_the_model(self):
+        req = r.render_ntfy(_ctx(job_url=self.JOB), {"topic": "t"})
+        model = "https://www.printables.com/model/123-benchy"
+        assert req.headers["Click"] == self.JOB
+        assert req.headers["Actions"] == (
+            f"view, Open print, {self.JOB}; view, View model, {model}"
+        )
+
+
 class TestSummaryLines:
     def test_duration_formatting_hours_minutes(self):
         # 3661s -> "1h 1m"
@@ -208,6 +231,10 @@ class TestRaises:
             (NotificationTarget.DISCORD, {}),
             (NotificationTarget.TELEGRAM, {"bot_token": "t"}),  # missing chat_id
             (NotificationTarget.NTFY, {}),
+            (NotificationTarget.BARK, {}),
+            (NotificationTarget.WECOM, {}),
+            (NotificationTarget.FEISHU, {}),
+            (NotificationTarget.DINGTALK, {}),
         ],
     )
     def test_missing_required_config_raises(self, target, config):

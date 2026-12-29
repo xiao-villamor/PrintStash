@@ -8,13 +8,14 @@ sessions, so enqueue and delivery share one DB.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 from sqlmodel import Session, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.core.url_safety import PinnedTarget, UnsafeUrlError
 from app.db.models import (
     InsightKind,
@@ -31,6 +32,7 @@ from app.db.models import (
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.analytics.insight_subscriptions import set_insight_subscription
 from app.modules.notifications import notifications
+from app.modules.printing import print_photos
 from tests.factories import build_notification_delivery, build_printer, build_user
 
 # --------------------------------------------------------------------------- #
@@ -377,7 +379,7 @@ class TestClaimDelivery:
         db_session.add(delivery)
         db_session.commit()
 
-        item = notifications._claim_delivery(delivery.id)
+        item = notifications._claim_delivery(delivery.id, print_photos.read_original)
 
         assert item is not None
         assert (item["config"], item["context"]) == ({}, {})
@@ -396,8 +398,11 @@ class TestClaimDelivery:
 
         # A resubmitted Job for a delivery another attempt already sent must
         # not send it twice.
-        assert notifications._claim_delivery(delivery.id) is None
-        assert notifications.deliver(delivery.id) is False
+        assert (
+            notifications._claim_delivery(delivery.id, print_photos.read_original)
+            is None
+        )
+        assert notifications.deliver(delivery.id, print_photos.read_original) is False
 
     @pytest.mark.parametrize(
         ("subscribed", "context", "claimed"),
@@ -429,7 +434,7 @@ class TestClaimDelivery:
             context_json=json.dumps(context),
         )
 
-        item = notifications._claim_delivery(delivery.id)
+        item = notifications._claim_delivery(delivery.id, print_photos.read_original)
 
         db_session.refresh(delivery)
         assert (item is not None) is claimed
@@ -443,7 +448,10 @@ class TestClaimDelivery:
         )
 
     def test_a_missing_delivery_is_not_claimed(self):
-        assert notifications._claim_delivery(999_999_999) is None
+        assert (
+            notifications._claim_delivery(999_999_999, print_photos.read_original)
+            is None
+        )
 
 
 class TestRecordResult:
@@ -525,6 +533,70 @@ class TestSendOne:
             NotificationFailure.UNREACHABLE,
             None,
         )
+
+
+GROUP_ROBOT = "https://oapi.example/robot/send?access_token=not-a-real-token"
+
+
+class TestReceiverRefusal:
+    """A group robot answers 200 to a message it did not deliver."""
+
+    @pytest.fixture
+    def robot(self, printer: Printer, db_session):
+        """A DingTalk channel with one notification waiting, and its answer."""
+        set_notifications_enabled(db_session, True)
+        channel = _channel(
+            db_session,
+            events=[NotificationEventType.PRINTER_OFFLINE],
+            target=NotificationTarget.DINGTALK,
+            config={"url": GROUP_ROBOT, "secret": "SEC-hunter2"},
+        )
+        notifications.enqueue_for_event(
+            db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+        )
+        db_session.commit()
+
+        def _answers(**answer) -> NotificationDelivery:
+            client = _http_returning(200)
+            client.request.return_value.content = json.dumps(answer).encode()
+            with patch.object(
+                notifications, "_client_for", new=_client_factory(client)
+            ):
+                _deliver_due()
+            db_session.expire_all()
+            return _deliveries(db_session, channel.id)[0]
+
+        return _answers
+
+    def test_an_accepted_message_is_sent(self, robot):
+        delivery = robot(errcode=0, errmsg="ok")
+
+        assert delivery.status == NotificationDeliveryStatus.SENT
+
+    def test_a_refused_message_is_tried_again(self, robot):
+        delivery = robot(errcode=310000, errmsg="sign not match")
+
+        assert delivery.status == NotificationDeliveryStatus.PENDING
+        assert delivery.attempts == 1
+        assert (delivery.last_failure, delivery.last_failure_http_status) == (
+            NotificationFailure.REFUSED,
+            None,
+        )
+
+    def test_a_rate_limit_waits_out_the_block_without_spending_an_attempt(self, robot):
+        before = utcnow()
+
+        delivery = robot(errcode=410100, errmsg="send too fast")
+
+        assert delivery.attempts == 0
+        assert ensure_utc(delivery.next_retry_at) - before >= timedelta(seconds=600)
+
+    def test_the_log_names_only_the_number(self, robot, caplog):
+        robot(errcode=310000, errmsg="echo SEC-hunter2 not-a-real-token")
+
+        assert "310000" in caplog.text
+        assert "hunter2" not in caplog.text
+        assert "not-a-real-token" not in caplog.text
 
 
 class TestDeliveryJob:
@@ -1359,6 +1431,22 @@ class TestSendTest:
             NotificationFailure.HTTP,
             500,
         )
+
+    @pytest.mark.asyncio
+    async def test_send_test_reports_a_refusal_inside_a_successful_answer(
+        self, db_session
+    ):
+        ch = _channel(
+            db_session,
+            events=[NotificationEventType.PRINT_COMPLETED],
+            target=NotificationTarget.FEISHU,
+            config={"url": "https://open.example/hook", "secret": "hunter2"},
+        )
+        client = _http_returning(200)
+        client.request.return_value.content = b'{"code": 19021, "msg": "sign"}'
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            result = await notifications.send_test(ch.id)
+        assert result == {"ok": False, "failure": "refused", "http_status": None}
 
     @pytest.mark.asyncio
     async def test_send_test_network_exception(self, db_session):

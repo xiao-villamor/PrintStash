@@ -98,7 +98,9 @@ def get_shared_model(
         thumbnail_path=None if shared_thumbnail is None else model.thumbnail_path,
         active_design_version_id=link.design_version_id,
     )
-    preview = previews.summaries(session, [pinned], root=root)[link.model_id]
+    preview = previews.summaries(session, [pinned], root=root)[
+        share.shared_model_id(link)
+    ]
     if preview.kind == "artifact":
         share.share_file_or_404(session, link, preview.file_id)
     from app.modules.derivatives.policy import render_appearance
@@ -109,7 +111,7 @@ def get_shared_model(
         link,
         preview,
         look,
-        viewer_mesh_urls(session, link.model_id, root=root),
+        viewer_mesh_urls(session, share.shared_model_id(link), root=root),
     )
 
 
@@ -296,7 +298,7 @@ def revoke_model_share(
     session: Session = Depends(get_session),
 ) -> ShareLinkRead:
     link = session.get(ShareLink, share_id)
-    if link is None:
+    if link is None or link.model_id is None:
         raise HTTPException(status_code=404, detail="share_not_found")
     _require_model(session, current_user, link.model_id, CollectionRole.EDIT)
     return share.to_read(share.revoke_share(session, link))
@@ -327,7 +329,7 @@ def get_shared_preview_manifest(
     from app.modules.library.model_views import previews
 
     link = share.resolve_share(session, token)
-    _, manifest = previews.resolve(session, link.model_id, generation)
+    _, manifest = previews.resolve(session, share.shared_model_id(link), generation)
     share.share_file_or_404(session, link, manifest.file_id)
     return manifest
 
@@ -344,6 +346,6 @@ def get_shared_preview_image(
     from app.modules.library.model_views import previews
 
     link = share.resolve_share(session, token)
-    row, manifest = previews.resolve(session, link.model_id, generation)
+    row, manifest = previews.resolve(session, share.shared_model_id(link), generation)
     share.share_file_or_404(session, link, manifest.file_id)
     return preview_response(row, manifest, view_id, shared=True, size=size)

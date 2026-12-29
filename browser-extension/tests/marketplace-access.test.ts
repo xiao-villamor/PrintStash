@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { CREALITYCLOUD_DOWNLOAD_ORIGINS } from "../crealitycloud-capture.ts";
 import { CULTS_DOWNLOAD_ORIGINS } from "../cults-capture.ts";
-import { MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS } from "../makerworld-capture.ts";
+import { MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS, MAKERWORLD_CHINA } from "../makerworld-capture.ts";
 import { ALL_MARKETPLACE_ACCESS_ORIGINS, marketplaceAccessOrigins } from "../marketplace-access.ts";
 import { MYMINIFACTORY_DOWNLOAD_ORIGINS } from "../myminifactory-capture.ts";
 import { PRINTABLES_METADATA_PERMISSION_ORIGIN } from "../printables-capture.ts";
@@ -37,6 +37,7 @@ describe("marketplace access", () => {
   it("covers every download host the adapters accept", () => {
     const expected: Array<[Parameters<typeof marketplaceAccessOrigins>[0], string[]]> = [
       ["makerworld", MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS.map((host) => `https://${host}/`)],
+      ["makerworld_cn", MAKERWORLD_CHINA.downloadHosts.map((host) => `https://${host}/`)],
       [
         "printables",
         [

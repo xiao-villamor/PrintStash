@@ -25,6 +25,7 @@ import {
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
@@ -81,6 +82,26 @@ function printJobErrorText(job: ModelPrintJobRead, error: string): string {
   if (isMessageKey(key)) return uiText(key);
   // Printer history can carry a recorded diagnostic sentence or a stable code.
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+}
+
+function JobOutcome({ job }: { job: ModelPrintJobRead }) {
+  const present = PRINT_JOB_PRESENTATION[job.state];
+  const outcomeDot =
+    job.state === "completed" || job.state === "failed" || job.state === "cancelled"
+      ? OUTCOME_DOT[job.state]
+      : "bg-muted-foreground";
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
+        <span aria-hidden className={`size-2 shrink-0 rounded-full ${outcomeDot}`} />
+        {job.state === "completed" ? uiText("Success") : present.label}
+      </Badge>
+      <PrintPhoto
+        photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
+        className="w-24"
+      />
+    </div>
+  );
 }
 
 export function PrintHistorySection({
@@ -677,20 +698,12 @@ export function PrintHistorySection({
               visibleJobs.map((job) => {
                 const revision = gcodeFiles.find((file) => file.id === job.file_id);
                 const printer = printers.find((candidate) => candidate.id === job.printer_id);
-                const present = PRINT_JOB_PRESENTATION[job.state];
-                const outcomeDot =
-                  job.state === "completed" || job.state === "failed" || job.state === "cancelled"
-                    ? OUTCOME_DOT[job.state]
-                    : "bg-muted-foreground";
                 return (
                   <article
                     key={job.id}
                     className="flex flex-wrap items-start gap-3 border-t border-border px-3.5 py-3 text-sm first:border-t-0"
                   >
-                    <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
-                      <span aria-hidden className={`size-2 shrink-0 rounded-full ${outcomeDot}`} />
-                      {job.state === "completed" ? uiText("Success") : present.label}
-                    </Badge>
+                    <JobOutcome job={job} />
                     <div className="flex min-w-0 flex-1 basis-52 flex-col gap-1 wrap-anywhere">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="break-words">
@@ -745,7 +758,10 @@ export function PrintHistorySection({
                       />
                       {job.production_cost && <PrintJobCost cost={job.production_cost} />}
                       <PrintJobSpools planned={job.planned_spools} reported={job.reported_spools} />
-                      {job.failure_category && (
+                      <div className="self-start empty:hidden">
+                        <PrintReviewControl job={job} modelId={modelId} variant="compact" />
+                      </div>
+                      {job.failure_category && !job.review && (
                         <PrintFailureCategoryControl
                           jobId={job.id}
                           category={job.failure_category}

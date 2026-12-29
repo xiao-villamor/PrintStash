@@ -70,6 +70,7 @@ def build_rows(session: Session, folder: Path) -> dict[str, Identity]:
         f.grant_printer_role(session, operator, printer, m.PrinterRole.CONTROL)
     _builds(session, collections, models, jobs)
     _published(session, collections, models, files)
+    _requested(session, administrator, collections[0], models[0])
     _owned(session, people)
     _administration(session, administrator, collections, models, folder)
 
@@ -229,6 +230,21 @@ def _published(
         f.build_artifact_link(session, files[index], source)
         f.build_filament_profile(session, f"Filament {index}")
         f.build_printer_profile(session, f"Profile {index}")
+
+
+def _requested(
+    session: Session, creator: m.User, shelf: m.Collection, model: m.Model
+) -> None:
+    """A shared Collection and a request made through it, each behind its token."""
+    link = f.build_collection_share_link(
+        session,
+        shelf,
+        creator,
+        token=share_token(4),
+        allow_download=True,
+        allow_requests=True,
+    )
+    f.build_print_request(session, link, model, token=share_token(5))
 
 
 def _owned(session: Session, people: tuple[m.User, ...]) -> None:

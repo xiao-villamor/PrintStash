@@ -580,9 +580,7 @@ describe("FleetReservationReview", () => {
       },
     });
 
-    expect(
-      await screen.findByText("Load the replacement on Station 1 · AMS 1 · Tray 2"),
-    ).toBeVisible();
+    expect(await screen.findByText("Load the replacement on Station 1 · AMS A2")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Reselect spools" }));
     await pickReplacement(user, "Spool for tool 0", "Replacement PLA");
     await pickReplacement(user, "Spool for tool 1", "Red PLA");
@@ -935,7 +933,7 @@ describe("FleetReservationReview", () => {
       }),
     });
 
-    expect(await screen.findByText(/AMS 1 · Tray 2/)).toBeVisible();
+    expect(await screen.findByText(/AMS A2/)).toBeVisible();
     expect(screen.getByText(/Load the assigned feed, then recheck stock/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Release hold" })).not.toBeInTheDocument();
   });

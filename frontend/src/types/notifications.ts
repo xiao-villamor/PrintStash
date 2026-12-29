@@ -1,12 +1,22 @@
 import type { EditingBase } from "./editing";
 
-export type NotificationTarget = "webhook" | "discord" | "telegram" | "ntfy";
+export type NotificationTarget =
+  | "webhook"
+  | "discord"
+  | "telegram"
+  | "ntfy"
+  | "bark"
+  | "wecom"
+  | "feishu"
+  | "dingtalk";
 
 export type NotificationEvent =
   | "analytics_insight"
   | "print_completed"
   | "print_failed"
   | "print_cancelled"
+  | "print_request_received"
+  | "print_failure_suspected"
   | "printer_offline"
   | "storage_regression"
   | "storage_recovery"
@@ -28,6 +38,7 @@ export interface NotificationChannel extends EditingBase {
   events: NotificationEvent[];
   /** null = all printers. */
   printer_ids: number[] | null;
+  include_photo: boolean;
   last_status: string | null;
   last_failure: NotificationFailure | null;
   /** The receiver's HTTP status when `last_failure` is "http". */
@@ -51,6 +62,7 @@ export interface NotificationChannelCreate {
   config: Record<string, string>;
   events: NotificationEvent[];
   printer_ids?: number[] | null;
+  include_photo?: boolean;
   enabled?: boolean;
 }
 
@@ -59,6 +71,7 @@ export interface NotificationChannelUpdate {
   config?: Record<string, string>;
   events?: NotificationEvent[];
   printer_ids?: number[] | null;
+  include_photo?: boolean;
   enabled?: boolean;
 }
 
@@ -71,7 +84,8 @@ export type NotificationFailure =
   | "unreachable"
   | "transport"
   | "cancelled"
-  | "insight_subscription_withdrawn";
+  | "insight_subscription_withdrawn"
+  | "refused";
 
 export interface NotificationTestResult {
   ok: boolean;

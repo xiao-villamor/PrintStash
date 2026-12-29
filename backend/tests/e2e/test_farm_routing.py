@@ -53,8 +53,8 @@ def routing_devices(e2e_db, monkeypatch, request):
         inventory = json.loads(path.read_text())
         live_report = mock_bambu._status_report
 
-        def report(sim):
-            packet = live_report(sim)
+        def report(sim, panel):
+            packet = live_report(sim, panel)
             packet["print"].update(inventory)
             return packet
 

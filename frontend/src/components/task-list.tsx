@@ -1,6 +1,8 @@
 "use client";
 
+import { MultipartExportDownload } from "@/components/multipart-export-download";
 import { Button } from "@/components/ui/button";
+import { JobRetry } from "@/components/job-retry";
 import { StagedInputRecovery } from "@/components/staged-input-recovery";
 
 import { getErrorMessage } from "@/lib/errors";
@@ -20,7 +22,14 @@ import { Link } from "@/lib/link";
 import { useAuth } from "@/lib/auth-context";
 
 import type { TaskItem } from "@/lib/task-center";
-import { needsArchiveReview, taskTitle, taskDetail, updateTask } from "@/lib/task-center";
+import {
+  needsArchiveReview,
+  resumeRetriedJob,
+  retriesInPlace,
+  taskTitle,
+  taskDetail,
+  updateTask,
+} from "@/lib/task-center";
 import { knownUiText } from "@/lib/locale";
 import { requestArchiveReview } from "@/lib/archive-review-events";
 
@@ -76,6 +85,14 @@ export function TaskList({
         </div>
       )}
     </div>
+  );
+}
+
+function withoutProgress(task: TaskItem): boolean {
+  return (
+    task.jobKind === "backups.create" ||
+    task.jobKind === "backups.automatic" ||
+    task.jobKind === "library.multipart_export"
   );
 }
 
@@ -148,6 +165,9 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               {uiText("Open Multipart Model")}
             </Link>
           )}
+          {task.status === "completed" && task.multipartExport && (
+            <MultipartExportDownload file={task.multipartExport} />
+          )}
           {task.importedDocuments?.map((document) => (
             <Link
               key={document.document_id}
@@ -200,8 +220,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             task.total == null &&
             !task.archiveUploading &&
             task.similarityRunId === undefined &&
-            task.jobKind !== "backups.create" &&
-            task.jobKind !== "backups.automatic" && (
+            !withoutProgress(task) && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {task.jobId || task.jobIds?.length
                   ? uiText("Discovering total… Safe to close this view.")
@@ -210,8 +229,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             )}
           {task.jobReason !== "derivative_group_disabled" &&
             (task.similarityRunId === undefined || task.status === "completed") &&
-            task.jobKind !== "backups.create" &&
-            task.jobKind !== "backups.automatic" && (
+            !withoutProgress(task) && (
               <div
                 role="progressbar"
                 aria-label={uiText("Progress")}
@@ -246,7 +264,10 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               onDiscard={() => updateTask(task.id, { staging: null, retryable: false })}
             />
           )}
-          {task.retryable && !active && !task.uploadSessionId && (
+          {task.jobId && retriesInPlace(task) && (
+            <JobRetry jobId={task.jobId} onRetried={(job) => resumeRetriedJob(task.id, job)} />
+          )}
+          {task.retryable && !active && !task.uploadSessionId && !retriesInPlace(task) && (
             <Link
               href="/inbox"
               onClick={onNavigate}

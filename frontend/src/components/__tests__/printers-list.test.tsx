@@ -27,6 +27,7 @@ import {
   aFlashforgePrinter,
   aRaise3DPrinter,
   aPrintJob,
+  aPrinterDiscovery,
   anUltiMakerPrinter,
   anEditingBase,
   printerAccess,
@@ -138,6 +139,7 @@ function renderPrintersPage(
   }
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
   client.setQueryData(cameraKeys.fleet, []);
+  client.setQueryData(["printer-discovery"], aPrinterDiscovery({ network_mode: "off" }));
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
   client.setQueryData(
     queryKeys.fleetSpoolLevels,
@@ -235,9 +237,11 @@ beforeEach(() => {
         ? EMPTY_FLEET_SUMMARY
         : url.includes("/energy-binding")
           ? null
-          : url.includes("/energy/connections")
-            ? { items: [], next_cursor: null }
-            : [makePrinter()];
+          : url.includes("/printer-discovery")
+            ? aPrinterDiscovery({ network_mode: "off" })
+            : url.includes("/energy/connections")
+              ? { items: [], next_cursor: null }
+              : [makePrinter()];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -307,7 +311,7 @@ describe("PrinterSetupForm", () => {
   it("explains that .local names may not resolve from the container", async () => {
     await openForm();
     expect(screen.getByLabelText("Moonraker URL")).toHaveAccessibleDescription(
-      "Use the printer's IP address. Names ending in .local usually can't be resolved from the PrintStash container.",
+      "Use the printer's IP address. A name ending in .local works only when PrintStash runs directly on your network.",
     );
   });
 
@@ -754,8 +758,10 @@ describe("PrinterSetupForm", () => {
     await userEvent.type(screen.getByLabelText("API key"), "secret-key");
     await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
 
-    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
-    const payload: PrinterCreate = JSON.parse(requestsWithMethod("POST")[0]!.body);
+    const added = () =>
+      requestsWithMethod("POST").filter(({ url }) => url.startsWith("/api/v1/printers"));
+    await waitFor(() => expect(added()).toHaveLength(1));
+    const payload: PrinterCreate = JSON.parse(added()[0]!.body);
     expect(payload).toMatchObject({
       provider: "octoprint",
       octoprint_url: "http://octopi.local",
@@ -840,6 +846,7 @@ describe("PrinterCard", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: true,
+            failure_suspected: false,
             loaded_slots: ["AMS 0 tray 0 · PLA · #D42C2C"],
             loaded_material_slots: [
               {
@@ -888,11 +895,56 @@ describe("PrinterCard", () => {
       drain_mode: false,
       maintenance: false,
       pending_operator_release: false,
+      failure_suspected: false,
       loaded_slots: [],
       nozzle_diameter_mm: null,
       ...extra,
     };
   }
+
+  it("filters the fleet to a print that may be failing", async () => {
+    renderPrintersPage({
+      printers: [
+        makePrinter({ id: 1, name: "Failing", status: "printing" }),
+        makePrinter({ id: 2, name: "Fine", status: "printing" }),
+      ],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({ printer_id: 1, status: "printing", failure_suspected: true }),
+          cardRow({ printer_id: 2, status: "printing" }),
+        ],
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+
+    expect(screen.getByRole("link", { name: "Failing" })).toBeVisible();
+    expect(screen.getByText("This print may be failing")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Fine" })).not.toBeInTheDocument();
+  });
+
+  it("tells when the running print ends", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "printing" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ status: "printing", current_job_id: 7, remaining_minutes: 30 })],
+      },
+    });
+    expect(await screen.findByText("Finishes")).toBeVisible();
+  });
+
+  it("names the printer that frees up first while none is ready", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "printing" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ status: "printing", current_job_id: 7, remaining_minutes: 30 })],
+      },
+    });
+    expect(await screen.findByText(/^Next printer free: Bambu, /)).toBeVisible();
+  });
 
   const tracked = {
     slot_key: "ams0-tray0",
@@ -1101,6 +1153,7 @@ describe("PrinterCard", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: false,
+            failure_suspected: false,
             telemetry: { nozzle_c: 72, bed_c: null, part_fan_speed: 0 },
           },
         ],

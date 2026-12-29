@@ -60,6 +60,7 @@ function aChannel(over: Partial<NotificationChannel> = {}): NotificationChannel 
     config_flags: { has_url: true },
     events: ["print_completed", "print_failed"],
     printer_ids: null,
+    include_photo: false,
     last_status: "sent",
     last_failure: null,
     last_failure_http_status: null,
@@ -173,6 +174,10 @@ const targetLabels = {
   discord: ["Discord webhook URL"],
   telegram: ["Bot token", "Chat ID"],
   ntfy: ["Server URL", "Topic", "Access token (optional)"],
+  bark: ["Device key", "Server URL (optional)"],
+  wecom: ["Robot webhook URL"],
+  feishu: ["Robot webhook URL", "Signing secret (optional)"],
+  dingtalk: ["Robot webhook URL", "Signing secret (optional)"],
 } satisfies Record<NotificationTarget, string[]>;
 
 const targetLabelCases = Object.entries(targetLabels).flatMap(([target, labels]) =>
@@ -215,6 +220,98 @@ describe("NotificationsPanel", () => {
       await openDraft(user);
 
       expect(screen.getByRole("group", { name })).toBeVisible();
+    });
+  });
+
+  describe("group robots", () => {
+    async function choose(target: NotificationTarget, locale?: import("@/lib/locale").Locale) {
+      const user = userEvent.setup();
+      const result = renderPanel({}, true, locale);
+      await openDraft(user);
+      await user.selectOptions(screen.getByRole("combobox", { name: "Type" }), target);
+      return { user, ...result };
+    }
+
+    it("creates a signed DingTalk channel", async () => {
+      const { user, deps } = await choose("dingtalk");
+      await user.type(screen.getByLabelText("Channel name"), "Workshop group");
+      await user.type(screen.getByLabelText("Robot webhook URL"), "https://robot.test/send");
+      await user.type(screen.getByLabelText("Signing secret (optional)"), "SEC-fake");
+
+      await user.click(screen.getByRole("button", { name: "Create channel" }));
+
+      await waitFor(() =>
+        expect(deps.createNotificationChannel).toHaveBeenCalledWith(
+          expect.objectContaining({
+            target: "dingtalk",
+            config: { url: "https://robot.test/send", secret: "SEC-fake" },
+          }),
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("names the keyword a robot can filter by", async () => {
+      await choose("feishu");
+
+      expect(screen.getByText(/use PrintStash as the keyword/)).toBeVisible();
+    });
+
+    it("asks for the Bark device key before saving", async () => {
+      const { user, deps } = await choose("bark");
+      await user.type(screen.getByLabelText("Channel name"), "Phone");
+
+      await user.click(screen.getByRole("button", { name: "Create channel" }));
+
+      expect(screen.getByLabelText("Device key")).toBeInvalid();
+      expect(deps.createNotificationChannel).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["bark", "Bark"],
+      ["feishu", "Feishu"],
+      ["dingtalk", "DingTalk"],
+    ] as const)("explains that %s receives no photo", async (target, name) => {
+      await choose(target);
+
+      expect(
+        screen.getByText(
+          `PrintStash can't send photos to ${name}, so this channel sends only text.`,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("switch", { name: "Include photo" })).not.toBeInTheDocument();
+    });
+
+    it("says that WeCom shows the photo after the text", async () => {
+      await choose("wecom");
+
+      expect(screen.getByRole("switch", { name: "Include photo" })).toHaveAccessibleDescription(
+        "WeCom shows the photo as a second message.",
+      );
+    });
+
+    it("says in the reader's language that a message was delivered", async () => {
+      renderPanel({}, true, "zh-CN");
+
+      expect(await screen.findAllByText("已送达")).not.toHaveLength(0);
+    });
+
+    it("names the channel type in the reader's language", async () => {
+      renderPanel(
+        {
+          getNotificationsSettings: vi
+            .fn<NotificationsPanelDeps["getNotificationsSettings"]>()
+            .mockResolvedValue({
+              ...EDIT_BASE,
+              enabled: true,
+              channels: [aChannel({ name: "工作室", target: "wecom" })],
+            }),
+        },
+        true,
+        "zh-CN",
+      );
+
+      expect(await screen.findByText("企业微信")).toBeVisible();
     });
   });
 
@@ -1119,8 +1216,27 @@ describe("NotificationsPanel", () => {
             config: { url: "https://hooks.example/abc" },
             events: ["print_completed", "print_failed"],
             printer_ids: null,
+            include_photo: true,
           }),
           { signal: expect.any(AbortSignal) },
+        ),
+      );
+    });
+
+    it("turns the photo on for an existing channel", async () => {
+      const { deps } = renderPanel();
+      await userEvent.click(await screen.findByTitle("Edit channel"));
+      const photo = screen.getByRole("switch", { name: "Include photo" });
+      expect(photo).not.toBeChecked();
+
+      await userEvent.click(photo);
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(deps.updateNotificationChannel).toHaveBeenCalledWith(
+          3,
+          { include_photo: true },
+          expect.anything(),
         ),
       );
     });

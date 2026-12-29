@@ -796,6 +796,9 @@ class S3StorageBackend(StorageBackend):
     def multipart_model_cover_key(self, multipart_model_id: int, name: str) -> str:
         return f"{self._prefix()}multipart-covers/{multipart_model_id}/{name}"
 
+    def print_photo_key(self, job_id: int, name: str) -> str:
+        return f"{self._prefix()}print-photos/{job_id}/{name}"
+
     def exists(self, key: str) -> bool:
         return self.object_info(key) is not None
 

@@ -26,6 +26,23 @@ import {
 } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 
+describe("getErrorMessage for Bambu refusals", () => {
+  it.each(["bambu_commands_unauthorized", "bambu_command_not_accepted"])(
+    "names Developer Mode for %s",
+    (code) => {
+      expect(getErrorMessage(code)).toContain("Developer Mode");
+    },
+  );
+
+  it.each([
+    ["bambu_several_nozzles_unsupported", "several nozzles"],
+    ["bambu_model_unknown", "serial number"],
+    ["bambu_command_outcome_unknown", "Check the printer"],
+  ])("explains %s", (code, words) => {
+    expect(getErrorMessage(code)).toContain(words);
+  });
+});
+
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
     expect(new ApiError(401, "not_authenticated", "").isAuthError).toBe(true);
@@ -455,5 +472,20 @@ describe("isConnectionFailure", () => {
     ["a missing resource", new ApiError(404, "404", "")],
   ])("keeps %s final", (_label, cause) => {
     expect(isConnectionFailure(cause)).toBe(false);
+  });
+});
+
+describe("a print sent from a slicer that was not queued", () => {
+  it.each([
+    "slicer_upload_missing",
+    "slicer_key_not_allowed",
+    "slicer_print_cancelled",
+    "slicer_print_interrupted",
+    "slicer_print_restored",
+  ])("explains %s", (code) => {
+    const generic = getErrorMessage("unknown");
+
+    expect(getErrorMessage(code)).not.toBe(generic);
+    expect(getErrorMessage(code)).not.toContain("slicer.");
   });
 });

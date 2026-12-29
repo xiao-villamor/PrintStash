@@ -35,6 +35,7 @@ from app.modules.identity.auth import (
     invalidate_user_sessions,
 )
 from app.modules.library import collection_tree, revisions
+from app.modules.library.print_purge import hard_delete_print_job
 from app.modules.library.trash import (
     PurgeConflictError,
     StockPurgeConflictError,
@@ -327,6 +328,10 @@ def admin_delete_resource(
                 )
             elif isinstance(row, Collection):
                 hard_delete_collection(
+                    session, row, confirm_storage_risk=confirm_storage_risk
+                )
+            elif isinstance(row, PrintJob):
+                hard_delete_print_job(
                     session, row, confirm_storage_risk=confirm_storage_risk
                 )
             else:

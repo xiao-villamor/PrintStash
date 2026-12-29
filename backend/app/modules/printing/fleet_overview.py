@@ -1,13 +1,15 @@
 """Bounded views for the workshop's printer state and actionable queue entries."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import cast
 
-from sqlalchemy import ColumnElement, and_, case, false, func, or_, true
+from sqlalchemy import CTE, ColumnElement, and_, case, false, func, or_, true
 from sqlalchemy import select as sql_select
 from sqlalchemy.orm import QueryableAttribute, lazyload, load_only
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     File,
     Model,
@@ -16,6 +18,7 @@ from app.db.models import (
     PrinterPermission,
     PrinterRole,
     PrinterStatus,
+    PrintFailureAlert,
     PrintJob,
     PrintJobState,
     User,
@@ -29,6 +32,8 @@ from app.db.scopes import live
 from app.modules.identity.printer_rbac import role_allows
 from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.media.thumbnail_urls import thumb_url
+from app.modules.printing import start_schedule
+from app.modules.printing.failure_alerts.alerts import open_alerts
 from app.modules.printing.observations import LivePrintObservation, active_prints
 from app.modules.printing.queue_page import queue_order
 from app.schemas.fleet import (
@@ -51,11 +56,12 @@ _BLOCKED_QUEUE = and_(
     ),
 )
 _ATTENTION_ORDER = {
-    FleetAttentionKind.DISPATCH_OUTCOME_UNKNOWN: 0,
-    FleetAttentionKind.ERROR: 1,
-    FleetAttentionKind.PAUSED: 2,
-    FleetAttentionKind.PENDING_RELEASE: 3,
-    FleetAttentionKind.BLOCKED: 4,
+    FleetAttentionKind.FAILURE_SUSPECTED: 0,
+    FleetAttentionKind.DISPATCH_OUTCOME_UNKNOWN: 1,
+    FleetAttentionKind.ERROR: 2,
+    FleetAttentionKind.PAUSED: 3,
+    FleetAttentionKind.PENDING_RELEASE: 4,
+    FleetAttentionKind.BLOCKED: 5,
 }
 
 
@@ -206,10 +212,32 @@ def focused_job(
     return job if model is not None and model.id == job.model_id else None
 
 
+def _suspected_failures(
+    session: Session, printers: CTE
+) -> list[tuple[PrintFailureAlert, PrintJob, str]]:
+    found = open_alerts(session)
+    if not found:
+        return []
+    names = {
+        printer_id: name
+        for printer_id, name in session.execute(
+            sql_select(printers.c.id, printers.c.name).where(
+                printers.c.id.in_([alert.printer_id for alert, _ in found])
+            )
+        )
+    }
+    return [
+        (alert, job, names[alert.printer_id])
+        for alert, job in found
+        if alert.printer_id in names
+    ][:_LIMIT]
+
+
 def read_overview(
     session: Session,
     user: User,
 ) -> FleetOverviewRead:
+    now = utcnow()
     printers = _printer_scope(user)
     running = session.execute(
         sql_select(printers)
@@ -235,6 +263,7 @@ def read_overview(
         )
         .limit(_LIMIT)
     ).all()
+    suspected = _suspected_failures(session, printers)
     statement, kind = _attention_jobs(user)
     incident_jobs = session.execute(
         statement.where(col(PrintJob.id).in_(_attention_candidates()))
@@ -278,11 +307,16 @@ def read_overview(
         if active_ids
         else {}
     )
-    upcoming = _next_jobs(session, eligible)
+    upcoming = _next_jobs(session, eligible, now)
     models = _authorized_job_models(
         session,
         user,
-        [*(row[0] for row in incident_jobs), *current.values(), *upcoming.values()],
+        [
+            *(job for _, job, _ in suspected),
+            *(row[0] for row in incident_jobs),
+            *current.values(),
+            *upcoming.values(),
+        ],
     )
 
     attention = [
@@ -296,12 +330,21 @@ def read_overview(
     ]
     attention.extend(
         FleetAttentionRead(
+            kind=FleetAttentionKind.FAILURE_SUSPECTED,
+            updated_at=alert.raised_at,
+            printer=FleetOverviewPrinter(id=alert.printer_id, name=name),
+            job=_job(job, models, now),
+        )
+        for alert, job, name in suspected
+    )
+    attention.extend(
+        FleetAttentionRead(
             kind=FleetAttentionKind(reason),
             updated_at=job.updated_at,
             printer=FleetOverviewPrinter(id=job.printer_id, name=name)
             if job.printer_id is not None
             else None,
-            job=_job(job, models),
+            job=_job(job, models, now),
         )
         for job, name, reason in incident_jobs
     )
@@ -327,6 +370,7 @@ def read_overview(
                 current.get(row.id),
                 upcoming.get(row.id),
                 models,
+                now,
             )
             for row in running
         ],
@@ -338,16 +382,23 @@ _ATTENTION_ORDER_BY_VALUE = {
 }
 
 
-def _next_jobs(session: Session, printer_ids: set[int]) -> dict[int, PrintJob]:
+def _next_jobs(
+    session: Session, printer_ids: set[int], now: datetime
+) -> dict[int, PrintJob]:
     if not printer_ids:
         return {}
+    waiting = ~start_schedule.due(now)
     ranked = (
         select(
             col(PrintJob.id),
             func.row_number()
             .over(
                 partition_by=col(PrintJob.printer_id),
-                order_by=queue_order(),
+                order_by=(
+                    waiting,
+                    case((waiting, col(PrintJob.scheduled_start_at))),
+                    *queue_order(),
+                ),
             )
             .label("position"),
         )
@@ -371,7 +422,7 @@ def _next_jobs(session: Session, printer_ids: set[int]) -> dict[int, PrintJob]:
 
 
 def _job(
-    job: PrintJob | None, models: dict[int, FleetOverviewModel]
+    job: PrintJob | None, models: dict[int, FleetOverviewModel], now: datetime
 ) -> FleetOverviewJob | None:
     if job is None:
         return None
@@ -381,6 +432,9 @@ def _job(
         id=job.id,
         state=job.state,
         model=model if model and model.id == job.model_id else None,
+        start_at=start_schedule.not_due_until(job, now)
+        if job.state is PrintJobState.QUEUED
+        else None,
     )
 
 
@@ -392,6 +446,7 @@ def _running(
     current: PrintJob | None,
     upcoming: PrintJob | None,
     models: dict[int, FleetOverviewModel],
+    now: datetime,
 ) -> FleetRunningRead:
     return FleetRunningRead(
         printer=FleetOverviewPrinter(id=printer_id, name=name),
@@ -399,6 +454,6 @@ def _running(
         observed_at=observation.observed_at if observation else None,
         progress=observation.progress if observation else None,
         estimated_finish_at=observation.estimated_finish_at if observation else None,
-        current_job=_job(current, models),
-        next_job=_job(upcoming, models),
+        current_job=_job(current, models, now),
+        next_job=_job(upcoming, models, now),
     )

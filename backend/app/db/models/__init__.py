@@ -127,6 +127,10 @@ from .expense_catalog import ExpenseItem as ExpenseItem
 from .expense_catalog import ExpensePeriod as ExpensePeriod
 from .expense_catalog import ExpensePeriodLine as ExpensePeriodLine
 from .expense_catalog import ExpenseVersion as ExpenseVersion
+from .failure_alerts import FailureDetector as FailureDetector
+from .failure_alerts import PrinterFailureSettings as PrinterFailureSettings
+from .failure_alerts import PrintFailureAlert as PrintFailureAlert
+from .failure_alerts import PrintFailureWatch as PrintFailureWatch
 from .home import HomeLayout as HomeLayout
 from .identity import (
     ApiKey as ApiKey,
@@ -258,12 +262,26 @@ from .media import (
     DerivativeRegeneration as DerivativeRegeneration,
 )
 from .media import MeshFingerprintContinuation as MeshFingerprintContinuation
+from .multipart_exports import MultipartExport as MultipartExport
 from .notifications import (
     NotificationChannel as NotificationChannel,
 )
 from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
+from .octoprint_keys import OctoPrintKeyRequest as OctoPrintKeyRequest
+from .print_photos import PrintPhoto as PrintPhoto
+from .print_photos import PrintPhotoRequest as PrintPhotoRequest
+from .print_reviews import AutomaticPromotion as AutomaticPromotion
+from .print_reviews import PrintReview as PrintReview
+from .printer_discovery import DetectorOutcome as DetectorOutcome
+from .printer_discovery import DetectorReason as DetectorReason
+from .printer_discovery import DiscoveredPrinter as DiscoveredPrinter
+from .printer_discovery import DiscoveryCadence as DiscoveryCadence
+from .printer_discovery import DiscoveryDetector as DiscoveryDetector
+from .printer_discovery import DiscoveryRange as DiscoveryRange
+from .printer_discovery import DiscoverySettings as DiscoverySettings
+from .printer_discovery import ProbeMode as ProbeMode
 from .printing import (
     FilamentProfile as FilamentProfile,
 )
@@ -328,6 +346,9 @@ from .printing import (
 from .printing import (
     PrintJobSpool as PrintJobSpool,
 )
+from .printing import (
+    PrintJobStartOption as PrintJobStartOption,
+)
 from .production_attempts import ProductionAttempt as ProductionAttempt
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,
@@ -354,6 +375,9 @@ from .search import SearchReconciliationState as SearchReconciliationState
 from .search_expansion import SearchExpansion as SearchExpansion
 from .search_expansion import SearchExpansionTerm as SearchExpansionTerm
 from .search_preferences import UserSearchPreferences as UserSearchPreferences
+from .sharing import PrintRequest as PrintRequest
+from .sharing import PrintRequestJob as PrintRequestJob
+from .sharing import PrintRequestState as PrintRequestState
 from .shipments import Shipment as Shipment
 from .shipments import ShipmentClaim as ShipmentClaim
 from .shipments import ShipmentCommand as ShipmentCommand
@@ -366,6 +390,8 @@ from .similarity import SimilarityPairOutcome as SimilarityPairOutcome
 from .similarity import SimilarityReviewDecision as SimilarityReviewDecision
 from .similarity import SimilarityRun as SimilarityRun
 from .similarity import SimilarityRunPair as SimilarityRunPair
+from .slicer_print_requests import SlicerPrintRequest as SlicerPrintRequest
+from .slicer_print_requests import SlicerPrintState as SlicerPrintState
 from .sources import (
     ArchiveIndexSkip as ArchiveIndexSkip,
 )
@@ -550,12 +576,23 @@ from .types import (
     PrintJobState as PrintJobState,
 )
 from .types import (
+    PrintPhotoKind as PrintPhotoKind,
+)
+from .types import (
+    PrintPhotoType as PrintPhotoType,
+)
+from .types import (
     PrintSpoolRole as PrintSpoolRole,
+)
+from .types import (
+    PrintVerdict as PrintVerdict,
 )
 from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (
     RoutingStrategy as RoutingStrategy,
 )
+from .types import ScheduleHoldReason as ScheduleHoldReason
+from .types import StartMode as StartMode
 from .types import (
     StorageConnectionPurpose as StorageConnectionPurpose,
 )

@@ -26,8 +26,22 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.media.sliced_gcode import plate_requirements
+from app.modules.printing import start_options
 from app.modules.printing.materials import read_material_state
 from app.schemas.feed_assignments import FeedSelection
+from app.schemas.materials import PrinterMaterialStateRead
+
+
+def starts_one_filament_only(printer: Printer, state: PrinterMaterialStateRead) -> bool:
+    """Whether a loaded AMS closes this printer to prints of several filaments.
+
+    Its model has no feed assignment, and such a print needs one.
+    """
+    return (
+        printer.provider is PrinterProvider.BAMBU_LAN
+        and not supported_printer(printer.bambu_serial or "")
+        and any(slot.slot_key.startswith("ams:") for slot in state.slots)
+    )
 
 
 def selections_for_jobs(
@@ -186,6 +200,7 @@ def project_feeds(session: Session, job: PrintJob) -> ProjectFeeds:
             )
             for row in selections
         ),
+        options=start_options.chosen_for(session, job.id),
     )
 
 

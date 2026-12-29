@@ -5,7 +5,9 @@ import {
   printerArtifactInventory,
 } from "@/features/printers/artifact-identity";
 import { activePrintState } from "@/features/printers/telemetry";
-import type { PrinterFileRead, PrinterSnapshot, PrintJobRead } from "@/types";
+import type { PrinterFileRead, PrinterSnapshot, PrintJobRead, PrintJobState } from "@/types";
+
+const ON_THE_PRINTER: readonly PrintJobState[] = ["started", "printing", "paused"];
 
 /** What this printer is printing, what it printed last and what it prints next. */
 export function usePrinterWork(
@@ -20,6 +22,7 @@ export function usePrinterWork(
     jobs,
     inventory,
     activeState,
+    hasActivePrint: activeState !== null || own.some((job) => ON_THE_PRINTER.includes(job.state)),
     running: activeState
       ? identifyRunningPrint(printerId, snapshot.print_stats?.filename, jobs, inventory)
       : null,

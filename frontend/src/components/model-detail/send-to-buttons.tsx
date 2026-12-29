@@ -21,6 +21,10 @@ import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { occupiedDestinations, refusedBeforeStart } from "@/components/print-start";
 import { StartAfterUploadField } from "@/components/start-after-upload-field";
 import { refreshFleet } from "@/features/printers/queries";
+import { useStartOptions } from "@/features/printers/bambu/use-start-options";
+import { QueueStartField } from "@/features/printers/start-field";
+import { deliverySummary } from "./delivery-summary";
+import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
@@ -152,8 +156,10 @@ export function SendToButtons({
   compact = false,
   showPrinterStatus = true,
   initialDeliveryMode = "send",
+  initialCopies = 1,
   dialogTitle,
   onDelivered,
+  onJobs,
 }: {
   modelName?: string;
   gcodeFiles: Pick<
@@ -179,9 +185,11 @@ export function SendToButtons({
   compact?: boolean;
   showPrinterStatus?: boolean;
   initialDeliveryMode?: "send" | "queue";
+  initialCopies?: number;
   /** Matches the entry action that opened the composer, e.g. "Prepare print". */
   dialogTitle?: string;
   onDelivered?: (fileId: number, message: string) => void;
+  onJobs?: (jobIds: number[]) => void;
 }) {
   const locale = useUiLocale();
   const preparingModel = onDelivered !== undefined;
@@ -261,7 +269,7 @@ export function SendToButtons({
     preparingModel ? "manual" : "least_busy",
   );
   const routingStrategy = user?.is_superuser ? requestedStrategy : "manual";
-  const [copies, setCopies] = useState("1");
+  const [copies, setCopies] = useState(String(initialCopies));
   const quantity = Number(copies);
   const validQuantity = Number.isSafeInteger(quantity) && quantity > 0;
   const copiesErrorId = useId();
@@ -417,6 +425,8 @@ export function SendToButtons({
           ? selectedPrinters.filter((printer) => printer.provider === "bambu_lan")
           : [];
   const feeds = useProjectFeeds(`${selectedFile}/${plateIndex}`, feedTargets, plateFilaments ?? []);
+  const feedsOf = (id = 0) => (feeds.assignments[id]?.length ? feeds.assignments[id] : undefined);
+  const startOptions = useStartOptions(`${selectedFile}/${plateIndex}`, feedTargets);
   const explicitPrinter =
     deliveryMode === "queue"
       ? routingStrategy === "manual"
@@ -427,27 +437,30 @@ export function SendToButtons({
         : undefined;
   const choice = usesSpoolChoice ? spoolChoice : null;
   const spoolPayload = choice ?? { spool_id: null, spool_name: null, spool_filament_id: null };
-  const queueDraft: QueueJobCreate | null =
-    selectedFile &&
-    plateReady &&
-    validQuantity &&
-    !missingGroup &&
-    (routingStrategy !== "manual" || queuePrinter)
+  const route: QueueRoute | null =
+    selectedFile && plateReady
       ? {
           file_id: selectedFile,
           plate_index: sliced ? plateIndex : undefined,
           strategy: routingStrategy,
           printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
-          ...spoolPayload,
-          feed_assignment:
-            queuePrinter && feeds.assignments[queuePrinter.id]?.length
-              ? feeds.assignments[queuePrinter.id]
-              : undefined,
-          priority,
           target_group: targetGroup.trim() || null,
+        }
+      : null;
+  const start = useQueueStart(showSend && deliveryMode === "queue" ? route : null);
+  if (openingChanged) start.reset();
+  const placement: Omit<QueueJobCreate, "start"> | null =
+    route && validQuantity && !missingGroup && (routingStrategy !== "manual" || queuePrinter)
+      ? {
+          ...route,
+          ...spoolPayload,
+          feed_assignment: feedsOf(queuePrinter?.id),
+          start_options: startOptions.of(queuePrinter?.id),
+          priority,
           compatibility_policy: queueAllowMismatch ? "allow_mismatch" : "safe",
         }
       : null;
+  const queueDraft = start.queue(placement);
   const reservationInput =
     showSend &&
     selectedFile &&
@@ -457,7 +470,7 @@ export function SendToButtons({
     selectedSpool &&
     choice?.spool_selection_target
       ? deliveryMode === "queue"
-        ? queueDraft && { ...queueDraft, mode: "queue" as const, quantity }
+        ? placement && { ...placement, mode: "queue" as const, quantity }
         : startPrint &&
             explicitPrinter?.capabilities.can_start &&
             (!preparingModel || onlineCount === 1)
@@ -486,6 +499,7 @@ export function SendToButtons({
                 startPrint,
                 directSelection,
                 feeds.assignments,
+                feedTargets.map((printer) => startOptions.of(printer.id)),
                 choice,
               ],
         );
@@ -673,6 +687,7 @@ export function SendToButtons({
         requestKeys.settle();
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
+        onJobs?.(rows.map((row) => row.id));
         const closesDraft = latestDraft.current === submittedDraft;
         if (choice?.spool_selection_target)
           void refreshReservations(commandClient, session, closesDraft ? preview : undefined);
@@ -725,9 +740,8 @@ export function SendToButtons({
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
-            feed_assignment: feeds.assignments[printer.id]?.length
-              ? feeds.assignments[printer.id]
-              : undefined,
+            feed_assignment: feedsOf(printer.id),
+            start_options: startOptions.of(printer.id),
             ...spoolPayload,
             compatibility_policy: (boundManual ? proof : allowMismatch) ? "allow_mismatch" : "safe",
             ...(proof && { compatibility_confirmation: proof }),
@@ -749,6 +763,7 @@ export function SendToButtons({
 
       requireSessionVersion(session);
       const successes = results.filter((result) => result.status === "fulfilled");
+      if (successes.length > 0) onJobs?.(successes.map(({ value }) => value.job.id));
       const failures = results
         .map((result, index) => ({ result, printer: selectedPrinters[index] }))
         .filter(
@@ -938,7 +953,7 @@ export function SendToButtons({
                   ? uiText("modelDetail.chooseQueuePrinter")
                   : !validQuantity
                     ? uiText("Enter a whole number of copies, at least 1.")
-                    : null
+                    : start.problem && uiText(start.problem)
               : selectedPrinters.length === 0
                 ? uiText("modelDetail.choosePrinter")
                 : preparingModel && onlineCount !== selectedPrinters.length
@@ -954,26 +969,16 @@ export function SendToButtons({
         : routingStrategy === "default"
           ? uiText("Default printer")
           : uiText("Least busy");
-  const readyRevision = selectedFileDetails
-    ? uiText("Rev {value1}", {
-        value1: String(selectedFileDetails.gcode_revision_number ?? selectedFileDetails.version),
-      })
-    : null;
   const readySummary =
-    blockedReason === null && readyRevision
-      ? [
-          readyRevision,
-          sliced && plateIndex !== null
-            ? uiText("Plate {value1}", { value1: String(plateIndex).padStart(2, "0") })
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") +
-        ` → ${
-          deliveryMode === "queue"
-            ? String(queueDestination)
-            : selectedPrinters.map((printer) => printer.name).join(", ")
-        }`
+    blockedReason === null && selectedFileDetails
+      ? deliverySummary({
+          revision: selectedFileDetails.gcode_revision_number ?? selectedFileDetails.version,
+          plate: sliced ? plateIndex : null,
+          destination: queuing
+            ? queueDestination
+            : selectedPrinters.map((printer) => printer.name).join(", "),
+          start: queuing ? start.planned : null,
+        })
       : null;
 
   return (
@@ -1585,12 +1590,14 @@ export function SendToButtons({
                         />
                       )}
                       {feeds.fields}
+                      {startOptions.field}
                       <PrintSlots printer={recordedSlotPrinter} />
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
                         disabled={sending}
                       />
+                      <QueueStartField {...start.field} disabled={sending} />
                       <QueueCompatibilityField
                         checked={queueAllowMismatch}
                         onChange={setQueueAllowMismatch}
@@ -1746,6 +1753,7 @@ export function SendToButtons({
                   )}
 
                   {deliveryMode === "send" && feeds.fields}
+                  {deliveryMode === "send" && startOptions.field}
                   {deliveryMode === "send" && <PrintSlots printer={recordedSlotPrinter} />}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
@@ -1776,6 +1784,7 @@ export function SendToButtons({
                       : undefined
                   }
                   priority={priority}
+                  start={start.planned}
                   policy={queueAllowMismatch ? "allow_mismatch" : "safe"}
                   plate={sliced ? plateIndex : null}
                   copies={validQuantity ? quantity : undefined}

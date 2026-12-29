@@ -1,5 +1,5 @@
 import { getJson, GetJsonOptions } from "@/lib/api/request";
-import type { FailureCategory, PrintStatisticsRead } from "@/types";
+import type { FailureCategory, PrintOutcomeFields, PrintStatisticsRead } from "@/types";
 
 /** The server's own rolling periods, each ending when it reads. */
 export type StatsPeriod = "7d" | "30d" | "90d" | "1y" | "all";
@@ -49,7 +49,7 @@ interface PrinterPrintHistory {
 }
 
 interface PrintHistoryJobs {
-  items: {
+  items: (PrintOutcomeFields & {
     id: number;
     filename: string;
     revision: PrintedRevision | null;
@@ -57,7 +57,7 @@ interface PrintHistoryJobs {
     failure_category: FailureCategory | null;
     occurred_at: string;
     cost: number | null;
-  }[];
+  })[];
   has_more: boolean;
 }
 

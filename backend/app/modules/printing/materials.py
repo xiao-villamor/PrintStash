@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from math import isfinite
 
-from sqlalchemy import null, true, union_all, update
+from sqlalchemy import Row, null, union_all, update
 from sqlalchemy.orm import Bundle
 from sqlmodel import Session, col, select
 
@@ -54,6 +55,7 @@ from app.schemas.materials import (
 
 _DEFAULT_TOOL_KEY = "tool0"
 _DEFAULT_TOOL_LABEL = "Tool 0"
+NOZZLE_TOLERANCE_MM = 0.01
 CONFIRMATION_REQUIRED = "material_mismatch_confirmation_required"
 
 
@@ -89,19 +91,32 @@ def _confidence(source: MaterialSource) -> str:
 
 
 def read_material_state(session: Session, printer_id: int) -> PrinterMaterialStateRead:
+    try:
+        return read_material_states(session, [printer_id])[printer_id]
+    except KeyError:
+        raise MaterialStateError("printer_not_found") from None
+
+
+def read_material_states(
+    session: Session, printer_ids: Collection[int]
+) -> dict[int, PrinterMaterialStateRead]:
+    """The state of every live printer named, in one statement."""
     # One statement gives the version and both child collections from the same
     # snapshot. Join each child through its own reference to avoid a tool × slot
     # product. Column projections avoid reusing or refreshing cached ORM rows.
     references = union_all(
-        select(col(PrinterTool.id).label("tool_id"), null().label("slot_id")).where(
-            col(PrinterTool.printer_id) == printer_id
-        ),
-        select(null(), col(PrinterMaterialSlot.id)).where(
-            col(PrinterMaterialSlot.printer_id) == printer_id
-        ),
+        select(
+            col(PrinterTool.printer_id).label("printer_id"),
+            col(PrinterTool.id).label("tool_id"),
+            null().label("slot_id"),
+        ).where(col(PrinterTool.printer_id).in_(printer_ids)),
+        select(
+            col(PrinterMaterialSlot.printer_id), null(), col(PrinterMaterialSlot.id)
+        ).where(col(PrinterMaterialSlot.printer_id).in_(printer_ids)),
     ).subquery()
     printer_columns = Bundle(
         "printer",
+        col(Printer.id),
         col(Printer.updated_at),
         col(Printer.status),
         col(Printer.provider_material_sync_enabled),
@@ -138,15 +153,20 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
         snapshot = session.execute(
             select(printer_columns, tool_columns, slot_columns)
             .select_from(Printer)
-            .outerjoin(references, true())
+            .outerjoin(references, references.c.printer_id == col(Printer.id))
             .outerjoin(PrinterTool, col(PrinterTool.id) == references.c.tool_id)
             .outerjoin(
                 PrinterMaterialSlot, col(PrinterMaterialSlot.id) == references.c.slot_id
             )
-            .where(col(Printer.id) == printer_id, live(Printer))
+            .where(col(Printer.id).in_(printer_ids), live(Printer))
         ).all()
-    if not snapshot:
-        raise MaterialStateError("printer_not_found")
+    found: dict[int, list[Row]] = defaultdict(list)
+    for entry in snapshot:
+        found[entry.printer.id].append(entry)
+    return {printer_id: _material_state(rows) for printer_id, rows in found.items()}
+
+
+def _material_state(snapshot: Sequence[Row]) -> PrinterMaterialStateRead:
     printer = snapshot[0].printer
     provider_current = (
         printer.provider_material_sync_enabled
@@ -241,7 +261,7 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
             )
         )
     return PrinterMaterialStateRead(
-        printer_id=printer_id,
+        printer_id=printer.id,
         updated_at=printer.updated_at,
         provider_sync_enabled=printer.provider_material_sync_enabled,
         tools=visible_tools,
@@ -701,6 +721,33 @@ def require_compatibility_confirmation(
     return None
 
 
+def physical_slots(state: PrinterMaterialStateRead) -> list[MaterialSlotRead]:
+    """The feeds a report or a person vouches for right now."""
+    return [
+        row
+        for row in state.slots
+        if not row.stale and row.source not in _DISPLAY_ONLY_SOURCES
+    ]
+
+
+def feeds_are_complete(state: PrinterMaterialStateRead) -> bool:
+    """Whether a material no feed names is known to be missing."""
+    slots = physical_slots(state)
+    return bool(slots) and all(
+        row.state == MaterialSlotState.EMPTY
+        or (row.state == MaterialSlotState.LOADED and bool(row.material_type))
+        for row in slots
+    )
+
+
+def known_nozzles(state: PrinterMaterialStateRead) -> frozenset[float]:
+    return frozenset(
+        row.nozzle_diameter_mm
+        for row in state.tools
+        if not row.stale and row.nozzle_diameter_mm is not None
+    )
+
+
 def compatibility_for_material_state(
     requirements: Sequence[ArtifactMaterialRequirement | FilePlateMaterialRequirement],
     nozzle: float | None,
@@ -714,23 +761,11 @@ def compatibility_for_material_state(
     if not required_types and nozzle is None:
         return CompatibilityResult("unknown", ("job_material_unknown",))
 
-    physical_slots = [
-        row
-        for row in state.slots
-        if not row.stale and row.source not in _DISPLAY_ONLY_SOURCES
-    ]
-    loaded = [row for row in physical_slots if row.state == MaterialSlotState.LOADED]
-    explicit_slots = [
-        row for row in physical_slots if row.state != MaterialSlotState.UNKNOWN
-    ]
-    has_unknown_slot = any(
-        row.state == MaterialSlotState.UNKNOWN for row in physical_slots
-    )
-    incomplete_loaded = [row for row in loaded if not row.material_type]
-    tools = [row for row in state.tools if not row.stale]
-    if not explicit_slots and not any(
-        row.nozzle_diameter_mm is not None for row in tools
-    ):
+    slots = physical_slots(state)
+    loaded = [row for row in slots if row.state == MaterialSlotState.LOADED]
+    explicit_slots = [row for row in slots if row.state != MaterialSlotState.UNKNOWN]
+    nozzles = known_nozzles(state)
+    if not explicit_slots and not nozzles:
         return CompatibilityResult("unknown", ("printer_material_unknown",))
 
     feed_fit = fit_requirements(
@@ -747,23 +782,18 @@ def compatibility_for_material_state(
     )
     missing = list(feed_fit.short_types)
     reasons: list[str] = []
-    if missing and explicit_slots and not has_unknown_slot and not incomplete_loaded:
+    if missing and feeds_are_complete(state):
         reasons.append("material_type_mismatch")
     elif missing:
         reasons.append("printer_material_incomplete")
     elif feed_fit.fit == FeedFit.UNMAPPED:
         reasons.append("tool_feed_mapping_unknown")
     if nozzle is not None:
-        known_nozzles = [
-            row.nozzle_diameter_mm
-            for row in tools
-            if row.nozzle_diameter_mm is not None
-        ]
-        if known_nozzles and not any(
-            abs(value - nozzle) <= 0.01 for value in known_nozzles
+        if nozzles and not any(
+            abs(value - nozzle) <= NOZZLE_TOLERANCE_MM for value in nozzles
         ):
             reasons.append("nozzle_diameter_mismatch")
-        elif not known_nozzles:
+        elif not nozzles:
             reasons.append("printer_nozzle_unknown")
 
     color_advisories = list(feed_fit.color_advisories)

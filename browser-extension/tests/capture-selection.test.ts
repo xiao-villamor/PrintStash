@@ -149,6 +149,15 @@ describe("default import selection", () => {
     });
   });
 
+  it("asks for a package on MakerWorld China too", () => {
+    expect(
+      defaultCaptureSelection(
+        draft("makerworld_cn", [packageFile, otherPackage]),
+        "https://makerworld.com.cn/zh/models/52226",
+      ),
+    ).toMatchObject({ kind: "ambiguous" });
+  });
+
   it("keeps an unavailable named file from silently selecting a different file", () => {
     expect(
       defaultCaptureSelection(

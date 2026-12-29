@@ -19,6 +19,7 @@ export const HOME_WIDGETS = [
   "spools",
   "clock",
   "system_load",
+  "ready_to_print",
 ] as const;
 
 export type HomeWidget = (typeof HOME_WIDGETS)[number];

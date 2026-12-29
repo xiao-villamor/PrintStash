@@ -2,10 +2,30 @@
 
 ## Unreleased
 
+### Added
+
+- **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print. [Connect a slicer](docs/slicers.md)
+- **Ready to print.** See the Models a free printer can start now with its loaded filament, in the Library, on Home and through assistants. [Ready to print](docs/ready-to-print.md)
+- **Scheduled start.** Queue a print for a set time, or for when electricity is cheapest before a time you choose. [Choose when a print starts](docs/scheduled-start.md)
+- **Finish photo.** PrintStash keeps a camera photo when a print ends, can send it with the notification, and asks whether the print came out well. [Finish photos](docs/cameras.md#photo-when-a-print-ends)
+- **Failure alerts.** Connect your own Obico ML server to get an alert with a photo when a print may be failing. PrintStash never stops the printer. [Set up failure alerts](docs/failure-alerts.md)
+- **Share a collection.** Visitors browse it from a link without an account and, if you allow it, ask you for a print. Answer in **Requests**. A new notification event, off by default, tells you when a request arrives. [Sharing](docs/sharing.md)
+- **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
+- **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
+- **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
+- **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
+- **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
+- **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
+- **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
+- **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
+- **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
+
 ### Fixed
 
+- **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
+- **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.
 - **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
 - **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
 - **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.

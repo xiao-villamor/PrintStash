@@ -119,7 +119,7 @@ class TestSubscribeStatus:
         asyncio.run(_run())
         assert len(built) == 1
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
         assert built[0].published == [
             {
                 "pushing": {
@@ -128,7 +128,13 @@ class TestSubscribeStatus:
                     "version": 1,
                     "sequence_id": built[0].published[0]["pushing"]["sequence_id"],
                 }
-            }
+            },
+            {
+                "info": {
+                    "command": "get_version",
+                    "sequence_id": built[0].published[1]["info"]["sequence_id"],
+                }
+            },
         ]
 
     def test_project_file_report_preserves_external_capture_hint(self) -> None:
@@ -155,21 +161,19 @@ class TestSubscribeStatus:
                 stop.set()
 
             await provider.subscribe_status(on_status, stop_event=stop)
-            assert received == [
-                {
-                    "print_stats": {
-                        "state": "printing",
-                        "filename": "Benchy",
-                        "external_display_name": "Benchy",
-                        "external_task_id": "task-42",
-                        "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
-                    }
+            assert received[0] == {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "Benchy",
+                    "external_display_name": "Benchy",
+                    "external_task_id": "task-42",
+                    "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
                 }
-            ]
+            }
 
         asyncio.run(_run())
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
 
 
 class TestResume:
@@ -188,9 +192,7 @@ class TestResume:
 
 
 class TestCancel:
-    def test_cancel_reports_finish(self) -> None:
-        # Bambu's gcode_state has no distinct "cancelled" value — a stopped print
-        # reports FINISH, same as a completed one (see _SIM_TO_BAMBU_STATE).
+    def test_cancel_reports_a_cancelled_run(self) -> None:
         sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
         provider, built = _provider(sim)
 
@@ -198,7 +200,7 @@ class TestCancel:
             await provider.start(REMOTE)
             await _wait_state(provider, "printing")
             await provider.cancel()
-            await _wait_state(provider, "complete")
+            await _wait_state(provider, "cancelled")
             assert built[-2].published[-1]["print"]["command"] == "stop"
 
         asyncio.run(_run())

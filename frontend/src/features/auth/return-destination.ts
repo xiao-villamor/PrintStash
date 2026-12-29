@@ -5,6 +5,7 @@ const pages = new Set([
   "/home",
   "/search",
   "/inbox",
+  "/requests",
   "/printers",
   "/materials",
   "/profiles",

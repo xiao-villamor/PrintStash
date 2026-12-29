@@ -45,6 +45,7 @@ from app.modules.printing import (
     dispatch_leases,
     failure_categories,
     feed_assignments,
+    finish_photos,
     history_sync,
     print_results,
     production_attempts,
@@ -121,6 +122,7 @@ class SyncWrite:
     filename: str
     state: str
     written_at: float
+    printed_out: bool
 
 
 @dataclass
@@ -146,6 +148,13 @@ class RunMemory:
         ):
             return None
         return cached[1]
+
+    def just_printed_out(self, printer_id: int, print_stats: dict[str, object]) -> bool:
+        """Whether this report is the first to say every layer is done."""
+        previous = self.last_writes.get(printer_id)
+        return finish_photos.printed_out(print_stats) and not (
+            previous is not None and previous.printed_out
+        )
 
     def confirms_result(
         self, job: PrintJob, report: RunReport, *, filename_reported: bool
@@ -299,6 +308,7 @@ def _reconcile_report(
         job = _record_external_run(session, report)
     assert job.id is not None
     job_id = job.id
+    watched_live = memory.watched_job_id(report.printer_id) == job_id
     reconciled = _apply_report(
         session,
         job,
@@ -308,6 +318,8 @@ def _reconcile_report(
         progress,
         usage,
         pending_start=pending_start,
+        watched_live=watched_live,
+        printed_out=memory.just_printed_out(report.printer_id, print_stats),
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
@@ -703,6 +715,8 @@ def _apply_report(
     usage: UsageEvidence,
     *,
     pending_start: PendingStart | None,
+    watched_live: bool,
+    printed_out: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
@@ -736,6 +750,13 @@ def _apply_report(
         if just_finished
         else None
     )
+    if (
+        printed_out
+        and watched_live
+        and new_state is PrintJobState.PRINTING
+        and finish_photos.request(session, job, printer)
+    ):
+        changed = True
     if changed and not just_finished and job.state != PrintJobState.UPLOADING:
         dispatch_leases.release(session, job.id)
     if changed:
@@ -747,6 +768,7 @@ def _apply_report(
             print_stats,
             just_finished=just_finished,
             receipt_id=consumption.receipt_id if consumption else None,
+            watched_live=watched_live,
         )
         session.commit()
         if just_finished:
@@ -977,6 +999,7 @@ def _record_change(
     *,
     just_finished: bool,
     receipt_id: int | None,
+    watched_live: bool,
 ) -> None:
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()
@@ -998,7 +1021,11 @@ def _record_change(
     event_type = _TERMINAL_EVENT.get(new_state)
     if event_type is not None:
         notifications.enqueue_for_event(
-            session, event_type, printer_id=job.printer_id, job=job
+            session,
+            event_type,
+            printer_id=job.printer_id,
+            job=job,
+            photo_owed=watched_live and finish_photos.request(session, job, printer),
         )
     if (
         new_state != PrintJobState.COMPLETED

@@ -8,6 +8,7 @@ import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
 import { SpoolMark } from "@/features/printers/spool-mark";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
+import { upcomingStart } from "@/features/printers/start-schedule";
 import { useAuth } from "@/lib/auth-context";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -145,6 +146,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
   const nameId = useId();
   const status = printerStatus(row.status);
   const slots = row.loaded_material_slots ?? [];
+  const startsAt = upcomingStart(row.next_start_at);
   const running = row.current_job_name !== null && row.progress !== null;
   return (
     <tr className="hover:bg-muted/40 @max-[43rem]/fleet:grid @max-[43rem]/fleet:grid-cols-[minmax(0,1fr)_auto] @max-[43rem]/fleet:items-center @max-[43rem]/fleet:gap-2 @max-[43rem]/fleet:px-4 @max-[43rem]/fleet:py-3 @max-[43rem]/fleet:[&>*]:p-0">
@@ -176,6 +178,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
             {row.next_job_name
               ? t("workshop.nextJob", { value1: row.next_job_name })
               : t("workshop.noJob")}
+            {startsAt && <span className="block text-xs">{startsAt}</span>}
           </span>
         )}
       </td>

@@ -31,6 +31,7 @@ from app.db.models.energy import (
     EnergyProvider,
 )
 from tests.factories._support import nth, save
+from tests.factories.failure_alerts import build_failure_detector
 from tests.factories.inference import build_inference_endpoint
 from tests.factories.ops import (
     build_artifact_upload,
@@ -39,7 +40,7 @@ from tests.factories.ops import (
     build_storage_connection,
     build_system_config,
 )
-from tests.factories.printers import build_printer
+from tests.factories.printers import build_octoprint_key_request, build_printer
 from tests.factories.vault_migrations import build_vault_migration
 
 
@@ -118,8 +119,10 @@ def build_every_secret(session: Session, owner: User) -> None:
     )
     build_printer(session, "Bambu", provider=PrinterProvider.BAMBU_LAN)
     assert printer.id is not None
+    build_octoprint_key_request(session, owner, allowed=True)
     build_printer_camera(session, printer.id)
     build_energy_connection(session, username="ha-user")
+    build_failure_detector(session, access_token="detector-token")
     build_provider_connection(session, owner)
     build_inference_endpoint(session)
     build_notification_channel(session, name="Workshop chat")

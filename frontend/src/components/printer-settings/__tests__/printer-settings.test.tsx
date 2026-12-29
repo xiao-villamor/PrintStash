@@ -7,6 +7,7 @@ import {
   aCrealityPrinter,
   aDuetPrinter,
   aFlashforgePrinter,
+  aPrinter,
   aRaise3DPrinter,
   anUltiMakerPrinter,
 } from "@/test-support/factories";
@@ -64,6 +65,25 @@ describe("PrinterSettings", () => {
     expect(screen.queryByText("Provider material sync")).toBeNull();
     expect(screen.getByLabelText("Notes")).toBeEnabled();
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
+  });
+
+  it("shows the address a slicer uses for this printer", () => {
+    showSettings({}, aPrinter({ id: 7 }));
+
+    const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
+
+    expect(nav.getByRole("button", { name: "Send from your slicer" })).toBeVisible();
+    expect(screen.getByText(`${window.location.origin}/slicer/printers/7`)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Create slicer key" })).toHaveAttribute(
+      "href",
+      "/settings?section=api&printer=7",
+    );
+  });
+
+  it("offers no slicer address for a printer that cannot be sent prints", () => {
+    showSettings({}, aFlashforgePrinter());
+
+    expect(screen.queryByText("Send from your slicer")).toBeNull();
   });
 
   const monitors = [

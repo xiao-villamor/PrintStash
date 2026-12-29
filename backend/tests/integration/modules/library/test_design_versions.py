@@ -817,6 +817,21 @@ class TestHistoryRead:
         assert newest.recommended_file_id == gcode.id
         assert (oldest.prints.completed, oldest.prints.failed) == (0, 0)
 
+    def test_counts_a_print_marked_bad_as_failed(
+        self, db_session: Session, make_model, make_print_review
+    ) -> None:
+        model = make_model()
+        version = build_design_version(db_session, model)
+        gcode = build_file(db_session, model, design_version=version)
+        make_print_review(
+            build_print_job(db_session, gcode, state=PrintJobState.COMPLETED)
+        )
+        db_session.refresh(model)
+
+        [read] = design_history.history(db_session, model).items
+
+        assert (read.prints.completed, read.prints.failed) == (0, 1)
+
 
 def _versioned_with_prints(session: Session, model, printer, *, versions: int) -> None:
     parent = None

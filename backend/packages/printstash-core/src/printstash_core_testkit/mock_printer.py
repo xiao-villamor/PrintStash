@@ -39,6 +39,11 @@ prints and a change of the file that it prints, keeps cancelled and failed runs 
 history, and leaves the first tenth of a print out of ``print_duration``, as Moonraker does
 until the first filament flows. ``--benches`` serves more printers of the same kind from this
 process, the second one under ``/bench-2`` and so on.
+
+``--camera`` points a webcam at the bed: it draws the G-code that this printer received, as
+far as it has printed it. Moonraker advertises it, so PrintStash can import it. Open ``/`` for
+the picture and its controls, see ``mock_camera``. ``--gcode`` starts printing a file at once.
+PrintStash refuses a camera on its own host, so run this one in a container.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ import math
 import time
 from collections.abc import Collection, Mapping, Sequence
 from hashlib import sha256
+from pathlib import Path
 from typing import Any, Literal, Optional
 
 from fastapi import (
@@ -131,6 +137,9 @@ class MockState:
             {"path": "existing.gcode", "size": 42, "modified": time.time()}
         ]
         self.file_contents: dict[str, bytes] = {}
+        self.on_bed = b""
+        self.webcams: list[dict[str, Any]] = []
+        self.without_key: set[str] = set()
         self.config_files: dict[str, bytes] = {
             "printer.cfg": b"[printer]\nkinematics: cartesian\n",
             "includes/disposable.cfg": b"# Disposable emulator configuration\r\n\r\n",
@@ -204,6 +213,12 @@ class MockState:
         self.sim.fail()
         self._record_unfinished("error")
 
+    def store(self, name: str, content: bytes) -> None:
+        """Keep a file on the printer, in place of one with the same name."""
+        self.file_contents[name] = content
+        self.files = [entry for entry in self.files if entry["path"] != name]
+        self.files.append({"path": name, "size": len(content), "modified": time.time()})
+
     def receive(self, command: str, filename: str = "") -> None:
         content = self.file_contents.get(filename, b"")
         self.received.append(
@@ -236,6 +251,7 @@ class MockState:
         if self.sim.is_active():
             self._record_unfinished("cancelled")
         self.sim.start(filename)
+        self.on_bed = self.file_contents.get(filename, b"")
         self._job_started_at = time.time()
         self._job_spool_ids = []
         self._track_spool()
@@ -606,6 +622,7 @@ def create_app(
         if (
             state.api_key
             and not request.url.path.startswith("/spoolman")
+            and request.url.path not in state.without_key
             and request.headers.get("X-Api-Key") != state.api_key
         ):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -781,15 +798,11 @@ def create_app(
             if state.refuses_change(name):
                 state.receive("refused upload", name)
                 return in_use()
-            content = await upload_file.read()
-            size = len(content)
-            state.file_contents[name] = content
+            state.store(name, await upload_file.read())
         else:
             name = "upload.gcode"
-            size = 0
+            state.store(name, b"")
         state.receive("upload", name)
-        state.files = [f for f in state.files if f["path"] != name]
-        state.files.append({"path": name, "size": size, "modified": time.time()})
         asked = str(form.get("print", "")).lower() in ("true", "1", "yes")
         started = asked and not state.refuses_start()
         if started:
@@ -880,6 +893,10 @@ def create_app(
                 "pending_reports": [],
             }
         )
+
+    @app.get("/server/webcams/list")
+    async def webcams_list() -> JSONResponse:
+        return ok({"webcams": state.webcams})
 
     @app.get("/server/gcode_store")
     async def gcode_store() -> JSONResponse:
@@ -1165,6 +1182,14 @@ def main() -> None:
         action="store_true",
         help="Print every request received, so a caller can prove what never arrived.",
     )
+    parser.add_argument(
+        "--camera",
+        action="store_true",
+        help="Serve a webcam that draws the print. Needs the testkit-camera extra.",
+    )
+    parser.add_argument(
+        "--gcode", type=Path, help="Store this file and start printing it."
+    )
     args = parser.parse_args()
 
     import uvicorn
@@ -1173,7 +1198,7 @@ def main() -> None:
         instance = args.moonraker_instance_id
         if instance is not None and number > 1:
             instance = sha256(f"{instance} {number}".encode()).hexdigest()[:32]
-        printer, _ = create_app(
+        printer, state = create_app(
             total_mm=args.total_mm,
             total_seconds=args.total_seconds,
             print_seconds=args.print_seconds,
@@ -1190,6 +1215,13 @@ def main() -> None:
             controls=args.controls,
             profile=args.profile,
         )
+        if args.camera:
+            from .mock_camera import add_camera
+
+            add_camera(printer, state)
+        if args.gcode is not None:
+            state.store(args.gcode.name, args.gcode.read_bytes())
+            state.start(args.gcode.name)
         return printer
 
     app = bench(1)

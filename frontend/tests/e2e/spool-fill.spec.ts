@@ -118,6 +118,7 @@ test.describe("spool fill, active spools and outlets", () => {
               drain_mode: false,
               maintenance: false,
               pending_operator_release: false,
+              failure_suspected: false,
             },
           ],
         },

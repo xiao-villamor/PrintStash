@@ -1,4 +1,4 @@
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   Ban,
@@ -12,7 +12,17 @@ import {
   Folder,
   type LucideIcon,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { StatePill } from "@/components/state-pill";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
@@ -26,12 +36,22 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
+import { PrinterFileDownload } from "@/features/printers/bambu";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
-import { printerKeys } from "@/features/printers/queries";
+import {
+  finishPhotoOf,
+  PrintPhoto,
+  PrintPhotoDialog,
+  PrintPhotoThumbnail,
+  PrintReviewControl,
+  printReviewLabel,
+} from "@/features/printers/outcomes";
+import { printerJobOptions, printerKeys } from "@/features/printers/queries";
 import { formatBytes, formatDuration, formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { Link } from "@/lib/link";
+import { useSearchParams } from "@/lib/navigation";
 import { isArchivedPrintArtifact } from "@/lib/print-job-reproducibility";
 import type { PrinterFileRead, PrinterRead, PrintJobRead, PrintJobState } from "@/types";
 import "./printer-file-history.css";
@@ -379,29 +399,33 @@ function SelectedFileActions({
             <Link href={`/models/${file.model_id}`}>{uiText("Open Model")}</Link>
           </Button>
         )}
-        {printer.provider !== "bambu_lan" && (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => onDelete(file)}
-            loading={deletingId === file.id}
-            disabled={
-              !printer.access.can_admin ||
-              printer.provider !== "moonraker" ||
-              selectionBusy ||
-              active ||
-              deletionBlockReason != null
-            }
-            title={
-              active
-                ? uiText("Cannot delete active print file")
-                : (authBlockReason ?? deletionBlockReason ?? uiText("Delete this printer file"))
-            }
-          >
-            {uiText("Delete")}
-          </Button>
+        {printer.provider === "bambu_lan" && printer.access.can_admin && (
+          <PrinterFileDownload file={file} disabled={selectionBusy} />
         )}
+        <Button
+          size="sm"
+          variant="danger"
+          onClick={() => onDelete(file)}
+          loading={deletingId === file.id}
+          disabled={
+            !printer.access.can_admin ||
+            (printer.provider !== "moonraker" && printer.provider !== "bambu_lan") ||
+            selectionBusy ||
+            active ||
+            deletionBlockReason != null
+          }
+          title={
+            active
+              ? uiText("Cannot delete active print file")
+              : (authBlockReason ?? deletionBlockReason ?? uiText("Delete this printer file"))
+          }
+        >
+          {uiText("Delete")}
+        </Button>
       </div>
+      {printer.provider === "bambu_lan" && deletionBlockReason && (
+        <p className="mt-2 text-xs text-muted-foreground">{deletionBlockReason}</p>
+      )}
       {startBlockReason && (
         <p id={startBlockReasonId} className="mt-2 text-xs text-muted-foreground">
           {startBlockReason}
@@ -755,20 +779,25 @@ export function PrinterRecentRuns({
       </div>
       {recent.length > 0 && (
         <ul className="divide-y divide-border">
-          {recent.map(({ job }) => {
+          {recent.map(({ job }, index) => {
             const elapsed = duration(job);
+            const title = identifyPrintJob(job, inventory).title;
             return (
               <li key={job.id} className="printer-recent-run">
                 <div className="min-w-0">
-                  <p className="break-words font-medium">
-                    {identifyPrintJob(job, inventory).title}
-                  </p>
+                  <p className="break-words font-medium">{title}</p>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {dateValue(job.finished_at, "short")}
                     {elapsed !== null && ` · ${formatDuration(elapsed)}`}
                   </div>
                   {job.production_cost && <PrintJobCost cost={job.production_cost} />}
-                  <div className="mt-1">
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <PrintPhoto photo={finishPhotoOf(job, printerId, title)} />
+                    <PrintReviewControl
+                      job={job}
+                      modelId={job.model_id}
+                      variant={index === 0 ? "prompt" : "compact"}
+                    />
                     <AttemptHistoryAction jobId={job.id} />
                   </div>
                 </div>
@@ -801,6 +830,85 @@ export function PrinterRecentRuns({
   );
 }
 
+function useLinkedJob(printerId: number, jobs: readonly PrintJobRead[], listed: boolean) {
+  const candidate = Number(useSearchParams().get("job"));
+  const id = Number.isSafeInteger(candidate) && candidate > 0 ? candidate : null;
+  const missing = id !== null && listed && !jobs.some((job) => job.id === id);
+  const query = useQuery({
+    ...printerJobOptions(printerId, id),
+    enabled: missing,
+  });
+  return { id, job: missing ? (query.data ?? null) : null };
+}
+
+interface PrinterRun {
+  job: PrintJobRead;
+  title: string;
+  artifact: string;
+  original: string | null | undefined;
+  elapsed: number | null;
+  photo: ReturnType<typeof finishPhotoOf>;
+}
+
+function PrinterJobRow({
+  row: { job, title, artifact, original, elapsed, photo },
+  sectionId,
+  selected,
+  pick,
+  onSelect,
+  onOpenPhoto,
+}: {
+  row: PrinterRun;
+  sectionId: string;
+  selected: boolean;
+  pick: RefObject<HTMLButtonElement | null>;
+  onSelect: (row: HTMLTableRowElement) => void;
+  onOpenPhoto: () => void;
+}) {
+  return (
+    <tr data-selected={selected} onClick={({ currentTarget }) => onSelect(currentTarget)}>
+      <td>
+        {photo && (
+          <PrintPhotoThumbnail photo={photo} onOpen={onOpenPhoto} className="float-right ml-3" />
+        )}
+        <h3>
+          <button
+            type="button"
+            className="printer-explorer-pick focus-visible:ring-2 focus-visible:ring-ring"
+            ref={selected ? pick : undefined}
+            aria-pressed={selected}
+            aria-describedby={`${sectionId}-run-${job.id} ${sectionId}-outcome-${job.id}`}
+          >
+            {title}
+          </button>
+        </h3>
+        <p id={`${sectionId}-run-${job.id}`} className="printer-explorer-secondary">
+          {uiText("Run #{value1}", { value1: String(job.id) })}
+          {(original ?? artifact) !== title ? ` · ${original ?? artifact}` : ""}
+        </p>
+        {job.production_cost && <PrintJobCost cost={job.production_cost} />}
+      </td>
+      <td
+        id={`${sectionId}-outcome-${job.id}`}
+        className={
+          job.state === "completed"
+            ? "text-success"
+            : job.state === "failed"
+              ? "text-destructive"
+              : undefined
+        }
+      >
+        <JobOutcome job={job} />
+        {job.review && (
+          <p className="mt-1 text-xs text-muted-foreground">{printReviewLabel(job.review)}</p>
+        )}
+      </td>
+      <td>{dateValue(job.finished_at, "short")}</td>
+      <td>{elapsed === null ? "—" : formatDuration(elapsed)}</td>
+    </tr>
+  );
+}
+
 export function PrinterJobHistory({
   printer,
   jobs,
@@ -818,14 +926,20 @@ export function PrinterJobHistory({
   const { explorer, selectedButton, heading, revealDetails, returnAction } = useExplorerFocus(
     uiText("Print history"),
   );
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const linked = useLinkedJob(printer.id, jobs, status === "ready");
+  const [selectedId, setSelectedId] = useState<number | null>(linked.id);
+  const [photoId, setPhotoId] = useState<number | null>(null);
   const [evidenceId, setEvidenceId] = useState<number | null>(null);
   const inventory = useMemo(() => printerArtifactInventory(files), [files]);
-  const rows = jobs.map((job) => ({
-    job,
-    ...identifyPrintJob(job, inventory),
-    elapsed: duration(job),
-  }));
+  const rows = (linked.job ? [linked.job, ...jobs] : jobs).map((job) => {
+    const identity = identifyPrintJob(job, inventory);
+    return {
+      job,
+      ...identity,
+      elapsed: duration(job),
+      photo: finishPhotoOf(job, printer.id, identity.title),
+    };
+  });
   const query = search.trim().toLocaleLowerCase(currentLocale());
   const visible = rows.filter(
     ({ job, title, artifact, original }) =>
@@ -833,6 +947,7 @@ export function PrinterJobHistory({
       (!query || matches(query, [title, artifact, original, job.remote_filename, `#${job.id}`])),
   );
   const selected = visible.find(({ job }) => job.id === selectedId) ?? visible[0];
+  const openPhoto = rows.find(({ job }) => job.id === photoId)?.photo ?? null;
   const evidence = rows.find(({ job }) => job.id === evidenceId);
   const archived = (job: PrintJobRead) =>
     job.model_id > 0 && isArchivedPrintArtifact(job.artifact_evidence);
@@ -881,48 +996,19 @@ export function PrinterJobHistory({
               </tr>
             </thead>
             <tbody>
-              {visible.map(({ job, title, artifact, original, elapsed }) => (
-                <tr
-                  key={job.id}
-                  data-selected={job.id === selected?.job.id}
-                  onClick={({ currentTarget }) => {
-                    setSelectedId(job.id);
-                    revealDetails(currentTarget);
+              {visible.map((row) => (
+                <PrinterJobRow
+                  key={row.job.id}
+                  row={row}
+                  sectionId={id}
+                  selected={row.job.id === selected?.job.id}
+                  pick={selectedButton}
+                  onSelect={(element) => {
+                    setSelectedId(row.job.id);
+                    revealDetails(element);
                   }}
-                >
-                  <td>
-                    <h3>
-                      <button
-                        type="button"
-                        className="printer-explorer-pick focus-visible:ring-2 focus-visible:ring-ring"
-                        ref={job.id === selected?.job.id ? selectedButton : undefined}
-                        aria-pressed={job.id === selected?.job.id}
-                        aria-describedby={`${id}-run-${job.id} ${id}-outcome-${job.id}`}
-                      >
-                        {title}
-                      </button>
-                    </h3>
-                    <p id={`${id}-run-${job.id}`} className="printer-explorer-secondary">
-                      {uiText("Run #{value1}", { value1: String(job.id) })}
-                      {(original ?? artifact) !== title ? ` · ${original ?? artifact}` : ""}
-                    </p>
-                    {job.production_cost && <PrintJobCost cost={job.production_cost} />}
-                  </td>
-                  <td
-                    id={`${id}-outcome-${job.id}`}
-                    className={
-                      job.state === "completed"
-                        ? "text-success"
-                        : job.state === "failed"
-                          ? "text-destructive"
-                          : undefined
-                    }
-                  >
-                    <JobOutcome job={job} />
-                  </td>
-                  <td>{dateValue(job.finished_at, "short")}</td>
-                  <td>{elapsed === null ? "—" : formatDuration(elapsed)}</td>
-                </tr>
+                  onOpenPhoto={() => setPhotoId(row.job.id)}
+                />
               ))}
               {visible.length === 0 && (
                 <TableState
@@ -954,6 +1040,21 @@ export function PrinterJobHistory({
                   ? ` · ${selected.original}`
                   : ""}
               </p>
+              {selected.photo && (
+                <PrintPhotoThumbnail
+                  photo={selected.photo}
+                  onOpen={() => setPhotoId(selected.job.id)}
+                  className="mt-3 w-full"
+                />
+              )}
+              <div className="mt-3 empty:hidden">
+                <PrintReviewControl
+                  key={selected.job.id}
+                  job={selected.job}
+                  modelId={selected.job.model_id}
+                  variant="prompt"
+                />
+              </div>
               <Details
                 fields={[
                   [uiText("Result"), <JobOutcome key="result" job={selected.job} />],
@@ -1023,6 +1124,7 @@ export function PrinterJobHistory({
           )}
         </aside>
       </div>
+      <PrintPhotoDialog photo={openPhoto} onClose={() => setPhotoId(null)} />
       <Modal
         open={evidence !== undefined}
         onClose={() => setEvidenceId(null)}

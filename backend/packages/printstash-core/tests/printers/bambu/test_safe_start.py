@@ -4,8 +4,9 @@ import json
 
 import pytest
 
+from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.bambu_feeds import FeedAssignment, ProjectFeeds
-from printstash_core.printers.models import ProviderError
+from printstash_core.printers.models import BambuConfig, ProviderError
 
 from .conftest import ScriptedMqttClient, make_client
 
@@ -70,6 +71,25 @@ def _full_report(info=1):
         },
         "vt_tray": {"tray_type": "PETG", "tray_color": "445566FF"},
     }
+
+
+def _client_for(serial, wire):
+    return BambuClient(
+        BambuConfig("192.0.2.10", serial, "test-code"),
+        mqtt_client_factory=lambda: wire,
+    )
+
+
+def _sent_project(wire):
+    return next(
+        call[2]["print"]
+        for call in wire.calls
+        if call[0] == "publish" and "print" in call[2]
+    )
+
+
+def _trays(*trays):
+    return {"ams": {"ams": [{"id": "0", "info": 1, "tray": list(trays)}]}}
 
 
 class TestStart:
@@ -138,8 +158,89 @@ class TestStart:
             == "1742"
         )
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("prefix", "code"),
+        [
+            ("094", "bambu_several_nozzles_unsupported"),
+            ("31B", "bambu_several_nozzles_unsupported"),
+            ("20P", "bambu_several_nozzles_unsupported"),
+            ("ZZZ", "bambu_model_unknown"),
+        ],
+    )
+    async def test_refuses_a_machine_it_cannot_start_before_connecting(
+        self, prefix, code
+    ):
+        wire = StartSession("IDLE")
+        client = _client_for(f"{prefix}00A000000000", wire)
+        with pytest.raises(ProviderError) as refused:
+            await client.start("cube.gcode")
+        assert (refused.value.code, wire.calls) == (code, [])
+
+    def test_a_machine_it_cannot_start_does_not_offer_to(self):
+        client = _client_for("09400A000000000", StartSession("IDLE"))
+        assert not client.capabilities.can_start
+        assert client.capabilities.can_upload
+
 
 class TestStartProject:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("prefix", "url"),
+        [
+            ("00M", "file:///sdcard/cache/my%20cube.3mf"),
+            ("00W", "file:///sdcard/cache/my%20cube.3mf"),
+            ("03W", "file:///sdcard/cache/my%20cube.3mf"),
+            ("01S", "file:///sdcard/cache/my%20cube.3mf"),
+            ("01P", "file:///sdcard/cache/my%20cube.3mf"),
+            ("030", "file:///sdcard/cache/my%20cube.3mf"),
+            ("039", "file:///sdcard/cache/my%20cube.3mf"),
+            ("26A", "file:///sdcard/cache/my%20cube.3mf"),
+            ("22E", "ftp:///cache/my%20cube.3mf"),
+            ("093", "ftp:///cache/my%20cube.3mf"),
+        ],
+    )
+    async def test_addresses_the_file_the_way_the_family_expects(self, prefix, url):
+        wire = StartSession("IDLE")
+        await _client_for(f"{prefix}00A000000000", wire).start_project(
+            "my cube.3mf", 2, "1742"
+        )
+        assert _sent_project(wire)["url"] == url
+
+    @pytest.mark.asyncio
+    async def test_names_the_print_after_its_file(self):
+        wire = StartSession("IDLE")
+        client = make_client(mqtt_client_factory=lambda: wire)
+        await client.start_project("cube-plate-2.3mf", 2, "1742")
+        assert _sent_project(wire)["subtask_name"] == "cube-plate-2"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("feeds", [None, ProjectFeeds(1, 1)], ids=["none", "one"])
+    @pytest.mark.parametrize(
+        ("report", "choice"),
+        [
+            pytest.param(
+                _trays({"id": "0", "tray_type": "PLA"}, {"id": "1", "tray_type": ""}),
+                {"use_ams": True},
+                id="loaded-tray",
+            ),
+            pytest.param(
+                _trays({"id": "0", "tray_type": ""}), {"use_ams": False}, id="empty-ams"
+            ),
+            pytest.param({"ams": {"ams": []}}, {"use_ams": False}, id="no-ams"),
+            pytest.param(_trays({"id": "0", "state": 9}), {}, id="unread-tray"),
+            pytest.param({}, {}, id="unreported-ams"),
+        ],
+    )
+    async def test_uses_the_ams_only_when_it_holds_filament(
+        self, feeds, report, choice
+    ):
+        wire = StartSession("IDLE", report=report)
+        client = make_client(mqtt_client_factory=lambda: wire)
+        await client.start_project("cube.3mf", 2, "1742", feeds=feeds)
+        sent = _sent_project(wire)
+        assert {key: sent[key] for key in sent.keys() & {"use_ams"}} == choice
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("prefix", "kind"),
@@ -183,13 +284,31 @@ class TestStartProject:
         assert start["ams_mapping"] == [1, -1, -1, -1, -1, -1, -1, -1]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("serial", ["01P", "00M", "22E", "093"])
+    async def test_numbers_an_ams_2_pro_like_the_standard_ams(self, serial):
+        wire = StartSession("IDLE", report=_full_report(3))
+        await _client_for(f"{serial}00A000000000", wire).start_project(
+            "cube.3mf", 2, "1742", feeds=_assignment()
+        )
+        start = _sent_project(wire)
+        assert start["ams_mapping"] == [1, -1, -1]
+        assert start["ams_mapping2"][0] == {"ams_id": 0, "slot_id": 1}
+
+    @pytest.mark.asyncio
+    async def test_refuses_feeds_beside_an_ams_ht(self):
+        report = _full_report(3)
+        report["ams"]["ams"].append({"id": "128", "info": 4, "tray": []})
+        wire = StartSession("IDLE", report=report)
+        with pytest.raises(ProviderError, match="feed_mapping_unsupported"):
+            await _client_for("22E00A000000000", wire).start_project(
+                "cube.3mf", 2, "1742", feeds=_assignment()
+            )
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("serial", "info"),
         [
-            ("094", 1),
-            ("20P", 1),
             ("26A", 2),
-            ("01P", 3),
             ("01P", 4),
             ("01P", 5),
             ("01P", 6),

@@ -32,13 +32,16 @@ from app.schemas.instants import (
 )
 from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
+from app.schemas.print_start import StartAsap, StartRequest
 from app.schemas.printers import PrintJobRead
+from app.schemas.start_options import StartOptions
 
 
 class QueueJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
     feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     strategy: RoutingStrategy = RoutingStrategy.MANUAL
@@ -47,6 +50,7 @@ class QueueJobCreate(SpoolPlanRequest):
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
     compatibility_confirmation: CompatibilityConfirmation | None = None
+    start: StartRequest = StartAsap()
 
     @model_validator(mode="after")
     def manual_requires_printer(self) -> "QueueJobCreate":
@@ -67,6 +71,12 @@ class QueueJobUpdate(BaseModel):
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: Optional[CompatibilityPolicy] = None
     compatibility_confirmation: CompatibilityConfirmation | None = None
+    start: StartRequest | None = Field(
+        default=None,
+        description=(
+            "Omit to keep the current start. It covers every waiting copy of a batch."
+        ),
+    )
 
 
 class ActiveJobResolution(BaseModel):
@@ -104,16 +114,22 @@ class BatchRouting(BaseModel):
 
 class BatchCreate(BatchRouting):
     feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     quantity: int = Field(gt=0)
+    start: StartRequest = StartAsap()
 
 
 class BatchConflict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     detail: (
-        Literal["material_mismatch_confirmation_required", "enqueue_request_conflict"]
+        Literal[
+            "material_mismatch_confirmation_required",
+            "enqueue_request_conflict",
+            "start_option_unsupported",
+        ]
         | Annotated[str, Field(pattern=r"^feed_.+")]
     )
 
@@ -311,8 +327,13 @@ class FleetPrinterBoardRead(BaseModel):
     next_job_id: int | None = None
     next_job_name: str | None = None
     next_priority: JobPriority | None = None
+    next_start_at: UtcInstant | None = Field(
+        default=None,
+        description="Null once the job may start, or when it was never given a time.",
+    )
     drain_mode: bool = False
     maintenance: bool = False
+    failure_suspected: bool = False
     pending_operator_release: bool = False
 
 
@@ -327,6 +348,7 @@ class FleetSummary(BaseModel):
 
 
 class FleetAttentionKind(StrEnum):
+    FAILURE_SUSPECTED = "failure_suspected"
     DISPATCH_OUTCOME_UNKNOWN = UNKNOWN_DISPATCH_CODE
     PAUSED = "paused"
     ERROR = "error"
@@ -349,6 +371,9 @@ class FleetOverviewJob(BaseModel):
     id: int
     state: PrintJobState
     model: FleetOverviewModel | None
+    start_at: UtcInstant | None = Field(
+        description="Null once the job may start, or when it was never given a time."
+    )
 
 
 class FleetAttentionRead(BaseModel):

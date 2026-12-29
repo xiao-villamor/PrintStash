@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
 import time
 from collections import deque
 from contextlib import AsyncExitStack
@@ -17,7 +16,7 @@ from printstash_core.printers import LastRun, ProviderCapabilities, StartRefusal
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.contracts import ProjectPrintClient
-from sqlalchemy import bindparam, case, or_, true, update
+from sqlalchemy import bindparam, case, true, update
 from sqlmodel import Session, col, select
 
 from app.core.errors import OperationError
@@ -54,9 +53,11 @@ from app.modules.printing import (
     feed_assignments,
     fleet,
     materials,
+    printer_refusals,
     production_attempts,
     production_costing,
     spool_reservations,
+    start_schedule,
 )
 from app.modules.printing.dispatch_readiness import (
     ReadinessClient,
@@ -231,27 +232,6 @@ class TransferReceipt:
     size_bytes: int
     sha256: str
     start_requested_at: datetime | None = None
-
-
-def project_subtask_id(session: Session, printer_id: int) -> str:
-    """Allocate below the firmware's int32 clamp while holding the printer lease."""
-    while True:
-        identity = str(secrets.randbelow(2**31 - 2) + 1)
-        if (
-            session.exec(
-                select(PrintJob.id)
-                .where(
-                    PrintJob.printer_id == printer_id,
-                    or_(
-                        col(PrintJob.provider_job_id) == identity,
-                        col(PrintJob.external_subtask_id) == identity,
-                    ),
-                )
-                .limit(1)
-            ).first()
-            is None
-        ):
-            return identity
 
 
 def start_failure_code(exc: Exception) -> str:
@@ -617,16 +597,16 @@ def _claim_next_sync(
     """
     claimed_at = utcnow()
     with get_session_factory().scoped_session() as session:
-        candidate_scope = col(PrintJob.id).not_in(excluded) if excluded else true()
         candidates = list(
             session.exec(
                 select(PrintJob)
                 .where(
                     col(PrintJob.state) == PrintJobState.QUEUED,
-                    candidate_scope,
+                    col(PrintJob.id).not_in(excluded) if excluded else true(),
                     col(PrintJob.id).not_in(spool_reservations.held_jobs()),
                     col(PrintJob.hold_reason).is_(None),
                     col(PrintJob.dispatch_claimed_at).is_(None),
+                    start_schedule.may_start(claimed_at),
                     live(PrintJob),
                 )
                 .order_by(
@@ -1270,7 +1250,9 @@ def _load_dispatch_context(
                 native_project=printer.provider == PrinterProvider.BAMBU_LAN,
             )
             if printer.provider == PrinterProvider.BAMBU_LAN:
-                job.provider_job_id = project_subtask_id(session, job.printer_id)
+                job.provider_job_id = dispatch_leases.project_subtask_id(
+                    session, job.printer_id
+                )
             session.add(job)
             session.commit()
             session.refresh(printer)
@@ -1371,13 +1353,7 @@ def _mark_dispatch_failed(
             dispatch_leases.lock_stock_claim(session, claim) is None
         ):
             return
-        dispatch_leases.fail(
-            session,
-            attempt,
-            code,
-            queued=True,
-            definitely_not_started=proves_no_start(code),
-        )
+        printer_refusals.fail_dispatch(session, attempt, code)
         session.commit()
 
 

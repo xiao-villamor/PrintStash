@@ -86,6 +86,7 @@ export const WRITES = {
     addGcodeRevision: by("add-revision"),
     createManualPrintJob: by("record-print"),
     updatePrintFailureCategory: left("the observer does not hold why a print failed yet"),
+    reviewPrintJob: left("the observer does not hold how a print came out yet"),
     importPrintJobsFromPrinter: left("the history of these printers is read without it"),
     regenerateModelPreviews: PREVIEWS,
     importLibraryArchive: left("it is done in the settings, with the archive of a whole Library"),
@@ -97,6 +98,10 @@ export const WRITES = {
     ingestUrl: UNUSED,
     selectModelFiles: UNUSED,
     selectCollectionMembers: UNUSED,
+  },
+  "multipart-exports": {
+    planMultipartExport: { asks: "it reads which copies fit the bed" },
+    createMultipartExport: left("it writes a file to download and changes nothing in the Library"),
   },
   "multipart-models": {
     createMultipartModel: by("new-set"),

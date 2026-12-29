@@ -17,6 +17,7 @@ import { Printer3D } from "@/components/ui/printer-3d";
 import { Link } from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { FoundCountNote } from "@/features/printers/discovery";
 import { useI18n } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -399,7 +400,10 @@ export default function GettingStartedPage() {
                   href="/printers"
                 >
                   <Printer3D className="h-4 w-4 text-muted-foreground" aria-hidden />
-                  <span className="flex-1">{t("setup.printer")}</span>
+                  <span className="grid flex-1">
+                    {t("setup.printer")}
+                    <FoundCountNote />
+                  </span>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                 </Link>
                 <Link

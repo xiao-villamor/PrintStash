@@ -25,11 +25,8 @@ from typing import Any
 import pytest
 
 import printstash_core.printers.bambu as bambu_module
-from printstash_core.printers.bambu import (
-    _BAMBU_CA_CERTIFICATES,
-    BambuClient,
-    _ImplicitFTP_TLS,
-)
+from printstash_core.printers.bambu import BambuClient, ImplicitFTP_TLS
+from printstash_core.printers.bambu_certificates import BAMBU_CA_CERTIFICATES
 from printstash_core.printers.models import ProviderError
 
 from .conftest import (
@@ -75,10 +72,10 @@ def peer(common_name: str) -> Any:
 
 class TestBambuCaCertificates:
     def test_pins_exactly_the_three_certificate_bambu_chain(self) -> None:
-        assert _BAMBU_CA_CERTIFICATES.count("-----BEGIN CERTIFICATE-----") == 3
+        assert BAMBU_CA_CERTIFICATES.count("-----BEGIN CERTIFICATE-----") == 3
 
     def test_pins_the_bundle_byte_for_byte(self) -> None:
-        digest = hashlib.sha256(_BAMBU_CA_CERTIFICATES.encode()).hexdigest()
+        digest = hashlib.sha256(BAMBU_CA_CERTIFICATES.encode()).hexdigest()
 
         # A characterization hash, not a value to update when it fails. The
         # bundle is a trust root: if it changed, someone must say why.
@@ -110,7 +107,7 @@ class TestMqttClient:
 
         make_client(mqtt_client_factory=lambda: mqtt)._mqtt_client()
 
-        assert context.cadata == _BAMBU_CA_CERTIFICATES
+        assert context.cadata == BAMBU_CA_CERTIFICATES
         assert mqtt.context is context
 
     def test_allows_legacy_bambu_ca_extensions(self) -> None:
@@ -173,7 +170,7 @@ class TestValidateMqttPeer:
 
         # The whole point of the manual check: without it, any LAN device with a
         # Bambu-signed certificate could collect this printer's access code.
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
 
     def test_rejects_a_client_whose_tls_socket_is_gone(self) -> None:
         class Disconnected:
@@ -193,7 +190,7 @@ class TestValidateMqttPeer:
         with pytest.raises(ProviderError) as error:
             make_client()._validate_mqtt_peer(Anonymous())
 
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
 
 
 class TestConnectionFailed:
@@ -313,7 +310,7 @@ class TestMqttRequest:
                 {"print": {"command": "pause"}}, accepts=lambda _body: True
             )
 
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
         assert [call[0] for call in wire.calls] == [
             "connect",
             "loop_start",
@@ -338,103 +335,6 @@ class TestMqttRequest:
         assert error.value.detail == "bambu_command_not_published"
 
 
-class TestSendCommand:
-    @pytest.mark.asyncio
-    async def test_accepts_only_the_reply_to_its_own_request(self) -> None:
-        client = make_client()
-        seen: dict[str, Any] = {}
-
-        def request(payload: dict[str, Any], *, accepts: Any, **_: Any) -> Any:
-            request_body = payload["print"]
-            reply = {
-                "print": {
-                    "sequence_id": request_body["sequence_id"],
-                    "command": request_body["command"],
-                    "result": "success",
-                }
-            }
-            seen["accepted"] = accepts(reply)
-            return reply
-
-        client._mqtt_request = request  # type: ignore[method-assign]
-
-        assert await client._send_command(
-            {"print": {"sequence_id": "42", "command": "pause"}}
-        ) == {"ok": True}
-        assert seen["accepted"] is True
-
-    @pytest.mark.asyncio
-    async def test_rejects_a_reply_carrying_another_sequence_id(self) -> None:
-        client = make_client()
-        verdicts: list[bool] = []
-
-        def request(payload: dict[str, Any], *, accepts: Any, **_: Any) -> Any:
-            other = {"print": {"command": "pause", "result": "success"}}
-            verdicts.append(accepts(other))
-            return {
-                "print": {
-                    "sequence_id": "42",
-                    "command": "pause",
-                    "result": "success",
-                }
-            }
-
-        client._mqtt_request = request  # type: ignore[method-assign]
-
-        await client._send_command({"print": {"sequence_id": "42", "command": "pause"}})
-
-        # Two commands in flight would otherwise collect each other's replies.
-        assert verdicts == [False]
-
-    @pytest.mark.asyncio
-    async def test_surfaces_the_printers_own_reason_for_refusing(self) -> None:
-        client = make_client()
-        client._mqtt_request = lambda *_a, **_k: {  # type: ignore[method-assign]
-            "print": {"result": "failed", "reason": "busy"}
-        }
-
-        with pytest.raises(ProviderError) as error:
-            await client._send_command(
-                {"print": {"sequence_id": "42", "command": "pause"}}
-            )
-
-        assert error.value.code == "provider_command_rejected"
-        assert error.value.detail == "bambu command rejected by printer: busy"
-
-    @pytest.mark.asyncio
-    async def test_names_an_unexplained_refusal(self) -> None:
-        client = make_client()
-        client._mqtt_request = lambda *_a, **_k: {  # type: ignore[method-assign]
-            "print": {"result": "failed"}
-        }
-
-        with pytest.raises(ProviderError) as error:
-            await client._send_command(
-                {"print": {"sequence_id": "42", "command": "pause"}}
-            )
-
-        assert error.value.detail == "bambu command rejected by printer: unknown reason"
-
-    @pytest.mark.asyncio
-    async def test_wraps_an_unexpected_transport_failure(self) -> None:
-        client = make_client()
-
-        def explode(*_a: Any, **_k: Any) -> None:
-            raise OSError("host unreachable")
-
-        client._mqtt_request = explode  # type: ignore[method-assign]
-
-        with pytest.raises(ProviderError) as error:
-            await client._send_command(
-                {"print": {"sequence_id": "42", "command": "pause"}}
-            )
-
-        # Callers above this seam handle ProviderError only; a bare OSError
-        # escaping here becomes a 500 rather than a printer-offline message.
-        assert error.value.code == "provider_transport_error"
-        assert error.value.detail == "host unreachable"
-
-
 class TestFtpsClient:
     def test_returns_the_injected_client(self) -> None:
         ftp = object()
@@ -446,7 +346,7 @@ class TestFtpsClient:
 
         # `ftplib` speaks explicit TLS (AUTH TLS after a plaintext greeting);
         # Bambu's port 990 wraps the socket before the greeting.
-        assert isinstance(ftp, _ImplicitFTP_TLS)
+        assert isinstance(ftp, ImplicitFTP_TLS)
         assert ftp.timeout == 30
 
     def test_accepts_the_printers_device_local_self_signed_certificate(self) -> None:

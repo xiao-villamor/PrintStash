@@ -1,8 +1,11 @@
+import type { FailureCategory, PrintOutcomeFields } from "./print-outcomes";
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
+import type { LeftOutPieces } from "./multipart-exports";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
 import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
+import type { ReadyFilter } from "./ready-filter";
 import type {
   PrintJobIdentityRead,
   PrintJobReportedMetadataRead,
@@ -53,6 +56,7 @@ export type VolumeMeasurement =
     };
 
 export interface MetadataRead {
+  native_context?: { source_match: "ambiguous" | null } | null;
   slicer_name: string | null;
   slicer_version: string | null;
   printer_model: string | null;
@@ -249,18 +253,7 @@ export interface ModelBoundingBoxRead {
   z_mm: number;
 }
 
-export type FailureCategory =
-  | "adhesion"
-  | "spaghetti"
-  | "clog"
-  | "layer_shift"
-  | "filament_runout"
-  | "power_loss"
-  | "firmware_error"
-  | "user_cancelled"
-  | "unknown";
-
-export interface ModelPrintJobRead {
+export interface ModelPrintJobRead extends PrintOutcomeFields {
   id: number;
   printer_id: number | null;
   printer_name: string;
@@ -639,6 +632,8 @@ export type JobKind =
   | "ingestion.url_selection"
   | "ingestion.samples"
   | "ingestion.scratch_cleanup"
+  | "library.export_cleanup"
+  | "library.multipart_export"
   | "notifications.deliver"
   | "notifications.retention"
   | "printing.dispatch"
@@ -646,7 +641,11 @@ export type JobKind =
   | "printing.energy"
   | "printing.settle"
   | "printing.backfill"
+  | "printing.slicer_queue"
+  | "printing.finish_photo"
   | "printing.energy_retention"
+  | "printing.discover"
+  | "printing.failure_watch"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"
@@ -654,6 +653,7 @@ export type JobKind =
   | "search.index"
   | "search.project"
   | "search.repair"
+  | "sharing.request_retention"
   | "similarity.analyze"
   | "similarity.verify"
   | "sources.scan"
@@ -937,6 +937,9 @@ export interface IngestJobResult {
   namespace?: string | null;
   run_id?: string | null;
   outcome?: "running" | "completed" | "partial" | "failed" | null;
+  export_id?: string;
+  filename?: string;
+  left_out?: LeftOutPieces[];
 }
 
 export interface ArchiveEntry {
@@ -1177,6 +1180,7 @@ export interface SavedViewFilters {
   printed_before?: string | null;
   print_duration_min_s?: number | null;
   print_duration_max_s?: number | null;
+  ready?: ReadyFilter | null;
 }
 
 export type ArtifactFileType =

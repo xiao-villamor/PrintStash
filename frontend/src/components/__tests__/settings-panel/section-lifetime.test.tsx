@@ -637,7 +637,7 @@ describe("SettingsPanel", () => {
         ],
       },
       { section: "access", expected: [...status, "/admin/user-access", "/admin/users"] },
-      { section: "api", expected: [...status, "/auth/api-keys"] },
+      { section: "api", expected: [...status, "/auth/api-keys", "/printers"] },
       { section: "backup", expected: [...status, ...catalog, "/backups/runs", "/config"] },
       { section: "imports", expected: [...status, "/auth/api-keys", "/browser-pairings"] },
       { section: "design", expected: [...status, "/config"] },
@@ -665,8 +665,8 @@ describe("SettingsPanel", () => {
 
     it.each<{ section: SettingsSection; expected: string[] }>([
       { section: "overview", expected: ["/models/stats"] },
-      { section: "access", expected: ["/auth/api-keys"] },
-      { section: "api", expected: ["/auth/api-keys"] },
+      { section: "access", expected: ["/auth/api-keys", "/printers"] },
+      { section: "api", expected: ["/auth/api-keys", "/printers"] },
       { section: "backup", expected: [] },
       { section: "imports", expected: ["/auth/api-keys", "/browser-pairings"] },
       { section: "design", expected: [] },

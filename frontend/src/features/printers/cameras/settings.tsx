@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { SettingsSwitch } from "@/components/settings-card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { FormField } from "@/components/ui/form-field";
@@ -15,6 +16,7 @@ import {
   editCamera,
   listAdvertisedCameras,
   removeCamera,
+  setFinishPhoto,
   testDraftCamera,
   testSavedCamera,
   type CameraCatalog,
@@ -78,6 +80,19 @@ export function CameraSettings({
     }
   }
 
+  async function photographFinish(enabled: boolean) {
+    setError(undefined);
+    setBusy(true);
+    try {
+      await setFinishPhoto(printer, enabled);
+      await refreshCameras(client, printer);
+    } catch (failure) {
+      setError(userMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section
       aria-label={uiText("Camera settings")}
@@ -134,6 +149,17 @@ export function CameraSettings({
             </li>
           ))}
         </ul>
+      )}
+      {catalog.cameras.length > 0 && (
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span>{uiText("Photo when a print ends")}</span>
+          <SettingsSwitch
+            label={uiText("Photo when a print ends")}
+            checked={catalog.photo_on_finish}
+            disabled={busy}
+            onChange={(enabled) => void photographFinish(enabled)}
+          />
+        </div>
       )}
       {editor && (
         <CameraEditor
@@ -235,7 +261,7 @@ function CameraEditor({
   ];
   const kinds: CameraKind[] = ["http_snapshot", "mjpeg"];
   if (provider === "moonraker") kinds.push("moonraker_webcam");
-  if (provider === "bambu_lan") kinds.push("bambu_chamber");
+  if (catalog.chamber_available || kind === "bambu_chamber") kinds.push("bambu_chamber");
   if (catalog.gateway_configured) kinds.push("gateway");
 
   const advertised = useQuery({

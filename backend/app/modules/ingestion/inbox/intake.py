@@ -244,7 +244,11 @@ def _create_browser_upload(
     direct_file = provider is None and (
         source_suffix == ".zip" or source_suffix in SUFFIX_TO_FILE_TYPE
     )
-    if source is None and provider != "makerworld" and not direct_file:
+    if (
+        source is None
+        and provider not in {"makerworld", "makerworld_cn"}
+        and not direct_file
+    ):
         raise importer.ImportError_("makerworld_model_page_required")
     if source is not None and provider != source.provider:
         raise importer.ImportError_("capture_source_provider_url_mismatch")

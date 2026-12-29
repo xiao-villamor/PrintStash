@@ -58,11 +58,13 @@ class CameraSource:
         return (
             self.kind == CameraKind.MJPEG
             or self.stream_url is not None
-            or (
-                self.kind == CameraKind.GATEWAY
-                and self.transcode != CameraTranscode.H264
-            )
+            or (self.through_gateway and self.transcode != CameraTranscode.H264)
         )
+
+    @property
+    def through_gateway(self) -> bool:
+        """Only go2rtc reads RTSP, whichever printer or person named the address."""
+        return self.kind == CameraKind.GATEWAY or (self.url or "").startswith("rtspx:")
 
 
 def split_gateway_source(source: str) -> tuple[bool, str]:
@@ -179,16 +181,7 @@ async def snapshot(
     name: str,
     registry: GatewayStreams,
 ) -> Frame:
-    if source.kind == CameraKind.BAMBU_CHAMBER:
-        if source.serial is None or source.credential is None or source.url is None:
-            raise CameraUnavailable("camera_printer_connection_missing")
-        target = await camera_target(source.url, networks)
-        data = await read_frame(
-            target, source.serial, source.credential, max_bytes=MAX_FRAME_BYTES
-        )
-        return image_frame(data, jpeg_only=True)
-
-    if source.kind == CameraKind.GATEWAY:
+    if source.through_gateway:
         async with gateway_response(
             source,
             networks=networks,
@@ -200,6 +193,15 @@ async def snapshot(
             return image_frame(
                 await bounded_body(response, MAX_FRAME_BYTES), jpeg_only=True
             )
+
+    if source.kind == CameraKind.BAMBU_CHAMBER:
+        if source.serial is None or source.credential is None or source.url is None:
+            raise CameraUnavailable("camera_printer_connection_missing")
+        target = await camera_target(source.url, networks)
+        data = await read_frame(
+            target, source.serial, source.credential, max_bytes=MAX_FRAME_BYTES
+        )
+        return image_frame(data, jpeg_only=True)
 
     if source.kind == CameraKind.MJPEG or source.url is None:
         async with aclosing(
@@ -237,7 +239,7 @@ async def live_frames(
             live=True,
             registry=registry,
         )
-        if source.kind == CameraKind.GATEWAY
+        if source.through_gateway
         else _direct_response(
             source.stream_url or source.url, source.credential, networks
         )

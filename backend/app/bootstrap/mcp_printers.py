@@ -17,6 +17,8 @@ from app.db.models import JobPriority, RoutingStrategy
 from app.schemas.feed_assignments import FeedSelection
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
 from app.schemas.print_options import PrintCostBasis
+from app.schemas.print_start import StartAsap, StartRequest
+from app.schemas.printable import PrintableGroup
 
 RecordId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 ReadOnly = ToolAnnotations(read_only_hint=True)
@@ -97,6 +99,70 @@ def register_printer_tools(
 
     _register_print_job_reads(server, request)
 
+    _register_printable_search(server, request)
+    _register_queue_writes(server, request)
+
+    @server.tool(annotations=Write)
+    async def control_print(
+        printer_id: RecordId,
+        job_id: RecordId,
+        action: Literal["pause", "resume", "cancel"],
+    ) -> dict[str, Any]:
+        """Control a specific active print Job. Refresh the queue before acting."""
+        return (
+            await request(
+                "POST",
+                f"printers/{printer_id}/{action}",
+                params={"expected_job_id": job_id},
+            )
+        ).json()
+
+
+def _register_printable_search(
+    server: MCPServer[object], request: Callable[..., Awaitable[Response]]
+) -> None:
+    @server.tool(annotations=ReadOnly)
+    async def find_printable_now(
+        printer_id: RecordId | None = None,
+        within_minutes: Annotated[int, Field(ge=1, le=100_000)] | None = None,
+        query: Annotated[str, Field(max_length=512)] = "",
+        collection: Annotated[str, Field(max_length=512)] | None = None,
+        group: PrintableGroup = PrintableGroup.READY,
+        limit: Annotated[int, Field(ge=1, le=50)] = 10,
+        cursor: Annotated[str, Field(max_length=4096)] | None = None,
+    ) -> dict[str, object]:
+        """Find Models a free printer can start now with its loaded filament. An item with an empty reasons list is ready; otherwise reasons lists what a person must check. Use group='check' for Models with missing facts. Pass next_cursor back to continue, even after an empty page."""
+        params: dict[str, str | int] = {
+            "q": query,
+            "group": group.value,
+            "limit": limit,
+        }
+        if printer_id is not None:
+            params["ready_printer_id"] = printer_id
+        if within_minutes is not None:
+            params["ready_within_s"] = within_minutes * 60
+        if collection is not None:
+            params["collection"] = collection
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = (await request("GET", "models/browse/printable", params=params)).json()
+        return {
+            **page,
+            "items": [
+                {
+                    **item,
+                    "model": {
+                        key: item["model"][key] for key in ("id", "name", "collection")
+                    },
+                }
+                for item in page["items"]
+            ],
+        }
+
+
+def _register_queue_writes(
+    server: MCPServer[object], request: Callable[..., Awaitable[Response]]
+) -> None:
     @server.tool(
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=True
@@ -109,14 +175,16 @@ def register_printer_tools(
         priority: JobPriority = JobPriority.NORMAL,
         plate_index: Annotated[int, Field(ge=0)] | None = None,
         feed_assignment: list[FeedSelection] | None = None,
+        start: StartRequest | None = None,
     ) -> dict[str, Any]:
-        """Queue a sliced revision on a printer. It may start automatically. Bambu multicolor plates on AMS printers require feed_assignment. Reuse the same request UUID on retry."""
+        """Queue a sliced revision on a printer. It may start automatically, and nobody may be there at a time set in start. Omit start to print as soon as possible. Bambu multicolor plates on AMS printers require feed_assignment. Reuse the same request UUID on retry."""
         payload = QueueJobCreate(
             file_id=file_id,
             printer_id=printer_id,
             priority=priority,
             plate_index=plate_index,
             feed_assignment=feed_assignment or [],
+            start=start or StartAsap(),
         )
         reply = await request(
             "POST",
@@ -134,16 +202,18 @@ def register_printer_tools(
         queue_position: Annotated[int, Field(ge=1)] | None = None,
         priority: JobPriority | None = None,
         feed_assignment: list[FeedSelection] | None = None,
+        start: StartRequest | None = None,
     ) -> dict[str, Any]:
-        """Edit routing, priority, queue position or Bambu feed assignments using the Job's latest updated_at value."""
+        """Edit routing, priority, queue position, start time or Bambu feed assignments. A start covers every waiting copy of a batch, and mode asap removes a scheduled one. Use the Job's latest updated_at value."""
         if (
             printer_id is None
             and queue_position is None
             and priority is None
             and feed_assignment is None
+            and start is None
         ):
             raise ToolError(
-                "Provide a printer, priority, queue position or feed assignment."
+                "Provide a printer, priority, queue position, start or feed assignment."
             )
         payload = QueueJobUpdate(
             printer_id=printer_id,
@@ -152,6 +222,7 @@ def register_printer_tools(
             priority=priority,
             expected_updated_at=expected_updated_at,
             feed_assignment=feed_assignment,
+            start=start,
         )
         reply = await request(
             "PATCH",
@@ -169,21 +240,6 @@ def register_printer_tools(
     async def retry_print(job_id: RecordId) -> dict[str, Any]:
         """Requeue an existing failed, retryable print Job. It may start automatically."""
         return (await request("POST", f"fleet/queue/{job_id}/retry")).json()
-
-    @server.tool(annotations=Write)
-    async def control_print(
-        printer_id: RecordId,
-        job_id: RecordId,
-        action: Literal["pause", "resume", "cancel"],
-    ) -> dict[str, Any]:
-        """Control a specific active print Job. Refresh the queue before acting."""
-        return (
-            await request(
-                "POST",
-                f"printers/{printer_id}/{action}",
-                params={"expected_job_id": job_id},
-            )
-        ).json()
 
 
 def _register_print_job_reads(

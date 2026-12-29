@@ -110,6 +110,19 @@ class RestoreHoldReason(StrEnum):
     RESTORED = "restored_from_backup"
 
 
+class StartMode(StrEnum):
+    """When a queued print may start; no mode means as soon as possible."""
+
+    AT_TIME = "at_time"
+    CHEAPEST = "cheapest"
+
+
+class ScheduleHoldReason(StrEnum):
+    """The latest start a person accepted passed before the print could start."""
+
+    WINDOW_MISSED = "start_window_missed"
+
+
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
 
@@ -130,6 +143,25 @@ class FailureCategory(StrEnum):
     FIRMWARE_ERROR = "firmware_error"
     USER_CANCELLED = "user_cancelled"
     UNKNOWN = "unknown"
+
+
+class PrintVerdict(StrEnum):
+    """What a person said about the pieces of a completed print."""
+
+    GOOD = "good"
+    BAD = "bad"
+
+
+class PrintPhotoKind(StrEnum):
+    """Why the printer's camera photographed a print."""
+
+    FINISH = "finish"
+    ALERT = "alert"
+
+
+class PrintPhotoType(StrEnum):
+    JPEG = "image/jpeg"
+    PNG = "image/png"
 
 
 class PrintSpoolRole(StrEnum):
@@ -316,14 +348,20 @@ class JobKind(StrEnum):
     INGESTION_URL_SELECTION = "ingestion.url_selection"
     INGESTION_SAMPLES = "ingestion.samples"
     INGESTION_SCRATCH_CLEANUP = "ingestion.scratch_cleanup"
+    LIBRARY_EXPORT_CLEANUP = "library.export_cleanup"
+    LIBRARY_MULTIPART_EXPORT = "library.multipart_export"
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
     PRINTING_HISTORY_SYNC = "printing.history_sync"
+    PRINTING_FAILURE_WATCH = "printing.failure_watch"
     PRINTING_ENERGY_RETENTION = "printing.energy_retention"
     PRINTING_ENERGY = "printing.energy"
     PRINTING_SETTLE = "printing.settle"
+    PRINTING_SLICER_QUEUE = "printing.slicer_queue"
     PRINTING_BACKFILL = "printing.backfill"
+    PRINTING_DISCOVER = "printing.discover"
+    PRINTING_FINISH_PHOTO = "printing.finish_photo"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
@@ -331,6 +369,7 @@ class JobKind(StrEnum):
     SEARCH_INDEX = "search.index"
     SEARCH_PROJECT = "search.project"
     SEARCH_REPAIR = "search.repair"
+    SHARING_REQUEST_RETENTION = "sharing.request_retention"
     SIMILARITY_ANALYZE = "similarity.analyze"
     SIMILARITY_VERIFY = "similarity.verify"
     SOURCES_SCAN = "sources.scan"
@@ -476,6 +515,7 @@ class NotificationEventType(str, Enum):
     PRINT_COMPLETED = "print_completed"
     PRINT_FAILED = "print_failed"
     PRINT_CANCELLED = "print_cancelled"
+    PRINT_FAILURE_SUSPECTED = "print_failure_suspected"
     PRINTER_OFFLINE = "printer_offline"
     STORAGE_REGRESSION = "storage_regression"
     STORAGE_RECOVERY = "storage_recovery"
@@ -485,6 +525,7 @@ class NotificationEventType(str, Enum):
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
     ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
+    PRINT_REQUEST_RECEIVED = "print_request_received"
 
 
 class NotificationTarget(str, Enum):
@@ -494,6 +535,10 @@ class NotificationTarget(str, Enum):
     DISCORD = "discord"
     TELEGRAM = "telegram"
     NTFY = "ntfy"
+    BARK = "bark"
+    WECOM = "wecom"
+    FEISHU = "feishu"
+    DINGTALK = "dingtalk"
 
 
 class NotificationDeliveryStatus(str, Enum):
@@ -513,6 +558,7 @@ class NotificationFailure(str, Enum):
     RENDER_FAILED = "render_failed"  # the channel's config cannot build a message
     BLOCKED_HOST = "blocked_host"  # the target resolves to a non-public address
     HTTP = "http"  # the receiver answered with a non-2xx status
+    REFUSED = "refused"
     TIMEOUT = "timeout"
     UNREACHABLE = "unreachable"  # the connection could not be opened
     TRANSPORT = "transport"  # any other failure while sending

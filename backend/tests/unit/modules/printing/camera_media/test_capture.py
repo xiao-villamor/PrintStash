@@ -210,3 +210,40 @@ class TestStream:
         assert [part async for part in runtime.stream(target)] == []
         release.set()
         await first.aclose()
+
+
+class TestCameraSlots:
+    @pytest.mark.asyncio
+    async def test_two_runtimes_share_one_capture_per_camera(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def snapshot(*_args: object, **_options: object) -> Frame:
+            entered.set()
+            await release.wait()
+            return image_frame(JPEG)
+
+        monkeypatch.setattr(sources, "snapshot", snapshot)
+        slots = capture.CameraSlots()
+        target = _target()
+        viewed = asyncio.create_task(capture.CameraCapture(slots).frame(target))
+        await happens(entered, "the capture to reach the camera")
+
+        with pytest.raises(CameraUnavailable, match="camera_busy"):
+            await capture.CameraCapture(slots).frame(target, fresh=True)
+        release.set()
+        assert (await viewed).data == JPEG
+
+    @pytest.mark.asyncio
+    async def test_background_captures_never_reuse_a_gateway_stream(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        names = _snapshots(monkeypatch, image_frame(JPEG), image_frame(JPEG))
+        target = _target(CameraKind.GATEWAY)
+
+        await capture.CameraCapture().frame(target)
+        await capture.CameraCapture(stream_suffix="-job").frame(target)
+
+        assert names == [target.name, f"{target.name}-job"]

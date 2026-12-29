@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
+from printstash_core.printers.bambu_families import StartBlock
+from printstash_core.printers.bambu_start_options import StartOption
 from printstash_core.printers.catalog import SETUP_OPTIONS
 from printstash_core.printers.creality_lan import creality_address
 from printstash_core.printers.monitoring import monitor_address
@@ -25,13 +27,16 @@ from app.db.models import (
     PrinterStatus,
     PrintJobState,
     RoutingStrategy,
+    StartMode,
 )
 from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
 from app.schemas.instants import UtcInstant
 from app.schemas.materials import CompatibilityConfirmation
+from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
+from app.schemas.start_options import StartOptions
 
 
 def validate_remote_filename_value(value: Optional[str]) -> Optional[str]:
@@ -219,12 +224,30 @@ class PrinterCreate(PrinterConnectionFields):
     provider_material_sync_enabled: bool = True
     operator_release_required: bool = False
     cost_profile_id: int | None = Field(default=None, gt=0)
+    octoprint_key_request: str | None = Field(
+        default=None,
+        max_length=64,
+        description="An allowed OctoPrint key request, in place of octoprint_api_key",
+    )
 
     @model_validator(mode="after")
     def validate_provider_fields(self) -> "PrinterCreate":
-        if error := printer_connection_error(self):
+        error = printer_connection_error(self)
+        if self.octoprint_key_request is not None:
+            if self.provider != PrinterProvider.OCTOPRINT or self.octoprint_api_key:
+                raise ValueError("octoprint_key_request_not_applicable")
+            if error == "octoprint_api_key_required":
+                return self
+        if error:
             raise ValueError(error)
         return self
+
+
+class PrinterConnectionTest(BaseModel):
+    """Whether a printer answered. ``code`` names the first step that failed."""
+
+    ok: bool
+    code: str | None
 
 
 def printer_connection_error(printer: PrinterCreate | Printer) -> str | None:
@@ -339,6 +362,8 @@ class PrinterRead(EditingBase):
     model_name: Optional[str] = None
     detected_model: Optional[str] = None
     capabilities: PrinterCapabilities
+    start_block: StartBlock | None = None
+    start_options: list[StartOption] = Field(default_factory=list)
     access: PrinterAccess
     notes: Optional[str] = None
     group: Optional[str] = None
@@ -374,6 +399,7 @@ class SendToPrinter(SpoolPlanRequest):
 
     model_config = ConfigDict(extra="forbid")
 
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     start_print: bool = False
@@ -392,6 +418,7 @@ class StartPrinterFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     remote_filename: str = Field(min_length=1, max_length=512)
+    start_options: StartOptions = Field(default_factory=dict)
     file_id: Optional[int] = Field(default=None, gt=0)
 
     @field_validator("remote_filename")
@@ -534,6 +561,9 @@ class PrintJobRead(BaseModel):
     queue_position: int
     provider_job_id: Optional[str]
     hold_reason: str | None = None
+    start_mode: StartMode | None = None
+    scheduled_start_at: Optional[UtcInstant] = None
+    latest_start_at: Optional[UtcInstant] = None
     # Fleet can explain a pause without exposing the administrator's inventory.
     stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
@@ -554,6 +584,9 @@ class PrintJobRead(BaseModel):
     operator_decided_at: Optional[UtcInstant] = None
     spool_id: Optional[int]
     spool_name: Optional[str]
+    finish_photo_id: int | None = None
+    review: PrintReviewRead | None = None
+    can_review: bool = False
     started_at: Optional[UtcInstant]
     finished_at: Optional[UtcInstant]
     created_at: UtcInstant

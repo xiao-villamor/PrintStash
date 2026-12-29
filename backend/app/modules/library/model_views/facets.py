@@ -19,6 +19,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.analytics.print_facts import print_outcome
 from app.schemas.models import (
     FacetValueRead,
     ModelFacetsRead,
@@ -99,10 +100,11 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
         .cte("facet_metadata")
     )
     jobs = (
-        select(PrintJob.model_id, PrintJob.state)
+        select(PrintJob.model_id, print_outcome().label("state"))
         .join(filtered, filtered.c.id == PrintJob.model_id)
         .where(*print_job_predicates(filters))
         .cte("facet_jobs")
+        .prefix_with("MATERIALIZED")
     )
 
     def grouped_branch(facet: str, value, model_id, *, where=()):

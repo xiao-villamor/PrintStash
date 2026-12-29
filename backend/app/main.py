@@ -22,6 +22,7 @@ from app.api.errors import (
     operation_error_response,
     storage_access_response,
 )
+from app.api.slicer import router as slicer_router
 from app.api.v1 import api_router
 from app.api.validation import PrintStashAPI, redacts_validation
 from app.api.vault_generation import VaultGenerationMiddleware
@@ -52,7 +53,7 @@ from app.modules.administration.audit import (
     clear_audit_context,
     set_audit_context,
 )
-from app.modules.printing.camera_media.capture import CameraCapture
+from app.modules.printing.camera_media.capture import PROCESS_SLOTS, CameraCapture
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.access_errors import StorageAccessError
 
@@ -82,7 +83,7 @@ app = PrintStashAPI(
 )
 
 
-app.state.camera_capture = CameraCapture()
+app.state.camera_capture = CameraCapture(PROCESS_SLOTS)
 app.add_exception_handler(OperationError, operation_error_response)
 app.add_exception_handler(ExternalRootBindingError, external_root_binding_response)
 app.add_exception_handler(StorageAccessError, storage_access_response)
@@ -269,6 +270,7 @@ async def log_requests(request: Request, call_next):
 
 
 app.include_router(api_router)
+app.include_router(slicer_router)
 
 
 def _refresh_printer_gauge() -> None:

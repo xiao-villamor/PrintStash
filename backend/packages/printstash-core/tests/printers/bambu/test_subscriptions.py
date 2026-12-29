@@ -39,6 +39,7 @@ from .conftest import (
     REQUEST_TOPIC,
     SERIAL,
     ScriptedMqttClient,
+    collector,
     make_client,
 )
 
@@ -51,13 +52,6 @@ PROJECT_REPORT = {
         "subtask_name": "Benchy",
     }
 }
-
-
-def collector(into: list[dict[str, Any]]) -> Any:
-    async def on_status(status: dict[str, Any]) -> None:
-        into.append(status)
-
-    return on_status
 
 
 class TestSubscribeStatus:
@@ -97,7 +91,7 @@ class TestSubscribeStatus:
 
         # Bambu sends nothing to a fresh subscriber until asked. Without the
         # `pushall`, the printer reads as online and permanently blank.
-        assert wire.calls[:4] == [
+        assert wire.calls[:5] == [
             ("connect", HOST, 8883, 30),
             ("subscribe", REPORT_TOPIC, 1),
             (
@@ -111,6 +105,13 @@ class TestSubscribeStatus:
                         "push_target": 1,
                     }
                 },
+                1,
+                False,
+            ),
+            (
+                "publish",
+                REQUEST_TOPIC,
+                {"info": {"sequence_id": "push-id", "command": "get_version"}},
                 1,
                 False,
             ),
@@ -277,7 +278,7 @@ class TestSubscribeStatus:
 
         # The live session runs for days; an impersonating LAN device would
         # otherwise receive this printer's access code for all of them.
-        assert error.value.code == "provider_authentication_failed"
+        assert error.value.code == "bambu_serial_mismatch"
         assert wire.calls[-2:] == [("disconnect",), ("loop_stop",)]
 
 

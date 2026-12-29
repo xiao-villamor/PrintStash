@@ -531,6 +531,10 @@ class StorageBackend(ABC):
         """Key for a normalized Multipart Model cover uploaded by its user."""
 
     @abstractmethod
+    def print_photo_key(self, job_id: int, name: str) -> str:
+        """Key for a camera photo of a print, with a server-generated name."""
+
+    @abstractmethod
     @abstractmethod
     def exists(self, key: str) -> bool: ...
 
@@ -821,6 +825,10 @@ class UnavailableStorageBackend(StorageBackend):
 
     def multipart_model_cover_key(self, multipart_model_id: int, name: str) -> str:
         del multipart_model_id, name
+        return self._fail()
+
+    def print_photo_key(self, job_id: int, name: str) -> str:
+        del job_id, name
         return self._fail()
 
     def exists(self, key: str) -> bool:

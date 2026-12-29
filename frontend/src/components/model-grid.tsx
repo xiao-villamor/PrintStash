@@ -1,11 +1,9 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { FolderArchives } from "@/components/folder-archives";
-import { LibraryCollectionsRegion } from "@/components/library-collections-region";
 import { ModelGalleryDrag } from "@/components/model-gallery-drag";
 import { ModelMoveReview } from "@/components/model-move-review";
-import { NewCollectionCard, NewCollectionPlaceholder } from "@/components/new-collection-card";
 import { Localized } from "@/components/ui/localized";
 import { useSavedViews } from "@/features/library/saved-views";
 import { useLibraryThumbnails } from "@/features/library/thumbnails";
@@ -13,7 +11,7 @@ import { useI18n } from "@/lib/i18n";
 import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useThumbnailArrivals } from "@/lib/use-thumbnail-arrivals";
 import { cn } from "@/lib/utils";
-import type { ModelListItem, PrinterRead, TagRead } from "@/types";
+import type { CollectionRead, ModelListItem, PrinterRead, TagRead } from "@/types";
 import { activeLibraryFilters } from "./library-browser/active-library-filters";
 import { LibraryActiveFilters } from "./library-browser/library-active-filters";
 import { LibraryBatchActions } from "./library-browser/library-batch-actions";
@@ -33,17 +31,16 @@ import { LibraryInspectorPane } from "./library-browser/library-inspector-pane";
 import { LibraryModelGrid } from "./library-browser/library-model-grid";
 import { NewMultipartDialog } from "./library-browser/library-multipart-draft";
 import { LibraryFilterDrawer, LibraryTreePane } from "./library-browser/library-navigation-panes";
+import { LibraryCollectionShare } from "./library-browser/library-collection-share";
+import { LibraryFolderRegion } from "./library-browser/library-folder-region";
 import { NewCollectionDialog } from "./library-browser/library-new-collection";
 import { LibraryNotices } from "./library-browser/library-notices";
 import { LibraryPagination } from "./library-browser/library-pagination";
 import { SaveLibraryViewDialog } from "./library-browser/library-saved-views";
+import { LibraryReadyResults } from "./library-browser/library-ready-results";
 import { LibraryScroller } from "./library-browser/library-scroller";
 import { LibrarySelectionBar } from "./library-browser/library-selection-bar";
 import { ModelGridSkeleton } from "./library-browser/library-skeletons";
-import {
-  Subcollections,
-  SubcollectionsPlaceholder,
-} from "./library-browser/library-subcollections";
 import { LibraryTagDialogs } from "./library-browser/library-tag-editors";
 import {
   CollectionOverviewToolbar,
@@ -52,10 +49,7 @@ import {
   LibraryToolbar,
 } from "./library-browser/library-toolbar";
 import { LibraryUploadDialog } from "./library-browser/library-upload";
-import {
-  COLLECTION_NAME_LIMIT,
-  useCollectionCreation,
-} from "./library-browser/use-collection-creation";
+import { useCollectionCreation } from "./library-browser/use-collection-creation";
 import { useLibraryAccess } from "./library-browser/use-library-access";
 import { useLibraryAddress } from "./library-browser/use-library-address";
 import { useLibraryArrivals } from "./library-browser/use-library-arrivals";
@@ -75,6 +69,7 @@ import { useLibraryModelCards } from "./library-browser/use-library-model-cards"
 import { useLibraryNavigation } from "./library-browser/use-library-navigation";
 import { useLibraryPages, useLibraryScope } from "./library-browser/use-library-pages";
 import { useLibraryReader } from "./library-browser/use-library-reader";
+import { useLibraryReady } from "./library-browser/use-library-ready";
 import { useLibraryResult } from "./library-browser/use-library-result";
 import { useLibrarySavedViews } from "./library-browser/use-library-saved-views";
 import { useLibrarySelection } from "./library-browser/use-library-selection";
@@ -110,6 +105,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const scope = useLibraryScope(address);
   const facets = useLibraryFacets(scope, catalogs.enabled);
   const pages = useLibraryPages(address, destination, scope);
+  const printable = useLibraryReady(address);
   const statusCounts = useLibraryStatusCounts(address, scope, pages, {
     facets,
     enabled: catalogs.enabled,
@@ -142,18 +138,25 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   useCanonicalAddress(address, destination, upload.rejected);
   const inspection = useLibraryInspection(result, address.section, surface.content);
   const openTreeModel = useLibraryTreeReveal(address, pages, result, surface, inspection);
-  useLibraryShortcuts(surface.content, inspection, selection, reader.isAuthenticated);
+  useLibraryShortcuts(
+    surface.content,
+    inspection,
+    selection,
+    reader.isAuthenticated && !printable.active,
+  );
   const treeCommands = useLibraryTreeCommands(reader, result);
   const savedViews = useLibrarySavedViews(savedViewReads, address, selection, reader.isAdmin);
   const creation = useCollectionCreation(reader, address, destination, access);
   const multipart = useMultipartDraft(destination.collection, result.href);
   const tagEditors = useLibraryTagEditors();
+  const [sharing, setSharing] = useState<CollectionRead | null>(null);
   const collectionCards = useCollectionCards(
     reader,
     result,
     navigation,
     selection,
     access.canUpload ? treeCommands.moveModel : undefined,
+    setSharing,
   );
   const modelCards = useLibraryModelCards(result, selection, inspection, tagEditors, {
     tags: catalogs.tags,
@@ -198,6 +201,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       menu={menu}
       canCreate={access.editsFolder}
       onNewMultipart={() => multipart.start()}
+      onShare={
+        result.collection && reader.canEdit(result.collection)
+          ? () => setSharing(result.collection)
+          : undefined
+      }
     />
   );
   const nothingListed =
@@ -207,6 +215,16 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     if (result.loading || result.modelsPending)
       return (
         <ModelGridSkeleton compact={surface.compact} onCapacityChange={folders.receiveCapacity} />
+      );
+    if (printable.active)
+      return (
+        <LibraryReadyResults
+          reads={printable}
+          surface={surface}
+          inspection={inspection}
+          cards={modelCards}
+          onShowAll={() => navigation.changeReady(null)}
+        />
       );
     if ((result.error && snapshot === null) || overview) return null;
     if (nothingListed)
@@ -261,7 +279,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           reader={reader}
           savedViews={savedViews}
         />
-        <LibraryFind models={listing.models} available={browsing} surface={surface} />
+        <LibraryFind
+          models={listing.models}
+          available={browsing && !printable.active}
+          surface={surface}
+        />
         <LibraryScroller
           surface={surface}
           inspection={inspection}
@@ -340,43 +362,18 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   />
                 </div>
               )}
-              <LibraryCollectionsRegion
+              <LibraryFolderRegion
+                hidden={printable.active}
                 followingContent={modelsRegion}
-                present={
-                  layout.reservedCollections > 0 ||
-                  (!result.loading && listing.collections.length > 0)
-                }
-                enabled={snapshot !== null && !overview}
-              >
-                {layout.reservedCollections > 0 && (
-                  <SubcollectionsPlaceholder
-                    surface={surface}
-                    layout={layout}
-                    path={address.collection}
-                    freezeTracks={inspection.open}
-                  />
-                )}
-                {!result.loading && listing.collections.length > 0 && (
-                  <Subcollections
-                    surface={surface}
-                    result={result}
-                    layout={layout}
-                    cards={collectionCards}
-                    arrivals={arrivals}
-                    createCard={
-                      access.canCreateCollection && layout.parentPath === address.collection ? (
-                        <NewCollectionCard
-                          maxLength={COLLECTION_NAME_LIMIT}
-                          onCreate={creation.create}
-                        />
-                      ) : (
-                        <NewCollectionPlaceholder />
-                      )
-                    }
-                    freezeTracks={inspection.open}
-                  />
-                )}
-              </LibraryCollectionsRegion>
+                surface={surface}
+                result={result}
+                layout={layout}
+                cards={collectionCards}
+                arrivals={arrivals}
+                address={address}
+                creation={access.canCreateCollection ? creation : null}
+                freezeTracks={inspection.open}
+              />
               {snapshot !== null &&
                 address.searchQuery === undefined &&
                 !address.hasActiveFilters && (
@@ -393,9 +390,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   <div className="library-model-toolbar-wrap px-4 sm:px-6">
                     <LibraryToolbar
                       address={address}
-                      status={{ ...statusCounts(result.total), onIntent: catalogs.request }}
+                      status={{
+                        ...statusCounts(printable.active ? undefined : result.total),
+                        onIntent: catalogs.request,
+                      }}
                       scope={{
-                        showsScopeToggle: layout.showsScopeToggle,
+                        showsScopeToggle: layout.showsScopeToggle && !printable.active,
                         includesSubfolders: pages.includeSubfolders,
                         disabled: result.loading,
                       }}
@@ -417,6 +417,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           canWrite={reader.isAuthenticated}
         />
         <CollectionCoverDialog cards={collectionCards} refresh={result.refresh} />
+        <LibraryCollectionShare collection={sharing} onClose={() => setSharing(null)} />
         <LibraryBatchActions
           selection={selection}
           result={result}

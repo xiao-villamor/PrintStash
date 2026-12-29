@@ -257,6 +257,12 @@ class TestLocalKeyDerivation:
                 "multipart-covers/5/cover.webp",
                 id="multipart-model-cover",
             ),
+            pytest.param(
+                lambda backend: backend.print_photo_key(6, "photo.jpg"),
+                "thumb",
+                "print-photos/6/photo.jpg",
+                id="print-photo",
+            ),
         ],
     )
     def test_puts_each_object_kind_under_the_expected_root(

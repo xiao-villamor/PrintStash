@@ -17,6 +17,8 @@ import {
   Palette,
   PlugZap,
   Puzzle,
+  Radar,
+  ScanEye,
   Search,
   Server,
   ShieldCheck,
@@ -64,7 +66,9 @@ import { Localized } from "@/components/ui/localized";
 import { PageHeader } from "@/components/ui/page-header";
 import { TabBar } from "@/components/ui/tabs";
 import { useSettingsFrame } from "@/components/use-settings-frame";
+import { PrinterDiscoverySettings } from "@/features/printers/discovery";
 import { EnergyConnectionsPanel } from "@/features/printers/energy";
+import { FailureDetectorSettings } from "@/features/printers/failure-alerts";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale, type MessageKey } from "@/lib/i18n";
 import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
@@ -93,6 +97,8 @@ const SECTION_ICONS = {
   previews: Images,
   "ai-search": Search,
   energy: PlugZap,
+  "printer-discovery": Radar,
+  "failure-alerts": ScanEye,
   spoolman: FilamentSpool,
   notifications: Bell,
   design: Palette,
@@ -115,6 +121,8 @@ const SECTION_KEYWORDS = {
   previews: "settings.keywords.previews",
   "ai-search": "settings.keywords.aiSearch",
   energy: "settings.keywords.energy",
+  "printer-discovery": "printerDiscovery.keywords",
+  "failure-alerts": "failureAlerts.keywords",
   spoolman: "settings.keywords.spoolman",
   notifications: "settings.keywords.notifications",
   design: "settings.keywords.design",
@@ -127,7 +135,10 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: ListedSection[] }[] = [
   { labelKey: "Vault", ids: ["overview", "storage", "backup", "remote-storage", "maintenance"] },
   { labelKey: "Access", ids: ["access", "api", "sso"] },
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search"] },
-  { labelKey: "Integrations", ids: ["energy", "spoolman", "notifications"] },
+  {
+    labelKey: "Integrations",
+    ids: ["energy", "printer-discovery", "failure-alerts", "spoolman", "notifications"],
+  },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
 ];
@@ -155,6 +166,8 @@ const SETTINGS_SUBTITLES = {
   notifications: "settings.subtitle.notifications",
   sso: "settings.subtitle.sso",
   energy: "energy.settingsHint",
+  "printer-discovery": "printerDiscovery.subtitle",
+  "failure-alerts": "failureAlerts.hint",
   spoolman: "settings.subtitle.spoolman",
   design: "settings.subtitle.design",
   previews: "settings.subtitle.previews",
@@ -409,6 +422,9 @@ function SettingsSections() {
             {activeSection === "sso" && superuser && <OidcSettingsCard />}
 
             {activeSection === "energy" && superuser && <EnergyConnectionsPanel />}
+
+            {activeSection === "printer-discovery" && superuser && <PrinterDiscoverySettings />}
+            {activeSection === "failure-alerts" && superuser && <FailureDetectorSettings />}
 
             {activeSection === "spoolman" && (
               <div className="space-y-6">

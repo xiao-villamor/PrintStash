@@ -79,10 +79,11 @@ export const SHARED_PRINTER_CONTRACT = {
         "live_status",
         "upload",
         "list_files",
+        "delete_file",
         "material_state"
       ],
       "supportNotes": [
-        "File deletion, raw G-code controls, and measured filament consumption are unavailable."
+        "Raw G-code controls and measured filament consumption are unavailable."
       ],
       "requiresReadyBeforeSend": true,
       "refusesStartOverPrint": false,

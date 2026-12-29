@@ -45,8 +45,10 @@ from printstash_core.printers import (
     TuningControl,
     UltiMakerConfig,
 )
+from printstash_core.printers.bambu_families import family_of
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS, SETUP_OPTIONS
 from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core.printers.dialing import use_local_names
 from printstash_core.printers.duet import DuetClient
 from printstash_core.printers.flashforge import FlashForgeClient
 from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
@@ -56,6 +58,7 @@ from printstash_core.printers.ultimaker import UltiMakerClient
 from pydantic import JsonValue
 
 from app.db.models import Printer, PrinterProvider
+from app.modules.printing import local_names
 from app.modules.printing.bambu_adapter import BambuLanProvider
 from app.modules.printing.elegoo_centauri import (
     ElegooCentauriClient,
@@ -65,6 +68,8 @@ from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.native_dispatch import authorization, effective_capabilities
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
+
+use_local_names(local_names.find)
 
 # Provider method -> capability required before an adapter may perform I/O.
 _METHOD_CAPABILITY: dict[str, Capability] = {
@@ -851,14 +856,6 @@ def build_provider_registry() -> PrinterProviderRegistry:
     return PrinterProviderRegistry(PROVIDERS)
 
 
-_BAMBU_SERIAL_MODEL_PREFIXES: dict[str, str] = {
-    "00M": "Bambu Lab P1P",
-    "01S": "Bambu Lab X1",
-    "01P": "Bambu Lab X1 Carbon",
-    "030": "Bambu Lab A1 mini",
-    "039": "Bambu Lab A1",
-}
-
 _PROVIDER_VARIANT_MODEL_NAMES = {
     option.variant: option.label for option in SETUP_OPTIONS if option.variant
 }
@@ -868,7 +865,8 @@ def detect_printer_model(printer: Printer) -> Optional[str]:
     if printer.provider_variant in _PROVIDER_VARIANT_MODEL_NAMES:
         return _PROVIDER_VARIANT_MODEL_NAMES[printer.provider_variant]
     if printer.provider == PrinterProvider.BAMBU_LAN and printer.bambu_serial:
-        return _BAMBU_SERIAL_MODEL_PREFIXES.get(printer.bambu_serial[:3].upper())
+        family = family_of(printer.bambu_serial)
+        return None if family is None else family.name
     return None
 
 

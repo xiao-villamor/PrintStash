@@ -18,6 +18,7 @@ import {
   buildPrintSettingRows,
   normalizeRecommendedGcodeFiles,
   revisionStatusLabel,
+  sourceProviderName,
 } from "../presentation";
 
 describe("normalizeRecommendedGcodeFiles", () => {
@@ -49,6 +50,15 @@ describe("revisionStatusLabel", () => {
       expect(revisionStatusLabel("archived")).toBe(archived);
     },
   );
+});
+
+describe("sourceProviderName", () => {
+  it.each([
+    ["makerworld", "MakerWorld"],
+    ["makerworld_cn", "MakerWorld China"],
+  ])("tells the %s site apart", (provider, name) => {
+    expect(sourceProviderName(provider)).toBe(name);
+  });
 });
 
 describe("resin print settings", () => {

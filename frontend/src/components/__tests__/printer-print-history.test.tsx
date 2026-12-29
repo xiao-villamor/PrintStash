@@ -57,6 +57,9 @@ function renderHistory(routes: RouteTable = {}) {
               failure_category: null,
               occurred_at: "2026-01-30T10:00:00Z",
               cost: null,
+              finish_photo_id: null,
+              review: null,
+              can_review: false,
             },
           ],
           has_more: false,
@@ -109,6 +112,39 @@ describe("PrinterPrintHistory", () => {
     renderHistory({ [CAUSES]: json({ status: "unavailable", reason: "disabled" }) });
 
     expect(await screen.findByText("Failure causes need print analytics.")).toBeVisible();
+  });
+
+  it("edits the cause of a bad print through its answer", async () => {
+    renderHistory({
+      [`GET ${HISTORY}/jobs`]: json({
+        items: [
+          {
+            id: 9,
+            filename: "Clip.gcode",
+            state: "completed",
+            revision: revision(2, "Clip"),
+            failure_category: "clog",
+            occurred_at: "2026-01-30T10:00:00Z",
+            cost: null,
+            finish_photo_id: 12,
+            review: {
+              verdict: "bad",
+              failure_category: "clog",
+              reviewed_at: "2026-01-30T11:00:00Z",
+            },
+            can_review: true,
+          },
+        ],
+        has_more: false,
+      }),
+    });
+
+    const table = within(await screen.findByRole("table", { name: "Print jobs" }));
+    expect(
+      table.getByRole("button", { name: "Edit answer: Came out badly · Nozzle clog" }),
+    ).toBeVisible();
+    expect(table.queryByRole("button", { name: /^Edit failure category/ })).toBeNull();
+    expect(table.getByRole("button", { name: "Open the photo of Clip.gcode" })).toBeVisible();
   });
 
   it("narrows the jobs to one revision until the filter is cleared", async () => {

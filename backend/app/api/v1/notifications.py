@@ -46,6 +46,7 @@ class ChannelCreate(BaseModel):
     events: List[str] = Field(default_factory=list)
     printer_ids: Optional[List[int]] = None
     enabled: bool = True
+    include_photo: bool = True
 
 
 class ChannelUpdate(BaseModel):
@@ -56,6 +57,7 @@ class ChannelUpdate(BaseModel):
     events: Optional[List[str]] = None
     printer_ids: Optional[List[int]] = None
     enabled: Optional[bool] = None
+    include_photo: Optional[bool] = None
 
 
 class ChannelRead(EditingBase):
@@ -63,6 +65,7 @@ class ChannelRead(EditingBase):
     name: str
     target: NotificationTarget
     enabled: bool
+    include_photo: bool
     config: Dict[str, Any]
     config_flags: Dict[str, bool]
     events: List[str]
@@ -158,6 +161,7 @@ def create_channel(
             events=body.events,
             printer_ids=body.printer_ids,
             enabled=body.enabled,
+            include_photo=body.include_photo,
         )
     except notifications.NotificationConfigError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
@@ -193,6 +197,7 @@ def update_channel(
             printer_ids=body.printer_ids,
             printer_ids_set="printer_ids" in fields,
             enabled=body.enabled,
+            include_photo=body.include_photo,
             commit=False,
         )
     except notifications.NotificationConfigError as exc:

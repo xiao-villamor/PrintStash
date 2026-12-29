@@ -2,6 +2,7 @@ import { memo, useCallback } from "react";
 
 import { PrinterSettings } from "@/components/printer-settings/printer-settings";
 import { CameraSettings } from "@/features/printers/cameras";
+import { PrinterFailureAlertSettings } from "@/features/printers/failure-alerts";
 import type { PrinterRead } from "@/types";
 import type { PrinterCameras } from "./use-printer-cameras";
 import type { PrinterTabs } from "./use-printer-tabs";
@@ -39,6 +40,11 @@ export function PrinterSettingsTab({
       {active === "settings" && catalog && canManage && (
         <div id="camera-settings" className="max-w-4xl">
           <CameraSettings printer={printer.id} provider={printer.provider} catalog={catalog} />
+        </div>
+      )}
+      {active === "settings" && printer.access.can_admin && (
+        <div className="max-w-4xl">
+          <PrinterFailureAlertSettings printer={printer.id} />
         </div>
       )}
     </>

@@ -31,7 +31,9 @@ function catalog(override: Partial<CameraCatalog> = {}): CameraCatalog {
     role: "manage",
     can_configure_source: true,
     gateway_configured: false,
+    chamber_available: false,
     sources_enabled: true,
+    photo_on_finish: true,
     cameras: [bed],
     ...override,
   };
@@ -84,6 +86,49 @@ describe("CameraSettings", () => {
     const dialog = screen.getByRole("dialog", { name: "Edit camera" });
     expect(within(dialog).getByRole("radio", { name: "Keep saved credentials" })).toBeChecked();
     expect(within(dialog).getByRole("checkbox", { name: "Primary camera" })).toBeChecked();
+  });
+
+  describe("photo when a print ends", () => {
+    it("is turned off for this printer", async () => {
+      const app = renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: { "PUT /api/v1/printers/3/cameras/finish-photo": json(null, 204) },
+      });
+      const photo = screen.getByRole("switch", { name: "Photo when a print ends" });
+      expect(photo).toBeChecked();
+
+      await userEvent.click(photo);
+
+      await waitFor(() =>
+        expect(app.requestsWithMethod("PUT")).toEqual([
+          expect.objectContaining({
+            url: "/api/v1/printers/3/cameras/finish-photo",
+            body: '{"enabled":false}',
+          }),
+        ]),
+      );
+    });
+
+    it("is not offered without a camera", () => {
+      renderApp(<CameraSettings printer={3} catalog={catalog({ cameras: [] })} />);
+
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    });
+
+    it("reports a change the server refused", async () => {
+      renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: {
+          "PUT /api/v1/printers/3/cameras/finish-photo": json(
+            { detail: "camera_permission_denied" },
+            403,
+          ),
+        },
+      });
+
+      await userEvent.click(screen.getByRole("switch", { name: "Photo when a print ends" }));
+
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.getByRole("switch", { name: "Photo when a print ends" })).toBeChecked();
+    });
   });
 
   describe("listing", () => {
@@ -203,8 +248,21 @@ describe("CameraSettings", () => {
       });
     });
 
-    it("explains the busy Bambu chamber without asking for a URL", async () => {
+    it("does not offer the chamber camera on a model that has none", async () => {
       renderApp(<CameraSettings printer={3} provider="bambu_lan" catalog={catalog()} />);
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      expect(within(dialog).queryByRole("radio", { name: "Bambu chamber camera" })).toBeNull();
+    });
+
+    it("explains the busy Bambu chamber without asking for a URL", async () => {
+      renderApp(
+        <CameraSettings
+          printer={3}
+          provider="bambu_lan"
+          catalog={catalog({ chamber_available: true })}
+        />,
+      );
       await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
       const dialog = screen.getByRole("dialog", { name: "Add camera" });
       await userEvent.click(within(dialog).getByRole("radio", { name: "Bambu chamber camera" }));

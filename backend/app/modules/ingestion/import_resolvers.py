@@ -384,6 +384,7 @@ def publication_identity(url: str) -> tuple[str, str] | None:
     extractors = {
         "printables": _resolver_rules.printables_id,
         "makerworld": _resolver_rules.makerworld_id,
+        "makerworld_cn": _resolver_rules.makerworld_id,
         "thingiverse": _resolver_rules.thingiverse_id,
     }
     if provider in extractors:
@@ -782,7 +783,7 @@ async def resolve_page_url(
     try:
         if kind == "printables":
             resolved = await _resolve_printables(url)
-        elif kind == "makerworld":
+        elif kind in {"makerworld", "makerworld_cn"}:
             raise ImportError_("makerworld_extension_required")
         else:
             # Thingiverse metadata and file choices are browser-visible only.

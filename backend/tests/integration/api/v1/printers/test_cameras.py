@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.core.config import _overlay
-from app.db.models import PrinterRole, User
+from app.db.models import PrinterProvider, PrinterRole, User
 from app.modules.printing.camera_media import network
 from tests.factories import build_printer
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
@@ -404,6 +404,49 @@ class TestPrinterCameras:
         assert registration.url.host == frame.url.host == "127.0.0.1"
         assert registration.url.params["src"] == "rtsp://192.168.10.5:554/live"
         assert frame.url.path == "/api/frame.jpeg"
+
+    def test_the_camera_of_an_x1_is_read_with_the_saved_connection(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        printer = build_printer(
+            db_session,
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_host="192.168.10.5",
+            bambu_serial="00M00A000000001",
+            bambu_access_code="31415926",
+        )
+        requests: list[httpx.Request] = []
+
+        async def gateway(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, stream=FrameBytes(b"\xff\xd8\xffx1\xff\xd9"))
+            return httpx.Response(200)
+
+        monkeypatch.setitem(_overlay, "camera_gateway_url", "http://127.0.0.1:1984")
+        monkeypatch.setattr(
+            network, "pinned_transport", lambda _: httpx.MockTransport(gateway)
+        )
+        base = f"/api/v1/printers/{printer.id}/cameras"
+        added = client.post(
+            base,
+            headers=auth_headers,
+            json={"name": "Inside", "kind": "bambu_chamber", "is_primary": True},
+        )
+        shown = client.get(
+            f"{base}/{added.json()['id']}/snapshot", headers=auth_headers
+        )
+
+        assert (added.status_code, added.json()["can_live"]) == (201, True)
+        assert shown.content == b"\xff\xd8\xffx1\xff\xd9"
+        assert requests[0].url.params["src"] == (
+            "rtspx://bblp:31415926@192.168.10.5:322/streaming/live/1"
+        )
+        assert "31415926" not in added.text
 
     def test_gateway_source_stays_within_the_lan_policy(
         self,

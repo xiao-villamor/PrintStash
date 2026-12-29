@@ -39,6 +39,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.volume_metadata import read_volume
+from app.modules.analytics.print_facts import print_outcome
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import rbac
@@ -58,7 +59,7 @@ from app.schemas.models import (
     ModelPrinterPresenceRead,
     PrintSummaryRead,
 )
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 
 from .extensions import similarity_summaries
 from .viewer_meshes import viewer_mesh_urls
@@ -90,7 +91,7 @@ def metadata_read(
         except TypeError, ValueError:
             parsed_context = None
         try:
-            data["native_context"] = OrcaNativeContext.model_validate(parsed_context)
+            data["native_context"] = StoredNativeContext.model_validate(parsed_context)
         except ValidationError:
             data["native_context"] = None
     if profiles is None:
@@ -318,13 +319,11 @@ def _list_related_queries():
         ),
         ModelSelect[int, int, int, datetime | None, float | None, float | None](
             col(PrintJob.model_id),
-            func.sum(
-                case((col(PrintJob.state) == PrintJobState.COMPLETED, 1), else_=0)
-            ),
+            func.sum(case((print_outcome() == PrintJobState.COMPLETED, 1), else_=0)),
             func.sum(
                 case(
                     (
-                        col(PrintJob.state).in_(
+                        print_outcome().in_(
                             [PrintJobState.COMPLETED, PrintJobState.FAILED]
                         ),
                         1,

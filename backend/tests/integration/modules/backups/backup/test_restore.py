@@ -15,7 +15,13 @@ from sqlmodel import Session, col, delete, select
 
 from app.bootstrap import work
 from app.db.migrate import OrphanSchemaError, schema_is_current
-from app.db.models import AuditLog, LibraryRevision, Model, RestoreMarker
+from app.db.models import (
+    AuditLog,
+    LibraryRevision,
+    Model,
+    PrintPhoto,
+    RestoreMarker,
+)
 from app.modules.administration import audit
 from app.modules.analytics.telemetry_archive import ARTIFACT
 from app.modules.backups.backup import (
@@ -29,7 +35,7 @@ from app.modules.backups.backup import (
 from app.modules.library.model_views.browse import revision
 from app.modules.storage.storage_backend.contracts import UnavailableStorageBackend
 from app.modules.storage.storage_backend.local import LocalStorageBackend
-from app.modules.storage.storage_backend.runtime import bind_backend
+from app.modules.storage.storage_backend.runtime import bind_backend, get_backend
 from app.runtime.maintenance import (
     RestoreConflictError,
     hold_restore_maintenance,
@@ -37,8 +43,11 @@ from app.runtime.maintenance import (
 )
 from tests.factories import (
     build_document,
+    build_file,
     build_model,
     build_multipart_model,
+    build_print_job,
+    build_stored_print_photo,
     publish_source_cover,
 )
 from tests.integration._backup_harness import (
@@ -561,6 +570,26 @@ class TestArchiveWithoutRevision:
             restore.restore_backup(backup_id)
 
         assert read_model_names(backup_env) == ["Bracket", "Later"]
+
+
+class TestPrintPhotoRestore:
+    def test_restores_the_photos_of_a_print(self, backup_env: BackupEnv) -> None:
+        with backup_env.new_session() as session:
+            job = build_print_job(
+                session, build_file(session, build_model(session), external=True)
+            )
+            photo = build_stored_print_photo(session, get_backend(), job)
+            key = get_backend().print_photo_key(photo.job_id, photo.filename)
+            photo_id = photo.id
+        expected = get_backend().read_bytes(key)
+        archive = creation.create_backup()
+        Path(key).unlink()
+
+        restore.restore_backup(archive.id)
+
+        assert get_backend().read_bytes(key) == expected
+        with backup_env.new_session() as session:
+            assert session.get_one(PrintPhoto, photo_id).sha256 == photo.sha256
 
 
 class TestGalleryRestore:

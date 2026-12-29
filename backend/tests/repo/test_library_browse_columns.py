@@ -33,6 +33,7 @@ POST_V2_IGNORED_FIELDS = {
 # fleet and printing. The command timestamps record dispatch evidence.
 POST_V6_TELEMETRY_FIELDS = {
     "printers": {
+        "photo_on_finish",
         "creality_url",
         "duet_url",
         "duet_password",
@@ -48,7 +49,10 @@ POST_V6_TELEMETRY_FIELDS = {
         "hold_reason_before_restore",
         "spool_selection_target",
         "last_run_before_start",
+        "latest_start_at",
+        "scheduled_start_at",
         "start_confirmed_at",
+        "start_mode",
         "start_requested_at",
     },
 }

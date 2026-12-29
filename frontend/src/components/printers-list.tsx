@@ -4,6 +4,8 @@ import {
   PrinterConnectionFields,
   type MonitorCredentials,
 } from "@/components/printer-connection-fields";
+import { NO_PRINTER_SECRETS, printerConnection } from "@/components/printer-credentials";
+import { PrinterCredentialFields } from "@/components/printer-credential-fields";
 import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
@@ -13,13 +15,25 @@ import {
   CameraViewer,
 } from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
+import { upcomingStart } from "@/features/printers/start-schedule";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
-import { knownUiText, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useId, useMemo, useRef, useState } from "react";
 import type { OutletChange } from "@/features/printers/energy";
+import {
+  FoundCount,
+  FoundPrinters,
+  candidateDetail,
+  candidateName,
+  connectionProblem,
+  listedModel,
+  setupKindOf,
+} from "@/features/printers/discovery";
+import { useOctoPrintKey } from "@/features/printers/octoprint-key";
+import { testPrinterConnection, type DiscoveredPrinter } from "@/lib/api/printer-discovery";
 import { Link } from "@/lib/link";
 import {
   PrinterRead,
@@ -28,6 +42,7 @@ import {
   type PrinterCreate,
   type PrinterStatus,
 } from "@/types";
+import { useObservedText } from "@/features/printers/observed";
 import { FLEET_LIVE_REFRESH_MS, usePrinterCatalogCommands } from "@/features/printers/queries";
 import { useFleetSpoolLevels, useFleetSummary, usePrinters } from "@/lib/queries";
 import { toast } from "@/lib/toast";
@@ -70,9 +85,10 @@ import {
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { formatNumber } from "@/lib/format";
+import { FleetCardJob } from "@/components/fleet-card-job";
 import { FleetSupplies } from "@/components/fleet-card-supplies";
+import { FleetMetrics } from "@/components/fleet-metrics";
 import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
-import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
   Camera,
@@ -156,6 +172,16 @@ function parseSetupKind(value: string): PrinterSetupKind | null {
   return PRINTER_SETUP_OPTIONS.find((option) => option.value === value)?.value ?? null;
 }
 
+function levelsByPrinter(levels: readonly FleetSpoolLevel[]) {
+  const byPrinter = new Map<number, Map<string, FleetSpoolLevel>>();
+  for (const level of levels) {
+    const slots = byPrinter.get(level.printer_id) ?? new Map<string, FleetSpoolLevel>();
+    slots.set(level.slot_key, level);
+    byPrinter.set(level.printer_id, slots);
+  }
+  return byPrinter;
+}
+
 export function PrintersPage() {
   const { deletePrinter } = usePrinterCatalogCommands();
   const queryClient = useQueryClient();
@@ -237,15 +263,10 @@ export function PrintersPage() {
     ),
   );
   const levelsQuery = useFleetSpoolLevels({ enabled: activeView === "fleet" && hasTrackedSpools });
-  const spoolLevels = useMemo(() => {
-    const byPrinter = new Map<number, Map<string, FleetSpoolLevel>>();
-    for (const level of levelsQuery.data?.levels ?? []) {
-      const slots = byPrinter.get(level.printer_id) ?? new Map<string, FleetSpoolLevel>();
-      slots.set(level.slot_key, level);
-      byPrinter.set(level.printer_id, slots);
-    }
-    return byPrinter;
-  }, [levelsQuery.data]);
+  const spoolLevels = useMemo(
+    () => levelsByPrinter(levelsQuery.data?.levels ?? []),
+    [levelsQuery.data],
+  );
   const visiblePrinters = useMemo(
     () =>
       printers
@@ -384,10 +405,17 @@ export function PrintersPage() {
                     </Button>
                   )
                 ) : (
-                  <Button size="sm" onClick={() => setAddOpen(true)} disabled={!user?.is_superuser}>
-                    <Plus className="h-4 w-4" aria-hidden />
-                    {uiText(user?.is_superuser ? "Add printer" : "Admin required")}
-                  </Button>
+                  <>
+                    <FoundCount onOpen={() => setAddOpen(true)} />
+                    <Button
+                      size="sm"
+                      onClick={() => setAddOpen(true)}
+                      disabled={!user?.is_superuser}
+                    >
+                      <Plus className="h-4 w-4" aria-hidden />
+                      {uiText(user?.is_superuser ? "Add printer" : "Admin required")}
+                    </Button>
+                  </>
                 )}
               </>
             }
@@ -422,36 +450,14 @@ export function PrintersPage() {
                 aria-label={uiText("Fleet summary")}
                 className="@container/fleet flex flex-wrap items-center justify-between gap-3"
               >
-                <div className="grid w-full grid-cols-2 overflow-hidden rounded-lg border border-border bg-card @md/fleet:flex @md/fleet:w-auto [&>*]:border-border @max-md/fleet:[&>*:nth-child(even)]:border-l @max-md/fleet:[&>*:nth-child(n+3)]:border-t @md/fleet:[&>*:not(:first-child)]:border-l">
-                  <FleetMetric
-                    label={uiText("Ready")}
-                    tone="ready"
-                    value={readyCount}
-                    selected={healthFilter === "ready"}
-                    onClick={() => setHealthFilter(healthFilter === "ready" ? null : "ready")}
-                  />
-                  <FleetMetric
-                    label={uiText("Active jobs")}
-                    tone="active"
-                    value={summary?.active_jobs}
-                    onClick={canSeeQueue ? () => openQueue("active") : undefined}
-                  />
-                  <FleetMetric
-                    label={uiText("Queued jobs")}
-                    tone="queued"
-                    value={summary?.queued_jobs}
-                    onClick={canSeeQueue ? () => openQueue("queued") : undefined}
-                  />
-                  <FleetMetric
-                    label={uiText("Needs attention")}
-                    tone="attention"
-                    value={attentionCount}
-                    selected={healthFilter === "attention"}
-                    onClick={() =>
-                      setHealthFilter(healthFilter === "attention" ? null : "attention")
-                    }
-                  />
-                </div>
+                <FleetMetrics
+                  readyCount={readyCount}
+                  attentionCount={attentionCount}
+                  summary={summary}
+                  healthFilter={healthFilter}
+                  onHealthFilter={setHealthFilter}
+                  openQueue={canSeeQueue ? openQueue : undefined}
+                />
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3 @max-[24rem]/fleet:w-full">
                   <Button
                     type="button"
@@ -691,52 +697,8 @@ function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) 
     status === "error" ||
     status === "offline" ||
     status === "unknown" ||
+    row?.failure_suspected === true ||
     routingHold(printer, row) !== null
-  );
-}
-
-const FLEET_METRIC_COLORS = {
-  ready: "text-success",
-  active: "text-primary",
-  queued: "text-foreground",
-  attention: "text-warning",
-};
-
-function FleetMetric({
-  label,
-  tone,
-  value,
-  onClick,
-  selected,
-}: {
-  label: string;
-  tone: keyof typeof FLEET_METRIC_COLORS;
-  value: number | undefined;
-  onClick?: () => void;
-  selected?: boolean;
-}) {
-  const contents = (
-    <>
-      <span
-        className={`font-mono text-xl font-semibold leading-none tabular-nums ${value ? FLEET_METRIC_COLORS[tone] : "text-muted-foreground"}`}
-      >
-        {value === undefined ? "—" : formatNumber(value)}
-      </span>
-      <span className="text-xs text-muted-foreground">{label}</span>
-    </>
-  );
-  const classes = "flex min-w-26 flex-col items-start gap-0.5 px-4 py-2.5 text-left";
-  return onClick ? (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={`${classes} ${selected ? "bg-accent text-accent-foreground" : "bg-card text-card-foreground"} hover:bg-muted hover:text-foreground focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-transform duration-press active:scale-[0.98] motion-reduce:transition-none`}
-    >
-      {contents}
-    </button>
-  ) : (
-    <div className={`${classes} bg-card text-card-foreground`}>{contents}</div>
   );
 }
 
@@ -770,7 +732,6 @@ function FleetPrinterCard({
   const monitoring = isMonitoringOnly(printer);
   const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
   const hold = routingHold(printer, row);
-  const progress = row?.progress == null ? null : row.progress * 100;
   const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedFeeds(row).length === 0;
   const model = printer.model_name || printer.detected_model;
   const Heading = grouped ? "h3" : "h2";
@@ -866,32 +827,7 @@ function FleetPrinterCard({
               </div>
               <div className="@container/printer-details">
                 <div className="flex flex-col gap-3 @min-[18rem]/printer-details:flex-row @min-[18rem]/printer-details:items-start">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex min-h-5 items-center justify-between gap-2">
-                      <span className="min-w-0 wrap-anywhere text-muted-foreground">
-                        {uiText("Current job")}
-                      </span>
-                      {progress !== null && (
-                        <span className="shrink-0 font-mono text-sm font-semibold tabular-nums">
-                          {formatNumber(progress, { maximumFractionDigits: 0 })}%
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className="min-h-[2lh] line-clamp-2 wrap-anywhere text-sm font-semibold"
-                      title={row?.current_job_name ?? undefined}
-                    >
-                      {row?.current_job_name ??
-                        (row?.current_job_id != null
-                          ? knownUiText(status)
-                          : row
-                            ? uiText("No active print")
-                            : "—")}
-                    </p>
-                    <div className="h-1.5">
-                      {progress !== null && <PrinterProgress value={progress} />}
-                    </div>
-                  </div>
+                  <FleetCardJob row={row} status={status} />
                   {row?.telemetry && <FleetTelemetryReadings telemetry={row.telemetry} />}
                 </div>
               </div>
@@ -903,10 +839,18 @@ function FleetPrinterCard({
                       <span className="truncate" title={row.next_job_name}>
                         {row.next_job_name}
                       </span>
+                      {upcomingStart(row.next_start_at) && (
+                        <span className="shrink-0 text-muted-foreground">
+                          {upcomingStart(row.next_start_at)}
+                        </span>
+                      )}
                     </div>
                   )}
                   {hold && <p className="font-medium text-warning">{hold}</p>}
                 </div>
+              )}
+              {row?.failure_suspected && (
+                <p className="font-medium text-warning">{uiText("failureAlerts.alert")}</p>
               )}
               {printer.last_error && (
                 <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>
@@ -1299,6 +1243,39 @@ function PrinterModelPicker({
   );
 }
 
+function ChosenPrinter({
+  printer,
+  disabled,
+  onEdit,
+  onChooseAnother,
+}: {
+  printer: DiscoveredPrinter;
+  disabled: boolean;
+  onEdit: (() => void) | null;
+  onChooseAnother: () => void;
+}) {
+  return (
+    <div className="mb-5 flex items-center gap-3 rounded-md border border-border bg-muted/30 p-3">
+      <Printer3D className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+      <p className="min-w-0 flex-1 wrap-anywhere text-sm">{candidateDetail(printer)}</p>
+      {onEdit && (
+        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={onEdit}>
+          {uiText("printerDiscovery.editDetails")}
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled}
+        onClick={onChooseAnother}
+      >
+        {uiText("printerDiscovery.chooseAnother")}
+      </Button>
+    </div>
+  );
+}
+
 function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const formId = useId();
   const { createPrinter } = usePrinterCatalogCommands();
@@ -1312,78 +1289,72 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [url, setUrl] = useState("");
   const setup = setupProviderFields(setupKind);
   const [credentials, setCredentials] = useState<MonitorCredentials>({});
-  const [moonrakerKey, setMoonrakerKey] = useState("");
-  const [bambuSerial, setBambuSerial] = useState("");
-  const [bambuAccessCode, setBambuAccessCode] = useState("");
-  const [prusaAuthMode, setPrusaAuthMode] = useState<"digest" | "api_key">("digest");
-  const [prusaUsername, setPrusaUsername] = useState("maker");
-  const [prusaSecret, setPrusaSecret] = useState("");
-  const [octoprintApiKey, setOctoprintApiKey] = useState("");
-  const [centauriAccessCode, setCentauriAccessCode] = useState("");
-  const [centauriMainboardId, setCentauriMainboardId] = useState("");
+  const [secrets, setSecrets] = useState(NO_PRINTER_SECRETS);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [err, setErr] = useState<string | null>(null);
+  const explain = useObservedText();
+  const [found, setFound] = useState<DiscoveredPrinter | null>(null);
+  const [editingFound, setEditingFound] = useState(false);
+  const [untested, setUntested] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [settledUrl, setSettledUrl] = useState("");
+  const octoprint = useOctoPrintKey(
+    setup.provider === "octoprint" && settledUrl === url ? url : null,
+  );
   const validation = useFormValidation();
+  const compact = found !== null && !editingFound;
+
+  function choose(printer: DiscoveredPrinter | null) {
+    const model = listedModel(printer?.model ?? null);
+    setFound(printer);
+    setEditingFound(false);
+    setUntested(false);
+    setErr(null);
+    setSetupKind(printer ? setupKindOf(printer) : "moonraker");
+    setName(printer ? candidateName(printer) : "");
+    setUrl(printer?.address ?? "");
+    setSettledUrl(printer?.address ?? "");
+    setModelName(model);
+    setModelChoice(model);
+    setSecrets({
+      ...NO_PRINTER_SECRETS,
+      bambuSerial: printer?.serial ?? "",
+      centauriMainboardId: printer?.serial ?? "",
+    });
+    setCredentials({});
+    nameInput.current?.focus();
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (submittingRef.current) return;
+    const { nativeEvent } = e;
+    const skipTest =
+      nativeEvent instanceof SubmitEvent && nativeEvent.submitter?.dataset.skipTest === "true";
     submittingRef.current = true;
     setSubmitting(true);
     setErr(null);
+    setUntested(false);
     try {
-      // Only the chosen provider's credentials are sent; each branch adds the
-      // fields that provider actually has.
       const payload: PrinterCreate = {
         name: name.trim(),
         model_name: modelName || undefined,
         ...setup,
         notes: notes || undefined,
+        ...printerConnection(setupKind, url.trim(), credentials, secrets, octoprint),
       };
-      if (setup.provider === "moonraker") {
-        payload.moonraker_url = url.trim();
-        payload.api_key = moonrakerKey || undefined;
-      } else if (setup.provider === "creality_lan") {
-        payload.creality_url = url.trim();
-      } else if (setup.provider === "ultimaker") {
-        payload.ultimaker_url = url.trim();
-      } else if (setup.provider === "raise3d") {
-        payload.raise3d_url = url.trim();
-        payload.raise3d_password = credentials.raise3d_password;
-      } else if (setup.provider === "duet") {
-        payload.duet_url = url.trim();
-        if (credentials.duet_password) payload.duet_password = credentials.duet_password;
-      } else if (setup.provider === "bambu_lan") {
-        payload.bambu_host = url.trim();
-        payload.bambu_serial = bambuSerial.trim();
-        payload.bambu_access_code = bambuAccessCode;
-      } else if (setup.provider === "flashforge") {
-        payload.flashforge_url = url.trim();
-        payload.flashforge_serial = credentials.flashforge_serial?.trim();
-        payload.flashforge_check_code = credentials.flashforge_check_code?.trim();
-      } else if (setup.provider === "prusalink") {
-        payload.prusalink_url = url.trim();
-        payload.prusalink_auth_mode = prusaAuthMode;
-        if (prusaAuthMode === "digest") {
-          payload.prusalink_username = prusaUsername.trim();
-          payload.prusalink_password = prusaSecret;
-        } else {
-          payload.prusalink_api_key = prusaSecret;
+      if ((found || payload.octoprint_key_request) && !skipTest) {
+        const test = await testPrinterConnection(payload);
+        if (!test.ok) {
+          setErr(connectionProblem(test.code, payload.provider ?? "moonraker", explain));
+          setUntested(true);
+          return;
         }
-      } else if (setup.provider === "elegoo_centauri") {
-        payload.elegoo_centauri_host = url.trim();
-        if (setupKind === "elegoo_centauri_carbon_2") {
-          payload.elegoo_centauri_access_code = centauriAccessCode;
-        } else {
-          payload.elegoo_centauri_mainboard_id = centauriMainboardId.trim() || undefined;
-        }
-      } else if (setup.provider === "octoprint") {
-        payload.octoprint_url = url.trim();
-        payload.octoprint_api_key = octoprintApiKey;
       }
       await createPrinter(payload);
+      octoprint.used();
       toast.success(uiText('Printer "{value1}" added', { value1: String(name.trim()) }));
       onCreated();
     } catch (e: unknown) {
@@ -1414,6 +1385,23 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
           </>
         }
       >
+        {found ? (
+          <ChosenPrinter
+            printer={found}
+            disabled={submitting}
+            onEdit={
+              compact
+                ? () => {
+                    setEditingFound(true);
+                    nameInput.current?.focus();
+                  }
+                : null
+            }
+            onChooseAnother={() => choose(null)}
+          />
+        ) : (
+          <FoundPrinters onChoose={choose} />
+        )}
         <form
           id={formId}
           {...validation.formProps}
@@ -1421,227 +1409,127 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
           className="space-y-5"
         >
           <FieldErrors errors={validation.errors}>
-            <div className="grid gap-4 sm:grid-cols-2">
+            {!found && (
+              <h3 className="text-field font-semibold">{uiText("printerDiscovery.byHand")}</h3>
+            )}
+            <div className={compact ? "grid gap-4" : "grid gap-4 sm:grid-cols-2"}>
               <FormField htmlFor="printer-name" label={uiText("Printer name")}>
                 <Input
                   id="printer-name"
+                  ref={nameInput}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
                 />
               </FormField>
-              <FormField htmlFor="printer-integration" label={uiText("Integration")}>
-                <select
-                  id="printer-integration"
-                  value={setupKind}
-                  onChange={(e) => {
-                    const kind = parseSetupKind(e.target.value);
-                    if (kind === null) return;
-                    setSetupKind(kind);
-                    setUrl("");
-                    setCredentials({});
-                  }}
-                  className={inputClasses}
-                >
-                  {PRINTER_SETUP_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
+              {!compact && (
+                <FormField htmlFor="printer-integration" label={uiText("Integration")}>
+                  <select
+                    id="printer-integration"
+                    value={setupKind}
+                    onChange={(e) => {
+                      const kind = parseSetupKind(e.target.value);
+                      if (kind === null) return;
+                      setSetupKind(kind);
+                      setUrl("");
+                      setCredentials({});
+                    }}
+                    className={inputClasses}
+                  >
+                    {PRINTER_SETUP_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
             </div>
-            <div className="space-y-4 border-y border-border py-4">
-              <div>
-                <h3 className="text-field font-semibold">{uiText("Connection")}</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {PRINTER_SETUP_OPTIONS.find((option) => option.value === setupKind)?.description}
-                </p>
-              </div>
-              <PrinterConnectionFields
-                setup={setup}
-                url={url}
-                setUrl={setUrl}
-                credentials={credentials}
-                setCredentials={setCredentials}
+            <div className={compact ? "space-y-4" : "space-y-4 border-y border-border py-4"}>
+              {!compact && (
+                <>
+                  <div>
+                    <h3 className="text-field font-semibold">{uiText("Connection")}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {
+                        PRINTER_SETUP_OPTIONS.find((option) => option.value === setupKind)
+                          ?.description
+                      }
+                    </p>
+                  </div>
+                  <PrinterConnectionFields
+                    setup={setup}
+                    url={url}
+                    setUrl={setUrl}
+                    onUrlSettled={() => setSettledUrl(url)}
+                    credentials={credentials}
+                    setCredentials={setCredentials}
+                  />
+                </>
+              )}
+              <PrinterCredentialFields
+                setupKind={setupKind}
+                compact={compact}
+                value={secrets}
+                onChange={setSecrets}
+                octoprint={octoprint}
+                disabled={submitting}
               />
-              {setup.provider === "moonraker" && (
-                <FormField
-                  htmlFor="moonraker-api-key"
-                  label={
-                    <>
-                      {setupKind === "elegoo_neptune4"
-                        ? uiText("API key")
-                        : uiText("Moonraker API key")}{" "}
-                      <span className="font-normal normal-case tracking-normal opacity-60">
+            </div>
+            {!compact && (
+              <div className="grid gap-4">
+                <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3 sm:flex-row sm:items-center">
+                  <Printer3D className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-field font-medium">
+                      {uiText("Printer model")}{" "}
+                      <span className="font-normal text-muted-foreground">
                         {uiText("(optional)")}
                       </span>
-                    </>
-                  }
-                >
-                  <Input
-                    id="moonraker-api-key"
-                    type="password"
-                    value={moonrakerKey}
-                    onChange={(e) => setMoonrakerKey(e.target.value)}
-                    placeholder={uiText("Leave blank if auth is disabled")}
-                  />
-                </FormField>
-              )}
-              {setup.provider === "bambu_lan" && (
-                <>
-                  <FormField htmlFor="bambu-serial" label={uiText("Printer serial")}>
-                    <Input
-                      id="bambu-serial"
-                      value={bambuSerial}
-                      onChange={(e) => setBambuSerial(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                  <FormField htmlFor="bambu-access-code" label={uiText("LAN access code")}>
-                    <Input
-                      id="bambu-access-code"
-                      type="password"
-                      value={bambuAccessCode}
-                      onChange={(e) => setBambuAccessCode(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                </>
-              )}
-              {setup.provider === "prusalink" && (
-                <>
-                  <FormField htmlFor="prusalink-auth" label={uiText("Authentication")}>
-                    <select
-                      id="prusalink-auth"
-                      value={prusaAuthMode}
-                      onChange={(e) => {
-                        setPrusaAuthMode(e.target.value === "api_key" ? "api_key" : "digest");
-                        setPrusaSecret("");
-                      }}
-                      className={inputClasses}
-                    >
-                      <option value="digest">
-                        {uiText("Username and password (recommended)")}
-                      </option>
-                      <option value="api_key">{uiText("Legacy API key")}</option>
-                    </select>
-                  </FormField>
-                  {prusaAuthMode === "digest" && (
-                    <FormField htmlFor="prusalink-username" label={uiText("Username")}>
-                      <Input
-                        id="prusalink-username"
-                        value={prusaUsername}
-                        onChange={(e) => setPrusaUsername(e.target.value)}
-                        required
-                      />
-                    </FormField>
-                  )}
-                  <FormField
-                    htmlFor="prusalink-secret"
-                    label={prusaAuthMode === "digest" ? uiText("Password") : uiText("API key")}
-                  >
-                    <Input
-                      id="prusalink-secret"
-                      type="password"
-                      value={prusaSecret}
-                      onChange={(e) => setPrusaSecret(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                </>
-              )}
-              {setup.provider === "octoprint" && (
-                <FormField htmlFor="octoprint-api-key" label={uiText("API key")}>
-                  <Input
-                    id="octoprint-api-key"
-                    type="password"
-                    value={octoprintApiKey}
-                    onChange={(e) => setOctoprintApiKey(e.target.value)}
-                    required
-                  />
-                </FormField>
-              )}
-              {setupKind === "elegoo_centauri_carbon" && (
-                <FormField
-                  htmlFor="centauri-mainboard-id"
-                  label={
-                    <>
-                      {uiText("Mainboard ID")}{" "}
-                      <span className="font-normal normal-case tracking-normal opacity-60">
-                        {uiText("(recommended)")}
-                      </span>
-                    </>
-                  }
-                  hintId={`${formId}-mainboard-hint`}
-                  hint={uiText(
-                    "Needed for reliable printer commands while idle, paused, or errored.",
-                  )}
-                >
-                  <Input
-                    id="centauri-mainboard-id"
-                    aria-describedby={`${formId}-mainboard-hint`}
-                    value={centauriMainboardId}
-                    onChange={(e) => setCentauriMainboardId(e.target.value)}
-                    placeholder={uiText("From printer discovery or diagnostics")}
-                  />
-                </FormField>
-              )}
-              {setupKind === "elegoo_centauri_carbon_2" && (
-                <>
-                  <div className="text-xs text-warning">
-                    {uiText("Enable LAN Only in printer network settings before connecting.")}
+                    </p>
+                    <p className="wrap-anywhere text-xs text-muted-foreground">
+                      {modelName || uiText("Used to show your printer’s image.")}
+                    </p>
                   </div>
-                  <FormField htmlFor="centauri-access-code" label={uiText("Printer access code")}>
-                    <Input
-                      id="centauri-access-code"
-                      type="password"
-                      value={centauriAccessCode}
-                      onChange={(e) => setCentauriAccessCode(e.target.value)}
-                      required
-                    />
-                  </FormField>
-                </>
-              )}
-            </div>
-            <div className="grid gap-4">
-              <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3 sm:flex-row sm:items-center">
-                <Printer3D className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p className="text-field font-medium">
-                    {uiText("Printer model")}{" "}
-                    <span className="font-normal text-muted-foreground">
-                      {uiText("(optional)")}
-                    </span>
-                  </p>
-                  <p className="wrap-anywhere text-xs text-muted-foreground">
-                    {modelName || uiText("Used to show your printer’s image.")}
-                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full sm:w-auto"
+                    onClick={() => setModelChoiceOpen(true)}
+                  >
+                    {uiText("Choose printer model")}
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full sm:w-auto"
-                  onClick={() => setModelChoiceOpen(true)}
-                >
-                  {uiText("Choose printer model")}
-                </Button>
+                <FormField htmlFor="printer-notes" label={uiText("Notes")} optional>
+                  <textarea
+                    id="printer-notes"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className={inputClasses}
+                    rows={2}
+                  />
+                </FormField>
               </div>
-              <FormField htmlFor="printer-notes" label={uiText("Notes")} optional>
-                <textarea
-                  id="printer-notes"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className={inputClasses}
-                  rows={2}
-                />
-              </FormField>
-            </div>
+            )}
             {err && (
-              <p role="alert" className="text-sm text-destructive">
-                {err}
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <p role="alert" className="text-sm text-destructive">
+                  {err}
+                </p>
+                {untested && (
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    data-skip-test="true"
+                    loading={submitting}
+                  >
+                    {uiText("printerDiscovery.addAnyway")}
+                  </Button>
+                )}
+              </div>
             )}
           </FieldErrors>
         </form>

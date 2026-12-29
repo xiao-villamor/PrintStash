@@ -138,6 +138,7 @@ export function databaseTemplate(backend = BACKEND): Recipe {
           HOME: directory,
           LANG: "C.UTF-8",
           VAULT_DATA_ROOT: directory,
+          VAULT_PRINTER_DISCOVERY_NETWORK: "off",
         },
         signal,
       });

@@ -6,6 +6,7 @@ import {
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useProjectFeeds } from "@/components/project-feed-picker";
+import { useStartOptions } from "@/features/printers/bambu/use-start-options";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import {
   skipToken,
@@ -49,6 +50,8 @@ import { Modal } from "@/components/ui/modal";
 import { printHistoryChanged } from "@/features/library/model-detail";
 import { fleetCompatibilityOptions } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
+import { QueueStartField } from "@/features/printers/start-field";
+import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
 import {
   chooseSpool,
   currentSpool,
@@ -275,14 +278,15 @@ function AddJobForm({
     requestedPrinterId === null
       ? (targets.find((printer) => printer.is_default) ?? targets[0])
       : targets.find((printer) => printer.id === requestedPrinterId);
+  const manualTarget = effectiveStrategy === "manual" ? target : undefined;
+  const feedTargets =
+    manualTarget?.provider === "bambu_lan" && repeatedPlate != null ? [manualTarget] : [];
   const feeds = useProjectFeeds(
     `${file?.id}/${repeatedPlate}`,
-    effectiveStrategy === "manual" && target?.provider === "bambu_lan" && repeatedPlate != null
-      ? [target]
-      : [],
+    feedTargets,
     repeatedPlate == null ? [] : (plates.data?.filaments_by_plate?.[repeatedPlate] ?? []),
   );
-  const manualTarget = effectiveStrategy === "manual" ? target : undefined;
+  const startOptions = useStartOptions(`${file?.id}/${repeatedPlate}`, feedTargets);
   const spoolPlan = useSpoolPlan({
     session,
     canReadSpools: administrator,
@@ -292,30 +296,35 @@ function AddJobForm({
     plateIndex: repeatedPlate,
     sourceJobId: repeatRevision?.sourceJobId ?? null,
   });
-  const draft: QueueJobCreate | null =
-    file &&
-    plateReady &&
-    !feeds.invalid &&
-    !spoolPlan.blocked &&
-    (effectiveStrategy !== "manual" || target)
+  const route: QueueRoute | null =
+    file && plateReady
       ? {
           file_id: file.id,
           plate_index: repeatedPlate ?? undefined,
           strategy: effectiveStrategy,
           printer_id: manualTarget?.id,
           target_group: group || null,
+        }
+      : null;
+  const start = useQueueStart(route, () => setError(null));
+  const placement: Omit<QueueJobCreate, "start"> | null =
+    route && !feeds.invalid && !spoolPlan.blocked && (effectiveStrategy !== "manual" || target)
+      ? {
+          ...route,
           ...(manualTarget &&
             feeds.assignments[manualTarget.id]?.length && {
               feed_assignment: feeds.assignments[manualTarget.id],
             }),
+          start_options: startOptions.of(manualTarget?.id),
           priority,
           compatibility_policy: policy,
           ...spoolPlan.payload,
         }
       : null;
+  const draft = start.queue(placement);
   const reservationInput =
-    draft?.spool_selection_target && !feeds.loading && !pickerOpen
-      ? { ...draft, mode: "queue" as const }
+    placement?.spool_selection_target && !feeds.loading && !pickerOpen
+      ? { ...placement, mode: "queue" as const }
       : null;
   const reservation = useReservationPreview(reservationInput);
   const draftKey = draft && !pickerOpen && !feeds.loading ? JSON.stringify(draft) : null;
@@ -611,6 +620,7 @@ function AddJobForm({
             </>
           )}
           {feeds.fields}
+          {startOptions.field}
           {spoolPlan.checkingPrevious && (
             <p role="status" className="text-sm text-muted-foreground">
               {uiText("spoolman.repeat.checking")}
@@ -694,6 +704,7 @@ function AddJobForm({
             </div>
           )}
           <QueuePriorityField value={priority} onChange={setPriority} />
+          <QueueStartField {...start.field} />
           <QueueCompatibilityField
             checked={policy === "allow_mismatch"}
             onChange={(checked) => {
@@ -714,6 +725,7 @@ function AddJobForm({
               : undefined
           }
           priority={priority}
+          start={start.planned}
           policy={policy}
           plate={repeatedPlate}
         >

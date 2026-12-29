@@ -23,17 +23,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import or_
 from sqlmodel import Session, col, select
 
-from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.core.url_safety import (
@@ -61,6 +61,8 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.notifications import notification_renderers as renderers
+from app.modules.notifications import photo_delivery
+from app.modules.notifications.links import maintenance_link, public_link
 
 logger = get_logger(__name__)
 
@@ -71,6 +73,10 @@ _SECRET_CONFIG_KEYS: Dict[NotificationTarget, set] = {
     NotificationTarget.DISCORD: {"url"},
     NotificationTarget.TELEGRAM: {"bot_token"},
     NotificationTarget.NTFY: {"token"},
+    NotificationTarget.BARK: {"device_key"},
+    NotificationTarget.WECOM: {"url"},
+    NotificationTarget.FEISHU: {"url", "secret"},
+    NotificationTarget.DINGTALK: {"url", "secret"},
 }
 
 # Backoff (seconds) applied *after* attempt N fails, indexed by N-1. When a
@@ -161,6 +167,9 @@ def build_context(
                 "error": job.error,
             }
         )
+        job_link = public_link(f"/printers/{job.printer_id}?tab=jobs&job={job.id}")
+        if job.printer_id is not None and job_link is not None:
+            ctx["job_url"] = job_link
     return ctx
 
 
@@ -220,8 +229,12 @@ def enqueue_for_event(
     job: Optional[PrintJob] = None,
     event_context: dict[str, object] | None = None,
     insight_kind: InsightKind | None = None,
+    photo_owed: bool = False,
 ) -> int:
     """Add a delivery row per matching channel to ``session`` (no commit).
+
+    ``photo_owed`` says a photo of ``job`` is being taken: channels that carry
+    photos wait for it, for at most ``photo_delivery.WAIT_FOR_PHOTO``.
 
     Returns the number of deliveries enqueued. No-op (returns 0) while the
     notifications master switch is off or no channel matches. The caller's
@@ -269,7 +282,11 @@ def enqueue_for_event(
                 print_job_id=job.id if job is not None else None,
                 context_json=context_json,
                 status=NotificationDeliveryStatus.PENDING,
-                next_retry_at=now,
+                next_retry_at=(
+                    now + photo_delivery.WAIT_FOR_PHOTO
+                    if photo_owed and photo_delivery.carries(channel)
+                    else now
+                ),
             )
         )
     logger.info(
@@ -310,6 +327,13 @@ def _http_failure(resp: httpx.Response, *, subject: str) -> SendFailure:
         (resp.text or "")[:200],
     )
     return SendFailure(NotificationFailure.HTTP, resp.status_code)
+
+
+def _refused_failure(refusal: renderers.Refusal, *, subject: str) -> SendFailure:
+    logger.warning(
+        "notification %s was refused by its receiver: code %s", subject, refusal.code
+    )
+    return SendFailure(NotificationFailure.REFUSED)
 
 
 def _send_exception_failure(exc: Exception, *, subject: str) -> SendFailure:
@@ -432,6 +456,75 @@ def _parse_retry_after(value: Optional[str]) -> Optional[int]:
     return max(0, int(delta))
 
 
+@dataclass(frozen=True)
+class SendAttempt:
+    """What one request did. ``failure`` is ``None`` when it was accepted."""
+
+    failure: Optional[SendFailure]
+    permanent: bool = False
+    retry_after: Optional[int] = None
+
+
+class _Payload(TypedDict, total=False):
+    json: object
+    content: bytes | None
+    data: dict[str, str] | None
+    files: dict[str, tuple[str, bytes, str]]
+
+
+def _payload(req: renderers.OutboundRequest) -> _Payload:
+    if req.files is not None:
+        return {"data": req.form, "files": req.files}
+    if req.content is not None:
+        return {"content": req.content}
+    return {
+        "json": req.json,
+        "content": req.data.encode("utf-8") if req.data is not None else None,
+    }
+
+
+async def _transmit(
+    receiver: NotificationTarget,
+    req: renderers.OutboundRequest,
+    headers: Dict[str, str],
+    *,
+    subject: str,
+) -> SendAttempt:
+    """Send one request behind the SSRF guard.
+
+    A user-supplied URL that resolves to a private, loopback or link-local host
+    is never dialled. DNS resolution blocks, so it runs in a thread, and the
+    resolved address is the one dialled: a hostile DNS server cannot answer
+    differently between this check and the connection.
+    """
+    try:
+        target = await asyncio.to_thread(resolve_public_target, req.url)
+    except UnsafeUrlError:
+        return SendAttempt(_blocked_failure(req.url, subject=subject), permanent=True)
+    try:
+        async with _client_for(target) as client:
+            resp = await client.request(
+                req.method, req.url, headers=headers or None, **_payload(req)
+            )
+    except Exception as exc:  # noqa: BLE001 — network boundary
+        return SendAttempt(_send_exception_failure(exc, subject=subject))
+    if 200 <= resp.status_code < 300:
+        refusal = renderers.read_refusal(receiver, resp.content)
+        if refusal is None:
+            return SendAttempt(None)
+        return SendAttempt(
+            _refused_failure(refusal, subject=subject), retry_after=refusal.retry_after
+        )
+    return SendAttempt(
+        _http_failure(resp, subject=subject),
+        retry_after=(
+            _parse_retry_after(resp.headers.get("Retry-After"))
+            if resp.status_code in (429, 503)
+            else None
+        ),
+    )
+
+
 async def _send_one(item: Dict[str, Any]) -> None:
     """Render and send a single delivery, then record the outcome."""
     delivery_id = item["delivery_id"]
@@ -450,64 +543,53 @@ async def _send_one(item: Dict[str, Any]) -> None:
         )
         return
 
-    # SSRF guard: never POST to a user-supplied URL that resolves to a private/
-    # loopback/link-local host. DNS resolution blocks, so run it in a thread.
-    # We keep the resolved address and dial it directly below, so a hostile DNS
-    # server cannot answer differently between this check and the connection.
-    try:
-        target = await asyncio.to_thread(resolve_public_target, req.url)
-    except UnsafeUrlError:
-        await asyncio.to_thread(
-            _record_result,
-            delivery_id,
-            channel_id,
-            failure=_blocked_failure(req.url, subject=subject),
-            permanent=True,
-        )
-        return
-
     # Stable idempotency key per delivery: lets a receiver dedupe a retry (or a
     # reclaimed stuck send), since delivery is at-least-once.
-    headers = dict(req.headers or {})
-    headers.setdefault("Idempotency-Key", f"printstash-delivery-{delivery_id}")
-    headers.setdefault("X-PrintStash-Delivery-Id", str(delivery_id))
-
-    try:
-        async with _client_for(target) as client:
-            resp = await client.request(
-                req.method,
-                req.url,
-                headers=headers,
-                json=req.json,
-                content=req.data.encode("utf-8") if req.data is not None else None,
-            )
-        if 200 <= resp.status_code < 300:
-            await asyncio.to_thread(
-                _record_result, delivery_id, channel_id, failure=None
-            )
-        else:
-            retry_after = (
-                _parse_retry_after(resp.headers.get("Retry-After"))
-                if resp.status_code in (429, 503)
-                else None
-            )
-            await asyncio.to_thread(
-                _record_result,
-                delivery_id,
-                channel_id,
-                failure=_http_failure(resp, subject=subject),
-                retry_after=retry_after,
-            )
-    except Exception as exc:  # noqa: BLE001 — network boundary
-        await asyncio.to_thread(
-            _record_result,
-            delivery_id,
-            channel_id,
-            failure=_send_exception_failure(exc, subject=subject),
+    identity = {
+        "Idempotency-Key": f"printstash-delivery-{delivery_id}",
+        "X-PrintStash-Delivery-Id": str(delivery_id),
+    }
+    pictured = (
+        renderers.attach_photo(item["target"], req, item["photo"])
+        if item["photo"] is not None
+        else None
+    )
+    attempt: Optional[SendAttempt] = None
+    if pictured is not None:
+        attempt = await _transmit(
+            item["target"],
+            pictured,
+            {**identity, **pictured.headers},
+            subject=f"{subject} photo",
         )
+        if attempt.failure is not None and attempt.retry_after is None:
+            attempt = None
+    if attempt is None:
+        attempt = await _transmit(
+            item["target"], req, {**identity, **req.headers}, subject=subject
+        )
+        separate = (
+            renderers.photo_message(item["target"], req, item["photo"])
+            if attempt.failure is None and item["photo"] is not None
+            else None
+        )
+        if separate is not None:
+            await _transmit(
+                item["target"], separate, separate.headers, subject=f"{subject} photo"
+            )
+    await asyncio.to_thread(
+        _record_result,
+        delivery_id,
+        channel_id,
+        failure=attempt.failure,
+        permanent=attempt.permanent,
+        retry_after=attempt.retry_after,
+    )
 
 
-def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
+def _claim_delivery(
+    delivery_id: int, read_photo: photo_delivery.PhotoReader
+) -> Dict[str, Any] | None:
     """Claim one delivery for its Job: PENDING (or its own stale SENDING) -> SENDING.
 
     The Job's active-subject claim makes it the only sender of this delivery,
@@ -564,6 +646,7 @@ def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
                 session.add(delivery)
                 session.commit()
                 return None
+        context, photo = photo_delivery.resolve(session, channel, delivery, context)
         delivery.status = NotificationDeliveryStatus.SENDING
         delivery.updated_at = now
         session.add(delivery)
@@ -574,15 +657,16 @@ def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
             "target": channel.target,
             "config": config,
             "context": context,
+            "photo": photo_delivery.load(photo, read_photo),
             "attempts": delivery.attempts,
         }
 
 
-def deliver(delivery_id: int) -> bool:
+def deliver(delivery_id: int, read_photo: photo_delivery.PhotoReader) -> bool:
     """Send one delivery now. ``False`` when it was not pending."""
     from app.modules.work.async_steps import run_async
 
-    item = _claim_delivery(delivery_id)
+    item = _claim_delivery(delivery_id, read_photo)
     if item is None:
         return False
     run_async(_send_one(item))
@@ -642,11 +726,6 @@ class DeliverySource:
         return due
 
 
-def _deliver_step(ctx) -> None:
-    delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
-    ctx.update(result={"sent": deliver(delivery_id)})
-
-
 def _cancel_delivery(session: Session, subject: str) -> None:
     delivery = session.get(NotificationDelivery, int(subject.rsplit("/", 1)[1]))
     if delivery is not None and delivery.status in {
@@ -662,10 +741,14 @@ def _channel_partition(subject: str) -> str:
     return subject.split("/", 2)[1]
 
 
-def definitions():
+def definitions(read_photo: photo_delivery.PhotoReader):
     from app.db.models import LaneName
     from app.modules.work.contracts import JobDefinition, Step
     from app.modules.work.sources import fixed, scheduled
+
+    def deliver_step(ctx) -> None:
+        delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
+        ctx.update(result={"sent": deliver(delivery_id, read_photo)})
 
     return [
         scheduled(
@@ -677,7 +760,7 @@ def definitions():
         JobDefinition(
             name=JobKind.NOTIFICATIONS_DELIVER,
             lane=LaneName.NOTIFY,
-            steps=(Step(f"{JobKind.NOTIFICATIONS_DELIVER.value}.send", _deliver_step),),
+            steps=(Step(f"{JobKind.NOTIFICATIONS_DELIVER.value}.send", deliver_step),),
             source=DeliverySource(),
             cancel=_cancel_delivery,
             partition=_channel_partition,
@@ -765,6 +848,7 @@ def serialize_channel(
         "name": channel.name,
         "target": channel.target.value,
         "enabled": channel.enabled,
+        "include_photo": channel.include_photo,
         "config": out_config,
         "config_flags": has,
         "events": events,
@@ -797,12 +881,20 @@ _REQUIRED_CONFIG_FIELDS: Dict[NotificationTarget, List[str]] = {
     NotificationTarget.DISCORD: ["url"],
     NotificationTarget.TELEGRAM: ["bot_token", "chat_id"],
     NotificationTarget.NTFY: ["topic"],
+    NotificationTarget.BARK: ["device_key"],
+    NotificationTarget.WECOM: ["url"],
+    NotificationTarget.FEISHU: ["url"],
+    NotificationTarget.DINGTALK: ["url"],
 }
 # Config keys that, when present, must be http(s) URLs.
 _URL_CONFIG_FIELDS: Dict[NotificationTarget, List[str]] = {
     NotificationTarget.WEBHOOK: ["url"],
     NotificationTarget.DISCORD: ["url"],
     NotificationTarget.NTFY: ["server_url"],
+    NotificationTarget.BARK: ["server_url"],
+    NotificationTarget.WECOM: ["url"],
+    NotificationTarget.FEISHU: ["url"],
+    NotificationTarget.DINGTALK: ["url"],
 }
 
 
@@ -841,6 +933,7 @@ def create_channel(
     events: List[str],
     printer_ids: Optional[List[int]] = None,
     enabled: bool = True,
+    include_photo: bool = True,
 ) -> NotificationChannel:
     cleaned_events = _clean_events(events)
     validate_channel(target, config or {}, cleaned_events)
@@ -848,6 +941,7 @@ def create_channel(
         name=name,
         target=target,
         enabled=enabled,
+        include_photo=include_photo,
         config_json=json.dumps(config or {}),
         events_json=json.dumps(cleaned_events),
         printer_ids_json=json.dumps(printer_ids) if printer_ids is not None else None,
@@ -856,6 +950,17 @@ def create_channel(
     session.commit()
     session.refresh(channel)
     return channel
+
+
+def _refuse_kept_secret_elsewhere(
+    saved: Mapping[str, object], wanted: Mapping[str, object], secrets: set[str]
+) -> None:
+    """A stored key belongs to its server: another one needs it typed again."""
+    if (saved.get("server_url") or "") == (wanted.get("server_url") or ""):
+        return
+    for key in sorted(secrets):
+        if saved.get(key) and saved.get(key) == wanted.get(key):
+            raise NotificationConfigError(f"enter '{key}' again for the new server")
 
 
 def update_channel(
@@ -868,6 +973,7 @@ def update_channel(
     printer_ids: Optional[List[int]] = None,
     printer_ids_set: bool = False,
     enabled: Optional[bool] = None,
+    include_photo: Optional[bool] = None,
     commit: bool = True,
 ) -> NotificationChannel:
     """Patch a channel. Empty/omitted secret config values are preserved.
@@ -896,6 +1002,7 @@ def update_channel(
             if key in secrets and (value is None or value == "" or value == "********"):
                 continue
             merged[key] = value
+        _refuse_kept_secret_elsewhere(existing, merged, secrets)
     else:
         try:
             merged = json.loads(channel.config_json or "{}")
@@ -910,6 +1017,8 @@ def update_channel(
         if enabled and not channel.enabled:
             channel.consecutive_failures = 0
         channel.enabled = enabled
+    if include_photo is not None:
+        channel.include_photo = include_photo
     if events is not None:
         channel.events_json = json.dumps(final_events)
     if printer_ids_set:
@@ -1021,29 +1130,8 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
         req = renderers.render(loaded["target"], context, loaded["config"])
     except renderers.RenderError as exc:
         return await _finish_test(channel_id, _render_failure(exc, subject=subject))
-    # Same SSRF guard as live delivery — the Test button must not be an escape.
-    try:
-        target = await asyncio.to_thread(resolve_public_target, req.url)
-    except UnsafeUrlError:
-        return await _finish_test(
-            channel_id, _blocked_failure(req.url, subject=subject)
-        )
-    try:
-        async with _client_for(target) as client:
-            resp = await client.request(
-                req.method,
-                req.url,
-                headers=req.headers or None,
-                json=req.json,
-                content=req.data.encode("utf-8") if req.data is not None else None,
-            )
-        if 200 <= resp.status_code < 300:
-            return await _finish_test(channel_id, None)
-        return await _finish_test(channel_id, _http_failure(resp, subject=subject))
-    except Exception as exc:  # noqa: BLE001 — network boundary
-        return await _finish_test(
-            channel_id, _send_exception_failure(exc, subject=subject)
-        )
+    attempt = await _transmit(loaded["target"], req, req.headers, subject=subject)
+    return await _finish_test(channel_id, attempt.failure)
 
 
 async def _finish_test(
@@ -1072,29 +1160,6 @@ def _record_channel_test(channel_id: int, failure: Optional[SendFailure]) -> Non
         channel.updated_at = now
         session.add(channel)
         session.commit()
-
-
-def maintenance_link() -> str:
-    """Use only an explicit safe operator URL; never infer a host from requests."""
-    path = "/settings?section=maintenance"
-    base = settings.public_url.strip().rstrip("/")
-    try:
-        parts = urlsplit(base)
-        if (
-            parts.scheme in {"http", "https"}
-            and parts.hostname
-            and not (
-                parts.username
-                or parts.password
-                or parts.query
-                or parts.fragment
-                or any(ord(char) < 32 for char in base)
-            )
-        ):
-            return base + path
-    except ValueError:
-        pass
-    return path
 
 
 def enqueue_storage_event(

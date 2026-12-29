@@ -47,6 +47,7 @@ export const MIN_SIZE = {
   spools: { w: 3, h: 3 },
   clock: { w: 2, h: 2 },
   system_load: { w: 3, h: 3 },
+  ready_to_print: { w: 3, h: 3 },
 } satisfies Record<HomeWidget, Size>;
 
 /** The cell a widget takes when it is added. */
@@ -67,6 +68,7 @@ export const ADDED_SIZE = {
   spools: { w: 4, h: 4 },
   clock: { w: 3, h: 2 },
   system_load: { w: 4, h: 3 },
+  ready_to_print: { w: 4, h: 4 },
 } satisfies Record<HomeWidget, Size>;
 
 function clamp(value: number, least: number, most: number) {

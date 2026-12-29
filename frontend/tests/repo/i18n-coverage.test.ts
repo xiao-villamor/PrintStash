@@ -33,6 +33,7 @@ const TECHNICAL = new Set([
   "http://192.168.1.50:7125",
   "/api/v1/auth/login",
   "http://spoolman.local:7912",
+  "http://obico-ml:3333",
   "https://example.com/hook",
   "https://discord.com/api/webhooks/…",
   "123456:ABC-DEF…",
@@ -40,6 +41,11 @@ const TECHNICAL = new Set([
   "https://ntfy.sh",
   "my-printer-alerts",
   "tk_…",
+  "https://api.day.app",
+  "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
+  "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+  "https://oapi.dingtalk.com/robot/send?access_token=…",
+  "SEC…",
 ]);
 const ATTRIBUTES = new Set([
   "title",

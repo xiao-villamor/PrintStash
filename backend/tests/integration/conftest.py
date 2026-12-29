@@ -29,23 +29,32 @@ from sqlmodel import Session
 from app.modules.printing.printer_provider import MoonrakerProvider
 from tests import factories
 from tests._guards import block_real_network  # noqa: F401 — autouse
+from tests.factories.credentials import build_printer_camera
 from tests.factories.protocols import (
     AGcodeArtifact,
     APrinterWithAQueue,
+    GrantCameraRole,
     GrantRole,
     HeadersFor,
+    MakeApiKey,
     MakeArtifactLink,
     MakeCapture,
     MakeCaptureSlot,
     MakeCollection,
+    MakeCollectionShareLink,
     MakeCover,
     MakeCoverLease,
     MakeDerivative,
     MakeDerivativeGroupRegeneration,
     MakeDerivativeRegeneration,
+    MakeDiscoveredPrinter,
     MakeDocument,
     MakeEmbeddingSpace,
     MakeExternalLibrary,
+    MakeFailureAlert,
+    MakeFailureDetector,
+    MakeFailureSettings,
+    MakeFailureWatch,
     MakeFilamentProfile,
     MakeFile,
     MakeGeometryFingerprint,
@@ -67,14 +76,20 @@ from tests.factories.protocols import (
     MakeMultipartModelStar,
     MakeMultipartPart,
     MakeNotificationDelivery,
+    MakeOctoPrintKeyRequest,
     MakeOwnedStorageObject,
     MakePassageVector,
     MakePrinter,
+    MakePrinterCamera,
     MakePrinterFile,
     MakePrinterMaintenanceLog,
     MakePrinterMaintenanceWindow,
     MakePrinterProfile,
     MakePrintJob,
+    MakePrintPhoto,
+    MakePrintRequest,
+    MakePrintRequestJob,
+    MakePrintReview,
     MakeProvenanceSource,
     MakeSearchDependency,
     MakeSearchExpansion,
@@ -134,6 +149,12 @@ def make_user(db_session: Session) -> MakeUser:
     any endpoint's contract, so every access-control row needs one of these.
     """
     return _bound(factories.build_user, db_session)
+
+
+@pytest.fixture
+def make_api_key(db_session: Session) -> MakeApiKey:
+    """A key and the secret a client sends with it."""
+    return _bound(factories.build_api_key, db_session)
 
 
 @pytest.fixture
@@ -262,6 +283,18 @@ def make_printer(db_session: Session) -> MakePrinter:
 
 
 @pytest.fixture
+def make_discovered_printer(db_session: Session) -> MakeDiscoveredPrinter:
+    """A printer found on the network that nobody has added."""
+    return _bound(factories.build_discovered_printer, db_session)
+
+
+@pytest.fixture
+def make_octoprint_key_request(db_session: Session) -> MakeOctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for while adding a printer."""
+    return _bound(factories.build_octoprint_key_request, db_session)
+
+
+@pytest.fixture
 def make_printer_file(db_session: Session) -> MakePrinterFile:
     """A file the printer reports having on its own storage."""
     return _bound(factories.build_printer_file, db_session)
@@ -271,6 +304,54 @@ def make_printer_file(db_session: Session) -> MakePrinterFile:
 def make_print_job(db_session: Session) -> MakePrintJob:
     """A print job for an artifact; its model is derived from the artifact."""
     return _bound(factories.build_print_job, db_session)
+
+
+@pytest.fixture
+def make_failure_detector(db_session: Session) -> MakeFailureDetector:
+    """The vault's failure detector, at an address that does not resolve."""
+    return _bound(factories.build_failure_detector, db_session)
+
+
+@pytest.fixture
+def make_failure_settings(db_session: Session) -> MakeFailureSettings:
+    """The failure-alert switch of a printer."""
+    return _bound(factories.build_failure_settings, db_session)
+
+
+@pytest.fixture
+def make_failure_watch(db_session: Session) -> MakeFailureWatch:
+    """What has been seen so far of one watched print."""
+    return _bound(factories.build_failure_watch, db_session)
+
+
+@pytest.fixture
+def make_failure_alert(db_session: Session) -> MakeFailureAlert:
+    """An open alert about a print."""
+    return _bound(factories.build_failure_alert, db_session)
+
+
+@pytest.fixture
+def make_print_photo(db_session: Session) -> MakePrintPhoto:
+    """The record of one camera photo of an attempt, without its bytes."""
+    return _bound(factories.build_print_photo, db_session)
+
+
+@pytest.fixture
+def make_print_review(db_session: Session) -> MakePrintReview:
+    """What a person said about a completed print."""
+    return _bound(factories.build_print_review, db_session)
+
+
+@pytest.fixture
+def make_printer_camera(db_session: Session) -> MakePrinterCamera:
+    """An enabled camera on a printer."""
+    return _bound(build_printer_camera, db_session)
+
+
+@pytest.fixture
+def grant_camera_role(db_session: Session) -> GrantCameraRole:
+    """Let a user see a printer's camera — separate from any printer role."""
+    return _bound(factories.grant_camera_role, db_session)
 
 
 # --------------------------------------------------------------------------- #
@@ -476,6 +557,22 @@ def make_share_link(db_session: Session) -> MakeShareLink:
 
 
 @pytest.fixture
+def make_collection_share_link(db_session: Session) -> MakeCollectionShareLink:
+    """A public Collection link. Give the user whose view it shows."""
+    return _bound(factories.build_collection_share_link, db_session)
+
+
+@pytest.fixture
+def make_print_request(db_session: Session) -> MakePrintRequest:
+    return _bound(factories.build_print_request, db_session)
+
+
+@pytest.fixture
+def make_print_request_job(db_session: Session) -> MakePrintRequestJob:
+    return _bound(factories.build_print_request_job, db_session)
+
+
+@pytest.fixture
 def make_printer_profile(db_session: Session) -> MakePrinterProfile:
     return _bound(factories.build_printer_profile, db_session)
 
@@ -556,10 +653,22 @@ __all__ = [
     "MakeMultipartModelStar",
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
+    "GrantCameraRole",
     "MakePrintJob",
+    "MakePrintPhoto",
+    "MakePrintReview",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
+    "MakePrinterCamera",
     "MakePrinter",
+    "MakeDiscoveredPrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
+    "MakeCollectionShareLink",
+    "MakePrintRequest",
+    "MakePrintRequestJob",
     "MakeShareLink",
     "MakeSystemConfig",
     "MakeStorageConnection",
@@ -608,7 +717,14 @@ __all__ = [
     "make_notification_channel",
     "make_owned_storage_object",
     "make_storage_publication_locator",
+    "grant_camera_role",
+    "make_failure_alert",
+    "make_failure_detector",
+    "make_failure_settings",
+    "make_failure_watch",
     "make_print_job",
+    "make_print_photo",
+    "make_printer_camera",
     "make_printer",
     "make_printer_file",
     "make_provenance_source",

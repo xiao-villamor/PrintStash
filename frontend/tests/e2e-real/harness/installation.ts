@@ -230,6 +230,7 @@ function environmentOf(home: string, service: Service, record: Stored) {
     ...shared,
     VAULT_DATA_ROOT: record.vault ?? dataRoot(home),
     VAULT_SETUP_MODE: "trusted_network",
+    VAULT_PRINTER_DISCOVERY_NETWORK: "off",
     VAULT_RESTART_ENABLED: "true",
     VAULT_BGCODE_EXECUTABLE: process.env.VAULT_BGCODE_EXECUTABLE ?? "bgcode",
     ...record.env,

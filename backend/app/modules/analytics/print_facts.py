@@ -1,10 +1,11 @@
 """Source contract for terminal print jobs and the first monthly report."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, case, func, inspect, literal, or_, select
 from sqlmodel import col
 
 from app.db.models import (
@@ -16,6 +17,8 @@ from app.db.models import (
     PrintFailure,
     PrintJob,
     PrintJobState,
+    PrintReview,
+    PrintVerdict,
     ProductionAttempt,
 )
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
@@ -64,12 +67,46 @@ class DashboardPrint(NamedTuple):
     estimated_time_s: int | None
 
 
+def _came_out_bad() -> ColumnElement[bool]:
+    return (col(PrintJob.state) == PrintJobState.COMPLETED) & col(PrintJob.id).in_(
+        select(col(PrintReview.job_id)).where(
+            col(PrintReview.verdict) == PrintVerdict.BAD
+        )
+    )
+
+
+def print_outcome() -> ColumnElement[PrintJobState]:
+    """The result a print counts as, which a person may correct.
+
+    A print its printer completed and someone marked as bad counts as failed.
+    ``PrintJob.state`` keeps what the printer reported.
+    """
+    failed = literal(PrintJobState.FAILED, inspect(PrintJob).columns["state"].type)
+    return case((_came_out_bad(), failed), else_=col(PrintJob.state))
+
+
+def counts_as(outcomes: Sequence[PrintJobState]) -> ColumnElement[bool]:
+    """``print_outcome()`` is one of these, in a form the state index can answer."""
+    reported = col(PrintJob.state).in_(outcomes)
+    completed = PrintJobState.COMPLETED in outcomes
+    if completed is (PrintJobState.FAILED in outcomes):
+        return reported
+    return reported & ~_came_out_bad() if completed else reported | _came_out_bad()
+
+
 def projected_failure_category():
+    reason = (
+        select(col(PrintReview.failure_category))
+        .where(col(PrintReview.job_id) == col(PrintJob.id))
+        .correlate(PrintJob)
+        .scalar_subquery()
+    )
     return case(
         (
             col(PrintJob.state) == PrintJobState.FAILED,
             func.coalesce(col(PrintFailure.category), FailureCategory.UNKNOWN.value),
         ),
+        (_came_out_bad(), func.coalesce(reason, FailureCategory.UNKNOWN.value)),
     ).label("failure_category")
 
 
@@ -102,7 +139,7 @@ def live_terminal_prints():
             func.coalesce(col(PrintJob.finished_at), col(PrintJob.created_at)).label(
                 "occurred_at"
             ),
-            col(PrintJob.state),
+            print_outcome().label("state"),
             col(PrintJob.filament_g_effective).label("filament_g"),
             col(PrintJob.cost),
         )

@@ -43,6 +43,12 @@ import { FieldErrors } from "@/components/ui/field-errors";
 import { FormField } from "@/components/ui/form-field";
 import { useFormValidation } from "@/lib/form-validation";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
+import {
+  parseNotificationTarget,
+  targetChoices,
+  targetForm,
+} from "@/components/settings/notification-targets/targets";
+import { useTargetText, type TargetText } from "@/components/settings/notification-targets/text";
 import { notificationFailureMessage, notificationFailureTitle } from "@/lib/notification-failures";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
@@ -51,38 +57,6 @@ import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const INPUT = SETTINGS_FIELD;
 const LABEL = "mb-1 block text-sm font-medium";
-
-const TARGETS: { value: NotificationTarget; label: string }[] = [
-  {
-    value: "webhook",
-    get label() {
-      return uiText("Webhook");
-    },
-  },
-  {
-    value: "discord",
-    get label() {
-      return uiText("Discord");
-    },
-  },
-  {
-    value: "telegram",
-    get label() {
-      return uiText("Telegram");
-    },
-  },
-  {
-    value: "ntfy",
-    get label() {
-      return uiText("ntfy");
-    },
-  },
-];
-
-/** Decode a `<select>` value back into a target, ignoring anything not offered. */
-function parseNotificationTarget(value: string): NotificationTarget | null {
-  return TARGETS.find((target) => target.value === value)?.value ?? null;
-}
 
 const EVENTS: { value: NotificationEvent; label: string }[] = [
   {
@@ -101,6 +75,18 @@ const EVENTS: { value: NotificationEvent; label: string }[] = [
     value: "print_cancelled",
     get label() {
       return uiText("Print cancelled");
+    },
+  },
+  {
+    value: "print_request_received",
+    get label() {
+      return uiText("requests.notification");
+    },
+  },
+  {
+    value: "print_failure_suspected",
+    get label() {
+      return uiText("workshop.failureSuspected");
     },
   },
   {
@@ -153,100 +139,13 @@ const EVENTS: { value: NotificationEvent; label: string }[] = [
   },
 ];
 
-/** One editable entry of a channel's `config` map. */
-interface TargetField {
-  key: string;
-  label: string;
-  placeholder: string;
-  secret?: boolean;
-  optional?: boolean;
-}
-
-// Config fields rendered per target. `secret` fields are masked on read; an
-// existing value survives an edit when left blank. `satisfies` keeps the check
-// that every target has a form while leaving each entry's own shape intact.
-const TARGET_FIELDS = {
-  webhook: [
-    {
-      key: "url",
-      get label() {
-        return uiText("Webhook URL");
-      },
-      placeholder: "https://example.com/hook",
-      secret: true,
-    },
-    {
-      key: "secret",
-      get label() {
-        return uiText("Signing secret (optional)");
-      },
-      get placeholder() {
-        return uiText("notifications.signingSecretPlaceholder");
-      },
-      secret: true,
-      optional: true,
-    },
-  ],
-  discord: [
-    {
-      key: "url",
-      get label() {
-        return uiText("Discord webhook URL");
-      },
-      placeholder: "https://discord.com/api/webhooks/…",
-      secret: true,
-    },
-  ],
-  telegram: [
-    {
-      key: "bot_token",
-      get label() {
-        return uiText("Bot token");
-      },
-      placeholder: "123456:ABC-DEF…",
-      secret: true,
-    },
-    {
-      key: "chat_id",
-      get label() {
-        return uiText("Chat ID");
-      },
-      placeholder: "-1001234567890",
-    },
-  ],
-  ntfy: [
-    {
-      key: "server_url",
-      get label() {
-        return uiText("Server URL");
-      },
-      placeholder: "https://ntfy.sh",
-    },
-    {
-      key: "topic",
-      get label() {
-        return uiText("Topic");
-      },
-      placeholder: "my-printer-alerts",
-    },
-    {
-      key: "token",
-      get label() {
-        return uiText("Access token (optional)");
-      },
-      placeholder: "tk_…",
-      secret: true,
-      optional: true,
-    },
-  ],
-} satisfies Record<NotificationTarget, TargetField[]>;
-
 interface DraftFields {
   name: string;
   target: NotificationTarget;
   config: Record<string, string>;
   events: NotificationEvent[];
   printerIds: number[] | null; // null => all printers
+  includePhoto: boolean;
   enabled: boolean;
 }
 
@@ -272,19 +171,25 @@ function draftFromChannel(channel: NotificationChannel): DraftState {
     ),
     events: channel.events,
     printerIds: channel.printer_ids?.length ? channel.printer_ids : null,
+    includePhoto: channel.include_photo,
     enabled: channel.enabled,
   };
 }
 
-function channelChanges(draft: DraftFields, base: NotificationChannel): NotificationChannelUpdate {
+function channelChanges(
+  draft: DraftFields,
+  base: NotificationChannel,
+  text: TargetText,
+): NotificationChannelUpdate {
   const changes: NotificationChannelUpdate = {};
   if (draft.name.trim() !== base.name) changes.name = draft.name.trim();
   if (draft.enabled !== base.enabled) changes.enabled = draft.enabled;
+  if (draft.includePhoto !== base.include_photo) changes.include_photo = draft.includePhoto;
   if (JSON.stringify(draft.events) !== JSON.stringify(base.events)) changes.events = draft.events;
   const originalScope = base.printer_ids?.length ? base.printer_ids : null;
   if (JSON.stringify(draft.printerIds) !== JSON.stringify(originalScope))
     changes.printer_ids = draft.printerIds;
-  const fields: TargetField[] = TARGET_FIELDS[draft.target];
+  const { fields } = targetForm(draft.target, text);
   const config = Object.fromEntries(
     Object.entries(draft.config).filter(
       ([key, value]) =>
@@ -306,6 +211,7 @@ function emptyDraft(): DraftState {
     config: {},
     events: ["print_completed", "print_failed"],
     printerIds: null,
+    includePhoto: true,
     enabled: true,
   };
 }
@@ -316,10 +222,10 @@ interface StatusBadge {
   tone: "danger" | "warning" | undefined;
 }
 
-function statusBadge(status: string | null): StatusBadge {
-  if (status === "sent") return { text: "Delivered", tone: undefined };
+function statusBadge(status: string | null, text: TargetText): StatusBadge {
+  if (status === "sent") return { text: text("status.sent"), tone: undefined };
   if (status === "failed") return { text: uiText("Failed"), tone: "danger" };
-  if (status === "pending") return { text: "Pending", tone: "warning" };
+  if (status === "pending") return { text: text("status.pending"), tone: "warning" };
   return { text: "—", tone: undefined };
 }
 
@@ -360,6 +266,7 @@ export function NotificationsPanel({
   deps?: NotificationsPanelDeps;
 }) {
   useUiLocale();
+  const text = useTargetText();
   const channelFormId = useId();
   const masterDescriptionId = useId();
   const [draft, setDraft] = useState<DraftState | null>(null);
@@ -518,8 +425,7 @@ export function NotificationsPanel({
   }
 
   async function saveDraft(revised = false) {
-    if (!draft || busy !== null || (draft.printerIds !== null && draft.printerIds.length === 0))
-      return;
+    if (!text || !draft || busy !== null || draft.printerIds?.length === 0) return;
     if (
       draft.id !== null &&
       (revised ? !reviewedChannel || channelReplaced : channelReview.phase !== "idle")
@@ -542,6 +448,7 @@ export function NotificationsPanel({
         config: draft.config,
         events: draft.events,
         printer_ids: draft.printerIds,
+        include_photo: draft.includePhoto,
         enabled: draft.enabled,
       };
       if (draft.id === null) {
@@ -550,7 +457,7 @@ export function NotificationsPanel({
       } else {
         await commands.update(
           draft.id,
-          channelChanges(draft, draft.base),
+          channelChanges(draft, draft.base, text),
           captureEditingBase(revised && reviewedChannel ? reviewedChannel : draft.base),
           session,
         );
@@ -620,7 +527,7 @@ export function NotificationsPanel({
   );
   const denied =
     settingsQuery.error && [401, 403, 404].includes(parseApiError(settingsQuery.error).status);
-  if (denied || !settingsQuery.data)
+  if (denied || !settingsQuery.data || !text)
     return settingsFailure || <p role="status">{uiText("Loading…")}</p>;
   const { enabled, channels } = settingsQuery.data;
   const deliveries = deliveriesQuery.data;
@@ -708,9 +615,7 @@ export function NotificationsPanel({
           {canEdit && (
             <SettingsCard
               title={uiText("Channels")}
-              description={uiText(
-                "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.",
-              )}
+              description={uiText("Send print and printer alerts to the apps you use.")}
               action={
                 canEdit ? (
                   <Button size="sm" onClick={() => setDraft(emptyDraft())}>
@@ -727,13 +632,13 @@ export function NotificationsPanel({
                 </SettingsEmptyRow>
               )}
               {channels.map((ch) => {
-                const badge = statusBadge(ch.last_status);
+                const badge = statusBadge(ch.last_status, text);
                 return (
                   <div key={ch.id} className="settings-list-row">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="settings-list-title wrap-anywhere">{ch.name}</span>
-                        <Badge variant="secondary">{ch.target}</Badge>
+                        <Badge variant="secondary">{targetForm(ch.target, text).label}</Badge>
                         {!ch.enabled &&
                           (ch.consecutive_failures > 0 ? (
                             <span
@@ -846,6 +751,7 @@ export function NotificationsPanel({
                       </p>
                     )}
                     <ChannelForm
+                      text={text}
                       formId={channelFormId}
                       draft={draft}
                       setDraft={setDraft}
@@ -859,7 +765,9 @@ export function NotificationsPanel({
                     {channelReview.phase !== "idle" && (
                       <div role="status" className="space-y-2 text-sm">
                         <p>{uiText("Review the current channel before saving again.")}</p>
-                        {reviewedChannel && <ChannelSnapshot channel={reviewedChannel} />}
+                        {reviewedChannel && (
+                          <ChannelSnapshot channel={reviewedChannel} text={text} />
+                        )}
                         {channelReplaced && (
                           <p>
                             {uiText(
@@ -922,7 +830,7 @@ export function NotificationsPanel({
             )}
             <div className="divide-y divide-border">
               {deliveries.map((d) => {
-                const badge = statusBadge(d.status);
+                const badge = statusBadge(d.status, text);
                 return (
                   <div key={d.id} className="settings-list-row text-sm">
                     <span className="text-muted-foreground wrap-anywhere">
@@ -957,6 +865,7 @@ export function NotificationsPanel({
 }
 
 function ChannelForm({
+  text,
   formId,
   draft,
   setDraft,
@@ -965,6 +874,7 @@ function ChannelForm({
   printersError,
   retryPrinters,
 }: {
+  text: TargetText;
   formId: string;
   draft: DraftState;
   setDraft: (d: DraftState) => void;
@@ -975,7 +885,7 @@ function ChannelForm({
 }) {
   useUiLocale();
   const validation = useFormValidation();
-  const fields: TargetField[] = TARGET_FIELDS[draft.target];
+  const { fields } = targetForm(draft.target, text);
   const scoped = draft.printerIds !== null;
 
   return (
@@ -1017,7 +927,7 @@ function ChannelForm({
                 }}
                 className={`${INPUT} disabled:opacity-60`}
               >
-                {TARGETS.map((t) => (
+                {targetChoices(text).map((t) => (
                   <option key={t.value} value={t.value}>
                     {t.label}
                   </option>
@@ -1027,13 +937,18 @@ function ChannelForm({
           </div>
 
           {fields.map((f) => (
-            <FormField key={f.key} label={f.label} htmlFor={formId + "-config-" + f.key}>
+            <FormField
+              key={f.key}
+              label={f.label}
+              hint={f.hint}
+              htmlFor={formId + "-config-" + f.key}
+            >
               <input
                 id={formId + "-config-" + f.key}
                 type={
                   f.key === "url" || f.key === "server_url" ? "url" : f.secret ? "password" : "text"
                 }
-                required={f.key === "url" && draft.id === null}
+                required={f.required && draft.id === null}
                 value={draft.config[f.key] ?? ""}
                 onChange={(e) =>
                   setDraft({ ...draft, config: { ...draft.config, [f.key]: e.target.value } })
@@ -1130,6 +1045,7 @@ function ChannelForm({
             )}
           </fieldset>
 
+          <ChannelPhoto draft={draft} setDraft={setDraft} text={text} />
           <div className="flex items-center justify-between gap-3 text-sm text-foreground">
             <span>{uiText("Enabled")}</span>
             <SettingsSwitch
@@ -1144,15 +1060,48 @@ function ChannelForm({
   );
 }
 
-function ChannelSnapshot({ channel }: { channel: NotificationChannel }) {
-  const fields: TargetField[] = TARGET_FIELDS[channel.target];
+function ChannelPhoto({
+  draft,
+  setDraft,
+  text,
+}: {
+  draft: DraftState;
+  setDraft: (d: DraftState) => void;
+  text: TargetText;
+}) {
+  const noteId = useId();
+  const { label, photo } = targetForm(draft.target, text);
+  return (
+    <div className="flex items-center justify-between gap-3 text-sm text-foreground">
+      <span>
+        {uiText("Include photo")}
+        {photo !== "with_text" && (
+          <span id={noteId} className="block text-muted-foreground">
+            {text(`photo.${photo}`, { target: label })}
+          </span>
+        )}
+      </span>
+      {photo !== "none" && (
+        <SettingsSwitch
+          label={uiText("Include photo")}
+          descriptionId={photo === "after_text" ? noteId : undefined}
+          checked={draft.includePhoto}
+          onChange={(checked) => setDraft({ ...draft, includePhoto: checked })}
+        />
+      )}
+    </div>
+  );
+}
+
+function ChannelSnapshot({ channel, text }: { channel: NotificationChannel; text: TargetText }) {
+  const { label, fields, photo } = targetForm(channel.target, text);
   return (
     <div className="space-y-1 rounded border border-border p-3">
       <p>
         {uiText("Current channel")}: {channel.name}
       </p>
       <p>
-        {channel.target} · {channel.enabled ? uiText("On") : uiText("Off")}
+        {label} · {channel.enabled ? uiText("On") : uiText("Off")}
       </p>
       <p>
         {channel.events
@@ -1163,6 +1112,11 @@ function ChannelSnapshot({ channel }: { channel: NotificationChannel }) {
         {uiText("Printers")}:{" "}
         {channel.printer_ids?.length ? channel.printer_ids.join(", ") : uiText("All printers")}
       </p>
+      {photo !== "none" && (
+        <p>
+          {uiText("Include photo")}: {channel.include_photo ? uiText("On") : uiText("Off")}
+        </p>
+      )}
       {fields.map((field) => (
         <p key={field.key}>
           {field.label}: {channel.config[field.key] || "—"}

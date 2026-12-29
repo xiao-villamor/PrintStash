@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional, cast
 
 import httpx
+from printstash_core.printers.dialing import http_client
 from printstash_core.printers.models import MoonrakerConfig
 from printstash_core.printers.moonraker import SUBSCRIPTIONS as SUBSCRIPTIONS
 from printstash_core.printers.moonraker import (
@@ -15,12 +16,26 @@ from printstash_core.printers.moonraker import (
 )
 from printstash_core.printers.moonraker import MoonrakerError as MoonrakerError
 
-from app.core.http_client import close_http_client, get_http_client
+from app.core.http_client import LIMITS, HttpClientPool
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 __all__ = ["get_http_client", "close_http_client", "MoonrakerError", "MoonrakerClient"]
+
+_pool = HttpClientPool(lambda: http_client(limits=LIMITS))
+
+
+def get_http_client() -> httpx.AsyncClient:
+    return _pool.get()
+
+
+async def close_http_client() -> None:
+    await _pool.close()
+
+
+def reset_for_tests() -> None:
+    _pool.forget()
 
 
 class _DynamicHttpClient:
@@ -33,7 +48,6 @@ class _DynamicHttpClient:
         return await get_http_client().post(*args, **kwargs)
 
     async def aclose(self) -> None:
-        # The application owns and closes its process-wide pooled client.
         return None
 
 

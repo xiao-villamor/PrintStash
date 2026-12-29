@@ -21,8 +21,9 @@ from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
 from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import (
     PlannedSpoolRead,
     ReportedSpoolRead,
@@ -61,7 +62,7 @@ class MetadataRead(BaseModel):
     filament_cost: Optional[float] = None
     material_type: Optional[str] = None
     material_brand: Optional[str] = None
-    native_context: Optional[OrcaNativeContext] = None
+    native_context: Optional[StoredNativeContext] = None
 
     bbox_x_mm: Optional[float] = Field(
         default=None, strict=True, allow_inf_nan=False, ge=0
@@ -277,6 +278,9 @@ class ModelPrintJobRead(BaseModel):
     reported_spools: list[ReportedSpoolRead]
     plate_index: int | None
     batch_id: int | None
+    finish_photo_id: int | None = None
+    review: PrintReviewRead | None = None
+    can_review: bool = False
     started_at: Optional[UtcInstant] = None
     finished_at: Optional[UtcInstant] = None
     created_at: UtcInstant

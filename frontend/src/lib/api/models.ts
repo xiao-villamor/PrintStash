@@ -32,6 +32,8 @@ import {
   ModelStarRead,
   ModelUpdate,
   OutlinerModelRead,
+  PrintReviewRead,
+  PrintReviewWrite,
   RevisionBatchResult,
   TrashPurgeRead,
   normalizeTrashPurgeRead,
@@ -229,6 +231,13 @@ export function updatePrintFailureCategory(jobId: number, category: FailureCateg
     "PATCH",
     { failure_category: category },
   );
+}
+
+/** Say how a completed print came out; `null` takes the answer back. */
+export function reviewPrintJob(jobId: number, answer: PrintReviewWrite | null) {
+  const path = `/api/v1/print-jobs/${jobId}/review`;
+  if (answer === null) return requestApi<void>(path, { method: "DELETE" });
+  return sendJson<PrintReviewRead>(path, "PUT", answer);
 }
 
 export function importPrintJobsFromPrinter(

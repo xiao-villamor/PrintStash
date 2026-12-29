@@ -28,6 +28,7 @@
 //! # Ok::<(), printstash_3mf::ReadError>(())
 //! ```
 
+pub mod arranged;
 pub mod canonical;
 pub mod contract;
 pub mod control;
@@ -48,18 +49,19 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+pub use arranged::{ArrangedPart, PartName, write_arranged};
 pub use canonical::{Coordinates, ExportError, Written, normalize_3mf, write_scene};
 pub use contract::Budget;
 pub use control::{CancelToken, Control, Interruption, Limits};
 pub use error::{ErrorClass, ReadError, Reason, Result};
 pub use measure::{
-    Measurement, NotEvaluated, Topology, TopologyBudget, Volume, VolumeCause, measure,
+    Measurement, NotEvaluated, Topology, TopologyBudget, Volume, VolumeCause, bounds, measure,
 };
 pub use package::Inflation;
 pub use project::{ProjectConversion, ProjectConversionError, convert_project};
 pub use project_report::ConversionReport;
 pub use scene::{Affine, ObjectType, Resource, ResourceKey, Scene};
-pub use stl::export_stl;
+pub use stl::{export_stl, read_stl};
 
 /// Where time, inflation and tracked memory went, reported beside a result.
 #[derive(Debug, Default, Clone, Copy)]

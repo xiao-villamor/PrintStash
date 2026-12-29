@@ -33,6 +33,7 @@ _COLLECTION_OUTPUT = sys.stdout
 # can't create. `_data/` is gitignored, so this needs no cleanup.
 _TEST_STORAGE_ROOT = owned_storage_root(Path(__file__).parent / "_data", os.environ)
 os.environ["VAULT_DATA_ROOT"] = str(_TEST_STORAGE_ROOT)
+os.environ["VAULT_PRINTER_DISCOVERY_NETWORK"] = "off"
 for _override in (
     "VAULT_DATA_DIR",
     "VAULT_THUMB_DIR",
@@ -479,6 +480,11 @@ def _patch_engine(
 
     _http_client_mod.reset_for_tests()
 
+    from app.modules.printing import local_names, moonraker
+
+    moonraker.reset_for_tests()
+    local_names.forget()
+
     # Provider clients and host semaphores are process-wide too. A test owns
     # fresh caches; it must not close a previous test's client after that
     # client's event loop has ended. Production shutdown stays unchanged.
@@ -490,6 +496,10 @@ def _patch_engine(
     from app.runtime import maintenance
 
     maintenance.reset_for_tests()
+
+    from app.modules.printing.discovery import network as discovery_network
+
+    discovery_network.bind(None)
 
 
 @pytest.fixture(scope="session")
@@ -800,19 +810,23 @@ def native_3mf(
     Keep the viewer encoder disabled here. Draining 3MF work probes it and
     would cache the temporary module beyond this fixture's lifetime.
 
-    Both the canonical 3MF writer and the slicer project converter load from
-    the module built here. Only these tests see it: it leaves ``sys.modules``,
+    The canonical and arranged 3MF writers and the slicer project converter load
+    from the module built here. Only these tests see it: it leaves ``sys.modules``,
     ``sys.path`` and the workers' ``PYTHONPATH`` with the test, so every other
     test keeps running without it, as the PR lanes' environment does.
     """
     import importlib
 
-    from app.modules.media import canonical_3mf, project_conversion
+    from app.modules.media import arranged_3mf, canonical_3mf, project_conversion
     from tests.fixtures.native_extension import importable
 
     with importable(monkeypatch, native_extension_dir):
         module = importlib.import_module("printstash_native")
-        for entry in (canonical_3mf.WRITER, project_conversion.CONVERTER):
+        for entry in (
+            arranged_3mf.WRITER,
+            canonical_3mf.WRITER,
+            project_conversion.CONVERTER,
+        ):
             monkeypatch.setattr(entry, "_module", module)
         yield module
 

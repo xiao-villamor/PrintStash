@@ -73,18 +73,22 @@ from app.modules.identity.auth import (
     verify_access_token,
 )
 from app.modules.printing import (
+    connection_checks,
     dispatch,
     dispatch_leases,
     feed_assignments,
     job_names,
+    job_outcomes,
     materials,
     observations,
-    printer_address,
+    octoprint_keys,
     printer_edits,
     printer_inspection,
+    printer_registration,
     production_attempts,
     production_costing,
     remote_start,
+    start_options,
 )
 from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.native_dispatch import effective_capabilities
@@ -104,8 +108,8 @@ from app.modules.printing.printer_provider import (
     can_schedule_printer,
     detect_printer_model,
     get_provider_client,
-    provider_diagnostic_summary,
 )
+from app.modules.printing.printer_refusals import failure_status, start_block_of
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
@@ -120,6 +124,7 @@ from app.schemas.printers import (
     PrinterAccess,
     PrinterCapabilities,
     PrinterConnectionFields,
+    PrinterConnectionTest,
     PrinterCreate,
     PrinterFileRead,
     PrinterPermissionRead,
@@ -137,8 +142,6 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/printers", tags=["printers"])
-
-_DIAGNOSTIC_CHECK_TIMEOUT_SECONDS = 5.0
 
 _PRINTER_CONNECTION_FIELDS = frozenset(
     {"provider", *PrinterConnectionFields.model_fields}
@@ -267,9 +270,11 @@ def _to_read(
         octoprint_url=p.octoprint_url if can_admin else None,
         has_octoprint_api_key=bool(p.octoprint_api_key) if can_admin else False,
         model_name=p.model_name,
-        detected_model=p.detected_model,
+        detected_model=detect_printer_model(p),
         cost_profile_id=p.cost_profile_id,
         capabilities=PrinterCapabilities.model_validate(caps.as_api_dict()),
+        start_block=start_block_of(p),
+        start_options=sorted(start_options.supported_by(p)),
         access=PrinterAccess(
             role=role,
             can_view=True,
@@ -361,32 +366,6 @@ def _printer_file_reads(
     return out
 
 
-async def _diagnostic_check(
-    name: str,
-    action: Callable[[], Awaitable[object]],
-    *,
-    timeout: float | None = None,
-) -> dict[str, object]:
-    timeout = timeout or _DIAGNOSTIC_CHECK_TIMEOUT_SECONDS
-    try:
-        await asyncio.wait_for(action(), timeout=timeout)
-        return {"name": name, "ok": True}
-    except asyncio.TimeoutError:
-        return {
-            "name": name,
-            "ok": False,
-            "code": "provider_timeout",
-            "detail": f"timed out after {timeout:.0f}s",
-        }
-    except ProviderError as exc:
-        return {
-            "name": name,
-            "ok": False,
-            "code": exc.code,
-            "detail": exc.detail,
-        }
-
-
 # ---------------------------------------------------------------------------
 # Printer CRUD
 # ---------------------------------------------------------------------------
@@ -468,72 +447,32 @@ def farm_dashboard(
     }
 
 
-@router.get(
-    "/{printer_id}/diagnostics",
-    summary="Check provider configuration and connectivity",
-    description=(
-        "Returns the provider's capabilities, unsupported actions and notes, and "
-        "live configuration/connectivity checks without exposing stored secrets."
-    ),
+@router.post(
+    "/connection-test",
+    response_model=PrinterConnectionTest,
+    summary="Try a printer's connection before adding it",
 )
-async def printer_diagnostics(
-    printer_id: int,
+async def test_new_printer_connection(
     request: Request,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> dict:
-    printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.ADMIN
+    payload: PrinterCreate,
+    current_user: User = Depends(require_superuser),
+) -> PrinterConnectionTest:
+    printer = printer_registration.new_printer(payload)
+    if payload.octoprint_key_request is not None:
+        with get_session_factory().scoped_session() as session:
+            printer.octoprint_api_key = octoprint_keys.key_for(
+                session,
+                stored_id(current_user),
+                payload.octoprint_key_request,
+                payload.octoprint_url or "",
+            )
+    checks = await connection_checks.check_connection(
+        printer, request.app.state.printer_provider_registry
     )
-    # `require_printer_role` above selects `live(Printer)` and raises the same 404,
-    # so a trashed printer never reaches here. It owns that check; repeating it
-    # here only produced a statement no request could execute.
-    p = get_or_404(session, Printer, printer_id, "printer_not_found")
-
-    summary = provider_diagnostic_summary(
-        p.provider, registry=request.app.state.printer_provider_registry, printer=p
-    )
-    checks: list[dict[str, object]] = []
-
-    def report() -> dict:
-        return {
-            "printer_id": p.id,
-            "provider": p.provider.value,
-            "capabilities": summary["capabilities"],
-            "unsupported_actions": summary["unsupported_actions"],
-            "notes": summary["notes"],
-            "checks": checks,
-            "ok": all(bool(check["ok"]) for check in checks),
-        }
-
-    try:
-        provider = _provider_client(request, p)
-        checks.append({"name": "configuration", "ok": True})
-    except ProviderError as exc:
-        checks.append(
-            {
-                "name": "configuration",
-                "ok": False,
-                "code": exc.code,
-                "detail": exc.detail,
-            }
-        )
-        return report()
-
-    # An address that does not resolve fails every later check with a generic
-    # transport error; stop here so the operator sees the actionable reason.
-    checks.append(
-        await _diagnostic_check(
-            "address", lambda: printer_address.check_printer_address(p)
-        )
-    )
-    if not checks[-1]["ok"]:
-        return report()
-
-    checks.append(await _diagnostic_check("provider_info", provider.info))
-    checks.append(await _diagnostic_check("live_status", provider.query_status))
-
-    return report()
+    failed = next((check for check in checks if not check["ok"]), None)
+    if failed is None:
+        return PrinterConnectionTest(ok=True, code=None)
+    return PrinterConnectionTest(ok=False, code=str(failed["code"]))
 
 
 @router.get(
@@ -642,12 +581,12 @@ def put_printer_manual_material_state(
     "",
     response_model=PrinterRead,
     status_code=201,
-    dependencies=[Depends(require_superuser)],
     summary="Register a new printer",
 )
 async def create_printer(
     request: Request,
     payload: PrinterCreate,
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     hub: PrinterHub = Depends(get_hub),
 ) -> PrinterRead:
@@ -658,41 +597,13 @@ async def create_printer(
             payload.cost_profile_id,
             "printer_profile_not_found",
         )
-    p = Printer(
-        name=payload.name.strip(),
-        provider=payload.provider,
-        moonraker_url=(payload.moonraker_url or "").strip().rstrip("/"),
-        api_key=payload.api_key or None,
-        provider_variant=payload.provider_variant,
-        bambu_host=payload.bambu_host,
-        bambu_serial=payload.bambu_serial,
-        bambu_access_code=payload.bambu_access_code,
-        prusalink_url=(payload.prusalink_url or "").strip().rstrip("/") or None,
-        prusalink_auth_mode=payload.prusalink_auth_mode,
-        prusalink_username=payload.prusalink_username or None,
-        prusalink_password=payload.prusalink_password or None,
-        prusalink_api_key=payload.prusalink_api_key or None,
-        elegoo_centauri_host=(payload.elegoo_centauri_host or "").strip() or None,
-        elegoo_centauri_access_code=payload.elegoo_centauri_access_code or None,
-        elegoo_centauri_mainboard_id=payload.elegoo_centauri_mainboard_id or None,
-        octoprint_url=(payload.octoprint_url or "").strip().rstrip("/") or None,
-        octoprint_api_key=payload.octoprint_api_key or None,
-        creality_url=payload.creality_url,
-        ultimaker_url=payload.ultimaker_url,
-        raise3d_url=payload.raise3d_url,
-        raise3d_password=payload.raise3d_password,
-        duet_url=payload.duet_url,
-        duet_password=payload.duet_password,
-        flashforge_url=payload.flashforge_url,
-        flashforge_serial=payload.flashforge_serial,
-        flashforge_check_code=payload.flashforge_check_code,
-        model_name=payload.model_name.strip() if payload.model_name else None,
-        notes=payload.notes,
-        group=payload.group.strip() if payload.group else None,
-        provider_material_sync_enabled=payload.provider_material_sync_enabled,
-        operator_release_required=payload.operator_release_required,
-        cost_profile_id=payload.cost_profile_id,
-    )
+    p = printer_registration.new_printer(payload)
+    if payload.octoprint_key_request is not None:
+        owner_id = stored_id(current_user)
+        p.octoprint_api_key = octoprint_keys.key_for(
+            session, owner_id, payload.octoprint_key_request, p.octoprint_url or ""
+        )
+        octoprint_keys.forget(session, owner_id, payload.octoprint_key_request)
     _validate_provider_config(p)
     p.detected_model = detect_printer_model(p)
     session.add(p)
@@ -1011,7 +922,9 @@ async def _printer_control(
     try:
         await getattr(client, action)()
     except ProviderError as exc:
-        raise HTTPException(status_code=502, detail=exc.code) from exc
+        raise HTTPException(
+            status_code=failure_status(exc.code), detail=exc.code
+        ) from exc
     except Exception as exc:
         logger.error("printer control failed action=%s printer=%s", action, printer_id)
         raise HTTPException(status_code=502, detail="provider_error") from exc
@@ -1409,7 +1322,9 @@ async def delete_file_on_printer(
             remove=row,
         )
     except ProviderError as exc:
-        raise HTTPException(status_code=502, detail=exc.code) from exc
+        raise HTTPException(
+            status_code=failure_status(exc.code), detail=exc.code
+        ) from exc
     return _printer_file_reads(session, list(rows), printer=p, user=current_user)
 
 
@@ -1428,7 +1343,7 @@ def list_jobs(
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     job_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
 ) -> List[PrintJobRead]:
-    printer_rbac.require_printer_role(
+    role = printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW
     )
     stmt = select(PrintJob).where(
@@ -1446,8 +1361,10 @@ def list_jobs(
     assignments = feed_assignments.selections_for_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
+    outcomes = job_outcomes.for_printer(session, current_user, role, printer_id, rows)
     return [
         PrintJobRead(
+            **outcomes[stored_id(j)],
             display_name=job_names.display_name(j, file),
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())

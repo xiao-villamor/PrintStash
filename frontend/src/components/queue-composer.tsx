@@ -126,6 +126,7 @@ export function QueueDispatchDetails({
   destination,
   destinationStatus,
   priority,
+  start,
   policy,
   plate,
   copies,
@@ -136,6 +137,7 @@ export function QueueDispatchDetails({
   destination: string;
   destinationStatus?: string;
   priority: JobPriority;
+  start?: string | null;
   policy: CompatibilityPolicy;
   plate?: number | null;
   copies?: number;
@@ -166,6 +168,12 @@ export function QueueDispatchDetails({
         <dd>{uiText("End of queue")}</dd>
         <dt>{uiText("Priority")}</dt>
         <dd>{uiText(priorityLabels[priority])}</dd>
+        {start && (
+          <>
+            <dt>{uiText("fleet.start.legend")}</dt>
+            <dd>{start}</dd>
+          </>
+        )}
         {copies !== undefined && copies > 1 && (
           <>
             <dt>{uiText("Copies")}</dt>

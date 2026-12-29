@@ -3,13 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useProjectFeeds } from "@/components/project-feed-picker";
 import { startBlockedBy } from "@/components/print-start";
+import { useStartOptions } from "@/features/printers/bambu/use-start-options";
 import { usePrinterFileMutation } from "@/features/printers/queries";
 import { uiText } from "@/lib/locale";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { toast } from "@/lib/toast";
 import type { UseRequireAuthReturn } from "@/lib/use-require-auth";
 import type { PrinterFileRead, PrinterRead } from "@/types";
-import type { FeedSelection } from "@/types/printers";
+import type { FeedSelection, StartOptions } from "@/types/printers";
 import type { PrinterConnection } from "./use-printer-connection";
 import { unknownStateReason, type PrinterTelemetry } from "./use-printer-telemetry";
 
@@ -39,9 +40,17 @@ export function usePrinterFileStart({
       ? []
       : (plates.data?.filaments_by_plate?.[target.plate_index] ?? []),
   );
+  const startOptions = useStartOptions(
+    String(target?.id ?? ""),
+    target && printer ? [printer] : [],
+  );
   const [startingId, setStartingId] = useState<number | null>(null);
 
-  async function send(file: PrinterFileRead, feedAssignment?: FeedSelection[]) {
+  async function send(
+    file: PrinterFileRead,
+    feedAssignment?: FeedSelection[],
+    options?: StartOptions,
+  ) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
       return;
@@ -58,6 +67,7 @@ export function usePrinterFileStart({
           remote_filename: file.remote_filename,
           file_id: file.file_id,
           feed_assignment: feedAssignment?.length ? feedAssignment : undefined,
+          start_options: options,
         },
       });
       if (!request.isCurrent() || !job) return;
@@ -89,9 +99,10 @@ export function usePrinterFileStart({
     target,
     plates,
     feeds,
+    startOptions,
     dismiss: () => setTarget(null),
     confirm: () => {
-      if (target) void send(target, feeds.assignments[printerId]);
+      if (target) void send(target, feeds.assignments[printerId], startOptions.of(printerId));
     },
   };
 }

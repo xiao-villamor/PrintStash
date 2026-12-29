@@ -83,6 +83,7 @@ BACKEND_SUITES = {
     "integration-administration": (
         "tests/integration/modules/administration tests/integration/modules/analytics"
         " tests/integration/modules/backups tests/integration/modules/identity"
+        " tests/integration/modules/sharing"
         " tests/integration/modules/inference"
     ),
     "integration-domains-b": (

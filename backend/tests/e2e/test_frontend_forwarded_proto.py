@@ -23,6 +23,8 @@ PROXIED_PATHS = [
     "/api/v1/search/image",
     "/api/v1/ingest/archive/inspect",
     "/api/v1/files/7/stl",
+    "/slicer/api/version",
+    "/slicer/printers/7/api/version",
     "/mcp",
     "/api/v1/tags",
     "/api/v1/printers",

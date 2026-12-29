@@ -76,6 +76,7 @@ export function defaultCaptureSelection(
 
   if (
     draft.source.provider === "makerworld" ||
+    draft.source.provider === "makerworld_cn" ||
     draft.source.provider === "crealitycloud" ||
     draft.source.provider === "makeronline"
   ) {

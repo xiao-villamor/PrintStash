@@ -85,6 +85,24 @@ you added the printer. Other older jobs require a separate history import.
   The countdown uses estimated total seconds and elapsed seconds. An explicit
   stopped job counts as cancelled. The printer does not give the cause.
 
+## Finding printers on the network
+
+[Printer discovery](printer-discovery.md) looks for printers in four ways. Tests
+run against emulators, and no detector has been checked against a physical
+printer yet.
+
+| Detector | Finds | Evidence it accepts | Networking |
+| --- | --- | --- | --- |
+| Bambu Lab announcements (beta) | Bambu Lab printers | The SSDP `NOTIFY` a printer repeats on UDP `2021` and `1990`, when its `Location` is the address that sent it | Host, `macvlan` or `ipvlan` |
+| OctoPrint and Klipper announcements | OctoPrint with its Discovery plugin, Moonraker with `[zeroconf]` | Answers to a multicast DNS question for `_octoprint._tcp` and `_moonraker._tcp` | Host, `macvlan` or `ipvlan` |
+| Elegoo broadcast (beta) | Centauri Carbon and Carbon 2 | Answers to one broadcast on UDP `3000` and `52700` | Host, `macvlan` or `ipvlan` |
+| Address search | Moonraker, OctoPrint, PrusaLink, UltiMaker, stock Creality, Centauri Carbon and Carbon 2 | A known answer to a read without credentials on TCP `80`, `5000`, `7125` and `9999`, and UDP `3000` and `52700` | Any |
+
+Duet, Flashforge and Raise3D have no answer that identifies them without a login,
+so add them by hand. So is PrusaLink on a Raspberry Pi, whose login prompt does
+not name the program. A stock Creality printer that also runs Moonraker is offered
+as Moonraker.
+
 ## Native LAN queues (beta)
 
 Enable dispatch only for a trusted printer on an isolated LAN. Anyone with
@@ -132,6 +150,29 @@ Bambu LAN receives the original archive over FTPS and starts the selected plate 
 a project command. Other integrations that support upload receive the extracted G-code for that plate.
 Slice for the target printer before sending. Ordinary unsliced `.3mf` projects remain source files.
 
+Other users report that the H2 series, P2S and X2D receive files only on a card
+or USB drive, because their FTPS server offers no other storage. Insert one
+before sending. PrintStash has not tested this on those printers.
+
+## Condition and diagnostics
+
+The printer page of a Bambu printer shows the stage inside a print, why it is
+paused, its active faults, its firmware, its Wi-Fi signal and whether Developer
+Mode is on. A common fault has a short explanation. Any other shows the part it
+is about and its code, with a link to Bambu Lab's page. A fact the printer does not report reads as
+**Not reported**. This follows the messages others have documented and has not
+been tried on a real Bambu printer.
+
+For every integration, **Diagnostics** checks each part of the connection and says what to
+do about a failure. An administrator of the printer can also:
+
+- **Create a report** to send when asking for help. It holds the checks, the
+  status and the latest messages. It leaves out the printer's name, serial
+  number, address, access code and file names.
+- **Show the latest messages**, with the same things left out. PrintStash keeps the last
+  100 in memory and forgets them when it restarts. Integrations that PrintStash
+  asks for their status show those answers instead.
+
 ## Material and tool state
 
 Every provider supports operator-managed tools and material feeds in PrintStash.
@@ -143,7 +184,11 @@ as an advisory only.
 
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
-  merged with the last full state. Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
+  merged with the last full state. AMS units are named A to D and their trays A1
+  to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. The
+  printer page shows the humidity, temperature and remaining drying time each
+  unit reports. Units without a percentage show the printer's own grade, from 1
+  (humid) to 5 (dry). Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
 - Moonraker can report an active Spoolman number. A macro or operator can set
   it. Moonraker and PrintStash may use different Spoolman servers, both with
   a spool numbered `#7`. Check the physical label before you choose a spool.
@@ -843,11 +888,13 @@ Current behavior:
 - local MQTT status, including nozzle and bed readings and targets and
   part-cooling output, current layer counts, estimated minutes remaining, chamber
   temperature and SD card presence when supplied by the installed firmware
-- upload plain-text G-code and sliced Library projects over LAN FTPS. File transfers offer the authenticated TLS session on the passive data connection for firmware that requires session reuse
+- upload plain-text G-code and sliced Library projects over LAN FTPS. File transfers offer the authenticated TLS session on the passive data connection for firmware that requires session reuse. When a printer confirms an upload late, never or with an error, PrintStash compares the size of the file on the printer instead of sending it again
 - use **Files → Sync printer files** to browse G-code and 3MF files under
   `/cache`, including nested folders. **Start** accepts plain-text G-code and a PrintStash-uploaded project with a recorded plate. For other projects, import the sliced Revision and select its plate.
 - choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. A job that waits for a printer shows how many it can use; select the job, or a printer, to see those possible routes. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds.
 - pause, resume, and cancel controls
+- [light, speed, start options and the memory card](#light-speed-start-options-and-memory-card),
+  implemented, not tested on a printer
 - record externally-started jobs with the task, subtask, project, profile,
   plate, layer, nozzle, and G-code identity fields the printer actually reports.
   An invalid plate or layer counter leaves the last valid reading for that
@@ -857,16 +904,56 @@ Current behavior:
   the printer's FTPS cache; the history labels whether the exact artifact was
   archived or only printer-reported metadata is available
 
+### Bambu Lab models
+
+PrintStash finds the model by the first three characters of the serial number.
+No model has an entry in the [Hardware Validation Log](#hardware-validation-log)
+yet, so this table says what PrintStash does, not what a printer was seen doing.
+
+| Model | Serial starts with | Start a print | File address in the start | Feed assignment | Built-in camera |
+| --- | --- | --- | --- | --- | --- |
+| X1 Carbon | 00M | Yes | `file:///sdcard/cache/` | Yes | go2rtc |
+| X1 | 00W | Yes | `file:///sdcard/cache/` | Yes | go2rtc |
+| X1E | 03W | Yes | `file:///sdcard/cache/` | Yes | go2rtc |
+| P1P | 01S | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| P1S | 01P | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| A1 mini | 030 | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| A1 | 039 | Yes | `file:///sdcard/cache/` | Yes | Bambu chamber |
+| A2L | 26A | Yes | `file:///sdcard/cache/` | No | Bambu chamber |
+| P2S | 22E | Yes | `ftp:///cache/` | Yes | go2rtc |
+| H2S | 093 | Yes | `ftp:///cache/` | Yes | go2rtc |
+| H2D | 094 | No, several nozzles | | No | go2rtc |
+| H2D Pro | 239 | No, several nozzles | | No | go2rtc |
+| H2C | 31B | No, several nozzles | | No | go2rtc |
+| X2D | 20P | No, several nozzles | | No | go2rtc |
+| H3C | 32X | No, several nozzles | | No | go2rtc |
+| P3C | 331 | No, several nozzles | | No | go2rtc |
+| Any other | | No, unknown model | | No | Bambu chamber, if it answers |
+
+The address applies to sliced projects. Public sources disagree about the one
+the A2L expects. A model that cannot start a print can still be watched, receive
+files, pause and cancel. A start is refused before any file is uploaded.
+
 Safety rules:
 
-- On firmware that restricts local write commands, enable LAN Only and Developer
-  Mode before qualifying upload and print controls. Record the firmware and
-  network mode with the result. [Bambu Lab security white paper](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15)
+- Status needs only the access code. On firmware that restricts local write
+  commands, printing also needs LAN Only and Developer Mode on the printer.
+  They disconnect it from Bambu Cloud and Bambu Handy. PrintStash does not sign
+  commands. Record the firmware and network mode with a validation result. [Bambu Lab security white paper](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15)
 - All PrintStash dispatch paths share a per-printer lease. Before publishing
   a start command, the Bambu client requests a fresh report on the same
   connection. `PREPARE`, `SLICING`, active prints, and pauses block a start.
   The start connection closes on disconnect and does not reconnect or replay
   a command awaiting acknowledgment.
+- A printer can acknowledge a start and give no result. PrintStash then asks for
+  a new report. If the printer runs this start, the job continues. If it shows
+  the same idle run as before, the job fails as not accepted. In every other case
+  the outcome is unknown.
+- When a queued start is refused for missing permission or not accepted, that job
+  fails and routing to the printer pauses with the reason. Turn on LAN Only and
+  Developer Mode, choose **Resume routing**, then retry the job.
+- A print cancelled at the printer is recorded as cancelled. If the printer first
+  reports a failure and names the cancellation later, the job stays failed.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
   print. Otherwise use **Resolve print outcome** in the queue's Recent view.
@@ -875,6 +962,59 @@ Safety rules:
   **Start print immediately** in the send dialog to run it.
 - Upload and start have no entry in the [Hardware Validation Log](#hardware-validation-log) yet. Supervise the first
   print on a new printer or firmware.
+
+### Light, speed, start options and memory card
+
+Everything in this section is implemented, not tested on a printer. It was built
+against an emulator from public descriptions of the protocol. Stay next to the
+printer the first time you use each one.
+
+| Action | Where | When PrintStash sends it | Status |
+| --- | --- | --- | --- |
+| Turn the chamber light on or off | Printer page, **Status** | The printer reports a light | Implemented, not tested on a printer |
+| Set the speed to Silent, Standard, Sport or Ludicrous | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
+| Pause, resume, cancel | Printer page, **Status** | During a print or a pause | Implemented, not tested on a printer |
+| Choose start options | Prepare print, Add to queue, **Files → Start** | With the start | Implemented, not tested on a printer |
+| Assign feeds of an AMS 2 Pro | The same dialogs | With the start | Implemented, not tested on a printer |
+| List and download prints and videos | **Files → Memory card** | At any time | Implemented, not tested on a printer |
+| Delete a file | **Files** | While the printer is idle | Implemented, not tested on a printer |
+
+Before each command or deletion PrintStash asks the printer for a new report. A
+command follows on the same connection, a deletion over FTPS. Without a report, or with a state it does not know, it sends
+nothing and says so. It also sends nothing when the printer already shows what
+you asked for. Each command is sent once. If the printer does not confirm it,
+the outcome is unknown: look at the printer before you try again.
+
+Without Developer Mode the controls stay visible, closed, and say why. Firmware
+that does not report Developer Mode accepts or refuses the command itself.
+
+**Start options.** Each option is **Printer decides**, **On** or **Off**.
+**Printer decides** sends nothing about it. The dialogs offer options only for a
+sliced project on a printer you choose yourself. With several printers they offer
+the options that all of them support. A queued job keeps its options and loses
+those that its new printer does not support.
+
+| Printer | Bed leveling | Timelapse video | Flow calibration | First layer inspection |
+| --- | --- | --- | --- | --- |
+| X1, X1 Carbon, X1E | Yes | Yes | Yes | Yes |
+| A1, A1 mini, P2S, H2S | Yes | Yes | Yes | No |
+| P1P, P1S, A2L | Yes | Yes | No | No |
+
+**Memory card.** A printer administrator can open the timelapse folder, the model
+folder and the top folder. PrintStash reads a folder when you open it and lists
+only prints and videos directly in it, at most 1,000. It never opens another folder by path.
+Prints outside `/cache` can be downloaded and deleted, not started. A deletion
+needs a confirmation. It is refused if the file changed after you saw the list.
+
+H2, P2S and X2D printers can store files in their internal memory. PrintStash
+reads only what the printer offers over FTPS, so those files may not appear.
+
+API clients send `POST /api/v1/printers/{printer_id}/light` with `{"on": true}`,
+`POST /api/v1/printers/{printer_id}/speed-profile` with `{"profile": "silent"}`,
+and `start_options` such as `{"timelapse": true}` with a start or a queued job.
+`GET /api/v1/printers/{printer_id}/card/{folder}` lists `root`, `models` or
+`timelapse`. Its `delete_etag` goes in the `If-Match` header of the `DELETE`
+request for the same folder and `name`.
 
 ### Assign feeds to a sliced plate
 
@@ -897,10 +1037,11 @@ Physical firmware validation is pending.
 
 | Printer or feed | Feed assignment |
 | --- | --- |
-| A1, A1 mini | AMS lite and external spool |
-| P1P, P1S, X1C, X1E | Standard AMS and external spool |
-| H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
-| AMS-HT, AMS 2 Pro and rack systems | `feed_mapping_unsupported` |
+| A1, A1 mini | AMS lite, AMS 2 Pro and external spool |
+| P1P, P1S, X1, X1 Carbon, X1E | Standard AMS, AMS 2 Pro and external spool |
+| P2S, H2S | AMS 2 Pro, standard AMS and external spool |
+| H2D, H2D Pro, H2C, X2D, A2L and other models | `feed_mapping_unsupported` |
+| AMS-HT and rack systems | `feed_mapping_unsupported` |
 
 For a completed sliced 3MF, Statistics uses the weight and filament cost
 for the selected plate. If the plate has no total weight, PrintStash can
@@ -915,10 +1056,10 @@ the change in remaining percentage points as printer-estimated usage.
 
 Not supported:
 
-- browsing storage outside the printer’s FTPS `/cache` directory
-- delete remote files
-- manual homing, jogging, filament feed/retract, heater targets, or fan,
-  speed, and flow tuning through PrintStash
+- browsing memory card folders other than `/cache` and the three named above, or
+  the printer's internal memory
+- manual homing, jogging, filament feed/retract, heater targets, or fan and flow
+  tuning through PrintStash
 - measured filament consumption
 - cloud printer control
 

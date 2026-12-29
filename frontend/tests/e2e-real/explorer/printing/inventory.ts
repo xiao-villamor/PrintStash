@@ -11,6 +11,7 @@ const SETUP = left(
 );
 const ACCESS = left("needs a user with fewer rights than the administrator");
 const CAMERAS = left("the emulator has no camera");
+const BAMBU = left("only a Bambu Lab printer has it, and the emulator is not one");
 
 /**
  * Every function of `src/lib/api` that sends a change of printers, of the queue or of prints, by
@@ -64,6 +65,12 @@ export const PRINTING_WRITES = {
     snapshotCamera: CAMERAS,
     testSavedCamera: CAMERAS,
     testDraftCamera: CAMERAS,
+    setFinishPhoto: CAMERAS,
+  },
+  "printer-card": {
+    setPrinterLight: BAMBU,
+    setPrinterSpeedProfile: BAMBU,
+    deleteCardFile: BAMBU,
   },
   "printer-config-files": {
     saveConfigFile: left("the emulator has no configuration that changes a print"),

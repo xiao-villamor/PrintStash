@@ -23,6 +23,8 @@ from printstash_core.mesh.measurements import VolumeMeasurement
 from printstash_core.search.passages import SearchSubject, SubjectType
 
 from app.db.models import (
+    ApiKey,
+    ApiKeyAccess,
     ArtifactDerivative,
     ArtifactProvenanceLink,
     CaptureUploadSlot,
@@ -34,10 +36,12 @@ from app.db.models import (
     DerivativeKind,
     DerivativeRegeneration,
     DerivativeState,
+    DiscoveredPrinter,
     Document,
     DocumentKind,
     EmbeddingSpace,
     ExternalLibrary,
+    FailureDetector,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -70,17 +74,28 @@ from app.db.models import (
     MultipartPart,
     NotificationChannel,
     NotificationDelivery,
+    OctoPrintKeyRequest,
     OwnedStorageObject,
     PassageVector,
     Printer,
+    PrinterFailureSettings,
     PrinterFile,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterProfile,
     PrinterProvider,
     PrinterStatus,
+    PrintFailureAlert,
+    PrintFailureWatch,
     PrintJob,
     PrintJobState,
+    PrintPhoto,
+    PrintPhotoKind,
+    PrintRequest,
+    PrintRequestJob,
+    PrintRequestState,
+    PrintReview,
+    PrintVerdict,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -111,6 +126,12 @@ from app.db.models import (
     WorkExecutor,
     WorkFence,
 )
+from app.db.models.cameras import (
+    CameraRole,
+    PrinterCamera,
+    PrinterCameraPermission,
+)
+from app.db.models.failure_alerts import FailureSensitivity
 from app.db.models.search import (
     SearchDependency,
     SearchPassage,
@@ -131,6 +152,17 @@ class MakeUser(Protocol):
         password: str = ...,
         **overrides: Any,
     ) -> User: ...
+
+
+class MakeApiKey(Protocol):
+    def __call__(
+        self,
+        user: User,
+        *,
+        access: ApiKeyAccess = ...,
+        revoked: bool = False,
+        expired: bool = False,
+    ) -> tuple[ApiKey, str]: ...
 
 
 class MakeSystemConfig(Protocol):
@@ -274,6 +306,29 @@ class MakePrinter(Protocol):
     ) -> Printer: ...
 
 
+class MakeDiscoveredPrinter(Protocol):
+    def __call__(
+        self,
+        host: str = ...,
+        *,
+        provider: PrinterProvider = ...,
+        dismissed: bool = False,
+        **overrides: Any,
+    ) -> DiscoveredPrinter: ...
+
+
+class MakeOctoPrintKeyRequest(Protocol):
+    def __call__(
+        self,
+        owner: User,
+        address: str = ...,
+        *,
+        allowed: bool = False,
+        expired: bool = False,
+        **overrides: Any,
+    ) -> OctoPrintKeyRequest: ...
+
+
 class MakePrinterFile(Protocol):
     def __call__(
         self,
@@ -294,6 +349,62 @@ class MakePrintJob(Protocol):
         state: PrintJobState = ...,
         **overrides: Any,
     ) -> PrintJob: ...
+
+
+class MakePrintReview(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        verdict: PrintVerdict = ...,
+        **overrides: Any,
+    ) -> PrintReview: ...
+
+
+class MakePrintPhoto(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        kind: PrintPhotoKind = ...,
+        **overrides: Any,
+    ) -> PrintPhoto: ...
+
+
+class MakeFailureDetector(Protocol):
+    def __call__(self, **overrides: Any) -> FailureDetector: ...
+
+
+class MakeFailureSettings(Protocol):
+    def __call__(
+        self,
+        printer: Printer,
+        *,
+        enabled: bool = ...,
+        sensitivity: FailureSensitivity = ...,
+    ) -> PrinterFailureSettings: ...
+
+
+class MakeFailureWatch(Protocol):
+    def __call__(
+        self, job: PrintJob, *, due: bool = ..., **overrides: Any
+    ) -> PrintFailureWatch: ...
+
+
+class MakeFailureAlert(Protocol):
+    def __call__(self, job: PrintJob, **overrides: Any) -> PrintFailureAlert: ...
+
+
+class MakePrinterCamera(Protocol):
+    def __call__(
+        self, printer_id: int, name: str = ..., **overrides: object
+    ) -> PrinterCamera: ...
+
+
+class GrantCameraRole(Protocol):
+    def __call__(
+        self, user: User, printer: Printer, role: CameraRole = ...
+    ) -> PrinterCameraPermission: ...
 
 
 class MakeProvenanceSource(Protocol):
@@ -513,6 +624,35 @@ class MakeShareLink(Protocol):
     ) -> ShareLink: ...
 
 
+class MakeCollectionShareLink(Protocol):
+    def __call__(
+        self,
+        collection: Collection,
+        creator: User,
+        *,
+        token: str = ...,
+        expired: bool = False,
+        revoked: bool = False,
+        **overrides: Any,
+    ) -> ShareLink: ...
+
+
+class MakePrintRequest(Protocol):
+    def __call__(
+        self,
+        link: ShareLink,
+        model: Model,
+        *,
+        token: str | None = None,
+        state: PrintRequestState = PrintRequestState.RECEIVED,
+        **overrides: Any,
+    ) -> PrintRequest: ...
+
+
+class MakePrintRequestJob(Protocol):
+    def __call__(self, request: PrintRequest, job: PrintJob) -> PrintRequestJob: ...
+
+
 class AGcodeArtifact(Protocol):
     def __call__(
         self, name: str = "Cube", *, dispatchable: bool = False, **overrides: Any
@@ -548,11 +688,22 @@ __all__ = [
     "MakeMultipartModelStar",
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
+    "GrantCameraRole",
     "MakePrintJob",
+    "MakePrintPhoto",
+    "MakePrintReview",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
+    "MakePrinterCamera",
     "MakePrinter",
+    "MakeDiscoveredPrinter",
+    "MakeOctoPrintKeyRequest",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",
+    "MakeApiKey",
     "MakeUser",
     "MakeJob",
     "MakeIngestRequest",

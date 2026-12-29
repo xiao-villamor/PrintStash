@@ -2,6 +2,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { startTime } from "@/features/printers/start-schedule";
 import { PrintersWidget } from "@/features/workshop-home/widgets/printers";
 import type { FleetSummary } from "@/types";
 import { adminSession, json, renderApp } from "@/test-support/render";
@@ -30,6 +31,7 @@ function printer(id: number, over: Partial<Row> = {}): Row {
     drain_mode: false,
     maintenance: false,
     pending_operator_release: false,
+    failure_suspected: false,
     ...over,
   };
 }
@@ -110,6 +112,13 @@ describe("PrintersWidget", () => {
 
     expect(await row(/^Printer 1/)).toHaveTextContent("Next: Gear");
     expect(await row(/^Printer 2/)).toHaveTextContent("No job");
+  });
+
+  it("says when a scheduled next job starts", async () => {
+    const start = new Date(Date.now() + 2 * 86_400_000);
+    show([printer(1, { next_job_name: "Gear", next_start_at: start.toISOString() })]);
+
+    expect(await row(/^Printer 1/)).toHaveTextContent(`Next: GearStarts ${startTime(start)}`);
   });
 
   it("keeps every loaded filament readable when the slots share little room", async () => {

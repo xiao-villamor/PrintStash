@@ -358,7 +358,7 @@ describe("server document routing", () => {
     const keys = [...source.matchAll(/^\s+"(\^[^"]+)": \{/gm)].map((match) =>
       JSON.parse(`"${match[1]}"`),
     );
-    expect(keys).toHaveLength(2);
+    expect(keys).toHaveLength(3);
     return (path: string) => keys.some((key) => new RegExp(key).test(path));
   };
   const workerLeavesAlone = (path: string) =>

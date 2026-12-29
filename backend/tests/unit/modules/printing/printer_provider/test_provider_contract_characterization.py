@@ -120,6 +120,7 @@ class TestQueryStatus:
                             "nozzle_diameter_mm": 0.4,
                         }
                     ],
+                    "faults": {"active": []},
                 }
             }
         }
@@ -368,6 +369,7 @@ class TestCapability:
                         Capability.LIVE_STATUS,
                         Capability.UPLOAD,
                         Capability.LIST_FILES,
+                        Capability.DELETE_FILE,
                         Capability.MATERIAL_STATE,
                     }
                 ),

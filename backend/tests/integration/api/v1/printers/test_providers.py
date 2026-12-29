@@ -44,7 +44,12 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
 from app.modules.library import trash
-from app.modules.printing import printer_provider, spoolman, spoolman_editing
+from app.modules.printing import (
+    connection_checks,
+    printer_provider,
+    spoolman,
+    spoolman_editing,
+)
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     sync_printer_files,
@@ -248,7 +253,7 @@ class TestBambuPrinter:
                 "name": "Bambu P1S",
                 "provider": "bambu_lan",
                 "bambu_host": "192.168.1.50",
-                "bambu_serial": "SN123",
+                "bambu_serial": "01P00A000000123",
                 "bambu_access_code": "access",
             },
             headers=auth_headers,
@@ -292,7 +297,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
@@ -1075,7 +1080,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
         # The file exists; the printer state decides, under the dispatch lease.
@@ -1149,7 +1154,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
@@ -1222,7 +1227,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
         with patch(
@@ -1243,14 +1248,17 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
-        with patch(
-            "app.modules.printing.printer_provider.BambuLanProvider.query_status",
-            new_callable=AsyncMock,
-        ) as mock_status:
+        with (
+            patch(
+                "app.modules.printing.printer_provider.BambuLanProvider.query_status",
+                new_callable=AsyncMock,
+            ) as mock_status,
+            patch.object(connection_checks, "_dial", new_callable=AsyncMock),
+        ):
             mock_status.return_value = {"result": {"status": {}}}
             resp = client.get(
                 f"/api/v1/printers/{p.id}/diagnostics", headers=auth_headers
@@ -1267,7 +1275,64 @@ class TestBambuPrinter:
             "address",
             "provider_info",
             "live_status",
+            "file_transfer",
+            "developer_mode",
         ]
+
+    def test_connection_test_checks_a_printer_without_saving_it(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        with patch(
+            "app.modules.printing.printer_provider.BambuLanProvider.query_status",
+            new_callable=AsyncMock,
+            side_effect=[
+                {"result": {"status": {}}},
+                ProviderError("denied", code="provider_auth_failed"),
+            ],
+        ):
+            answers = [
+                client.post(
+                    "/api/v1/printers/connection-test",
+                    json={
+                        "name": "Bambu",
+                        "provider": "bambu_lan",
+                        "bambu_host": "192.168.1.50",
+                        "bambu_serial": "01P00A000000123",
+                        "bambu_access_code": "access",
+                    },
+                    headers=auth_headers,
+                ).json()
+                for _ in range(2)
+            ]
+
+        assert answers == [
+            {"ok": True, "code": None},
+            {"ok": False, "code": "provider_auth_failed"},
+        ]
+        assert db_session.exec(select(Printer)).all() == []
+
+    def test_connection_test_names_a_malformed_address(
+        self, client: TestClient, auth_headers
+    ):
+        answer = client.post(
+            "/api/v1/printers/connection-test",
+            json={"name": "Voron", "moonraker_url": "http://[printer.invalid"},
+            headers=auth_headers,
+        )
+
+        assert answer.status_code == 200
+        assert answer.json() == {"ok": False, "code": "printer_host_unresolved"}
+
+    def test_connection_test_is_refused_to_another_user(
+        self, client: TestClient, user_headers
+    ):
+        refused = client.post(
+            "/api/v1/printers/connection-test",
+            json={"name": "Probe", "moonraker_url": "http://192.168.1.1:22"},
+            headers=user_headers("operator"),
+        )
+
+        assert refused.status_code == 403
 
     def test_diagnostics_timeout_returns_check_failure(
         self, client: TestClient, auth_headers, db_session: Session, monkeypatch
@@ -1278,12 +1343,11 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
-        monkeypatch.setattr(
-            "app.api.v1.printers._DIAGNOSTIC_CHECK_TIMEOUT_SECONDS", 0.01
-        )
+        monkeypatch.setattr(connection_checks, "CHECK_TIMEOUT_SECONDS", 0.01)
+        monkeypatch.setattr(connection_checks, "_dial", AsyncMock())
 
         async def slow_status(_self):
             await asyncio.sleep(1)

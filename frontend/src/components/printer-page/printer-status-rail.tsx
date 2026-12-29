@@ -1,7 +1,11 @@
+import { Suspense } from "react";
+
 import { PrinterBedSurface } from "@/components/printer-bed-surface";
 import { PrinterConsole } from "@/components/printer-console";
 import { MachineIdentity, MachineMaterials } from "@/components/printer-machine";
 import { PartCoolingFan } from "@/components/printer-telemetry";
+import { MachineControls } from "@/features/printers/bambu";
+import { ThisPrinter } from "@/features/printers/observed";
 import { finiteReading } from "@/features/printers/telemetry";
 import type { PrinterRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -42,6 +46,19 @@ export function PrinterStatusRail({
           openSettings: access.can_admin ? () => tabs.open("settings") : undefined,
         }}
       />
+      {provider === "bambu_lan" && (
+        <Suspense fallback={null}>
+          <MachineControls
+            printer={printer}
+            snapshot={snapshot}
+            live={live}
+            busy={commands.busy}
+            pending={commands.pending}
+            receipts={commands.receipts}
+            run={commands.run}
+          />
+        </Suspense>
+      )}
       {moonraker && (
         <PrinterBedSurface
           printerId={printer.id}
@@ -55,6 +72,7 @@ export function PrinterStatusRail({
         <MachineMaterials
           setup={setup}
           reportsMaterials={reportsMaterials}
+          snapshot={snapshot}
           openMaterials={
             access.can_print || access.can_admin ? () => tabs.open("materials") : undefined
           }
@@ -65,6 +83,7 @@ export function PrinterStatusRail({
           <PartCoolingFan speed={snapshot.fan?.speed} />
         </div>
       )}
+      <ThisPrinter printer={printer} snapshot={snapshot} />
     </aside>
   );
 }

@@ -4,6 +4,7 @@ Direct sends, files already on the printer and queued jobs all decide here, so
 no way of starting a print can replace the one the printer already has.
 """
 
+from collections.abc import Mapping
 from enum import StrEnum
 from typing import Protocol
 
@@ -13,6 +14,11 @@ from printstash_core.printers import (
     ProviderError,
     StartRefusal,
 )
+from printstash_core.printers.bambu_answers import (
+    CommandRefusal,
+    require_unsigned_commands,
+)
+from printstash_core.printers.bambu_start_options import START_OPTION_UNSUPPORTED
 
 from app.modules.printing.printer_provider import (
     StatusClient,
@@ -80,21 +86,32 @@ def reason_to_wait(blocked: str | None, refusal: str | None) -> str | None:
 def proves_no_start(code: str) -> bool:
     """Whether a failed start with this code certainly began no print."""
     return (
-        code in {_REFUSED_BY_THE_PRINTER, "provider_storage_changed"}
+        code
+        in {
+            _REFUSED_BY_THE_PRINTER,
+            "provider_storage_changed",
+            START_OPTION_UNSUPPORTED,
+        }
         or code in StartRefusal
+        or code in CommandRefusal
     )
 
 
-async def _current_run(provider: ReadinessClient) -> LastRun | None:
+async def _current_run(provider: ReadinessClient, *, starting: bool) -> LastRun | None:
     if not provider.capabilities.requires_ready_before_send:
         return await observe_last_run(provider)
     snapshot = await query_dispatch_snapshot(provider)
     if snapshot is None:
         raise StartRefused(StartRefusal.NOT_READY)
+    device = snapshot.extra.get("device")
+    if starting and isinstance(device, Mapping):
+        require_unsigned_commands(device.get("developer_mode"))
     return run_shown_by(snapshot)
 
 
-async def require_ready_to_start(provider: ReadinessClient) -> LastRun | None:
+async def require_ready_to_start(
+    provider: ReadinessClient, *, starting: bool = True
+) -> LastRun | None:
     """Ask the printer once, as close to the start command as the caller can.
 
     Returns the run the printer showed, which later tells the new run from it.
@@ -103,7 +120,7 @@ async def require_ready_to_start(provider: ReadinessClient) -> LastRun | None:
     guard, no answer refuses the start (``docs/provider-support.md``).
     """
     try:
-        last_run = await _current_run(provider)
+        last_run = await _current_run(provider, starting=starting)
     except ProviderError:
         raise
     except Exception as exc:
@@ -130,7 +147,7 @@ async def require_ready_to_send(
     so ``None`` leaves the start to ask again.
     """
     if provider.capabilities.requires_ready_before_send:
-        return await require_ready_to_start(provider)
+        return await require_ready_to_start(provider, starting=starting)
     if starting:
         await require_ready_to_start(provider)
     return None

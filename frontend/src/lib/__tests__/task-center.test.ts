@@ -1121,6 +1121,54 @@ describe("syncImportJobs", () => {
     expect(tc.taskDetail(tc.listTasks()[0])).toBe(expected);
   });
 
+  it("names an export after its set when another tab started it", async () => {
+    const running = aJob({
+      job_id: "export-1",
+      kind: "library.multipart_export",
+      state: "running",
+      stage: "inspecting",
+      current_item: "Lunar rover",
+    });
+    listJobs.mockResolvedValueOnce([running]).mockResolvedValue([
+      {
+        ...running,
+        state: "completed",
+        completion: "complete",
+        result: { export_id: "abc", filename: "Lunar rover.3mf", size_bytes: 2048, left_out: [] },
+      },
+    ]);
+
+    await tc.syncImportJobs();
+    await tc.syncImportJobs();
+
+    const [task] = tc.listTasks();
+    expect(task).toMatchObject({
+      title: "Export Lunar rover",
+      multipartExport: { id: "abc", filename: "Lunar rover.3mf", sizeBytes: 2048, leftOut: [] },
+    });
+    expect(tc.taskDetail(task)).toBe("Ready to download");
+    expect(tc.taskForJob("export-1")).toBe(task);
+  });
+
+  it("offers no file for an export whose result holds none", async () => {
+    listJobs.mockResolvedValue([
+      aJob({
+        job_id: "export-1",
+        kind: "library.multipart_export",
+        state: "failed",
+        error: "multipart_export_nothing_fits",
+        result: null,
+      }),
+    ]);
+    tc.followJob("export-1", tc.multipartExportTitle("Lunar rover"));
+
+    await tc.syncImportJobs();
+
+    const [task] = tc.listTasks();
+    expect(task.multipartExport).toBeUndefined();
+    expect(tc.taskDetail(task)).toBe("No selected part fits this bed.");
+  });
+
   it("describes the scheduled backup publication destination", async () => {
     listJobs.mockResolvedValue([
       aJob({
@@ -1206,6 +1254,81 @@ describe("syncImportJobs", () => {
     await tc.syncImportJobs();
 
     expect(tc.listTasks()).toEqual([]);
+  });
+
+  describe("a print sent by a slicer", () => {
+    function slicerPrint(overrides: Partial<JobStatus> = {}) {
+      return aJob({
+        job_id: "slicer-print",
+        kind: "printing.slicer_queue",
+        state: "failed",
+        error: "slicer_key_not_allowed",
+        current_item: "bracket.gcode",
+        retryable: true,
+        updated_at: "2026-06-14T11:59:00Z",
+        ...overrides,
+      });
+    }
+
+    it("tells about a refused one that no browser saw running", async () => {
+      listJobs.mockResolvedValue([slicerPrint()]);
+
+      await tc.syncImportJobs();
+
+      const [task] = tc.listTasks();
+      expect(task).toMatchObject({ jobId: "slicer-print", status: "failed" });
+      expect(tc.taskTitle(task)).toBe("Print of bracket.gcode");
+      expect(tc.taskDetail(task)).toBe(
+        "The slicer's key can no longer print, so nothing was queued.",
+      );
+    });
+
+    it("shows every refused one", async () => {
+      listJobs.mockResolvedValue([slicerPrint(), slicerPrint({ job_id: "second-print" })]);
+
+      await tc.syncImportJobs();
+
+      expect(tc.listTasks().map((task) => task.jobId)).toHaveLength(2);
+    });
+
+    it("keeps a refused one cleared", async () => {
+      listJobs.mockResolvedValue([slicerPrint()]);
+      await tc.syncImportJobs();
+
+      tc.clearCompletedTasks();
+      await tc.syncImportJobs();
+
+      expect(tc.listTasks()).toEqual([]);
+    });
+
+    it.each([
+      { label: "one that was queued", overrides: { state: "completed", error: null } },
+      { label: "a refusal older than a day", overrides: { updated_at: "2026-06-13T11:59:00Z" } },
+    ] satisfies { label: string; overrides: Partial<JobStatus> }[])(
+      "keeps quiet about $label",
+      async ({ overrides }) => {
+        listJobs.mockResolvedValue([slicerPrint(overrides)]);
+
+        await tc.syncImportJobs();
+
+        expect(tc.listTasks()).toEqual([]);
+      },
+    );
+
+    it("follows a retried one to its end", async () => {
+      listJobs.mockResolvedValue([slicerPrint()]);
+      await tc.syncImportJobs();
+
+      tc.resumeRetriedJob(
+        tc.listTasks()[0].id,
+        slicerPrint({ state: "queued", error: null, retryable: false }),
+      );
+      expect(tc.listTasks()[0]).toMatchObject({ status: "pending", retryable: false });
+      listJobs.mockResolvedValue([slicerPrint({ state: "completed", error: null })]);
+      await tc.syncImportJobs();
+
+      expect(tc.listTasks()[0]).toMatchObject({ jobId: "slicer-print", status: "completed" });
+    });
   });
 
   describe("a Job first seen after it ended", () => {

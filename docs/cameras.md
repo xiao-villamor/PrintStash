@@ -22,7 +22,8 @@ camera grant can open the printer's direct link to see its camera workspace.
 | HTTP snapshot | HTTP(S) JPEG or PNG, with optional Basic or Digest | Yes | |
 | MJPEG | HTTP(S) multipart JPEG, with optional Basic or Digest | First JPEG | MJPEG passthrough |
 | Moonraker webcam | A camera from `server.webcams.list` | Advertised snapshot or first MJPEG frame | Advertised MJPEG |
-| Bambu chamber | A1, A1 mini, P1P, P1S over TLS on port 6000 | Yes | |
+| Bambu chamber | A1, A1 mini, A2L, P1P, P1S over TLS on port 6000 | Yes | |
+| Bambu chamber | X1, X1 Carbon, X1E, X2D, P2S and the H2 series over RTSP on port 322, through the go2rtc gateway | JPEG | MJPEG |
 | go2rtc gateway | RTSP, RTSPS, RTSPX, RTMP, HTTP MJPEG/JPEG/HLS, ONVIF, HomeKit, and FFmpeg network inputs | JPEG | MJPEG when provided by the camera or requested as the transcode |
 
 Use the HTTP or MJPEG source for a known OctoPrint snapshot or stream URL.
@@ -32,12 +33,18 @@ frozen at import. Reimport a webcam to update its advertised endpoints.
 PrintStash sends the Moonraker API key to the discovery API only.
 
 The Bambu chamber source uses the printer's saved LAN hostname, serial number,
-and access code. Some printers admit one chamber viewer at a time. Close Bambu
-Studio live view if the chamber returns no image. Use go2rtc for the LAN RTSP
-feed on Bambu X1, H2 and P2 models that expose it. The input format for Bambu
-TLS models with a certificate go2rtc cannot verify is
-`rtspx://bblp:<access-code>@<printer-ip>:322/streaming/live/1`. RTSPX skips TLS
-certificate verification. Prefer RTSPS when go2rtc can verify the certificate.
+and access code, so there is no camera address to write. If the access code
+changes, update the printer connection and the camera follows.
+
+- **A1, A1 mini, A2L, P1P and P1S** send still images. Some printers admit one
+  chamber viewer at a time. Close Bambu Studio live view if the chamber returns
+  no image.
+- **X1, X1 Carbon, X1E, X2D, P2S and the H2 series** send video over RTSP. This
+  needs the go2rtc gateway, and LAN live view turned on at the printer.
+  The gateway does not verify the printer's certificate.
+
+Both follow behavior reported by others. PrintStash has not been tried against
+a real Bambu camera.
 
 ## go2rtc gateway
 
@@ -77,6 +84,43 @@ codec combinations depend on the FFmpeg build, devices and drivers. Test each
 selected combination before relying on it. The stock CUDA and V4L2 M2M
 templates are intended for H.264. See the [go2rtc FFmpeg guide](https://github.com/AlexxIT/go2rtc/tree/v1.9.15/internal/ffmpeg).
 
+## Photo when a print ends
+
+A printer with an enabled camera keeps one photo from its primary camera each
+time a print completes or fails. Turn it off under **Settings → Cameras → Photo
+when a print ends**. PrintStash photographs prints that it sees end: a print
+that ends while PrintStash is stopped or the printer is unreachable has no
+photo. A cancelled print has none, unless it was cancelled after a Bambu Lab
+printer had begun its final unloading. A camera that does not answer is asked
+again for a few seconds, then the print stays without a photo. A Bambu Lab
+printer that reports its stages is photographed while it unloads the filament
+after the last layer, before it moves the bed.
+
+The photo appears with the last job on the printer page, in the printer's
+**Jobs** tab, in the Model's print history and in Statistics. Select it to see
+it large. Seeing it needs camera access to that printer. Photos count as
+storage, are included in backups and are deleted with their print.
+
+A notification channel sends the photo with print completed and print failed
+messages when **Include photo** is on. It is on for new channels and off for
+channels created before this option existed. The message waits up to 20 seconds
+for the photo, then goes out as text. Discord, Telegram and ntfy receive the
+picture, and WeCom receives it as a second message. A webhook receives only its
+description, never the image. Bark, Feishu and DingTalk receive only text and do
+not wait. Telegram captions are limited to 1,024 characters, so a longer message
+goes out as text. See [Notification channels](notifications.md).
+
+## Did it come out well?
+
+A printer can only report that a print finished. For a completed print you can
+answer **Yes** or **No**, and with **No** name what went wrong. The question is
+with the last job on the printer page and with each print in the histories, and
+the print link of a notification opens it. Answering needs the Print role on
+that printer. You can change or remove the answer at any time, and an
+unanswered print blocks nothing. A print that came out badly counts as failed
+in [Statistics](statistics.md) and no longer marks its Revision Known Good. The
+job itself still says Completed.
+
 ## Network and media security
 
 Have the vault operator set `VAULT_CAMERA_ALLOWED_NETWORKS` to a
@@ -97,7 +141,8 @@ bundled gateway shares the PrintStash container's network.
 Keep the gateway config read-only and its logging disabled. PrintStash stores
 whole source URLs and credentials encrypted and never returns them in reads.
 
-Snapshots are held only in each API process's bounded five-second cache.
+Snapshots for viewing are held only in each API process's bounded five-second
+cache. The [photo of a finished print](#photo-when-a-print-ends) is stored.
 Direct captures have a five-second timeout. The gateway has up to twelve seconds
 for encoder startup or a keyframe. The viewer requests frames while visible.
 On outages it retains the last

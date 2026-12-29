@@ -65,8 +65,11 @@ PUBLIC_OPERATIONS = frozenset(
         "GET /api/v1/auth/oidc/login",
         "GET /api/v1/auth/providers",
         "GET /api/v1/health",
+        "GET /api/v1/print-request-status/{token}",
         "GET /api/v1/setup/status",
         "GET /api/v1/share/{token}",
+        "GET /api/v1/shared-collections/{token}",
+        "GET /api/v1/shared-collections/{token}/models",
         "GET /api/v1/storage/providers",
     }
 )
@@ -89,6 +92,7 @@ _UNAVAILABLE = {
     "printer_offline": "a stored address is malformed, likewise",
     "provider_error": "a stored address is malformed, likewise",
     "camera_unsafe_target": "a stored address is malformed, so no camera is asked",
+    "multipart_export_unavailable": "the native 3MF writer is not built here",
 }
 """Codes a 502, 503 or 504 may carry without a network attempt."""
 

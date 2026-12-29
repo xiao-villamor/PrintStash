@@ -1484,6 +1484,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (url.pathname === "/api/v1/print-requests/summary") {
+    sendJson(res, { visible: false, open: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/inbox/count") {
     sendJson(res, state.inboxCaptured && !state.inboxImported ? 1 : 0);
     return;
@@ -1951,6 +1955,9 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
                         : jobState === "cancelled"
                           ? "cancelled"
                           : "completed",
+          finish_photo_id: null,
+          review: null,
+          can_review: jobState === "completed",
           material_type: null,
           error: payload.error ?? null,
           failure_category: jobState === "failed" ? (payload.failure_category ?? "unknown") : null,
@@ -2161,13 +2168,27 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   ) {
     return sendJson(res, []);
   }
+  if (url.pathname === "/api/v1/failure-detector") {
+    return sendJson(res, { detector: null, public_url: null });
+  }
+  if (/^\/api\/v1\/printers\/\d+\/failure-alerts$/.test(url.pathname)) {
+    return sendJson(res, {
+      enabled: false,
+      sensitivity: "normal",
+      status: "not_configured",
+      checked_at: null,
+      alert: null,
+    });
+  }
   if (/^\/api\/v1\/printers\/\d+\/cameras$/.test(url.pathname)) {
     return sendJson(res, {
       printer_name: "Test printer",
       role: null,
       can_configure_source: false,
       gateway_configured: false,
+      chamber_available: false,
       sources_enabled: true,
+      photo_on_finish: true,
       cameras: [],
     });
   }
@@ -2219,6 +2240,23 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     drainRequest(req, () => {
       fleetJobState = "failed";
       sendJson(res, fleetJob());
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/printer-discovery" && req.method === "GET") {
+    sendJson(res, {
+      network_mode: "off",
+      own_range: null,
+      suggested_range: null,
+      settings: {
+        background_enabled: true,
+        cadence: "hourly",
+        probe_mode: "on_demand",
+        ranges: [],
+      },
+      detectors: [],
+      active_job_id: null,
+      printers: [],
     });
     return;
   }

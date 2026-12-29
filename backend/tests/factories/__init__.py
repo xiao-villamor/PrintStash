@@ -69,9 +69,16 @@ from tests.factories.capture import (
     capture_source,
     manifest_for_source,
 )
+from tests.factories.failure_alerts import (
+    build_failure_alert,
+    build_failure_detector,
+    build_failure_settings,
+    build_failure_watch,
+)
 from tests.factories.identity import (
     PASSWORD,
     bearer,
+    build_api_key,
     build_user,
     grant_camera_role,
     grant_collection_role,
@@ -118,6 +125,7 @@ from tests.factories.ops import (
     build_backup_destination_result,
     build_backup_retry_attempt,
     build_backup_run,
+    build_collection_share_link,
     build_derivative,
     build_derivative_group_regeneration,
     build_derivative_regeneration,
@@ -134,6 +142,8 @@ from tests.factories.ops import (
     build_library_observation,
     build_mesh_continuation,
     build_notification_channel,
+    build_print_request,
+    build_print_request_job,
     build_printer_profile,
     build_restore_marker,
     build_share_link,
@@ -143,10 +153,18 @@ from tests.factories.ops import (
     build_work_executor,
     build_work_fence,
 )
+from tests.factories.print_photos import (
+    build_print_photo,
+    build_stored_print_photo,
+    jpeg_bytes,
+)
+from tests.factories.print_reviews import build_print_review
 from tests.factories.printers import (
+    build_discovered_printer,
     build_material_requirement,
     build_material_slot,
     build_notification_delivery,
+    build_octoprint_key_request,
     build_print_job,
     build_printer,
     build_printer_file,
@@ -229,6 +247,10 @@ from tests.factories.vault_migrations import (
 )
 
 __all__ = [
+    "build_failure_alert",
+    "build_failure_detector",
+    "build_failure_settings",
+    "build_failure_watch",
     "build_vault_generation",
     "build_vault_migration",
     "build_vault_migration_object",
@@ -289,6 +311,12 @@ __all__ = [
     "build_notification_channel",
     "build_restore_marker",
     "build_print_job",
+    "build_discovered_printer",
+    "build_octoprint_key_request",
+    "build_print_photo",
+    "build_print_review",
+    "build_stored_print_photo",
+    "jpeg_bytes",
     "build_printer",
     "build_printer_file",
     "build_printer_tool",
@@ -296,6 +324,9 @@ __all__ = [
     "build_printer_maintenance_log",
     "build_notification_delivery",
     "build_provenance_source",
+    "build_collection_share_link",
+    "build_print_request",
+    "build_print_request_job",
     "build_share_link",
     "build_system_config",
     "build_storage_connection",
@@ -308,6 +339,7 @@ __all__ = [
     "build_storage_publication_locator",
     "build_tag",
     "build_unowned_file",
+    "build_api_key",
     "build_user",
     "detached_collection",
     "detached_file",
