@@ -73,7 +73,7 @@ function ObjectDialog({
 }) {
   const [picked, setPicked] = useState<SkippedObject | null>(null);
   const [asking, setAsking] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<CommandResult | null>(null);
   const listing = useQuery({
     queryKey: ["printers", printerId, "objects", counts?.count, counts?.skipped],
     queryFn: ({ signal }) => getPrintObjects(printerId, { signal }),
@@ -91,13 +91,18 @@ function ObjectDialog({
     objects.some((entry) => entry.name === picked.name && !entry.skipped)
       ? picked
       : null;
+  const notice = listing.isPending
+    ? t("loading")
+    : outcome?.kind === "success"
+      ? uiText("Object skipped")
+      : null;
 
   function confirm() {
     if (!picked) return;
     skip(picked, (result) => {
       setAsking(false);
       setPicked(null);
-      setFailure(result.kind === "error" ? userMessage(result.error) : null);
+      setOutcome(result);
       void listing.refetch();
     });
   }
@@ -125,10 +130,10 @@ function ObjectDialog({
         }
       >
         <div className="space-y-3">
-          {failure && <ErrorState message={failure} />}
-          {listing.isPending && (
+          {outcome?.kind === "error" && <ErrorState message={userMessage(outcome.error)} />}
+          {notice && (
             <p role="status" className="text-sm text-muted-foreground">
-              {t("loading")}
+              {notice}
             </p>
           )}
           {listing.isError && (
@@ -151,7 +156,7 @@ function ObjectDialog({
                   chosen={chosen?.name === entry.name}
                   onChoose={() => {
                     setPicked({ name: entry.name, filename: shown.filename });
-                    setFailure(null);
+                    setOutcome(null);
                   }}
                   t={t}
                 />

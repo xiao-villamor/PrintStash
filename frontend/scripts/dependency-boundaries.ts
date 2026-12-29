@@ -69,6 +69,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/discovery/index.ts",
   "src/features/printers/bambu/index.ts",
   "src/features/printers/bambu/use-start-options.tsx",
+  "src/features/printers/objects/index.ts",
   "src/features/printers/observed/index.ts",
   "src/features/printers/observed/diagnosis/index.ts",
   "src/features/printers/octoprint-key/index.ts",

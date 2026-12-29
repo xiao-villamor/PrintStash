@@ -52,7 +52,6 @@ export default function MachineControls({
   const known = live && state !== undefined;
   const locked = !known || busy || !printer.access.can_control;
   const speedLocked = readOnlyReason(snapshot) !== null;
-  const sent = uiMessage("Tuning command sent");
   const speedNote = speedLocked ? t("controls.speed_locked") : printing ? null : t("controls.idle");
   const note = known ? speed !== undefined && speedNote : t("controls.waiting");
   return (
@@ -69,7 +68,13 @@ export default function MachineControls({
             stateLabels={{ on: t("choice.on"), off: t("choice.off") }}
             descriptionId={known ? undefined : noteId}
             disabled={locked}
-            onChange={(on) => void run("light", () => setPrinterLight(printer.id, light, on), sent)}
+            onChange={(on) =>
+              void run(
+                "light",
+                () => setPrinterLight(printer.id, light, on),
+                uiMessage("Light switched"),
+              )
+            }
           />
         </div>
       ))}
@@ -85,7 +90,11 @@ export default function MachineControls({
             disabled={locked || speedLocked || !printing}
             onChange={({ target: { value } }) => {
               if (isSpeedProfile(value))
-                void run("speed-profile", () => setPrinterSpeedProfile(printer.id, value), sent);
+                void run(
+                  "speed-profile",
+                  () => setPrinterSpeedProfile(printer.id, value),
+                  uiMessage("Print speed changed"),
+                );
             }}
           >
             {PROFILES.map((profile) => (

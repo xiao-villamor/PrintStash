@@ -243,7 +243,7 @@ export function PrinterCurrentWork({
             disabled={!availability.connected || commands.busy}
             sending={commands.pending === "skip-object"}
             run={(command, report) =>
-              void commands.run("skip-object", command, uiMessage("Tuning command sent"), report)
+              void commands.run("skip-object", command, uiMessage("Object skipped"), report)
             }
           />
           {activeState ? (
