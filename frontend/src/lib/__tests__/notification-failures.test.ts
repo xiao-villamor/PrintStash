@@ -19,6 +19,7 @@ describe("notificationFailureMessage", () => {
     ],
     ["http", 429, "The receiver answered HTTP 429."],
     ["http", null, "The receiver refused the notification."],
+    ["refused", null, "The receiver refused the notification."],
     ["timeout", null, "The receiver didn't answer in time."],
     ["unreachable", null, "Couldn't connect to the receiver."],
     ["transport", null, "The notification couldn't be sent."],

@@ -1,0 +1,15 @@
+{
+  "bark": "Bark",
+  "wecom": "WeCom",
+  "feishu": "Feishu",
+  "dingtalk": "DingTalk",
+  "device_key": "デバイスキー",
+  "device_key.hint": "Barkアプリにテスト用アドレスが表示されます。サーバーの後ろの部分がキーです。",
+  "server": "サーバーURL（任意）",
+  "server.hint": "空欄の場合はBarkの公式サーバーを使います。",
+  "robot_url": "ロボットのWebhook URL",
+  "robot_url.hint": "グループにカスタムロボットを追加し、表示されたアドレスを貼り付けてください。",
+  "robot_secret.hint": "ロボットが署名を検証する場合に入力します。キーワードで絞り込む場合は、キーワードをPrintStashにしてください。",
+  "photo.none": "PrintStashは{target}に写真を送れないため、このチャンネルは文字だけを送ります。",
+  "photo.after_text": "{target}では写真が2通目のメッセージとして表示されます。"
+}

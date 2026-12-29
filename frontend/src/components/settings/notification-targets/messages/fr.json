@@ -1,0 +1,15 @@
+{
+  "bark": "Bark",
+  "wecom": "WeCom",
+  "feishu": "Feishu",
+  "dingtalk": "DingTalk",
+  "device_key": "Clé de l’appareil",
+  "device_key.hint": "L’application Bark affiche une adresse de test. La clé est la partie qui suit le serveur.",
+  "server": "URL du serveur (facultatif)",
+  "server.hint": "Laissez vide pour utiliser le serveur de Bark.",
+  "robot_url": "URL du webhook du robot",
+  "robot_url.hint": "Ajoutez un robot personnalisé au groupe et collez l’adresse qu’il vous donne.",
+  "robot_secret.hint": "À remplir si le robot vérifie les signatures. S’il filtre par mot-clé, utilisez PrintStash comme mot-clé.",
+  "photo.none": "PrintStash ne peut pas envoyer de photos à {target} : ce canal n’envoie que du texte.",
+  "photo.after_text": "{target} affiche la photo dans un second message."
+}

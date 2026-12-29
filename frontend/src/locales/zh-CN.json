@@ -1125,7 +1125,7 @@
   "Watching gives near-real-time updates on local folders. Network folders (NAS over NFS/SMB) don't deliver file events, so they fall back to the schedule above.": "监视可近乎实时地更新本地文件夹。网络文件夹（通过 NFS/SMB 连接的 NAS）不会发送文件事件，因此会改用上述计划。",
   "Add a mounted folder or connect remote storage to index existing models without copying them into the Vault.": "添加已挂载文件夹或连接远程存储，即可为现有模型建立索引，而无需将其复制到仓库。",
   "Add a channel to start receiving print and printer alerts.": "添加频道以开始接收打印和打印机提醒。",
-  "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.": "在打印和打印机事件发生时，通过 webhook、Discord、Telegram 或 ntfy 发送提醒。",
+  "Send print and printer alerts to the apps you use.": "把打印和打印机提醒发送到你常用的应用。",
   "Only an administrator can manage notification channels.": "只有管理员可以管理通知频道。",
   "Track filament inventory and per-print consumption with a self-hosted Spoolman instance. Off by default.": "通过自托管的 Spoolman 实例跟踪耗材库存和每次打印的耗材用量。默认关闭。",
   "Only an administrator can configure Spoolman.": "只有管理员可以配置 Spoolman。",
