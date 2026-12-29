@@ -338,7 +338,10 @@ def start_cc1_server(
                 name = _CC1_CONTROLS[cmd]
                 fault = _fault_of_next(control_faults, controls)
                 controls.append(name)
-                getattr(sim, name)()
+                if fault is StartFault.REFUSE:
+                    content["Ack"] = 1
+                else:
+                    getattr(sim, name)()
                 if fault is StartFault.CLOSE:
                     await ws.close()
                     return
@@ -667,6 +670,11 @@ class _CC2Session:
         return None
 
 
+_CC1_ACCEPTED = sdcp.parse_message(
+    {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
+)
+
+
 class FakeCentauriConnection:
     """Scriptable ``_CentauriConnection`` driven by a ``PrintSim``."""
 
@@ -692,24 +700,22 @@ class FakeCentauriConnection:
     async def start_print(self, filename: str, **kwargs: Any) -> Any:
         self.calls.append(("start_print", (filename, kwargs)))
         self.sim.start(filename)
-        return sdcp.parse_message(
-            {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
-        )
+        return _CC1_ACCEPTED
 
     async def pause(self) -> Any:
         self.calls.append(("pause", None))
         self.sim.pause()
-        return {}
+        return _CC1_ACCEPTED
 
     async def resume(self) -> Any:
         self.calls.append(("resume", None))
         self.sim.resume()
-        return {}
+        return _CC1_ACCEPTED
 
     async def stop(self) -> Any:
         self.calls.append(("stop", None))
         self.sim.cancel()
-        return {}
+        return _CC1_ACCEPTED
 
     async def close(self) -> None:
         self.closed = True

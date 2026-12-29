@@ -159,6 +159,19 @@ class TestOneClient:
         assert centauri.printer.controls == ["pause"]
 
     @pytest.mark.asyncio
+    async def test_a_cancel_the_carbon_does_not_accept_leaves_the_print_running(
+        self, connect: Connect
+    ) -> None:
+        centauri = await connect(CARBON, StartFault.REFUSE)
+        await centauri.shows("printing")
+
+        answer = await centauri.press("cancel")
+
+        assert answer.status_code == 502, answer.text
+        assert answer.json()["detail"] == "printer_command_unconfirmed"
+        await centauri.shows("printing")
+
+    @pytest.mark.asyncio
     @BOTH
     async def test_a_person_who_may_only_look_sends_nothing(
         self, connect: Connect, model: str, e2e_db: Session

@@ -541,6 +541,25 @@ class TestControl:
         assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("followed_now", [True, False], ids=["borrowed", "own"])
+    async def test_a_reply_of_the_carbon_that_names_no_success_confirms_nothing(
+        self, follow: Follow, followed_now: bool
+    ) -> None:
+        followed = await follow(CARBON, StartFault.REFUSE, max_clients=9)
+        if not followed_now:
+            followed.follower.cancel()
+            await asyncio.gather(followed.follower, return_exceptions=True)
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.cancel()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert (followed.printer.controls, followed.sim.state) == (
+            ["cancel"],
+            "printing",
+        )
+
+    @pytest.mark.asyncio
     @BOTH
     async def test_a_connection_lost_before_the_command_gives_way_to_a_new_one(
         self, follow: Follow, model: str

@@ -65,6 +65,13 @@ class _StartOutcomeUnknown(ElegooCentauriError):
         super().__init__("dispatch_outcome_unknown", code="dispatch_outcome_unknown")
 
 
+class _CommandUnconfirmed(ElegooCentauriError):
+    def __init__(self) -> None:
+        super().__init__(
+            PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
+        )
+
+
 class _FileNotVisible(ElegooCentauriError):
     """The printer answered a start that it cannot find the file.
 
@@ -397,7 +404,7 @@ def _cc2_refusal(error: Exception) -> int | None:
     return int(answer[1]) if answer else None
 
 
-def _start_ack(reply: object) -> int | None:
+def _ack(reply: object) -> int | None:
     ack = _sdcp_data(reply).get("Ack")
     return ack if type(ack) is int else None
 
@@ -751,18 +758,23 @@ class ElegooCentauriClient:
 
         It is sent once. Only :class:`NotLent` proves that nothing left, so nothing
         else is tried again over a new connection. A Carbon 2 that names an error
-        refused the command; any other failure leaves the outcome open.
+        refused the command; any other failure leaves the outcome open, and so does
+        a reply of the Carbon whose ``Ack`` is not the 0 that means success.
         """
+
+        async def send(connection: _CentauriConnection) -> None:
+            reply = await action(connection)
+            if self.model != "elegoo_centauri_carbon_2" and _ack(reply) != 0:
+                raise _CommandUnconfirmed()
+
         try:
-            await self._shared.use(True, action)
+            await self._shared.use(True, send)
         except NotLent:
-            await self._with_connection(True, action)
+            await self._with_connection(True, send)
         except Exception as exc:
             if _cc2_refusal(exc) is not None:
                 raise ElegooCentauriError(str(exc)) from exc
-            raise ElegooCentauriError(
-                PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
-            ) from exc
+            raise _CommandUnconfirmed() from exc
         return {"ok": True}
 
     async def info(self) -> dict[str, Any]:
@@ -985,7 +997,7 @@ class ElegooCentauriClient:
                 if refusal is not None:
                     raise
                 raise _StartOutcomeUnknown() from exc
-            ack = _start_ack(reply)
+            ack = _ack(reply)
             if not carbon_2 and ack == _CARBON_FILE_NOT_FOUND:
                 raise _FileNotVisible()
             if ack != 0:
