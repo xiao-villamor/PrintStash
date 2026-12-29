@@ -817,6 +817,10 @@ class TestS3CompatibilityCoverage:
             backend.multipart_model_cover_key(7, "cover.webp")
             == "vault-data/multipart-covers/7/cover.webp"
         )
+        assert (
+            backend.print_photo_key(8, "photo.jpg")
+            == "vault-data/print-photos/8/photo.jpg"
+        )
 
     def test_publishes_a_source_that_only_reads(
         self, monkeypatch: pytest.MonkeyPatch

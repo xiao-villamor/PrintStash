@@ -367,6 +367,7 @@ describe("FleetQueuePanel", () => {
       drain_mode: false,
       maintenance: false,
       pending_operator_release: false,
+      failure_suspected: false,
     };
     renderQueuePanel({
       printers: [first, second, aFlashforgePrinter({ id: 3 })],
@@ -390,6 +391,7 @@ describe("FleetQueuePanel", () => {
             current_job_name: null,
             next_job_name: null,
             pending_operator_release: true,
+            failure_suspected: false,
           },
         ],
       }),
@@ -444,6 +446,7 @@ describe("FleetQueuePanel", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: false,
+            failure_suspected: false,
           },
         ],
       }),
@@ -1127,6 +1130,24 @@ describe("FleetMaintenancePanel", () => {
     expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
   });
 
+  it("says why a printer takes no work instead of calling it read-only", () => {
+    renderApp(
+      <FleetMaintenancePanel
+        printers={[
+          makePrinter({
+            capabilities: { ...makePrinter().capabilities, can_start: false },
+            start_block: "bambu_model_unknown",
+          }),
+        ]}
+        onPrintersChanged={() => {}}
+        deps={maintenanceDeps}
+      />,
+    );
+
+    expect(screen.getByText(/does not recognize this Bambu Lab model/)).toBeVisible();
+    expect(screen.queryByText("Read-only")).toBeNull();
+  });
+
   it("toggling soft drain calls updatePrinterRouting with drain_mode true", async () => {
     updateRouting.mockResolvedValue({});
     const onPrintersChanged = vi.fn<() => void>();
@@ -1154,6 +1175,10 @@ describe("FleetMaintenancePanel", () => {
   it.each([
     ["Manual soft drain", "Auftragszuweisung manuell pausiert"],
     ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
+    [
+      "bambu_commands_unauthorized",
+      "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut.",
+    ],
   ])("localizes the generated drain reason %s", (reason, label) => {
     renderApp(
       <FleetMaintenancePanel

@@ -32,6 +32,7 @@ from app.db.models.printing import (
 from app.db.scopes import live
 from app.modules.printing import job_names, start_schedule
 from app.modules.printing.energy import bindings as energy_bindings
+from app.modules.printing.failure_alerts.alerts import printers_with_alerts
 from app.modules.printing.fleet import (
     active_maintenance_ids,
     effective_physical_slots,
@@ -78,6 +79,7 @@ def fleet_summary(
     slots = _material_slots(session, ids)
     tools = _tools(session, ids)
     power = energy_bindings.power_snapshots(session, ids)
+    failing = printers_with_alerts(session, ids)
     jobs_by_printer: defaultdict[int | None, list[PrintJob]] = defaultdict(list)
     for job in jobs:
         jobs_by_printer[job.printer_id].append(job)
@@ -109,6 +111,7 @@ def fleet_summary(
                 "group": printer.group,
                 "drain_mode": printer.drain_mode,
                 "maintenance": printer_id in maintained,
+                "failure_suspected": printer_id in failing,
                 "telemetry": _fleet_telemetry(printer.status, snapshot),
                 "power": _fleet_power(power.get(printer_id)),
                 "nozzle_diameter_mm": _known_nozzle(printer, tools[printer_id]),

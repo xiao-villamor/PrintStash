@@ -23,6 +23,7 @@ from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import StoredNativeContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import (
     PlannedSpoolRead,
     ReportedSpoolRead,
@@ -277,6 +278,9 @@ class ModelPrintJobRead(BaseModel):
     reported_spools: list[ReportedSpoolRead]
     plate_index: int | None
     batch_id: int | None
+    finish_photo_id: int | None = None
+    review: PrintReviewRead | None = None
+    can_review: bool = False
     started_at: Optional[UtcInstant] = None
     finished_at: Optional[UtcInstant] = None
     created_at: UtcInstant

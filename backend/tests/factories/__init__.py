@@ -69,6 +69,12 @@ from tests.factories.capture import (
     capture_source,
     manifest_for_source,
 )
+from tests.factories.failure_alerts import (
+    build_failure_alert,
+    build_failure_detector,
+    build_failure_settings,
+    build_failure_watch,
+)
 from tests.factories.identity import (
     PASSWORD,
     bearer,
@@ -147,6 +153,12 @@ from tests.factories.ops import (
     build_work_executor,
     build_work_fence,
 )
+from tests.factories.print_photos import (
+    build_print_photo,
+    build_stored_print_photo,
+    jpeg_bytes,
+)
+from tests.factories.print_reviews import build_print_review
 from tests.factories.printers import (
     build_discovered_printer,
     build_material_requirement,
@@ -235,6 +247,10 @@ from tests.factories.vault_migrations import (
 )
 
 __all__ = [
+    "build_failure_alert",
+    "build_failure_detector",
+    "build_failure_settings",
+    "build_failure_watch",
     "build_vault_generation",
     "build_vault_migration",
     "build_vault_migration_object",
@@ -297,6 +313,10 @@ __all__ = [
     "build_print_job",
     "build_discovered_printer",
     "build_octoprint_key_request",
+    "build_print_photo",
+    "build_print_review",
+    "build_stored_print_photo",
+    "jpeg_bytes",
     "build_printer",
     "build_printer_file",
     "build_printer_tool",

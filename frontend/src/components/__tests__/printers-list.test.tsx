@@ -846,6 +846,7 @@ describe("PrinterCard", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: true,
+            failure_suspected: false,
             loaded_slots: ["AMS 0 tray 0 · PLA · #D42C2C"],
             loaded_material_slots: [
               {
@@ -894,11 +895,34 @@ describe("PrinterCard", () => {
       drain_mode: false,
       maintenance: false,
       pending_operator_release: false,
+      failure_suspected: false,
       loaded_slots: [],
       nozzle_diameter_mm: null,
       ...extra,
     };
   }
+
+  it("filters the fleet to a print that may be failing", async () => {
+    renderPrintersPage({
+      printers: [
+        makePrinter({ id: 1, name: "Failing", status: "printing" }),
+        makePrinter({ id: 2, name: "Fine", status: "printing" }),
+      ],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({ printer_id: 1, status: "printing", failure_suspected: true }),
+          cardRow({ printer_id: 2, status: "printing" }),
+        ],
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+
+    expect(screen.getByRole("link", { name: "Failing" })).toBeVisible();
+    expect(screen.getByText("This print may be failing")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Fine" })).not.toBeInTheDocument();
+  });
 
   const tracked = {
     slot_key: "ams0-tray0",
@@ -1107,6 +1131,7 @@ describe("PrinterCard", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: false,
+            failure_suspected: false,
             telemetry: { nozzle_c: 72, bed_c: null, part_fan_speed: 0 },
           },
         ],

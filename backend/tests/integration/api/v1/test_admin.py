@@ -25,7 +25,9 @@ from app.db.models import (
     InboxItem,
     InboxItemState,
     Model,
+    PrintJob,
     PrintJobState,
+    PrintPhoto,
     Tag,
     User,
 )
@@ -34,6 +36,7 @@ from app.db.models.production_attempts import MaterialExtractionState
 from app.modules.administration.audit import install_audit_listeners
 from app.modules.identity.auth import create_access_token
 from app.modules.printing import production_attempts
+from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.auth import UserUpdate
 from tests.factories import (
     a_gcode_artifact,
@@ -42,6 +45,7 @@ from tests.factories import (
     build_inbox_item,
     build_model,
     build_printer,
+    build_stored_print_photo,
     build_user,
     store_owned_bytes,
 )
@@ -802,6 +806,31 @@ class TestAdminDeleteResource:
         assert response.status_code == 204, response.text
         db_session.expire_all()
         assert db_session.get(Model, model_id) is None
+
+    def test_hard_deletes_a_print_with_its_photos(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        admin = build_user(db_session, "admin-print-hard", superuser=True)
+        model = build_model(db_session, name="Printed", slug="printed-admin")
+        artifact = build_file(db_session, model, external=True)
+        doomed, kept = (build_print_job(db_session, artifact) for _ in range(2))
+        photo = build_stored_print_photo(db_session, backend, doomed)
+        other = build_stored_print_photo(db_session, backend, kept)
+        photo_key = backend.print_photo_key(doomed.id, photo.filename)
+        other_key = backend.print_photo_key(kept.id, other.filename)
+        doomed_id, photo_id = doomed.id, photo.id
+
+        response = client.delete(
+            f"/api/v1/admin/print_jobs/{doomed_id}?hard=true", headers=_headers(admin)
+        )
+
+        assert response.status_code == 204, response.text
+        db_session.expire_all()
+        assert db_session.get(PrintJob, doomed_id) is None
+        assert db_session.get(PrintPhoto, photo_id) is None
+        assert not backend.exists(photo_key)
+        assert backend.exists(other_key)
 
     def test_hard_deletes_a_row_with_no_storage_of_its_own(
         self, client: TestClient, db_session: Session

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from printstash_core.networking.url_safety import UnsafeUrlError, normalize_http_url
+from printstash_core.printers.bambu_families import BuiltInCamera, family_of
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import update
 from sqlmodel import Session, col, select
@@ -125,7 +126,9 @@ def catalog(session: Session, user: User, printer_id: int) -> CameraCatalog:
         printer_name=printer.name,
         can_configure_source=user.is_superuser,
         gateway_configured=bool(settings.camera_gateway_url),
+        chamber_available=_has_chamber_feed(printer),
         sources_enabled=bool(settings.camera_allowed_networks.strip()),
+        photo_on_finish=printer.photo_on_finish,
         cameras=[_read(row) for row in rows],
     )
 
@@ -329,6 +332,14 @@ async def prepare_source(
     return _validate_source(source), edit_version
 
 
+def _has_chamber_feed(printer: Printer) -> bool:
+    """Whether the printer serves chamber images; an unlisted model may."""
+    if printer.provider != PrinterProvider.BAMBU_LAN:
+        return False
+    family = family_of(printer.bambu_serial or "")
+    return family is None or family.camera is BuiltInCamera.CHAMBER_JPEG
+
+
 def _chamber_source(printer: Printer) -> CameraSource:
     if (
         printer.provider != PrinterProvider.BAMBU_LAN
@@ -337,6 +348,8 @@ def _chamber_source(printer: Printer) -> CameraSource:
         or not printer.bambu_access_code
     ):
         raise _error("camera_bambu_required", ErrorKind.INVALID)
+    if not _has_chamber_feed(printer):
+        raise _error("camera_chamber_unsupported", ErrorKind.INVALID)
     host = printer.bambu_host
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
@@ -480,22 +493,88 @@ def capture_target(
     _role(session, user, printer_id, manage=test)
     if not camera.enabled and not test:
         raise _error("camera_disabled", ErrorKind.NOT_FOUND)
-    source = (
-        _chamber_source(printer)
-        if camera.kind == CameraKind.BAMBU_CHAMBER
-        else _stored_source(camera)
-    )
-    target = CaptureTarget(
-        printer_id,
+    target = _capture_target(printer, camera)
+    session.rollback()
+    return target
+
+
+def _capture_target(printer: Printer, camera: PrinterCamera) -> CaptureTarget:
+    chamber = camera.kind == CameraKind.BAMBU_CHAMBER
+    return CaptureTarget(
+        camera.printer_id,
         camera.id,
         camera.config_version,
-        printer.edit_version if camera.kind == CameraKind.BAMBU_CHAMBER else 0,
-        source,
+        printer.edit_version if chamber else 0,
+        _chamber_source(printer) if chamber else _stored_source(camera),
         settings.camera_allowed_networks,
         settings.camera_gateway_url,
     )
-    session.rollback()
-    return target
+
+
+def primary_capture_target(session: Session, printer_id: int) -> CaptureTarget | None:
+    """The camera background work photographs a printer with, chosen for no user."""
+    chosen = session.exec(
+        select(Printer, PrinterCamera)
+        .join(PrinterCamera, col(PrinterCamera.printer_id) == col(Printer.id))
+        .where(
+            Printer.id == printer_id,
+            live(Printer),
+            col(PrinterCamera.enabled).is_(True),
+        )
+        .order_by(
+            col(PrinterCamera.is_primary).desc(),
+            PrinterCamera.name,
+            col(PrinterCamera.id),
+        )
+        .limit(1)
+    ).first()
+    if chosen is None:
+        return None
+    try:
+        return _capture_target(*chosen)
+    except OperationError as error:
+        raise CameraUnavailable(error.code) from None
+
+
+def set_photo_on_finish(
+    session: Session, user: User, printer_id: int, enabled: bool
+) -> None:
+    """Choose whether this printer's prints end with a photo."""
+    printer = _printer(session, printer_id, write=True)
+    _role(session, user, printer_id, manage=True)
+    printer.photo_on_finish = enabled
+    session.add(printer)
+    session.commit()
+
+
+def photographs_finish(session: Session, printer: Printer) -> bool:
+    """Whether a print that ends now on this printer should be photographed."""
+    if not printer.photo_on_finish or not settings.camera_allowed_networks.strip():
+        return False
+    return (
+        session.exec(
+            select(PrinterCamera.id)
+            .where(
+                PrinterCamera.printer_id == printer.id,
+                col(PrinterCamera.enabled).is_(True),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def can_view(session: Session, user: User, printer_id: int) -> bool:
+    return (
+        user.is_superuser
+        or session.get(PrinterCameraPermission, (printer_id, user.id)) is not None
+    )
+
+
+def require_view(session: Session, user: User, printer_id: int) -> None:
+    """Refuse a printer's camera images to anyone without a camera grant."""
+    _printer(session, printer_id)
+    _role(session, user, printer_id)
 
 
 def list_permissions(

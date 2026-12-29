@@ -323,6 +323,41 @@ class TestBambuChamber:
 
         assert _code(refused) == "camera_invalid_transcode"
 
+    @pytest.mark.parametrize(
+        ("serial", "available"),
+        [
+            pytest.param("01P00A000000001", True, id="P1S"),
+            pytest.param("ZZZ00A000000001", True, id="unlisted-model"),
+            pytest.param("00M00A000000001", False, id="X1C"),
+            pytest.param("22E00A000000001", False, id="P2S"),
+        ],
+    )
+    def test_offers_the_chamber_only_where_the_model_may_serve_it(
+        self, db_session: Session, admin, make_printer, serial: str, available: bool
+    ) -> None:
+        printer = make_printer(
+            "Bambu", provider=PrinterProvider.BAMBU_LAN, bambu_serial=serial
+        )
+
+        shown = cameras.catalog(db_session, admin, printer.id)
+
+        assert shown.chamber_available is available
+
+    @pytest.mark.asyncio
+    async def test_refuses_the_chamber_of_a_model_that_streams_rtsp(
+        self, db_session: Session, admin, make_printer
+    ) -> None:
+        printer = make_printer(
+            "X1", provider=PrinterProvider.BAMBU_LAN, bambu_serial="00M00A000000001"
+        )
+
+        with pytest.raises(OperationError) as refused:
+            await cameras.prepare_source(
+                db_session, admin, printer.id, _source(CameraKind.BAMBU_CHAMBER)
+            )
+
+        assert _code(refused) == "camera_chamber_unsupported"
+
     @pytest.mark.asyncio
     async def test_requires_a_bambu_printer(
         self, db_session: Session, admin, make_printer
@@ -567,6 +602,60 @@ class TestCaptureTarget:
         )
 
         assert target.source.url == SNAPSHOT
+
+
+class TestPhotoOnFinish:
+    def test_is_on_for_a_new_printer(
+        self, db_session: Session, admin, make_printer
+    ) -> None:
+        printer = make_printer("Camera printer")
+
+        assert cameras.catalog(db_session, admin, printer.id).photo_on_finish is True
+
+    def test_a_camera_manager_turns_it_off(
+        self,
+        db_session: Session,
+        admin,
+        make_printer,
+        make_user,
+        grant_camera_role,
+        make_printer_camera,
+    ) -> None:
+        printer = make_printer("Camera printer")
+        make_printer_camera(printer.id)
+        manager = make_user("camera-manager")
+        grant_camera_role(manager, printer, CameraRole.MANAGE)
+
+        cameras.set_photo_on_finish(db_session, manager, printer.id, False)
+
+        db_session.refresh(printer)
+        assert cameras.photographs_finish(db_session, printer) is False
+        assert cameras.catalog(db_session, admin, printer.id).photo_on_finish is False
+
+    def test_a_viewer_cannot_change_it(
+        self, db_session: Session, make_printer, make_user, grant_camera_role
+    ) -> None:
+        printer = make_printer("Camera printer")
+        viewer = make_user("camera-viewer")
+        grant_camera_role(viewer, printer, CameraRole.VIEW)
+
+        with pytest.raises(OperationError) as refused:
+            cameras.set_photo_on_finish(db_session, viewer, printer.id, False)
+
+        assert _code(refused) == "camera_permission_denied"
+
+    def test_an_installation_without_camera_sources_takes_no_photos(
+        self,
+        db_session: Session,
+        make_printer,
+        make_printer_camera,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        printer = make_printer("Camera printer")
+        make_printer_camera(printer.id)
+        monkeypatch.setitem(_overlay, "camera_allowed_networks", "")
+
+        assert cameras.photographs_finish(db_session, printer) is False
 
 
 class TestPermissions:

@@ -138,6 +138,7 @@ class TestPublishBytes:
             ("collection_image", "collection_image_key", (704, "image.png")),
             ("document_file", "document_file_key", (705, "manual.pdf")),
             ("document_image", "document_image_key", (706, "image.png")),
+            ("print_photo", "print_photo_key", (708, "photo.jpg")),
             (
                 "multipart_model_cover",
                 "multipart_model_cover_key",

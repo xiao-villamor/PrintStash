@@ -13,6 +13,7 @@ from printstash_core import notifications as _core
 from app.db.models import NotificationEventType, NotificationTarget
 
 OutboundRequest = _core.OutboundRequest
+NotificationPhoto = _core.NotificationPhoto
 RenderError = _core.RenderError
 
 # Preserve the application override seam used by deployments and the E2E fake.
@@ -54,13 +55,22 @@ def render(
     return renderer(context, config)
 
 
+def attach_photo(
+    target: NotificationTarget, request: OutboundRequest, photo: NotificationPhoto
+) -> OutboundRequest | None:
+    """The same request with its photo, or ``None`` when it cannot carry one."""
+    return _core.attach_photo(_core.NotificationTarget(target.value), request, photo)
+
+
 __all__ = [
     "NotificationEventType",
+    "NotificationPhoto",
     "NotificationTarget",
     "OutboundRequest",
     "RENDERERS",
     "RenderError",
     "TELEGRAM_API_BASE",
+    "attach_photo",
     "event_label",
     "render",
     "render_discord",

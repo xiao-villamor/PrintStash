@@ -82,7 +82,12 @@ async def _system_resolve(host: str) -> object:
 async def check_printer_address(printer: Printer) -> None:
     """Raise a ``ProviderError`` naming the reason when the address does not resolve."""
 
-    host = printer_hostname(printer)
+    try:
+        host = printer_hostname(printer)
+    except ValueError as exc:
+        raise ProviderError(
+            "malformed address", code=AddressFailure.HOST_UNRESOLVED.value
+        ) from exc
     try:
         ipaddress.ip_address(host)
         return

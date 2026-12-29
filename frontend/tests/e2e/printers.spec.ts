@@ -97,6 +97,7 @@ function aFleetRow(printer: PrinterRead, override?: Partial<FleetRow>): FleetRow
     drain_mode: false,
     maintenance: false,
     pending_operator_release: false,
+    failure_suspected: false,
     ...override,
   };
 }
@@ -713,6 +714,7 @@ test.describe("printer routes", () => {
             drain_mode: false,
             maintenance: false,
             pending_operator_release: false,
+            failure_suspected: false,
           };
         }),
       };

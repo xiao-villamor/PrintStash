@@ -15,6 +15,7 @@ export const SETTINGS_SECTION_LABELS = {
   "ai-search": "aiSearch.settingsTitle",
   energy: "energy.title",
   "printer-discovery": "printerDiscovery.section",
+  "failure-alerts": "failureAlerts.title",
   spoolman: "settings.spoolman",
   notifications: "settings.notifications",
   design: "settings.design",
@@ -34,6 +35,7 @@ export const ADMIN_SECTIONS: readonly SettingsSection[] = [
   "ai-search",
   "energy",
   "printer-discovery",
+  "failure-alerts",
   "work",
 ];
 

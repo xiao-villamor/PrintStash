@@ -170,6 +170,16 @@ function parseSetupKind(value: string): PrinterSetupKind | null {
   return PRINTER_SETUP_OPTIONS.find((option) => option.value === value)?.value ?? null;
 }
 
+function levelsByPrinter(levels: readonly FleetSpoolLevel[]) {
+  const byPrinter = new Map<number, Map<string, FleetSpoolLevel>>();
+  for (const level of levels) {
+    const slots = byPrinter.get(level.printer_id) ?? new Map<string, FleetSpoolLevel>();
+    slots.set(level.slot_key, level);
+    byPrinter.set(level.printer_id, slots);
+  }
+  return byPrinter;
+}
+
 export function PrintersPage() {
   const { deletePrinter } = usePrinterCatalogCommands();
   const queryClient = useQueryClient();
@@ -251,15 +261,10 @@ export function PrintersPage() {
     ),
   );
   const levelsQuery = useFleetSpoolLevels({ enabled: activeView === "fleet" && hasTrackedSpools });
-  const spoolLevels = useMemo(() => {
-    const byPrinter = new Map<number, Map<string, FleetSpoolLevel>>();
-    for (const level of levelsQuery.data?.levels ?? []) {
-      const slots = byPrinter.get(level.printer_id) ?? new Map<string, FleetSpoolLevel>();
-      slots.set(level.slot_key, level);
-      byPrinter.set(level.printer_id, slots);
-    }
-    return byPrinter;
-  }, [levelsQuery.data]);
+  const spoolLevels = useMemo(
+    () => levelsByPrinter(levelsQuery.data?.levels ?? []),
+    [levelsQuery.data],
+  );
   const visiblePrinters = useMemo(
     () =>
       printers
@@ -712,6 +717,7 @@ function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) 
     status === "error" ||
     status === "offline" ||
     status === "unknown" ||
+    row?.failure_suspected === true ||
     routingHold(printer, row) !== null
   );
 }
@@ -933,6 +939,9 @@ function FleetPrinterCard({
                   )}
                   {hold && <p className="font-medium text-warning">{hold}</p>}
                 </div>
+              )}
+              {row?.failure_suspected && (
+                <p className="font-medium text-warning">{uiText("failureAlerts.alert")}</p>
               )}
               {printer.last_error && (
                 <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>

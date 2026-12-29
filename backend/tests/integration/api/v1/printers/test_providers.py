@@ -248,7 +248,7 @@ class TestBambuPrinter:
                 "name": "Bambu P1S",
                 "provider": "bambu_lan",
                 "bambu_host": "192.168.1.50",
-                "bambu_serial": "SN123",
+                "bambu_serial": "01P00A000000123",
                 "bambu_access_code": "access",
             },
             headers=auth_headers,
@@ -292,7 +292,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
@@ -1075,7 +1075,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
         # The file exists; the printer state decides, under the dispatch lease.
@@ -1149,7 +1149,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
@@ -1222,7 +1222,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
         with patch(
@@ -1243,7 +1243,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 
@@ -1287,7 +1287,7 @@ class TestBambuPrinter:
                         "name": "Bambu",
                         "provider": "bambu_lan",
                         "bambu_host": "192.168.1.50",
-                        "bambu_serial": "SN123",
+                        "bambu_serial": "01P00A000000123",
                         "bambu_access_code": "access",
                     },
                     headers=auth_headers,
@@ -1300,6 +1300,18 @@ class TestBambuPrinter:
             {"ok": False, "code": "provider_auth_failed"},
         ]
         assert db_session.exec(select(Printer)).all() == []
+
+    def test_connection_test_names_a_malformed_address(
+        self, client: TestClient, auth_headers
+    ):
+        answer = client.post(
+            "/api/v1/printers/connection-test",
+            json={"name": "Voron", "moonraker_url": "http://[printer.invalid"},
+            headers=auth_headers,
+        )
+
+        assert answer.status_code == 200
+        assert answer.json() == {"ok": False, "code": "printer_host_unresolved"}
 
     def test_connection_test_is_refused_to_another_user(
         self, client: TestClient, user_headers
@@ -1321,7 +1333,7 @@ class TestBambuPrinter:
             provider="bambu_lan",
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
         monkeypatch.setattr(

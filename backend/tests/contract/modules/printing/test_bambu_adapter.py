@@ -188,9 +188,7 @@ class TestResume:
 
 
 class TestCancel:
-    def test_cancel_reports_finish(self) -> None:
-        # Bambu's gcode_state has no distinct "cancelled" value — a stopped print
-        # reports FINISH, same as a completed one (see _SIM_TO_BAMBU_STATE).
+    def test_cancel_reports_a_cancelled_run(self) -> None:
         sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
         provider, built = _provider(sim)
 
@@ -198,7 +196,7 @@ class TestCancel:
             await provider.start(REMOTE)
             await _wait_state(provider, "printing")
             await provider.cancel()
-            await _wait_state(provider, "complete")
+            await _wait_state(provider, "cancelled")
             assert built[-2].published[-1]["print"]["command"] == "stop"
 
         asyncio.run(_run())

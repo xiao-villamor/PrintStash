@@ -42,6 +42,7 @@ import { printerArtwork } from "@/lib/orca-printer-images";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import type { CameraCatalog } from "@/lib/api/printer-cameras";
+import type { PrinterFailureAlerts } from "@/lib/api/failure-alerts";
 import type { MoonrakerConfigRead, PrinterRead, PrinterSnapshot } from "@/types";
 
 /**
@@ -95,6 +96,14 @@ const PRINTING = { print_stats: { state: "printing", print_duration: 60, total_d
 
 const EMPTY_HEATER_HISTORY = { sample_interval_ms: 1000, extruder: [], heater_bed: [] };
 
+const NOT_WATCHED = {
+  enabled: false,
+  sensitivity: "normal",
+  status: "off",
+  checked_at: null,
+  alert: null,
+} satisfies PrinterFailureAlerts;
+
 const cameraAccessDenied = () => json({ detail: "camera_permission_denied" }, 403);
 
 const REPORTED_CONFIG = {
@@ -134,6 +143,7 @@ function renderPrinter(options: RenderAppOptions & { printer?: PrinterRead } = {
     routes: {
       "GET /api/v1/printers/4": json(printer),
       "GET /api/v1/printers/4/cameras": cameraAccessDenied,
+      "GET /api/v1/printers/4/failure-alerts": json(NOT_WATCHED),
       "GET /api/v1/printers/4/jobs": json([]),
       "GET /api/v1/printers/4/files": json([]),
       "GET /api/v1/printers/4/status": json({ state: "ready" }),
@@ -2623,6 +2633,27 @@ describe("PrinterDetailPage", () => {
       expect(current.getByText("15%", { exact: true })).toBeVisible();
     });
 
+    it("asks how the last print came out until the next one starts", async () => {
+      const last = aPrintJob({
+        id: 5,
+        printer_id: 4,
+        remote_filename: "bracket.gcode",
+        state: "completed",
+        finished_at: "2026-01-01T00:01:00Z",
+        finish_photo_id: 12,
+        can_review: true,
+      });
+      renderPrinter({ routes: { "GET /api/v1/printers/4/jobs": json([last]) } });
+      const current = within(await screen.findByRole("region", { name: "Current job" }));
+
+      await pushSnapshot({ print_stats: { state: "standby" } });
+      expect(await current.findByRole("group", { name: "Did it come out well?" })).toBeVisible();
+      expect(current.getByRole("button", { name: /^Open the photo of/ })).toBeVisible();
+
+      await pushUpdate({ print_stats: { state: "printing", filename: "next.gcode" } });
+      expect(current.queryByRole("group", { name: "Did it come out well?" })).toBeNull();
+    });
+
     it("uses a different file reported by the printer instead of the managed filename", async () => {
       const managed = aPrinterFile({ model_name: "Calibration coupon" });
       renderPrinter({
@@ -2967,6 +2998,24 @@ describe("PrinterDetailPage", () => {
         expect(screen.queryByRole("region", { name: "Print history" })).toBeNull(),
       );
       expect(screen.getByRole("tab", { name: "Jobs" })).toBeVisible();
+    });
+
+    it("says why a Bambu printer cannot start prints", async () => {
+      renderPrinter({
+        printer: aPrinter({
+          id: 4,
+          provider: "bambu_lan",
+          start_block: "bambu_several_nozzles_unsupported",
+        }),
+      });
+      await pushSnapshot({ print_stats: { state: "standby" } });
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(
+        current.getByText(
+          "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
+        ),
+      ).toBeVisible();
     });
 
     it("keeps Bambu job history readable for viewers", async () => {
@@ -3391,6 +3440,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
         routes: {
           "GET /api/v1/printers/4": json(printer),
           "GET /api/v1/printers/4/cameras": cameraAccessDenied,
+          "GET /api/v1/printers/4/failure-alerts": json(NOT_WATCHED),
           "GET /api/v1/printers/4/jobs": json([]),
           "GET /api/v1/printers/4/files": json([]),
           "GET /api/v1/printers/4/diagnostics": json(aPrinterDiagnostics()),
@@ -3549,6 +3599,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
           return pending.promise;
         },
         "GET /api/v1/printers/5": json(aPrinter({ id: 5, name: "Current machine" })),
+        "GET /api/v1/printers/5/failure-alerts": json(NOT_WATCHED),
         "GET /api/v1/printers/5/jobs": json([]),
         "GET /api/v1/printers/5/files": json([
           aPrinterFile({ printer_id: 5, remote_filename: "current.gcode" }),
@@ -3594,6 +3645,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
     renderApp(<PrinterDetailPage printerId={4} />, {
       routes: {
         "GET /api/v1/printers/4/cameras": cameraAccessDenied,
+        "GET /api/v1/printers/4/failure-alerts": json(NOT_WATCHED),
         "GET /api/v1/printers/4": () =>
           ++reads === 1
             ? json({ detail: "temporarily_unavailable" }, 503)
@@ -3730,6 +3782,7 @@ describe("PrinterDetailPage state lifetimes", () => {
     const previous = FakeSocket.latest;
     app.route({
       "GET /api/v1/printers/8": json(NEXT_PRINTER),
+      "GET /api/v1/printers/8/failure-alerts": json(NOT_WATCHED),
       "GET /api/v1/printers/8/cameras": cameraAccessDenied,
       "GET /api/v1/printers/8/jobs": json([]),
       "GET /api/v1/printers/8/files": json([aPrinterFile({ id: 81, printer_id: 8 })]),
@@ -4197,7 +4250,9 @@ describe("PrinterDetailPage state lifetimes", () => {
         role: "view",
         can_configure_source: false,
         gateway_configured: false,
+        chamber_available: false,
         sources_enabled: true,
+        photo_on_finish: true,
         cameras: [
           {
             id: "bed",

@@ -101,6 +101,7 @@ def configured_names(session: Session) -> list[str]:
 def _host_of(printer: Printer) -> str | None:
     """The configured host. A printer saved without a usable address occupies none."""
     try:
+        printer_port(printer)
         return printer_hostname(printer)
     except ValueError:
         return None

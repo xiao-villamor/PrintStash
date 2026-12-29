@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from app.core.time import utcnow
-from app.db.models import FileType, PrintJobState
+from app.db.models import FailureCategory, FileType, PrintJobState, PrintVerdict
 from app.modules.library.model_views.statistics import (
     StatsWindow,
     print_statistics,
@@ -371,7 +371,66 @@ class TestPrintStatisticsRankings:
         ) == (0, None, None, 0, [])
 
 
+class TestPrintVerdicts:
+    def test_a_print_marked_bad_counts_as_failed(
+        self, db_session, make_printer, make_finished_print, make_print_review
+    ) -> None:
+        printer = make_printer("Voron")
+        make_finished_print(printer=printer, cost=2)
+        make_print_review(make_finished_print(printer=printer, cost=3))
+
+        result = print_statistics(db_session, MARCH)
+
+        assert (result.total_prints, result.total_cost) == (1, 2)
+        assert result.outcomes.failed == 1
+        assert [(row.name, row.failed) for row in result.printer_failures] == [
+            ("Voron", 1)
+        ]
+
+    def test_a_print_marked_good_changes_nothing(
+        self, db_session, make_finished_print, make_print_review
+    ) -> None:
+        job = make_finished_print(cost=2, filament_g_effective=5)
+        before = print_statistics(db_session, MARCH)
+
+        make_print_review(job, verdict=PrintVerdict.GOOD)
+
+        assert print_statistics(db_session, MARCH) == before
+
+    def test_a_verdict_never_rewrites_a_cancelled_print(
+        self, db_session, make_finished_print, make_print_review
+    ) -> None:
+        make_print_review(make_finished_print(state=PrintJobState.CANCELLED))
+
+        outcomes = print_statistics(db_session, MARCH).outcomes
+
+        assert (outcomes.failed, outcomes.cancelled) == (0, 1)
+
+
 class TestPrinterPrintHistoryJobs:
+    def test_lists_a_print_marked_bad_under_failed(
+        self, db_session, make_printer, make_finished_print, make_print_review
+    ) -> None:
+        printer = make_printer()
+        make_finished_print(printer=printer)
+        bad = make_finished_print(printer=printer)
+        make_print_review(bad, failure_category=FailureCategory.ADHESION)
+
+        [row] = printer_print_history_jobs(
+            db_session,
+            printer.id,
+            MARCH,
+            limit=10,
+            offset=0,
+            state="failed",
+            revision=None,
+        ).items
+
+        assert (row.id, row.state) == (bad.id, "completed")
+        assert row.review is not None
+        assert row.review.failure_category is FailureCategory.ADHESION
+        assert row.failure_category is FailureCategory.ADHESION
+
     def test_pages_tied_jobs_within_one_printer_window(
         self, db_session, make_printer, make_finished_print
     ) -> None:

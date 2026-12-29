@@ -7,6 +7,7 @@ from printstash_core.printers import (
     PrintArtifactFormat,
     ProviderCapabilities,
 )
+from printstash_core.printers.bambu_families import family_capabilities
 
 from app.core.config import settings
 from app.db.models import Printer, PrinterProvider
@@ -48,6 +49,8 @@ def authorization(printer: Printer) -> str | None:
 def effective_capabilities(
     printer: Printer, base: ProviderCapabilities
 ) -> ProviderCapabilities:
+    if printer.provider == PrinterProvider.BAMBU_LAN:
+        return family_capabilities(printer.bambu_serial or "", base)
     if authorization(printer) is None or not base.supports(Capability.LIVE_STATUS):
         return base
     actions = {Capability.START, Capability.UPLOAD}

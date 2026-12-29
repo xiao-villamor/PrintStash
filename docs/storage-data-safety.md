@@ -130,12 +130,17 @@ Only one active plan can hold the database lease. A preview contains at most:
 
 - 25 resources, further capped to 1 percent of the Model count per plan
 - 100 explicitly derived storage keys
-- 1 GiB of primary Artifact bytes
+- 1 GiB of primary Artifact bytes, including the camera photos of its prints
 
 The digest binds the retention cutoff, provider identity, restore generation,
 resource ids, Trash timestamps, key counts and byte counts. The approval API
 accepts only that exact 64-character digest. A restored, edited or concurrently
 purged candidate invalidates the plan.
+
+Camera photos of a print belong to its print record. They are backed up,
+audited and moved with the Vault, and a purge that removes the print record
+retires them. They count towards the plan's bytes, not its 100 keys: a Model
+printed hundreds of times would otherwise never fit a plan.
 
 Expired printers participate in the same preview, backup, approval and quarantine
 protocol. Finalization removes their tools, material slots, permissions,

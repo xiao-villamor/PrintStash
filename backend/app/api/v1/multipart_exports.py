@@ -20,7 +20,7 @@ from app.schemas.multipart_exports import (
 )
 
 
-def require_writer() -> None:
+def require_writer(_user: User = Depends(require_user)) -> None:
     if not arranged_3mf.available():
         raise HTTPException(status_code=501, detail="multipart_export_unavailable")
 

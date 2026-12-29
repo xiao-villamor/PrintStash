@@ -4,10 +4,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .bambu_families import AmsKind, family_of
 from .models import ProviderError
 
-# Both generations of the X1C serial prefix occur in the field.
-_SUPPORTED_PREFIXES = frozenset({"00M", "31B", "03W", "01P", "01S", "030", "039"})
+_UNREPORTED_AMS = 0
 _AMS_ADDRESS = re.compile(r"ams:([0-3]):([0-3])")
 _RGB = re.compile(r"[0-9A-F]{6}")
 
@@ -29,7 +29,8 @@ class ProjectFeeds:
 
 
 def supported_printer(serial: str) -> bool:
-    return serial[:3].upper() in _SUPPORTED_PREFIXES
+    family = family_of(serial)
+    return family is not None and family.assignable_ams is not None
 
 
 def feed_address(key: str) -> tuple[int, int]:
@@ -102,6 +103,21 @@ def _fail(code: str) -> None:
     raise ProviderError(code, code=code)
 
 
+def firmware_choice(
+    report: dict[str, Any], slots: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Let the printer choose the feed, from its AMS only when one is loaded."""
+    payload: dict[str, Any] = {"ams_mapping2": []}
+    if ams_units(report) is None:
+        return payload
+    trays = {slot["state"] for key, slot in slots.items() if key.startswith("ams:")}
+    if "loaded" in trays:
+        payload["use_ams"] = True
+    elif "unknown" not in trays:
+        payload["use_ams"] = False
+    return payload
+
+
 def project_feed_payload(
     serial: str,
     report: dict[str, Any],
@@ -111,7 +127,7 @@ def project_feed_payload(
     """Validate the fresh report and encode both generations of mapping fields."""
     units = ams_units(report)
     if not feeds.assignments and (feeds.used_filament_count == 1 or units == {}):
-        return {"ams_mapping2": []}, {}
+        return firmware_choice(report, slots), {}
     if (
         not supported_printer(serial)
         or "vir_slot" in report
@@ -123,7 +139,7 @@ def project_feed_payload(
     for unit_id, unit in (units or {}).items():
         info = hex_bits(unit.get("info"))
         if unit_id not in {"0", "1", "2", "3"} or (
-            info is not None and info & 0xF not in {0, 1, 2}
+            info is not None and info & 0xF not in (_UNREPORTED_AMS, *AmsKind)
         ):
             _fail("feed_mapping_unsupported")
 

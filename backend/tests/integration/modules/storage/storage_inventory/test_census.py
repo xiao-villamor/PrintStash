@@ -14,13 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
     DerivativeKind,
     DocumentKind,
+    File,
     FileType,
     StorageObjectState,
 )
@@ -150,6 +151,13 @@ def _covers(session: Session, backend: StorageBackend) -> None:
     )
 
 
+def _photos(session: Session) -> None:
+    printed = session.exec(select(File)).first()
+    assert printed is not None
+    job = factories.build_print_job(session, printed)
+    factories.build_print_photo(session, job, size_bytes=47)
+
+
 def _evidence_without_an_owner(session: Session, backend: StorageBackend) -> None:
     backend.create_bytes(b"orphan", backend.blob_key("orphan", 1, "never-recorded.stl"))
     _publish(session, backend, backend.blob_key("left", 1, "left.stl"), 31, "artifact")
@@ -179,6 +187,7 @@ def mixed_vault(db_session: Session, local_storage: Path, tmp_path: Path) -> Mix
     _artifacts(db_session, backend, outside)
     _documents(db_session, backend)
     _covers(db_session, backend)
+    _photos(db_session)
     _evidence_without_an_owner(db_session, backend)
     return MixedVault(backend=backend, outside=outside)
 
@@ -204,6 +213,7 @@ class TestMixedVaultInventory:
             (("model_source_cover", "owned"), (1, 29, 0)),
             (("model_cover", "owned"), (1, 19, 0)),
             (("multipart_model_cover", "owned"), (1, 23, 0)),
+            (("print_photo", "owned"), (1, 47, 0)),
             (("thumbnail", "owned"), (7, 18, 0)),
             (("legacy_thumbnail", "owned"), (7, 0, 0)),
             (("stl_cache", "owned"), (7, 9, 0)),
@@ -222,9 +232,9 @@ class TestMixedVaultInventory:
             exclude={"generated_at", "target_ref", "buckets", "volumes", "locations"}
         ) == {
             "schema_version": 1,
-            "logical_bytes": 4703,
+            "logical_bytes": 4750,
             "external_referenced_bytes": 4000,
-            "unique_owned_bytes": 755,
+            "unique_owned_bytes": 802,
             "unknown_object_count": 23,
             "temporary_bytes": 0,
             "backup_bytes": 41,
@@ -248,7 +258,7 @@ class TestMixedVaultInventory:
         assert [
             (place.kind, place.count, place.logical_bytes, place.unknown_size_count)
             for place in current.locations
-        ] == [("vault", 0, 755, 23), ("library", 1, 4000, 0)]
+        ] == [("vault", 0, 802, 23), ("library", 1, 4000, 0)]
 
     def test_counts_what_the_ownership_census_claims(self, db_session, mixed_vault):
         snapshot = ownership_snapshot(db_session, discover=False)

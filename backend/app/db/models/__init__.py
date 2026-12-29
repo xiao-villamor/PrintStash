@@ -127,6 +127,10 @@ from .expense_catalog import ExpenseItem as ExpenseItem
 from .expense_catalog import ExpensePeriod as ExpensePeriod
 from .expense_catalog import ExpensePeriodLine as ExpensePeriodLine
 from .expense_catalog import ExpenseVersion as ExpenseVersion
+from .failure_alerts import FailureDetector as FailureDetector
+from .failure_alerts import PrinterFailureSettings as PrinterFailureSettings
+from .failure_alerts import PrintFailureAlert as PrintFailureAlert
+from .failure_alerts import PrintFailureWatch as PrintFailureWatch
 from .home import HomeLayout as HomeLayout
 from .identity import (
     ApiKey as ApiKey,
@@ -266,6 +270,10 @@ from .notifications import (
     NotificationDelivery as NotificationDelivery,
 )
 from .octoprint_keys import OctoPrintKeyRequest as OctoPrintKeyRequest
+from .print_photos import PrintPhoto as PrintPhoto
+from .print_photos import PrintPhotoRequest as PrintPhotoRequest
+from .print_reviews import AutomaticPromotion as AutomaticPromotion
+from .print_reviews import PrintReview as PrintReview
 from .printer_discovery import DetectorOutcome as DetectorOutcome
 from .printer_discovery import DetectorReason as DetectorReason
 from .printer_discovery import DiscoveredPrinter as DiscoveredPrinter
@@ -565,7 +573,16 @@ from .types import (
     PrintJobState as PrintJobState,
 )
 from .types import (
+    PrintPhotoKind as PrintPhotoKind,
+)
+from .types import (
+    PrintPhotoType as PrintPhotoType,
+)
+from .types import (
     PrintSpoolRole as PrintSpoolRole,
+)
+from .types import (
+    PrintVerdict as PrintVerdict,
 )
 from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (

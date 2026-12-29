@@ -53,6 +53,7 @@ function summaryRow(over: Partial<SummaryRow> = {}): SummaryRow {
     drain_mode: false,
     maintenance: false,
     pending_operator_release: false,
+    failure_suspected: false,
     ...over,
   };
 }
@@ -930,6 +931,7 @@ describe("Workshop Home", () => {
             "/api/v1/fleet/overview",
             "/api/v1/fleet/summary",
             "/api/v1/inbox/attention",
+            "/api/v1/print-requests/summary",
             "/api/v1/models/browse?",
             "/api/v1/collections/search?",
           ].some((prefix) => url.startsWith(prefix)),

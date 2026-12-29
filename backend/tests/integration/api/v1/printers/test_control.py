@@ -222,7 +222,7 @@ class TestPrinterControl:
             provider=PrinterProvider.BAMBU_LAN,
             moonraker_url="",
             bambu_host="192.168.1.50",
-            bambu_serial="SN123",
+            bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
 

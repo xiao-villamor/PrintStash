@@ -30,6 +30,7 @@ from app.db.models import (
 from app.modules.printing import fleet_summary
 from tests.factories import (
     a_gcode_artifact,
+    build_failure_alert,
     build_material_slot,
     build_print_job,
     build_printer,
@@ -121,6 +122,22 @@ class TestFleetSummaryScope:
 
         assert (summary["queued_jobs"], summary["active_jobs"]) == (0, 0)
         assert _row(summary, printer)["next_job_id"] is None
+
+    def test_marks_the_printer_whose_print_may_be_failing(
+        self, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        other = build_printer(db_session)
+        build_failure_alert(
+            db_session,
+            build_print_job(
+                db_session, artifact, printer=printer, state=PrintJobState.PRINTING
+            ),
+        )
+
+        summary = fleet_summary.fleet_summary(db_session)
+
+        marks = [_row(summary, row)["failure_suspected"] for row in (printer, other)]
+        assert marks == [True, False]
 
     @pytest.mark.parametrize(
         ("include_unassigned", "queued"),

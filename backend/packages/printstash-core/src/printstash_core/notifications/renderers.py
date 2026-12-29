@@ -29,6 +29,7 @@ _EVENT_LABELS: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_COMPLETED: "Print completed",
     NotificationEventType.PRINT_FAILED: "Print failed",
     NotificationEventType.PRINT_CANCELLED: "Print cancelled",
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: "Print may be failing",
     NotificationEventType.PRINTER_OFFLINE: "Printer offline",
     NotificationEventType.STORAGE_REGRESSION: "Vault audit found new issues",
     NotificationEventType.STORAGE_RECOVERY: "Vault audit recovery verified",
@@ -44,18 +45,21 @@ _EVENT_COLORS: dict[NotificationEventType, int] = {
     NotificationEventType.PRINT_COMPLETED: 0x2ECC71,
     NotificationEventType.PRINT_FAILED: 0xE74C3C,
     NotificationEventType.PRINT_CANCELLED: 0xF39C12,
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: 0xF39C12,
     NotificationEventType.PRINTER_OFFLINE: 0x95A5A6,
 }
 _EVENT_NTFY: dict[NotificationEventType, tuple[str, str]] = {
     NotificationEventType.PRINT_COMPLETED: ("default", "white_check_mark"),
     NotificationEventType.PRINT_FAILED: ("high", "x"),
     NotificationEventType.PRINT_CANCELLED: ("default", "warning"),
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: ("high", "warning"),
     NotificationEventType.PRINTER_OFFLINE: ("high", "satellite"),
 }
 _EVENT_EMOJI: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_COMPLETED: "✅",
     NotificationEventType.PRINT_FAILED: "❌",
     NotificationEventType.PRINT_CANCELLED: "⚠️",
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: "⚠️",
     NotificationEventType.PRINTER_OFFLINE: "📡",
 }
 
@@ -68,9 +72,9 @@ def _event_emoji(context: NotificationContext) -> str:
     return _EVENT_EMOJI.get(_event_type(context), "🔔")
 
 
-def _model_url(context: NotificationContext) -> str | None:
-    """Return a model URL only when it is safe to embed as an HTTP link."""
-    url = context.get("model_url")
+def _http_link(context: NotificationContext, key: str) -> str | None:
+    """Return a URL of the context only when it is safe to embed as an HTTP link."""
+    url = context.get(key)
     if isinstance(url, str) and url.startswith(("http://", "https://")):
         return url
     return None
@@ -198,9 +202,12 @@ def render_discord(
         "color": _EVENT_COLORS.get(event_type, 0x95A5A6),
         "footer": {"text": "PrintStash"},
     }
-    model_url = _model_url(context)
+    model_url = _http_link(context, "model_url")
     if model_url:
         embed["url"] = model_url
+    job_url = _http_link(context, "job_url")
+    if job_url:
+        embed["description"] = f"[Open print]({job_url})"
     if fields:
         embed["fields"] = fields
     if context.get("timestamp"):
@@ -226,9 +233,12 @@ def render_telegram(
     lines = summary_lines(context)
     if lines:
         text += "\n" + "\n".join(html.escape(line) for line in lines)
-    model_url = _model_url(context)
+    model_url = _http_link(context, "model_url")
     if model_url:
         text += f'\n🔗 <a href="{html.escape(model_url, quote=True)}">View model</a>'
+    job_url = _http_link(context, "job_url")
+    if job_url:
+        text += f'\n<a href="{html.escape(job_url, quote=True)}">Open print</a>'
     resolved_api_base = TELEGRAM_API_BASE if api_base is None else api_base
     return OutboundRequest(
         method="POST",
@@ -245,6 +255,14 @@ def _header_safe(value: str) -> str:
         return value
     except UnicodeEncodeError:
         return Header(value, "utf-8").encode()
+
+
+def _fits_header(value: str) -> bool:
+    try:
+        value.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def render_ntfy(
@@ -264,14 +282,17 @@ def render_ntfy(
     token = config.get("token")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    model_url = _model_url(context)
-    if model_url:
-        try:
-            model_url.encode("latin-1")
-            headers["Click"] = model_url
-            headers["Actions"] = f"view, View model, {model_url}"
-        except UnicodeEncodeError:
-            pass
+    links = [
+        (label, url)
+        for label, url in (
+            ("Open print", _http_link(context, "job_url")),
+            ("View model", _http_link(context, "model_url")),
+        )
+        if url is not None and _fits_header(url)
+    ]
+    if links:
+        headers["Click"] = links[0][1]
+        headers["Actions"] = "; ".join(f"view, {label}, {url}" for label, url in links)
     body = "\n".join(summary_lines(context)) or event_label(context)
     return OutboundRequest(
         method="POST",

@@ -92,8 +92,9 @@ _UNAVAILABLE = {
     "printer_offline": "a stored address is malformed, likewise",
     "provider_error": "a stored address is malformed, likewise",
     "camera_unsafe_target": "a stored address is malformed, so no camera is asked",
+    "multipart_export_unavailable": "the native 3MF writer is not built here",
 }
-"""Codes a 502, 503 or 504 may carry without a network attempt."""
+"""Codes a 501, 502, 503 or 504 may carry without a network attempt."""
 
 _SHARED_TABLES = frozenset(
     {
@@ -166,9 +167,9 @@ def _server_error(exchange: Exchange) -> Iterator[Violation]:
     status = exchange.response.status_code
     if status < 500:
         return
-    if status in _GATEWAY_ANSWERS and (
-        exchange.reached_for_network or _code(exchange.response) in _UNAVAILABLE
-    ):
+    if status in _GATEWAY_ANSWERS and exchange.reached_for_network:
+        return
+    if status in _GATEWAY_ANSWERS | {501} and _code(exchange.response) in _UNAVAILABLE:
         return
     cause = exchange.error
     while isinstance(cause, BaseExceptionGroup):

@@ -18,6 +18,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db import revision_choices
 from app.db.models import (
+    AutomaticPromotion,
     Collection,
     CollectionRole,
     File,
@@ -655,6 +656,11 @@ def update_file_revision(
             file_row.revision_label = label.strip() if label and label.strip() else None
         if "revision_status" in fields:
             file_row.revision_status = payload.revision_status
+            session.execute(
+                delete(AutomaticPromotion).where(
+                    col(AutomaticPromotion.file_id) == file_id
+                )
+            )
         if "revision_notes" in fields:
             notes = payload.revision_notes
             file_row.revision_notes = notes.strip() if notes and notes.strip() else None

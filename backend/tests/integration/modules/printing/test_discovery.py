@@ -436,3 +436,13 @@ class TestConfiguredPrinters:
 
         assert store.configured_names(db_session) == []
         assert store.candidates(db_session) == []
+
+    @pytest.mark.parametrize(
+        "address", ["http://192.168.1.50:71z5", "http://[192.168.1.50"]
+    )
+    def test_survives_a_printer_with_a_malformed_address(
+        self, db_session, make_printer, address
+    ):
+        make_printer(moonraker_url=address)
+
+        assert store.configured_printers(db_session).endpoints == {}

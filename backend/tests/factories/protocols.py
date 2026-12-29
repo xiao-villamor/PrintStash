@@ -41,6 +41,7 @@ from app.db.models import (
     DocumentKind,
     EmbeddingSpace,
     ExternalLibrary,
+    FailureDetector,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -77,17 +78,24 @@ from app.db.models import (
     OwnedStorageObject,
     PassageVector,
     Printer,
+    PrinterFailureSettings,
     PrinterFile,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterProfile,
     PrinterProvider,
     PrinterStatus,
+    PrintFailureAlert,
+    PrintFailureWatch,
     PrintJob,
     PrintJobState,
+    PrintPhoto,
+    PrintPhotoKind,
     PrintRequest,
     PrintRequestJob,
     PrintRequestState,
+    PrintReview,
+    PrintVerdict,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -118,6 +126,12 @@ from app.db.models import (
     WorkExecutor,
     WorkFence,
 )
+from app.db.models.cameras import (
+    CameraRole,
+    PrinterCamera,
+    PrinterCameraPermission,
+)
+from app.db.models.failure_alerts import FailureSensitivity
 from app.db.models.search import (
     SearchDependency,
     SearchPassage,
@@ -335,6 +349,62 @@ class MakePrintJob(Protocol):
         state: PrintJobState = ...,
         **overrides: Any,
     ) -> PrintJob: ...
+
+
+class MakePrintReview(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        verdict: PrintVerdict = ...,
+        **overrides: Any,
+    ) -> PrintReview: ...
+
+
+class MakePrintPhoto(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        kind: PrintPhotoKind = ...,
+        **overrides: Any,
+    ) -> PrintPhoto: ...
+
+
+class MakeFailureDetector(Protocol):
+    def __call__(self, **overrides: Any) -> FailureDetector: ...
+
+
+class MakeFailureSettings(Protocol):
+    def __call__(
+        self,
+        printer: Printer,
+        *,
+        enabled: bool = ...,
+        sensitivity: FailureSensitivity = ...,
+    ) -> PrinterFailureSettings: ...
+
+
+class MakeFailureWatch(Protocol):
+    def __call__(
+        self, job: PrintJob, *, due: bool = ..., **overrides: Any
+    ) -> PrintFailureWatch: ...
+
+
+class MakeFailureAlert(Protocol):
+    def __call__(self, job: PrintJob, **overrides: Any) -> PrintFailureAlert: ...
+
+
+class MakePrinterCamera(Protocol):
+    def __call__(
+        self, printer_id: int, name: str = ..., **overrides: object
+    ) -> PrinterCamera: ...
+
+
+class GrantCameraRole(Protocol):
+    def __call__(
+        self, user: User, printer: Printer, role: CameraRole = ...
+    ) -> PrinterCameraPermission: ...
 
 
 class MakeProvenanceSource(Protocol):
@@ -618,7 +688,15 @@ __all__ = [
     "MakeMultipartModelStar",
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
+    "GrantCameraRole",
     "MakePrintJob",
+    "MakePrintPhoto",
+    "MakePrintReview",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
+    "MakePrinterCamera",
     "MakePrinter",
     "MakeDiscoveredPrinter",
     "MakeOctoPrintKeyRequest",

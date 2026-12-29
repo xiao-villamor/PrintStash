@@ -48,6 +48,7 @@ class NotificationChannel(SQLModel, table=True):
     name: str = Field(max_length=128)
     target: NotificationTarget = Field(index=True)
     enabled: bool = Field(default=True, index=True)
+    include_photo: bool = Field(default=True, sa_column_kwargs={"server_default": "0"})
 
     # Target-specific connection config (url, bot_token, chat_id, topic, ...).
     config_json: str = Field(

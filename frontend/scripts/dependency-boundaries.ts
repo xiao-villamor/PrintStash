@@ -70,6 +70,8 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/octoprint-key/index.ts",
   "src/features/printers/energy/index.ts",
   "src/features/printers/attempts/index.tsx",
+  "src/features/printers/outcomes/index.ts",
+  "src/features/printers/failure-alerts/index.ts",
   "src/features/printers/compatibility-confirmation.ts",
   "src/features/printers/inspection.ts",
   "src/features/printers/queries.ts",

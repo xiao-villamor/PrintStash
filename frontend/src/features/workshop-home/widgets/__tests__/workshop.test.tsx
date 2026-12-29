@@ -85,6 +85,7 @@ describe("AttentionWidget", () => {
         incident("paused", 3),
         incident("error", 2),
         incident("dispatch_outcome_unknown", 1),
+        incident("failure_suspected", 6),
       ]),
       [INBOX]: json([waiting(7)]),
     });
@@ -92,6 +93,7 @@ describe("AttentionWidget", () => {
     expect(await screen.findByText("Import 7")).toBeVisible();
     await waitFor(async () =>
       expect(await links()).toEqual([
+        "/printers/6",
         "/printers?tab=queue&job=101",
         "/printers/2",
         "/printers/3",
@@ -101,7 +103,7 @@ describe("AttentionWidget", () => {
       ]),
     );
     expect(screen.getByRole("region", { name: "Requires attention" })).toHaveTextContent(
-      /^Requires attention6/,
+      /^Requires attention7/,
     );
   });
 

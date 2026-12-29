@@ -89,10 +89,12 @@ import "./fleet-queue-workspace.css";
 const ACTIVE = new Set(["uploading", "started", "printing", "paused"]);
 
 const MANUAL_SOFT_DRAIN = "Manual soft drain";
+const COMMAND_REFUSALS = new Set(["bambu_commands_unauthorized", "bambu_command_not_accepted"]);
 
 function drainReasonText(reason: string | null): string {
   if (!reason) return uiText("Soft drain active");
   if (reason === MANUAL_SOFT_DRAIN) return uiText("fleet.manualSoftDrain");
+  if (COMMAND_REFUSALS.has(reason)) return knownUiText(reason);
   const hold = /^Operator hold after job ([1-9]\d*)$/.exec(reason);
   return hold ? uiText("fleet.operatorHoldAfterJob", { jobId: hold[1] }) : reason;
 }
@@ -1676,7 +1678,9 @@ export function FleetMaintenancePanel({
                         {printer.is_default ? `${uiText("Default printer")} · ` : ""}
                         {printer.drain_mode
                           ? drainReasonText(printer.drain_reason)
-                          : uiText(schedulable ? "Accepting scheduled work" : "Read-only")}
+                          : printer.start_block
+                            ? knownUiText(printer.start_block)
+                            : uiText(schedulable ? "Accepting scheduled work" : "Read-only")}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

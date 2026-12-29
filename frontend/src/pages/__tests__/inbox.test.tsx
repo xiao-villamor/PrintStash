@@ -628,6 +628,7 @@ describe("InboxPage", () => {
         routes: {
           "GET /api/v1/inbox?include_completed=true": json([pendingImport]),
           "GET /api/v1/inbox/count": json(1),
+          "GET /api/v1/print-requests/summary": json({ waiting: 0 }),
           "DELETE /api/v1/inbox/1": json(null, 204),
         },
       },
@@ -642,7 +643,11 @@ describe("InboxPage", () => {
         .filter((request) => request.method === "GET")
         .map((request) => request.url)
         .sort(),
-    ).toEqual(["/api/v1/inbox/count", "/api/v1/inbox?include_completed=true"]);
+    ).toEqual([
+      "/api/v1/inbox/count",
+      "/api/v1/inbox?include_completed=true",
+      "/api/v1/print-requests/summary",
+    ]);
     app.route({ "GET /api/v1/inbox/count": json(0) });
     await user.click(await screen.findByRole("button", { name: "Delete import" }));
     await user.click(

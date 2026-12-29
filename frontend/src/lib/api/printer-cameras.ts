@@ -28,7 +28,9 @@ export interface CameraCatalog {
   role: CameraRole | null;
   can_configure_source: boolean;
   gateway_configured: boolean;
+  chamber_available: boolean;
   sources_enabled: boolean;
+  photo_on_finish: boolean;
   cameras: PrinterCamera[];
 }
 
@@ -88,6 +90,10 @@ export function editCamera(printer: number, id: string, body: CameraUpdate) {
 
 export function removeCamera(printer: number, id: string) {
   return requestApi<void>(`${cameraPath(printer)}/${id}`, { method: "DELETE" });
+}
+
+export function setFinishPhoto(printer: number, enabled: boolean) {
+  return sendJson<void>(`${cameraPath(printer)}/finish-photo`, "PUT", { enabled });
 }
 
 export function setCameraGrant(printer: number, user: number, role: CameraRole | null) {

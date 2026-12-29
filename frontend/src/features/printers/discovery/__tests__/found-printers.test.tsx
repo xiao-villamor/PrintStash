@@ -63,6 +63,16 @@ describe("FoundPrinters", () => {
     expect(scans()).toEqual([]);
   });
 
+  it("explains host networking behind a bridge", async () => {
+    renderPanel(aPrinterDiscovery(BRIDGED));
+
+    await screen.findByLabelText("Network range");
+    expect(screen.getByRole("link", { name: "About host networking" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/docs\/deployment\.md#printer-discovery-and-host-networking$/),
+    );
+  });
+
   it("claims nothing before a search could run", async () => {
     renderPanel(
       aPrinterDiscovery({

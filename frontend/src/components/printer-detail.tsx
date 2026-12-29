@@ -9,7 +9,11 @@ import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history"
 import { ErrorState } from "@/components/ui/error-state";
 import { CameraViewer } from "@/features/printers/cameras";
 import { PrinterEnergyPanel } from "@/features/printers/energy";
-import { printerKeys, usePrinterResources } from "@/features/printers/queries";
+import {
+  printerKeys,
+  useFinishPhotoArrival,
+  usePrinterResources,
+} from "@/features/printers/queries";
 import { onAuthChange } from "@/lib/auth-store";
 import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
@@ -81,6 +85,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   const { printer, jobs, files } = resources;
   const telemetry = usePrinterTelemetry(printer);
   const cameras = usePrinterCameras(printerId, auth.isAuthenticated);
+  useFinishPhotoArrival(printerId, cameras.photographsFinish);
   const tabs = usePrinterTabs(printer, cameras);
   const machine = usePrinterMachine(printerId, printer, tabs.active === "status");
   const work = usePrinterWork(printerId, telemetry.snapshot, resources);
@@ -158,6 +163,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
           <PrinterStatusTab
             printer={printer}
             telemetry={telemetry}
+            cameras={cameras}
             work={work}
             machine={machine}
             commands={commands}

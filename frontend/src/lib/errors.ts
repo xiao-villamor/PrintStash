@@ -223,6 +223,11 @@ const ERROR_MESSAGES = {
   feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
   enqueue_request_conflict:
     "This request was already used for another job. Check the queue before adding it again.",
+  bambu_several_nozzles_unsupported: "bambu_several_nozzles_unsupported",
+  bambu_model_unknown: "bambu_model_unknown",
+  bambu_commands_unauthorized: "bambu_commands_unauthorized",
+  bambu_command_not_accepted: "bambu_command_not_accepted",
+  camera_chamber_unsupported: "camera_chamber_unsupported",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_busy:
     "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
@@ -245,6 +250,9 @@ const ERROR_MESSAGES = {
   provider_transport_error:
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",
+  print_job_not_found: "This print is no longer in the history.",
+  review_requires_completed_print: "Only a completed print can be answered.",
+  review_belongs_to_build: "The pieces confirmed in the build already answer this.",
   // Ingest
   unsupported_file_type: "Unsupported file type.",
   file_too_large: "File exceeds the upload size limit.",

@@ -13,6 +13,7 @@ class NotificationEventType(str, Enum):
     PRINT_COMPLETED = "print_completed"
     PRINT_FAILED = "print_failed"
     PRINT_CANCELLED = "print_cancelled"
+    PRINT_FAILURE_SUSPECTED = "print_failure_suspected"
     PRINTER_OFFLINE = "printer_offline"
     STORAGE_REGRESSION = "storage_regression"
     STORAGE_RECOVERY = "storage_recovery"
@@ -47,3 +48,6 @@ class OutboundRequest:
     headers: dict[str, str] = field(default_factory=dict)
     json: Any | None = None
     data: str | None = None
+    content: bytes | None = None
+    form: dict[str, str] | None = None
+    files: dict[str, tuple[str, bytes, str]] | None = None

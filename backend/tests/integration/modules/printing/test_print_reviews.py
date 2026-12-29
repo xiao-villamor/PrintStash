@@ -1,0 +1,333 @@
+"""A person says how a completed print came out, and what follows from it.
+
+The verdict may change what Statistics counts and what a revision is worth, but
+never what the printer reported, and never a status someone chose by hand.
+"""
+
+import pytest
+from sqlmodel import Session, select
+
+from app.core.errors import ErrorKind, OperationError
+from app.db.models import (
+    AutomaticPromotion,
+    FailureCategory,
+    File,
+    FileRevisionStatus,
+    PrinterRole,
+    PrintJob,
+    PrintJobState,
+    PrintReview,
+    PrintVerdict,
+    User,
+)
+from app.modules.administration import runtime_config
+from app.modules.library import commands
+from app.modules.printing import multipart_builds, print_results, print_reviews
+from app.schemas.models import FileRevisionUpdate
+from app.schemas.multipart_builds import BuildConfirm
+
+GOOD, BAD = PrintVerdict.GOOD, PrintVerdict.BAD
+
+
+@pytest.fixture
+def owner(make_user) -> User:
+    return make_user("owner", superuser=True)
+
+
+@pytest.fixture
+def file(make_file, make_model) -> File:
+    return make_file(make_model())
+
+
+@pytest.fixture
+def printer(make_printer):
+    return make_printer("Voron")
+
+
+@pytest.fixture
+def completed(make_print_job, file, printer):
+    """A completed print, which PrintStash promoted its revision for."""
+
+    def _completed(session: Session) -> PrintJob:
+        job = make_print_job(file, printer=printer, state=PrintJobState.COMPLETED)
+        print_results.mark_known_good_if_eligible(session, file.id)
+        return job
+
+    return _completed
+
+
+def _status(session: Session, file: File) -> FileRevisionStatus | None:
+    session.expire_all()
+    return session.get_one(File, file.id).revision_status
+
+
+class TestSetReview:
+    def test_keeps_the_reviewer_with_the_reason(
+        self, db_session, owner, completed
+    ) -> None:
+        job = completed(db_session)
+
+        print_reviews.set_review(
+            db_session, owner, job.id, BAD, FailureCategory.ADHESION
+        )
+
+        review = db_session.get_one(PrintReview, job.id)
+        assert (review.verdict, review.failure_category) == (
+            BAD,
+            FailureCategory.ADHESION,
+        )
+        assert review.reviewed_by == owner.id
+        db_session.refresh(job)
+        assert job.state is PrintJobState.COMPLETED
+
+    def test_a_new_verdict_replaces_the_old_one(
+        self, db_session, owner, completed
+    ) -> None:
+        job = completed(db_session)
+        print_reviews.set_review(db_session, owner, job.id, BAD, FailureCategory.CLOG)
+
+        print_reviews.set_review(db_session, owner, job.id, GOOD, None)
+
+        [review] = db_session.exec(select(PrintReview)).all()
+        assert (review.verdict, review.failure_category) == (GOOD, None)
+
+    @pytest.mark.parametrize(
+        "state",
+        [PrintJobState.PRINTING, PrintJobState.FAILED, PrintJobState.CANCELLED],
+    )
+    def test_only_a_completed_print_has_a_verdict(
+        self, db_session, owner, make_print_job, file, state
+    ) -> None:
+        job = make_print_job(file, state=state)
+
+        with pytest.raises(OperationError) as refused:
+            print_reviews.set_review(db_session, owner, job.id, GOOD, None)
+
+        assert refused.value.code == "review_requires_completed_print"
+
+    def test_a_stranger_learns_nothing(self, db_session, completed, make_user) -> None:
+        job = completed(db_session)
+
+        with pytest.raises(OperationError) as refused:
+            print_reviews.set_review(
+                db_session, make_user("stranger"), job.id, BAD, None
+            )
+
+        assert refused.value.kind is ErrorKind.NOT_FOUND
+
+    def test_a_viewer_of_the_printer_may_not_say_it(
+        self, db_session, completed, printer, make_user, grant_printer_role
+    ) -> None:
+        job = completed(db_session)
+        viewer = make_user("viewer")
+        grant_printer_role(viewer, printer, PrinterRole.VIEW)
+
+        with pytest.raises(OperationError) as refused:
+            print_reviews.set_review(db_session, viewer, job.id, BAD, None)
+
+        assert refused.value.kind is ErrorKind.FORBIDDEN
+        assert db_session.exec(select(PrintReview)).all() == []
+
+    def test_an_operator_of_the_printer_may_say_it(
+        self, db_session, completed, printer, make_user, grant_printer_role
+    ) -> None:
+        job = completed(db_session)
+        operator = make_user("operator")
+        grant_printer_role(operator, printer, PrinterRole.PRINT)
+
+        review = print_reviews.set_review(db_session, operator, job.id, GOOD, None)
+
+        assert review.verdict is GOOD
+
+
+class TestKnownGood:
+    def test_a_bad_print_withdraws_what_it_alone_proved(
+        self, db_session, owner, completed, file
+    ) -> None:
+        job = completed(db_session)
+        assert _status(db_session, file) is FileRevisionStatus.KNOWN_GOOD
+
+        print_reviews.set_review(db_session, owner, job.id, BAD, None)
+
+        assert _status(db_session, file) is None
+
+    def test_the_revision_returns_to_what_it_was(
+        self, db_session, owner, make_print_job, make_file, make_model
+    ) -> None:
+        file = make_file(make_model(), status=FileRevisionStatus.NEEDS_TEST)
+        job = make_print_job(file, state=PrintJobState.COMPLETED)
+        print_results.mark_known_good_if_eligible(db_session, file.id)
+
+        print_reviews.set_review(db_session, owner, job.id, BAD, None)
+
+        assert _status(db_session, file) is FileRevisionStatus.NEEDS_TEST
+
+    def test_another_good_print_still_proves_it(
+        self, db_session, owner, completed, file
+    ) -> None:
+        completed(db_session)
+        job = completed(db_session)
+
+        print_reviews.set_review(db_session, owner, job.id, BAD, None)
+
+        assert _status(db_session, file) is FileRevisionStatus.KNOWN_GOOD
+
+    def test_the_last_print_marked_bad_withdraws_it(
+        self, db_session, owner, completed, file
+    ) -> None:
+        first, second = completed(db_session), completed(db_session)
+        print_reviews.set_review(db_session, owner, first.id, BAD, None)
+
+        print_reviews.set_review(db_session, owner, second.id, BAD, None)
+
+        assert _status(db_session, file) is None
+
+    def test_a_status_someone_chose_stays(
+        self, db_session, owner, completed, file
+    ) -> None:
+        job = completed(db_session)
+        commands.update_file_revision(
+            file.model_id,
+            file.id,
+            FileRevisionUpdate(revision_status=FileRevisionStatus.KNOWN_GOOD),
+            owner,
+            db_session,
+        )
+
+        print_reviews.set_review(db_session, owner, job.id, BAD, None)
+
+        assert _status(db_session, file) is FileRevisionStatus.KNOWN_GOOD
+        assert db_session.exec(select(AutomaticPromotion)).all() == []
+
+    @pytest.mark.parametrize(
+        "status", [FileRevisionStatus.FAILED, FileRevisionStatus.ARCHIVED]
+    )
+    @pytest.mark.parametrize("verdict", [GOOD, BAD])
+    def test_never_touches_a_failed_or_archived_revision(
+        self, db_session, owner, make_print_job, make_file, make_model, status, verdict
+    ) -> None:
+        file = make_file(make_model(), status=status)
+        job = make_print_job(file, state=PrintJobState.COMPLETED)
+
+        print_reviews.set_review(db_session, owner, job.id, verdict, None)
+
+        assert _status(db_session, file) is status
+
+    @pytest.mark.parametrize(
+        ("enabled", "status"),
+        [(True, FileRevisionStatus.KNOWN_GOOD), (False, None)],
+        ids=["on", "off"],
+    )
+    def test_a_good_print_promotes_only_when_allowed(
+        self, db_session, owner, make_print_job, file, enabled, status
+    ) -> None:
+        runtime_config.set_auto_mark_known_good(db_session, enabled)
+        job = make_print_job(file, state=PrintJobState.COMPLETED)
+
+        print_reviews.set_review(db_session, owner, job.id, GOOD, None)
+
+        assert _status(db_session, file) is status
+
+
+class TestClearReview:
+    def test_removing_a_bad_verdict_restores_the_revision(
+        self, db_session, owner, completed, file
+    ) -> None:
+        job = completed(db_session)
+        print_reviews.set_review(db_session, owner, job.id, BAD, None)
+
+        print_reviews.clear_review(db_session, owner, job.id)
+
+        assert db_session.exec(select(PrintReview)).all() == []
+        assert _status(db_session, file) is FileRevisionStatus.KNOWN_GOOD
+
+    def test_a_print_without_a_verdict_is_left_alone(
+        self, db_session, owner, make_print_job, file
+    ) -> None:
+        job = make_print_job(file, state=PrintJobState.COMPLETED)
+
+        print_reviews.clear_review(db_session, owner, job.id)
+
+        assert _status(db_session, file) is None
+
+
+class TestBuildPrints:
+    @pytest.fixture
+    def attempt(
+        self,
+        db_session,
+        completed,
+        file,
+        make_multipart_model,
+        make_multipart_build,
+        make_multipart_build_part,
+        make_multipart_build_attempt,
+    ):
+        """A completed print that made four pieces of a build."""
+        build = make_multipart_build(make_multipart_model())
+        part = make_multipart_build_part(build, file.model, quantity=4)
+        job = completed(db_session)
+        return build, make_multipart_build_attempt(part, job, planned_units=4)
+
+    @pytest.mark.parametrize(
+        ("valid_units", "verdict"), [(4, GOOD), (1, GOOD), (0, BAD)]
+    )
+    def test_confirming_the_pieces_is_the_verdict(
+        self, db_session, owner, attempt, valid_units, verdict
+    ) -> None:
+        build, made = attempt
+
+        multipart_builds.confirm(
+            db_session,
+            owner,
+            build,
+            made.id,
+            BuildConfirm(version=0, idempotency_key="k", valid_units=valid_units),
+        )
+
+        assert db_session.get_one(PrintReview, made.job_id).verdict is verdict
+
+    def test_is_not_asked_about_again(self, db_session, owner, attempt) -> None:
+        _, made = attempt
+
+        asked = print_reviews.for_jobs(
+            db_session, {made.job_id: PrintJobState.COMPLETED}
+        )
+
+        assert asked[made.job_id] == {"review": None, "can_review": False}
+        with pytest.raises(OperationError) as refused:
+            print_reviews.set_review(db_session, owner, made.job_id, GOOD, None)
+        assert refused.value.code == "review_belongs_to_build"
+
+
+class TestForJobs:
+    def test_asks_only_about_completed_prints(
+        self, db_session, make_print_job, make_print_review, file
+    ) -> None:
+        printing = make_print_job(file, state=PrintJobState.PRINTING)
+        waiting = make_print_job(file, state=PrintJobState.COMPLETED)
+        judged = make_print_job(file, state=PrintJobState.COMPLETED)
+        make_print_review(judged, verdict=GOOD)
+
+        rows = print_reviews.for_jobs(
+            db_session, {job.id: job.state for job in (printing, waiting, judged)}
+        )
+
+        assert [rows[job.id]["can_review"] for job in (printing, waiting, judged)] == [
+            False,
+            True,
+            True,
+        ]
+        assert rows[waiting.id]["review"] is None
+        assert rows[judged.id]["review"].verdict is GOOD
+
+    def test_a_reader_sees_the_verdict_without_the_question(
+        self, db_session, make_print_job, make_print_review, file
+    ) -> None:
+        job = make_print_job(file, state=PrintJobState.COMPLETED)
+        make_print_review(job)
+
+        rows = print_reviews.for_jobs(db_session, {job.id: job.state}, may_review=False)
+
+        assert rows[job.id]["review"].verdict is BAD
+        assert rows[job.id]["can_review"] is False

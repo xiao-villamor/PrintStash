@@ -38,7 +38,7 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.db.session import get_session_factory
-from app.modules.printing import printer_jobs
+from app.modules.printing import dispatch_leases, printer_jobs
 from app.modules.printing.dispatch_leases import DispatchAttempt
 from app.modules.printing.printer_jobs import (
     DispatchOutcomeUnknownError,
@@ -210,8 +210,8 @@ class TestProjectSubtaskId:
             limits.append(limit)
             return next(proposed)
 
-        monkeypatch.setattr(printer_jobs.secrets, "randbelow", next_candidate)
-        assert printer_jobs.project_subtask_id(db_session, printer.id) == "105"
+        monkeypatch.setattr(dispatch_leases.secrets, "randbelow", next_candidate)
+        assert dispatch_leases.project_subtask_id(db_session, printer.id) == "105"
         assert limits == [2147483646] * 3
 
 
@@ -721,7 +721,6 @@ class TestReconcileStrandedDispatches:
 
         from app.core.time import utcnow
         from app.db.models import PrinterDispatchLease, PrintJobState
-        from app.modules.printing import dispatch_leases
 
         printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
         artifact = a_gcode_artifact(db_session)

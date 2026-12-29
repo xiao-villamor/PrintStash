@@ -40,27 +40,44 @@ function MoonrakerKeyField({
 }
 
 function BambuFields({ compact, value, onChange }: SecretFields & { compact: boolean }) {
+  const id = useId();
   return (
     <>
       {!compact && (
-        <FormField htmlFor="bambu-serial" label={uiText("Printer serial")}>
+        <FormField
+          htmlFor="bambu-serial"
+          label={uiText("Printer serial")}
+          hintId={`${id}-serial-hint`}
+          hint={uiText("bambuSetup.serialHint")}
+        >
           <Input
             id="bambu-serial"
+            aria-describedby={`${id}-serial-hint`}
             value={value.bambuSerial}
             onChange={(e) => onChange({ ...value, bambuSerial: e.target.value })}
             required
           />
         </FormField>
       )}
-      <FormField htmlFor="bambu-access-code" label={uiText("LAN access code")}>
+      <FormField
+        htmlFor="bambu-access-code"
+        label={uiText("LAN access code")}
+        hintId={`${id}-code-hint`}
+        hint={uiText("bambuSetup.codeHint")}
+      >
         <Input
           id="bambu-access-code"
+          aria-describedby={`${id}-code-hint`}
           type="password"
           value={value.bambuAccessCode}
           onChange={(e) => onChange({ ...value, bambuAccessCode: e.target.value })}
           required
         />
       </FormField>
+      <div className="space-y-1 text-xs text-muted-foreground">
+        <p>{uiText("bambuSetup.developerMode")}</p>
+        <p>{uiText("bambuSetup.cloudCost")}</p>
+      </div>
     </>
   );
 }

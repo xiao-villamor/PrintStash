@@ -79,15 +79,18 @@ class TestTrayState:
 
 class TestUnmappedProject:
     @pytest.mark.parametrize(
-        ("used", "report"),
-        [(1, {}), (None, _report())],
+        ("used", "report", "payload"),
+        [
+            (1, {}, {"ams_mapping2": []}),
+            (None, _report(), {"ams_mapping2": [], "use_ams": False}),
+        ],
         ids=["single-filament", "no-ams-units"],
     )
     def test_sends_an_empty_mapping_without_assignments(
-        self, used: int | None, report: dict[str, Any]
+        self, used: int | None, report: dict[str, Any], payload: dict[str, Any]
     ) -> None:
         feeds = ProjectFeeds(used_filament_count=used, project_filament_count=1)
-        assert _payload(feeds, report=report) == ({"ams_mapping2": []}, {})
+        assert _payload(feeds, report=report, slots={}) == (payload, {})
 
     @pytest.mark.parametrize(
         ("used", "code"),

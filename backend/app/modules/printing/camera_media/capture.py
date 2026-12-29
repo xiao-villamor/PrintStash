@@ -5,6 +5,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
+from threading import Lock
 from time import monotonic
 from uuid import UUID
 
@@ -65,43 +66,31 @@ class CaptureTarget:
         return self.camera_id, self.version, self.printer_version
 
 
-class CameraCapture:
+class CameraSlots:
+    """Capacity shared by every capture in this process, whichever loop runs it."""
+
     def __init__(self) -> None:
-        self._gateway = GatewayStreams()
+        self._guard = Lock()
         self._active: dict[UUID, int] = {}
         self._live: set[UUID] = set()
         self._count = 0
-        self._frames: OrderedDict[tuple[UUID, UUID, int], tuple[float, Frame]] = (
-            OrderedDict()
-        )
-        self._pending: dict[tuple[UUID, UUID, int], asyncio.Future[Frame | str]] = {}
 
-    @contextmanager
-    def _slot(self, camera_id: UUID, *, live: bool = False) -> Iterator[None]:
-        running = self._active.get(camera_id, 0)
-        if (
-            self._count >= CAPTURE_LIMIT
-            or running >= (2 if live or camera_id in self._live else 1)
-            or (live and (camera_id in self._live or len(self._live) >= LIVE_LIMIT))
-        ):
-            raise CameraUnavailable("camera_busy")
-        # A camera permits one snapshot alongside one live stream. The
-        # corresponding gateway registrations have separate lifetimes.
-        lease = None
-        if shared_runtime():
-            kind = "live" if live else "frame"
-            lease = try_lease(f"camera-{camera_id.hex}-{kind}")
-            if lease is None:
+    def _claim(self, camera_id: UUID, *, live: bool) -> None:
+        with self._guard:
+            running = self._active.get(camera_id, 0)
+            if (
+                self._count >= CAPTURE_LIMIT
+                or running >= (2 if live or camera_id in self._live else 1)
+                or (live and (camera_id in self._live or len(self._live) >= LIVE_LIMIT))
+            ):
                 raise CameraUnavailable("camera_busy")
-        self._count += 1
-        self._active[camera_id] = running + 1
-        if live:
-            self._live.add(camera_id)
-        try:
-            yield
-        finally:
-            if lease is not None:
-                lease.close()
+            self._count += 1
+            self._active[camera_id] = running + 1
+            if live:
+                self._live.add(camera_id)
+
+    def _free(self, camera_id: UUID, *, live: bool) -> None:
+        with self._guard:
             self._count -= 1
             if live:
                 self._live.remove(camera_id)
@@ -110,10 +99,44 @@ class CameraCapture:
             else:
                 self._active[camera_id] -= 1
 
+    @contextmanager
+    def hold(self, camera_id: UUID, *, live: bool = False) -> Iterator[None]:
+        self._claim(camera_id, live=live)
+        lease = None
+        try:
+            # A camera permits one snapshot alongside one live stream. The
+            # corresponding gateway registrations have separate lifetimes.
+            if shared_runtime():
+                kind = "live" if live else "frame"
+                lease = try_lease(f"camera-{camera_id.hex}-{kind}")
+                if lease is None:
+                    raise CameraUnavailable("camera_busy")
+            yield
+        finally:
+            if lease is not None:
+                lease.close()
+            self._free(camera_id, live=live)
+
+
+PROCESS_SLOTS = CameraSlots()
+
+
+class CameraCapture:
+    def __init__(
+        self, slots: CameraSlots | None = None, *, stream_suffix: str = ""
+    ) -> None:
+        self._gateway = GatewayStreams()
+        self._slots = CameraSlots() if slots is None else slots
+        self._stream_suffix = stream_suffix
+        self._frames: OrderedDict[tuple[UUID, UUID, int], tuple[float, Frame]] = (
+            OrderedDict()
+        )
+        self._pending: dict[tuple[UUID, UUID, int], asyncio.Future[Frame | str]] = {}
+
     async def frame(self, target: CaptureTarget, *, fresh: bool = False) -> Frame:
         key = target.cache_key
         if fresh:
-            return await self._capture(target, target.name)
+            return await self._capture(target)
         cached = self._frames.get(key)
         if cached is not None and monotonic() - cached[0] < CACHE_SECONDS:
             return cached[1]
@@ -127,7 +150,7 @@ class CameraCapture:
         result = asyncio.get_running_loop().create_future()
         self._pending[key] = result
         try:
-            frame = await self._capture(target, target.name)
+            frame = await self._capture(target)
             self._frames[key] = (monotonic(), frame)
             self._frames.move_to_end(key)
             while len(self._frames) > CACHE_FRAMES:
@@ -142,15 +165,15 @@ class CameraCapture:
                 result.set_result("camera_unavailable")
             del self._pending[key]
 
-    async def _capture(self, target: CaptureTarget, name: str) -> Frame:
+    async def _capture(self, target: CaptureTarget) -> Frame:
         try:
-            with self._slot(target.camera_id):
+            with self._slots.hold(target.camera_id):
                 async with asyncio.timeout(target.capture_timeout):
                     return await sources.snapshot(
                         target.source,
                         networks=target.networks,
                         gateway_url=target.gateway_url,
-                        name=name,
+                        name=f"{target.name}{self._stream_suffix}",
                         registry=self._gateway,
                     )
         except EXPECTED_FAILURES:
@@ -160,7 +183,7 @@ class CameraCapture:
         if not target.source.can_live:
             return
         try:
-            with self._slot(target.camera_id, live=True):
+            with self._slots.hold(target.camera_id, live=True):
                 async with aclosing(
                     sources.live_frames(
                         target.source,

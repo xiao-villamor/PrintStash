@@ -30,12 +30,13 @@ from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
     materials,
+    printer_refusals,
     production_costing,
     unattributed,
 )
 from app.modules.printing.dispatch_readiness import require_ready_to_start
 from app.modules.printing.printer_files import confirmed_revision_id, find_printer_file
-from app.modules.printing.printer_jobs import project_subtask_id, start_failure_code
+from app.modules.printing.printer_jobs import start_failure_code
 from app.modules.printing.printer_provider import PrinterProviderClient
 from app.schemas.printers import PrintJobRead, StartPrinterFile
 
@@ -139,6 +140,7 @@ async def start_printer_file(
     p = dispatch.require_printer_role(
         session, current_user, printer_id, PrinterRole.PRINT
     )
+    printer_refusals.require_startable(p)
     provider = provider_builder(p)
     if not provider.capabilities.can_start:
         raise OperationError(
@@ -182,7 +184,7 @@ async def start_printer_file(
         session.rollback()
         raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
     if native_project:
-        job.provider_job_id = project_subtask_id(session, printer_id)
+        job.provider_job_id = dispatch_leases.project_subtask_id(session, printer_id)
     assert current_user.id is not None
     if payload.feed_assignment:
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)

@@ -64,6 +64,7 @@ export const PRINTING_WRITES = {
     snapshotCamera: CAMERAS,
     testSavedCamera: CAMERAS,
     testDraftCamera: CAMERAS,
+    setFinishPhoto: CAMERAS,
   },
   "printer-config-files": {
     saveConfigFile: left("the emulator has no configuration that changes a print"),

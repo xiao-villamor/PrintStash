@@ -8,6 +8,7 @@ export type NotificationEvent =
   | "print_failed"
   | "print_cancelled"
   | "print_request_received"
+  | "print_failure_suspected"
   | "printer_offline"
   | "storage_regression"
   | "storage_recovery"
@@ -29,6 +30,7 @@ export interface NotificationChannel extends EditingBase {
   events: NotificationEvent[];
   /** null = all printers. */
   printer_ids: number[] | null;
+  include_photo: boolean;
   last_status: string | null;
   last_failure: NotificationFailure | null;
   /** The receiver's HTTP status when `last_failure` is "http". */
@@ -52,6 +54,7 @@ export interface NotificationChannelCreate {
   config: Record<string, string>;
   events: NotificationEvent[];
   printer_ids?: number[] | null;
+  include_photo?: boolean;
   enabled?: boolean;
 }
 
@@ -60,6 +63,7 @@ export interface NotificationChannelUpdate {
   config?: Record<string, string>;
   events?: NotificationEvent[];
   printer_ids?: number[] | null;
+  include_photo?: boolean;
   enabled?: boolean;
 }
 

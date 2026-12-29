@@ -157,6 +157,7 @@ screenshots/gif-frames/
 !/docs/adr/0029-printer-discovery.md
 !/docs/adr/0030-ready-to-print.md
 !/docs/adr/0031-arranged-3mf-exports.md
+!/docs/adr/0032-bambu-families.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md
@@ -186,6 +187,7 @@ screenshots/gif-frames/
 !/docs/cameras.md
 !/docs/printer-discovery.md
 !/docs/sharing.md
+!/docs/failure-alerts.md
 !/docs/roadmap.md
 !/docs/scheduled-audits.md
 !/docs/scheduled-start.md

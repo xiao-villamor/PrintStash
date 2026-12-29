@@ -104,6 +104,10 @@ describe("PrinterDiscoverySettings", () => {
     expect(card.getByText("Elegoo broadcast (beta)").closest("div")).toHaveTextContent(
       "Not tried yet",
     );
+    expect(card.getByRole("link", { name: "About host networking" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/docs\/deployment\.md#printer-discovery-and-host-networking$/),
+    );
   });
 
   it("has nothing to search behind a bridge without a range", async () => {

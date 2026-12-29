@@ -7,7 +7,7 @@ from app.core.config import _overlay
 from app.core.time import utcnow
 from app.db.models import JobKind, PrintJobState
 from app.modules.analytics.metric_catalog import MetricKind
-from app.modules.analytics.metric_reads import Measurement, MetricReport
+from app.modules.analytics.metric_reads import Measurement, MetricReport, Rate
 from app.modules.analytics.reads import catalog_metric
 from app.modules.identity.auth import create_access_token
 from app.modules.work import nudge
@@ -81,6 +81,32 @@ class TestPrintFailureClassification:
             "clog": Measurement(1, 1),
             "unknown": Measurement(1, 1),
         }
+
+    @pytest.mark.asyncio
+    async def test_a_bad_verdict_reaches_the_catalog(
+        self, api, superuser_headers, e2e_db, work_engine, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        verdict = await api.put(
+            f"/api/v1/print-jobs/{vault.manual.id}/review",
+            json={"verdict": "bad", "failure_category": "layer_shift"},
+            headers=superuser_headers,
+        )
+        assert verdict.status_code == 200, verdict.text
+        work_engine.drain()
+
+        causes = catalog_metric(e2e_db, vault.viewer, MetricKind.FAILURES_BY_CATEGORY)
+        rate = catalog_metric(e2e_db, vault.viewer, MetricKind.SUCCESS_RATE)
+        assert isinstance(causes, MetricReport)
+        assert isinstance(rate, MetricReport)
+        assert {row.keys["failure_category"] for row in causes.rows} == {
+            "layer_shift",
+            "unknown",
+        }
+        assert rate.rows[0].values["success_rate"] == Rate(0, 2, 2)
 
     @pytest.mark.asyncio
     async def test_breakdown_reaches_the_api_for_a_collection_viewer(

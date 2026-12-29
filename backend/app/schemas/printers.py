@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
+from printstash_core.printers.bambu_families import StartBlock
 from printstash_core.printers.catalog import SETUP_OPTIONS
 from printstash_core.printers.creality_lan import creality_address
 from printstash_core.printers.monitoring import monitor_address
@@ -31,6 +32,7 @@ from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
 from app.schemas.instants import UtcInstant
 from app.schemas.materials import CompatibilityConfirmation
+from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
 
@@ -358,6 +360,7 @@ class PrinterRead(EditingBase):
     model_name: Optional[str] = None
     detected_model: Optional[str] = None
     capabilities: PrinterCapabilities
+    start_block: StartBlock | None = None
     access: PrinterAccess
     notes: Optional[str] = None
     group: Optional[str] = None
@@ -576,6 +579,9 @@ class PrintJobRead(BaseModel):
     operator_decided_at: Optional[UtcInstant] = None
     spool_id: Optional[int]
     spool_name: Optional[str]
+    finish_photo_id: int | None = None
+    review: PrintReviewRead | None = None
+    can_review: bool = False
     started_at: Optional[UtcInstant]
     finished_at: Optional[UtcInstant]
     created_at: UtcInstant

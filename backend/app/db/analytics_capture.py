@@ -7,6 +7,7 @@ from sqlmodel import SQLModel
 from app.db import (
     analytics_failure_capture_v1,
     analytics_metadata_capture_v1,
+    analytics_review_capture_v1,
     analytics_statistics_capture_v2,
 )
 
@@ -164,6 +165,9 @@ def _fresh_schema(metadata, connection: Connection, **_kwargs) -> None:
         if "print_failures" in tables:
             analytics_failure_capture_v1.uninstall(connection)
             analytics_failure_capture_v1.install(connection)
+        if "print_reviews" in tables:
+            analytics_review_capture_v1.uninstall(connection)
+            analytics_review_capture_v1.install(connection)
     elif {
         "print_jobs",
         "analytics_changes",

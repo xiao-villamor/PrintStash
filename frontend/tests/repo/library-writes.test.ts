@@ -32,6 +32,7 @@ const INJECTED = new Map([
 const EXEMPT = {
   createManualPrintJob: "print history has its own publication",
   updatePrintFailureCategory: "print history has its own publication",
+  reviewPrintJob: "print history has its own publication",
   importPrintJobsFromPrinter: "print history has its own publication",
   regenerateModelPreviews: "queued; preview activity follows it",
   regenerateCollectionThumbnails: "queued; preview activity follows it",

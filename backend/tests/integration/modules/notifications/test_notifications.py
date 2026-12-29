@@ -29,6 +29,7 @@ from app.db.models import (
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.notifications import notifications
+from app.modules.printing import print_photos
 from tests.factories import build_printer, build_user
 
 # --------------------------------------------------------------------------- #
@@ -375,7 +376,7 @@ class TestClaimDelivery:
         db_session.add(delivery)
         db_session.commit()
 
-        item = notifications._claim_delivery(delivery.id)
+        item = notifications._claim_delivery(delivery.id, print_photos.read_original)
 
         assert item is not None
         assert (item["config"], item["context"]) == ({}, {})
@@ -394,11 +395,17 @@ class TestClaimDelivery:
 
         # A resubmitted Job for a delivery another attempt already sent must
         # not send it twice.
-        assert notifications._claim_delivery(delivery.id) is None
-        assert notifications.deliver(delivery.id) is False
+        assert (
+            notifications._claim_delivery(delivery.id, print_photos.read_original)
+            is None
+        )
+        assert notifications.deliver(delivery.id, print_photos.read_original) is False
 
     def test_a_missing_delivery_is_not_claimed(self):
-        assert notifications._claim_delivery(999_999_999) is None
+        assert (
+            notifications._claim_delivery(999_999_999, print_photos.read_original)
+            is None
+        )
 
 
 class TestRecordResult:

@@ -184,6 +184,9 @@ class Settings(BaseSettings):
     energy_denied_networks: str = ""
     energy_ca_pem: str = ""
     camera_gateway_url: str = ""
+    failure_detector_allowed_networks: str = (
+        "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    )
 
     db_url: str = Field(default=None, validate_default=True)
     sqlite_synchronous: str = "NORMAL"

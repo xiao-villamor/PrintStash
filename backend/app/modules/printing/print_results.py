@@ -17,13 +17,17 @@ from sqlmodel import Session, col, select
 import app.modules.printing.costing as models_costing
 from app.core.logging import get_logger
 from app.db.models import (
+    AutomaticPromotion,
     FilamentProfile,
     File,
     FileRevisionStatus,
     Metadata,
     PrintJob,
+    PrintJobState,
 )
+from app.db.scopes import live
 from app.db.transactions import begin_write
+from app.modules.analytics.print_facts import print_outcome
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import filament as filament_svc
 from app.modules.work import events
@@ -157,6 +161,55 @@ def promote_if_eligible(file: File) -> bool:
     return True
 
 
+def promote(session: Session, file_ids: Collection[int]) -> dict[int, int]:
+    """Promote eligible revisions in the caller's transaction: File to Model."""
+    promoted: dict[int, int] = {}
+    files = session.exec(
+        select(File)
+        .where(col(File.id).in_(file_ids))
+        .order_by(col(File.id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    for file in files:
+        previous = file.revision_status
+        if file.id is None or not promote_if_eligible(file):
+            continue
+        session.merge(AutomaticPromotion(file_id=file.id, previous_status=previous))
+        promoted[file.id] = file.model_id
+    return promoted
+
+
+def withdraw_promotion(session: Session, file_id: int) -> bool:
+    """Take back an automatic ``known_good`` that no good print supports.
+
+    A status a person chose has no automatic promotion and stays.
+    """
+    promotion = session.get(AutomaticPromotion, file_id)
+    file = session.exec(
+        select(File)
+        .where(File.id == file_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if promotion is None or file.revision_status is not FileRevisionStatus.KNOWN_GOOD:
+        return False
+    supported = session.exec(
+        select(PrintJob.id)
+        .where(
+            PrintJob.file_id == file_id,
+            live(PrintJob),
+            print_outcome() == PrintJobState.COMPLETED,
+        )
+        .limit(1)
+    ).first()
+    if supported is not None:
+        return False
+    file.revision_status = promotion.previous_status
+    session.delete(promotion)
+    return True
+
+
 def mark_known_good(session: Session, file_ids: Collection[int]) -> set[int]:
     """Promote revisions to known_good after successful prints; return the changed.
 
@@ -165,18 +218,7 @@ def mark_known_good(session: Session, file_ids: Collection[int]) -> set[int]:
     open pages of each Model. The caller is responsible for the feature toggle.
     """
     begin_write(session, immediate=True)
-    files = session.exec(
-        select(File)
-        .where(col(File.id).in_(file_ids))
-        .order_by(col(File.id))
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).all()
-    promoted = {
-        file.id: file.model_id
-        for file in files
-        if file.id is not None and promote_if_eligible(file)
-    }
+    promoted = promote(session, file_ids)
     session.commit()
     for model_id in sorted(set(promoted.values())):
         events.model_changed(model_id)

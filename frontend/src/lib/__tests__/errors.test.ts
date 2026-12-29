@@ -26,6 +26,23 @@ import {
 } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 
+describe("getErrorMessage for Bambu refusals", () => {
+  it.each(["bambu_commands_unauthorized", "bambu_command_not_accepted"])(
+    "names Developer Mode for %s",
+    (code) => {
+      expect(getErrorMessage(code)).toContain("Developer Mode");
+    },
+  );
+
+  it.each([
+    ["bambu_several_nozzles_unsupported", "several nozzles"],
+    ["bambu_model_unknown", "serial number"],
+    ["camera_chamber_unsupported", "go2rtc"],
+  ])("explains %s", (code, words) => {
+    expect(getErrorMessage(code)).toContain(words);
+  });
+});
+
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
     expect(new ApiError(401, "not_authenticated", "").isAuthError).toBe(true);

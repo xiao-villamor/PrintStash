@@ -19,7 +19,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,6 +78,9 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     reported_spools: [],
     plate_index: null,
     batch_id: null,
+    finish_photo_id: null,
+    review: null,
+    can_review: false,
     started_at: FROZEN_NOW,
     finished_at: FROZEN_NOW,
     created_at: FROZEN_NOW,
@@ -213,6 +216,43 @@ describe("PrintHistorySection", () => {
       expect(await screen.findByText("No print history yet.")).toBeVisible();
       expect(screen.getByText(/Record a result after each print/)).toBeVisible();
       expect(screen.getByRole("heading", { name: /Print history · 0/ })).toBeVisible();
+    });
+  });
+
+  describe("how a print came out", () => {
+    it("shows its photo beside the question", async () => {
+      renderHistory({ jobs: [aPrintJob({ finish_photo_id: 12, can_review: true })] });
+
+      const row = within(await screen.findByRole("article"));
+      expect(row.getByRole("button", { name: /^Open the photo of/ })).toBeVisible();
+      expect(row.getByRole("button", { name: "Did it come out well?" })).toBeVisible();
+    });
+
+    it("states the cause of a badly judged print once", async () => {
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            failure_category: "layer_shift",
+            review: {
+              verdict: "bad",
+              failure_category: "layer_shift",
+              reviewed_at: FROZEN_NOW,
+            },
+            can_review: true,
+          }),
+        ],
+      });
+
+      const row = within(await screen.findByRole("article"));
+      expect(row.getAllByRole("button", { name: /Layer shift/ })).toHaveLength(1);
+    });
+
+    it("leaves a print without a photo as it was", async () => {
+      renderHistory({ jobs: [aPrintJob()] });
+
+      const row = within(await screen.findByRole("article"));
+      expect(row.queryByRole("button", { name: /photo/ })).not.toBeInTheDocument();
+      expect(row.queryByText("Did it come out well?")).not.toBeInTheDocument();
     });
   });
 
