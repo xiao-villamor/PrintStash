@@ -990,11 +990,20 @@ What does not work, or needs care:
 
 ### Changing the setup of an added printer
 
-Printer settings do not offer another setup. An administrator can change it
-through the API with `PATCH /api/v1/printers/{id}` and `provider_variant` set to
-`creality_k2`, `qidi` or `anycubic_rinkhals`. The printer keeps its history. A
-Rinkhals printer added as **Moonraker / Klipper** follows the usual rule for a
-400 answer until you change it.
+A printer added as **Moonraker / Klipper** can take its own setup later, and go
+back. Open the printer, choose **Settings**, and under **Connection** pick the
+setup in **Integration**. Then choose **Save changes**. Print history and the
+printer's file list are kept, and the new setup applies at once, also during a
+print.
+
+- Only a PrintStash administrator can change it.
+- The list holds the Moonraker setups. A printer on another connection, such as
+  Bambu Lab or PrusaLink, does not show the field. For the two Elegoo Centauri
+  Carbon setups, add the printer again.
+- PrintStash refuses the change while a print start is being sent or its outcome
+  is unknown. Wait for it, or choose **Resolve print outcome** in the queue.
+- A start that had already failed is not judged again. After you choose
+  **Anycubic with Rinkhals**, look at the printer before you retry such a print.
 
 ### Community firmware
 
