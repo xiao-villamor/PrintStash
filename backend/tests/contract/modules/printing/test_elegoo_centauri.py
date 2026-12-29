@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from typing import Any
 
+import pycentauri.cc2 as cc2_transport
 import pycentauri.client as pycentauri_client
 import pytest
+import pytest_asyncio
+from printstash_core.printers.elegoo_sharing import SharedConnection
 from printstash_core.printers.material_stations import (
     STATION_STATUS_KEY,
     StationSlots,
@@ -17,7 +22,10 @@ from printstash_core.printers.material_stations import (
 from websockets.asyncio.client import connect
 
 from app.db.models import PrinterProvider
-from app.modules.printing.elegoo_centauri import ElegooCentauriClient
+from app.modules.printing.elegoo_centauri import (
+    ElegooCentauriClient,
+    ElegooCentauriError,
+)
 from app.modules.printing.printer_provider import (
     ElegooCentauriProvider,
     ProviderError,
@@ -28,8 +36,11 @@ from app.modules.printing.printer_provider import (
 from tests.factories import printer_config
 from tests.fakes.mock_centauri import (
     CC2_CANVAS_STATUS,
+    CC2_FAILS_STEP_FIRST,
     MockCanvas,
+    RunningCentauriServer,
     SimulatedCC2Broker,
+    StartFault,
     _CC2Session,
     make_connector,
     start_cc1_server,
@@ -38,6 +49,10 @@ from tests.fakes.print_sim import PrintSim
 
 REMOTE = "demo.gcode"
 REGISTRY = build_provider_registry()
+CARBON = "elegoo_centauri_carbon"
+CARBON_2 = "elegoo_centauri_carbon_2"
+BOTH = pytest.mark.parametrize("model", [CARBON, CARBON_2])
+REPLY_TIMEOUT_S = 0.4
 
 
 class TestQueryStatus:
@@ -417,3 +432,282 @@ class TestSubscribeStatus:
         statuses = await self._follow(4, seen)
 
         assert isinstance(statuses[-1][STATION_STATUS_KEY], StationSlots)
+
+
+@dataclass
+class Followed:
+    """A printer whose status one client follows, and another client of it."""
+
+    printer: RunningCentauriServer | SimulatedCC2Broker
+    sim: PrintSim
+    client: ElegooCentauriClient
+    follower: asyncio.Task[None]
+    statuses: list[dict[str, Any]]
+
+    @property
+    def broker(self) -> SimulatedCC2Broker:
+        assert isinstance(self.printer, SimulatedCC2Broker)
+        return self.printer
+
+    async def hears(self, more: int) -> None:
+        wanted = len(self.statuses) + more
+        async with asyncio.timeout(5):
+            while len(self.statuses) < wanted:
+                await asyncio.sleep(0.01)
+
+    async def receives(self, control: str) -> None:
+        async with asyncio.timeout(5):
+            while control not in self.printer.controls:
+                await asyncio.sleep(0.01)
+
+
+Follow = Callable[..., Awaitable[Followed]]
+
+
+@pytest_asyncio.fixture
+async def follow(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Follow]:
+    """Follow a printer that has room for one client, unless a test gives it more."""
+    monkeypatch.setattr("printstash_core.printers.elegoo_centauri._LIVE_PERIOD_MS", 100)
+    async with AsyncExitStack() as stack:
+
+        async def begin(
+            model: str, *control_faults: StartFault, max_clients: int = 1
+        ) -> Followed:
+            sim = PrintSim(total_mm=1000.0, total_seconds=600.0, print_seconds=600.0)
+            sim.start(REMOTE)
+            printer: RunningCentauriServer | SimulatedCC2Broker
+            if model == CARBON:
+                printer = start_cc1_server(
+                    sim, max_clients=max_clients, control_faults=control_faults
+                )
+                stack.callback(printer.stop)
+                monkeypatch.setattr(pycentauri_client, "WS_PORT", printer.port)
+            else:
+                printer = SimulatedCC2Broker(
+                    sim, max_clients=max_clients, control_faults=control_faults
+                )
+                printer.install(monkeypatch)
+            shared = SharedConnection()
+
+            def client() -> ElegooCentauriClient:
+                made = ElegooCentauriClient(
+                    "127.0.0.1", model=model, access_code="mock"
+                )
+                made.share(shared)
+                return made
+
+            statuses: list[dict[str, Any]] = []
+
+            async def on_status(status: dict[str, Any]) -> None:
+                statuses.append(status)
+
+            follower = asyncio.create_task(client().subscribe_status(on_status))
+
+            async def end() -> None:
+                follower.cancel()
+                await asyncio.gather(follower, return_exceptions=True)
+
+            stack.push_async_callback(end)
+            followed = Followed(printer, sim, client(), follower, statuses)
+            await followed.hears(1)
+            return followed
+
+        yield begin
+
+
+@pytest.fixture
+def short_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    carbon_defaults = pycentauri_client.Printer._request.__kwdefaults__
+    assert carbon_defaults is not None
+    monkeypatch.setitem(carbon_defaults, "timeout", REPLY_TIMEOUT_S)
+    monkeypatch.setattr(cc2_transport, "CONTROL_TIMEOUT_S", REPLY_TIMEOUT_S)
+
+
+class TestControl:
+    """A command over the connection that follows the printer is sent once."""
+
+    @pytest.mark.asyncio
+    @BOTH
+    @pytest.mark.parametrize("fault", [StartFault.CLOSE, StartFault.SILENCE])
+    async def test_a_lost_reply_is_unconfirmed(
+        self, follow: Follow, short_replies: None, model: str, fault: StartFault
+    ) -> None:
+        followed = await follow(model, fault, max_clients=9)
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.pause()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    @BOTH
+    async def test_a_connection_lost_before_the_command_gives_way_to_a_new_one(
+        self, follow: Follow, model: str
+    ) -> None:
+        followed = await follow(model)
+        await asyncio.to_thread(followed.printer.drop_clients)
+        await asyncio.sleep(0.05)
+
+        await followed.client.pause()
+
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    async def test_a_reconnected_client_that_is_refused_sends_nothing(
+        self, follow: Follow
+    ) -> None:
+        followed = await follow(CARBON_2)
+        broker = followed.broker
+        (session,) = broker.sessions
+        broker.drop_clients()
+        broker.full = True
+        session.loop_start()
+
+        with pytest.raises(ElegooCentauriError, match="too many clients") as error:
+            await followed.client.pause()
+
+        assert (error.value.code, broker.controls) == ("provider_transport_error", [])
+
+    @pytest.mark.asyncio
+    async def test_an_error_the_printer_names_is_a_refusal(
+        self, follow: Follow
+    ) -> None:
+        followed = await follow(CARBON_2, StartFault.REFUSE)
+
+        with pytest.raises(ElegooCentauriError, match="error_code=1010") as error:
+            await followed.client.pause()
+
+        assert error.value.code == "provider_transport_error"
+        assert followed.printer.controls == ["pause"]
+
+    @pytest.mark.asyncio
+    @BOTH
+    async def test_the_status_goes_on_while_a_command_waits(
+        self, follow: Follow, model: str
+    ) -> None:
+        followed = await follow(model, StartFault.SILENCE)
+        pausing = asyncio.create_task(followed.client.pause())
+        await followed.receives("pause")
+
+        if model == CARBON_2:
+            followed.broker.push(*({"extruder": {"target": n}} for n in range(3)))
+        await followed.hears(3)
+
+        assert not pausing.done()
+        pausing.cancel()
+
+    @pytest.mark.asyncio
+    @BOTH
+    async def test_a_command_ends_with_the_follower(
+        self, follow: Follow, model: str
+    ) -> None:
+        followed = await follow(model, StartFault.SILENCE)
+        pausing = asyncio.create_task(followed.client.pause())
+        await followed.receives("pause")
+
+        followed.follower.cancel()
+
+        async with asyncio.timeout(2):
+            with pytest.raises(ElegooCentauriError) as error:
+                await pausing
+        assert error.value.code == "printer_command_unconfirmed"
+        assert followed.printer.controls == ["pause"]
+
+
+class TestQuestion:
+    @pytest.mark.asyncio
+    @BOTH
+    async def test_a_status_comes_from_the_printer_rather_than_memory(
+        self, follow: Follow, model: str
+    ) -> None:
+        followed = await follow(model)
+
+        followed.sim.pause()
+        status = (await followed.client.query_status())["result"]["status"]
+
+        assert status["print_stats"]["state"] == "paused"
+        assert followed.printer.clients.most == 1
+
+    @pytest.mark.asyncio
+    async def test_a_status_asked_as_a_print_fails_leaves_the_follower_its_reason(
+        self, follow: Follow
+    ) -> None:
+        followed = await follow(CARBON_2)
+        followed.sim.cancel()
+
+        await followed.client.query_status()
+        followed.broker.push(*CC2_FAILS_STEP_FIRST)
+        await followed.hears(len(CC2_FAILS_STEP_FIRST) - 1)
+
+        states = [status["print_stats"]["state"] for status in followed.statuses]
+        assert [state for state in states if state != "printing"][0] == "error"
+
+
+class TestStartOverItsOwnConnection:
+    @pytest.mark.asyncio
+    @BOTH
+    async def test_a_printer_without_room_receives_no_start(
+        self, follow: Follow, model: str
+    ) -> None:
+        followed = await follow(model)
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await followed.client.start(REMOTE)
+
+        assert error.value.code == "provider_transport_error"
+        assert followed.printer.starts == []
+
+
+class TestRegistry:
+    """Only clients of the same printer with the same settings share a connection."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("change", "clients"),
+        [
+            pytest.param({}, 1, id="same"),
+            pytest.param({"elegoo_centauri_host": "localhost"}, 2, id="address"),
+            pytest.param({"elegoo_centauri_mainboard_id": "other"}, 2, id="machine"),
+            pytest.param({"id": 2}, 2, id="printer"),
+            pytest.param({"id": None}, 2, id="unsaved"),
+        ],
+    )
+    async def test_a_client_with_other_settings_opens_its_own(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        change: dict[str, Any],
+        clients: int,
+    ) -> None:
+        settings: dict[str, Any] = {
+            "id": 1,
+            "provider": PrinterProvider.ELEGOO_CENTAURI,
+            "provider_variant": CARBON,
+            "elegoo_centauri_host": "127.0.0.1",
+        }
+        registry = build_provider_registry()
+        running = start_cc1_server(
+            PrintSim(total_mm=1.0, total_seconds=1.0, print_seconds=1.0)
+        )
+        monkeypatch.setattr(pycentauri_client, "WS_PORT", running.port)
+        heard = asyncio.Event()
+
+        async def on_status(_status: dict[str, Any]) -> None:
+            heard.set()
+
+        following = get_provider_client(
+            printer_config("Carbon", **settings), registry=registry
+        )
+        follower = asyncio.create_task(following.subscribe_status(on_status))
+        try:
+            async with asyncio.timeout(5):
+                await heard.wait()
+
+            other = printer_config("Carbon", **(settings | change))
+            await get_provider_client(other, registry=registry).query_status()
+        finally:
+            follower.cancel()
+            await asyncio.gather(follower, return_exceptions=True)
+            running.stop()
+
+        assert running.clients.most == clients

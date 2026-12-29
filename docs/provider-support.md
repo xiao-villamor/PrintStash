@@ -1644,9 +1644,20 @@ prints waiting until it ends.
 
 Both models accept few connections at once: a Carbon refuses the sixth, and
 owners report between two and four for a Carbon 2. The Elegoo app, the slicer and
-other tools count too. When the printer has no room, PrintStash reports a
-connection error and sends nothing. Close another client, or restart the printer
-if the error stays. None of this has been tried on a printer by this project.
+other tools count too. PrintStash keeps one connection open to follow the printer.
+Pause, resume, cancel, status checks and most history reads go over that same
+connection while the printer is heard on it. If it is down, each of them opens its
+own. Uploading and starting a print always open a second one, so they need room for
+one more client. So do a history read as PrintStash connects, a camera on the
+printer, and jobs when the worker runs in another process.
+
+A pause, resume or cancel is sent once. If its answer is lost on that connection,
+PrintStash says that the command is unconfirmed. Look at the printer before you
+press again.
+
+When the printer has no room, PrintStash reports a connection error and sends
+nothing. Close another client, or restart the printer if the error stays. None of
+this has been tried on a printer by this project.
 
 The printer page says what the printer does inside a print: homing, levelling the
 bed, heating, and on a Carbon 2 also loading or unloading filament. When a print
