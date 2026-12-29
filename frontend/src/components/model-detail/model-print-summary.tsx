@@ -13,8 +13,12 @@ import { uiText } from "@/lib/locale";
 import { timeAgo } from "@/lib/format";
 import type { GcodePlates } from "@/lib/api/plates";
 import type { FileRead, ModelPrintJobRead } from "@/types";
-import { PRINT_JOB_PRESENTATION, revisionStatusLabel, sourceProviderName } from "./presentation";
-import { jobInstant } from "./run-choice";
+import {
+  PRINT_JOB_PRESENTATION,
+  revisionStatusLabel,
+  sourceProviderName,
+  jobInstant,
+} from "./presentation";
 
 const REVISION_STATUS_DOT = {
   known_good: "bg-success",

@@ -137,12 +137,17 @@ function renderHistory(
 /** Open the add-a-print form. */
 async function openForm(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Record result" }));
+  await screen.findByRole("dialog", { name: "Record result" });
 }
 
 async function chooseVoron(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /^Printer$/ }));
   await user.click(await screen.findByRole("option", { name: /^Voron$/ }));
 }
+
+beforeAll(async () => {
+  await import("@/components/model-detail/record-result/record-result-dialog");
+});
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -379,7 +384,7 @@ describe("PrintHistorySection", () => {
     });
   });
 
-  describe("answering for a print already in the history", () => {
+  describe("answering for a print already in the history", async () => {
     const finished = aPrintJob({
       id: 41,
       can_review: true,
@@ -404,20 +409,25 @@ describe("PrintHistorySection", () => {
     };
     const asked = { fileId: 20, state: "completed" as const };
     const prints = () => within(screen.getByRole("group", { name: "Which print was it?" }));
+    const renderAsked = async (options: Parameters<typeof renderHistory>[0]) => {
+      const app = renderHistory({ initialEntry: asked, ...options });
+      await screen.findByRole("dialog", { name: "Record result" });
+      return app;
+    };
     const put = (app: ReturnType<typeof renderHistory>) =>
       app.requestsWithMethod("PUT").map(({ url, body }) => ({ url, body: JSON.parse(body ?? "") }));
 
-    it("tells the prints of the revision apart", () => {
-      renderHistory({ jobs: [finished, stopped], initialEntry: asked });
+    it("tells the prints of the revision apart", async () => {
+      await renderAsked({ jobs: [finished, stopped] });
 
       const row = prints().getByRole("radio", { name: /Voron · Plate 2/ });
       expect(row).toHaveAccessibleName(/Jan 1, 2026.*30.*PLA Red.*Success/);
       expect(prints().getByRole("radio", { name: /Prusa.*Cancelled/ })).toBeVisible();
     });
 
-    it("lists the print that ended last first", () => {
+    it("lists the print that ended last first", async () => {
       const older = aPrintJob({ ...stopped, finished_at: "2025-12-01T00:00:00Z" });
-      renderHistory({ jobs: [older, finished], initialEntry: asked });
+      await renderAsked({ jobs: [older, finished] });
 
       expect(
         prints()
@@ -432,7 +442,7 @@ describe("PrintHistorySection", () => {
 
     it("judges the print without recording another one", async () => {
       const user = userEvent.setup();
-      const app = renderHistory({ jobs: [finished], initialEntry: asked, routes: REVIEWS });
+      const app = await renderAsked({ jobs: [finished], routes: REVIEWS });
 
       expect(prints().getByRole("radio", { name: /Voron/ })).toBeChecked();
       await user.click(screen.getByRole("radio", { name: "Failed" }));
@@ -452,9 +462,8 @@ describe("PrintHistorySection", () => {
 
     it("waits for a choice between several unanswered prints", async () => {
       const user = userEvent.setup();
-      const app = renderHistory({
+      const app = await renderAsked({
         jobs: [finished, stopped],
-        initialEntry: asked,
         routes: REVIEWS,
       });
       expect(screen.getByText("Choose the print.")).toBeVisible();
@@ -472,7 +481,7 @@ describe("PrintHistorySection", () => {
     });
 
     it("suggests Failed for a print that was stopped", async () => {
-      renderHistory({ jobs: [stopped], initialEntry: asked });
+      await renderAsked({ jobs: [stopped] });
 
       expect(screen.getByRole("radio", { name: "Failed" })).toBeChecked();
       expect(screen.queryByRole("radio", { name: "Cancelled" })).not.toBeInTheDocument();
@@ -480,7 +489,7 @@ describe("PrintHistorySection", () => {
 
     it("lets a stopped print be a success", async () => {
       const user = userEvent.setup();
-      const app = renderHistory({ jobs: [stopped], initialEntry: asked, routes: REVIEWS });
+      const app = await renderAsked({ jobs: [stopped], routes: REVIEWS });
 
       await user.click(screen.getByRole("radio", { name: "Success" }));
       await user.click(screen.getByRole("button", { name: "Save" }));
@@ -494,14 +503,13 @@ describe("PrintHistorySection", () => {
 
     it("starts from the answer a print already has", async () => {
       const user = userEvent.setup();
-      renderHistory({
+      await renderAsked({
         jobs: [
           aPrintJob({
             ...finished,
             review: { verdict: "bad", failure_category: "clog", reviewed_at: FROZEN_NOW },
           }),
         ],
-        initialEntry: asked,
       });
 
       await user.click(prints().getByRole("radio", { name: /Came out badly · Nozzle clog/ }));
@@ -511,7 +519,7 @@ describe("PrintHistorySection", () => {
 
     it("still records a print that is not listed", async () => {
       const user = userEvent.setup();
-      const app = renderHistory({ jobs: [finished], initialEntry: asked, routes: REVIEWS });
+      const app = await renderAsked({ jobs: [finished], routes: REVIEWS });
 
       await user.click(prints().getByRole("radio", { name: "Another print that is not listed" }));
       await user.click(screen.getByRole("button", { name: "Save record" }));
@@ -538,7 +546,10 @@ describe("PrintHistorySection", () => {
           [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
         ],
       });
-      await user.type(screen.getByRole("textbox", { name: "What went wrong" }), "Corner lifted");
+      await user.type(
+        await screen.findByRole("textbox", { name: "What went wrong" }),
+        "Corner lifted",
+      );
 
       app.rerender(section([finished]));
 
@@ -546,8 +557,8 @@ describe("PrintHistorySection", () => {
       expect(screen.getByRole("textbox", { name: "What went wrong" })).toHaveValue("Corner lifted");
     });
 
-    it("shows a failed print without asking about it again", () => {
-      renderHistory({ jobs: [aPrintJob({ state: "failed" })], initialEntry: asked });
+    it("shows a failed print without asking about it again", async () => {
+      await renderAsked({ jobs: [aPrintJob({ state: "failed" })] });
 
       expect(prints().getByRole("radio", { name: /Voron.*Failed/ })).toBeDisabled();
       expect(
@@ -559,10 +570,9 @@ describe("PrintHistorySection", () => {
       ["another revision with the same file name", { file_id: 21 }],
       ["a job cancelled before it started", { state: "cancelled" as const, started_at: null }],
       ["a print that is still running", { state: "printing" as const }],
-    ])("leaves out %s", (_label, over) => {
-      renderHistory({
+    ])("leaves out %s", async (_label, over) => {
+      await renderAsked({
         jobs: [aPrintJob({ ...over, can_review: false })],
-        initialEntry: asked,
       });
 
       expect(screen.queryByRole("group", { name: "Which print was it?" })).toBeNull();
@@ -570,9 +580,8 @@ describe("PrintHistorySection", () => {
 
     it("keeps the choice when the server refuses the answer", async () => {
       const user = userEvent.setup();
-      renderHistory({
+      await renderAsked({
         jobs: [stopped],
-        initialEntry: asked,
         routes: {
           "PUT /api/v1/print-jobs/42/review": json({ detail: "review_belongs_to_build" }, 409),
         },

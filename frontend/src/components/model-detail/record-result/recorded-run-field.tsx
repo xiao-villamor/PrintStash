@@ -1,36 +1,11 @@
-import { Badge } from "@/components/ui/badge";
 import { RadioOption } from "@/components/ui/radio-option";
 import { printReviewLabel } from "@/features/printers/outcomes";
 import { parseApiInstant } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
-import type { ModelPrintJobRead, PrintJobState } from "@/types";
+import type { ModelPrintJobRead } from "@/types";
 
-import { PRINT_JOB_PRESENTATION } from "./presentation";
+import { PrintStateBadge } from "../print-state-badge";
 import type { RunChoice } from "./run-choice";
-
-const STATE_DOT = new Map<PrintJobState, string>([
-  ["completed", "bg-success"],
-  ["failed", "bg-destructive"],
-  ["cancelled", "bg-warning"],
-]);
-
-export function PrintStateBadge({
-  state,
-  className = "",
-}: {
-  state: PrintJobState;
-  className?: string;
-}) {
-  return (
-    <Badge variant="outline" className={`gap-1.5 text-sm ${className}`}>
-      <span
-        aria-hidden
-        className={`size-2 shrink-0 rounded-full ${STATE_DOT.get(state) ?? "bg-muted-foreground"}`}
-      />
-      {state === "completed" ? uiText("Success") : PRINT_JOB_PRESENTATION[state].label}
-    </Badge>
-  );
-}
 
 function runTime(run: ModelPrintJobRead): string {
   const started = parseApiInstant(run.started_at);

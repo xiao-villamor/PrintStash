@@ -1,14 +1,11 @@
 import type { ModelPrintJobRead, PrintJobState } from "@/types";
 
+import { jobInstant } from "../presentation";
+
 /** The recorded print a result is about, or one PrintStash never recorded. */
 export type RunChoice = number | "unlisted";
 
 const ENDED: ReadonlySet<PrintJobState> = new Set(["completed", "failed", "cancelled"]);
-
-/** When a print ended, as well as PrintStash knows. */
-export function jobInstant(job: ModelPrintJobRead): string {
-  return job.finished_at ?? job.started_at ?? job.created_at;
-}
 
 /** The prints of one revision that ran and ended, the newest first. */
 export function recordedRuns(jobs: readonly ModelPrintJobRead[], fileId: number | null) {
