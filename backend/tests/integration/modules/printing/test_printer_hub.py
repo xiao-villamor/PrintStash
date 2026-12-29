@@ -1007,14 +1007,12 @@ class TestPrinterHubSyncActiveJob:
     ):
         calls = 0
 
-        async def failing_sync(*_args, **_kwargs):
+        def failing_sync(*_args, **_kwargs):
             nonlocal calls
             calls += 1
             raise RuntimeError("database unavailable")
 
-        monkeypatch.setattr(
-            "app.modules.printing.printer_hub.asyncio.to_thread", failing_sync
-        )
+        monkeypatch.setattr(hub, "_sync_active_job_db", failing_sync)
 
         async def _run():
             for _ in range(4):
@@ -1031,13 +1029,11 @@ class TestPrinterHubSyncActiveJob:
     def test_sync_progress_is_coalesced(self, printer: Printer, hub, monkeypatch):
         calls = 0
 
-        async def successful_sync(*_args, **_kwargs):
+        def successful_sync(*_args, **_kwargs):
             nonlocal calls
             calls += 1
 
-        monkeypatch.setattr(
-            "app.modules.printing.printer_hub.asyncio.to_thread", successful_sync
-        )
+        monkeypatch.setattr(hub, "_sync_active_job_db", successful_sync)
 
         async def _run():
             await hub._sync_active_job(printer.id, "printing", "cube.gcode", 0.5, {})

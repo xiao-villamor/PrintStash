@@ -1,12 +1,33 @@
-"""Hold a blocking context manager from a coroutine while its event loop runs on."""
+"""Run blocking work from a coroutine while its event loop runs on."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from contextvars import copy_context
+from functools import partial
 from types import TracebackType
+
+
+async def finish_in_thread[**P, T](
+    work: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Run ``work`` in a worker thread and return only when it has ended.
+
+    A thread cannot be stopped. With ``asyncio.to_thread`` a cancelled caller goes
+    on while its write is still on the way, and that write lands on top of
+    whatever comes next. Here the cancellation is raised after the work.
+    """
+    running = asyncio.get_running_loop().run_in_executor(
+        None, partial(copy_context().run, work, *args, **kwargs)
+    )
+    try:
+        return await asyncio.shield(running)
+    except asyncio.CancelledError:
+        await asyncio.wait({running})
+        raise
 
 
 class WorkerThreadContext[T]:

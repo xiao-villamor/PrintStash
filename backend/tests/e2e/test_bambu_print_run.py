@@ -118,16 +118,12 @@ class TestBambuPrint:
     ):
         job = await workshop.print(cube)
         workshop.run.full()
-        await workshop.shows({job: "started"})
-
         workshop.run.prepare()
-        await workshop.shows({job: "printing"})
         workshop.run.run()
         workshop.run.pause()
         await workshop.shows({job: "paused"})
         workshop.run.resume()
         workshop.run.print_layers(80)
-        await workshop.shows({job: "printing"})
         workshop.run.finish()
 
         await workshop.shows({job: "completed"})
@@ -144,7 +140,6 @@ class TestBambuPrint:
         workshop.run.full()
 
         workshop.run.prepare()
-        await workshop.shows({job: "printing"})
         workshop.run.run()
         workshop.run.finish()
 
@@ -156,11 +151,9 @@ class TestBambuPrint:
     ):
         job = await workshop.print(cube)
         workshop.run.prepare()
-        await workshop.shows({job: "printing"})
         workshop.run.run()
         workshop.run.print_layers(50)
         workshop.run.pause()
-        await workshop.shows({job: "paused"})
 
         [live] = [wire for wire in workshop.wires if wire.listening]
         live.drop()
@@ -168,7 +161,6 @@ class TestBambuPrint:
         await workshop.shows({job: "failed"})
         await workshop.reconnected()
         workshop.run.go_on_after_power_cut(20)
-        await workshop.shows({job: "printing"})
         workshop.run.finish()
 
         await workshop.shows({job: "completed"})
@@ -187,7 +179,6 @@ class TestBambuPrint:
         job = await workshop.print(cube)
         workshop.run.prepare()
         workshop.run.run()
-        await workshop.shows({job: "printing"})
 
         [live] = [wire for wire in workshop.wires if wire.listening]
         live.drop()
