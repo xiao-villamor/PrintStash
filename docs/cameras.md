@@ -23,6 +23,7 @@ camera grant can open the printer's direct link to see its camera workspace.
 | MJPEG | HTTP(S) multipart JPEG, with optional Basic or Digest | First JPEG | MJPEG passthrough |
 | Moonraker webcam | A camera from `server.webcams.list` | Advertised snapshot or first MJPEG frame | Advertised MJPEG |
 | Bambu chamber | A1, A1 mini, A2L, P1P, P1S over TLS on port 6000 | Yes | |
+| Bambu chamber | X1, X1 Carbon, X1E, X2D, P2S and the H2 series over RTSP on port 322, through the go2rtc gateway | JPEG | MJPEG |
 | go2rtc gateway | RTSP, RTSPS, RTSPX, RTMP, HTTP MJPEG/JPEG/HLS, ONVIF, HomeKit, and FFmpeg network inputs | JPEG | MJPEG when provided by the camera or requested as the transcode |
 
 Use the HTTP or MJPEG source for a known OctoPrint snapshot or stream URL.
@@ -32,13 +33,18 @@ frozen at import. Reimport a webcam to update its advertised endpoints.
 PrintStash sends the Moonraker API key to the discovery API only.
 
 The Bambu chamber source uses the printer's saved LAN hostname, serial number,
-and access code. PrintStash offers it only on these models and on models it does
-not recognize. Some printers admit one chamber viewer at a time. Close Bambu
-Studio live view if the chamber returns no image. Use go2rtc for the LAN RTSP
-feed on Bambu X1, H2 and P2 models that expose it. The input format for Bambu
-TLS models with a certificate go2rtc cannot verify is
-`rtspx://bblp:<access-code>@<printer-ip>:322/streaming/live/1`. RTSPX skips TLS
-certificate verification. Prefer RTSPS when go2rtc can verify the certificate.
+and access code, so there is no camera address to write. If the access code
+changes, update the printer connection and the camera follows.
+
+- **A1, A1 mini, A2L, P1P and P1S** send still images. Some printers admit one
+  chamber viewer at a time. Close Bambu Studio live view if the chamber returns
+  no image.
+- **X1, X1 Carbon, X1E, X2D, P2S and the H2 series** send video over RTSP. This
+  needs the go2rtc gateway, and LAN live view turned on at the printer.
+  The gateway does not verify the printer's certificate.
+
+Both follow behavior reported by others. PrintStash has not been tried against
+a real Bambu camera.
 
 ## go2rtc gateway
 
@@ -85,7 +91,9 @@ time a print completes or fails. Turn it off under **Settings → Cameras → Ph
 when a print ends**. PrintStash photographs prints that it sees end: a print
 that ends while PrintStash is stopped or the printer is unreachable has no
 photo, and neither does a cancelled one. A camera that does not answer is asked
-again for a few seconds, then the print stays without a photo.
+again for a few seconds, then the print stays without a photo. A Bambu Lab
+printer that reports its stages is photographed while it unloads the filament
+after the last layer, before it moves the bed.
 
 The photo appears with the last job on the printer page, in the printer's
 **Jobs** tab, in the Model's print history and in Statistics. Select it to see

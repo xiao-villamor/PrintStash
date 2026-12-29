@@ -347,12 +347,27 @@ class TestExportAccess:
     ):
         response = client.get(a_set.url, headers=auth_headers)
 
-        assert response.status_code == 501
+        assert response.status_code == 503
         assert _error(response) == "multipart_export_unavailable"
 
     @pytest.mark.usefixtures("without_native_3mf")
-    def test_asks_for_a_user_before_it_says_so(self, client, a_set):
-        assert client.get(a_set.url).status_code == 401
+    @pytest.mark.parametrize(
+        ("signed_in", "url", "status"),
+        [
+            pytest.param(False, None, 401, id="nobody"),
+            pytest.param(
+                True, "/api/v1/multipart-models/999999/export", 404, id="unknown-set"
+            ),
+        ],
+    )
+    def test_checks_access_before_it_says_so(
+        self, client, auth_headers, a_set, signed_in, url, status
+    ):
+        response = client.get(
+            url or a_set.url, headers=auth_headers if signed_in else None
+        )
+
+        assert response.status_code == status
 
 
 @pytest.mark.usefixtures("native_3mf")

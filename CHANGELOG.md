@@ -2,8 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print. [Connect a slicer](docs/slicers.md)
+- **Ready to print.** See the Models a free printer can start now with its loaded filament, in the Library, on Home and through assistants. [Ready to print](docs/ready-to-print.md)
+- **Scheduled start.** Queue a print for a set time, or for when electricity is cheapest before a time you choose. [Choose when a print starts](docs/scheduled-start.md)
+- **Finish photo.** PrintStash keeps a camera photo when a print ends, can send it with the notification, and asks whether the print came out well. [Finish photos](docs/cameras.md#photo-when-a-print-ends)
+- **Failure alerts.** Connect your own Obico ML server to get an alert with a photo when a print may be failing. PrintStash never stops the printer. [Set up failure alerts](docs/failure-alerts.md)
+- **Share a collection.** Visitors browse it from a link without an account and, if you allow it, ask you for a print. Answer in **Requests**. A new notification event, off by default, tells you when a request arrives. [Sharing](docs/sharing.md)
+- **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
+- **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
+- **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
+- **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. AMS trays are named A1 to D4.
+- **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
+- **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
+
 ### Fixed
 
+- **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed.
 - **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
 - The counts above the printer cards sit on one line again, without a doubled border over the last two.
 - **Browser extension.** Choosing a theme no longer pushes the popup's header out of view and leaves a blank area below. The same happened in the page panel.

@@ -183,15 +183,15 @@ class TestCameraSlots:
         monkeypatch.setitem(_overlay, "db_url", "postgresql://localhost/test")
         monkeypatch.setitem(_overlay, "process_role", ProcessRole.API)
         monkeypatch.setitem(_overlay, "shared_storage", True)
-        first, second = capture.CameraCapture(), capture.CameraCapture()
+        first, second = capture.CameraSlots(), capture.CameraSlots()
         camera = uuid4()
-        with first._slot(camera, live=True):
+        with first.hold(camera, live=True):
             with pytest.raises(network.CameraUnavailable, match="camera_busy"):
-                with second._slot(camera, live=True):
+                with second.hold(camera, live=True):
                     pytest.fail("two live connections for one camera")
-            with second._slot(camera):
+            with second.hold(camera):
                 with pytest.raises(network.CameraUnavailable, match="camera_busy"):
-                    with first._slot(camera):
+                    with first.hold(camera):
                         pytest.fail("two concurrent snapshots for one camera")
-        with second._slot(camera, live=True):
+        with second.hold(camera, live=True):
             assert camera in second._live

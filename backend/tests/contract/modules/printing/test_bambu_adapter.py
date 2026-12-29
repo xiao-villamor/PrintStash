@@ -119,7 +119,7 @@ class TestSubscribeStatus:
         asyncio.run(_run())
         assert len(built) == 1
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
         assert built[0].published == [
             {
                 "pushing": {
@@ -128,7 +128,13 @@ class TestSubscribeStatus:
                     "version": 1,
                     "sequence_id": built[0].published[0]["pushing"]["sequence_id"],
                 }
-            }
+            },
+            {
+                "info": {
+                    "command": "get_version",
+                    "sequence_id": built[0].published[1]["info"]["sequence_id"],
+                }
+            },
         ]
 
     def test_project_file_report_preserves_external_capture_hint(self) -> None:
@@ -155,21 +161,19 @@ class TestSubscribeStatus:
                 stop.set()
 
             await provider.subscribe_status(on_status, stop_event=stop)
-            assert received == [
-                {
-                    "print_stats": {
-                        "state": "printing",
-                        "filename": "Benchy",
-                        "external_display_name": "Benchy",
-                        "external_task_id": "task-42",
-                        "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
-                    }
+            assert received[0] == {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "Benchy",
+                    "external_display_name": "Benchy",
+                    "external_task_id": "task-42",
+                    "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
                 }
-            ]
+            }
 
         asyncio.run(_run())
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
 
 
 class TestResume:

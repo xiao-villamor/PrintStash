@@ -44,7 +44,12 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
 from app.modules.library import trash
-from app.modules.printing import printer_provider, spoolman, spoolman_editing
+from app.modules.printing import (
+    connection_checks,
+    printer_provider,
+    spoolman,
+    spoolman_editing,
+)
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     sync_printer_files,
@@ -1247,10 +1252,13 @@ class TestBambuPrinter:
             bambu_access_code="access",
         )
 
-        with patch(
-            "app.modules.printing.printer_provider.BambuLanProvider.query_status",
-            new_callable=AsyncMock,
-        ) as mock_status:
+        with (
+            patch(
+                "app.modules.printing.printer_provider.BambuLanProvider.query_status",
+                new_callable=AsyncMock,
+            ) as mock_status,
+            patch.object(connection_checks, "_dial", new_callable=AsyncMock),
+        ):
             mock_status.return_value = {"result": {"status": {}}}
             resp = client.get(
                 f"/api/v1/printers/{p.id}/diagnostics", headers=auth_headers
@@ -1267,6 +1275,8 @@ class TestBambuPrinter:
             "address",
             "provider_info",
             "live_status",
+            "file_transfer",
+            "developer_mode",
         ]
 
     def test_connection_test_checks_a_printer_without_saving_it(
@@ -1336,9 +1346,8 @@ class TestBambuPrinter:
             bambu_serial="01P00A000000123",
             bambu_access_code="access",
         )
-        monkeypatch.setattr(
-            "app.api.v1.printers._DIAGNOSTIC_CHECK_TIMEOUT_SECONDS", 0.01
-        )
+        monkeypatch.setattr(connection_checks, "CHECK_TIMEOUT_SECONDS", 0.01)
+        monkeypatch.setattr(connection_checks, "_dial", AsyncMock())
 
         async def slow_status(_self):
             await asyncio.sleep(1)

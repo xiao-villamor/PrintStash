@@ -158,6 +158,7 @@ screenshots/gif-frames/
 !/docs/adr/0030-ready-to-print.md
 !/docs/adr/0031-arranged-3mf-exports.md
 !/docs/adr/0032-bambu-families.md
+!/docs/adr/0033-printer-condition.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

@@ -150,6 +150,29 @@ Bambu LAN receives the original archive over FTPS and starts the selected plate 
 a project command. Other integrations that support upload receive the extracted G-code for that plate.
 Slice for the target printer before sending. Ordinary unsliced `.3mf` projects remain source files.
 
+Other users report that the H2 series, P2S and X2D receive files only on a card
+or USB drive, because their FTPS server offers no other storage. Insert one
+before sending. PrintStash has not tested this on those printers.
+
+## Condition and diagnostics
+
+The printer page of a Bambu printer shows the stage inside a print, why it is
+paused, its active faults, its firmware, its Wi-Fi signal and whether Developer
+Mode is on. A common fault has a short explanation. Any other shows the part it
+is about and its code, with a link to Bambu Lab's page. A fact the printer does not report reads as
+**Not reported**. This follows the messages others have documented and has not
+been tried on a real Bambu printer.
+
+For every integration, **Diagnostics** checks each part of the connection and says what to
+do about a failure. An administrator of the printer can also:
+
+- **Create a report** to send when asking for help. It holds the checks, the
+  status and the latest messages. It leaves out the printer's name, serial
+  number, address, access code and file names.
+- **Show the latest messages**, with the same things left out. PrintStash keeps the last
+  100 in memory and forgets them when it restarts. Integrations that PrintStash
+  asks for their status show those answers instead.
+
 ## Material and tool state
 
 Every provider supports operator-managed tools and material feeds in PrintStash.
@@ -161,7 +184,11 @@ as an advisory only.
 
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
-  merged with the last full state. Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
+  merged with the last full state. AMS units are named A to D and their trays A1
+  to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. The
+  printer page shows the humidity, temperature and remaining drying time each
+  unit reports. Units without a percentage show the printer's own grade, from 1
+  (humid) to 5 (dry). Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
 - Moonraker can report an active Spoolman number. A macro or operator can set
   it. Moonraker and PrintStash may use different Spoolman servers, both with
   a spool numbered `#7`. Check the physical label before you choose a spool.

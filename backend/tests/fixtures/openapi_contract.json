@@ -7717,6 +7717,19 @@
         "title": "CheapestUnavailable",
         "type": "string"
       },
+      "CheckName": {
+        "enum": [
+          "configuration",
+          "address",
+          "reachable",
+          "provider_info",
+          "live_status",
+          "file_transfer",
+          "developer_mode"
+        ],
+        "title": "CheckName",
+        "type": "string"
+      },
       "CheckReason": {
         "description": "One fact that must be confirmed by a person before starting.",
         "enum": [
@@ -9366,6 +9379,28 @@
         ],
         "title": "ConnectionPatch",
         "type": "object"
+      },
+      "ConnectionProblem": {
+        "enum": [
+          "printer_host_unresolved",
+          "printer_mdns_host_unresolved",
+          "printer_unreachable",
+          "printer_port_closed",
+          "printer_file_port_closed",
+          "provider_credentials_missing",
+          "provider_authentication_failed",
+          "bambu_serial_mismatch",
+          "bambu_developer_mode_off",
+          "provider_timeout",
+          "provider_transport_error",
+          "provider_invalid_response",
+          "provider_endpoint_not_supported",
+          "provider_storage_unavailable",
+          "printer_offline",
+          "other"
+        ],
+        "title": "ConnectionProblem",
+        "type": "string"
       },
       "ConnectionRead": {
         "properties": {
@@ -11486,6 +11521,87 @@
           "backend"
         ],
         "title": "DeviceInfo",
+        "type": "object"
+      },
+      "DiagnosticReport": {
+        "description": "Written to be sent to someone else, so it names no printer or place.",
+        "properties": {
+          "actions": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Actions",
+            "type": "object"
+          },
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "format": {
+            "const": "printstash-printer-report-1",
+            "default": "printstash-printer-report-1",
+            "title": "Format",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/PrinterProvider"
+          },
+          "said_before": {
+            "$ref": "#/components/schemas/PrinterMessages"
+          },
+          "said_while_checking": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterMessage"
+            },
+            "title": "Said While Checking",
+            "type": "array"
+          },
+          "status": {
+            "additionalProperties": true,
+            "title": "Status",
+            "type": "object"
+          },
+          "status_withheld": {
+            "title": "Status Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created_at",
+          "app_version",
+          "provider",
+          "model",
+          "actions",
+          "checks",
+          "status",
+          "status_withheld",
+          "said_while_checking",
+          "said_before"
+        ],
+        "title": "DiagnosticReport",
         "type": "object"
       },
       "DisableRead": {
@@ -23503,6 +23619,15 @@
         "title": "MeshWorkersUpdate",
         "type": "object"
       },
+      "MessageKind": {
+        "enum": [
+          "message",
+          "status",
+          "problem"
+        ],
+        "title": "MessageKind",
+        "type": "string"
+      },
       "MetadataRead": {
         "properties": {
           "bbox_x_mm": {
@@ -34181,6 +34306,76 @@
         "title": "PrinterMeasure",
         "type": "string"
       },
+      "PrinterMessage": {
+        "description": "One message without what identifies the printer. ``withheld`` counts it.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "content",
+          "withheld",
+          "problem"
+        ],
+        "title": "PrinterMessage",
+        "type": "object"
+      },
+      "PrinterMessages": {
+        "description": "``heard_here`` is false when another process listens to this printer.",
+        "properties": {
+          "heard_here": {
+            "title": "Heard Here",
+            "type": "boolean"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "heard_here",
+          "messages"
+        ],
+        "title": "PrinterMessages",
+        "type": "object"
+      },
       "PrinterPanel": {
         "additionalProperties": false,
         "description": "One measure for each printer, side by side.",
@@ -38796,6 +38991,34 @@
           "ledger"
         ],
         "title": "ReportTotals",
+        "type": "object"
+      },
+      "ReportedCheck": {
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/CheckName"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "ok",
+          "problem"
+        ],
+        "title": "ReportedCheck",
         "type": "object"
       },
       "ReportedSpoolRead": {
@@ -82403,6 +82626,54 @@
         ]
       }
     },
+    "/api/v1/printers/{printer_id}/diagnostic-report": {
+      "get": {
+        "description": "Runs the connection checks and returns only fields known to be harmless. Names, serials, addresses, access codes and file names are left out.",
+        "operationId": "printer_diagnostic_report_api_v1_printers__printer_id__diagnostic_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check a printer and write a report that is safe to share",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
     "/api/v1/printers/{printer_id}/diagnostics": {
       "get": {
         "description": "Returns the provider's capabilities, unsupported actions and notes, and live configuration/connectivity checks without exposing stored secrets.",
@@ -83943,6 +84214,53 @@
           }
         ],
         "summary": "Replace operator-maintained tools and loaded material slots",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/messages": {
+      "get": {
+        "operationId": "printer_messages_api_v1_printers__printer_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterMessages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the last messages of a printer without what identifies it",
         "tags": [
           "printers"
         ]

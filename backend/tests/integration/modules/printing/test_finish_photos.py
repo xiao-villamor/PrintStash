@@ -27,7 +27,7 @@ from app.db.models import (
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.notifications import notifications
-from app.modules.printing import run_reconciliation
+from app.modules.printing import printer_hub, run_reconciliation
 from app.modules.printing.camera_media import sources
 from app.modules.printing.camera_media.frames import Frame, image_frame
 from app.modules.printing.finish_photos import FinishPhotoSource
@@ -69,9 +69,9 @@ def printer(make_printer, make_printer_camera):
 def report(hub):
     """One report from the printer, as its connection delivers it."""
 
-    def _report(printer, state: str, progress: float = 1.0) -> None:
+    def _report(printer, state: str, progress: float = 1.0, **stats: object) -> None:
         asyncio.run(
-            hub._sync_active_job(printer.id, state, FILE, progress, {}),
+            hub._sync_active_job(printer.id, state, FILE, progress, stats),
         )
 
     return _report
@@ -183,6 +183,80 @@ class TestRequest:
 
         assert _owed(db_session) == []
         assert camera.asked == 1
+
+
+class TestFinalUnloading:
+    def test_photographs_the_print_before_the_printer_reports_its_end(
+        self, db_session, printer, camera, report, work_engine
+    ) -> None:
+        report(printer, "printing", 0.99)
+        report(printer, "printing", 1.0, stage="final_filament_unloading")
+
+        work_engine.drain()
+
+        [job] = db_session.exec(select(PrintJob)).all()
+        assert job.state is PrintJobState.PRINTING
+        assert [photo.job_id for photo in _photos(db_session)] == [job.id]
+
+    def test_the_end_takes_no_second_photo(
+        self, db_session, printer, camera, report, work_engine
+    ) -> None:
+        report(printer, "printing", 0.99)
+        report(printer, "printing", 1.0, stage="final_filament_unloading")
+        work_engine.drain()
+
+        report(printer, "complete")
+        work_engine.drain()
+
+        assert camera.asked == 1
+        assert len(_photos(db_session)) == 1
+
+    def test_the_end_keeps_a_photo_that_is_still_owed(
+        self, db_session, printer, camera, report
+    ) -> None:
+        report(printer, "printing", 0.99)
+        report(printer, "printing", 1.0, stage="final_filament_unloading")
+
+        report(printer, "complete")
+
+        [job] = db_session.exec(select(PrintJob)).all()
+        assert job.state is PrintJobState.COMPLETED
+        assert _owed(db_session) == [job.id]
+
+    def test_the_end_asks_again_when_the_camera_was_away(
+        self, db_session, printer, camera, report, work_engine
+    ) -> None:
+        camera.failures = 4
+        report(printer, "printing", 0.99)
+        report(printer, "printing", 1.0, stage="final_filament_unloading")
+        work_engine.drain()
+        assert _photos(db_session) == []
+
+        report(printer, "complete")
+        work_engine.drain()
+
+        assert len(_photos(db_session)) == 1
+
+    def test_one_unloading_asks_once(
+        self, db_session, printer, camera, report, work_engine, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(printer_hub, "_JOB_PROGRESS_WRITE_INTERVAL_S", 0)
+        camera.failures = 100
+        report(printer, "printing", 0.99)
+        report(printer, "printing", 1.0, stage="final_filament_unloading")
+        work_engine.drain()
+
+        report(printer, "printing", 1.0, stage="final_filament_unloading")
+
+        assert _owed(db_session) == []
+
+    def test_a_filament_change_is_not_photographed(
+        self, db_session, printer, camera, report
+    ) -> None:
+        report(printer, "printing", 0.4)
+        report(printer, "printing", 0.5, stage="filament_unloading")
+
+        assert _owed(db_session) == []
 
 
 class TestPhotograph:

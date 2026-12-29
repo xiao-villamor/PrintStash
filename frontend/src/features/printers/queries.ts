@@ -30,7 +30,9 @@ import {
   deletePrinter,
   listPrinterJobs,
   listPrinterFiles,
+  getPrinterDiagnosticReport,
   getPrinterDiagnostics,
+  getPrinterMessages,
   getMoonrakerConfig,
   syncPrinterFiles,
   deletePrinterFile,
@@ -45,6 +47,8 @@ export const printerKeys = {
   job: (id: number, jobId: number | null) => ["printers", id, "jobs", "one", jobId] as const,
   files: (id: number) => ["printers", id, "files"] as const,
   diagnostics: (id: number) => ["printers", id, "diagnostics"] as const,
+  report: (id: number) => ["printers", id, "diagnostic-report"] as const,
+  messages: (id: number) => ["printers", id, "messages"] as const,
   config: (id: number) => ["printers", id, "config"] as const,
   windows: (id: number) => ["printers", id, "maintenance", "windows"] as const,
   log: (id: number) => ["printers", id, "maintenance", "log"] as const,
@@ -244,6 +248,24 @@ export function printerDiagnosticsOptions(id: number) {
     queryKey: printerKeys.diagnostics(id),
     queryFn: ({ signal }) => getPrinterDiagnostics(id, { signal }),
     staleTime: 30_000,
+  });
+}
+/** Reaches the printer, so it runs only when an administrator asks and is never repeated. */
+export function printerReportOptions(id: number) {
+  return queryOptions({
+    queryKey: printerKeys.report(id),
+    queryFn: ({ signal }) => getPrinterDiagnosticReport(id, { signal }),
+    enabled: false,
+    retry: false,
+    gcTime: 0,
+  });
+}
+export function printerMessagesOptions(id: number) {
+  return queryOptions({
+    queryKey: printerKeys.messages(id),
+    queryFn: ({ signal }) => getPrinterMessages(id, { signal }),
+    staleTime: 0,
+    refetchOnWindowFocus: false,
   });
 }
 export function printerConfigOptions(id: number) {

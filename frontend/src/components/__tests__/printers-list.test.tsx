@@ -924,6 +924,28 @@ describe("PrinterCard", () => {
     expect(screen.queryByRole("link", { name: "Fine" })).not.toBeInTheDocument();
   });
 
+  it("tells when the running print ends", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "printing" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ status: "printing", current_job_id: 7, remaining_minutes: 30 })],
+      },
+    });
+    expect(await screen.findByText("Finishes")).toBeVisible();
+  });
+
+  it("names the printer that frees up first while none is ready", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "printing" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ status: "printing", current_job_id: 7, remaining_minutes: 30 })],
+      },
+    });
+    expect(await screen.findByText(/^Next printer free: Bambu, /)).toBeVisible();
+  });
+
   const tracked = {
     slot_key: "ams0-tray0",
     label: "AMS 0 tray 0",

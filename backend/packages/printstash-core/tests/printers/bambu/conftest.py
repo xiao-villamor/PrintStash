@@ -44,6 +44,13 @@ def make_client(**kwargs: Any) -> BambuClient:
     return BambuClient(BambuConfig(HOST, SERIAL, ACCESS_CODE), **kwargs)
 
 
+def collector(into: list[dict[str, Any]]) -> Any:
+    async def on_status(status: dict[str, Any]) -> None:
+        into.append(status)
+
+    return on_status
+
+
 class FakeMqttClient:
     """Records only the TLS and credential setup `_mqtt_client` performs."""
 

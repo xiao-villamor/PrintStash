@@ -110,7 +110,7 @@ test.describe("access withdrawn from an open page", () => {
       await expect.poll(() => connections.closed).toBe(1);
       await administrator.heat(170);
       await dialog.getByRole("button", { name: "Add to queue" }).click();
-      await expect(dialog.getByRole("alert")).toContainText(REFUSED);
+      await expect(dialog.getByRole("alert").filter({ hasText: REFUSED })).toBeVisible();
       await expect(page.getByText("Moonraker · Live")).toHaveCount(0);
       await expect(page.getByText("170 °C")).toHaveCount(0);
 

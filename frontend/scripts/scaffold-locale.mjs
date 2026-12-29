@@ -2,6 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const FEATURE_CATALOGS = ["src/features/printers/observed/messages"];
+
 function canonicalLocale(value) {
   try {
     const locale = Intl.getCanonicalLocales(value)[0];
@@ -71,7 +73,16 @@ export function scaffoldLocale({ rootDir, locale: rawLocale, name, direction }) 
   const metadata = `  ${key}: { name: ${JSON.stringify(name.trim())}, direction: ${JSON.stringify(direction)} },\n`;
   const nextRuntime = runtime.replace("} satisfies Record", `${metadata}} satisfies Record`);
 
+  const featureDrafts = FEATURE_CATALOGS.map((directory) => join(rootDir, directory))
+    .filter((directory) => existsSync(join(directory, "en.json")))
+    .map((directory) => ({
+      path: join(directory, `${locale}.json`),
+      messages: draftMessage(JSON.parse(readFileSync(join(directory, "en.json"), "utf8")), locale),
+    }));
+
   writeFileSync(catalogPath, `${JSON.stringify(draft, null, 2)}\n`);
+  for (const { path, messages } of featureDrafts)
+    writeFileSync(path, `${JSON.stringify(messages, null, 2)}\n`);
   writeFileSync(registryPath, nextRegistry);
   writeFileSync(runtimePath, nextRuntime);
   return { locale, catalogPath, registryPath, runtimePath };

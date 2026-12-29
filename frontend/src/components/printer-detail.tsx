@@ -7,6 +7,7 @@ import { PrinterJobHistory } from "@/components/printer-file-history";
 import { PrinterServiceWorkspace } from "@/components/printer-service-workspace";
 import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
 import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { CameraViewer } from "@/features/printers/cameras";
 import { PrinterEnergyPanel } from "@/features/printers/energy";
 import {
@@ -23,11 +24,11 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import type { PrinterRead } from "@/types";
 import { PrinterCommandConfirmations } from "./printer-page/printer-command-confirmations";
+import { PrinterConfigTab } from "./printer-page/printer-config-tab";
 import { PrinterFileDeletionDialog } from "./printer-page/printer-file-deletion-dialog";
 import { PrinterFileStartDialog } from "./printer-page/printer-file-start-dialog";
 import { PrinterFilesTab } from "./printer-page/printer-files-tab";
 import { PrinterHeading } from "./printer-page/printer-heading";
-import { PrinterConfigTab, PrinterDiagnosticsTab } from "./printer-page/printer-inspection-tabs";
 import { PrinterSettingsTab } from "./printer-page/printer-settings-tab";
 import { PrinterStatusTab } from "./printer-page/printer-status-tab";
 import { PrinterTabBar } from "./printer-page/printer-tab-bar";
@@ -47,6 +48,12 @@ import "./printer-sections.css";
 
 const FleetAddJobDialog = lazy(() =>
   import("./fleet-add-job").then((module) => ({ default: module.FleetAddJobDialog })),
+);
+
+const PrinterDiagnosticsTab = lazy(() =>
+  import("./printer-page/printer-diagnostics-tab").then((module) => ({
+    default: module.PrinterDiagnosticsTab,
+  })),
 );
 
 const StableJobHistory = memo(PrinterJobHistory);
@@ -214,7 +221,9 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
           <PrinterConfigTab printerId={printerId} resources={resources} />
         )}
         {tabs.active === "diagnostics" && (
-          <PrinterDiagnosticsTab printer={printer} resources={resources} />
+          <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+            <PrinterDiagnosticsTab printer={printer} resources={resources} />
+          </Suspense>
         )}
       </div>
     </>

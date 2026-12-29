@@ -12,6 +12,8 @@ from .catalog import (
 from .contracts import (
     ArtifactCaptureClient,
     MachineControlClient,
+    MessageObserver,
+    MessageSource,
     PrinterClient,
     PrintHistoryClient,
     ProviderFactory,
@@ -53,6 +55,7 @@ from .models import (
     TuningControl,
     UltiMakerConfig,
 )
+from .print_stage import PrintStage, reported_stage
 from .registry import ProviderRegistry
 
 __all__ = [
@@ -73,6 +76,8 @@ __all__ = [
     "LastRun",
     "MachineControlClient",
     "MachineControlError",
+    "MessageObserver",
+    "MessageSource",
     "MoonrakerConfig",
     "MotionAxis",
     "MaterialSlotSnapshot",
@@ -81,6 +86,7 @@ __all__ = [
     "PrintHistoryClient",
     "PROVIDER_DEFINITIONS",
     "PrinterClient",
+    "PrintStage",
     "PrinterConfig",
     "PrinterSnapshot",
     "PrintSnapshot",
@@ -102,4 +108,5 @@ __all__ = [
     "ToolSnapshot",
     "TuningControl",
     "catalog_document",
+    "reported_stage",
 ]

@@ -300,7 +300,9 @@ class TestBambuLanProvider:
         assert provider._normalize_status({"print": {"mc_percent": 50}}) == {
             "virtual_sdcard": {"progress": 0.5}
         }
-        assert provider._normalize_status({"print": {"wifi_signal": "-45dBm"}}) == {}
+        assert provider._normalize_status({"print": {"wifi_signal": "-45dBm"}}) == {
+            "device": {"wifi_dbm": -45}
+        }
         assert provider._normalize_status({"print": {"mc_percent": None}}) == {}
 
     def test_normalized_bambu_states_are_known_to_status_map(self):
@@ -697,7 +699,7 @@ class TestBambuLanProvider:
         with patch.object(provider, "_mqtt_client", return_value=client):
             with pytest.raises(ProviderError) as exc:
                 asyncio.run(provider.subscribe_status(on_status))
-        assert exc.value.code == "provider_authentication_failed"
+        assert exc.value.code == "bambu_serial_mismatch"
         assert "certificate identity mismatch" in exc.value.detail
 
     def test_subscribe_status_surfaces_only_well_formed_print_messages(self):
@@ -712,6 +714,8 @@ class TestBambuLanProvider:
             client.on_connect(client, None, {}, 0, None)
 
         def fake_publish(topic, payload, qos=1, retain=False):
+            if "pushing" not in json.loads(payload):
+                return
             bad = MagicMock()
             bad.payload = b"\xff\xfe not json"
             client.on_message(client, None, bad)

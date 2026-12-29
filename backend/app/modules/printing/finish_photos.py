@@ -4,10 +4,16 @@ The status path only records that a photo is owed. The ``printing.finish_photo``
 Job asks the camera, keeps the photo and settles the request, whatever happened.
 The bed may be cleared at any moment, so a request older than ``FRESH_FOR`` is
 dropped: a photo of an empty bed would say nothing about the print.
+
+Bambu Lab printers lower or move the bed before they report the end. While they
+unload the filament after the last layer, the print is whole and still in view,
+so that stage already asks for the photo.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 
+from printstash_core.printers import PrintStage
 from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
@@ -40,14 +46,29 @@ from app.modules.work.contracts import (
 from app.modules.work.submission import nudge_after_commit
 
 FRESH_FOR = timedelta(minutes=5)
-_PHOTOGRAPHED = frozenset({PrintJobState.COMPLETED, PrintJobState.FAILED})
+_PHOTOGRAPHED = frozenset(
+    {PrintJobState.PRINTING, PrintJobState.COMPLETED, PrintJobState.FAILED}
+)
+
+
+def printed_out(print_stats: Mapping[str, object]) -> bool:
+    """Whether the printer says every layer is done, though it has not ended."""
+    return print_stats.get("stage") == PrintStage.FINAL_FILAMENT_UNLOADING
+
+
+def _finish_photo(session: Session, job_id: int) -> int | None:
+    return session.exec(
+        select(PrintPhoto.id).where(
+            PrintPhoto.job_id == job_id, PrintPhoto.kind == PrintPhotoKind.FINISH
+        )
+    ).first()
 
 
 def request(session: Session, job: PrintJob, printer: Printer | None) -> bool:
     """Record that a print seen ending just now is owed a photo.
 
-    Part of the transaction that finishes the print. ``False`` when its printer
-    has no camera to ask or its photos are off.
+    Part of the transaction that records the end. ``False`` when its printer has
+    no camera to ask, its photos are off, or the photo is already kept.
     """
     if (
         job.id is None
@@ -55,6 +76,10 @@ def request(session: Session, job: PrintJob, printer: Printer | None) -> bool:
         or job.state not in _PHOTOGRAPHED
         or not cameras.photographs_finish(session, printer)
     ):
+        return False
+    if session.get(PrintPhotoRequest, job.id) is not None:
+        return True
+    if _finish_photo(session, job.id) is not None:
         return False
     session.add(PrintPhotoRequest(job_id=job.id))
     nudge_after_commit(session, JobKind.PRINTING_FINISH_PHOTO)
@@ -107,12 +132,7 @@ def _owed_printer(session: Session, job_id: int) -> int | None:
         return None
     if utcnow() - ensure_utc(owed.finished_at) > FRESH_FOR:
         return None
-    kept = session.exec(
-        select(PrintPhoto.id).where(
-            PrintPhoto.job_id == job_id, PrintPhoto.kind == PrintPhotoKind.FINISH
-        )
-    ).first()
-    return job.printer_id if kept is None else None
+    return job.printer_id if _finish_photo(session, job_id) is None else None
 
 
 def _photograph(ctx: JobContext) -> None:

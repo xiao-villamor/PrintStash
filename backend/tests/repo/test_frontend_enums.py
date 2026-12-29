@@ -8,11 +8,15 @@ keeps a branch for one that no longer exists.
 
 from __future__ import annotations
 
+import json
 import re
 from enum import Enum
 from pathlib import Path
 
 import pytest
+from printstash_core.printers import PrintStage
+from printstash_core.printers.bambu_ams import AmsModel
+from printstash_core.printers.bambu_faults import FaultCause, FaultPart, FaultSeverity
 
 from app.db.models import (
     DerivativeKind,
@@ -21,10 +25,13 @@ from app.db.models import (
     LaneName,
     LibrarySourceKind,
 )
+from app.modules.printing.connection_problems import ConnectionProblem
 from tests.paths import REPO_ROOT
 
 MODELS_TS = REPO_ROOT / "frontend/src/types/models.ts"
 CONFIG_TS = REPO_ROOT / "frontend/src/types/config.ts"
+PRINTERS_TS = REPO_ROOT / "frontend/src/types/printers.ts"
+OBSERVED = REPO_ROOT / "frontend/src/features/printers/observed/messages/en.json"
 
 
 def _union(name: str, source_file: Path = MODELS_TS) -> set[str]:
@@ -56,6 +63,18 @@ class TestUnions:
         assert _union("LibrarySourceKind", CONFIG_TS) == {
             member.value for member in LibrarySourceKind
         }
+
+    @pytest.mark.parametrize(
+        "enum", [PrintStage, AmsModel, FaultSeverity, FaultPart, FaultCause], ids=str
+    )
+    def test_lists_exactly_what_a_printer_reports(self, enum: type[Enum]) -> None:
+        assert _union(enum.__name__, PRINTERS_TS) == {member.value for member in enum}
+
+    def test_every_connection_problem_has_its_advice(self) -> None:
+        advice = {key for key in json.loads(OBSERVED.read_text()) if "remedy." in key}
+        assert advice == {
+            f"remedy.{problem.value}" for problem in ConnectionProblem
+        } | {"remedy.bambu_access_code"}
 
     def test_reads_only_literal_members(self, tmp_path: Path) -> None:
         source = tmp_path / "types.ts"

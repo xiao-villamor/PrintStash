@@ -212,7 +212,8 @@ export function MultipartExportDialog({
             title={uiText("multipart.export.loadError")}
             error={options.error}
             onRetry={
-              options.error instanceof ApiError && options.error.status === 501
+              options.error instanceof ApiError &&
+              options.error.code === "multipart_export_unavailable"
                 ? undefined
                 : () => void options.refetch()
             }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import FileResponse
 from sqlmodel import Session
 
@@ -10,7 +10,7 @@ from app.core.security import require_user
 from app.db.models import User
 from app.db.session import get_session
 from app.modules.library.multipart_export import downloads, requests
-from app.modules.media import arranged_3mf, canonical_3mf
+from app.modules.media import canonical_3mf
 from app.modules.storage.delivery_contracts import content_disposition
 from app.schemas.jobs import JobAccepted
 from app.schemas.multipart_exports import (
@@ -19,19 +19,12 @@ from app.schemas.multipart_exports import (
     ExportPlanRead,
 )
 
-
-def require_writer(_user: User = Depends(require_user)) -> None:
-    if not arranged_3mf.available():
-        raise HTTPException(status_code=501, detail="multipart_export_unavailable")
-
-
 router = APIRouter(tags=["multipart-models"])
 
 
 @router.get(
     "/multipart-models/{multipart_model_id}/export",
     response_model=ExportOptionsRead,
-    dependencies=[Depends(require_writer)],
 )
 def export_options(
     multipart_model_id: int,
@@ -45,7 +38,6 @@ def export_options(
 @router.post(
     "/multipart-models/{multipart_model_id}/export/plan",
     response_model=ExportPlanRead,
-    dependencies=[Depends(require_writer)],
 )
 def plan_export(
     multipart_model_id: int,
@@ -61,7 +53,6 @@ def plan_export(
     "/multipart-models/{multipart_model_id}/export",
     response_model=JobAccepted,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_writer)],
 )
 def create_export(
     multipart_model_id: int,
