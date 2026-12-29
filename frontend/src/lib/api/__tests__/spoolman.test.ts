@@ -15,6 +15,7 @@ import {
   getSpoolmanStatus,
   getSpoolmanConsumptionReceipt,
   listSpools,
+  chooseSpoolmanReceiptSpool,
   reconcileSpoolmanConsumption,
   syncSpoolmanFilaments,
   testSpoolman,
@@ -137,6 +138,33 @@ describe("syncSpoolmanFilaments", () => {
     const { url, init } = lastCall();
     expect(url).toBe("/api/v1/spoolman/sync-filaments");
     expect(init).toMatchObject({ method: "POST" });
+  });
+});
+
+describe("chooseSpoolmanReceiptSpool", () => {
+  const base = { edit_epoch: "d".repeat(32), edit_version: 6 };
+  const spool = { id: 7, selection_target: "home" };
+  const receipt = { ...base, id: 45, edit_version: 7, spool_id: 7 };
+
+  it("sends the spool with its inventory under the receipt's edit tag", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(receipt));
+
+    await expect(chooseSpoolmanReceiptSpool(45, spool, { base })).resolves.toEqual(receipt);
+
+    const request = lastCall();
+    expect(request.url).toBe("/api/v1/spoolman/consumption-receipts/45/spool");
+    expect(new Headers(request.init.headers).get("If-Match")).toBe(
+      `"spoolman-consumption-45-e${base.edit_epoch}-v6"`,
+    );
+    expect(request.init.body).toBe('{"spool_id":7,"spool_selection_target":"home"}');
+  });
+
+  it.each([{ id: 46 }, { spool_id: 8 }])("rejects an answer changed by %j", async (mismatch) => {
+    fetchMock.mockResolvedValue(jsonResponse({ ...receipt, ...mismatch }));
+
+    await expect(chooseSpoolmanReceiptSpool(45, spool, { base })).rejects.toThrow(
+      "Unexpected Spoolman consumption acknowledgement",
+    );
   });
 });
 

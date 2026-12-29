@@ -222,6 +222,7 @@ export const ELSEWHERE = {
     "updateSpoolman",
     "testSpoolman",
     "syncSpoolmanFilaments",
+    "chooseSpoolmanReceiptSpool",
     "reconcileSpoolmanConsumption",
   ),
   "storage-connections": of(
