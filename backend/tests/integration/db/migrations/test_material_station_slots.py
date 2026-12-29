@@ -13,8 +13,8 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "74c685cdd152"
-REVISION = "1a62715d3821"
+PREVIOUS = "ba2855d3e7e3"
+REVISION = "39130261b4b6"
 
 _FEEDS = [
     ("spool-holder", "manual"),
@@ -23,7 +23,7 @@ _FEEDS = [
     ("qidi_box:0:1", "qidi_box"),
     ("creality_cfs:1:A", "creality_cfs"),
 ]
-_STATIONS = ["snapmaker_u1", "happy_hare", "moonraker_lanes"]
+_STATIONS = ["snapmaker_u1", "happy_hare", "moonraker_lanes", "flashforge_station"]
 
 
 def _add_slot(engine: Engine, slot_id: int, key: str, source: str) -> None:

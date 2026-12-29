@@ -2395,9 +2395,9 @@ class TestSubscribe:
         await client.subscribe(on_status, stop_event=stop)
         await client.aclose()
 
-        assert received == [
-            {"print_objects": {"count": 2, "skipped": 0}},
-            {"print_objects": {"count": 2, "skipped": 1}},
+        assert [status["print_objects"] for status in received] == [
+            {"count": 2, "skipped": 0},
+            {"count": 2, "skipped": 1},
         ]
 
     @pytest.mark.asyncio

@@ -10,8 +10,8 @@ from alembic import command
 from app.db.migrate import _alembic_config
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "74c685cdd152"
-REVISION = "4606228e76b3"
+PREVIOUS = "ba2855d3e7e3"
+REVISION = "39130261b4b6"
 
 
 class TestPrinterDispatchGrantsMigration:

@@ -302,7 +302,7 @@ class TestQueryStatus:
                 "print_stats": {"state": "printing", "filename": "cube.gcode"},
                 "toolhead": {"extruder": "extruder2"},
                 "extruder2": {"temperature": 217},
-                "exclude_object": {"objects": []},
+                "display_status": {"message": "Hello"},
             }
         )
 
@@ -313,7 +313,7 @@ class TestQueryStatus:
         assert status["extruder"]["temperature"] == 217
         assert status["print_stats"]["run_id"] == "00000A"
         assert status["material_slots"][0]["external_spool_id"] == 42
-        assert status["exclude_object"] == {"objects": []}
+        assert status["display_status"] == {"message": "Hello"}
         assert [url.path for url in printer.requests] == [
             "/printer/objects/query",
             "/server/spoolman/spool_id",
