@@ -116,6 +116,32 @@ def _snapmaker_u1() -> dict[str, dict[str, Any]]:
     }
 
 
+def _lanes(*, changer: bool) -> dict[str, dict[str, Any]]:
+    """What a lane changer, or a firmware without one, writes about its lanes."""
+    lanes: dict[str, dict[str, Any]] = {}
+    for number, (material, color, spool) in enumerate(
+        (
+            ("PLA", "#1F6FEB", 31),
+            ("", "", None),
+            ("PETG", "#E8590C", 32),
+            ("ABS", "", None),
+        )
+    ):
+        record: dict[str, Any] = {
+            "lane": str(number),
+            "material": material,
+            "color": color,
+        }
+        if changer:
+            record |= {
+                "vendor_name": "Sample Maker" if material else "",
+                "spool_id": spool,
+                "weight": 640.5 if material else 0,
+            }
+        lanes[f"T{number}" if changer else f"lane{number}"] = record
+    return lanes
+
+
 class StationScene(StrEnum):
     QIDI_BOX = "qidi_box"
     QIDI_BOX_NAMES = "qidi_box_names"
@@ -123,6 +149,8 @@ class StationScene(StrEnum):
     HAPPY_HARE_LARGE = "happy_hare_large"
     ACE = "ace"
     SNAPMAKER_U1 = "snapmaker_u1"
+    LANE_CHANGER = "lane_changer"
+    WRITTEN_LANES = "written_lanes"
 
     def objects(self) -> dict[str, dict[str, Any]]:
         match self:
@@ -138,6 +166,33 @@ class StationScene(StrEnum):
                 return _mmu(4, spoolman="off")
             case StationScene.SNAPMAKER_U1:
                 return _snapmaker_u1()
+            case StationScene.LANE_CHANGER:
+                return {
+                    "AFC": {"current_lane": None},
+                    **{
+                        f"AFC_lane leg{number}": {
+                            "map": key,
+                            "material": record["material"],
+                            "color": record["color"],
+                            "spool_id": record["spool_id"],
+                        }
+                        for number, (key, record) in enumerate(
+                            _lanes(changer=True).items()
+                        )
+                    },
+                }
+            case StationScene.WRITTEN_LANES:
+                return {}
+
+    def lane_data(self) -> dict[str, dict[str, Any]] | None:
+        """The ``lane_data`` namespace, or None when nobody writes it."""
+        match self:
+            case StationScene.LANE_CHANGER:
+                return _lanes(changer=True)
+            case StationScene.WRITTEN_LANES:
+                return _lanes(changer=False)
+            case _:
+                return None
 
     def config_files(self) -> dict[str, bytes]:
         if self is StationScene.QIDI_BOX:

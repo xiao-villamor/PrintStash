@@ -115,6 +115,7 @@ class TestUnambiguousTrackingSpool:
             MaterialSource.QIDI_BOX,
             MaterialSource.SNAPMAKER_U1,
             MaterialSource.HAPPY_HARE,
+            MaterialSource.MOONRAKER_LANES,
         ],
     )
     @pytest.mark.parametrize("manual", [False, True])

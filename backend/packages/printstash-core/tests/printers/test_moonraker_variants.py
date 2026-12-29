@@ -85,6 +85,8 @@ class _Printer:
             return httpx.Response(200, json={"result": {"jobs": [job]}})
         if request.url.path == "/printer/objects/list":
             return httpx.Response(200, json={"result": {"objects": ["print_stats"]}})
+        if request.url.path == "/server/database/item":
+            return httpx.Response(404)
         assert request.url.path == "/printer/objects/query"
         return httpx.Response(200, json={"result": {"status": self.polls.pop(0)}})
 
@@ -162,6 +164,7 @@ class TestQueryStatus:
             "/printer/objects/query",
             "/server/spoolman/spool_id",
             "/printer/objects/list",
+            "/server/database/item",
         ]
         assert dict(printer.requests[0].params) == {
             key: ",".join(fields or []) for key, fields in expected.items()

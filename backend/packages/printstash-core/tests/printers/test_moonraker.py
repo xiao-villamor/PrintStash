@@ -31,7 +31,7 @@ from typing import Any
 import httpx
 import pytest
 
-from printstash_core.printers import moonraker
+from printstash_core.printers import moonraker, moonraker_lanes
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.history import LastRun, RunOutcome
 from printstash_core.printers.material_stations import (
@@ -2706,6 +2706,143 @@ class TestMaterialStation:
         assert isinstance(report, StationSlots)
         assert report.slots[0]["material_type"] == material
         assert "save_variables" not in seen[0]
+
+
+class TestLaneData:
+    """The subscription reads written lanes seldom, and only without a station."""
+
+    @staticmethod
+    async def _collect(
+        messages: list[Any],
+        answers: list[httpx.Response],
+        *,
+        listed: list[str] | None = None,
+        count: int = 1,
+    ) -> tuple[list[dict[str, Any]], int]:
+        reads = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal reads
+            if request.url.path == "/printer/objects/list":
+                return httpx.Response(200, json={"result": {"objects": listed or []}})
+            if request.url.path == "/server/database/item":
+                assert dict(request.url.params) == {"namespace": "lane_data"}
+                reads += 1
+                return answers[min(reads, len(answers)) - 1]
+            return httpx.Response(404)
+
+        stop = asyncio.Event()
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(_FakeWebSocket(messages)),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ),
+        )
+        seen: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            seen.append(status)
+            if len(seen) == count:
+                stop.set()
+
+        async with asyncio.timeout(5):
+            await client.subscribe(on_status, stop_event=stop, reconnect=False)
+        await client.aclose()
+        return seen, reads
+
+    @pytest.mark.asyncio
+    async def test_reports_the_lanes_written_before_the_connection(self) -> None:
+        lanes = {"T0": {"lane": "0", "material": "PLA"}}
+        seen, reads = await self._collect(
+            [_subscribe_result(1, {"webhooks": {"state": "ready"}})],
+            [httpx.Response(200, json={"result": {"value": lanes}})],
+        )
+
+        report = seen[0][STATION_STATUS_KEY]
+        assert isinstance(report, StationSlots)
+        assert (report.station, len(report.slots), reads) == (
+            MaterialStation.MOONRAKER_LANES,
+            1,
+            1,
+        )
+
+    @pytest.mark.parametrize(
+        ("answer", "expected"),
+        [
+            pytest.param(httpx.Response(404), NoStation(), id="never-written"),
+            pytest.param(httpx.Response(500), StationUnread(), id="failed"),
+            pytest.param(
+                httpx.Response(200, json={"result": {}}), StationUnread(), id="odd"
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_tells_unwritten_lanes_from_a_failed_reading(
+        self, answer: httpx.Response, expected: StationReport
+    ) -> None:
+        seen, _ = await self._collect(
+            [_subscribe_result(1, {"webhooks": {"state": "ready"}})], [answer]
+        )
+
+        assert seen[0][STATION_STATUS_KEY] == expected
+
+    @pytest.mark.asyncio
+    async def test_ordinary_frames_cost_no_reading(self) -> None:
+        frame = {"method": "notify_status_update", "params": [{"fan": {}}, 1.0]}
+        _, reads = await self._collect(
+            [_subscribe_result(1, {"webhooks": {"state": "ready"}}), *[frame] * 20],
+            [httpx.Response(404)],
+            count=21,
+        )
+
+        assert reads == 1
+
+    @pytest.mark.asyncio
+    async def test_a_printer_with_a_station_object_is_not_asked(self) -> None:
+        _, reads = await self._collect(
+            [_subscribe_result(1, {"webhooks": {"state": "ready"}})],
+            [httpx.Response(404)],
+            listed=["webhooks", "mmu"],
+        )
+
+        assert reads == 0
+
+    @pytest.mark.asyncio
+    async def test_a_settled_change_is_read_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(moonraker_lanes, "_SETTLE_S", 0.0)
+
+        def lane(material: str) -> dict[str, Any]:
+            return {"AFC_lane one": {"material": material}}
+
+        frames = [lane("PETG"), {"fan": {}}, {"fan": {}}]
+        seen, reads = await self._collect(
+            [
+                _subscribe_result(1, {"webhooks": {"state": "ready"}, **lane("PLA")}),
+                *(
+                    {"method": "notify_status_update", "params": [frame, 1.0]}
+                    for frame in frames
+                ),
+            ],
+            [
+                httpx.Response(
+                    200,
+                    json={"result": {"value": {"T0": {"lane": 0, "material": name}}}},
+                )
+                for name in ("PLA", "PETG")
+            ],
+            listed=["webhooks", "AFC_lane one"],
+            count=4,
+        )
+
+        reported = [
+            [slot["material_type"] for slot in report.slots]
+            for frame in seen
+            if isinstance(report := frame.get(STATION_STATUS_KEY), StationSlots)
+        ]
+        assert (reads, reported) == (2, [["PLA"], ["PETG"]])
 
 
 class TestSubscribeSnapshots:

@@ -99,3 +99,94 @@ class TestStationTracker:
 
         assert dict(tracker.objects) == {}
         assert _report(tracker, _READY) == NoStation()
+
+
+class TestStationTrackerLanes:
+    """``lane_data`` speaks only for a printer without a station object."""
+
+    _WRITTEN = {"T0": {"lane": "0", "material": "PLA"}}
+
+    def test_reports_the_written_lanes(self) -> None:
+        tracker = _tracker("AFC_lane one")
+        tracker.hear_lanes(self._WRITTEN)
+
+        report = _report(tracker, _READY)
+
+        assert isinstance(report, StationSlots)
+        assert report.station is MaterialStation.MOONRAKER_LANES
+        assert len(report.slots) == 1
+
+    def test_keeps_the_lane_objects_out_of_the_frame(self) -> None:
+        tracker = _tracker("AFC_lane one")
+        lane = {"AFC_lane one": {"material": "PLA"}}
+
+        assert set(tracker.absorb({**_READY, **lane})) == {
+            "webhooks",
+            STATION_STATUS_KEY,
+        }
+
+    def test_new_lanes_are_reported_with_the_next_frame(self) -> None:
+        tracker = _tracker()
+        tracker.absorb(_READY)
+        tracker.hear_lanes(self._WRITTEN)
+
+        assert isinstance(_report(tracker, {"fan": {}}), StationSlots)
+
+    @pytest.mark.parametrize("written", [None, {}], ids=["never", "cleared"])
+    def test_a_printer_nobody_writes_lanes_for_has_no_station(
+        self, written: object
+    ) -> None:
+        tracker = _tracker()
+        tracker.hear_lanes(written)
+
+        assert _report(tracker, _READY) == NoStation()
+
+    def test_a_lane_changer_that_wrote_nothing_yet_is_unread(self) -> None:
+        tracker = _tracker("AFC", "AFC_lane one")
+        tracker.hear_lanes(None)
+
+        assert _report(tracker, _READY) == StationUnread()
+
+    @pytest.mark.parametrize("written", [{"T0": "PLA"}, []])
+    def test_lanes_of_another_shape_are_unread(self, written: object) -> None:
+        tracker = _tracker()
+        tracker.hear_lanes(written)
+
+        assert _report(tracker, _READY) == StationUnread()
+
+    def test_a_failed_reading_is_unread(self) -> None:
+        tracker = _tracker()
+        tracker.hear_lanes(self._WRITTEN)
+        tracker.lose_lanes()
+
+        assert _report(tracker, _READY) == StationUnread()
+
+    def test_lanes_wait_for_a_ready_printer(self) -> None:
+        tracker = _tracker()
+        tracker.hear_lanes(self._WRITTEN)
+
+        assert _report(tracker, {"webhooks": {"state": "error"}}) == StationUnread()
+
+    @pytest.mark.parametrize(
+        ("names", "expected"),
+        [
+            pytest.param(["AFC_lane one"], True, id="lane-changer"),
+            pytest.param([], True, id="plain"),
+            pytest.param(["mmu", "AFC_lane one"], False, id="station-object"),
+        ],
+    )
+    def test_reads_lanes_only_without_a_station_object(
+        self, names: list[str], expected: bool
+    ) -> None:
+        assert _tracker(*names).reads_lanes is expected
+
+    def test_reads_no_lanes_when_the_printer_lists_no_objects(self) -> None:
+        tracker = StationTracker()
+        tracker.announce(None)
+
+        assert not tracker.reads_lanes
+
+    def test_follows_at_most_the_largest_station_of_lanes(self) -> None:
+        tracker = _tracker(*(f"AFC_lane {n}" for n in range(100)))
+
+        assert len(tracker.objects) == 64

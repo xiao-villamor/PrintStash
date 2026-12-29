@@ -148,8 +148,11 @@ class MockState:
             "includes/read-only.conf": b"# Read-only emulator configuration\n",
         }
         self.station: dict[str, dict[str, Any]] = {}
+        self.lane_data: dict[str, dict[str, Any]] | None = None
+        self.lane_reads = 0
         if station is not None:
             self.station = station.objects()
+            self.lane_data = station.lane_data()
             self.config_files |= station.config_files()
         self.config_read_only = False
         self.config_read_only_files = {"includes/read-only.conf"}
@@ -680,16 +683,21 @@ def create_app(
         )
 
     @app.get("/server/database/item")
-    async def database_item(namespace: str, key: str) -> JSONResponse:
-        if (
-            namespace != "moonraker"
-            or key != "instance_id"
-            or state.moonraker_instance_id is None
-        ):
+    async def database_item(namespace: str, key: str | None = None) -> JSONResponse:
+        """One item, or the whole namespace without a key; 404 for an unwritten one."""
+        written: dict[str, dict[str, Any] | None] = {
+            "moonraker": {"instance_id": state.moonraker_instance_id}
+            if state.moonraker_instance_id is not None
+            else None,
+            "lane_data": state.lane_data,
+        }
+        if namespace == "lane_data":
+            state.lane_reads += 1
+        items = written.get(namespace)
+        if items is None or (key is not None and key not in items):
             return not_found()
-        return ok(
-            {"namespace": namespace, "key": key, "value": state.moonraker_instance_id}
-        )
+        value = items if key is None else items[key]
+        return ok({"namespace": namespace, "key": key, "value": value})
 
     @app.get("/server/config")
     async def server_config() -> JSONResponse:

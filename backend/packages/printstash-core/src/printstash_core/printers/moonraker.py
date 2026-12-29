@@ -41,6 +41,7 @@ from .models import (
     TuningControl,
     telemetry_counter,
 )
+from .moonraker_lanes import LANE_NAMESPACE, LanePace
 from .moonraker_runs import (
     HistoryEntryError,
     RunTracker,
@@ -155,6 +156,7 @@ _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
 _LAST_RUN_TIMEOUT = 4.5
 _STATION_READ_TIMEOUT = 5.0
+_LANE_READ_TIMEOUT = 2.0
 _IDLE_PING_S = 60.0
 _KLIPPER_RESTART_GRACE_S = 60.0
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
@@ -981,6 +983,27 @@ class MoonrakerClient:
         text = data.get("raw")
         return parse_qidi_filaments(text) if isinstance(text, str) else None
 
+    async def lane_data(self) -> object | None:
+        """The ``lane_data`` namespace as written, or None when nobody wrote it.
+
+        A live subscription waits for this reading, so it gives up early.
+        """
+        try:
+            data = await self._request(
+                "GET",
+                "/server/database/item",
+                params={"namespace": LANE_NAMESPACE},
+                timeout=_LANE_READ_TIMEOUT,
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            return None
+        result = data.get("result")
+        if not isinstance(result, Mapping) or "value" not in result:
+            raise _InvalidResponse("invalid Moonraker database response")
+        return result["value"]
+
     async def temperature_store(self) -> dict[str, Any]:
         return await self._request("GET", "/server/temperature_store")
 
@@ -1101,6 +1124,7 @@ class _StatusSubscription:
         self._runs = RunTracker()
         self._variant = VariantStatus(client.config.variant)
         self._station = StationTracker()
+        self._lane_pace = LanePace()
         self._outage: tuple[str, float] | None = None
 
     async def request(self) -> None:
@@ -1109,6 +1133,9 @@ class _StatusSubscription:
         self._station.announce(await self._client.listed_objects())
         if self._station.may_have_qidi_box:
             self._station.qidi_filaments = await self._client.qidi_filaments()
+        self._lane_pace = LanePace()
+        if self._station.reads_lanes:
+            await self._read_lanes()
         self._request_id = next(self._request_ids)
         await self._websocket.send(
             json.dumps(
@@ -1178,7 +1205,19 @@ class _StatusSubscription:
             self._runs.observe_history_job(await self._client.latest_history_job())
         await self._report(status)
 
+    async def _read_lanes(self) -> None:
+        try:
+            understood = self._station.hear_lanes(await self._client.lane_data())
+        except MoonrakerError:
+            self._station.lose_lanes()
+            understood = False
+        self._lane_pace.read(asyncio.get_running_loop().time(), understood=understood)
+
     async def _report(self, status: Mapping[str, Any]) -> None:
+        now = asyncio.get_running_loop().time()
+        self._lane_pace.observe(status, now)
+        if self._station.reads_lanes and self._lane_pace.due(now):
+            await self._read_lanes()
         await self._on_status(
             _subscription_status(
                 self._station.absorb(status), self._runs, self._variant

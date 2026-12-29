@@ -120,6 +120,23 @@ class TestMaterialStations:
                 ["loaded", "empty", "loaded", "loaded"],
                 id="snapmaker-u1",
             ),
+            pytest.param(
+                "lane_changer",
+                4,
+                (
+                    *("moonraker_lanes:0:0", "unknown"),
+                    *("PLA", "Sample Maker", "#1F6FEB", 31),
+                ),
+                ["unknown"] * 4,
+                id="lane-changer",
+            ),
+            pytest.param(
+                "written_lanes",
+                4,
+                ("moonraker_lanes:0:0", "unknown", "PLA", None, "#1F6FEB", None),
+                ["unknown"] * 4,
+                id="written-lanes",
+            ),
         ],
         indirect=["device"],
     )
@@ -176,6 +193,23 @@ class TestMaterialStations:
             )
 
         assert {slot["material_type"] for slot in slots} == {None}
+
+    @pytest.mark.parametrize("device", ["written_lanes"], indirect=True)
+    async def test_asks_an_idle_printer_for_its_lanes_once(
+        self,
+        api: httpx.AsyncClient,
+        e2e_db: Session,
+        superuser_headers: dict[str, str],
+        device: tuple[RunningServer, MockState],
+    ) -> None:
+        server, state = device
+        printer = build_printer(e2e_db, moonraker_url=server.base_url)
+
+        async with _watching(printer):
+            await _slots_once(api, superuser_headers, printer, bool)
+            await asyncio.sleep(1)
+
+        assert state.lane_reads == 1
 
     @pytest.mark.parametrize("device", ["snapmaker_u1"], indirect=True)
     async def test_an_unreachable_printer_keeps_its_slots_as_stale(

@@ -4,7 +4,7 @@ Every reader describes slots with the same keys, and what a printer does not say
 stays ``None``. The raw objects can identify the owner's spools and hardware, so
 ``StationTracker`` keeps them to itself and passes on the slots alone. A printer
 has one station at a time: the first reader in ``_READERS`` that finds its own
-wins.
+wins. Lanes written to Moonraker's database speak only when no object does.
 """
 
 from __future__ import annotations
@@ -20,6 +20,12 @@ from .creality_cfs import (
     creality_cfs_report,
 )
 from .happy_hare import HAPPY_HARE_OBJECTS, happy_hare_material_slots
+from .moonraker_lanes import (
+    LANE_CHANGER,
+    LANE_OBJECT_FIELDS,
+    LANE_OBJECT_PREFIX,
+    lane_material_slots,
+)
 from .qidi_box import QIDI_BOX_OBJECTS, QidiFilaments, qidi_box_material_slots
 from .snapmaker_u1 import SNAPMAKER_U1_OBJECTS, snapmaker_u1_material_slots
 from .station_slots import MAX_STATION_SLOTS, Slot, StationUnreadable
@@ -32,6 +38,7 @@ class MaterialStation(StrEnum):
     CREALITY_CFS = "creality_cfs"
     SNAPMAKER_U1 = "snapmaker_u1"
     HAPPY_HARE = "happy_hare"
+    MOONRAKER_LANES = "moonraker_lanes"
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +113,8 @@ class StationTracker:
         self._reported = False
         self._objects: dict[str, list[str] | None] = {}
         self._status: dict[str, dict[str, Any]] = {}
+        self._lanes: StationReport = NoStation()
+        self._lane_changer = False
         self.qidi_filaments: QidiFilaments | None = None
 
     def announce(self, names: Collection[str] | None) -> None:
@@ -121,7 +130,14 @@ class StationTracker:
             for name, fields in reader.objects.items()
             if name in listed
         }
+        lanes = sorted(name for name in listed if name.startswith(LANE_OBJECT_PREFIX))
+        self._lane_changer = LANE_CHANGER in listed or bool(lanes)
+        if self.reads_lanes:
+            self._objects = {
+                name: LANE_OBJECT_FIELDS for name in lanes[:MAX_STATION_SLOTS]
+            }
         self._status = {}
+        self._lanes = NoStation()
         self.qidi_filaments = None
 
     @property
@@ -132,6 +148,36 @@ class StationTracker:
     @property
     def may_have_qidi_box(self) -> bool:
         return any(row.station is MaterialStation.QIDI_BOX for row in self._readers)
+
+    @property
+    def reads_lanes(self) -> bool:
+        """Whether ``lane_data`` is the only place this printer can name a station."""
+        return self._announced and not self._readers
+
+    def hear_lanes(self, written: object | None) -> bool:
+        """Take the lanes as written, or ``None`` when nobody wrote any.
+
+        A lane changer clears the list while it starts, so its missing lanes are
+        unread, not gone. Returns whether the list was understood.
+        """
+        if written is None or written == {}:
+            self._lanes = StationUnread() if self._lane_changer else NoStation()
+        else:
+            try:
+                slots = lane_material_slots(written)
+            except StationUnreadable:
+                self._lanes = StationUnread()
+            else:
+                self._lanes = StationSlots(
+                    MaterialStation.MOONRAKER_LANES, tuple(slots)
+                )
+        self._reported = False
+        return not isinstance(self._lanes, StationUnread)
+
+    def lose_lanes(self) -> None:
+        """The list could not be read."""
+        self._lanes = StationUnread()
+        self._reported = False
 
     def absorb(self, frame: Mapping[str, Any]) -> dict[str, Any]:
         """Take the station's objects out of a frame and add what they now say."""
@@ -166,4 +212,4 @@ class StationTracker:
             if len(slots) > MAX_STATION_SLOTS:
                 return StationUnread()
             return StationSlots(reader.station, tuple(slots))
-        return NoStation() if self._announced and self._ready else StationUnread()
+        return self._lanes if self._announced and self._ready else StationUnread()
