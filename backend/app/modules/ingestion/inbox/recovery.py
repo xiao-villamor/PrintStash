@@ -15,6 +15,7 @@ from app.db.models import InboxItem, InboxItemState
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.inbox import capture_slots, completion
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.library import source_covers
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import (
@@ -60,7 +61,7 @@ def reconcile_interrupted_items() -> int:
         for row in rows:
             job = registry.get(row.job_id) if row.job_id else None
             if row.state == InboxItemState.RESOLVING and job is None:
-                row.state = InboxItemState.CAPTURED
+                PENDING_IMPORT.enter(row, InboxItemState.CAPTURED)
             elif job is not None and not job.terminal:
                 continue
             elif (
@@ -82,7 +83,7 @@ def reconcile_interrupted_items() -> int:
                     )
                 continue
             else:
-                row.state = InboxItemState.FAILED
+                PENDING_IMPORT.enter(row, InboxItemState.FAILED)
                 row.error_code = "import_interrupted"
                 row.retryable = True
             row.updated_at = utcnow()

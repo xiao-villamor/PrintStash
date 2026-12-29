@@ -18,6 +18,7 @@ from app.modules.ingestion.inbox import (
     resolution,
     stored_data,
 )
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.work.jobs import safe_error
 
 
@@ -90,7 +91,7 @@ def _withdraw(session: Session, subject_key: str) -> None:
         InboxItemState.IMPORTING,
     }:
         return
-    row.state = InboxItemState.FAILED
+    PENDING_IMPORT.enter(row, InboxItemState.FAILED)
     row.error_code = "cancelled"
     row.retryable = True
     row.updated_at = utcnow()
@@ -108,7 +109,7 @@ def _failed(session: Session, subject_key: str, reason: str) -> None:
         InboxItemState.IMPORTING,
     }:
         return
-    row.state = InboxItemState.FAILED
+    PENDING_IMPORT.enter(row, InboxItemState.FAILED)
     row.error_code = safe_error(reason) or "import_failed"
     row.retryable = row.error_code != stored_data.DATA_UNREADABLE
     row.updated_at = utcnow()

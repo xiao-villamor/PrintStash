@@ -9,6 +9,7 @@
 - **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
 - **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
 - **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
+- **Results written by hand.** A print you recorded as completed keeps that result. When its finish time was empty, a later report from the printer could change it.
 - **Layers below zero.** The G-code preview dropped a layer printed below the bed's zero, and the layer slider then never reached the top of the print.
 - **Browser extension.** Choosing a theme no longer pushes the popup's header out of view and leaves a blank area below. The same happened in the page panel.
 

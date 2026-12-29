@@ -28,6 +28,7 @@ from app.db.models import (
 )
 from app.db.session import SessionFactory
 from app.modules.ingestion.inbox import capture_slots, disposal, stored_data
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.library import source_covers
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import abandon_publication
@@ -320,7 +321,6 @@ def finish_import(
             if job is not None:
                 failed = max(failed, job.failed)
             if job and job.state == "completed" and job.model_id and results_durable:
-                row.state = InboxItemState.COMPLETED
                 row.resulting_model_id = job.model_id
                 row.completed_at = utcnow()
                 row.completion = (
@@ -334,12 +334,13 @@ def finish_import(
                 if not _lock_import_completion(session, item_id, execution):
                     session.rollback()
                     return
+                PENDING_IMPORT.enter(row, InboxItemState.COMPLETED)
                 _release_imported_capture(session, row, images)
             else:
                 if not _lock_import_completion(session, item_id, execution):
                     session.rollback()
                     return
-                row.state = InboxItemState.FAILED
+                PENDING_IMPORT.enter(row, InboxItemState.FAILED)
                 row.error_code = (
                     job.error
                     if job and job.error
@@ -464,7 +465,7 @@ def fail_import(
             return
         row = session.get(InboxItem, item_id)
         if row is not None:
-            row.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(row, InboxItemState.FAILED)
             row.error_code = safe_error(str(exc)) or "import_failed"
             row.retryable = True
             row.updated_at = utcnow()

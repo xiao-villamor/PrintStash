@@ -51,6 +51,7 @@ from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.administration.vault_audit_results import finding_details
 from app.modules.backups.backup.contracts import BackupOwnershipVerification
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
@@ -1291,10 +1292,11 @@ def _apply_repair(session: Session, row: VaultAuditFinding, user_id: int) -> boo
             InboxItemState.RESOLVING,
             InboxItemState.IMPORTING,
         }:
-            item.state = (
+            PENDING_IMPORT.enter(
+                item,
                 InboxItemState.REVIEW
                 if item.manifest_json != "{}"
-                else InboxItemState.CAPTURED
+                else InboxItemState.CAPTURED,
             )
             item.error_code = None
             item.retryable = True

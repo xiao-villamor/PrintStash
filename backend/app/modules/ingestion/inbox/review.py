@@ -29,6 +29,7 @@ from app.db.models import (
 )
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.inbox import access, stored_data
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.library import taxonomy
 from app.modules.work import service as work_service
 from app.modules.work.jobs import safe_item
@@ -173,7 +174,7 @@ def begin_import(
     manifest = stored_data.stored_manifest(row.manifest_json)
     manifest["selected_ids"] = selected
     row.manifest_json = json.dumps(manifest, separators=(",", ":"))
-    row.state = InboxItemState.IMPORTING
+    PENDING_IMPORT.enter(row, InboxItemState.IMPORTING)
     row.error_code = None
     row.review_reason = None
     row.retryable = False
@@ -209,7 +210,7 @@ def begin_import(
             fresh = session.get(InboxItem, item_id)
             if fresh is None:
                 return None
-            fresh.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(fresh, InboxItemState.FAILED)
             fresh.error_code = "staging_expired"
             fresh.retryable = False
             fresh.job_id = None
@@ -246,10 +247,11 @@ def retry(session: Session, row: InboxItem) -> InboxItem:
         if failed_selection_ids:
             manifest["selected_ids"] = list(dict.fromkeys(failed_selection_ids))
             row.manifest_json = json.dumps(manifest, separators=(",", ":"))
-    row.state = (
+    PENDING_IMPORT.enter(
+        row,
         InboxItemState.REVIEW
         if bool(manifest) and row.manifest_json.strip() not in {"", "{}"}
-        else InboxItemState.CAPTURED
+        else InboxItemState.CAPTURED,
     )
     if (
         row.state == InboxItemState.REVIEW

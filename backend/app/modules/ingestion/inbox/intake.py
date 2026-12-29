@@ -38,6 +38,7 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.ingestion import import_resolvers, importer, staging_leases
 from app.modules.ingestion.inbox import access, capture_sources, disposal
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage import storage
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.modules.work.jobs import safe_item
@@ -308,7 +309,7 @@ def _create_browser_upload(
         row.manifest_json = json.dumps(manifest, separators=(",", ":"))
         row.staging_key = str(managed)
         row.display_title = row.display_title or legacy_manifest["title"]
-        row.state = InboxItemState.REVIEW
+        PENDING_IMPORT.enter(row, InboxItemState.REVIEW)
         row.updated_at = utcnow()
         session.add(row)
         staging_leases.create_review_lease(

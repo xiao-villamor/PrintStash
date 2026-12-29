@@ -57,6 +57,7 @@ from app.modules.ingestion.inbox import (
     stored_data,
     views,
 )
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage import storage
 from app.modules.work import nudge
 from app.schemas.inbox import (
@@ -733,7 +734,7 @@ def resolve_item(
         if row.state == InboxItemState.FAILED:
             # Re-resolving is intent: the item becomes CAPTURED, which is exactly
             # what the resolve source looks for.
-            row.state = InboxItemState.CAPTURED
+            PENDING_IMPORT.enter(row, InboxItemState.CAPTURED)
             row.error_code = None
             session.add(row)
             session.commit()

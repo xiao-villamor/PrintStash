@@ -20,6 +20,10 @@ harness and the relevant browser flow before reporting the change complete.
 
 ## Effects
 
+An effect belongs in the `use-*.ts` hook that owns the listener, timer, observer,
+request or viewer. Elsewhere the total may only go down: CI rejects a change that
+adds one to a screen. `scripts/check_effects.py --list` shows what is left.
+
 Before adding or keeping an effect, identify its trigger, the owner of the
 value, what it updates and what must stop when the input changes or the view
 unmounts. Choose the simplest path that preserves the behavior.

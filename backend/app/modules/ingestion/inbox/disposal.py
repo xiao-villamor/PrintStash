@@ -25,6 +25,7 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_cleanup, staging_leases
 from app.modules.ingestion.inbox import capture_slots
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage.storage_paths import unlink_managed_file
 
 
@@ -74,7 +75,7 @@ def prune_expired_browser_leases() -> int:
             )
         ).all()
         for row in empty_captures:
-            row.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(row, InboxItemState.FAILED)
             row.error_code = "staging_expired"
             row.retryable = False
             row.updated_at = utcnow()
@@ -111,7 +112,7 @@ def prune_expired_browser_leases() -> int:
                 continue
             if not capture_slots.cleanup_capture_slots(session, row):
                 continue
-            row.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(row, InboxItemState.FAILED)
             row.error_code = "staging_expired"
             row.retryable = job_owned
             row.staging_key = None
@@ -125,7 +126,7 @@ def prune_expired_browser_leases() -> int:
             row = session.get(InboxItem, inbox_item_id)
             if row is None or row.state != InboxItemState.REVIEW:
                 continue
-            row.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(row, InboxItemState.FAILED)
             row.error_code = "staging_expired"
             row.retryable = False
             row.staging_key = None
@@ -185,7 +186,7 @@ def dismiss(session: Session, row: InboxItem) -> None:
         except OSError:
             pass
         row.staging_key = None
-    row.state = InboxItemState.DISMISSED
+    PENDING_IMPORT.enter(row, InboxItemState.DISMISSED)
     row.updated_at = utcnow()
     session.add(row)
     session.commit()

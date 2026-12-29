@@ -26,6 +26,7 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion.inbox import capture_sources, review
+from app.modules.ingestion.inbox.lifecycle import PENDING_IMPORT
 from app.modules.storage import storage
 from app.modules.storage.storage_paths import unlink_managed_file
 from app.modules.work.jobs import safe_error, safe_item
@@ -73,7 +74,7 @@ def _begin_resolve(item_id: int) -> tuple[bool, str | None, int | None]:
             is not None
         ):
             return False, None, None
-        row.state = InboxItemState.RESOLVING
+        PENDING_IMPORT.enter(row, InboxItemState.RESOLVING)
         row.error_code = None
         row.retryable = False
         row.attempt_count += 1
@@ -169,7 +170,7 @@ def _fail_item(item_id: int, exc: Exception, fallback: str) -> None:
     with get_session_factory().scoped_session() as session:
         row = session.get(InboxItem, item_id)
         if row is not None:
-            row.state = InboxItemState.FAILED
+            PENDING_IMPORT.enter(row, InboxItemState.FAILED)
             row.error_code = safe_error(str(exc)) or fallback
             row.retryable = True
             row.updated_at = utcnow()
