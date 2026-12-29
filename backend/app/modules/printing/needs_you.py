@@ -9,7 +9,6 @@ from types import MappingProxyType
 
 from printstash_core.notifications import PrinterNeed
 from printstash_core.printers import PrintStage
-from printstash_core.printers.faults import FaultCause
 from sqlmodel import Session, col, func, select
 
 from app.db.models import (
@@ -22,8 +21,7 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.db.scopes import live
-from app.modules.notifications.notifications import enqueue_for_event
-from app.modules.printing import printer_faults
+from app.modules.printing import print_notices, printer_faults
 
 _CAUSES: Mapping[object, str] = MappingProxyType(
     {
@@ -44,50 +42,16 @@ _CAUSES: Mapping[object, str] = MappingProxyType(
         PrintStage.PAUSED_BY_PRINTER: "the printer paused it by itself",
     }
 )
-_FAULTS: Mapping[FaultCause, str] = MappingProxyType(
-    {
-        FaultCause.BED_TEMPERATURE_SENSOR: "the bed temperature sensor reads wrong",
-        FaultCause.FILAMENT_NOT_FED: "the AMS could not feed the filament",
-        FaultCause.FILAMENT_RUNOUT: "the filament ran out",
-        FaultCause.WRONG_BUILD_PLATE: (
-            "the build plate is not the one the file was sliced for"
-        ),
-        FaultCause.BED_NOT_HEATING: "the bed does not heat",
-        FaultCause.NOZZLE_NOT_HEATING: "the nozzle does not heat",
-        FaultCause.NOZZLE_TEMPERATURE_SENSOR: "the nozzle temperature sensor failed",
-        FaultCause.CHAMBER_TEMPERATURE_SENSOR: "the chamber temperature sensor failed",
-        FaultCause.Z_MOTOR: "the Z motor failed",
-        FaultCause.LEVELING_SENSOR: "the leveling sensor failed",
-        FaultCause.LEVELING_FAILED: "the bed leveling failed",
-        FaultCause.MAINBOARD_FAN: "the main board fan failed",
-        FaultCause.HOTEND_FAN: "the hotend fan failed",
-        FaultCause.PART_FAN: "the part cooling fan failed",
-        FaultCause.AUXILIARY_FAN: "the auxiliary fan failed",
-        FaultCause.CHAMBER_FAN: "the chamber fan failed",
-        FaultCause.TOOLHEAD_COVER_OFF: "the front cover of the tool head is off",
-        FaultCause.TOOLHEAD_DISCONNECTED: "the tool head does not answer",
-        FaultCause.AIR_VENT: "the air vent does not move",
-        FaultCause.FILAMENT_NOT_LOADED: "the filament did not load",
-        FaultCause.FILAMENT_STATION_JAM: "the filament is stuck in the material station",
-        FaultCause.FILAMENT_NOT_EXTRUDING: "no filament comes out of the nozzle",
-        FaultCause.FILAMENT_STUCK: "the filament is stuck in the tool head",
-        FaultCause.FILAMENT_CUTTER: "the filament cutter failed",
-        FaultCause.CLOUD_UNREACHABLE: "the printer cannot reach the maker's cloud",
-        FaultCause.FILE_DAMAGED: "the print file is damaged",
-        FaultCause.FILE_FOR_ANOTHER_PRINTER: "the file was sliced for another printer",
-    }
-)
 
 
 def _tell(
     session: Session, job: PrintJob, need: PrinterNeed, **details: object
 ) -> None:
-    enqueue_for_event(
+    print_notices.tell(
         session,
         NotificationEventType.PRINTER_NEEDS_YOU,
-        printer_id=job.printer_id,
-        job=job,
-        event_context={"need": need.value, **details},
+        job,
+        details={"need": need.value, **details},
     )
 
 
@@ -126,13 +90,7 @@ def paused(
     printer = session.get(Printer, job.printer_id)
     fault = _stopping_fault(printer, print_stats.get("message"), asked=asked)
     if fault is not None:
-        _tell(
-            session,
-            job,
-            PrinterNeed.PAUSED,
-            cause=None if fault.cause is None else _FAULTS[fault.cause],
-            fault_code=fault.code,
-        )
+        _tell(session, job, PrinterNeed.PAUSED, **print_notices.fault_details(fault))
     elif not asked:
         _tell(session, job, PrinterNeed.PAUSED, cause=None)
 

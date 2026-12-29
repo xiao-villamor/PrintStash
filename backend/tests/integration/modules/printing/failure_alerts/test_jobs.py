@@ -15,6 +15,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     FailureDetector,
+    File,
     Job,
     JobKind,
     NotificationDelivery,
@@ -103,6 +104,32 @@ class TestAlert:
         (delivery,) = db_session.exec(select(NotificationDelivery))
         assert delivery.event_type == "print_failure_suspected"
         assert json.loads(delivery.context_json)["photo_id"] == alert.photo_id
+
+    def test_the_alert_names_the_print_as_the_queue_does(
+        self,
+        make_failure_detector,
+        watched_printer,
+        start_print,
+        workshop,
+        run_passes,
+        db_session,
+        make_notification_channel,
+        make_system_config,
+    ) -> None:
+        make_failure_detector()
+        job = start_print(watched_printer)
+        file = db_session.get_one(File, job.file_id)
+        file.original_filename = "花盆.gcode"
+        job.remote_filename = f"print__vault-f{file.id}-0123456789ab.gcode"
+        db_session.commit()
+        make_system_config(notifications_enabled=True)
+        make_notification_channel(events=["print_failure_suspected"])
+        workshop.score = 0.9
+
+        run_passes(WARM_UP_PASSES + 5)
+
+        (delivery,) = db_session.exec(select(NotificationDelivery))
+        assert json.loads(delivery.context_json)["display_name"] == "花盆.gcode"
 
     def test_a_channel_that_did_not_choose_the_event_gets_nothing(
         self,

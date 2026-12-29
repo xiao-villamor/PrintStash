@@ -44,7 +44,6 @@ from app.db.session import SessionFactory
 from app.db.transactions import begin_write
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
-from app.modules.notifications import notifications
 from app.modules.printing import (
     dispatch_leases,
     estimated_consumption,
@@ -55,6 +54,7 @@ from app.modules.printing import (
     history_sync,
     interrupted_runs,
     needs_you,
+    print_notices,
     print_results,
     production_attempts,
     production_costing,
@@ -844,12 +844,7 @@ def _stage_disappeared_jobs(
         dispatch_leases.release(session, job.id)
         if monitored and job.source == "external":
             continue
-        notifications.enqueue_for_event(
-            session,
-            NotificationEventType.PRINT_FAILED,
-            printer_id=printer_id,
-            job=job,
-        )
+        print_notices.tell(session, NotificationEventType.PRINT_FAILED, job)
     return True
 
 
@@ -1227,11 +1222,10 @@ def _record_change(
         history_sync.request(session, printer)
     event_type = _TERMINAL_EVENT.get(new_state)
     if event_type is not None:
-        notifications.enqueue_for_event(
+        print_notices.tell(
             session,
             event_type,
-            printer_id=job.printer_id,
-            job=job,
+            job,
             photo_owed=watched_live and finish_photos.request(session, job, printer),
         )
     if (
