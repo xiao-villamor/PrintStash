@@ -60,7 +60,7 @@ def printing_device(request, e2e_db, monkeypatch, carbon_counters):
     provider = request.param
     if provider is PrinterProvider.ELEGOO_CENTAURI:
         sim = PrintSim(total_mm=1000, total_seconds=61, print_seconds=61)
-        server = start_cc1_server(sim, print_counters=carbon_counters)
+        server = start_cc1_server(sim, print_info=carbon_counters)
         request.addfinalizer(server.stop)
         monkeypatch.setattr(pycentauri_client, "WS_PORT", server.port)
         printer = build_printer(
@@ -415,7 +415,7 @@ class TestPrinterTelemetry:
         before = await api.get("/api/v1/fleet/summary", headers=superuser_headers)
         assert before.json()["printers"][0]["remaining_minutes"] == 2
 
-        del carbon_counters["TotalTicks"]
+        carbon_counters["TotalTicks"] = 0
         await _poll(hub, printing_device)
 
         summary = await api.get("/api/v1/fleet/summary", headers=superuser_headers)

@@ -6,6 +6,7 @@ import asyncio
 
 import pycentauri.client as pycentauri_client
 import pytest
+from websockets.asyncio.client import connect
 
 from app.db.models import PrinterProvider
 from app.modules.printing.elegoo_centauri import ElegooCentauriClient
@@ -30,22 +31,11 @@ REGISTRY = build_provider_registry()
 
 class TestQueryStatus:
     @pytest.mark.asyncio
-    async def test_carbon_2_clears_missing_live_statistics(self) -> None:
+    async def test_carbon_2_clears_missing_live_statistics(self, monkeypatch) -> None:
         sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
         sim.start(REMOTE)
-        broker = SimulatedCC2Broker(sim)
-
-        async def connect(enable_control: bool):
-            return await broker.connect("192.0.2.10", enable_control=enable_control)
-
-        provider = ElegooCentauriProvider(
-            ElegooCentauriClient(
-                "192.0.2.10",
-                model="elegoo_centauri_carbon_2",
-                access_code="mock",
-                connector=connect,
-            )
-        )
+        SimulatedCC2Broker(sim).install(monkeypatch)
+        provider = _carbon_2()
 
         status = status_from_reply(await provider.query_status())
 
@@ -100,17 +90,20 @@ class TestStart:
         asyncio.run(_run())
 
 
-def _provider(
-    sim: PrintSim, *, model: str = "elegoo_centauri_carbon", **connector_kwargs
-):
+def _provider(sim: PrintSim, **connector_kwargs):
     connector, connection = make_connector(sim, **connector_kwargs)
     client = ElegooCentauriClient(
-        "192.0.2.10",
-        model=model,
-        access_code=connector_kwargs.get("given_access_code"),
-        connector=connector,
+        "192.0.2.10", model="elegoo_centauri_carbon", connector=connector
     )
     return ElegooCentauriProvider(client), connection
+
+
+def _carbon_2(*, access_code: str = "mock") -> ElegooCentauriProvider:
+    return ElegooCentauriProvider(
+        ElegooCentauriClient(
+            "192.0.2.10", model="elegoo_centauri_carbon_2", access_code=access_code
+        )
+    )
 
 
 async def _wait_state(provider, state: str, *, timeout: float = 10.0) -> None:
@@ -141,21 +134,51 @@ class TestConnect:
 
 
 class TestRaises:
-    def test_carbon2_invalid_access_code_raises_authentication_error(self) -> None:
+    @pytest.mark.asyncio
+    async def test_a_wrong_access_code_is_an_authentication_error(
+        self, monkeypatch
+    ) -> None:
         sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
-        provider, _connection = _provider(
-            sim,
-            model="elegoo_centauri_carbon_2",
-            expected_access_code="correct-code",
-            given_access_code="wrong-code",
+        SimulatedCC2Broker(sim, access_code="right-code").install(monkeypatch)
+
+        with pytest.raises(ProviderError) as error:
+            await _carbon_2(access_code="wrong-code").query_status()
+
+        assert error.value.code == "provider_authentication_failed"
+
+    @pytest.mark.asyncio
+    async def test_a_carbon_2_with_too_many_clients_is_a_connection_error(
+        self, monkeypatch
+    ) -> None:
+        sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+        broker = SimulatedCC2Broker(sim, full=True)
+        broker.install(monkeypatch)
+
+        with pytest.raises(ProviderError, match="too many clients") as error:
+            await _carbon_2().start(REMOTE)
+
+        assert error.value.code == "provider_transport_error"
+        assert broker.starts == []
+        assert broker.sessions == []
+
+    @pytest.mark.asyncio
+    async def test_a_carbon_with_too_many_clients_is_a_connection_error(
+        self, monkeypatch
+    ) -> None:
+        sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+        running = start_cc1_server(sim, max_clients=1)
+        monkeypatch.setattr(pycentauri_client, "WS_PORT", running.port)
+        provider = ElegooCentauriProvider(
+            ElegooCentauriClient("127.0.0.1", model="elegoo_centauri_carbon")
         )
+        try:
+            async with connect(f"ws://127.0.0.1:{running.port}/websocket"):
+                with pytest.raises(ProviderError) as error:
+                    await provider.query_status()
+        finally:
+            running.stop()
 
-        async def _run() -> None:
-            with pytest.raises(ProviderError) as exc_info:
-                await provider.query_status()
-            assert exc_info.value.code == "provider_authentication_failed"
-
-        asyncio.run(_run())
+        assert error.value.code == "provider_transport_error"
 
     def test_network_drop_mid_print_raises_transport_error(self) -> None:
         sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)

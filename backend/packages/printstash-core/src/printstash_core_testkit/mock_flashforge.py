@@ -2,6 +2,9 @@
 
 ``start_answer`` lets it take uploads and starts: it can print the file, refuse
 the start, or accept it with success and do nothing, as some firmware does.
+``/control`` answers every job command with success, and the state follows in
+later readings. ``cancelled_state`` is where a cancelled print ends: a Creator 5
+Pro stays at ``cancel``, and other firmware is described as returning to ``ready``.
 """
 
 import argparse
@@ -22,6 +25,14 @@ class StartAnswer(StrEnum):
     PRINTS = "prints"
     IGNORES = "ignores"
     REFUSES = "refuses"
+
+
+_JOB_STATES = {
+    "pause": ("pausing", "pause"),
+    "continue": ("printing",),
+    "cancel": ("canceling",),
+}
+_ACTIVE = frozenset({"heating", "printing", "pausing", "pause", "canceling"})
 
 
 def _printing() -> dict[str, object]:
@@ -51,6 +62,8 @@ class FlashForgeDevice:
     start_answer: StartAnswer | None = None
     files: dict[str, bytes] = field(default_factory=dict)
     starts: list[str] = field(default_factory=list)
+    cancelled_state: Literal["cancel", "ready"] = "cancel"
+    _next_states: list[str] = field(default_factory=list)
 
     def advance(self) -> bool:
         if not self.upcoming:
@@ -61,11 +74,23 @@ class FlashForgeDevice:
     def start(self, name: str) -> int:
         """The code of the reply to one start; zero accepts it."""
         self.starts.append(name)
+        if self.detail["status"] in _ACTIVE:
+            return 2
         if self.start_answer is StartAnswer.REFUSES or name not in self.files:
             return 3
         if self.start_answer is StartAnswer.PRINTS:
             self.detail = {"status": "heating", "printFileName": name}
         return 0
+
+    def control(self, action: str) -> None:
+        self._next_states = list(_JOB_STATES[action])
+        if action == "cancel":
+            self._next_states.append(self.cancelled_state)
+
+    def read(self) -> dict[str, object]:
+        if self._next_states:
+            self.detail["status"] = self._next_states.pop(0)
+        return self.detail.copy()
 
 
 def create_app(trace: str = "5m") -> tuple[FastAPI, FlashForgeDevice]:
@@ -92,7 +117,7 @@ def create_app(trace: str = "5m") -> tuple[FastAPI, FlashForgeDevice]:
     async def state(
         status: Literal["ready", "printing", "paused", "completed", "cancel"],
     ) -> dict[str, str]:
-        device.detail["status"] = status
+        device.detail["status"] = "pause" if status == "paused" else status
         return {"status": status}
 
     @app.post("/detail")
@@ -103,7 +128,7 @@ def create_app(trace: str = "5m") -> tuple[FastAPI, FlashForgeDevice]:
             "checkCode": device.check_code,
         }:
             return {"code": 1, "message": "Access code is different"}
-        return {"code": 0, "message": "Success", "detail": device.detail.copy()}
+        return {"code": 0, "message": "Success", "detail": device.read()}
 
     @app.post("/uploadGcode")
     async def upload(request: Request) -> dict[str, int]:
@@ -127,6 +152,15 @@ def create_app(trace: str = "5m") -> tuple[FastAPI, FlashForgeDevice]:
         if not _paired(body) or device.start_answer is None:
             return {"code": 1}
         return {"code": device.start(body["fileName"])}
+
+    @app.post("/control")
+    async def control(request: Request) -> dict[str, int]:
+        body = await request.json()
+        if not _paired(body):
+            return {"code": 1}
+        if body["payload"]["cmd"] == "jobCtl_cmd":
+            device.control(body["payload"]["args"]["action"])
+        return {"code": 0}
 
     return app, device
 

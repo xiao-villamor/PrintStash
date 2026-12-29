@@ -86,7 +86,7 @@ class TestFlashForge:
         assert printer["current_job_name"] == "cube.3mf"
         assert printer["remaining_minutes"] == 2
 
-        device.detail["status"] = "paused"
+        device.detail["status"] = "pause"
         paused = await observed_job(api, superuser_headers, printer_id, "paused")
         assert paused["id"] == printing["id"]
         fleet = await read(api, superuser_headers, "fleet/summary")

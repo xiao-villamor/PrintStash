@@ -18,6 +18,7 @@ import socket
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import httpx
 import printstash_core.printers.elegoo_centauri as elegoo_client
@@ -26,7 +27,7 @@ import pycentauri.client as carbon_transport
 import pycentauri.upload as upload_transport
 import pytest
 from fastapi import FastAPI
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.db.models import (
     Printer,
@@ -45,6 +46,7 @@ from app.modules.printing.printer_provider import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.mock_centauri import (
+    CC1_LEVELLING,
     FirstPush,
     SimulatedCC2Broker,
     StartFault,
@@ -79,6 +81,7 @@ class Centauri:
     starts: list[str]
     after_upload: list[Callable[[], None]] = field(default_factory=list)
     after_answer: list[Callable[[], None]] = field(default_factory=list)
+    print_info: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         registry = build_provider_registry()
@@ -99,12 +102,16 @@ class Centauri:
 
     async def observe(self, status: PrinterStatus) -> None:
         """Run the shipped hub worker until it stores the reported status."""
+        await self.watch(lambda: self._status() == status)
+
+    async def watch(self, done: Callable[[], bool]) -> None:
+        """Run the shipped hub worker until it has stored what ``done`` reads."""
         stop = asyncio.Event()
         hub = PrinterHub(provider_builder=self._provider)
         worker = asyncio.create_task(hub._run_printer(self.printer_id, stop))
         try:
             async with asyncio.timeout(10):
-                while self._status() != status:
+                while not done():
                     await asyncio.sleep(0.02)
         finally:
             stop.set()
@@ -136,6 +143,7 @@ def centauri(
     monkeypatch.setattr(cc2_transport, "CONTROL_TIMEOUT_S", REPLY_TIMEOUT_S)
     after_upload: list[Callable[[], None]] = []
     after_answer: list[Callable[[], None]] = []
+    print_info: dict[str, object] = {}
     storage = FastAPI()
 
     @storage.api_route("/{path:path}", methods=["POST", "PUT"])
@@ -166,15 +174,12 @@ def centauri(
                 start_faults=faults,
                 after_answer=after_answer,
                 first_push=first_push,
+                print_info=print_info,
             )
             stack.callback(carbon.stop)
             monkeypatch.setattr(carbon_transport, "WS_PORT", carbon.port)
             broker = SimulatedCC2Broker(sim, start_faults=faults)
-
-            async def connect(host: str, *, enable_control: bool = False, **_auth):
-                return await broker.connect(host, enable_control=enable_control)
-
-            monkeypatch.setattr(cc2_transport.CC2Printer, "connect", connect)
+            broker.install(monkeypatch)
 
             printer = build_printer(
                 e2e_db,
@@ -208,6 +213,7 @@ def centauri(
                 starts={CARBON: carbon.starts, CARBON_2: broker.starts}[variant],
                 after_upload=after_upload,
                 after_answer=after_answer,
+                print_info=print_info,
             )
 
         yield begin
@@ -283,6 +289,24 @@ class TestQueuedStart:
 
         assert printer.starts == ["standby"]
         assert printer.job().state == PrintJobState.STARTED
+
+    @pytest.mark.asyncio
+    async def test_a_levelled_start_keeps_its_job(self, centauri, e2e_db) -> None:
+        """A Carbon levels the bed for about eight minutes before it names the file."""
+        printer = await centauri(CARBON)
+        await printer.dispatch()
+        printer.print_info.update(CC1_LEVELLING)
+        await printer.observe(PrinterStatus.PRINTING)
+        assert printer.job().state == PrintJobState.STARTED
+
+        job = printer.job()
+        job.start_requested_at -= timedelta(minutes=8)
+        e2e_db.commit()
+        printer.print_info.clear()
+        await printer.watch(lambda: printer.job().state != PrintJobState.STARTED)
+
+        assert e2e_db.exec(select(PrintJob)).all() == [printer.job()]
+        assert printer.job().state == PrintJobState.PRINTING
 
     @pytest.mark.asyncio
     async def test_an_unsatisfactory_carbon_ack_holds_the_printer(

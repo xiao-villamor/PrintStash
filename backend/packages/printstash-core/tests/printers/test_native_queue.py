@@ -345,3 +345,15 @@ class TestNativeQueue:
             FLASH, "enabled", transport=httpx.MockTransport(answer)
         ).pause()
         assert not list(states)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("end", ["cancel", "ready"])
+    async def test_confirms_a_flashforge_cancel_however_it_ends(self, monkeypatch, end):
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        device = AcceptingFlashForge(
+            ("printing", "part.gcode"), ("canceling", "part.gcode"), (end, "")
+        )
+
+        await device.queue().cancel()
+
+        assert not device.readings

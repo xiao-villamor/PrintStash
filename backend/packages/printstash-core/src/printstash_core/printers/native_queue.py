@@ -253,13 +253,13 @@ async def _flashforge(
     if action is _Action.START:
         await _flashforge_printing(client, name)
         return
-    target = {
-        _Action.PAUSE: "paused",
-        _Action.RESUME: "printing",
-        _Action.CANCEL: "cancelled",
+    reached = {
+        _Action.PAUSE: {"paused"},
+        _Action.RESUME: {"printing"},
+        _Action.CANCEL: {"cancelled", "standby"},
     }[action]
     async with asyncio.timeout(10):
-        while (await client.query_snapshot()).state != target:
+        while (await client.query_snapshot()).state not in reached:
             await asyncio.sleep(_POLL_S)
 
 
