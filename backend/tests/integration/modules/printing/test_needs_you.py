@@ -366,26 +366,38 @@ class TestPaused:
         assert notices() == [{"need": "paused", "cause": None}]
 
     @pytest.mark.parametrize(
-        ("variant", "code", "cause"),
+        ("variant", "code", "fault", "cause"),
         [
             pytest.param(
-                "elegoo_centauri_carbon_2", "1211", "the filament ran out", id="known"
+                "elegoo_centauri_carbon_2",
+                "1211",
+                "filament_runout",
+                "the filament ran out",
+                id="known",
             ),
-            pytest.param("elegoo_centauri_carbon_2", "1299", None, id="unknown"),
+            pytest.param("elegoo_centauri_carbon_2", "1299", None, None, id="unknown"),
             pytest.param(
-                "elegoo_centauri_carbon", "1", "the print file is damaged", id="carbon"
+                "elegoo_centauri_carbon",
+                "1",
+                "file_damaged",
+                "the print file is damaged",
+                id="carbon",
             ),
-            pytest.param("elegoo_centauri_carbon", "1211", None, id="other-model"),
+            pytest.param(
+                "elegoo_centauri_carbon", "1211", None, None, id="other-model"
+            ),
         ],
     )
     def test_a_stopped_elegoo_names_its_fault(
-        self, hub, start_on, notices, variant, code, cause
+        self, hub, start_on, notices, variant, code, fault, cause
     ) -> None:
         elegoo = start_on(PrinterProvider.ELEGOO_CENTAURI, variant)
 
         hub._sync_active_job_db(elegoo.id, "paused", FILE, 0.4, {"message": code})
 
-        assert notices() == [{"need": "paused", "cause": cause, "fault_code": code}]
+        assert notices() == [
+            {"need": "paused", "cause": cause, "fault": fault, "fault_code": code}
+        ]
 
     def test_a_fault_an_elegoo_lists_does_not_explain_a_pause_sent_by_printstash(
         self, hub, start_on, notices
@@ -402,12 +414,24 @@ class TestPaused:
         [
             pytest.param(
                 PrintStage.PAUSED_NO_FLOW,
-                [{"need": "paused", "cause": "no filament flows"}],
+                [
+                    {
+                        "need": "paused",
+                        "cause": "no filament flows",
+                        "stage": "paused_no_flow",
+                    }
+                ],
                 id="flow-sensor",
             ),
             pytest.param(
                 PrintStage.PAUSED_BY_PRINTER,
-                [{"need": "paused", "cause": "the printer paused it by itself"}],
+                [
+                    {
+                        "need": "paused",
+                        "cause": "the printer paused it by itself",
+                        "stage": "paused_by_printer",
+                    }
+                ],
                 id="printer",
             ),
             pytest.param(
