@@ -197,14 +197,26 @@ as an advisory only.
   manual feed. It supplies no material, color or automatic spool selection.
   The material-state API exposes this number as `external_spool_id` and
   reports the physical state as `unknown`, including for older observations.
-- Moonraker on a QIDI printer with one QIDI Box reports whether each of the
-  four Box slots holds a spool. The Box must be online, otherwise its slots
-  read as unknown. When FilaMan records a spool number for a loaded slot in
-  `save_variables` (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that
-  number as an unverified reference: FilaMan may use a different inventory. The API
-  reports it as `external_spool_id`. A Box slot reports no material or color.
-  It plays no part in compatibility checks, routing or spool selection, and
-  it is not mapped to a slicer tool. Other Box layouts report no slots.
+- Moonraker on a QIDI printer reports the slots of up to four QIDI Boxes. A slot
+  reads as loaded or empty when the Box and its filament switch agree, and as
+  unknown when they differ or the Box is offline. A loaded slot shows the
+  material, brand and color saved on the printer. Older firmware saves numbers,
+  which PrintStash looks up in the printer's own filament list
+  (`officiall_filas_list.cfg`); without that list they stay unknown. The external
+  spool appears with what was entered on the printer and an unknown state. When
+  FilaMan records a spool number for a slot of the first Box in `save_variables`
+  (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that number as an
+  unverified reference: FilaMan may use a different inventory. The API reports it
+  as `external_spool_id`.
+- Moonraker on a printer with Happy Hare reports each gate, with its material,
+  brand and color. An Anycubic ACE under Rinkhals publishes the same report and
+  appears the same way, as a **Multi-material unit**. A gate reads as unknown
+  when Happy Hare doesn't know its state. The report doesn't say whether a sensor
+  or a person set it. The spool number appears, unverified, only when Happy Hare
+  uses Spoolman.
+- Moonraker on a Snapmaker U1 reports the spool of each toolhead, with its
+  material, brand and color. A toolhead that no sensor confirms and that has no
+  official tag shows **No sensor reading**.
 - Moonraker on a Creality K2 with a CFS reports the slots of each connected
   unit as **CFS 1** to **CFS 4**, slots A to D. A slot reads as loaded when
   the CFS reports an RFID tag or an untagged spool. It then shows the material
@@ -217,6 +229,12 @@ as an advisory only.
   does not keep the CFS serial number or RFID data, and does not show the
   external spool holder. This reader follows a K2 capture and has not yet been
   tried against a live printer.
+- The slots of a QIDI Box, a Happy Hare or ACE unit and a Snapmaker U1 play no
+  part in compatibility checks, routing or spool selection, and aren't mapped to
+  a slicer tool. A report PrintStash cannot read leaves the last slots marked as
+  stale. PrintStash reads up to 64 slots and changes nothing on the printer.
+  These readers follow the published interfaces and have not been tried on a
+  printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 **Prepare print** lists the filaments the print needs beside the slots of the
@@ -230,7 +248,7 @@ mark which filaments it uses lists every filament set up in the slicer.
 | No message | A slot holds the material, or the printer reports no slots. |
 | Different color | A slot holds the material, but every report of it names another color. |
 | Not found | At least one slot names its material and none matches, or every slot is empty. |
-| Not confirmed | No slot names its material, as with a QIDI Box, or the report is out of date. |
+| Not confirmed | No slot names its material, or the report is out of date. |
 
 The list follows the printer while the dialog is open. It is a reading aid: it
 doesn't choose a slot, change the print or stop it. The compatibility check

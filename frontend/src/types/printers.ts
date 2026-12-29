@@ -709,7 +709,7 @@ export interface MaterialSlotRead {
   material_type: string | null;
   material_brand: string | null;
   color_hex: string | null;
-  /** A Moonraker, station or FilaMan reference with unverified inventory identity. */
+  /** A Moonraker or FilaMan reference with unverified inventory identity. */
   external_spool_id?: number | null;
   spool_id: number | null;
   spool_name: string | null;

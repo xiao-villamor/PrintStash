@@ -74,6 +74,11 @@ PrintStash shows them and cannot direct them, so no compatibility, routing or
 start decision reads their slots.
 """
 _DISPLAY_ONLY_SOURCES = STATION_SOURCES | {MaterialSource.MOONRAKER_SPOOLMAN}
+"""Sources whose spool number points into an inventory PrintStash cannot identify.
+
+Legacy Moonraker rows may still contain fields joined by such a number, so only
+a station's own description of its slots is shown.
+"""
 
 
 def _provider_stale(provider_current: bool, observed_at: datetime | None) -> bool:
@@ -223,12 +228,8 @@ def _material_state(snapshot: Sequence[Row]) -> PrinterMaterialStateRead:
     ]
     slots: list[MaterialSlotRead] = []
     for row in visible:
-        # Legacy Moonraker rows may still contain fields joined by an unverified
-        # number. The number remains a reference in the reporting printer's feed.
-        # A station describes its own slots, but its spool number is likewise
-        # only a reference into an inventory PrintStash cannot identify.
         tracked = row.source == MaterialSource.MOONRAKER_SPOOLMAN
-        external = tracked or row.source in STATION_SOURCES
+        external = row.source in _DISPLAY_ONLY_SOURCES
         number = row.spool_id
         slots.append(
             MaterialSlotRead(
