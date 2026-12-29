@@ -313,6 +313,7 @@ class FleetPrinterBoardRead(BaseModel):
     next_priority: JobPriority | None = None
     drain_mode: bool = False
     maintenance: bool = False
+    failure_suspected: bool = False
     pending_operator_release: bool = False
 
 
@@ -327,6 +328,7 @@ class FleetSummary(BaseModel):
 
 
 class FleetAttentionKind(StrEnum):
+    FAILURE_SUSPECTED = "failure_suspected"
     DISPATCH_OUTCOME_UNKNOWN = UNKNOWN_DISPATCH_CODE
     PAUSED = "paused"
     ERROR = "error"

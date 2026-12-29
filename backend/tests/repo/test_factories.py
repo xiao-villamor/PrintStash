@@ -62,6 +62,8 @@ from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
 from app.modules.printing import cameras, print_photos
+from app.modules.printing.failure_alerts.alerts import open_alerts
+from app.modules.printing.failure_alerts.watches import WatchSource
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests import factories
 from tests.factories.library_scale import build_library_at_scale
@@ -109,6 +111,25 @@ class TestGeneratedIdentities:
         factories.grant_camera_role(db_session, viewer, printer)
 
         cameras.require_view(db_session, viewer, printer.id)
+
+    def test_failure_alert_builders_describe_a_watched_print(self, db_session):
+        printer = factories.build_printer(db_session)
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        factories.build_failure_detector(db_session)
+        factories.build_failure_settings(db_session, printer)
+        factories.build_failure_watch(db_session, job, due=False)
+
+        alert = factories.build_failure_alert(db_session, job)
+
+        source = WatchSource()
+        assert source.pending(db_session, now=utcnow(), limit=1) == []
+        assert source.next_due(db_session, now=utcnow()) is not None
+        assert open_alerts(db_session) == [(alert, job)]
 
     def test_search_dependency_builder_tracks_removed_sources(self, db_session):
         from app.db.projections import ContentSource

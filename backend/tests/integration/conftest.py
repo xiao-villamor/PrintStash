@@ -48,6 +48,10 @@ from tests.factories.protocols import (
     MakeDocument,
     MakeEmbeddingSpace,
     MakeExternalLibrary,
+    MakeFailureAlert,
+    MakeFailureDetector,
+    MakeFailureSettings,
+    MakeFailureWatch,
     MakeFilamentProfile,
     MakeFile,
     MakeGeometryFingerprint,
@@ -275,6 +279,30 @@ def make_printer_file(db_session: Session) -> MakePrinterFile:
 def make_print_job(db_session: Session) -> MakePrintJob:
     """A print job for an artifact; its model is derived from the artifact."""
     return _bound(factories.build_print_job, db_session)
+
+
+@pytest.fixture
+def make_failure_detector(db_session: Session) -> MakeFailureDetector:
+    """The vault's failure detector, at an address that does not resolve."""
+    return _bound(factories.build_failure_detector, db_session)
+
+
+@pytest.fixture
+def make_failure_settings(db_session: Session) -> MakeFailureSettings:
+    """The failure-alert switch of a printer."""
+    return _bound(factories.build_failure_settings, db_session)
+
+
+@pytest.fixture
+def make_failure_watch(db_session: Session) -> MakeFailureWatch:
+    """What has been seen so far of one watched print."""
+    return _bound(factories.build_failure_watch, db_session)
+
+
+@pytest.fixture
+def make_failure_alert(db_session: Session) -> MakeFailureAlert:
+    """An open alert about a print."""
+    return _bound(factories.build_failure_alert, db_session)
 
 
 @pytest.fixture
@@ -579,6 +607,10 @@ __all__ = [
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
     "GrantCameraRole",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
     "MakePrintJob",
     "MakePrintPhoto",
     "MakePrinterCamera",
@@ -634,6 +666,10 @@ __all__ = [
     "make_owned_storage_object",
     "make_storage_publication_locator",
     "grant_camera_role",
+    "make_failure_alert",
+    "make_failure_detector",
+    "make_failure_settings",
+    "make_failure_watch",
     "make_print_job",
     "make_print_photo",
     "make_printer_camera",

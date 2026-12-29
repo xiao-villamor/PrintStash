@@ -127,6 +127,10 @@ from .expense_catalog import ExpenseItem as ExpenseItem
 from .expense_catalog import ExpensePeriod as ExpensePeriod
 from .expense_catalog import ExpensePeriodLine as ExpensePeriodLine
 from .expense_catalog import ExpenseVersion as ExpenseVersion
+from .failure_alerts import FailureDetector as FailureDetector
+from .failure_alerts import PrinterFailureSettings as PrinterFailureSettings
+from .failure_alerts import PrintFailureAlert as PrintFailureAlert
+from .failure_alerts import PrintFailureWatch as PrintFailureWatch
 from .home import HomeLayout as HomeLayout
 from .identity import (
     ApiKey as ApiKey,

@@ -38,6 +38,7 @@ from app.db.models import (
     DocumentKind,
     EmbeddingSpace,
     ExternalLibrary,
+    FailureDetector,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -73,12 +74,15 @@ from app.db.models import (
     OwnedStorageObject,
     PassageVector,
     Printer,
+    PrinterFailureSettings,
     PrinterFile,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterProfile,
     PrinterProvider,
     PrinterStatus,
+    PrintFailureAlert,
+    PrintFailureWatch,
     PrintJob,
     PrintJobState,
     PrintPhoto,
@@ -118,6 +122,7 @@ from app.db.models.cameras import (
     PrinterCamera,
     PrinterCameraPermission,
 )
+from app.db.models.failure_alerts import FailureSensitivity
 from app.db.models.search import (
     SearchDependency,
     SearchPassage,
@@ -311,6 +316,30 @@ class MakePrintPhoto(Protocol):
         kind: PrintPhotoKind = ...,
         **overrides: Any,
     ) -> PrintPhoto: ...
+
+
+class MakeFailureDetector(Protocol):
+    def __call__(self, **overrides: Any) -> FailureDetector: ...
+
+
+class MakeFailureSettings(Protocol):
+    def __call__(
+        self,
+        printer: Printer,
+        *,
+        enabled: bool = ...,
+        sensitivity: FailureSensitivity = ...,
+    ) -> PrinterFailureSettings: ...
+
+
+class MakeFailureWatch(Protocol):
+    def __call__(
+        self, job: PrintJob, *, due: bool = ..., **overrides: Any
+    ) -> PrintFailureWatch: ...
+
+
+class MakeFailureAlert(Protocol):
+    def __call__(self, job: PrintJob, **overrides: Any) -> PrintFailureAlert: ...
 
 
 class MakePrinterCamera(Protocol):
@@ -578,6 +607,10 @@ __all__ = [
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
     "GrantCameraRole",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
     "MakePrintJob",
     "MakePrintPhoto",
     "MakePrinterCamera",

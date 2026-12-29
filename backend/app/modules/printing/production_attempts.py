@@ -38,6 +38,7 @@ from app.modules.printing import spool_receipts, spool_reservations
 from app.modules.printing.energy import sampling
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
+from app.modules.printing.failure_alerts import watches as failure_watches
 from app.modules.printing.feed_assignments import selections_for_jobs
 from app.modules.printing.print_spools import ReportedSpool, spools_for_jobs
 
@@ -140,6 +141,7 @@ def record(
             "manual",
         }:
             sampling.request(session, job.printer_id)
+            failure_watches.print_changed(session, job.printer_id)
     if state_changed or previous_material != attempt.gcode_material_evidence:
         settlement_jobs.request(session, attempt)
     if terminal_usage and job.spool_selection_target is not None:

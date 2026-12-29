@@ -29,6 +29,7 @@ _EVENT_LABELS: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_COMPLETED: "Print completed",
     NotificationEventType.PRINT_FAILED: "Print failed",
     NotificationEventType.PRINT_CANCELLED: "Print cancelled",
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: "Print may be failing",
     NotificationEventType.PRINTER_OFFLINE: "Printer offline",
     NotificationEventType.STORAGE_REGRESSION: "Vault audit found new issues",
     NotificationEventType.STORAGE_RECOVERY: "Vault audit recovery verified",
@@ -43,18 +44,21 @@ _EVENT_COLORS: dict[NotificationEventType, int] = {
     NotificationEventType.PRINT_COMPLETED: 0x2ECC71,
     NotificationEventType.PRINT_FAILED: 0xE74C3C,
     NotificationEventType.PRINT_CANCELLED: 0xF39C12,
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: 0xF39C12,
     NotificationEventType.PRINTER_OFFLINE: 0x95A5A6,
 }
 _EVENT_NTFY: dict[NotificationEventType, tuple[str, str]] = {
     NotificationEventType.PRINT_COMPLETED: ("default", "white_check_mark"),
     NotificationEventType.PRINT_FAILED: ("high", "x"),
     NotificationEventType.PRINT_CANCELLED: ("default", "warning"),
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: ("high", "warning"),
     NotificationEventType.PRINTER_OFFLINE: ("high", "satellite"),
 }
 _EVENT_EMOJI: dict[NotificationEventType, str] = {
     NotificationEventType.PRINT_COMPLETED: "✅",
     NotificationEventType.PRINT_FAILED: "❌",
     NotificationEventType.PRINT_CANCELLED: "⚠️",
+    NotificationEventType.PRINT_FAILURE_SUSPECTED: "⚠️",
     NotificationEventType.PRINTER_OFFLINE: "📡",
 }
 

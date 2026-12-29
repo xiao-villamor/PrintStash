@@ -96,6 +96,7 @@ class TestNotificationEventType:
             "print_completed",
             "print_failed",
             "print_cancelled",
+            "print_failure_suspected",
             "printer_offline",
             "storage_regression",
             "storage_recovery",
@@ -161,6 +162,7 @@ class TestEventLabel:
             ("print_completed", "Print completed"),
             ("print_failed", "Print failed"),
             ("print_cancelled", "Print cancelled"),
+            ("print_failure_suspected", "Print may be failing"),
             ("printer_offline", "Printer offline"),
         ],
     )
@@ -291,6 +293,7 @@ class TestRenderDiscord:
             ("print_completed", 0x2ECC71),
             ("print_failed", 0xE74C3C),
             ("print_cancelled", 0xF39C12),
+            ("print_failure_suspected", 0xF39C12),
             ("printer_offline", 0x95A5A6),
         ],
     )
@@ -446,6 +449,7 @@ class TestRenderNtfy:
             ("print_completed", "default", "white_check_mark"),
             ("print_failed", "high", "x"),
             ("print_cancelled", "default", "warning"),
+            ("print_failure_suspected", "high", "warning"),
             ("printer_offline", "high", "satellite"),
         ],
     )

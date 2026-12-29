@@ -11053,6 +11053,19 @@
         "title": "DesignVersionUpdate",
         "type": "object"
       },
+      "DetectorProblem": {
+        "description": "Why the detector gave no answer about a photo.",
+        "enum": [
+          "address_not_allowed",
+          "unreachable",
+          "timeout",
+          "unauthorized",
+          "photo_unreachable",
+          "unexpected_answer"
+        ],
+        "title": "DetectorProblem",
+        "type": "string"
+      },
       "DeviceInfo": {
         "additionalProperties": false,
         "properties": {
@@ -13082,6 +13095,140 @@
         "title": "FailureCausesPanel",
         "type": "object"
       },
+      "FailureDetectorRead": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "has_access_token": {
+            "title": "Has Access Token",
+            "type": "boolean"
+          },
+          "photo_base_url": {
+            "title": "Photo Base Url",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "photo_base_url",
+          "has_access_token",
+          "problem",
+          "checked_at"
+        ],
+        "title": "FailureDetectorRead",
+        "type": "object"
+      },
+      "FailureDetectorState": {
+        "properties": {
+          "detector": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureDetectorRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          }
+        },
+        "required": [
+          "detector",
+          "public_url"
+        ],
+        "title": "FailureDetectorState",
+        "type": "object"
+      },
+      "FailureDetectorTest": {
+        "properties": {
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "problem"
+        ],
+        "title": "FailureDetectorTest",
+        "type": "object"
+      },
+      "FailureDetectorWrite": {
+        "additionalProperties": false,
+        "description": "Omit ``access_token`` to keep the saved one; ``null`` removes it.",
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Token"
+          },
+          "photo_base_url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Photo Base Url",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "photo_base_url"
+        ],
+        "title": "FailureDetectorWrite",
+        "type": "object"
+      },
       "FailureDomainDeclarationInput": {
         "additionalProperties": false,
         "properties": {
@@ -13098,6 +13245,31 @@
         ],
         "title": "FailureDomainDeclarationInput",
         "type": "object"
+      },
+      "FailureSensitivity": {
+        "enum": [
+          "low",
+          "normal",
+          "high"
+        ],
+        "title": "FailureSensitivity",
+        "type": "string"
+      },
+      "FailureWatchStatus": {
+        "enum": [
+          "not_configured",
+          "off",
+          "idle",
+          "starting",
+          "watching",
+          "paused",
+          "no_camera",
+          "camera_unavailable",
+          "detector_unavailable",
+          "delayed"
+        ],
+        "title": "FailureWatchStatus",
+        "type": "string"
       },
       "FeedAssignmentRead": {
         "properties": {
@@ -14088,6 +14260,7 @@
       },
       "FleetAttentionKind": {
         "enum": [
+          "failure_suspected",
           "dispatch_outcome_unknown",
           "paused",
           "error",
@@ -14482,6 +14655,11 @@
           "drain_mode": {
             "default": false,
             "title": "Drain Mode",
+            "type": "boolean"
+          },
+          "failure_suspected": {
+            "default": false,
+            "title": "Failure Suspected",
             "type": "boolean"
           },
           "group": {
@@ -17391,6 +17569,7 @@
           "notifications.retention",
           "printing.dispatch",
           "printing.history_sync",
+          "printing.failure_watch",
           "printing.energy_retention",
           "printing.energy",
           "printing.settle",
@@ -29631,6 +29810,43 @@
         "title": "PrintDataCoverageRead",
         "type": "object"
       },
+      "PrintFailureAlertRead": {
+        "description": "``photo_id`` is null without a photo or without access to the camera.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "photo_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Id"
+          },
+          "raised_at": {
+            "format": "date-time",
+            "title": "Raised At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "raised_at",
+          "photo_id"
+        ],
+        "title": "PrintFailureAlertRead",
+        "type": "object"
+      },
       "PrintFailureCategoryEdit": {
         "additionalProperties": false,
         "properties": {
@@ -31846,6 +32062,69 @@
           "extra_per_hour"
         ],
         "title": "PrinterExpenses",
+        "type": "object"
+      },
+      "PrinterFailureAlertsRead": {
+        "properties": {
+          "alert": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintFailureAlertRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "sensitivity": {
+            "$ref": "#/components/schemas/FailureSensitivity"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FailureWatchStatus"
+          }
+        },
+        "required": [
+          "enabled",
+          "sensitivity",
+          "status",
+          "checked_at",
+          "alert"
+        ],
+        "title": "PrinterFailureAlertsRead",
+        "type": "object"
+      },
+      "PrinterFailureAlertsWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "sensitivity": {
+            "$ref": "#/components/schemas/FailureSensitivity"
+          }
+        },
+        "required": [
+          "enabled",
+          "sensitivity"
+        ],
+        "title": "PrinterFailureAlertsWrite",
         "type": "object"
       },
       "PrinterFailuresRead": {
@@ -58778,6 +59057,175 @@
         ]
       }
     },
+    "/api/v1/failure-detector": {
+      "delete": {
+        "operationId": "remove_failure_detector_api_v1_failure_detector_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove Failure Detector",
+        "tags": [
+          "failure alerts"
+        ]
+      },
+      "get": {
+        "operationId": "read_failure_detector_api_v1_failure_detector_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureDetectorState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Failure Detector",
+        "tags": [
+          "failure alerts"
+        ]
+      },
+      "put": {
+        "operationId": "save_failure_detector_api_v1_failure_detector_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FailureDetectorWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureDetectorState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save Failure Detector",
+        "tags": [
+          "failure alerts"
+        ]
+      }
+    },
+    "/api/v1/failure-detector/photos/{token}": {
+      "get": {
+        "operationId": "take_detector_photo_api_v1_failure_detector_photos__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download one photo offered to the failure detector, once",
+        "tags": [
+          "failure alerts"
+        ]
+      }
+    },
+    "/api/v1/failure-detector/test": {
+      "post": {
+        "operationId": "test_failure_detector_api_v1_failure_detector_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FailureDetectorWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureDetectorTest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Test Failure Detector",
+        "tags": [
+          "failure alerts"
+        ]
+      }
+    },
     "/api/v1/filament-profiles": {
       "get": {
         "operationId": "list_filament_profiles_api_v1_filament_profiles_get",
@@ -78242,6 +78690,172 @@
         "summary": "Feed or retract filament",
         "tags": [
           "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/failure-alerts": {
+      "get": {
+        "operationId": "read_failure_alerts_api_v1_printers__printer_id__failure_alerts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterFailureAlertsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Failure Alerts",
+        "tags": [
+          "failure alerts"
+        ]
+      },
+      "put": {
+        "operationId": "configure_failure_alerts_api_v1_printers__printer_id__failure_alerts_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrinterFailureAlertsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterFailureAlertsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Configure Failure Alerts",
+        "tags": [
+          "failure alerts"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/failure-alerts/{alert_id}/dismiss": {
+      "post": {
+        "operationId": "dismiss_failure_alert_api_v1_printers__printer_id__failure_alerts__alert_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Alert Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterFailureAlertsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Dismiss Failure Alert",
+        "tags": [
+          "failure alerts"
         ]
       }
     },

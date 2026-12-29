@@ -34,6 +34,7 @@ from app.core import secrets
 from app.db.models import (
     ArtifactUploadSession,
     AuditLog,
+    FailureDetector,
     IngestRequest,
     McpOAuthKind,
     McpOAuthRecord,
@@ -175,6 +176,9 @@ def _rules() -> tuple[_Rule, ...]:
             EnergyCredential,
             (_Drop(("endpoint", "username", "token")),),
             _Named(lost.ENERGY_METER, energy_name),
+        ),
+        _Rule(
+            FailureDetector, (_cleared("access_token"),), _Named(lost.FAILURE_DETECTOR)
         ),
         _Rule(
             StorageConnection,

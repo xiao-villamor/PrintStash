@@ -20,6 +20,7 @@ from app.api.v1 import (
     energy_tariffs,
     expense_catalog,
     external_libraries,
+    failure_alerts,
     filaments,
     files,
     fleet,
@@ -106,6 +107,7 @@ api_router.include_router(print_photos.router)
 api_router.include_router(energy.router)
 api_router.include_router(energy_alerts.router)
 api_router.include_router(energy_tariffs.router)
+api_router.include_router(failure_alerts.router)
 api_router.include_router(expense_catalog.router)
 api_router.include_router(shipments.router)
 api_router.include_router(cost_lots.router)
