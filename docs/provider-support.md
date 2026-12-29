@@ -68,7 +68,9 @@ you added the printer. Other older jobs require a separate history import.
   printing. Creator 5 models can report four nozzle temperatures. A valid
   tool selection identifies the active nozzle. AD5X material slots share one
   nozzle. Negative chamber readings on Creator 5 are unavailable readings.
-- **Creality LAN** keeps the last reported fields across partial updates.
+- **Creality LAN** only reads. To send files and control a K2, K2 Pro or K2 Plus,
+  add it with the [Creality K2 family](#creality-k2-family) setup instead.
+  Creality LAN keeps the last reported fields across partial updates.
   At a new print, PrintStash can read one additional greeting to confirm
   counters omitted by the firmware. Print progress can fall after reaching
   100%. The printer's final state decides the outcome.
@@ -102,7 +104,8 @@ printer yet.
 Duet, Flashforge and Raise3D have no answer that identifies them without a login,
 so add them by hand. So is PrusaLink on a Raspberry Pi, whose login prompt does
 not name the program. A stock Creality printer that also runs Moonraker is offered
-as Moonraker.
+as Moonraker. A K2, K2 Pro or K2 Plus that also names its model on port `9999` is
+offered with the [Creality K2 family](#creality-k2-family) setup.
 
 ## Native LAN queues (beta)
 
@@ -715,6 +718,11 @@ While the printer has not answered a start, **Resolve** in the queue does not
 close the job, because a second print could then reach the same printer. If no
 answer arrives within 30 minutes, the job moves to **Recent** as uncertain.
 
+Rinkhals answers HTTP 400 when it stops waiting for an Anycubic printer to
+begin, and the print may still start. With the **Anycubic with Rinkhals** setup,
+a 400 after a start is therefore uncertain too. Every other Moonraker setup
+treats it as a refusal.
+
 Check the printer and its history. If the job still needs review, use
 **Resolve print outcome** in the queue’s **Recent** view and report
 **Printed** or **Did not print**. Check older transport failures before
@@ -835,7 +843,8 @@ Changes made directly on the printer may remain invisible until the next sync.
 
 The **Sovol SV08 family** (SV08 and SV08 MAX), **Sovol SV06 ACE family**
 (SV06 ACE and SV06 Plus ACE), **Sovol Zero**, **Snapmaker U1**, **RatRig
-with RatOS** and **Voron with Moonraker** presets use the same local API.
+with RatOS**, **Voron with Moonraker**, [**Creality K2 family**](#creality-k2-family),
+[**QIDI**](#qidi) and [**Anycubic with Rinkhals**](#anycubic-with-rinkhals) presets use the same local API.
 Enter the reachable Moonraker URL, typically `http://printer.local:7125`,
 and its API key if required. The ACE preset is specific to the ACE models.
 RatRig and Voron require an existing Moonraker installation.
@@ -917,6 +926,106 @@ the saved bytes by reading them back. If an external edit is detected, review
 the printer's version beside the draft. If a save cannot be confirmed, reread
 the printer file before retrying. Structured configuration reported by Moonraker
 is available under **Reported configuration**. Saving never restarts firmware.
+
+### Creality K2 family
+
+For the K2, K2 Pro and K2 Plus with stock firmware. Root access is not needed.
+Not tried on a printer.
+
+1. Choose **Creality K2 family** in **Printers → Add printer**.
+2. Enter `http://<printer IP>:7125`. If it does not answer, use port `4408`.
+   Port 80 is Creality's own server and does not work. After switching the
+   printer on, allow it two minutes to answer.
+3. Leave the API key blank.
+
+This setup reads the chamber and the part cooling fan under the names Creality's
+published configuration gives them. A reading the printer does not report stays
+blank. It does not ask for a Spoolman spool, because the stock firmware has no
+Spoolman component. If you added one, use **Moonraker / Klipper**.
+
+What does not work, or needs care:
+
+- The part cooling fan is shown and cannot be set from PrintStash.
+- After a start the printer tests itself for several minutes. **Cancel** does
+  not stop that test. Stop it on the printer's screen.
+- Resuming reheats and purges, which can take more than a minute. If PrintStash
+  reports an error, look at the printer before pressing **Resume** again.
+- With a CFS, PrintStash shows the slots and does not choose one. Check the
+  filament on the printer's screen before you start a print.
+
+### QIDI
+
+For QIDI printers with stock firmware, at `http://<printer IP>:7125` with no API
+key. Choose the printer model yourself: every QIDI printer reports the same name.
+Published reports confirm the port on a Plus 5. The Q1 Pro, Q2, Plus 4, Max 4 and
+series 3 are expected to work the same way. Not tried on a printer.
+
+This setup reads the printer like **Moonraker / Klipper**. The model only
+selects its image. [Material and tool state](#material-and-tool-state) describes
+the QIDI Box.
+
+### Anycubic with Rinkhals
+
+Stock Anycubic firmware does not offer Moonraker.
+[Rinkhals](https://github.com/rinkhals-community/Rinkhals) adds it to the
+Kobra 2 Pro, 3, 3 V2, 3 Max, S1 and S1 Max. It cannot be installed on the
+Kobra X, and its documentation does not list the Kobra 4. Not tried on a printer.
+
+1. Install Rinkhals by following its own guide.
+2. Turn on LAN mode on the printer. Without it, a print sent to the printer does
+   not appear on its screen.
+3. Choose **Anycubic with Rinkhals** in **Printers → Add printer** and enter
+   `http://<printer IP>:7125` with no API key.
+
+What does not work, or needs care:
+
+- Rinkhals accepts five connected programs at once. PrintStash uses one, and
+  each open Mainsail or slicer window can use another.
+- A start whose result is unknown stays reserved, as described in
+  [Uncertain print starts](#uncertain-print-starts). Look at the printer first.
+- Starting a large file straight after sending it can fail with code 10111. Wait
+  until the printer has finished reading the file.
+- PrintStash does not choose the slot of an ACE unit. Check the filament on the
+  printer's screen before you start a print.
+
+### Changing the setup of an added printer
+
+Printer settings do not offer another setup. An administrator can change it
+through the API with `PATCH /api/v1/printers/{id}` and `provider_variant` set to
+`creality_k2`, `qidi` or `anycubic_rinkhals`. The printer keeps its history. A
+Rinkhals printer added as **Moonraker / Klipper** follows the usual rule for a
+400 answer until you change it.
+
+### Community firmware
+
+Most of these replace or extend the stock firmware and bring their own
+Moonraker. The last two rows are printers whose maker already uses Klipper. Add
+them all as **Moonraker / Klipper**. None has been tried with PrintStash.
+
+| Firmware | Printers | Address | Know before you connect |
+| --- | --- | --- | --- |
+| [COSMOS](https://github.com/OpenCentauri/cosmos) | Elegoo Centauri Carbon, Carbon 2 and Centauri 2 | `http://<printer IP>` (port 80) | Port 7125 does not answer. The Elegoo setups are for stock firmware |
+| [Z-Mod](https://github.com/ghzserg/zmod) | Flashforge Adventurer 5M, 5M Pro, AD5X and Creator 5 | `http://<printer IP>:7125` | Its published files do not say whether print history is on |
+| [Forge-X](https://github.com/DrA1ex/ff5m) | Flashforge Adventurer 5M and 5M Pro | `http://<printer IP>:7125` | By default it accepts commands from any address without a key. Keep it on a trusted network |
+| [Reforge](https://github.com/Klipper4FlashForge/firmware) | Flashforge Creator 5 and Creator 5 Pro | `http://<printer IP>:7125` | It removes port 8898, so the **Flashforge** setup stops working. It does not announce itself, so use an address search |
+| [Kiln OS](https://github.com/kilnos-labs/kiln-os) | Flashforge AD5X | `http://<printer IP>:7125` | Other printers are still in testing there |
+| FLSUN | S1, T1 and Speeder Pad | Not published. Try `http://<printer IP>:7125`, Moonraker's default | Nothing published confirms that the stock firmware accepts other devices |
+| [Phrozen Arco](https://github.com/phrozen3d/Phrozen_ARCO), stock | Phrozen Arco | `http://<printer IP>:7125` | Moonraker runs on the printer. Nothing published confirms that it accepts other devices |
+
+- **401 or "Unauthorized"**: COSMOS, Reforge and Kiln OS trust private home
+  ranges only. From another network, such as Tailscale, add the address of
+  PrintStash to `trusted_clients` in the printer's `moonraker.conf`, or enter an
+  API key.
+- **No camera image**: these firmwares can announce a camera address without the
+  printer's own address, and PrintStash then looks for it on the wrong port. Add
+  the full address by hand, as described in [Cameras](cameras.md).
+- **No Spoolman number**: COSMOS, Z-Mod and the others leave Spoolman out until
+  you add it to `moonraker.conf`.
+- **Material units** (Canvas, IFS and similar): PrintStash does not choose a slot.
+  Check the filament on the printer's screen before you start a print.
+- [CC2 Community](https://github.com/Neme77/centauri-carbon-2-community) for the
+  Carbon 2 is different. Its port 7125 is a read-only bridge for accessories and
+  not a Moonraker. Keep the **Elegoo Centauri Carbon 2** setup.
 
 ## Bambu LAN
 
@@ -1220,9 +1329,10 @@ blank when the device supplies no reliable values.
 
 File inventory/deletion, raw G-code, and measured consumption are not
 advertised. Original Carbon file-list probes can terminate
-its printer daemon when sent with an empty payload; Carbon 2's documented
-file-list request does not answer on validated firmware. PrintStash therefore
-never probes those operations.
+its printer daemon when sent with an empty payload, so PrintStash never sends
+them. The Carbon 2 does answer its documented file-list request: other projects
+published replies from firmware 02.01.00.00. PrintStash does not use that
+request yet, so it cannot show the files on a Carbon 2.
 
 Upload is advertised for both models, but only CC1's path has any real-world
 confirmation. A community report (PR #62) first exercised `pycentauri` 0.9.1's
@@ -1287,13 +1397,20 @@ commands. The HTTP advance endpoint controls the emulator.
 
 ### Moonraker model profiles
 
-Use `printstash_core_testkit.mock_printer --profile` with `snapmaker_u1`,
+Use `printstash_core_testkit.mock_printer --profile` with `creality_k2`, `snapmaker_u1`,
 `sovol_sv08`, `sovol_sv08_max`, `sovol_sv06_ace`, `sovol_sv06_plus_ace` or
 `sovol_zero`. The profiles use synthetic temperatures with object names
 from the [U1 configuration](https://github.com/Snapmaker/u1-klipper/blob/ec74215dee209a47fcde0f5db42894fd1d4f2532/lava/printer.cfg#L614-L1198), [Sovol configurations](https://github.com/Sovol3d/SV08/blob/a60644875f8c756d20b3828c9416518b414b5491/home/sovol/printer_data/config/printer.cfg)
 and the optional chamber definitions for [SV08 MAX](https://github.com/Sovol3d/SV08MAX/blob/68c28ea4ef5a81279d69c0e7d3b6433f0945192b/home/sovol/printer_data/config/chamber_hot.cfg) and
 [Zero](https://github.com/Sovol3d/SOVOL-ZERO/blob/d745b00b87eab492a1917b6f16550f740fa1cffe/sovol/printer_data/config/chamber_hot.cfg). The history tests reproduce the fractional timestamps and
 floating-point totals of the [SV06 ACE sample database](https://github.com/Sovol3d/SV06-ACE/blob/b8b1275a258dddbeda2ec964e4beb953ce1d6583/sovol/printer_data/database/moonraker-sql.db).
+
+The `creality_k2` profile takes its object names from
+[Creality's K2 configurations](https://github.com/CrealityOfficial/K2_Series_Klipper/tree/bc0a52078ace1e4d82995e396b38457b9f441024)
+and the missing `fan` object and Spoolman component from a
+[published K2 capture](https://github.com/sairaph/creality-k2-mcp/tree/25f789cc64b077db30c93f1742c44c9565b8585e/internal/moonraker/testdata).
+`--start-reply` can start the print and answer 400, as
+[Rinkhals](https://github.com/rinkhals-community/Rinkhals/tree/257d3f6/files/4-apps/home/rinkhals/apps/40-moonraker) does when it stops waiting.
 
 ## Hardware Validation Log
 

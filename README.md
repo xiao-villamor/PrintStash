@@ -81,7 +81,7 @@ unless noted.
 
 | Integration | Printers | Capabilities and limits |
 | --- | --- | --- |
-| **Moonraker / Klipper** | Any Klipper printer whose Moonraker API is reachable, such as Voron, RatRig and QIDI | Remote files, print history, measured filament use |
+| **Moonraker / Klipper** | Any Klipper printer whose Moonraker API is reachable, such as Voron, RatRig, QIDI, the Creality K2 family and Anycubic with Rinkhals | Remote files, print history, measured filament use |
 | **Elegoo Neptune 4** | Neptune 4, Pro, Plus and Max | Connects through Moonraker with its own setup preset |
 | **Bambu LAN** | Bambu Lab printers in LAN Only and Developer Mode | Choose AMS feeds on A1, A1 mini, P1P, P1S, X1C and X1E. Syncs G-code and 3MF files under `/cache`. External-job file recovery depends on the cache; remote deletion is unavailable |
 | **PrusaLink** | Prusa printers running PrusaLink, such as MK4, XL, MINI and Core One | Remote files and validated `.bgcode` upload. No Prusa Connect or SLA |
