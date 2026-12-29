@@ -45,6 +45,7 @@ _PATH_CHARACTERS = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/"
 )
 _MAX_PATH = 200
+_PRUSALINK_NAME = "PrusaLink at "
 
 
 @dataclass
@@ -134,6 +135,13 @@ def _path(value: str | None) -> str | None:
     return path
 
 
+def _program(name: str, announced: ProviderId) -> ProviderId:
+    """PrusaLink on a Raspberry Pi also calls itself an OctoPrint, for old slicers."""
+    if announced is ProviderId.OCTOPRINT and name.startswith(_PRUSALINK_NAME):
+        return ProviderId.PRUSALINK
+    return announced
+
+
 def _service(host: str, name: str, instance: _Instance) -> PrinterSighting | None:
     if instance.port is None or instance.text is None or instance.port == 0:
         return None
@@ -142,7 +150,7 @@ def _service(host: str, name: str, instance: _Instance) -> PrinterSighting | Non
     if path is None:
         return None
     return PrinterSighting(
-        provider_id=instance.provider,
+        provider_id=_program(name, instance.provider),
         method=DiscoveryMethod.MDNS,
         identity=f"{host}:{instance.port}{path}",
         host=host,
