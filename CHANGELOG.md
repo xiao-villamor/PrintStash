@@ -48,6 +48,9 @@
   - **Bambu Lab reports.** They take effect in the order the printer sent them, so an older state no longer replaces a newer one.
   - **Klipper.** An emergency stop or heater fault ends the job with Klipper's reason, and nothing starts until Klipper is ready. Restarting Moonraker during a print no longer fails or duplicates the job. A print whose end G-code restarts the firmware is recorded as completed, and one that Moonraker 0.8 lost in a power cut no longer stays open. A print that Creality or Snapmaker firmware resumes after a power cut stays one job.
   - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
+  - **Prusa ends nobody saw.** A print that ends while PrintStash is disconnected keeps its result when the gap is short, and otherwise says that its outcome is unknown instead of failed. An error at the printer ends its print.
+  - **Queue after a failed Bambu print.** The queue goes on, and says when an error at the printer blocks it.
+  - **Progress, reasons and names.** The queue and the printer page show the same progress. A failed print shows a readable reason or none, and Bambu prints show their name.
   - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
   - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.
   - **Creality LAN and Duet.** A cancelled print stays one job and ends when the printer has stopped. Duet starts are confirmed and running prints can be cancelled.

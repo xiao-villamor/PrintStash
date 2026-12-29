@@ -48,6 +48,10 @@ for published builds.
 - A Raise3D takes no new print until you close the finished one on its screen.
 - A Duet print ended by an emergency stop has no recorded result.
 - PrusaLink does not say which tool or MMU slot is printing.
+- If PrintStash loses a PrusaLink printer for five minutes or more and its print
+  ends meanwhile, the outcome is unknown. Totals still count it as failed.
+- Starting the next print on a Bambu that shows a failed one follows published
+  reports and has not been tried on a printer.
 - The two Elegoo Centauri Carbon setups cannot be exchanged. Add the printer again.
 - The slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge
   station and Moonraker lanes are display only and have not been tried on a
