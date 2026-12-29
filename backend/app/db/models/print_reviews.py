@@ -1,4 +1,4 @@
-"""Whether a completed print came out well, as a person saw it."""
+"""Whether a print came out well, as a person saw it."""
 
 from pydantic import NaiveDatetime
 from sqlalchemy import CheckConstraint, Column, Index, text

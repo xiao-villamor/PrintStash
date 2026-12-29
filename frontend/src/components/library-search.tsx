@@ -278,7 +278,7 @@ export function LibrarySearch({
               className="gap-1.5 px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
               onClick={toggleAi}
             >
-              <AiModeIcon className={aiActive ? "size-3.5 text-success" : "size-3.5"} aria-hidden />
+              <AiModeIcon className={aiActive ? "size-4 text-success" : "size-4"} aria-hidden />
               <span className="sr-only @min-[16rem]/search-field:not-sr-only">
                 {t(aiActive ? "aiSearch.activeLabel" : "aiSearch.settingsTitle")}
               </span>

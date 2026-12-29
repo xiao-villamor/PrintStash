@@ -30,6 +30,10 @@
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
 - **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
 
+### Changed
+
+- **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
+
 ### Fixed
 
 - **Notifications after a network cut.** A notification sent while the network was down is tried again later. Before, PrintStash discarded it if it could not look up the address.
@@ -57,6 +61,7 @@
 - **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
 - **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
 - **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
+- **Record result.** It lists the prints of that revision, so you can mark one as a success or a failure instead of adding it a second time. A print that failed or was cancelled after it started can be marked too, for a part that came out well anyway, and the history keeps what the printer reported. For a print that is not listed, your only printer is already chosen ([#1093](https://github.com/xiao-villamor/PrintStash/issues/1093)). [Did it come out well?](docs/cameras.md#did-it-come-out-well)
 - **Results written by hand.** A print you recorded as completed keeps that result. When its finish time was empty, a later report from the printer could change it.
 - **Comparing Revisions.** When the print results cannot be loaded, the comparison says so and offers to try again. Before, it looked as if neither file had been printed.
 - **Layers below zero.** The G-code preview dropped a layer printed below the bed's zero, and the layer slider then never reached the top of the print.

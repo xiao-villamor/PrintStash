@@ -131,9 +131,16 @@ Use Inter and sentence case for names, headings, labels, table headers, state
 words and prose. Use `text-sm` or larger for decisions, instructions, errors
 and reasons. Use `text-field` for compact controls. Reserve `text-xs` for
 supporting detail such as timestamps, counts, unit suffixes, chart ticks,
-compact headers and short Chip labels. Use JetBrains Mono for aligned readings,
-identifiers and technical keys. Reserve `text-2xs` and `text-3xs` for ancillary
-marks. Never set arbitrary pixel type sizes or require uppercase for a field.
+compact headers and short Chip labels. It is the smallest size: 12px.
+
+Use three weights: 400 for prose, 500 for labels, controls and state words, and
+600 for titles, names and headline figures. Size and color carry the rest of
+the hierarchy, so never reach for bold.
+
+Use JetBrains Mono for figures that line up or change in place, identifiers and
+technical keys. Words stay in Inter, also inside a mono reading: use
+`MissingReading` for "not reported". Write labels in sentence case. Capitals are
+for initials and for codes the user types, such as a currency.
 
 ### Lead with the answer
 
@@ -238,10 +245,16 @@ in place and change emphasis. Explain a disabled primary beside it.
 - Keep at most two visible secondary actions per object. Move the rest to a
   named `DropdownMenu`. Put destructive actions last after a separator.
   Use `danger` before confirmation and filled `destructive` only to confirm.
-- Use sentence-case verbs. A familiar 16px leading icon may help scan a
-  toolbar. Omit decoration. A down chevron opens choices, a trailing right
-  chevron opens detail and an external icon accompanies a named destination.
-  Give success feedback a useful next action when there is one.
+- Use sentence-case verbs. Give success feedback a useful next action when
+  there is one.
+- Keep an icon only where it is scanned faster than its label: navigation,
+  toolbars, state and icon-only controls. Titles and most buttons carry none.
+  Draw it at 12, 16 or 20px. `globals.css` gives every Lucide icon the same
+  line at each size, so never pass `strokeWidth`. Larger drawings only stand in
+  for a missing picture.
+- Give each meaning one icon. A down chevron opens choices, a trailing right
+  chevron opens something inside PrintStash, `ArrowUpRight` leaves the app,
+  `RefreshCw` reads again and `Power` restarts a machine.
 - Use a neutral `Badge` for a count or kind. Use `Chip` for state on a row or
   card, with a colored dot or icon and readable words. Use a dot and plain
   text in a section heading. Preserve the printer-specific state icon in

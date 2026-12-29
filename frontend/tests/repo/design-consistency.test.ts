@@ -156,6 +156,133 @@ describe("design consistency", () => {
     expect(square).toEqual([]);
   });
 
+  describe("type scale", () => {
+    const files = [root, uiPackage].flatMap((dir) => [
+      ...sourceFiles(dir),
+      ...sourceFiles(dir, ".ts"),
+    ]);
+    const stylesheets = [root, uiPackage].flatMap((dir) => sourceFiles(dir, ".css"));
+    const found = (pattern: RegExp) =>
+      files.flatMap((file) =>
+        fs
+          .readFileSync(file, "utf8")
+          .split("\n")
+          .flatMap((line, i) =>
+            pattern.test(line) ? [`${path.relative(root, file)}:${i + 1}`] : [],
+          ),
+      );
+    const declarations = (property: string) =>
+      stylesheets.flatMap((file) =>
+        [
+          ...fs
+            .readFileSync(file, "utf8")
+            .matchAll(new RegExp(`(?<![\\w-])${property}:\\s*([^;{}]+)[;}]`, "g")),
+        ].map(([, value]) => ({ file: path.relative(root, file), value: value.trim() })),
+      );
+
+    it("uses regular, medium and semibold only", () => {
+      expect(
+        found(/(?<![\w-])font-(?:thin|extralight|light|bold|extrabold|black|\[\d+\])(?![\w-])/),
+      ).toEqual([]);
+      expect(
+        declarations("font-weight").filter(
+          // fonts.css declares the range a variable font file covers.
+          ({ file, value }) =>
+            file !== "fonts.css" && /^\d|bold/.test(value) && !/^[456]00$/.test(value),
+        ),
+      ).toEqual([]);
+    });
+
+    it("sets no text below 12px", () => {
+      expect(found(/(?<![\w-])text-(?:2xs|3xs)(?![\w-])/)).toEqual([]);
+      expect(found(/(?<![\w-])text-\[(?:\d|1[01])(?:\.\d+)?px\]/)).toEqual([]);
+      expect(
+        declarations("font-size").filter(({ value }) => {
+          const size = /^(\d*\.?\d+)(px|rem)$/.exec(value);
+          return size !== null && Number(size[1]) * (size[2] === "rem" ? 16 : 1) < 12;
+        }),
+      ).toEqual([]);
+    });
+
+    it("writes capitals only where the value itself is in capitals", () => {
+      const initialsOrCodes = new Set([
+        "components/settings-nav.tsx",
+        "components/settings/user-identity.tsx",
+        "components/statistics/cost-dashboard-panel.tsx",
+        "features/printers/cost-reports/period-picker.tsx",
+      ]);
+      expect(
+        found(/(?<![\w-])uppercase(?![\w-])/).filter(
+          (hit) => !initialsOrCodes.has(hit.replace(/:\d+$/, "")),
+        ),
+      ).toEqual([]);
+      expect(declarations("text-transform").filter(({ value }) => value === "uppercase")).toEqual(
+        [],
+      );
+    });
+  });
+
+  describe("icons", () => {
+    const icons = [...sourceFiles(root), ...sourceFiles(uiPackage)].flatMap((file) => {
+      const source = fs.readFileSync(file, "utf8");
+      const imported = [
+        ...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"lucide-react"/g),
+      ].flatMap(([, names]) =>
+        names
+          .split(",")
+          .map((name) => name.trim())
+          .filter((name) => name && !name.startsWith("type "))
+          .map((name) => {
+            const [original, alias = original] = name.split(/\s+as\s+/);
+            return { original, alias };
+          }),
+      );
+      return imported.map(({ original, alias }) => ({
+        file: path.relative(root, file),
+        name: original,
+        tags: [...source.matchAll(new RegExp(`<${alias}(?=[\\s/>])[^>]*>`, "g"))].map(
+          ([tag]) => tag,
+        ),
+      }));
+    });
+    const tags = icons.flatMap(({ file, name, tags }) =>
+      tags.map((tag) => ({ use: `${file}: ${name}`, tag })),
+    );
+
+    it("reads the icons the app draws", () => {
+      expect(tags.length).toBeGreaterThan(300);
+    });
+
+    it("gives every icon the same line, whatever its size", () => {
+      expect(tags.filter(({ tag }) => /\bstrokeWidth\b/.test(tag)).map(({ use }) => use)).toEqual(
+        [],
+      );
+      const globals = fs.readFileSync(path.resolve(root, "globals.css"), "utf8");
+      expect(globals).toMatch(/\.lucide\s*\{[^}]*stroke-width:\s*1\.333px/);
+      expect(globals).toMatch(/\.lucide \*\s*\{[^}]*vector-effect:\s*non-scaling-stroke/);
+    });
+
+    it("draws icons at 12, 16 or 20px, and larger only for a missing picture", () => {
+      const steps = new Set(["3", "4", "5", "6", "8", "10", "12"]);
+      expect(
+        tags
+          .filter(({ tag }) =>
+            [...tag.matchAll(/(?<![\w-])(?:size|h|w)-(\d+(?:\.\d+)?)(?![\w-])/g)].some(
+              ([, step]) => !steps.has(step),
+            ),
+          )
+          .map(({ use }) => use),
+      ).toEqual([]);
+    });
+
+    it("uses one icon for refreshing and one for leaving the app", () => {
+      const replaced = new Set(["RotateCw", "ExternalLink", "SquareArrowOutUpRight"]);
+      expect(
+        icons.filter(({ name }) => replaced.has(name)).map(({ file, name }) => `${file}: ${name}`),
+      ).toEqual([]);
+    });
+  });
+
   describe("stylesheet motion", () => {
     it("uses duration tokens without endless loops in every stylesheet", () => {
       const problems = [root, path.resolve(root, "../packages/ui/src")]

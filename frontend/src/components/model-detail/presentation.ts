@@ -8,6 +8,7 @@ import {
   FileRead,
   FileRevisionStatus,
   MetadataRead,
+  type ModelPrintJobRead,
   type ModelRead,
   PrintJobState,
 } from "@/types";
@@ -21,6 +22,11 @@ import {
   formatTemperature,
 } from "@/lib/format";
 import { MetadataPreferences } from "@/lib/metadata-preferences";
+
+/** When a print ended, as well as PrintStash knows. */
+export function jobInstant(job: ModelPrintJobRead): string {
+  return job.finished_at ?? job.started_at ?? job.created_at;
+}
 
 export type TabKey =
   | "overview"

@@ -191,7 +191,7 @@ export function SetupChecklist({
               marker={
                 complete ? (
                   <span className="grid size-6 shrink-0 place-items-center rounded-full bg-success/15 text-success">
-                    <Check aria-hidden className="size-3.5" />
+                    <Check aria-hidden className="size-3" />
                     <span className="sr-only">{t("workshop.setup.done")}</span>
                   </span>
                 ) : (

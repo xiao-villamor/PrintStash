@@ -230,7 +230,7 @@ export function PartCoolingFan({
         className={`grid place-items-center rounded-full border border-border bg-card ${smallRotor ? "size-6" : "size-10"}`}
       >
         <Fan
-          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-7"} ${percent !== null && percent > 0 ? "text-chart-2" : "text-muted-foreground"}`}
+          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-8"} ${percent !== null && percent > 0 ? "text-chart-2" : "text-muted-foreground"}`}
           style={{ transform: `rotate(${percent === null ? 0 : percent * 2.7}deg)` }}
         />
       </div>

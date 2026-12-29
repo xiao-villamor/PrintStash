@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from app.db.models import File, PrinterProvider, PrintJobState
+from app.db.models import File, PrinterProvider, PrintJobState, PrintVerdict
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.modules.analytics.monthly_prints import (
     MonthlyPrinterTotals,
@@ -60,6 +60,38 @@ class TestMonthlyPrinterTotals:
             )
         db_session.commit()
         assert sum(row.failed for row in monthly_printer_totals(db_session)) == expected
+
+    @pytest.mark.parametrize(
+        ("verdict", "totals"),
+        [(PrintVerdict.GOOD, (1, 0)), (PrintVerdict.BAD, (0, 1))],
+    )
+    def test_an_answer_settles_a_result_the_monitor_lost(
+        self,
+        db_session,
+        make_file,
+        make_model,
+        make_printer,
+        make_print_job,
+        make_print_review,
+        verdict,
+        totals,
+    ):
+        job = make_print_job(
+            make_file(make_model()),
+            printer=make_printer(provider=PrinterProvider.DUET),
+            state=PrintJobState.FAILED,
+            source="external",
+            started_at=JANUARY,
+            finished_at=FEBRUARY,
+            error=PROVIDER_JOB_DISAPPEARED,
+        )
+        production_attempts.record(db_session, job, observed=True, end_observed=False)
+        db_session.commit()
+        make_print_review(job, verdict=verdict)
+
+        [month] = monthly_printer_totals(db_session)
+
+        assert (month.completed, month.failed) == totals
 
     def test_reconciles_completed_counts_filament_cost(
         self, db_session, make_model, make_file, make_printer, make_print_job

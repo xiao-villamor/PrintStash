@@ -197,7 +197,7 @@ export function CollectionOverviewCard({
             <div
               className={`collection-card-name flex min-w-0 items-start gap-1.5 text-sm font-semibold leading-5 text-foreground ${compact ? "" : "min-h-10"}`}
             >
-              <Folder className={`shrink-0 text-muted-foreground ${"mt-0.5 size-4"}`} aria-hidden />
+              <Folder className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
               {renaming && onRenameEnd ? (
                 <CollectionCardRename collection={collection} onEnd={onRenameEnd} />
               ) : (
