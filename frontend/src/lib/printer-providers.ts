@@ -110,9 +110,12 @@ export const PRINTER_MODEL_OPTIONS: string[] = [
   "Snapmaker U1",
   "Anycubic Vyper",
   "Anycubic Kobra 2",
+  "Anycubic Kobra 2 Pro",
   "Anycubic Kobra 3",
+  "Anycubic Kobra 3 V2",
   "Anycubic Kobra 3 Max",
   "Anycubic Kobra S1",
+  "Anycubic Kobra S1 Max",
   "Flashforge Adventurer 5M",
   "Flashforge Adventurer 5M Pro",
   "Flashforge Creator 5",
@@ -120,8 +123,12 @@ export const PRINTER_MODEL_OPTIONS: string[] = [
   "Flashforge AD5X",
   "UltiMaker S5",
   "Qidi Q1 Pro",
+  "Qidi Q2",
   "Qidi X-Plus 3",
+  "Qidi X-Plus 4",
+  "Qidi X-Plus 5",
   "Qidi X-Max 3",
+  "Qidi X-Max 4",
 ];
 
 export function providerLabel(printer: Pick<PrinterRead, "provider" | "provider_variant">): string {
