@@ -38,17 +38,16 @@ class FakePanel:
 
     ``None`` is a value the firmware does not report. ``functions`` is the
     printer's ``fun`` field, which carries Developer Mode. ``feeds`` holds the
-    connected AMS units, ``chamber`` the fields its family uses for the chamber.
+    connected AMS units.
     """
 
     light: bool | None = None
     speed_level: int | None = None
     functions: str | None = None
     feeds: list[dict[str, Any]] = field(default_factory=list)
-    chamber: dict[str, Any] = field(default_factory=dict)
 
     def report(self) -> dict[str, Any]:
-        shown: dict[str, Any] = {"ams": {"ams": self.feeds}, **self.chamber}
+        shown: dict[str, Any] = {"ams": {"ams": self.feeds}}
         if self.light is not None:
             mode = "on" if self.light else "off"
             shown["lights_report"] = [{"node": "chamber_light", "mode": mode}]
@@ -71,16 +70,6 @@ def normal_ams(unit: int) -> dict[str, Any]:
 def ams_ht(unit: int) -> dict[str, Any]:
     """A single-tray AMS HT, which numbers itself from 128."""
     return {"id": str(unit), "info": "4", "tray": [_tray(0)]}
-
-
-def constant_chamber() -> dict[str, Any]:
-    """What a machine without a chamber sensor reports."""
-    return {"chamber_temper": 5}
-
-
-def controlled_chamber(degrees: int, target: int = 0) -> dict[str, Any]:
-    """The chamber of a newer machine: its target sits above the reading."""
-    return {"device": {"ctc": {"info": {"temp": (target << 16) | degrees}}}}
 
 
 def _status_report(sim: PrintSim, panel: FakePanel) -> dict[str, Any]:

@@ -22,6 +22,10 @@ photos on a public address, so these channels send text.
 Messages are in English. Set `VAULT_PUBLIC_URL` to the address where you open
 PrintStash to get a link to the print in each one.
 
+When a Bambu Lab printer pauses because of an error, the message has the
+error's code, and its cause in words when PrintStash knows it. Webhooks receive
+the code as `fault_code`.
+
 ## Bark
 
 Open the Bark app on the iPhone and copy its test address. In

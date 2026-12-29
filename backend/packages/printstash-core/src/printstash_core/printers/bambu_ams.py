@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 from types import MappingProxyType
@@ -17,6 +17,7 @@ _LETTERS = "ABCDEFGH"
 class AmsModel(StrEnum):
     AMS = "ams"
     AMS_LITE = "ams_lite"
+    AMS_LITE_A2 = "ams_lite_a2"
     AMS_2_PRO = "ams_2_pro"
     AMS_HT = "ams_ht"
     AMS_3H = "ams_3h"
@@ -29,8 +30,20 @@ _MODELS = MappingProxyType(
         2: AmsModel.AMS_LITE,
         3: AmsModel.AMS_2_PRO,
         4: AmsModel.AMS_HT,
+        5: AmsModel.AMS_LITE_A2,
         6: AmsModel.AMS_3H,
         7: AmsModel.AMS_3P,
+    }
+)
+_MODEL_NAMES: Mapping[AmsModel, str] = MappingProxyType(
+    {
+        AmsModel.AMS: "AMS",
+        AmsModel.AMS_LITE: "AMS lite",
+        AmsModel.AMS_LITE_A2: "AMS lite",
+        AmsModel.AMS_2_PRO: "AMS 2 Pro",
+        AmsModel.AMS_HT: "AMS HT",
+        AmsModel.AMS_3H: "AMS 3H",
+        AmsModel.AMS_3P: "AMS 3P",
     }
 )
 
@@ -48,26 +61,37 @@ class AmsUnit:
     drying_minutes: int | None = None
 
 
-def unit_name(unit_id: str) -> str:
+def _letter(unit_id: str) -> str | None:
     """A to D for the four usual units, HT-A onwards for the single-spool ones."""
     number = telemetry_counter(unit_id)
     if number is None:
-        return unit_id
+        return None
     if number < len(_LETTERS):
         return _LETTERS[number]
     if 0 <= number - _FIRST_SINGLE < len(_LETTERS):
         return f"HT-{_LETTERS[number - _FIRST_SINGLE]}"
-    return unit_id
+    return None
 
 
-def tray_name(unit_id: str, tray_id: str) -> str:
-    name = unit_name(unit_id)
-    if name.startswith("HT-"):
-        return name
-    position = telemetry_counter(tray_id)
-    if position is None or name not in _LETTERS:
-        return f"{name}-{tray_id}"
-    return f"{name}{position + 1}"
+def unit_name(unit_id: str, model: AmsModel | None) -> str:
+    """The letter the printer gives a unit, else its model, else its number."""
+    return _letter(unit_id) or (_MODEL_NAMES[model] if model else unit_id)
+
+
+def _unit_names(units: Iterable[AmsUnit]) -> dict[str, str]:
+    """Name every connected unit. Two that share a name are numbered apart."""
+    named: dict[str, list[str]] = {}
+    for unit in units:
+        named.setdefault(unit_name(unit.unit, unit.model), []).append(unit.unit)
+    names: dict[str, str] = {}
+    for name, sharing in named.items():
+        for index, unit_id in enumerate(sorted(sharing, key=_order), start=1):
+            names[unit_id] = name if len(sharing) == 1 else f"{name} {index}"
+    return names
+
+
+def _order(unit_id: str) -> tuple[int, str]:
+    return telemetry_counter(unit_id) or 0, unit_id
 
 
 def _within(value: object, low: int, high: int) -> int | None:
@@ -76,7 +100,7 @@ def _within(value: object, low: int, high: int) -> int | None:
 
 
 def _read(unit_id: str, unit: Mapping[str, object], known: AmsUnit | None) -> AmsUnit:
-    current = known or AmsUnit(unit_id, unit_name(unit_id))
+    current = known or AmsUnit(unit_id, unit_id)
     info = hex_bits(unit.get("info"))
     temperature = telemetry_number(unit.get("temp"))
     readings = {
@@ -111,5 +135,21 @@ class AmsReader:
             unit_id: _read(unit_id, unit, self._units.get(unit_id))
             for unit_id, unit in units.items()
         }
-        self._units = read if complete else {**self._units, **read}
+        connected = read if complete else {**self._units, **read}
+        names = _unit_names(connected.values())
+        self._units = {
+            unit_id: replace(unit, name=names[unit_id])
+            for unit_id, unit in connected.items()
+        }
         return {"material_units": {"units": [asdict(u) for u in self._units.values()]}}
+
+    def tray_name(self, unit_id: str, tray_id: str) -> str:
+        """A1 to D4, or the name of the unit and the place of the tray in it."""
+        known = self._units.get(unit_id)
+        name = known.name if known else unit_name(unit_id, None)
+        letter, position = _letter(unit_id), telemetry_counter(tray_id)
+        if letter and letter.startswith("HT-"):
+            return name
+        if position is None or name == unit_id:
+            return f"{name}-{tray_id}"
+        return f"{name}{position + 1}" if letter else f"{name}-{position + 1}"

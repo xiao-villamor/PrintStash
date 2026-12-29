@@ -11,11 +11,11 @@ import pytest
 from app.db.models import (
     FeedHoldReason,
     MaterialSlotState,
-    Printer,
     PrinterProvider,
 )
 from app.modules.printing import feed_assignments
 from app.schemas.feed_assignments import FeedSelection
+from tests.factories import printer_config
 
 SELECTION = FeedSelection(
     filament_index=0,
@@ -47,8 +47,8 @@ class TestStartsOneFilamentOnly:
     def test_closes_a_printer_whose_loaded_ams_takes_no_assignment(
         self, prefix: str, keys: list[str], closed: bool
     ) -> None:
-        printer = Printer(
-            name="Workshop",
+        printer = printer_config(
+            "Workshop",
             provider=PrinterProvider.BAMBU_LAN,
             bambu_serial=f"{prefix}00A000000001",
         )

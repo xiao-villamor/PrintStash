@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import quote, unquote, urlparse
 from uuid import uuid4
 
-from .bambu_ams import AmsReader, tray_name
+from .bambu_ams import AmsReader
 from .bambu_answers import (
     IDLE_STATES,
     Doubt,
@@ -929,8 +929,9 @@ class BambuClient:
                 )
             self._material_slots[key] = slot
 
-    @staticmethod
-    def _normalize_ams_slots(print_report: dict[str, Any]) -> list[dict[str, Any]]:
+    def _normalize_ams_slots(
+        self, print_report: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         slots: list[dict[str, Any]] = []
         units = ams_units(print_report)
         if units is not None:
@@ -955,7 +956,7 @@ class BambuClient:
                     slots.append(
                         {
                             "slot_key": f"ams:{unit_id}:{tray_id}",
-                            "label": tray_name(unit_id, tray_id),
+                            "label": self._ams.tray_name(unit_id, tray_id),
                             "tool_key": "tool0",
                             **tray_state(tray, physically_present=present),
                         }

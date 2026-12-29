@@ -6,6 +6,7 @@ import { useObservedText } from "./text";
 const MODEL_NAMES = {
   ams: "AMS",
   ams_lite: "AMS lite",
+  ams_lite_a2: "AMS lite",
   ams_2_pro: "AMS 2 Pro",
   ams_ht: "AMS HT",
   ams_3h: "AMS 3H",
@@ -17,10 +18,10 @@ export function AmsCondition({ snapshot, unit }: { snapshot: PrinterSnapshot; un
   const t = useObservedText();
   const reported = snapshot.material_units?.units.find((candidate) => candidate.unit === unit);
   if (!t || !reported) return null;
-  const { model, humidity_percent, dryness, temperature, drying_minutes } = reported;
+  const { name, model, humidity_percent, dryness, temperature, drying_minutes } = reported;
   const degrees = finiteReading(temperature);
   const parts = [
-    model && model !== "ams" ? MODEL_NAMES[model] : null,
+    model && model !== "ams" && !name.startsWith(MODEL_NAMES[model]) ? MODEL_NAMES[model] : null,
     humidity_percent !== null
       ? t("ams.humidity", { value: formatNumber(humidity_percent) })
       : dryness !== null

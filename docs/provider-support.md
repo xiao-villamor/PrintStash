@@ -164,6 +164,16 @@ is about and its code, with a link to Bambu Lab's page. A fact the printer does 
 **Not reported**. This follows the messages others have documented and has not
 been tried on a real Bambu printer.
 
+The notice for a paused print names the cause the printer gives with its stage.
+Without one, the notice carries the code of the active print error, and its
+cause when Bambu publishes what the code means.
+
+Some models, such as the A1, end a print without reporting that they unload the
+filament. PrintStash then reads the end from two signs together: every layer is
+printed and the printer reports the last step of the print. The
+[photo of the finished print](cameras.md#photo-when-a-print-ends) is taken then.
+This has not been tried on a printer.
+
 For every integration, **Diagnostics** checks each part of the connection and says what to
 do about a failure. An administrator of the printer can also:
 
@@ -186,7 +196,11 @@ as an advisory only.
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
   merged with the last full state. AMS units are named A to D and their trays A1
-  to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. The
+  to D4, as on the printer. A single-spool AMS HT is named HT-A onwards. A unit
+  that numbers itself outside those ranges, such as the AMS lite of an A2L, is
+  named by its model and its trays count from 1: **AMS lite-1**. Two such units of
+  one model are numbered apart, and an unknown model keeps the printer's number.
+  Lists that know only the feed, such as spool reservations, show that number too. The
   printer page shows the humidity, temperature and remaining drying time each
   unit reports. Units without a percentage show the printer's own grade, from 1
   (humid) to 5 (dry). Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.

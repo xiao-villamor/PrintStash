@@ -430,6 +430,7 @@ export type PrintStage =
   | "filament_loading"
   | "filament_unloading"
   | "final_filament_unloading"
+  | "finishing"
   | "preparing"
   | "paused_by_user"
   | "paused_by_file"
@@ -448,7 +449,11 @@ export type PrintStage =
 
 export type FaultSeverity = "fatal" | "serious" | "common" | "notice";
 export type FaultPart = "motion" | "mainboard" | "ams" | "toolhead" | "camera";
-export type FaultCause = "bed_temperature_sensor" | "filament_not_fed" | "filament_runout";
+export type FaultCause =
+  | "bed_temperature_sensor"
+  | "filament_not_fed"
+  | "filament_runout"
+  | "wrong_build_plate";
 
 export type PrinterFault = {
   code: string;
@@ -457,7 +462,14 @@ export type PrinterFault = {
   cause: FaultCause | null;
 };
 
-export type AmsModel = "ams" | "ams_lite" | "ams_2_pro" | "ams_ht" | "ams_3h" | "ams_3p";
+export type AmsModel =
+  | "ams"
+  | "ams_lite"
+  | "ams_lite_a2"
+  | "ams_2_pro"
+  | "ams_ht"
+  | "ams_3h"
+  | "ams_3p";
 
 /** The condition of one AMS. `dryness` is the printer's own grade, 1 humid to 5 dry. */
 export type MaterialUnitCondition = {

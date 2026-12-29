@@ -8,8 +8,10 @@ from types import MappingProxyType
 from .models import telemetry_counter
 from .print_stage import PAUSED_STAGES, PrintStage
 
+_PROGRESS = ("mc_percent", "layer_num", "total_layer_num", "mc_print_sub_stage")
 _ACTIVE = frozenset({"prepare", "slicing", "running", "pause"})
 _UNLOADING = 22
+_ENDING_STEP = 4
 
 _STAGES: Mapping[int, PrintStage] = MappingProxyType(
     {
@@ -75,7 +77,7 @@ class StageReader:
         if "stg_cur" in report:
             self._reported = True
             self._number = telemetry_counter(report["stg_cur"])
-        for name in ("mc_percent", "layer_num", "total_layer_num"):
+        for name in _PROGRESS:
             if name in report:
                 self._progress[name] = telemetry_counter(report[name])
         if not self._reported:
@@ -84,17 +86,33 @@ class StageReader:
         return {"stage": None if stage is None else stage.value}
 
     def _stage(self) -> PrintStage | None:
-        if self._state not in _ACTIVE or self._number is None:
+        if self._state not in _ACTIVE:
             return None
         if self._number == _UNLOADING and self._printed_everything():
             return PrintStage.FINAL_FILAMENT_UNLOADING
+        if self._ends_without_unloading():
+            return PrintStage.FINISHING
+        if self._number is None:
+            return None
         stage = _STAGES.get(self._number)
         if stage in PAUSED_STAGES and self._state != "pause":
             return None
         return stage
 
-    def _printed_everything(self) -> bool:
+    def _printed_every_layer(self) -> bool:
         layers = self._progress.get("total_layer_num")
-        return self._progress.get("mc_percent") == 100 or bool(
-            layers and self._progress.get("layer_num") == layers
+        return bool(layers and self._progress.get("layer_num") == layers)
+
+    def _printed_everything(self) -> bool:
+        return self._progress.get("mc_percent") == 100 or self._printed_every_layer()
+
+    def _ends_without_unloading(self) -> bool:
+        """Some models never report the last unloading, only this step of the end.
+
+        A print by object can reach its last layer early, so one sign is not enough.
+        """
+        return (
+            self._state == "running"
+            and self._progress.get("mc_print_sub_stage") == _ENDING_STEP
+            and self._printed_every_layer()
         )
