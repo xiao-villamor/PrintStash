@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useState } from "react";
 import { instant } from "@/components/settings/settings-format";
-import { userMessage } from "@/lib/errors";
+import { telegramFailure, type TelegramText } from "@/components/settings/telegram/text";
 import { useUiLocale } from "@/lib/i18n";
 import { telegramPairingOptions, useTelegramCommands } from "@/lib/queries/settings-telegram";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -20,7 +20,7 @@ type PairingView =
   | { phase: "linked" };
 
 /** One link for one chat, followed until somebody uses it or it expires. */
-export function useTelegramPairing(kind: TelegramChatKind) {
+export function useTelegramPairing(kind: TelegramChatKind, text: TelegramText) {
   const locale = useUiLocale();
   const commands = useTelegramCommands();
   const [request, setRequest] = useState<Request>({ phase: "creating" });
@@ -35,7 +35,7 @@ export function useTelegramPairing(kind: TelegramChatKind) {
       (cause: unknown) => {
         const disposed = cause instanceof DOMException && cause.name === "AbortError";
         if (!disposed && session === getSessionVersion())
-          setRequest({ phase: "failed", reason: userMessage(cause) });
+          setRequest({ phase: "failed", reason: telegramFailure(text, cause) });
       },
     );
   }
@@ -59,7 +59,7 @@ export function useTelegramPairing(kind: TelegramChatKind) {
       phase: "waiting",
       url: request.pairing.url,
       expiresAt: instant(request.pairing.expires_at).getTime(),
-      trouble: error === null ? null : userMessage(error),
+      trouble: error === null ? null : telegramFailure(text, error),
     };
   }
 

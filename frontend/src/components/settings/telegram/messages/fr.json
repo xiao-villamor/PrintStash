@@ -34,5 +34,9 @@
   "expired": "Ce code a expiré.",
   "linked.person": "Votre Telegram est connecté.",
   "linked.group": "Le groupe est connecté. Vous le trouverez dans Canaux.",
-  "unavailable": "Impossible de charger les paramètres de Telegram."
+  "unavailable": "Impossible de charger les paramètres de Telegram.",
+  "error.telegram_token_refused": "Telegram ne reconnaît pas ce jeton. Copiez-le à nouveau depuis @BotFather.",
+  "error.telegram_bot_in_use": "Un autre programme utilise déjà ce bot. Créez-en un nouveau pour PrintStash.",
+  "error.telegram_unreachable": "PrintStash n’a pas pu joindre Telegram. Vérifiez la connexion internet du serveur et réessayez.",
+  "error.telegram_bot_not_configured": "Le bot Telegram a été retiré. Un administrateur doit en ajouter un autre."
 }

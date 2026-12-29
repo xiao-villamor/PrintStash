@@ -165,6 +165,18 @@ class TestRedeem:
         assert (channel.enabled, channel.include_photo) == (False, False)
         assert channel.events_json == '["print_failed"]'
 
+    def test_linking_again_wakes_a_chat_that_failures_turned_off(
+        self, db_session: Session, ana: User
+    ) -> None:
+        chat = build_telegram_chat(db_session, ana, chat_id=77)
+        channel = db_session.get_one(NotificationChannel, chat.channel_id)
+        channel.enabled, channel.consecutive_failures = False, 5
+        db_session.commit()
+        build_telegram_pairing(db_session, ana, code="again")
+        _redeem(db_session, "again")
+        db_session.refresh(channel)
+        assert (channel.enabled, channel.consecutive_failures) == (True, 0)
+
     def test_a_phone_that_changes_hands_leaves_its_first_owner(
         self, db_session: Session, ana: User
     ) -> None:

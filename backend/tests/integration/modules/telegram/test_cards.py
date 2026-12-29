@@ -22,6 +22,7 @@ from app.db.models import (
 )
 from app.modules.notifications.notification_renderers import NotificationPhoto
 from app.modules.telegram import cards
+from app.modules.telegram import conversation as conversations
 from app.modules.telegram.cards import LiveCards
 from app.modules.telegram.conversation import Conversation
 from app.modules.telegram.links import Person
@@ -312,6 +313,41 @@ class TestSlowCamera:
         await _open(world, hear)
         assert "The camera did not answer." in world.last.text
         assert "See camera" in world.last.labels
+
+    @pytest.mark.parametrize("answers", [True, False])
+    async def test_does_not_keep_the_button_waiting(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        hear: Hear,
+        slow: asyncio.Event,
+        printstash: Api,
+        monkeypatch: pytest.MonkeyPatch,
+        answers: bool,
+    ) -> None:
+        monkeypatch.setattr(conversations, "_ACKNOWLEDGED_WITHIN_SECONDS", 0.05)
+        monkeypatch.setattr(cards, "_FRAME_WITHIN_SECONDS", 5)
+        photo, printstash.answers["/snapshot"] = (
+            printstash.answers["/snapshot"],
+            httpx.Response(502),
+        )
+        slow.set()
+        await _open(world, hear)
+        slow.clear()
+        if answers:
+            printstash.answers["/snapshot"] = photo
+        world.press(world.last, "See camera", sender=70)
+        pressed = asyncio.create_task(hear())
+        async with asyncio.timeout(5):
+            while not world.toasts:
+                await asyncio.sleep(0.01)
+        assert world.toasts[-1].text == ""
+        slow.set()
+        await pressed
+        if answers:
+            assert world.last.photo == jpeg_bytes()
+        else:
+            assert world.last.text == "The camera did not answer."
 
     async def test_does_not_write_over_a_question(
         self,

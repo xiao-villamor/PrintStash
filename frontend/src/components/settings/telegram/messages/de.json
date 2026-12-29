@@ -34,5 +34,9 @@
   "expired": "Dieser Code ist abgelaufen.",
   "linked.person": "Dein Telegram ist verbunden.",
   "linked.group": "Die Gruppe ist verbunden. Du findest sie unter „Kanäle“.",
-  "unavailable": "Die Telegram-Einstellungen konnten nicht geladen werden."
+  "unavailable": "Die Telegram-Einstellungen konnten nicht geladen werden.",
+  "error.telegram_token_refused": "Telegram kennt diesen Token nicht. Kopiere ihn noch einmal bei @BotFather.",
+  "error.telegram_bot_in_use": "Ein anderes Programm verwendet diesen Bot bereits. Erstelle einen neuen für PrintStash.",
+  "error.telegram_unreachable": "PrintStash konnte Telegram nicht erreichen. Prüfe die Internetverbindung des Servers und versuche es erneut.",
+  "error.telegram_bot_not_configured": "Der Telegram-Bot wurde entfernt. Ein Administrator muss wieder einen hinzufügen."
 }

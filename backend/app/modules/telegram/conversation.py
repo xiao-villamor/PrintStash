@@ -625,24 +625,31 @@ class Conversation:
         printer_id = opened.button.printer_id
         if printer_id is None:
             raise ValueError("a camera button names its printer")
-        showing = asyncio.ensure_future(
-            self.cards.show(
-                opened.person,
-                message.chat.id,
-                opened.locale,
-                printer_id,
-                instead_of=_card_place(message, opened.button),
-                needs_photo=True,
-            )
-        )
-        try:
-            await asyncio.wait({showing}, timeout=_ACKNOWLEDGED_WITHIN_SECONDS)
-            answered = not showing.done()
-            if answered:
+        done = asyncio.Event()
+
+        async def show() -> bool:
+            try:
+                return await self.cards.show(
+                    opened.person,
+                    message.chat.id,
+                    opened.locale,
+                    printer_id,
+                    instead_of=_card_place(message, opened.button),
+                    needs_photo=True,
+                )
+            finally:
+                done.set()
+
+        async def acknowledge() -> bool:
+            try:
+                async with asyncio.timeout(_ACKNOWLEDGED_WITHIN_SECONDS):
+                    await done.wait()
+            except TimeoutError:
                 await self._reply(press, None)
-            shown = await showing
-        finally:
-            showing.cancel()
+                return True
+            return False
+
+        shown, answered = await asyncio.gather(show(), acknowledge())
         if not answered:
             failed = None if shown else say(opened.person.locale, "camera.failed")
             await self._reply(press, failed)

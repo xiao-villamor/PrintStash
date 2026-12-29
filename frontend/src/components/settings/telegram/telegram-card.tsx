@@ -4,14 +4,17 @@ import { useId, useState, type ReactNode } from "react";
 import { SettingsCard, SettingsEmptyRow, SettingsStatus } from "@/components/settings-card";
 import { formatDate } from "@/components/settings/settings-format";
 import { TelegramPairingDialog } from "@/components/settings/telegram/pairing-dialog";
-import { useTelegramText, type TelegramText } from "@/components/settings/telegram/text";
+import {
+  telegramFailure,
+  useTelegramText,
+  type TelegramText,
+} from "@/components/settings/telegram/text";
 import { TelegramTokenForm } from "@/components/settings/telegram/token-form";
 import { useTelegramToken } from "@/components/settings/telegram/use-telegram-token";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
-import { userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import {
   telegramBotOptions,
@@ -132,7 +135,7 @@ function PersonRow({
 }
 
 function NewBot({ text }: { text: TelegramText }) {
-  const draft = useTelegramToken(() => {});
+  const draft = useTelegramToken(text, () => {});
   return (
     <TelegramTokenForm formId={useId()} draft={draft} text={text}>
       <Button type="submit" size="sm" loading={draft.busy}>
@@ -144,7 +147,7 @@ function NewBot({ text }: { text: TelegramText }) {
 
 function ReplaceTokenDialog({ text, onClose }: { text: TelegramText; onClose: () => void }) {
   const formId = useId();
-  const draft = useTelegramToken(onClose);
+  const draft = useTelegramToken(text, onClose);
   return (
     <Modal
       open
@@ -194,7 +197,7 @@ function UndoDialog({
       if (lifecycle.isCurrent(session)) onClose();
     } catch (cause) {
       if (!lifecycle.isCurrent(session)) return;
-      setError(userMessage(cause));
+      setError(telegramFailure(text, cause));
       setBusy(false);
     }
   }
@@ -264,7 +267,7 @@ export function TelegramCard({ canEdit }: { canEdit: boolean }) {
         <ErrorState
           className="my-3"
           title={words("unavailable")}
-          message={userMessage(failure)}
+          message={telegramFailure(words, failure)}
           retryLabel={uiText("Retry")}
           retrying={link.isFetching || bot.isFetching}
           onRetry={() => {

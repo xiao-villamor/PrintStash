@@ -34,5 +34,9 @@
   "expired": "This code expired.",
   "linked.person": "Your Telegram is connected.",
   "linked.group": "The group is connected. You find it under Channels.",
-  "unavailable": "Telegram settings could not be loaded."
+  "unavailable": "Telegram settings could not be loaded.",
+  "error.telegram_token_refused": "Telegram does not know this token. Copy it again from @BotFather.",
+  "error.telegram_bot_in_use": "Another program already uses this bot. Create a new one for PrintStash.",
+  "error.telegram_unreachable": "PrintStash could not reach Telegram. Check the server's internet connection and try again.",
+  "error.telegram_bot_not_configured": "The Telegram bot was removed. An administrator has to add one again."
 }

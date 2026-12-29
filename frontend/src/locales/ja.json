@@ -9587,9 +9587,5 @@
   "alertReach.send": "{channel} に送信",
   "workshop.setup.backups": "毎晩バックアップする",
   "workshop.setup.backupsHelp": "ライブラリのコピーをこのコンピューターに保存します。設定で別の保存先を追加できます。",
-  "workshop.setup.backupsAction": "オンにする",
-  "telegram.error.tokenRefused": "Telegramがこのトークンを認識できません。@BotFatherからもう一度コピーしてください。",
-  "telegram.error.botInUse": "このボットは別のプログラムが使用中です。PrintStash用に新しいボットを作成してください。",
-  "telegram.error.unreachable": "PrintStashがTelegramに接続できませんでした。サーバーのインターネット接続を確認して、もう一度お試しください。",
-  "telegram.error.notConfigured": "Telegramボットは削除されました。管理者が追加し直す必要があります。"
+  "workshop.setup.backupsAction": "オンにする"
 }

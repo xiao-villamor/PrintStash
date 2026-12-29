@@ -34,5 +34,9 @@
   "expired": "Este código ha caducado.",
   "linked.person": "Tu Telegram está conectado.",
   "linked.group": "El grupo está conectado. Lo encontrarás en Canales.",
-  "unavailable": "No se han podido cargar los ajustes de Telegram."
+  "unavailable": "No se han podido cargar los ajustes de Telegram.",
+  "error.telegram_token_refused": "Telegram no reconoce este token. Cópialo de nuevo desde @BotFather.",
+  "error.telegram_bot_in_use": "Otro programa ya usa este bot. Crea uno nuevo para PrintStash.",
+  "error.telegram_unreachable": "PrintStash no ha podido conectar con Telegram. Revisa la conexión a internet del servidor e inténtalo de nuevo.",
+  "error.telegram_bot_not_configured": "El bot de Telegram se ha quitado. Un administrador tiene que añadir otro."
 }

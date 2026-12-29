@@ -9710,9 +9710,5 @@
   "alertReach.send": "Send it to {channel}",
   "workshop.setup.backups": "Back up every night",
   "workshop.setup.backupsHelp": "A copy of the library is kept on this computer. Settings can add another place.",
-  "workshop.setup.backupsAction": "Turn on",
-  "telegram.error.tokenRefused": "Telegram does not know this token. Copy it again from @BotFather.",
-  "telegram.error.botInUse": "Another program already uses this bot. Create a new one for PrintStash.",
-  "telegram.error.unreachable": "PrintStash could not reach Telegram. Check the server's internet connection and try again.",
-  "telegram.error.notConfigured": "The Telegram bot was removed. An administrator has to add one again."
+  "workshop.setup.backupsAction": "Turn on"
 }

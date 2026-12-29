@@ -34,5 +34,9 @@
   "expired": "このコードは期限切れです。",
   "linked.person": "Telegramを接続しました。",
   "linked.group": "グループを接続しました。「チャンネル」に表示されます。",
-  "unavailable": "Telegramの設定を読み込めませんでした。"
+  "unavailable": "Telegramの設定を読み込めませんでした。",
+  "error.telegram_token_refused": "Telegramがこのトークンを認識できません。@BotFatherからもう一度コピーしてください。",
+  "error.telegram_bot_in_use": "このボットは別のプログラムが使用中です。PrintStash用に新しいボットを作成してください。",
+  "error.telegram_unreachable": "PrintStashがTelegramに接続できませんでした。サーバーのインターネット接続を確認して、もう一度お試しください。",
+  "error.telegram_bot_not_configured": "Telegramボットは削除されました。管理者が追加し直す必要があります。"
 }

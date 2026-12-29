@@ -9710,9 +9710,5 @@
   "alertReach.send": "L’envoyer à {channel}",
   "workshop.setup.backups": "Sauvegardez chaque nuit",
   "workshop.setup.backupsHelp": "Une copie de la bibliothèque est gardée sur cet ordinateur. Les réglages permettent d’ajouter un autre emplacement.",
-  "workshop.setup.backupsAction": "Activer",
-  "telegram.error.tokenRefused": "Telegram ne reconnaît pas ce jeton. Copiez-le à nouveau depuis @BotFather.",
-  "telegram.error.botInUse": "Un autre programme utilise déjà ce bot. Créez-en un nouveau pour PrintStash.",
-  "telegram.error.unreachable": "PrintStash n’a pas pu joindre Telegram. Vérifiez la connexion internet du serveur et réessayez.",
-  "telegram.error.notConfigured": "Le bot Telegram a été retiré. Un administrateur doit en ajouter un autre."
+  "workshop.setup.backupsAction": "Activer"
 }

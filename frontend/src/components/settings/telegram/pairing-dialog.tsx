@@ -28,7 +28,7 @@ export function TelegramPairingDialog({
   text: TelegramText;
   onClose: () => void;
 }) {
-  const { view, renew } = useTelegramPairing(kind);
+  const { view, renew } = useTelegramPairing(kind, text);
 
   function body() {
     switch (view.phase) {

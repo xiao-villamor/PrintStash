@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { userMessage } from "@/lib/errors";
+import { telegramFailure, type TelegramText } from "@/components/settings/telegram/text";
 import { useUiLocale } from "@/lib/i18n";
 import { useTelegramCommands } from "@/lib/queries/settings-telegram";
 import { getSessionVersion } from "@/lib/session-transport";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /** A token on its way to the server. It is kept nowhere else and never read back. */
-export function useTelegramToken(onSaved: () => void) {
+export function useTelegramToken(text: TelegramText, onSaved: () => void) {
   const locale = useUiLocale();
   const commands = useTelegramCommands();
   const [token, setToken] = useState("");
@@ -31,7 +31,7 @@ export function useTelegramToken(onSaved: () => void) {
       setToken("");
       onSaved();
     } catch (cause) {
-      if (lifecycle.isCurrent(session)) setError(userMessage(cause));
+      if (lifecycle.isCurrent(session)) setError(telegramFailure(text, cause));
     } finally {
       if (lifecycle.isCurrent(session)) setBusy(false);
     }
