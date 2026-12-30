@@ -535,6 +535,19 @@ class TestQuickGate:
 
         assert not self._gate(needs, event=event)
 
+    def test_backend_tests_write_to_memory(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        names = [step.get("name") for step in steps]
+        mount = steps[names.index("Keep test files in memory")]
+
+        assert names.index("Keep test files in memory") < names.index(
+            "Test backend once without external resources"
+        )
+        assert "mount -t tmpfs" in mount["run"]
+        assert "TMPDIR=" in mount["run"]
+        assert "if" not in mount
+        assert "continue-on-error" not in mount
+
     def test_backend_invocation_resolves_declared_targets(self) -> None:
         backend = REPO_ROOT / "backend"
         steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
