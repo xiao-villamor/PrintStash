@@ -1,6 +1,7 @@
 {
   "title.print_completed": "打印完成",
   "title.print_failed": "打印失败",
+  "title.outcome_unknown": "打印结果未知",
   "title.print_cancelled": "打印已取消",
   "title.print_failure_suspected": "打印可能正在失败",
   "title.printer_offline": "打印机离线",

@@ -1,5 +1,6 @@
 """Calculate reproducible production costs from saved input snapshots."""
 
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import overload
 
@@ -13,6 +14,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.production_attempts import ProductionAttempt
 from app.modules.administration import runtime_config
 from app.modules.printing.costing import (
     cost_profiles,
@@ -241,13 +243,57 @@ def restore_launch_cost(job: PrintJob) -> None:
     )
 
 
+def remember_last_seen(job: PrintJob) -> None:
+    """Keep when a print was last seen, before its row says when it vanished."""
+    if job.production_rates is not None:
+        job.production_rates = {
+            **job.production_rates,
+            "last_seen_printing": ensure_utc(job.updated_at).isoformat(),
+        }
+
+
+def last_seen(job: PrintJob) -> datetime:
+    rates = (
+        JobCostRates.model_validate(job.production_rates)
+        if job.production_rates is not None
+        else None
+    )
+    if rates is not None and rates.last_seen_printing is not None:
+        return rates.last_seen_printing
+    return job.finished_at or job.updated_at
+
+
+def leave_out(job: PrintJob, stopped: timedelta) -> None:
+    """Do not charge the machine for a time in which the print stood still."""
+    if job.production_rates is None or not stopped:
+        return
+    rates = JobCostRates.model_validate(job.production_rates)
+    job.production_rates = {
+        **job.production_rates,
+        "stopped_seconds": rates.stopped_seconds + round(stopped.total_seconds()),
+        "last_seen_printing": None,
+    }
+
+
+def _measure_around_stops(job: PrintJob, stopped_seconds: int) -> None:
+    if (
+        stopped_seconds
+        and job.actual_duration_s is None
+        and job.started_at is not None
+        and job.finished_at is not None
+    ):
+        elapsed = ensure_utc(job.finished_at) - ensure_utc(job.started_at)
+        job.actual_duration_s = max(0, int(elapsed.total_seconds()) - stopped_seconds)
+
+
 def finish_job_cost(job: PrintJob) -> None:
     if job.production_rates is None:
         return
     rates = JobCostRates.model_validate(job.production_rates)
+    _measure_around_stops(job, rates.stopped_seconds)
     seconds = job.actual_duration_s
     grams = job.filament_used_g
-    estimated_time = seconds is None
+    estimated_time = seconds is None or rates.stopped_seconds > 0
     estimated_material = grams is None
     if seconds is None:
         if job.state is PrintJobState.COMPLETED and rates.slicer_seconds is not None:
@@ -272,3 +318,26 @@ def finish_job_cost(job: PrintJob) -> None:
             and rates.material_per_kg is not None
         ),
     )
+
+
+def recost_attempt(attempt: ProductionAttempt) -> None:
+    """Replace what was estimated for a past attempt by what was measured since."""
+    if attempt.production_rates is None:
+        return
+    measured = _job_receipt(
+        JobCostRates.model_validate(attempt.production_rates),
+        attempt.actual_duration_s,
+        attempt.filament_used_g,
+        energy_kwh=attempt.energy_kwh,
+        estimated=False,
+    )
+    if measured is None:
+        return
+    cost = JobProductionCost.model_validate(measured)
+    if attempt.production_cost is not None and None in (cost.machine, cost.material):
+        before = JobProductionCost.model_validate(attempt.production_cost)
+        cost.machine = before.machine if cost.machine is None else cost.machine
+        cost.material = before.material if cost.material is None else cost.material
+        cost.total = round((cost.machine or 0) + (cost.material or 0), 4)
+        cost.estimated = before.estimated
+    attempt.production_cost = cost.model_dump()

@@ -441,6 +441,15 @@ describe("Printer Jobs", () => {
     expect(within(unknown).getAllByRole("cell").at(-1)).toHaveTextContent("—");
   });
 
+  it("does not call a run failed when nobody saw how it ended", () => {
+    const vanished = { ...external, error: "provider_job_disappeared" };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[vanished]} />);
+    const row = within(screen.getByRole("row", { name: /Prime tower/ }));
+
+    expect(row.getByRole("cell", { name: "Print outcome unknown" })).toBeVisible();
+    expect(row.queryByText("Failed")).toBeNull();
+  });
+
   it("selects a run from its result cell", async () => {
     const user = userEvent.setup();
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed, external]} />);

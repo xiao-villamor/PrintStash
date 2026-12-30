@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import re
+import time
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -25,6 +26,7 @@ from typing import Any, Never, Protocol, cast
 
 from pycentauri.cc2 import CC2Printer
 from pycentauri.client import PrinterError, RequestTimeoutError
+from pycentauri.models import PrintStatus
 from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
@@ -86,6 +88,20 @@ _CARBON_FILE_NOT_FOUND = 2
 _CARBON_2_FILE_NOT_FOUND = 1021
 _FILE_VISIBLE_RETRIES = 5
 _FILE_VISIBLE_WAIT_S = 2.0
+
+_CARBON_2_ANSWER_S = 15.0
+_CARBON_2_LATE_ANSWER_S = 5.0
+_CARBON_2_STATUS_S = 5.0
+_AT_REST = frozenset(
+    {
+        PrintStatus.IDLE,
+        PrintStatus.PAUSED,
+        PrintStatus.STOPPED,
+        PrintStatus.COMPLETED,
+        PrintStatus.PRINTING,
+        PrintStatus.ERROR,
+    }
+)
 
 _CONNECTION_LOST = (OSError, asyncio.TimeoutError, WebSocketException)
 
@@ -571,7 +587,8 @@ class _Carbon2Printer(CC2Printer):
 class _BorrowedCarbon2(_Carbon2Printer):
     """The questions and commands of a client that has no connection of its own.
 
-    An answer about the status stays here. Merged into what the lender follows, it
+    A question given up without an answer counts against the connection, unless it was
+    given up too soon to tell. An answer about the status stays here. Merged into what the lender follows, it
     could show a print as over before the push that says why it ended.
     """
 
@@ -585,11 +602,15 @@ class _BorrowedCarbon2(_Carbon2Printer):
         self._lender = lender
 
     async def _cc2_request(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        before = self._lender._answers
+        before, asked = self._lender._answers, time.monotonic()
         try:
             return await self._lender._cc2_request(*args, **kwargs)
         except RequestTimeoutError:
             self._lender._silent_after = before
+            raise
+        except asyncio.CancelledError:
+            if time.monotonic() - asked >= _CARBON_2_STATUS_S:
+                self._lender._silent_after = before
             raise
 
 
@@ -640,6 +661,39 @@ async def _call_supported_kwargs(action: AsyncAction, *args: Any, **kwargs: Any)
         accepted = {parameter.name for parameter in parameters}
         kwargs = {key: value for key, value in kwargs.items() if key in accepted}
     return await action(*args, **kwargs)
+
+
+async def _carbon_2_answer(
+    connection: _CentauriConnection, command: Awaitable[Any]
+) -> Any:
+    """Wait for the answer to a command for as long as the printer acts on it.
+
+    A Carbon 2 answers when it has moved and heated, which takes over a minute, and
+    pycentauri waits 90 seconds for that. The status names the step meanwhile. A
+    printer at rest, or one that does not answer for its status either, has no
+    answer left to give.
+    """
+    answer = asyncio.ensure_future(command)
+    try:
+        await asyncio.wait({answer}, timeout=_CARBON_2_ANSWER_S)
+        acting = True
+        while acting and not answer.done():
+            acting = await _is_acting(connection)
+            await asyncio.wait({answer}, timeout=_CARBON_2_LATE_ANSWER_S)
+        if not answer.done():
+            raise TimeoutError
+        return await answer
+    finally:
+        answer.cancel()
+
+
+async def _is_acting(connection: _CentauriConnection) -> bool:
+    try:
+        async with asyncio.timeout(_CARBON_2_STATUS_S):
+            status = await _validated_status(connection.status())
+    except (ElegooCentauriError, PrinterError, *_CONNECTION_LOST):
+        return False
+    return getattr(status, "print_status", None) not in _AT_REST
 
 
 class ElegooCentauriClient:
@@ -776,16 +830,20 @@ class ElegooCentauriClient:
         outcome open, and so does a reply of the Carbon whose ``Ack`` is not the 0
         that means success.
         """
+        carbon_2 = self.model == "elegoo_centauri_carbon_2"
 
         async def send(connection: _CentauriConnection) -> None:
             await connection.wait_for_mainboard()
+            command = action(connection)
             try:
-                reply = await action(connection)
+                reply = await (
+                    _carbon_2_answer(connection, command) if carbon_2 else command
+                )
             except Exception as exc:
                 if _cc2_refusal(exc) is not None:
                     raise
                 raise _CommandUnconfirmed() from exc
-            if self.model != "elegoo_centauri_carbon_2" and _ack(reply) != 0:
+            if not carbon_2 and _ack(reply) != 0:
                 raise _CommandUnconfirmed()
 
         try:

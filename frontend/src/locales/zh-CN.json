@@ -562,6 +562,7 @@
   "release.only": "仅放行",
   "kept_for_scheduled_print": "等待中：此打印机已安排另一项打印",
   "printer_not_ready": "等待打印机准备就绪",
+  "printer_reports_error": "等待有人在打印机上清除错误",
   "printer_did_not_answer": "等待打印机响应",
   "default_printer_unavailable": "等待默认打印机",
   "no_eligible_printer": "等待可用的打印机",

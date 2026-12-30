@@ -22,6 +22,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.session import get_session_factory
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
@@ -284,6 +285,44 @@ class TestLostConnection:
                 await _run_hub(printer_id, body)
 
             asyncio.run(_drive())
+
+            db_session.expire_all()
+            job = db_session.get(PrintJob, job_id)
+            assert job is not None
+            assert job.error in (None, PrinterLink.LOST, PROVIDER_JOB_DISAPPEARED)
+        finally:
+            running.stop()
+
+
+class TestFailedPrint:
+    def test_names_no_reason_that_octoprint_did_not_give(
+        self, db_session: Session
+    ) -> None:
+        app, sim = create_app(print_seconds=600, api_key=API_KEY, stored=[REMOTE])
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+
+            async def _drive() -> None:
+                with get_session_factory().session() as session:
+                    printer = session.get(Printer, printer_id)
+                    assert printer is not None
+                    provider = get_provider_client(printer, registry=REGISTRY)
+                await provider.start(REMOTE)
+
+                async def body() -> None:
+                    await _wait_job_state(job_id, PrintJobState.PRINTING)
+                    sim.fail()
+                    await _wait_job_state(job_id, PrintJobState.FAILED)
+
+                await _run_hub(printer_id, body)
+
+            asyncio.run(_drive())
+
+            db_session.expire_all()
+            job = db_session.get(PrintJob, job_id)
+            assert job is not None
+            assert job.error is None
         finally:
             running.stop()
 

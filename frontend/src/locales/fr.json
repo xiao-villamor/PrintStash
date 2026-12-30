@@ -573,6 +573,7 @@
   "release.only": "Libérer seulement",
   "kept_for_scheduled_print": "En attente : une autre impression est programmée sur cette imprimante",
   "printer_not_ready": "En attente que l’imprimante soit prête",
+  "printer_reports_error": "En attente que quelqu’un efface l’erreur sur l’imprimante",
   "printer_did_not_answer": "En attente d’une réponse de l’imprimante",
   "default_printer_unavailable": "En attente de l’imprimante par défaut",
   "no_eligible_printer": "En attente d’une imprimante disponible",

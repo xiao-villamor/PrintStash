@@ -159,7 +159,8 @@ class TestStarts:
             ),
             pytest.param({"deleted_at": datetime(2026, 1, 1)}, id="deleted"),
             pytest.param(
-                {"routing_strategy": RoutingStrategy.LEAST_BUSY}, id="any-printer-will-do"
+                {"routing_strategy": RoutingStrategy.LEAST_BUSY},
+                id="any-printer-will-do",
             ),
             pytest.param(
                 {

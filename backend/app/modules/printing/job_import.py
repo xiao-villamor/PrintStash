@@ -59,6 +59,7 @@ from app.modules.administration.audit import insert_audited_rows
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.printing import (
+    attempt_shares,
     dispatch_leases,
     failure_categories,
     print_results,
@@ -70,6 +71,7 @@ from app.modules.printing import (
     spool_receipts,
 )
 from app.modules.printing import filament as filament_svc
+from app.modules.printing.attempt_shares import Counter
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
@@ -676,7 +678,11 @@ def _grams(
 
 
 def _complete_recorded(
-    session: Session, job: PrintJob, run: _Run, printer: Printer
+    session: Session,
+    job: PrintJob,
+    run: _Run,
+    printer: Printer,
+    earlier: Sequence[ProductionAttempt],
 ) -> bool:
     """Fill what a recorded attempt lacks from the run the printer kept.
 
@@ -711,11 +717,15 @@ def _complete_recorded(
     if reported.observed_duration_s is not None and (
         job.actual_duration_s is None or unseen_ending
     ):
-        job.actual_duration_s = reported.observed_duration_s
+        job.actual_duration_s = round(
+            attempt_shares.whole_print(
+                earlier, Counter.DURATION, reported.observed_duration_s
+            )
+        )
         changed = True
-    if job.energy_kwh is None and reported.energy_kwh is not None:
-        job.energy_kwh = reported.energy_kwh
-        changed = True
+    if job.energy_kwh is None:
+        job.energy_kwh = attempt_shares.whole_energy(earlier, reported.energy_kwh)
+        changed |= job.energy_kwh is not None
     unknown_dispatch = job.error == dispatch_leases.OUTCOME_UNKNOWN
     unresolved = (
         _history_can_finish(job)
@@ -763,6 +773,7 @@ def _complete_recorded(
         ):
             changed = True
         elif job.filament_used_mm is None:
+            used_mm = attempt_shares.whole_print(earlier, Counter.FILAMENT, used_mm)
             job.filament_used_mm = used_mm
             job.filament_used_g = _grams(
                 printer.provider,
@@ -1066,6 +1077,9 @@ def import_runs(
     ended = {index for index, job in pairs.items() if _end_known(job)}
     paired_jobs = [job for job in pairs.values() if isinstance(job, PrintJob)]
     dispatch_leases.lock_stock_settlement(session, paired_jobs)
+    resumed_from = attempt_shares.before_current(
+        session, [job.id for job in paired_jobs if job.id is not None]
+    )
 
     attributed_ids = {run.file_id for run in selected if run.file_id is not None}
     metadata = (
@@ -1101,7 +1115,7 @@ def import_runs(
         if isinstance(recorded_job, ProductionAttempt):
             was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = production_attempts.reconcile_history(
-                recorded_job, reported, run.state, report
+                session, recorded_job, reported, run.state, report
             )
             if (
                 recorded_job.source is ProductionAttemptSource.VAULT
@@ -1127,7 +1141,13 @@ def import_runs(
             assert recorded_job.id is not None
             end_observed = run.index in ended
             was_completed = recorded_job.state is PrintJobState.COMPLETED
-            updated = _complete_recorded(session, recorded_job, run, printer)
+            updated = _complete_recorded(
+                session,
+                recorded_job,
+                run,
+                printer,
+                resumed_from.get(recorded_job.id, []),
+            )
             if (
                 recorded_job.source == "vault"
                 and recorded_job.state is PrintJobState.COMPLETED

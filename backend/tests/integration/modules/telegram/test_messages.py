@@ -363,6 +363,47 @@ class TestNoticeText:
         )
         assert says in _notice(db_session, chat, delivery).text
 
+    @pytest.mark.parametrize(
+        ("facts", "says", "leaves_out"),
+        [
+            pytest.param(
+                {"outcome_unknown": True, "error": "provider_job_disappeared"},
+                "Print outcome unknown",
+                "Print failed",
+                id="nobody-saw-its-end",
+            ),
+            pytest.param(
+                {
+                    "outcome_unknown": False,
+                    "error": "134184977",
+                    "fault": "filament_runout",
+                    "fault_code": "07FF_8011",
+                },
+                "The filament ran out.\nPrinter error 07FF_8011",
+                "134184977",
+                id="with-the-code-of-its-maker",
+            ),
+        ],
+    )
+    def test_says_how_a_failed_print_ended(
+        self,
+        db_session: Session,
+        group: TelegramChat,
+        printer: Printer,
+        facts: dict[str, object],
+        says: str,
+        leaves_out: str,
+    ) -> None:
+        job = _job(db_session, printer, State.FAILED)
+        delivery = _delivery(
+            db_session, group, Event.PRINT_FAILED, printer, job, **facts
+        )
+
+        text = _notice(db_session, group, delivery).text
+
+        assert says in text
+        assert leaves_out not in text
+
     def test_a_file_the_person_may_not_see_keeps_its_name(
         self, db_session: Session, bot: TelegramBot, ana: User, printer: Printer
     ) -> None:

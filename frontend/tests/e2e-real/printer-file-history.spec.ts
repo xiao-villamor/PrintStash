@@ -1,6 +1,7 @@
 /** Printer inventory and history through the real backend and a loopback Moonraker emulator. */
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
+import { connect, type Socket } from "node:net";
 import type { PrinterFileRead, PrinterRead, PrintJobRead } from "@/types";
 import { expect, test } from "./helpers";
 import { collapseNavigationSidebar, gcodeFor } from "./util";
@@ -12,13 +13,39 @@ test.describe("printer Files and Jobs", () => {
     let inventory = [{ path: "confirmed.gcode", size: 15 }];
     const deletes: string[] = [];
     const printer = createServer((request, response) => {
-      if (request.method === "DELETE") deletes.push(request.url ?? "");
-      if (request.url !== "/server/files/list?root=gcodes") {
+      if (request.method === "DELETE") {
+        deletes.push(request.url ?? "");
         response.writeHead(404).end();
+        return;
+      }
+      if (request.url !== "/server/files/list?root=gcodes") {
+        const { method, headers } = request;
+        const answer = httpRequest(new URL(request.url ?? "/", emulator), { method, headers });
+        answer.on("response", (reply) => {
+          response.writeHead(reply.statusCode ?? 502, reply.headers);
+          reply.pipe(response);
+        });
+        answer.on("error", () => response.destroy());
+        request.pipe(answer);
         return;
       }
       response.setHeader("Content-Type", "application/json");
       response.end(JSON.stringify({ result: inventory }));
+    });
+    const emulatorStatus = new Set<Socket>();
+    printer.on("upgrade", (request, socket: Socket, head) => {
+      const { hostname, port } = new URL(emulator);
+      const upstream = connect(Number(port), hostname);
+      const sent = request.rawHeaders.flatMap((name, index, all) =>
+        index % 2 === 0 ? [`${name}: ${all[index + 1]}`] : [],
+      );
+      upstream.write([`GET ${request.url} HTTP/1.1`, ...sent, "", ""].join("\r\n"));
+      upstream.write(head);
+      for (const end of [socket, upstream]) {
+        emulatorStatus.add(end);
+        end.on("error", () => end.destroy());
+      }
+      socket.pipe(upstream).pipe(socket);
     });
     printer.listen(0, "127.0.0.1");
     await once(printer, "listening");
@@ -122,6 +149,7 @@ test.describe("printer Files and Jobs", () => {
         if (api) await page.request.delete(api);
       } finally {
         printer.closeAllConnections();
+        for (const socket of emulatorStatus) socket.destroy();
         await new Promise<void>((resolve) => printer.close(() => resolve()));
       }
     }

@@ -29,6 +29,7 @@ from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.modules.printing import production_attempts
+from app.modules.printing.attempt_shares import Counter
 from app.modules.printing.printer_reports import CLOCK_TOLERANCE
 from app.modules.printing.run_matching import RunReport
 
@@ -98,9 +99,14 @@ def resume(session: Session, report: RunReport) -> PrintJob | None:
         or not _lost_its_printer(session, job)
     ):
         return None
-    rates = job.production_rates
-    production_attempts.retire_for_retry(session, job)
-    job.production_rates = rates
+    production_attempts.retire_for_resumption(
+        session,
+        job,
+        {
+            Counter.DURATION: report.total_duration,
+            Counter.FILAMENT: report.filament_used_mm,
+        },
+    )
     job.error = None
     job.retryable = False
     job.operator_gate_state = OperatorGateState.NOT_REQUIRED

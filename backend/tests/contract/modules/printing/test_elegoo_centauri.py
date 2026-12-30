@@ -13,6 +13,7 @@ import pycentauri.cc2 as cc2_transport
 import pycentauri.client as pycentauri_client
 import pytest
 import pytest_asyncio
+from printstash_core.printers import elegoo_centauri
 from printstash_core.printers.elegoo_sharing import SharedConnection
 from printstash_core.printers.material_stations import (
     STATION_STATUS_KEY,
@@ -587,6 +588,25 @@ class TestControl:
         with pytest.raises(ElegooCentauriError) as error:
             await followed.client.pause()
         assert error.value.code == "printer_command_unconfirmed"
+
+        followed.broker.push({"extruder": {"temperature": 188}})
+        await followed.client.pause()
+
+        assert (followed.printer.controls, followed.sim.state) == (["pause"], "paused")
+
+    @pytest.mark.asyncio
+    async def test_a_connection_given_up_early_is_not_lent_again(
+        self, follow: Follow, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """PrintStash stops waiting before pycentauri does, which cancels the request."""
+        for wait in ("_CARBON_2_ANSWER_S", "_CARBON_2_STATUS_S"):
+            monkeypatch.setattr(elegoo_centauri, wait, REPLY_TIMEOUT_S)
+        monkeypatch.setattr(elegoo_centauri, "_CARBON_2_LATE_ANSWER_S", 0)
+        followed = await follow(CARBON_2)
+        followed.broker.forget_clients()
+        followed.broker.push({"extruder": {"temperature": 187}})
+        with pytest.raises(ElegooCentauriError):
+            await followed.client.pause()
 
         followed.broker.push({"extruder": {"temperature": 188}})
         await followed.client.pause()

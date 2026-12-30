@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
@@ -295,11 +295,10 @@ def _waits_only_for_its_bed(printer: Printer, snapshot: RoutingSnapshot | None) 
 
 def _not_ready_reason(
     session: Session,
-    printers: Iterable[Printer],
+    printers: Sequence[Printer],
     snapshot: RoutingSnapshot | None,
     otherwise: str,
 ) -> str:
-    printers = tuple(printers)
     if any(_waits_only_for_its_bed(printer, snapshot) for printer in printers):
         return start_schedule.BED_NOT_RELEASED
     if snapshot is not None and any(
@@ -308,6 +307,8 @@ def _not_ready_reason(
         for printer in printers
     ):
         return start_schedule.KEPT_FOR_SCHEDULED_PRINT
+    if printers and all(map(printer_refusals.reports_an_error, printers)):
+        return start_schedule.PRINTER_REPORTS_ERROR
     return otherwise
 
 

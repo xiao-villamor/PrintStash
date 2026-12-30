@@ -34,7 +34,13 @@ from app.db.scopes import trashed
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.analytics.outbox import record_cost_changes
-from app.modules.printing import feed_changes, spool_receipts, spool_reservations
+from app.modules.printing import (
+    attempt_shares,
+    feed_changes,
+    spool_receipts,
+    spool_reservations,
+)
+from app.modules.printing.attempt_shares import Counter
 from app.modules.printing.energy import sampling
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
@@ -125,6 +131,9 @@ def record(
         attempt,
         job,
         end_observed=end_observed if end_observed is not None else first_observation,
+        earlier=attempt_shares.before_current(session, [job.id]).get(job.id, [])
+        if attempt.ordinal > 1
+        else [],
     )
     _set_window(attempt)
     if _costed_run(attempt) != previous_facts:
@@ -192,7 +201,13 @@ def _job_plate(job: PrintJob) -> int | None:
     return job.plate_index if job.plate_index is not None else job.external_plate_index
 
 
-def _copy_job(attempt: ProductionAttempt, job: PrintJob, *, end_observed: bool) -> None:
+def _copy_job(
+    attempt: ProductionAttempt,
+    job: PrintJob,
+    *,
+    end_observed: bool,
+    earlier: Sequence[ProductionAttempt] = (),
+) -> None:
     frozen_material = attempt.material_extraction_state is not None
     if not frozen_material:
         attempt.file_id = job.file_id
@@ -230,8 +245,10 @@ def _copy_job(attempt: ProductionAttempt, job: PrintJob, *, end_observed: bool) 
         if attempt.production_rates is None:
             attempt.production_rates = deepcopy(job.production_rates)
     attempt.production_cost = deepcopy(job.production_cost)
-    if job.energy_kwh is not None:
+    if job.energy_kwh is not None and not earlier:
         attempt.energy_kwh = job.energy_kwh
+    if earlier:
+        attempt_shares.take_share(attempt, job, earlier)
 
 
 def stage_history(
@@ -272,6 +289,14 @@ def stage_history(
                 ).all()
             )
 
+    earlier = attempt_shares.before_current(
+        session,
+        [
+            job_id
+            for job_id in recorded
+            if job_id in current and current[job_id].ordinal > 1
+        ],
+    )
     created = []
     for job_id, (job, run, end_observed) in recorded.items():
         attempt = current.get(job_id)
@@ -279,7 +304,12 @@ def stage_history(
         if attempt is None:
             attempt = _new_attempt(job, ordinals.get(job_id, 0) + 1, printer.provider)
             created.append(attempt)
-        _copy_job(attempt, job, end_observed=new_observation and end_observed)
+        _copy_job(
+            attempt,
+            job,
+            end_observed=new_observation and end_observed,
+            earlier=earlier.get(job_id, []),
+        )
         _merge_history(attempt, run)
     for job, run in new:
         attempt = _new_attempt(job, 1, printer.provider)
@@ -368,6 +398,7 @@ def _merge_history(attempt: ProductionAttempt, run: ProviderRun) -> None:
 
 
 def reconcile_history(
+    session: Session,
     attempt: ProductionAttempt,
     run: ProviderRun,
     state: PrintJobState,
@@ -380,7 +411,24 @@ def reconcile_history(
         attempt.error = None
         if state is PrintJobState.COMPLETED:
             attempt.progress = 1.0
+    energy = attempt.energy_kwh
+    filled = attempt_shares.fill_from_history(
+        session,
+        attempt,
+        {
+            Counter.DURATION: run.observed_duration_s,
+            Counter.FILAMENT: run.filament_used_mm,
+        },
+    )
     _merge_history(attempt, run)
+    if filled or attempt.energy_kwh != energy:
+        others = attempt_shares.total_again(session, attempt)
+        for row in others:
+            _set_window(row)
+        settlement_jobs.request_history(
+            session,
+            {row.id for row in others if row.id is not None and row.state in TERMINAL},
+        )
     if reported_spools:
         evidence = attempt.material_evidence or {}
         incoming = {entry.provider for entry in reported_spools}
@@ -396,7 +444,7 @@ def reconcile_history(
     return fields != attempt.model_dump()
 
 
-def retire_for_retry(session: Session, job: PrintJob) -> None:
+def retire_for_retry(session: Session, job: PrintJob) -> ProductionAttempt | None:
     """Preserve the old execution, then clear execution data from the queue row."""
     bound = job.spool_selection_target is not None
     if bound and job.error == DISPATCH_OUTCOME_UNKNOWN:
@@ -491,6 +539,38 @@ def retire_for_retry(session: Session, job: PrintJob) -> None:
             spool_replaced=False,
         )
     )
+    return attempt
+
+
+def _last_seen_printing(attempt: ProductionAttempt, lost_at: datetime) -> datetime:
+    """The end of a run that vanished: no later than when it was missed."""
+    if attempt.observed_started_at is None or attempt.actual_duration_s is None:
+        return lost_at
+    lasted = timedelta(seconds=attempt.actual_duration_s)
+    return min(lost_at, attempt.observed_started_at + lasted)
+
+
+def retire_for_resumption(
+    session: Session, job: PrintJob, readings: attempt_shares.Readings
+) -> None:
+    """Preserve the interrupted execution of a print its printer goes on with.
+
+    The run that takes over proves that this one ended, which a print missing
+    from its printer does not. Without an end no cost report shows its part.
+    """
+    rates, lost_at = job.production_rates, _naive_utc(job.finished_at)
+    attempt = retire_for_retry(session, job)
+    job.production_rates = rates
+    if attempt is None:
+        return
+    attempt_shares.mark_resumed(attempt, readings)
+    if attempt.finished_at is None and lost_at is not None:
+        attempt.observed_finished_at = _last_seen_printing(attempt, lost_at)
+        _set_window(attempt)
+        session.flush()
+        assert attempt.id is not None
+        record_cost_changes(session, AnalyticsFactKind.COST_ATTEMPT, [attempt.id])
+        settlement_jobs.request(session, attempt)
 
 
 def replays_retired_run(

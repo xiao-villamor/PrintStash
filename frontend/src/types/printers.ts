@@ -572,6 +572,8 @@ export interface PrinterSnapshot {
     total_duration?: number;
     remaining_minutes?: number | null;
     external_display_name?: string | null;
+    external_task_id?: string | null;
+    external_subtask_id?: string | null;
     external_nozzle_diameter?: number | null;
     external_plate_index?: number | null;
     external_current_layer?: number | null;

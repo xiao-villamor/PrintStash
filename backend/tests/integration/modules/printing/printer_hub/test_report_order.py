@@ -32,12 +32,12 @@ class SlowWrite:
         self.held = threading.Event()
         self.order = []
 
-    def __call__(self, printer_id, status, error, interval=None):
+    def __call__(self, printer_id, status, *rest):
         slow = status is self._status and not self.held.is_set()
         if slow:
             self.held.set()
             self.overtaken.wait(OVERTAKING_SECONDS)
-        self._write(printer_id, status, error, interval)
+        self._write(printer_id, status, *rest)
         self.order.append(status)
         if self.held.is_set() and not slow:
             self.overtaken.set()

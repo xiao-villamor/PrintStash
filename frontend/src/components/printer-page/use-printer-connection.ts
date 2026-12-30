@@ -174,8 +174,9 @@ export function usePrinterConnection(
               const interval = activePrintState(stats.state)
                 ? FLEET_LIVE_REFRESH_MS
                 : PRINTER_JOBS_STALE_MS;
-              if (!previous || printChanged(previous, stats) || at - lastJobRead >= interval) {
-                lastJobRead = at;
+              const elapsed = performance.now();
+              if (!previous || printChanged(previous, stats) || elapsed - lastJobRead >= interval) {
+                lastJobRead = elapsed;
                 void loadJobs();
               }
             }
