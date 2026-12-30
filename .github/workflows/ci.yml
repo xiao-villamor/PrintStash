@@ -222,13 +222,11 @@ jobs:
           esac
       - name: Keep test files in memory
         run: |
-          scratch=/mnt/printstash-tests
-          sudo mkdir -p "$scratch"
-          sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs "$scratch"
-          mkdir "$scratch/data" "$scratch/tmp"
-          mkdir -p tests/_data
-          sudo mount --bind "$scratch/data" tests/_data
-          echo "TMPDIR=$scratch/tmp" >> "$GITHUB_ENV"
+          sudo mkdir /t
+          sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs /t
+          mkdir -p /t/data tests/_data
+          sudo mount --bind /t/data tests/_data
+          echo "TMPDIR=/t" >> "$GITHUB_ENV"
       - name: Test backend once without external resources
         env:
           SUITE: ${{ matrix.suite }}

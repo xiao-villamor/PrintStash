@@ -544,7 +544,8 @@ class TestQuickGate:
             "Test backend once without external resources"
         )
         assert "mount -t tmpfs" in mount["run"]
-        assert "TMPDIR=" in mount["run"]
+        [root] = re.findall(r"TMPDIR=([^\"]+)", mount["run"])
+        assert len(root) <= len("/tmp"), "A Unix socket path holds 107 bytes."
         assert "if" not in mount
         assert "continue-on-error" not in mount
 

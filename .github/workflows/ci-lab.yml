@@ -7,23 +7,27 @@ permissions:
 env:
   OPENBLAS_NUM_THREADS: "1"
 concurrency:
-  group: ci-lab-3
+  group: ci-lab-4
   cancel-in-progress: true
 jobs:
   measure:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04-arm
+    name: ${{ matrix.what }} ${{ matrix.disk }} ${{ matrix.os }} t${{ matrix.trial }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+        disk: [disk, memory]
+        what: [migrations]
+        trial: [1, 2, 3]
         include:
-          - { name: arm library-media, suite: integration-library-media }
-          - { name: arm e2e-a, suite: e2e-a }
-          - { name: arm e2e-b, suite: e2e-b }
-          - { name: arm domains-b, suite: integration-domains-b }
-          - { name: arm static python, run: "python3 scripts/ci_checks.py python --base HEAD^1" }
-          - { name: arm vitest, web: "1", run: "cd frontend && pnpm exec vitest run --shard=1/2 --maxWorkers=100%" }
+          - { os: ubuntu-latest, disk: disk, what: vitest, trial: 1 }
+          - { os: ubuntu-latest, disk: disk, what: vitest, trial: 2 }
+          - { os: ubuntu-latest, disk: disk, what: vitest, trial: 3 }
+          - { os: ubuntu-24.04, disk: disk, what: vitest, trial: 1 }
+          - { os: ubuntu-24.04, disk: disk, what: vitest, trial: 2 }
+          - { os: ubuntu-24.04, disk: disk, what: vitest, trial: 3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,29 +40,33 @@ jobs:
       - run: uv sync --extra dev --extra full --frozen
         working-directory: backend
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.web
+        if: matrix.what == 'vitest'
         with:
           version: 10
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.web
+        if: matrix.what == 'vitest'
         with:
           node-version: "24"
-      - if: matrix.web
+      - if: matrix.what == 'vitest'
         working-directory: frontend
         run: pnpm install --frozen-lockfile
       - name: Mount and measure
         env:
-          SUITE: ${{ matrix.suite }}
+          DISK: ${{ matrix.disk }}
+          WHAT: ${{ matrix.what }}
         run: |
-          sudo mkdir -p /mnt/t; sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs /mnt/t; mkdir /mnt/t/d /mnt/t/tmp
-          mkdir -p backend/tests/_data; sudo mount --bind /mnt/t/d backend/tests/_data; export TMPDIR=/mnt/t/tmp
-          read -r _ u0 n0 s0 i0 w0 _ < /proc/stat; start=$(date +%s); status=0
-          if [ -n "$SUITE" ]; then
-            ( cd backend; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $SUITE) -q --critical-suite=$SUITE ) || status=$?
-          else
-            ( ${{ matrix.run }} ) || status=$?
+          if [ "$DISK" = memory ]; then
+            sudo mkdir /t; sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs /t
+            mkdir -p /t/data backend/tests/_data; sudo mount --bind /t/data backend/tests/_data; export TMPDIR=/t
           fi
-          read -r _ u1 n1 s1 i1 w1 _ < /proc/stat
-          busy=$((u1-u0+n1-n0+s1-s0)); all=$((busy+i1-i0+w1-w0))
-          echo "LAB ${{ matrix.name }} | $(( $(date +%s)-start )) s | cpu $((100*busy/all))% | cores $(nproc) | exit $status"
+          read -r _ u0 n0 s0 i0 w0 _ q0 st0 _ < /proc/stat; start=$(date +%s); status=0
+          if [ "$WHAT" = migrations ]; then
+            S=integration-migrations-a
+            ( cd backend; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S ) || status=$?
+          else
+            ( cd frontend; pnpm exec vitest run --shard=1/2 --maxWorkers=100% ) || status=$?
+          fi
+          read -r _ u1 n1 s1 i1 w1 _ q1 st1 _ < /proc/stat
+          busy=$((u1-u0+n1-n0+s1-s0)); all=$((busy+i1-i0+w1-w0+st1-st0))
+          echo "LAB $WHAT $DISK ${{ matrix.os }} | $(( $(date +%s)-start )) s | cpu $((100*busy/all))% iowait $((100*(w1-w0)/all))% steal $((100*(st1-st0)/all))% | $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2) | exit $status"
           exit $status
