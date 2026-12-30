@@ -3566,6 +3566,7 @@
   "MakerWorld blocked the browser request. Sign in on the model page and try the extension again.": "MakerWorld a bloqué la requête du navigateur. Connectez-vous sur la page du modèle, puis réessayez avec l’extension.",
   "MakerWorld requires you to be signed in on the model page before using the extension.": "Pour importer depuis MakerWorld, vous devez être connecté sur la page du modèle avant d’utiliser l’extension.",
   "MakerWorld imports must be sent from the PrintStash browser extension.": "Les importations MakerWorld doivent être envoyées depuis l’extension de navigateur PrintStash.",
+  "Thingiverse imports must be sent from the PrintStash browser extension.": "Les importations Thingiverse doivent être envoyées depuis l’extension de navigateur PrintStash.",
   "Open an individual MakerWorld model page before using the browser extension.": "Ouvrez la page d’un modèle MakerWorld avant d’utiliser l’extension de navigateur.",
   "Enter your MakerWorld email and password.": "Saisissez votre adresse e-mail et votre mot de passe MakerWorld.",
   "That verification code wasn't accepted. Try again.": "Ce code de vérification a été refusé. Réessayez.",
@@ -6890,15 +6891,18 @@
   "card.durationMinute": "min",
   "card.durationSecond": "s",
   "modelDetail.uploadedFile": "{printer} sous le nom de {filename}",
-  "modelDetail.successfulPrints": {
-    "one": "{count} impression réussie",
-    "other": "{count} impressions réussies"
+  "modelDetail.goodCount": {
+    "one": "{count} réussie",
+    "other": "{count} réussies"
   },
-  "modelDetail.failedPrints": {
-    "one": "{count} impression échouée",
-    "other": "{count} impressions échouées"
+  "modelDetail.failedCount": {
+    "one": "{count} échouée",
+    "other": "{count} échouées"
   },
-  "modelDetail.printStateCount": "{status} : {count}",
+  "modelDetail.stateCount": "{count} {status}",
+  "modelDetail.printedOn": "Résultats par imprimante",
+  "modelDetail.printOn": "{state} sur {printer}",
+  "Reason not given": "Motif non indiqué",
   "modelDetail.print": "Imprimer",
   "modelDetail.documentation": "Documentation",
   "modelDetail.activity": "Activité",
@@ -9045,7 +9049,7 @@
   "designVersions.compare": "Comparer",
   "designVersions.compareVersions": "Comparer les versions",
   "designVersions.backTo": "Retour à {model}",
-  "designVersions.compareWith": "Comparer avec {version}",
+  "designVersions.compareWith": "Comparer {reference} avec {version}",
   "designVersions.conflict": "Ce fichier appartient déjà à un autre modèle. Ajoutez-le plutôt là-bas.",
   "designVersions.conflictNamed": "Ce fichier appartient déjà à « {model} ». Ajoutez-le plutôt là-bas.",
   "designVersions.create": "Créer la version",

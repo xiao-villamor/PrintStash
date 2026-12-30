@@ -134,6 +134,12 @@ function renderHistory(
   return { ...result, onJobCreated };
 }
 
+/** Open one print of the list; its technical record is in the dialog. */
+async function openPrint(name: RegExp = / Voron/) {
+  await userEvent.click(await screen.findByRole("button", { name }));
+  return within(await screen.findByRole("dialog", { name }));
+}
+
 /** Open the add-a-print form. */
 async function openForm(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Record result" }));
@@ -159,9 +165,9 @@ afterEach(() => {
 
 describe("PrintHistorySection", () => {
   it.each([
-    ["operator_marked_failed", "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert."],
-    ["provider_job_disappeared", "Der Drucker meldet diesen Druckauftrag nicht mehr."],
-    ["printer_not_ready", "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status."],
+    ["operator_marked_failed", "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert"],
+    ["provider_job_disappeared", "Der Drucker meldet diesen Druckauftrag nicht mehr"],
+    ["printer_not_ready", "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status"],
   ])("localizes the recorded failure code %s", (error, label) => {
     renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", error })] });
 
@@ -208,17 +214,79 @@ describe("PrintHistorySection", () => {
       ],
     });
 
-    expect(await screen.findByText("Estimated partial cost · 0.25 EUR")).toBeVisible();
-    expect(screen.getByText("Machine · 0.25 EUR")).toBeVisible();
+    const print = await openPrint();
+    expect(print.getByText("Estimated partial cost · 0.25 EUR")).toBeVisible();
+    expect(print.getByText("Machine · 0.25 EUR")).toBeVisible();
   });
 
   describe("listing prints", () => {
     it("lists the prints already recorded", async () => {
       renderHistory();
 
-      expect(await screen.findAllByText(/Voron/)).not.toHaveLength(0);
+      const list = await screen.findByRole("list", { name: "Print history" });
       expect(screen.getByRole("heading", { name: /Print history · 1/ })).toBeVisible();
-      expect(screen.getByText("Success")).toBeVisible();
+      expect(within(list).getByRole("button", { name: /^Printed on Voron/ })).toHaveTextContent(
+        "1h 0m · 42g",
+      );
+    });
+
+    it.each([
+      ["the recorded cause", { failure_category: "layer_shift" as const }, "Layer shift · "],
+      ["the printer's error", { error: "operator_marked_failed" }, "An operator marked this"],
+      ["that nobody gave one", { failure_category: "unknown" as const }, "Reason not given · "],
+      [
+        "a person's answer over the report",
+        { review: { verdict: "bad" as const, failure_category: "clog" as const, reviewed_at: "" } },
+        "Came out badly · Nozzle clog · ",
+      ],
+    ])("gives %s as the reason a print failed", async (_label, over, reason) => {
+      renderHistory({ jobs: [aPrintJob({ state: "failed", ...over })] });
+
+      expect(await screen.findByRole("button", { name: /^Failed on Voron/ })).toHaveTextContent(
+        reason,
+      );
+    });
+
+    it("asks no reason of a print that somebody cancelled", async () => {
+      renderHistory({
+        jobs: [aPrintJob({ state: "cancelled", failure_category: "user_cancelled" })],
+      });
+
+      const row = await screen.findByRole("button", { name: /^Cancelled on Voron/ });
+      expect(row).not.toHaveTextContent(/Reason not given|Cancelled by user/);
+    });
+
+    it("leaves unrecorded time out of a queued print", async () => {
+      renderHistory({
+        jobs: [aPrintJob({ state: "queued", actual_duration_s: null, filament_used_g: null })],
+      });
+
+      const row = await screen.findByRole("button", { name: /^Queued on Voron/ });
+      expect(row).not.toHaveTextContent(/—|null|Not recorded/);
+    });
+
+    it("keeps the technical record in the print's own dialog", async () => {
+      renderHistory();
+      expect(await screen.findByRole("button", { name: /^Printed on Voron/ })).toBeVisible();
+      expect(screen.queryByTestId("print-job-reproducibility")).not.toBeInTheDocument();
+
+      const print = await openPrint();
+
+      expect(print.getByTestId("print-job-reproducibility")).toHaveTextContent(
+        "External/basic evidence",
+      );
+      expect(print.getByRole("button", { name: "Attempt history" })).toBeVisible();
+    });
+
+    it("returns to the same row when the print closes", async () => {
+      const user = userEvent.setup();
+      renderHistory({ jobs: [aPrintJob(), aPrintJob({ id: 31, state: "failed" })] });
+      await openPrint(/^Failed on Voron/);
+
+      await user.keyboard("{Escape}");
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.getByRole("button", { name: /^Failed on Voron/ })).toHaveFocus();
     });
 
     it("says so when nothing has been printed", async () => {
@@ -234,9 +302,9 @@ describe("PrintHistorySection", () => {
     it("shows its photo beside the question", async () => {
       renderHistory({ jobs: [aPrintJob({ finish_photo_id: 12, can_review: true })] });
 
-      const row = within(await screen.findByRole("article"));
-      expect(row.getByRole("button", { name: /^Open the photo of/ })).toBeVisible();
-      expect(row.getByRole("button", { name: "Did it come out well?" })).toBeVisible();
+      const print = await openPrint();
+      expect(print.getByRole("button", { name: /^Open the photo of/ })).toBeVisible();
+      expect(print.getByRole("button", { name: "Did it come out well?" })).toBeVisible();
     });
 
     it("states the cause of a badly judged print once", async () => {
@@ -254,16 +322,16 @@ describe("PrintHistorySection", () => {
         ],
       });
 
-      const row = within(await screen.findByRole("article"));
-      expect(row.getAllByRole("button", { name: /Layer shift/ })).toHaveLength(1);
+      const print = await openPrint();
+      expect(print.getAllByRole("button", { name: /Layer shift/ })).toHaveLength(1);
     });
 
     it("leaves a print without a photo as it was", async () => {
       renderHistory({ jobs: [aPrintJob()] });
 
-      const row = within(await screen.findByRole("article"));
-      expect(row.queryByRole("button", { name: /photo/ })).not.toBeInTheDocument();
-      expect(row.queryByText("Did it come out well?")).not.toBeInTheDocument();
+      const print = await openPrint();
+      expect(print.queryByRole("button", { name: /photo/ })).not.toBeInTheDocument();
+      expect(print.queryByText("Did it come out well?")).not.toBeInTheDocument();
     });
   });
 
@@ -280,7 +348,8 @@ describe("PrintHistorySection", () => {
         ],
       });
 
-      const planned = (await screen.findByText("Planned spools:")).closest("div");
+      const print = await openPrint();
+      const planned = print.getByText("Planned spools:").closest("div");
       expect(planned).toHaveTextContent("Tool 0: PLA Red (#12) · Tool 1: #15");
     });
 
@@ -305,8 +374,9 @@ describe("PrintHistorySection", () => {
         ],
       });
 
+      const print = await openPrint();
       expect(
-        (await screen.findByText("Printer-reported Spoolman numbers (unverified):")).closest("div"),
+        print.getByText("Printer-reported Spoolman numbers (unverified):").closest("div"),
       ).toHaveTextContent("#12 · #15");
       expect(screen.queryByText(/Untrusted PETG/)).not.toBeInTheDocument();
       expect(screen.getByText("Reported by acme-feeder:").closest("div")).toHaveTextContent("#3");
@@ -316,8 +386,8 @@ describe("PrintHistorySection", () => {
     it("shows no spool line for a print that recorded none", async () => {
       renderHistory();
 
-      await screen.findByText("Success");
-      expect(screen.queryByText("Planned spools:")).not.toBeInTheDocument();
+      const print = await openPrint();
+      expect(print.queryByText("Planned spools:")).not.toBeInTheDocument();
     });
   });
 
@@ -337,37 +407,32 @@ describe("PrintHistorySection", () => {
     it("offers Queue again on a print of a saved revision", async () => {
       renderHistory({ jobs: [repeatable] });
 
-      expect(await screen.findByRole("button", { name: "Queue again" })).toBeInTheDocument();
+      const print = await openPrint();
+      expect(await print.findByRole("button", { name: "Queue again" })).toBeVisible();
     });
 
-    // A repeatable control row proves the lazily loaded action has rendered.
-    it("omits Queue again where the user cannot print", async () => {
-      const viewOnly = aPrinter({
-        id: 5,
-        name: "Prusa",
-        access: { ...aPrinter().access, can_print: false },
-      });
-      const printers = [aPrinter({ id: 4, name: "Voron" }), viewOnly];
+    it.each([
+      [
+        "where the user cannot print",
+        {},
+        aPrinter({ id: 4, name: "Voron", access: { ...aPrinter().access, can_print: false } }),
+      ],
+      [
+        "on a captured outside print",
+        { source: "external", artifact_evidence: "metadata_only" },
+        aPrinter({ id: 4, name: "Voron" }),
+      ],
+    ])("omits Queue again %s", async (_label, over, printer) => {
       renderHistory({
-        jobs: [repeatable, aPrintJob({ ...repeatable, id: 31, printer_id: 5 })],
-        seed: [[queryKeys.printers, printers]],
-        routes: { "GET /api/v1/printers": json(printers) },
+        jobs: [aPrintJob({ ...repeatable, ...over })],
+        seed: [[queryKeys.printers, [printer]]],
+        routes: { "GET /api/v1/printers": json([printer]) },
       });
 
-      await screen.findByRole("button", { name: "Queue again" });
-      expect(screen.getAllByRole("button", { name: "Queue again" })).toHaveLength(1);
-    });
-
-    it("omits Queue again on a captured outside print", async () => {
-      renderHistory({
-        jobs: [
-          repeatable,
-          aPrintJob({ id: 31, source: "external", artifact_evidence: "metadata_only" }),
-        ],
-      });
-
-      await screen.findByRole("button", { name: "Queue again" });
-      expect(screen.getAllByRole("button", { name: "Queue again" })).toHaveLength(1);
+      const print = await openPrint();
+      await act(async () => {});
+      expect(print.getByRole("button", { name: "Attempt history" })).toBeVisible();
+      expect(print.queryByRole("button", { name: "Queue again" })).not.toBeInTheDocument();
     });
   });
 

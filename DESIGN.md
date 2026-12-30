@@ -41,6 +41,9 @@ the feature. Add a reusable token or primitive only when none fits.
   `bg-accent text-accent-foreground`. Keep selected controls free of colored
   outlines. Keyboard focus stays visible over hover and selection with
   `ring-ring`. Keep the inspected Model distinguishable from bulk selection.
+- Never put a thick bar on one side of a card, row or icon. The background
+  marks what is selected, and a dot with its word marks a state.
+- Separate two regions once. A bordered tab bar needs no rule under it.
 - Use `success`, `warning` and `destructive` for meaning. Always give the
   meaning in words. Check text, marks, focus and disabled states in both themes.
 - Round every bordered box. Controls and Library cards use `rounded-md`

@@ -3566,6 +3566,7 @@
   "MakerWorld blocked the browser request. Sign in on the model page and try the extension again.": "MakerWorld ha bloqueado la solicitud del navegador. Inicia sesión en la página del modelo y vuelve a usar la extensión.",
   "MakerWorld requires you to be signed in on the model page before using the extension.": "MakerWorld requiere que inicies sesión en la página del modelo antes de usar la extensión.",
   "MakerWorld imports must be sent from the PrintStash browser extension.": "Las importaciones de MakerWorld deben enviarse desde la extensión de PrintStash.",
+  "Thingiverse imports must be sent from the PrintStash browser extension.": "Las importaciones de Thingiverse deben enviarse desde la extensión de PrintStash.",
   "Open an individual MakerWorld model page before using the browser extension.": "Abre la página de un modelo individual de MakerWorld antes de usar la extensión.",
   "Enter your MakerWorld email and password.": "Introduce tu correo y contraseña de MakerWorld.",
   "That verification code wasn't accepted. Try again.": "El código de verificación no se ha aceptado. Inténtalo de nuevo.",
@@ -6890,15 +6891,18 @@
   "card.durationMinute": "min",
   "card.durationSecond": "s",
   "modelDetail.uploadedFile": "{printer} como {filename}",
-  "modelDetail.successfulPrints": {
-    "one": "{count} impresión correcta",
-    "other": "{count} impresiones correctas"
+  "modelDetail.goodCount": {
+    "one": "{count} bien",
+    "other": "{count} bien"
   },
-  "modelDetail.failedPrints": {
-    "one": "{count} impresión fallida",
-    "other": "{count} impresiones fallidas"
+  "modelDetail.failedCount": {
+    "one": "{count} fallida",
+    "other": "{count} fallidas"
   },
-  "modelDetail.printStateCount": "{status}: {count}",
+  "modelDetail.stateCount": "{count} {status}",
+  "modelDetail.printedOn": "Resultados por impresora",
+  "modelDetail.printOn": "{state} en {printer}",
+  "Reason not given": "Sin motivo indicado",
   "modelDetail.print": "Impresión",
   "modelDetail.documentation": "Documentación",
   "modelDetail.activity": "Actividad",
@@ -9045,7 +9049,7 @@
   "designVersions.compare": "Comparar",
   "designVersions.compareVersions": "Comparar versiones",
   "designVersions.backTo": "Volver a {model}",
-  "designVersions.compareWith": "Comparar con {version}",
+  "designVersions.compareWith": "Comparar {reference} con {version}",
   "designVersions.conflict": "Este archivo ya pertenece a otro modelo. Añádelo allí.",
   "designVersions.conflictNamed": "Este archivo ya pertenece a «{model}». Añádelo allí.",
   "designVersions.create": "Crear versión",

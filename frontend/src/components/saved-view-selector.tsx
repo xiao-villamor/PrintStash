@@ -198,9 +198,6 @@ export function SavedViewSelector({
               className={cn(
                 "max-w-56",
                 (open || railExpanded) && "bg-accent text-accent-foreground",
-                railTrigger &&
-                  (open || railExpanded) &&
-                  "relative before:absolute before:-left-1.5 before:bottom-[9px] before:top-[9px] before:w-[3px] before:bg-primary",
                 triggerClassName,
               )}
             >

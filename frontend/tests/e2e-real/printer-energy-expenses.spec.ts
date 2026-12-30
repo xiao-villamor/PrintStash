@@ -126,6 +126,10 @@ test.describe("Attempt reconciliation", () => {
     const { id } = await job.json();
     await page.goto(`/models/${model}?tab=history`);
     await collapseNavigationSidebar(page);
+    await page
+      .getByRole("list", { name: "Print history" })
+      .getByRole("button", { name: new RegExp(` on ${name}`) })
+      .click();
     await page.getByRole("button", { name: "Attempt history" }).click();
     const dialog = page.getByRole("dialog", { name: "Attempt history" });
     await dialog.getByRole("button", { name: /^Attempt 1 ·/ }).click();

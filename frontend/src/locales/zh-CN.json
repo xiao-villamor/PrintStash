@@ -3550,6 +3550,7 @@
   "MakerWorld blocked the browser request. Sign in on the model page and try the extension again.": "MakerWorld 阻止了浏览器请求。请在模型页面登录 MakerWorld，然后再次使用扩展程序。",
   "MakerWorld requires you to be signed in on the model page before using the extension.": "请先在模型页面登录 MakerWorld，再使用扩展程序。",
   "MakerWorld imports must be sent from the PrintStash browser extension.": "必须通过 PrintStash 浏览器扩展发送 MakerWorld 导入内容。",
+  "Thingiverse imports must be sent from the PrintStash browser extension.": "必须通过 PrintStash 浏览器扩展发送 Thingiverse 导入内容。",
   "Open an individual MakerWorld model page before using the browser extension.": "使用浏览器扩展前，请先打开单个 MakerWorld 模型页面。",
   "Enter your MakerWorld email and password.": "请输入 MakerWorld 账户的邮箱地址和密码。",
   "That verification code wasn't accepted. Try again.": "验证码未被接受，请重试。",
@@ -6814,13 +6815,16 @@
   "card.durationMinute": "分钟",
   "card.durationSecond": "秒",
   "modelDetail.uploadedFile": "{printer}（文件名为“{filename}”）",
-  "modelDetail.successfulPrints": {
+  "modelDetail.goodCount": {
     "other": "成功 {count} 次"
   },
-  "modelDetail.failedPrints": {
+  "modelDetail.failedCount": {
     "other": "失败 {count} 次"
   },
-  "modelDetail.printStateCount": "{status}：{count} 次",
+  "modelDetail.stateCount": "{status} {count} 次",
+  "modelDetail.printedOn": "各打印机的结果",
+  "modelDetail.printOn": "{state} · {printer}",
+  "Reason not given": "未说明原因",
   "modelDetail.print": "打印",
   "modelDetail.documentation": "文档",
   "modelDetail.activity": "活动",
@@ -8933,7 +8937,7 @@
   "designVersions.compare": "对比",
   "designVersions.compareVersions": "对比版本",
   "designVersions.backTo": "返回 {model}",
-  "designVersions.compareWith": "与 {version} 对比",
+  "designVersions.compareWith": "对比 {reference} 与 {version}",
   "designVersions.conflict": "此文件已属于另一个模型。请改为添加到那里。",
   "designVersions.conflictNamed": "此文件已属于“{model}”。请改为添加到那里。",
   "designVersions.create": "创建版本",

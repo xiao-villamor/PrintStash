@@ -3566,6 +3566,7 @@
   "MakerWorld blocked the browser request. Sign in on the model page and try the extension again.": "MakerWorld blocked the browser request. Sign in on the model page and try the extension again.",
   "MakerWorld requires you to be signed in on the model page before using the extension.": "MakerWorld requires you to be signed in on the model page before using the extension.",
   "MakerWorld imports must be sent from the PrintStash browser extension.": "MakerWorld imports must be sent from the PrintStash browser extension.",
+  "Thingiverse imports must be sent from the PrintStash browser extension.": "Thingiverse imports must be sent from the PrintStash browser extension.",
   "Open an individual MakerWorld model page before using the browser extension.": "Open an individual MakerWorld model page before using the browser extension.",
   "Enter your MakerWorld email and password.": "Enter your MakerWorld email and password.",
   "That verification code wasn't accepted. Try again.": "That verification code wasn't accepted. Try again.",
@@ -6890,15 +6891,18 @@
   "card.durationMinute": "m",
   "card.durationSecond": "s",
   "modelDetail.uploadedFile": "{printer} as {filename}",
-  "modelDetail.successfulPrints": {
-    "one": "{count} successful print",
-    "other": "{count} successful prints"
+  "modelDetail.goodCount": {
+    "one": "{count} good",
+    "other": "{count} good"
   },
-  "modelDetail.failedPrints": {
-    "one": "{count} failed print",
-    "other": "{count} failed prints"
+  "modelDetail.failedCount": {
+    "one": "{count} failed",
+    "other": "{count} failed"
   },
-  "modelDetail.printStateCount": "{status}: {count}",
+  "modelDetail.stateCount": "{count} {status}",
+  "modelDetail.printedOn": "Results by printer",
+  "modelDetail.printOn": "{state} on {printer}",
+  "Reason not given": "Reason not given",
   "modelDetail.print": "Print",
   "modelDetail.documentation": "Documentation",
   "modelDetail.activity": "Activity",
@@ -9045,7 +9049,7 @@
   "designVersions.compare": "Compare",
   "designVersions.compareVersions": "Compare versions",
   "designVersions.backTo": "Back to {model}",
-  "designVersions.compareWith": "Compare with {version}",
+  "designVersions.compareWith": "Compare {reference} with {version}",
   "designVersions.conflict": "This file already belongs to another Model. Add it there instead.",
   "designVersions.conflictNamed": "This file already belongs to “{model}”. Add it there instead.",
   "designVersions.create": "Create version",

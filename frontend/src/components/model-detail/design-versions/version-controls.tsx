@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Files, GitBranch, GitCompareArrows, Loader2, Plus } from "lucide-react";
+import { Files, GitBranch, Loader2, Plus } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
@@ -148,29 +148,14 @@ export function VersionSelector({ view }: { view: DesignVersionView }) {
   );
 }
 
-/** Compare and New version, the header's version commands. */
+/** New version, the header's version command. */
 export function VersionActions({ view }: { view: DesignVersionView }) {
+  if (!view.selected || !view.canChange) return null;
   return (
-    <>
-      {view.multiple && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-pressed={view.comparing}
-          onClick={() => (view.comparing ? view.stopComparing() : view.startComparing())}
-        >
-          <GitCompareArrows className="size-4" aria-hidden />
-          {uiText("designVersions.compare")}
-        </Button>
-      )}
-      {view.selected && view.canChange && (
-        <Button type="button" variant="outline" size="sm" onClick={view.requestNewVersion}>
-          <Plus className="size-4" aria-hidden />
-          {uiText("designVersions.newVersion")}
-        </Button>
-      )}
-    </>
+    <Button type="button" variant="outline" size="sm" onClick={view.requestNewVersion}>
+      <Plus className="size-4" aria-hidden />
+      {uiText("designVersions.newVersion")}
+    </Button>
   );
 }
 

@@ -12,7 +12,7 @@ function PrinterProviderNotes({ printer }: { printer: PrinterRead }) {
   return (
     <section
       aria-label={uiText("Provider support")}
-      className="space-y-1 border-l-2 border-border pl-3 text-xs text-muted-foreground"
+      className="space-y-1 text-xs text-muted-foreground"
     >
       {printer.capabilities.support_notes.map((note) => (
         <p key={note}>{knownUiText(note)}</p>

@@ -507,7 +507,9 @@
 }
 .detail-history-evidence > div:first-child {
   grid-column: 1;
-  display: block;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
 }
 .detail-history-evidence > dl {
   grid-column: 1 / -1;

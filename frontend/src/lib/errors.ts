@@ -355,6 +355,8 @@ const ERROR_MESSAGES = {
     "MakerWorld requires you to be signed in on the model page before using the extension.",
   makerworld_extension_required:
     "MakerWorld imports must be sent from the PrintStash browser extension.",
+  thingiverse_extension_required:
+    "Thingiverse imports must be sent from the PrintStash browser extension.",
   makerworld_model_page_required:
     "Open an individual MakerWorld model page before using the browser extension.",
   // MakerWorld login (Settings → Imports)

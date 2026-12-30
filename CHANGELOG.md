@@ -40,6 +40,10 @@
 - **Search.** One row holds the type, filters, sort and view. Choose one type at a time. Saved links with several types still work.
 - **Materials.** Spools show the name of their color, and **Running low** lists only the ones to buy.
 - **Settings.** Save has one name and one place, and a switch says when it has saved. Trash retention is a choice of 7, 30 or 90 days or Forever. Preview options use plain words.
+- **Selected items.** The background alone marks what is selected in the sidebar and in the revision list, without a bar at the side.
+- **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
+- **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
+- **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.
 - **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
 
 ### Fixed

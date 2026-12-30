@@ -40,7 +40,7 @@ function latestRevisionJob(jobs: ModelPrintJobRead[], fileId: number): ModelPrin
 
 export function RevisionStatusBadge({ status }: { status: FileRead["revision_status"] }) {
   return (
-    <Badge variant="outline" className="gap-1.5 text-sm">
+    <Badge variant="outline" className="gap-1.5 border-foreground/15 text-sm">
       <span
         aria-hidden
         className={`size-2 shrink-0 rounded-full ${status ? REVISION_STATUS_DOT[status] : "bg-muted-foreground"}`}

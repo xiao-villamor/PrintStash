@@ -3566,6 +3566,7 @@
   "MakerWorld blocked the browser request. Sign in on the model page and try the extension again.": "MakerWorld hat die Browseranfrage blockiert. Melde dich auf der Modellseite an und versuche es erneut mit der Erweiterung.",
   "MakerWorld requires you to be signed in on the model page before using the extension.": "Du musst auf der Modellseite bei MakerWorld angemeldet sein, bevor du die Erweiterung verwendest.",
   "MakerWorld imports must be sent from the PrintStash browser extension.": "MakerWorld-Importe müssen über die PrintStash-Browsererweiterung gesendet werden.",
+  "Thingiverse imports must be sent from the PrintStash browser extension.": "Thingiverse-Importe müssen über die PrintStash-Browsererweiterung gesendet werden.",
   "Open an individual MakerWorld model page before using the browser extension.": "Öffne eine einzelne MakerWorld-Modellseite, bevor du die Browsererweiterung verwendest.",
   "Enter your MakerWorld email and password.": "Gib deine MakerWorld-E-Mail-Adresse und dein Passwort ein.",
   "That verification code wasn't accepted. Try again.": "Dieser Bestätigungscode wurde nicht akzeptiert. Versuche es erneut.",
@@ -6890,15 +6891,18 @@
   "card.durationMinute": "min",
   "card.durationSecond": "s",
   "modelDetail.uploadedFile": "{printer} unter dem Namen {filename}",
-  "modelDetail.successfulPrints": {
-    "one": "{count} erfolgreicher Druck",
-    "other": "{count} erfolgreiche Drucke"
+  "modelDetail.goodCount": {
+    "one": "{count} gelungen",
+    "other": "{count} gelungen"
   },
-  "modelDetail.failedPrints": {
-    "one": "{count} fehlgeschlagener Druck",
-    "other": "{count} fehlgeschlagene Drucke"
+  "modelDetail.failedCount": {
+    "one": "{count} fehlgeschlagen",
+    "other": "{count} fehlgeschlagen"
   },
-  "modelDetail.printStateCount": "{status}: {count}",
+  "modelDetail.stateCount": "{count} {status}",
+  "modelDetail.printedOn": "Ergebnisse je Drucker",
+  "modelDetail.printOn": "{state} auf {printer}",
+  "Reason not given": "Kein Grund angegeben",
   "modelDetail.print": "Druck",
   "modelDetail.documentation": "Dokumentation",
   "modelDetail.activity": "Aktivität",
@@ -9045,7 +9049,7 @@
   "designVersions.compare": "Vergleichen",
   "designVersions.compareVersions": "Versionen vergleichen",
   "designVersions.backTo": "Zurück zu {model}",
-  "designVersions.compareWith": "Mit {version} vergleichen",
+  "designVersions.compareWith": "{reference} mit {version} vergleichen",
   "designVersions.conflict": "Diese Datei gehört bereits zu einem anderen Modell. Füge sie dort hinzu.",
   "designVersions.conflictNamed": "Diese Datei gehört bereits zu „{model}“. Füge sie dort hinzu.",
   "designVersions.create": "Version erstellen",

@@ -128,14 +128,12 @@ function VersionRow({
   state,
   selected,
   indent,
-  tagWidth,
   onSelect,
 }: {
   version: DesignVersionRead;
   state: VersionState;
   selected: boolean;
   indent: number;
-  tagWidth: string;
   onSelect: () => void;
 }) {
   return (
@@ -150,18 +148,9 @@ function VersionRow({
           selected ? "border-primary/30 bg-primary/8" : "border-transparent hover:bg-popover-hover",
         )}
       >
-        <span
-          style={{ minWidth: tagWidth }}
-          className={cn(
-            "shrink-0 rounded-md px-1.5 py-0.5 text-center font-mono text-xs",
-            selected ? "bg-primary/15 text-foreground" : "text-muted-foreground",
-          )}
-        >
-          {versionTag(version)}
-        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-foreground">
-            {version.label || versionTag(version)}
+            {versionName(version)}
           </span>
           <span className="block truncate text-xs text-muted-foreground">
             {[versionDate(version), versionOrigin(version), versionUse(version)].join(" · ")}
@@ -251,8 +240,6 @@ export function DesignHistory({
   const geometry = graphGeometry(graph.lanes);
   const tips = useMemo(() => branchTips(versions), [versions]);
   const indent = view === "graph" ? geometry.width + 8 : 8;
-  const digits = String(Math.max(...versions.map((version) => version.number))).length;
-  const tagWidth = `calc(${digits + 1}ch + 0.75rem)`;
   const region = useRef<HTMLDivElement>(null);
   const selectedRow = graph.nodes.findIndex((node) => node.version.id === selected.id);
   useEffect(() => {
@@ -265,7 +252,6 @@ export function DesignHistory({
     }
   }, [selectedRow]);
   const pair = comparisonFor(selected, active, versions);
-  const compareTarget = pair && (pair.reference.id === selected.id ? pair.compare : pair.reference);
   const activatable = !selected.is_active && onActivate !== undefined;
   return (
     <Localized>
@@ -287,10 +273,9 @@ export function DesignHistory({
               <VersionRow
                 key={version.id}
                 version={version}
-                state={versionState(version, tips.has(version.id))}
+                state={versionState(version, versions)}
                 selected={version.id === selected.id}
                 indent={indent}
-                tagWidth={tagWidth}
                 onSelect={() => onSelect(version)}
               />
             ))}
@@ -325,14 +310,17 @@ export function DesignHistory({
                 </Button>
               )
             )}
-            {pair && compareTarget && (
+            {pair && (
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => onCompare(pair.reference, pair.compare)}
               >
                 <GitCompareArrows className="size-4" aria-hidden />
-                {uiText("designVersions.compareWith", { version: versionTag(compareTarget) })}
+                {uiText("designVersions.compareWith", {
+                  reference: versionTag(pair.reference),
+                  version: versionTag(pair.compare),
+                })}
               </Button>
             )}
             {onRemove && removableVersion(selected, tips) && (

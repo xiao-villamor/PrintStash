@@ -198,21 +198,13 @@ describe("Design Versions on the Model page", () => {
     }
   });
 
-  it("lines names up from v9 to v10", async () => {
-    const versions = Array.from({ length: 10 }, (_, index) => aVersion(index + 1));
-    renderDetail({ at: "/models/1?tab=files", history: page(versions, 100) });
+  it("gives each version's number once, with its name when it has one", async () => {
+    renderDetail({ at: "/models/1?tab=files", history: page([v1, aVersion(2)], 10) });
 
     const history = await screen.findByRole("list", { name: "Design history" });
-    const tags = within(history)
-      .getAllByRole("button")
-      .map((row) => {
-        const tag = row.firstElementChild;
-        if (!(tag instanceof HTMLElement)) throw new Error("version tag missing");
-        return tag;
-      });
-    expect(tags.map((tag) => tag.textContent)).toContain("v9");
-    expect(new Set(tags.map((tag) => tag.style.minWidth)).size).toBe(1);
-    expect(tags[0].style.minWidth).toContain("3ch");
+    const [unnamed, named] = within(history).getAllByRole("button");
+    expect(unnamed.textContent?.match(/v2/g)).toHaveLength(1);
+    expect(within(named).getByText("v1 · Original design")).toBeVisible();
   });
 
   it("scrolls a long history within itself to the inspected version", async () => {
@@ -256,7 +248,7 @@ describe("Design Versions on the Model page", () => {
     expect(rows[2]).toHaveTextContent("Active");
   });
 
-  it("marks the newest version of each branch instead of every untested one", async () => {
+  it("calls only the newest version latest when branches are open", async () => {
     const branched = [
       aVersion(1, { label: "Original design" }),
       aVersion(2, { gcode_count: 0, recommended_file_id: null }),
@@ -268,7 +260,7 @@ describe("Design Versions on the Model page", () => {
     const history = await screen.findByRole("list", { name: "Design history" });
     const [v4row, v3row, v2row] = within(history).getAllByRole("button");
     expect(v4row).toHaveTextContent("Latest");
-    expect(v3row).toHaveTextContent("Latest");
+    expect(v3row).not.toHaveTextContent("Latest");
     expect(v2row).not.toHaveTextContent("Latest");
     expect(within(history).queryByText("Untested")).toBeNull();
   });
@@ -486,11 +478,18 @@ describe("Design Versions on the Model page", () => {
     );
   });
 
+  it("offers one way to compare, named after both versions", async () => {
+    renderDetail({ at: "/models/1?tab=files&version=2" });
+
+    expect(await screen.findByRole("button", { name: "Compare v1 with v2" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /^Compare/ })).toHaveLength(1);
+  });
+
   it("compares two versions side by side with independent selectors", async () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v2" }));
 
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     const reference = within(compare).getByRole("combobox", { name: "Reference" });
@@ -517,7 +516,7 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare with v3" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v3" }));
 
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     expect(within(compare).getByRole("combobox", { name: "Reference" })).toHaveDisplayValue(
@@ -533,7 +532,7 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v2" }));
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     await user.click(within(compare).getByRole("button", { name: /^Back to / }));
 
@@ -545,7 +544,7 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v2" }));
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     const views = within(compare).getByRole("tablist", { name: "Compare view" });
     expect(within(views).getByRole("tab", { name: "Side by side" })).toHaveAttribute(
