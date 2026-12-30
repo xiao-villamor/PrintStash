@@ -669,7 +669,7 @@ describe("Printer history in Statistics", () => {
       ...(at && { at }),
       routes: {
         "GET /api/v1/printers": json([
-          aPrinter({ id: 3, name: "Ender" }),
+          ...(at ? [aPrinter({ id: 3, name: "Ender" })] : []),
           aPrinter({ id: 4, name: "Test bench" }),
         ]),
         [`GET ${url}`]: json({
