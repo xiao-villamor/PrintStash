@@ -77,6 +77,22 @@ def _photo_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
     ]
 
 
+def _timelapse_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.print_photo_key(video.job_id, video.token),
+            resource_type="print_timelapse",
+            resource_id=video.job_id,
+            expected_size=video.size_bytes,
+            expected_sha256=video.sha256,
+            display_name=video.name,
+        )
+        for video in session.exec(
+            select(PrintTimelapse).where(col(PrintTimelapse.sha256).is_not(None))
+        )
+    ]
+
+
 def ownership_snapshot(
     session: Session, *, discover: bool = True, backend: StorageBackend | None = None
 ) -> StorageOwnershipSnapshot:
@@ -250,19 +266,7 @@ def ownership_snapshot(
             )
         )
     result.primary.extend(_photo_blobs(session, backend))
-    result.primary.extend(
-        OwnedBlob(
-            key=backend.print_photo_key(video.job_id, video.token),
-            resource_type="print_timelapse",
-            resource_id=video.job_id,
-            expected_size=video.size_bytes,
-            expected_sha256=video.sha256,
-            display_name=video.name,
-        )
-        for video in session.exec(
-            select(PrintTimelapse).where(col(PrintTimelapse.sha256).is_not(None))
-        )
-    )
+    result.primary.extend(_timelapse_blobs(session, backend))
     if discover:
         result.discovered_keys.update(backend.walk_keys())
         # Local storage keeps derived objects under a separate root. S3's
