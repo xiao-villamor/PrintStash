@@ -62,9 +62,8 @@ export type PrinterTelemetry = ReturnType<typeof usePrinterTelemetry>;
 
 export function connectionLabel(printer: PrinterRead, telemetry: TelemetryState) {
   if (telemetry === "live") return uiText("Live");
-  return telemetry === "offline" || printer.status === "offline"
-    ? uiText("Offline")
-    : uiText("Reconnecting…");
+  if (telemetry === "offline" || printer.status === "offline") return uiText("Offline");
+  return telemetry === "lost" ? uiText("Reconnecting…") : uiText("printers.connecting");
 }
 
 export function lastReadingAt(printer: PrinterRead, { heardAt }: PrinterTelemetry): string | null {

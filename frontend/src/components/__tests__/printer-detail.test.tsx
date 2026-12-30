@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearLogin, isLoggedIn, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import { PrinterDetailPage } from "@/components/printer-detail";
 import {
+  aMaterialSlot,
   aDuetPrinter,
   aFlashforgePrinter,
   aPrinter,
@@ -277,27 +278,32 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
     });
 
-    it("lists the provider's limits in diagnostics only", async () => {
-      const user = userEvent.setup();
-      const note = "Raw G-code controls and measured filament consumption are unavailable.";
-      renderPrinter({
-        printer: aPrinter({
-          id: 4,
-          provider: "bambu_lan",
-          capabilities: printerCapabilities({
-            support_notes: [note],
-            can_send_gcode: false,
+    it.each(["bambu_lan", "octoprint"] as const)(
+      "lists the limits of %s in diagnostics only",
+      async (provider) => {
+        const user = userEvent.setup();
+        const note = "Raw G-code controls and measured filament consumption are unavailable.";
+        renderPrinter({
+          printer: aPrinter({
+            id: 4,
+            provider,
+            capabilities: printerCapabilities({
+              support_notes: [note],
+              can_send_gcode: false,
+            }),
           }),
-        }),
-      });
+        });
 
-      await user.click(await screen.findByRole("tab", { name: "Settings" }));
-      expect(screen.queryByText(note)).not.toBeInTheDocument();
-      await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
-      expect(
-        within(await screen.findByRole("region", { name: "Provider support" })).getByText(note),
-      ).toBeVisible();
-    });
+        for (const tab of ["Settings", "Files"]) {
+          await user.click(await screen.findByRole("tab", { name: tab }));
+          expect(screen.queryByText(note)).not.toBeInTheDocument();
+        }
+        await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
+        expect(
+          within(await screen.findByRole("region", { name: "Provider support" })).getByText(note),
+        ).toBeVisible();
+      },
+    );
 
     it("replaces raw file transport text with recovery guidance", async () => {
       const user = userEvent.setup();
@@ -717,6 +723,32 @@ describe("PrinterDetailPage", () => {
           "PrintStash can't resolve this name. Check the spelling, or enter the printer's IP address instead.",
         ),
       ).toBeVisible();
+    });
+
+    it("says nothing that its table already says", async () => {
+      renderPrinter({
+        at: "/?tab=diagnostics",
+        routes: {
+          "GET /api/v1/printers/4/diagnostics": json(
+            aPrinterDiagnostics({
+              ok: false,
+              unsupported_actions: ["send_gcode", "emergency_stop"],
+              checks: [
+                {
+                  name: "developer_mode",
+                  ok: false,
+                  detail: "bambu_developer_mode_off",
+                  code: "bambu_developer_mode_off",
+                },
+              ],
+            }),
+          ),
+        },
+      });
+
+      expect(await screen.findAllByText("bambu_developer_mode_off")).toHaveLength(1);
+      const support = within(await screen.findByRole("region", { name: "Provider support" }));
+      expect(support.getByText("Unavailable · emergency stop")).toBeVisible();
     });
 
     it("retries diagnostics after a failed request", async () => {
@@ -1998,8 +2030,8 @@ describe("PrinterDetailPage", () => {
     }
 
     it.each([
-      ["Provider material sync", "provider_material_sync_enabled"],
-      ["Require operator release", "operator_release_required"],
+      ["Read the loaded filament from the printer", "provider_material_sync_enabled"],
+      ["Wait until the bed is released", "operator_release_required"],
     ])("saves %s only when the operator submits settings", async (label, key) => {
       const user = userEvent.setup();
       const before = aPrinter({
@@ -2033,7 +2065,7 @@ describe("PrinterDetailPage", () => {
       const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
       expect(nav.queryByRole("img", { name: "Unsaved changes" })).not.toBeInTheDocument();
 
-      await user.click(screen.getByRole("switch", { name: "Require operator release" }));
+      await user.click(screen.getByRole("switch", { name: "Wait until the bed is released" }));
 
       expect(
         within(nav.getByRole("button", { name: /Scheduling & release/ })).getByRole("img", {
@@ -2578,6 +2610,15 @@ describe("PrinterDetailPage", () => {
       },
     );
 
+    it("says it is connecting until the printer has answered once", async () => {
+      renderPrinter();
+      await screen.findByRole("tab", { name: "Status" });
+
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(job.getByText("Connecting…")).toBeVisible();
+      expect(screen.queryByText(/Reconnecting…/)).not.toBeInTheDocument();
+    });
+
     it.each(["printing", "offline"] as const)(
       "clears the heading on socket loss despite a saved %s status",
       async (status) => {
@@ -2782,6 +2823,25 @@ describe("PrinterDetailPage", () => {
       expect(job.getByText("Print time").parentElement).toHaveTextContent("0s");
     });
 
+    it("says why the last print failed", async () => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/jobs": json([
+            aPrintJob({
+              id: 5,
+              printer_id: 4,
+              state: "failed",
+              error: "provider_error",
+              finished_at: "2026-01-01T00:01:00Z",
+            }),
+          ]),
+        },
+      });
+      const current = within(await screen.findByRole("region", { name: "Current job" }));
+      await pushSnapshot(READY);
+      expect(await current.findByText("The printer integration reported an error.")).toBeVisible();
+    });
+
     it("names the exact repeated Revision after a filename-less Moonraker transition", async () => {
       const remote = aPrinterFile({ model_name: "Calibration coupon" });
       const first = aPrintJob({
@@ -2944,6 +3004,15 @@ describe("PrinterDetailPage", () => {
 
       await pushUpdate({ fan: { speed: null } });
       expect(screen.queryByText("0%", { exact: true })).not.toBeInTheDocument();
+    });
+
+    it("leaves out the cards of what the printer does not report", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, provider: "octoprint" }) });
+      await pushSnapshot({ print_stats: { state: "standby" }, fan: undefined });
+
+      expect(await screen.findByRole("region", { name: "Machine" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Material setup" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Part cooling fan" })).toBeNull();
     });
 
     it("retargets the fan rotor from reported output", async () => {
@@ -3110,9 +3179,9 @@ describe("PrinterDetailPage", () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
       await pushSnapshot({ print_stats: { state: "printing", remaining_minutes: 37 } });
       const job = within(screen.getByRole("region", { name: "Current job" }));
-      expect(job.getByText("37 min")).toBeVisible();
+      expect(job.getByText("37m")).toBeVisible();
       await pushUpdate({ print_stats: { remaining_minutes: 0 } });
-      expect(job.getByText("0 min")).toBeVisible();
+      expect(job.getByText("0m")).toBeVisible();
       await pushUpdate({ print_stats: { state: "complete" } });
       expect(job.queryByText("Time remaining")).not.toBeInTheDocument();
     });
@@ -3229,6 +3298,36 @@ describe("PrinterDetailPage", () => {
       },
     );
 
+    it("lists what a Klipper printer's own station holds, without its empty places", async () => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/material-state": json({
+            tools: [],
+            slots: [
+              aMaterialSlot({
+                slot_key: "snapmaker_u1:0:1",
+                source: "snapmaker_u1",
+                material_type: "TPU",
+                state: "loaded",
+              }),
+              aMaterialSlot({
+                slot_key: "snapmaker_u1:0:2",
+                source: "snapmaker_u1",
+                material_type: null,
+                state: "empty",
+              }),
+            ],
+          }),
+        },
+      });
+      await pushSnapshot(READY);
+      const filament = within(screen.getByRole("region", { name: "Filament" }));
+      expect(await filament.findByText("TPU")).toBeVisible();
+      expect(filament.getAllByRole("listitem")).toHaveLength(1);
+      expect(filament.getByText("Toolhead 1 · Loaded")).toBeVisible();
+      expect(filament.queryByText("No filament reported")).not.toBeInTheDocument();
+    });
+
     it("keeps the Klipper feed summary read-only for viewers without reported slots", async () => {
       renderPrinter({
         printer: aPrinter({
@@ -3238,7 +3337,7 @@ describe("PrinterDetailPage", () => {
       });
       await pushSnapshot(READY);
       const filament = within(screen.getByRole("region", { name: "Filament" }));
-      expect(await filament.findByText("No material slots reported.")).toBeVisible();
+      expect(await filament.findByText("No filament reported")).toBeVisible();
       expect(filament.getByRole("button", { name: "Retract 5 mm" })).toBeDisabled();
       expect(filament.queryByRole("link")).not.toBeInTheDocument();
     });
@@ -3349,6 +3448,47 @@ describe("PrinterDetailPage", () => {
           "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
         ),
       ).toBeVisible();
+    });
+
+    it("asks for the finished part before the next print", async () => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/jobs": json([
+            aPrintJob({
+              id: 5,
+              printer_id: 4,
+              state: "completed",
+              operator_gate_state: "pending",
+              finished_at: "2026-01-01T00:01:00Z",
+            }),
+          ]),
+        },
+      });
+      await pushSnapshot(READY);
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(
+        await current.findByText(/Remove the finished part and release the bed/),
+      ).toBeVisible();
+      expect(current.queryByText("Ready")).not.toBeInTheDocument();
+      expect(current.getByRole("link", { name: "Release the bed" })).toHaveAttribute(
+        "href",
+        "/printers?tab=queue&queue=recent",
+      );
+    });
+
+    it("says why the queue sends nothing to a stopped printer", async () => {
+      renderPrinter({
+        printer: aPrinter({
+          id: 4,
+          drain_mode: true,
+          drain_reason: "bambu_commands_unauthorized",
+        }),
+      });
+      await pushSnapshot(READY);
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(current.getByText(/Turn on LAN Only and Developer Mode/)).toBeVisible();
     });
 
     it("keeps Bambu job history readable for viewers", async () => {

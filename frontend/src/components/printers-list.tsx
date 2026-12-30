@@ -71,7 +71,12 @@ import { usePrinterArtworkPreference } from "@/lib/printer-card-display";
 import { formatNumber } from "@/lib/format";
 import { FleetPrinterCard } from "@/components/fleet-printer-card";
 import { FleetMetrics } from "@/components/fleet-metrics";
-import { isReady, liveStatus, needsAttention, STATUS_PRIORITY } from "@/lib/fleet-printer-state";
+import {
+  isReady,
+  liveStatus,
+  needsAttention,
+  STATUS_PRIORITY,
+} from "@/components/fleet-printer-state";
 import { Check, Layers, Plus, RefreshCw, Search } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 
@@ -189,7 +194,9 @@ export function PrintersPage() {
     else target.set("tab", next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
-  const [queueView, setQueueView] = useState<FleetQueueView>("queued");
+  const [queueView, setQueueView] = useState<FleetQueueView>(
+    searchParams.get("queue") === "recent" ? "recent" : "queued",
+  );
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
   const canSeeQueue = Boolean(user?.is_superuser || permittedPrinters.length);
   const queuePrinters = useMemo(

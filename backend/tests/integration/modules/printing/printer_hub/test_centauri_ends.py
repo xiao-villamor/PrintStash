@@ -1,14 +1,15 @@
-"""How a Carbon 2 print ended is what its job records.
+"""How a Centauri print ended is what its job records.
 
 The firmware reports a failed and a cancelled print with the same step, and
 returns to idle within a second. A failure taken for a cancellation raises no
-alert, and nobody looks at the printer.
+alert, and nobody looks at the printer. A Carbon at rest keeps the code of the
+last print and resets its elapsed time.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from tests.fakes.mock_centauri import (
     CC2_FAILS,
     CC2_FAILS_STEP_FIRST,
     CC2_STOPS_UNEXPLAINED,
+    FakeCentauriConnection,
     SimulatedCC2Broker,
 )
 from tests.fakes.print_sim import PrintSim
@@ -85,3 +87,47 @@ class TestCarbon2PrintEnds:
         assert (shown[0], shown[-1]) == ("printing", "standby")
         (job,) = db_session.exec(select(PrintJob)).all()
         assert (job.remote_filename, job.state) == ("cube.gcode", state)
+
+
+class TestCarbonPrintEnds:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("end", "state"),
+        [
+            pytest.param(PrintSim.progress, PrintJobState.COMPLETED, id="completed"),
+            pytest.param(PrintSim.cancel, PrintJobState.CANCELLED, id="cancelled"),
+            pytest.param(PrintSim.fail, PrintJobState.FAILED, id="failed"),
+        ],
+    )
+    async def test_an_elapsed_time_reset_at_the_end_is_not_recorded(
+        self,
+        hub: PrinterHub,
+        db_session: Session,
+        end: Callable[[PrintSim], object],
+        state: PrintJobState,
+    ) -> None:
+        clock = [0.0]
+        sim = PrintSim(
+            total_mm=1000,
+            total_seconds=600,
+            print_seconds=600,
+            monotonic=lambda: clock[0],
+        )
+        sim.start("cube.gcode")
+        printer = build_printer(db_session, provider=PrinterProvider.ELEGOO_CENTAURI)
+        assert printer.id is not None
+
+        for seconds in (590, 600):
+            clock[0] = seconds
+            if seconds == 600:
+                end(sim)
+            await hub._handle_status(
+                printer.id,
+                ElegooCentauriClient.normalize_status(
+                    await FakeCentauriConnection(sim).status()
+                ),
+                provider=PrinterProvider.ELEGOO_CENTAURI,
+            )
+
+        (job,) = db_session.exec(select(PrintJob)).all()
+        assert (job.state, job.actual_duration_s) == (state, None)

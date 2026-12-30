@@ -1,7 +1,7 @@
-import { getErrorMessage } from "@/lib/errors";
-import { isMessageKey, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import type { ObservedText } from "@/features/printers/observed/text";
 import { judgedState } from "@/features/printers/outcomes";
+import { printErrorText } from "@/features/printers/print-error";
 import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { ModelPrintJobRead } from "@/types";
 
@@ -32,11 +32,7 @@ export function printJobErrorText(
 ): string {
   if (job.fault)
     return observed?.(`fault.${job.fault.cause ?? job.fault.part ?? "printer"}`) ?? job.fault.code;
-  if (job.source === "manual") return error;
-  const key = `printHistory.error.${error}`;
-  if (isMessageKey(key)) return uiText(key);
-  if (/^\d+$/.test(error)) return uiText("printHistory.printerError", { code: error });
-  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+  return job.source === "manual" ? error : printErrorText(error);
 }
 
 /** A file that reached the printer, or did not, without anything being printed. */

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 
+import { printErrorText } from "@/features/printers/print-error";
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { SortableHeader } from "@/components/statistics/sortable-header";
@@ -205,6 +206,11 @@ function HistoryJobRow({
             />
           )}
         </div>
+        {job.state === "failed" && job.error && (
+          <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+            {printErrorText(job.error)}
+          </p>
+        )}
       </td>
       <td className="pl-2 pr-4 text-right font-mono tabular-nums">
         <span

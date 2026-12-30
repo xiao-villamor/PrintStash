@@ -319,6 +319,7 @@ def _printer_history_rows(printer_id: int, window: StatsWindow):
             col(PrintJob.state).label("printer_state"),
             col(PrintJob.started_at),
             projected_failure_category(),
+            col(PrintJob.error),
             anchor.label("occurred_at"),
             case(
                 (print_outcome() == PrintJobState.COMPLETED, col(PrintJob.cost))

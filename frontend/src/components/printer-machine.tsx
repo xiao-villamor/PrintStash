@@ -5,7 +5,12 @@ import { stationSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { AmsCondition } from "@/features/printers/observed";
-import { externalSpoolLabel, groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import {
+  externalSpoolLabel,
+  groupSlots,
+  loadedSlotName,
+  reportedSlots,
+} from "@/features/printers/slot-banks";
 import { formatNumber } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
 import { printerArtwork } from "@/lib/orca-printer-images";
@@ -77,10 +82,10 @@ export function MachineIdentity({
             {model ?? uiText("Model unknown")}
           </div>
           <div className="mt-1 text-xs text-muted-foreground">
-            {providerLabel(printer)}
+            {providerLabel(printer) !== model && providerLabel(printer)}
             {summary && nozzle != null && (
               <>
-                {" · "}
+                {providerLabel(printer) !== model && " · "}
                 <span className="sr-only">{uiText("Nozzle")}</span>
                 <span>{uiText("{value1} mm", { value1: formatNumber(nozzle) })}</span>
               </>
@@ -186,7 +191,7 @@ export function MachineMaterials({
             </section>
           ))}
           {external.length > 0 && (
-            <div className="border-t border-border pt-2">
+            <div className={banks.length > 0 ? "border-t border-border pt-2" : undefined}>
               {external.map((slot) => (
                 <MaterialSlot
                   key={slot.slot_key}
@@ -213,7 +218,7 @@ export function MachineMaterials({
               ? uiText("Loading material setup…")
               : setup.isError
                 ? uiText("Material setup unavailable.")
-                : uiText("No material slots reported.")}
+                : uiText("printers.noFilamentReported")}
           </p>
         )
       )}
@@ -222,10 +227,8 @@ export function MachineMaterials({
 }
 
 export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachineSetup> }) {
-  const feeds = setup.slots.filter(
-    (slot) =>
-      slot.source === "manual" ||
-      (slot.source === "moonraker_spoolman" && slot.external_spool_id != null),
+  const feeds = reportedSlots(setup.slots).filter(
+    (slot) => slot.state !== "empty" || slot.source === "manual",
   );
 
   if (feeds.length === 0) {
@@ -235,7 +238,7 @@ export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachine
           ? uiText("Loading material setup…")
           : setup.isError
             ? uiText("Material setup unavailable.")
-            : uiText("No material slots reported.")}
+            : uiText("printers.noFilamentReported")}
       </p>
     );
   }
@@ -244,7 +247,7 @@ export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachine
     <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {feeds.map((feed) => (
         <li key={`${feed.source}:${feed.slot_key}`} className="min-w-0">
-          <MaterialSlot slot={feed} label={feed.label} feed />
+          <MaterialSlot slot={feed} label={loadedSlotName(feed).full} feed />
         </li>
       ))}
     </ul>
@@ -307,7 +310,7 @@ function MaterialSlot({
                 </span>
               )}
             </span>
-            <span className="font-medium">
+            <span className="inline-block font-medium first-letter:uppercase">
               {loaded
                 ? (loadedMaterial ?? uiText("Loaded"))
                 : [knownUiText(slot.state), slot.state === "unknown" ? loadedMaterial : null]

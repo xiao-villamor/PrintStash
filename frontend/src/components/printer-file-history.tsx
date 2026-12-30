@@ -47,6 +47,7 @@ import {
   PrintReviewControl,
   printReviewLabel,
 } from "@/features/printers/outcomes";
+import { printErrorText } from "@/features/printers/print-error";
 import { printerJobOptions, printerKeys } from "@/features/printers/queries";
 import { formatBytes, formatDuration, formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -553,9 +554,7 @@ export function PrinterFiles({
       {notes}
       {!printer.capabilities.can_list_files ? (
         <div className="printer-explorer-unsupported">
-          <p className="text-sm text-muted-foreground">
-            {uiText("Printer file inventory is not supported by this provider.")}
-          </p>
+          <p className="text-sm text-muted-foreground">{uiText("printers.filesNotListed")}</p>
           <p className="text-sm">{uiText("Files you send appear in Jobs.")}</p>
           <Button size="sm" variant="outline" onClick={onOpenJobs}>
             {uiText("Open in Jobs")}
@@ -796,6 +795,11 @@ export function PrinterRecentRuns({
                     {dateValue(job.finished_at, "short")}
                     {elapsed !== null && ` · ${formatDuration(elapsed)}`}
                   </div>
+                  {job.state === "failed" && job.error && (
+                    <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">
+                      {printErrorText(job.error)}
+                    </p>
+                  )}
                   {job.production_cost && <PrintJobCost cost={job.production_cost} />}
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <PrintPhoto photo={finishPhotoOf(job, printerId, title)} />
@@ -1064,6 +1068,9 @@ export function PrinterJobHistory({
               <Details
                 fields={[
                   [uiText("Result"), <JobOutcome key="result" job={selected.job} />],
+                  ...(selected.job.state === "failed" && selected.job.error
+                    ? [[uiText("Reason"), printErrorText(selected.job.error)] as const]
+                    : []),
                   ...(selected.job.feed_assignment?.some((feed) => feed.spool_replaced)
                     ? [[uiText("Filament feeds"), uiText("Spool replaced")] as const]
                     : []),

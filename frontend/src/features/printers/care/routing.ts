@@ -1,20 +1,10 @@
 import { useMaintenanceMutation } from "@/features/printers/queries";
+import { drainReasonText, MANUAL_SOFT_DRAIN } from "@/features/printers/routing-hold";
 import { knownUiText, uiText } from "@/lib/locale";
 import { canSchedulePrinter } from "@/lib/printer-providers";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { PrinterRead } from "@/types";
-
-const MANUAL_SOFT_DRAIN = "Manual soft drain";
-const COMMAND_REFUSALS = new Set(["bambu_commands_unauthorized", "bambu_command_not_accepted"]);
-
-function drainReasonText(reason: string | null): string {
-  if (!reason) return uiText("Soft drain active");
-  if (reason === MANUAL_SOFT_DRAIN) return uiText("fleet.manualSoftDrain");
-  if (COMMAND_REFUSALS.has(reason)) return knownUiText(reason);
-  const hold = /^Operator hold after job ([1-9]\d*)$/.exec(reason);
-  return hold ? uiText("fleet.operatorHoldAfterJob", { jobId: hold[1] }) : reason;
-}
 
 /** Why a printer is getting no new jobs, or null while it takes them. */
 export function routingHoldText(printer: PrinterRead): string | null {
@@ -55,7 +45,7 @@ export function useRoutingActions(onChanged: () => void) {
       });
     if (schedulable || printer.drain_mode)
       actions.push({
-        label: uiText(printer.drain_mode ? "Resume routing" : "Soft drain"),
+        label: uiText(printer.drain_mode ? "printers.takeNewJobs" : "printers.stopNewJobs"),
         onSelect: () =>
           void change(printer, {
             drain_mode: !printer.drain_mode,

@@ -71,7 +71,7 @@ function RoutingRow({ printer, onChanged }: { printer: PrinterRead; onChanged: (
         <p className="mt-1 text-xs text-muted-foreground">
           {printer.group ? `${printer.group} · ` : ""}
           {printer.is_default ? `${uiText("Default printer")} · ` : ""}
-          {routingHoldText(printer) ?? uiText("Accepting scheduled work")}
+          {routingHoldText(printer) ?? uiText("printers.takesQueuedPrints")}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -187,9 +187,7 @@ function PrinterMaintenance({ printer, onPrinterChanged, actionsHost }: PrinterM
         ))}
       </section>
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {uiText(
-          "Scheduled windows and soft drain affect new assignments only. The current print keeps running.",
-        )}
+        {uiText("printers.maintenanceHelp")}
       </p>
       {dialog.opened > 0 && (
         <Dialog

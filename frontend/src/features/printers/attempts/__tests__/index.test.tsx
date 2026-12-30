@@ -176,7 +176,7 @@ describe("AttemptHistoryAction", () => {
     expect(await dialog.findByRole("alert")).toHaveTextContent("Could not load this print record.");
     app.route({ [`GET ${jobPath}`]: () => json({ items: [], next_cursor: null }) });
     await app.user.click(dialog.getByRole("button", { name: "Retry" }));
-    expect(await dialog.findByText("No physical attempts recorded for this job.")).toBeVisible();
+    expect(await dialog.findByText("No start recorded for this job.")).toBeVisible();
   });
 
   it("closes a receipt from a manual correction draft", async () => {

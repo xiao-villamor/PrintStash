@@ -45,15 +45,21 @@ export function FleetCardJob({
   );
 }
 
-export function FleetCardUnreachable({ status }: { status: PrinterStatus }) {
+export function FleetCardUnreachable({
+  needsSetup,
+  error,
+}: {
+  needsSetup: boolean;
+  error: string | null | undefined;
+}) {
   return (
     <div className="min-w-0 flex-1 space-y-1">
       <p className="flex items-center gap-2 text-sm font-semibold text-warning">
         <WifiOff aria-hidden className="size-4 shrink-0" />
         {uiText("fleetCard.unreachable")}
       </p>
-      <p className="text-sm">
-        {uiText(status === "offline" ? "fleetCard.checkPower" : "fleetCard.checkSetup")}
+      <p className="text-sm" title={error ?? undefined}>
+        {uiText(needsSetup ? "fleetCard.checkSetup" : "fleetCard.checkPower")}
       </p>
     </div>
   );

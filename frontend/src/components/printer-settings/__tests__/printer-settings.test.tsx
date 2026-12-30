@@ -62,8 +62,8 @@ describe("PrinterSettings", () => {
   ])("omits scheduling from monitoring-only settings for $provider", (printer) => {
     const { requests } = showSettings({}, printer);
     expect(screen.queryByText("Scheduling & release")).toBeNull();
-    expect(screen.queryByText("Require operator release")).toBeNull();
-    expect(screen.queryByText("Provider material sync")).toBeNull();
+    expect(screen.queryByText("Wait until the bed is released")).toBeNull();
+    expect(screen.queryByText("Read the loaded filament from the printer")).toBeNull();
     expect(screen.getByLabelText("Notes")).toBeEnabled();
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
   });
@@ -87,7 +87,7 @@ describe("PrinterSettings", () => {
 
     expect(await screen.findByRole("heading", { name: "Scheduling & release" })).toBeVisible();
     expect(screen.getByLabelText("Notes")).toHaveValue("Vent fan");
-    expect(screen.getByRole("switch", { name: "Require operator release" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Wait until the bed is released" })).toBeChecked();
     expect(
       within(screen.getByRole("navigation", { name: "Settings sections" })).getAllByRole("img", {
         name: "Unsaved changes",
@@ -104,7 +104,20 @@ describe("PrinterSettings", () => {
     expect(screen.queryAllByRole("button", { name: "Bed label" })).toHaveLength(labels);
   });
 
-  it("keeps the save bar after the cards that save by themselves", () => {
+  it("orders its sections as its navigation does", () => {
+    showSettings();
+    const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
+    const listed = nav.getAllByRole("button").map((button) => button.textContent ?? "");
+    const shown = screen
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent ?? "")
+      .filter((heading) => listed.includes(heading));
+
+    expect(shown.length).toBeGreaterThan(3);
+    expect(shown).toEqual(listed.filter((name) => shown.includes(name)));
+  });
+
+  it("keeps the save bar after the cards that save by themselves", async () => {
     renderApp(
       <PrinterSettings
         printer={aPrinter({ id: 7 })}
@@ -638,7 +651,7 @@ describe("PrinterSettings", () => {
     expect(review.getByText("http://192.168.1.52:8898")).toBeVisible();
     expect(review.getByText("Configured")).toBeVisible();
     expect(review.queryByText("12345678")).toBeNull();
-    expect(review.queryByText("Provider material sync")).toBeNull();
+    expect(review.queryByText("Read the loaded filament from the printer")).toBeNull();
     expect(code).toHaveValue("12345678");
     await userEvent.click(review.getByRole("button", { name: "Use current values" }));
     expect(code).toHaveValue("");

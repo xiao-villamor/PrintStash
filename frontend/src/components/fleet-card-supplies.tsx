@@ -11,6 +11,7 @@ import {
   type FleetPrinterRow,
 } from "@/components/fleet-supplies";
 import { MissingReading } from "@/components/ui/missing-reading";
+import { loadedSlotName } from "@/features/printers/slot-banks";
 import {
   isLowSpool,
   spoolDisplayColor,
@@ -50,7 +51,8 @@ function FeedTile({
   const spool = slot.spool_id != null ? spoolIdentityLabel(slot.spool_id, slot.spool_name) : null;
   const { percent, grams } = slotFill(slot, level);
   const low = percent !== null && isLowSpool(percent);
-  const name = spool ?? slot.label;
+  const place = loadedSlotName(slot);
+  const name = spool ?? place.place;
   return (
     <li className="min-w-0">
       <DropdownMenu
@@ -58,7 +60,7 @@ function FeedTile({
         onOpenChange={setOpen}
         portal
         role="dialog"
-        aria-label={uiText("Feed {value1}", { value1: slot.label })}
+        aria-label={uiText("Feed {value1}", { value1: place.full })}
         contentClassName="w-64 border border-border bg-popover p-3 text-popover-foreground shadow-lg"
         trigger={
           <button
@@ -100,11 +102,11 @@ function FeedTile({
               className="size-4 shrink-0 rounded-full border border-input"
               style={color ? { backgroundColor: color.hex } : undefined}
             />
-            <p className="min-w-0 truncate font-semibold">{name}</p>
+            <p className="min-w-0 truncate font-semibold">{spool ?? place.full}</p>
           </div>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
             <dt className="text-muted-foreground">{uiText("Slot")}</dt>
-            <dd className="truncate text-end">{slot.label}</dd>
+            <dd className="truncate text-end">{place.full}</dd>
             <dt className="text-muted-foreground">{uiText("Material")}</dt>
             <dd className="truncate text-end">
               {[slot.material_type, slot.material_brand].filter(Boolean).join(" · ") ||
@@ -152,7 +154,7 @@ function FleetFeeds({
   if (slots.length === 0)
     return (
       <p className="min-w-0 flex-1 truncate text-muted-foreground">
-        {uiText("fleetCard.noFilament")}
+        {uiText("printers.noFilamentReported")}
       </p>
     );
   const hidden = slots.length - SHOWN_FEEDS;

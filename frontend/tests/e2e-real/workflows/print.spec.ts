@@ -107,7 +107,7 @@ test.describe("print", () => {
       expect((await jobOf(first)).operator_gate_state).toBe("pending");
       expect((await jobOf(second)).state).toBe("queued");
       expect(await starts()).toBe(1);
-      await expect(page.getByText("Operator release required").first()).toBeVisible();
+      await expect(page.getByText("Remove the finished part").first()).toBeVisible();
     });
 
     await workflow.step(page, "Release the bed", async () => {

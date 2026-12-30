@@ -565,6 +565,7 @@ class TestBuildProvenance:
         finally:
             archive_path.unlink(missing_ok=True)
 
+    @pytest.mark.usefixtures("no_planner_statistics")
     def test_archive_latest_snapshot_cost_is_bounded_by_source_count(
         self,
         db_session,

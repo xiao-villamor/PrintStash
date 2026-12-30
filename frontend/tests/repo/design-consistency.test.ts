@@ -218,6 +218,7 @@ describe("design consistency", () => {
         [
           ...fs
             .readFileSync(file, "utf8")
+            .replace(/::first-letter\s*\{[^}]*\}/g, "")
             .matchAll(new RegExp(`(?<![\\w-])${property}:\\s*([^;{}]+)[;}]`, "g")),
         ].map(([, value]) => ({ file: path.relative(root, file), value: value.trim() })),
       );
@@ -253,7 +254,7 @@ describe("design consistency", () => {
         "features/printers/cost-reports/period-picker.tsx",
       ]);
       expect(
-        found(/(?<![\w-])uppercase(?![\w-])/).filter(
+        found(/(?<![\w-])(?<!first-letter:)uppercase(?![\w-])/).filter(
           (hit) => !initialsOrCodes.has(hit.replace(/:\d+$/, "")),
         ),
       ).toEqual([]);

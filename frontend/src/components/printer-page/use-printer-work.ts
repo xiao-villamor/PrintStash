@@ -27,6 +27,7 @@ export function usePrinterWork(
       ? identifyRunningPrint(printerId, snapshot.print_stats, jobs, inventory)
       : null,
     last: own.find((job) => job.finished_at !== null),
+    unreleased: own.some((job) => job.operator_gate_state === "pending"),
     next: own
       .filter((job) => job.state === "queued")
       .sort((left, right) => left.queue_position - right.queue_position)[0],

@@ -79,25 +79,25 @@ describe("routing", () => {
 
     expect(await screen.findByText("Read-only")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Set default" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
-    expect(screen.queryByText("Accepting scheduled work")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop new jobs" })).toBeNull();
+    expect(screen.queryByText("Takes prints from the queue")).toBeNull();
   });
 
   it("lets a legacy monitor default be unset", async () => {
     renderPanel(aFlashforgePrinter({ id: 1, is_default: true }));
 
     expect(await screen.findByRole("button", { name: "Unset default" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop new jobs" })).toBeNull();
   });
 
   it.each([
     {
-      action: "Soft drain",
+      action: "Stop new jobs",
       printer: aPrinter(),
       sent: { drain_mode: true, drain_reason: "Manual soft drain" },
     },
     {
-      action: "Resume routing",
+      action: "Take new jobs",
       printer: aPrinter({ drain_mode: true, drain_reason: "Nozzle swap" }),
       sent: { drain_mode: false, drain_reason: null },
     },
@@ -116,7 +116,7 @@ describe("routing", () => {
   });
 
   it.each([
-    ["Manual soft drain", "Auftragszuweisung manuell pausiert"],
+    ["Manual soft drain", "Neue Aufträge wurden hier von Hand gesperrt"],
     ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
     [
       "bambu_commands_unauthorized",

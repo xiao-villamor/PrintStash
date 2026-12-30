@@ -1,5 +1,5 @@
 import type { FleetPrinterRow } from "@/components/fleet-supplies";
-import { uiText } from "@/lib/locale";
+import { routingHold } from "@/features/printers/routing-hold";
 import type { PrinterRead, PrinterStatus } from "@/types";
 
 export const STATUS_PRIORITY = {
@@ -24,18 +24,22 @@ export function isUnreachable(printer: PrinterRead, row: FleetPrinterRow | undef
   return status === "offline" || (status === "error" && Boolean(printer.last_error));
 }
 
-export function routingHold(printer: PrinterRead, row: FleetPrinterRow | undefined) {
-  if (row?.maintenance) return uiText("Maintenance");
-  if (row?.pending_operator_release) return uiText("Operator release required");
-  if (row?.drain_mode ?? printer.drain_mode) return uiText("Draining");
-  return null;
+const REFUSED_SIGN_IN =
+  /\b40[13]\b|unauthori[sz]ed|forbidden|password|access.code|api.key|credential|auth/i;
+
+export function needsSetup(printer: PrinterRead, status: PrinterStatus): boolean {
+  return status !== "offline" || REFUSED_SIGN_IN.test(printer.last_error ?? "");
+}
+
+export function holdOf(printer: PrinterRead, row: FleetPrinterRow | undefined) {
+  return routingHold(row ?? { drain_mode: printer.drain_mode });
 }
 
 export function isReady(printer: PrinterRead, row: FleetPrinterRow | undefined) {
   return (
     liveStatus(printer, row) === "ready" &&
     row?.current_job_id == null &&
-    routingHold(printer, row) === null
+    holdOf(printer, row) === null
   );
 }
 
@@ -46,6 +50,6 @@ export function needsAttention(printer: PrinterRead, row: FleetPrinterRow | unde
     status === "offline" ||
     status === "unknown" ||
     row?.failure_suspected === true ||
-    routingHold(printer, row) !== null
+    holdOf(printer, row) !== null
   );
 }

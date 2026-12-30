@@ -31933,6 +31933,17 @@
             ],
             "title": "Cost"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "failure_category": {
             "anyOf": [
               {
@@ -32005,6 +32016,7 @@
           "occurred_at",
           "cost",
           "failure_category",
+          "error",
           "finish_photo_id",
           "review",
           "can_review"

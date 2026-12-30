@@ -184,7 +184,7 @@ describe("routing", () => {
 
     await userEvent.click((await row("Voron")).getByRole("button", { name: /^More actions for/ }));
     expect(screen.getByRole("menuitem", { name: "Set default" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Soft drain" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Stop new jobs" }));
 
     await waitFor(() => expect(changed).toHaveBeenCalledOnce());
     expect(sent(app, "PATCH").body).toEqual({

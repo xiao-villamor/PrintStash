@@ -55,6 +55,7 @@ function renderHistory(routes: RouteTable = {}) {
               state: "failed",
               revision: revision(2, "Clip"),
               failure_category: null,
+              error: "provider_error",
               occurred_at: "2026-01-30T10:00:00Z",
               cost: null,
               finish_photo_id: null,
@@ -84,6 +85,13 @@ describe("PrinterPrintHistory", () => {
     const summary = within(await screen.findByRole("region", { name: "Period summary" }));
     expect(summary.getByText(reading("71.4%"))).toBeVisible();
     expect(await screen.findByRole("table", { name: "Print jobs" })).toBeVisible();
+  });
+
+  it("says why a print failed beside its state", async () => {
+    renderHistory();
+
+    const jobs = within(await screen.findByRole("table", { name: "Print jobs" }));
+    expect(jobs.getByText("The printer integration reported an error.")).toBeVisible();
   });
 
   it("lists the revision failing most often first", async () => {

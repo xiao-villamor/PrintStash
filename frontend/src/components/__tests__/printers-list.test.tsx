@@ -904,7 +904,7 @@ describe("PrinterCard", () => {
     expect(screen.getByText("current.gcode")).toBeVisible();
     expect(screen.getByText("42%")).toBeVisible();
     expect(screen.getByText("next.gcode")).toBeVisible();
-    expect(screen.getByText("Operator release required")).toBeVisible();
+    expect(screen.getByText("Remove the finished part")).toBeVisible();
     expect(screen.getByText("PLA")).toBeVisible();
     const feeds = screen.getByRole("region", { name: "Filaments" });
     expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
@@ -1057,8 +1057,8 @@ describe("PrinterCard", () => {
       },
     });
 
-    expect(within(fleetCard("Monitor")).getByText("No filament info")).toBeVisible();
-    expect(screen.getAllByText("No filament info")).toHaveLength(1);
+    expect(within(fleetCard("Monitor")).getByText("No filament reported")).toBeVisible();
+    expect(screen.getAllByText("No filament reported")).toHaveLength(1);
   });
 
   it("links the feeds that do not fit to the printer's materials", () => {
@@ -1150,6 +1150,22 @@ describe("PrinterCard", () => {
     expect(checks.map((check) => check.getAttribute("href"))).toEqual(
       Array.from({ length: links }, () => "/printers/1?tab=diagnostics"),
     );
+  });
+
+  it.each(["HTTP 401: Unauthorized", "invalid access code"])(
+    "asks to check the address and password after a refused sign-in: %s",
+    (reason) => {
+      renderPrintersPage({ printers: [makePrinter({ status: "offline", last_error: reason })] });
+
+      const advice = within(fleetCard("Voron 2.4")).getByText("Check its address and password.");
+      expect(advice).toHaveAttribute("title", reason);
+    },
+  );
+
+  it("opens the finished prints a printer page links to", () => {
+    renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=queue&queue=recent" });
+
+    expect(screen.getByRole("button", { name: "Recent" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens a feed's details with a link to change its spool", async () => {
@@ -1515,8 +1531,8 @@ describe("PrintersPage", () => {
     expect(settings.getByLabelText("Printer serial")).toHaveValue("TEST-AD5X");
     expect(settings.getByLabelText("Check code")).toHaveValue("");
     expect(settings.getByLabelText("Notes")).toBeEnabled();
-    expect(settings.queryByText("Provider material sync")).toBeNull();
-    expect(settings.queryByText("Require operator release")).toBeNull();
+    expect(settings.queryByText("Read the loaded filament from the printer")).toBeNull();
+    expect(settings.queryByText("Wait until the bed is released")).toBeNull();
     expect(requestsWithMethod("POST")).toHaveLength(0);
     expect(requestsWithMethod("PATCH")).toHaveLength(0);
   });

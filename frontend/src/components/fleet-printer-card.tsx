@@ -3,13 +3,13 @@ import { useRef, useState } from "react";
 
 import { FleetCardJob, FleetCardReadings, FleetCardUnreachable } from "@/components/fleet-card-job";
 import { FleetCardSupplies } from "@/components/fleet-card-supplies";
+import { holdOf, isUnreachable, liveStatus, needsSetup } from "@/components/fleet-printer-state";
 import type { FleetPrinterRow } from "@/components/fleet-supplies";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { upcomingStart } from "@/features/printers/start-schedule";
-import { isUnreachable, liveStatus, routingHold } from "@/lib/fleet-printer-state";
 import { formatNumber, parseApiInstant } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { currentLocale, uiText } from "@/lib/locale";
@@ -44,7 +44,7 @@ export function FleetPrinterCard({
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const menuOpener = useRef<HTMLAnchorElement | null>(null);
   const status = liveStatus(printer, row);
-  const hold = routingHold(printer, row);
+  const hold = holdOf(printer, row);
   const unreachable = isUnreachable(printer, row);
   const progress = !unreachable && row?.progress != null ? row.progress * 100 : null;
   const model = printer.model_name || printer.detected_model;
@@ -113,7 +113,10 @@ export function FleetPrinterCard({
               </div>
               <div className="flex min-w-0 items-start gap-3">
                 {unreachable ? (
-                  <FleetCardUnreachable status={status} />
+                  <FleetCardUnreachable
+                    needsSetup={needsSetup(printer, status)}
+                    error={printer.last_error}
+                  />
                 ) : (
                   <>
                     <FleetCardJob row={row} status={status} />

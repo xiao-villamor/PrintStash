@@ -10,6 +10,7 @@ import { ReleaseBedActions, reviewChanged } from "@/features/printers/outcomes";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
+import { formatMinutes } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import {
   useCallback,
@@ -65,7 +66,8 @@ import { DURATION, useMountTransition } from "@printstash/ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
-import { visibleQueue } from "@/lib/queue-lanes";
+import { lanePosition, visibleQueue } from "@/lib/queue-lanes";
+import { blockedReasonText, routingHold } from "@/features/printers/routing-hold";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
@@ -149,13 +151,7 @@ function FarmDispatchBoard({
         <tbody>
           {rows.map((row) => {
             const id = String(row.printer_id);
-            const hold = row.maintenance
-              ? uiText("Maintenance")
-              : row.pending_operator_release
-                ? uiText("Operator release required")
-                : row.drain_mode
-                  ? uiText("Draining")
-                  : null;
+            const hold = routingHold(row);
             const next = row.next_job_id != null ? queuedById.get(row.next_job_id) : null;
             const depth = laneCounts.get(row.printer_id) ?? 0;
             const running = row.status === "printing" || row.status === "paused";
@@ -202,7 +198,9 @@ function FarmDispatchBoard({
                       )}
                       {row.remaining_minutes != null && (
                         <small>
-                          {uiText("{value1} min remaining", { value1: row.remaining_minutes })}
+                          {uiText("workshop.timeLeft", {
+                            value1: formatMinutes(row.remaining_minutes),
+                          })}
                         </small>
                       )}
                     </div>
@@ -219,10 +217,12 @@ function FarmDispatchBoard({
                   {row.next_job_name && (
                     <small>
                       {[
-                        row.next_priority && knownUiText(row.next_priority),
+                        row.next_priority &&
+                          row.next_priority !== "normal" &&
+                          knownUiText(row.next_priority),
                         upcomingStart(row.next_start_at),
                         depth > 1 && uiText("{value1} queued", { value1: depth }),
-                        next?.blocked_reason && knownUiText(next.blocked_reason),
+                        next?.blocked_reason && blockedReasonText(next.blocked_reason, row.status),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -236,7 +236,7 @@ function FarmDispatchBoard({
                   {hold && <small>{knownUiText(row.status)}</small>}
                   {row.pending_operator_release && (
                     <Button variant="link" size="xs" onClick={() => onSelect(id, "recent")}>
-                      {uiText("Review release")}
+                      {uiText("printers.releaseBed")}
                     </Button>
                   )}
                 </td>
@@ -401,8 +401,8 @@ export function FleetQueuePanel({
     didFocus.current = true;
     if (document.activeElement === document.body) element.focus();
   }, []);
-  const printerNames = useMemo(
-    () => new Map(printers.map((printer) => [printer.id, printer.name])),
+  const printerById = useMemo(
+    () => new Map(printers.map((printer) => [printer.id, printer])),
     [printers],
   );
   const destinations = useMemo(() => printers.filter(isDispatchDestination), [printers]);
@@ -579,22 +579,25 @@ export function FleetQueuePanel({
     setEditReview(null);
   }
 
-  const beginEdit = useCallback((job: PrintJobRead, destination?: PrinterRead) => {
-    setEditSession(getSessionVersion());
-    setEditReview(null);
-    setEditTarget(job);
-    const initial = editDraft(job);
-    setDraft(
-      destination
-        ? {
-            ...initial,
-            strategy: "manual",
-            printerId: String(destination.id),
-            targetGroup: initial.targetGroup === destination.group ? initial.targetGroup : "",
-          }
-        : initial,
-    );
-  }, []);
+  const beginEdit = useCallback(
+    (job: PrintJobRead, destination?: PrinterRead) => {
+      setEditSession(getSessionVersion());
+      setEditReview(null);
+      setEditTarget(job);
+      const initial = editDraft(job, lanePosition(queued, job));
+      setDraft(
+        destination
+          ? {
+              ...initial,
+              strategy: "manual",
+              printerId: String(destination.id),
+              targetGroup: initial.targetGroup === destination.group ? initial.targetGroup : "",
+            }
+          : initial,
+      );
+    },
+    [queued],
+  );
 
   async function saveEdit(review?: NonNullable<typeof editReview>) {
     const submittedDraft = latestEdit.current;
@@ -632,7 +635,7 @@ export function FleetQueuePanel({
       payload.compatibility_policy = draft.compatibilityPolicy;
     }
     if (startChanged && start.request) payload.start = start.request;
-    if (queuePosition !== editTarget.queue_position) payload.queue_position = queuePosition;
+    if (queuePosition !== draft.startedAt) payload.queue_position = queuePosition;
     if (draftPrinter && feeds.assignments[draftPrinter.id]) {
       const assignment = feeds.assignments[draftPrinter.id];
       if (
@@ -952,6 +955,7 @@ export function FleetQueuePanel({
               job={editTarget}
               draft={draft}
               destinations={destinations}
+              assigned={printers.find((printer) => printer.id === editTarget.printer_id)}
               feedFields={feeds.fields}
               start={start}
               startChanged={startChanged}
@@ -975,7 +979,7 @@ export function FleetQueuePanel({
                 editTarget.display_name,
                 draftPlate ?? null,
                 [editReview.mismatch],
-                (id) => printerNames.get(id),
+                (id) => printerById.get(id)?.name,
               ).map(({ key, text }) => (
                 <li key={key}>{text}</li>
               ))}
@@ -1000,7 +1004,7 @@ export function FleetQueuePanel({
                 emptyState={uiText("workshop.focusGone")}
                 emptyAction={null}
                 jobs={jobs}
-                printerNames={printerNames}
+                printers={printerById}
                 busy={busy}
                 focusRow={focusRow}
                 actions={(job) =>
@@ -1090,7 +1094,7 @@ export function FleetQueuePanel({
                         ? uiText("Queued")
                         : view === "active"
                           ? uiText("Active")
-                          : uiText("Recent");
+                          : uiText("queue.recent");
                     return (
                       <Button
                         key={view}
@@ -1174,7 +1178,7 @@ export function FleetQueuePanel({
                   emptyHelp={filtered ? undefined : uiText("queue.emptyHelp")}
                   emptyAction={visible.jobs.length ? null : emptyAction}
                   queue={visible}
-                  printerNames={printerNames}
+                  printers={printerById}
                   busy={busy}
                   releaseAction={restoredReleaseAction}
                   startAction={startNowAction}
@@ -1191,7 +1195,7 @@ export function FleetQueuePanel({
                   emptyAction={emptyAction}
                   title={uiText("Active")}
                   jobs={active.filter(matchesFilters)}
-                  printerNames={printerNames}
+                  printers={printerById}
                   busy={busy}
                   actions={(job) =>
                     job.printer_id != null &&
@@ -1212,9 +1216,9 @@ export function FleetQueuePanel({
                 <QueueSection
                   emptyState={emptyState}
                   emptyAction={emptyAction}
-                  title={uiText("Recent")}
+                  title={uiText("queue.recent")}
                   jobs={recent.filter(matchesFilters)}
-                  printerNames={printerNames}
+                  printers={printerById}
                   busy={busy}
                   actions={recentActions}
                 />

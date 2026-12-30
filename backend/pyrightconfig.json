@@ -240,6 +240,7 @@
     "app/modules/printing/prusalink.py",
     "app/modules/printing/remote_start.py",
     "app/modules/printing/reservation_review.py",
+    "app/modules/printing/queue_lanes.py",
     "app/modules/printing/restored_jobs.py",
     "app/modules/printing/revision_names.py",
     "app/modules/printing/run_reconciliation.py",

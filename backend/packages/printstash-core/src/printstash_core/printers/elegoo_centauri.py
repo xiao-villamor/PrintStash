@@ -376,6 +376,12 @@ def _carbon_remaining_minutes(info: Mapping[str, Any]) -> int | None:
     return remaining_minutes(total - elapsed)
 
 
+def _elapsed(state: str, print_info: object) -> float | None:
+    """The elapsed time of the print, which a Carbon at rest resets to zero."""
+    ticks: float | None = getattr(print_info, "current_ticks", None)
+    return ticks if ticks or state in _ACTIVE_PRINT_STATES else None
+
+
 def _reported_layer(value: object) -> int | None:
     layer = telemetry_counter(value)
     return layer if layer is not None and layer > 0 else None
@@ -905,11 +911,7 @@ class ElegooCentauriClient:
                 **_live_print_stats(state, raw_mapping),
                 "filename": getattr(status, "filename", None),
                 "message": str(message),
-                "print_duration": (
-                    getattr(print_info, "current_ticks", None)
-                    if print_info is not None
-                    else None
-                ),
+                "print_duration": _elapsed(state, print_info),
                 # The Carbon's TaskId and the Carbon 2's uuid name one run and
                 # are the IDs its history reports.
                 "run_id": task_id.strip()

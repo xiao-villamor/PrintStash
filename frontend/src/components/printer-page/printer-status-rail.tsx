@@ -82,7 +82,7 @@ export function PrinterStatusRail(props: MachinePanelProps) {
           />
         </Suspense>
       )}
-      {!moonraker && (reportsMaterials || access.can_print) && (
+      {!moonraker && (reportsMaterials || setup.slots.length > 0) && (
         <MachineMaterials
           setup={setup}
           reportsMaterials={reportsMaterials}
@@ -93,7 +93,7 @@ export function PrinterStatusRail(props: MachinePanelProps) {
           }
         />
       )}
-      {provider !== "bambu_lan" && (
+      {provider !== "bambu_lan" && finiteReading(snapshot.fan?.speed) !== null && (
         <div className="printer-desk-section">
           <PartCoolingFan speed={snapshot.fan?.speed} />
         </div>

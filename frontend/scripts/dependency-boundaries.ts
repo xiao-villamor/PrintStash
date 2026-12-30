@@ -90,6 +90,8 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/saved-revision.ts",
   "src/features/printers/settings-edit.ts",
   "src/features/printers/settings-review.tsx",
+  "src/features/printers/print-error.ts",
+  "src/features/printers/routing-hold.ts",
   "src/features/printers/slot-banks.ts",
   "src/features/printers/spool-plan.ts",
   "src/features/printers/start-field.tsx",

@@ -157,7 +157,9 @@ export function QueueDispatchDetails({
         <div>
           <small>{uiText("Destination")}</small>
           <b>{destination}</b>
-          {destinationStatus && <small>{destinationStatus}</small>}
+          {destinationStatus && (
+            <small className="block first-letter:uppercase">{destinationStatus}</small>
+          )}
         </div>
       </div>
       <dl>

@@ -70,6 +70,7 @@ from app.modules.printing import (
     print_spools,
     printer_refusals,
     production_attempts,
+    queue_lanes,
     restored_jobs,
     spool_reservations,
     start_options,
@@ -1437,9 +1438,16 @@ def update_queue_job(
     elif destination_changed or payload.compatibility_policy is not None:
         _settle_machine_confirmation(session, job, evidence)
     if payload.queue_position is not None:
-        queued = _locked_queue_lane(locked, job)
-        index = min(payload.queue_position - 1, len(queued))
-        queued.insert(index, job)
+        queued = queue_lanes.others(locked, job)
+        turn = queue_lanes.turn_among(
+            queued,
+            job,
+            payload.queue_position,
+            None
+            if current_user.is_superuser
+            else printer_rbac.accessible_printer_ids(session, current_user),
+        )
+        queued.insert(turn, job)
         for position, row in enumerate(queued, start=1):
             row.queue_position = position
             row.updated_at = utcnow()
@@ -1524,20 +1532,6 @@ def _reschedule_batch(
         session.add(row)
 
 
-def _locked_queue_lane(rows: list[PrintJob], job: PrintJob) -> list[PrintJob]:
-    return sorted(
-        (
-            row
-            for row in rows
-            if row.id != job.id
-            and row.priority == job.priority
-            and row.state == PrintJobState.QUEUED
-            and row.deleted_at is None
-        ),
-        key=lambda row: (row.queue_position, row.created_at, row.id or 0),
-    )
-
-
 def delete_queue_job(session: Session, job_id: int, current_user: User) -> PrintJob:
     """Remove a not-yet-dispatched job without fabricating cancelled history."""
     job, locked = _lock_queue_mutation(session, job_id, include_lane=True)
@@ -1552,7 +1546,7 @@ def delete_queue_job(session: Session, job_id: int, current_user: User) -> Print
     job.updated_by = current_user.id
     job.updated_at = now
     session.add(job)
-    remaining = _locked_queue_lane(locked, job)
+    remaining = queue_lanes.others(locked, job)
     for position, row in enumerate(remaining, start=1):
         if row.queue_position != position:
             row.queue_position = position
