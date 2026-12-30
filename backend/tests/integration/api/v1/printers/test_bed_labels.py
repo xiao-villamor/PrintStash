@@ -122,7 +122,7 @@ def _clear(client: TestClient, *prints: PrintJob, **fields: Any):
 
 
 class TestReadBed:
-    def test_shows_what_is_on_the_bed_and_what_comes_next(
+    def test_shows_the_print_on_the_bed_before_the_next_one(
         self,
         client: TestClient,
         db_session: Session,
@@ -520,7 +520,7 @@ class TestBedLabel:
     def bare(self, db_session: Session) -> Printer:
         return build_printer(db_session, name="Bare", moonraker_url="http://bare")
 
-    def test_is_made_once_and_shown_again(
+    def test_is_the_same_label_when_read_again(
         self, client: TestClient, bare: Printer, auth_headers: dict[str, str]
     ) -> None:
         assert client.get(_label(bare), headers=auth_headers).json() is None
@@ -550,7 +550,7 @@ class TestBedLabel:
 
         assert client.get(BED).status_code == 404
 
-    def test_keeps_its_secret_out_of_the_database_and_the_audit_log(
+    def test_never_stores_its_token_readable(
         self,
         client: TestClient,
         db_session: Session,
