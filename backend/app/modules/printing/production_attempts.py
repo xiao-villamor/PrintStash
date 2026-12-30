@@ -37,7 +37,6 @@ from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing import (
     attempt_shares,
     feed_changes,
-    production_costing,
     spool_receipts,
     spool_reservations,
 )
@@ -246,7 +245,7 @@ def _copy_job(
         if attempt.production_rates is None:
             attempt.production_rates = deepcopy(job.production_rates)
     attempt.production_cost = deepcopy(job.production_cost)
-    if job.energy_kwh is not None:
+    if job.energy_kwh is not None and not earlier:
         attempt.energy_kwh = job.energy_kwh
     if earlier:
         attempt_shares.take_share(attempt, job, earlier)
@@ -398,34 +397,6 @@ def _merge_history(attempt: ProductionAttempt, run: ProviderRun) -> None:
     _set_window(attempt)
 
 
-def _fill_figures(
-    session: Session, attempt: ProductionAttempt, run: ProviderRun
-) -> None:
-    refilled = attempt_shares.fill_from_history(
-        session,
-        attempt,
-        {
-            Counter.DURATION: run.observed_duration_s,
-            Counter.FILAMENT: run.filament_used_mm,
-        },
-    )
-    settlement_jobs.request_history(
-        session,
-        {
-            row.id
-            for row in refilled.others
-            if row.id is not None and row.state in TERMINAL
-        },
-    )
-    job = refilled.job
-    if job is None:
-        return
-    if job.state in TERMINAL:
-        production_costing.finish_job_cost(job)
-    session.add(job)
-    record(session, job)
-
-
 def reconcile_history(
     session: Session,
     attempt: ProductionAttempt,
@@ -440,8 +411,24 @@ def reconcile_history(
         attempt.error = None
         if state is PrintJobState.COMPLETED:
             attempt.progress = 1.0
-    _fill_figures(session, attempt, run)
+    energy = attempt.energy_kwh
+    filled = attempt_shares.fill_from_history(
+        session,
+        attempt,
+        {
+            Counter.DURATION: run.observed_duration_s,
+            Counter.FILAMENT: run.filament_used_mm,
+        },
+    )
     _merge_history(attempt, run)
+    if filled or attempt.energy_kwh != energy:
+        others = attempt_shares.total_again(session, attempt)
+        for row in others:
+            _set_window(row)
+        settlement_jobs.request_history(
+            session,
+            {row.id for row in others if row.id is not None and row.state in TERMINAL},
+        )
     if reported_spools:
         evidence = attempt.material_evidence or {}
         incoming = {entry.provider for entry in reported_spools}

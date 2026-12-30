@@ -14,7 +14,6 @@ restored from one that starts again.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 from itertools import takewhile
 from math import isclose
@@ -22,10 +21,12 @@ from math import isclose
 from sqlmodel import Session, col, select
 
 from app.db.models import PrintJob
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import TERMINAL, ProductionAttempt
+from app.modules.printing import print_results, production_costing
 from app.schemas.production_costing import JobProductionCost
 
 _RESUMED_WITH = "resumed_with"
+_FASTEST_FEED_MM_S = 50
 
 
 class Counter(StrEnum):
@@ -67,6 +68,30 @@ def mark_resumed(attempt: ProductionAttempt, readings: Readings) -> None:
         **(attempt.material_evidence or {}),
         _RESUMED_WITH: {counter.value: readings[counter] for counter in Counter},
     }
+
+
+def _was_restored(first: Readings, now: Readings) -> bool:
+    """Whether the filament counter moved further than an extruder can feed."""
+    length, seconds = now[Counter.FILAMENT], now[Counter.DURATION]
+    first_length, first_seconds = first[Counter.FILAMENT], first[Counter.DURATION]
+    if length is None or first_length is None:
+        return length is not None
+    if seconds is None or first_seconds is None or seconds < first_seconds:
+        return False
+    return length - first_length > (seconds - first_seconds + 1) * _FASTEST_FEED_MM_S
+
+
+def follow_restored_length(
+    earlier: Sequence[ProductionAttempt], readings: Readings
+) -> bool:
+    """Take a filament counter the printer restored after its first report."""
+    if not earlier or (said := _resumed_with(earlier[-1])) is None:
+        return False
+    first = {counter: said[counter] for counter in Counter}
+    if not _was_restored(first, readings):
+        return False
+    mark_resumed(earlier[-1], {**first, Counter.FILAMENT: readings[Counter.FILAMENT]})
+    return True
 
 
 def before_current(
@@ -117,16 +142,6 @@ def _added(whole: float | None, earlier: float) -> float | None:
     return None if whole is None else max(whole - earlier, 0)
 
 
-def _added_weight(
-    job: PrintJob, earlier: Sequence[ProductionAttempt], added_mm: float | None
-) -> float | None:
-    if job.filament_used_g is None:
-        return None
-    if job.filament_used_mm and added_mm is not None:
-        return job.filament_used_g * added_mm / job.filament_used_mm
-    return _added(job.filament_used_g, sum(row.filament_used_g or 0 for row in earlier))
-
-
 def _receipt(row: PrintJob | ProductionAttempt) -> JobProductionCost | None:
     if row.production_cost is None:
         return None
@@ -165,7 +180,9 @@ def take_share(
         added = _added(_figure(job, counter), _used(earlier, counter))
         if added is not None:
             _set_figure(attempt, counter, added)
-    attempt.filament_used_g = _added_weight(job, earlier, attempt.filament_used_mm)
+    attempt.filament_used_g = _added(
+        job.filament_used_g, sum(row.filament_used_g or 0 for row in earlier)
+    )
     attempt.filament_g_effective = _added(
         job.filament_g_effective,
         sum(row.filament_g_effective or row.filament_used_g or 0 for row in earlier),
@@ -212,8 +229,8 @@ def _count_again(
     filled: ProductionAttempt,
     counter: Counter,
     reading: float,
-) -> float:
-    """Share a counter again once ``filled`` has its reading. Answers the total."""
+) -> None:
+    """Share a counter again once ``filled`` has its reading."""
     readings = [
         reading
         if row is filled
@@ -229,17 +246,21 @@ def _count_again(
             continue
         earlier = attempts[:index]
         added = whole_print(earlier, counter, said) - _used(earlier, counter)
+        own_weight = _weight_per_mm([row]) or weight
         _set_figure(row, counter, added)
-        if weight is not None:
-            row.filament_used_g = added * weight
-    return _used(attempts, counter)
+        if counter is Counter.FILAMENT and own_weight is not None:
+            row.filament_used_g = added * own_weight
 
 
-def _grow(job: PrintJob, counter: Counter, total: float) -> bool:
-    """Raise the job to what its attempts add up to, at the prices it had."""
+def _grow(job: PrintJob, counter: Counter, total: float) -> None:
+    """Raise the job to what its attempts add up to, at the prices it had.
+
+    It changes only when a counter started again, because then it never held
+    the part that arrived late.
+    """
     whole = _figure(job, counter)
     if whole is None or total < whole or isclose(total, whole):
-        return False
+        return
     _set_figure(job, counter, total)
     if counter is Counter.FILAMENT and whole and job.filament_used_g is not None:
         ratio = total / whole
@@ -248,24 +269,26 @@ def _grow(job: PrintJob, counter: Counter, total: float) -> bool:
             job.filament_g_effective *= ratio
         if job.cost is not None:
             job.cost *= ratio
-    return True
 
 
-@dataclass(frozen=True)
-class Refilled:
-    """What else changed when a past attempt got its figures."""
+def whole_energy(
+    earlier: Sequence[ProductionAttempt], added: float | None
+) -> float | None:
+    """The energy of the whole print, or None while a part of it is unknown.
 
-    others: Sequence[ProductionAttempt] = ()
-    job: PrintJob | None = None
+    Each run meters only itself, so no reading holds the parts before it.
+    """
+    parts = [*(row.energy_kwh for row in earlier), added]
+    known = [part for part in parts if part is not None]
+    return sum(known) if len(known) == len(parts) else None
 
 
 def fill_from_history(
     session: Session, attempt: ProductionAttempt, readings: Readings
-) -> Refilled:
+) -> bool:
     """Fill the figures a past attempt lacks from what its printer kept.
 
-    A later attempt may have held that part until now. The job changes only when
-    a counter started again, because then it never held it.
+    A later attempt may have held that part until now.
     """
     missing = {
         counter: reading
@@ -273,19 +296,50 @@ def fill_from_history(
         if reading is not None and _figure(attempt, counter) is None
     }
     if not missing:
-        return Refilled()
+        return False
     attempts = _same_print(session, attempt)
-    last = attempts[-1]
+    for counter, reading in missing.items():
+        _count_again(attempts, attempt, counter, reading)
+    return True
+
+
+def _weigh_unweighed(
+    session: Session, job: PrintJob, attempts: Sequence[ProductionAttempt]
+) -> None:
+    for row in attempts:
+        if row.filament_used_g is None and row.filament_used_mm is not None:
+            basis = print_results.filament_mass_basis(session, job)
+            if basis is not None:
+                row.filament_used_g = basis.grams(row.filament_used_mm)
+
+
+def total_again(
+    session: Session, attempt: ProductionAttempt
+) -> Sequence[ProductionAttempt]:
+    """Price a print again after one attempt got late figures.
+
+    Answers the other attempts. Those of a job in the trash keep their own
+    figures, because its history no longer reaches the job.
+    """
+    attempts = _same_print(session, attempt)
+    if len(attempts) == 1:
+        return ()
+    *earlier, last = attempts
     job = (
         session.get(PrintJob, last.job_id)
         if last.is_current and last.job_id is not None
         else None
     )
-    grown = False
-    for counter, reading in missing.items():
-        total = _count_again(attempts, attempt, counter, reading)
-        if job is not None and _grow(job, counter, total):
-            grown = True
-    return Refilled(
-        [row for row in attempts if row is not attempt], job if grown else None
-    )
+    if job is not None:
+        _weigh_unweighed(session, job, earlier)
+    for row in attempts:
+        production_costing.recost_attempt(row)
+    if job is not None and job.deleted_at is None:
+        for counter in Counter:
+            _grow(job, counter, _used(attempts, counter))
+        if job.state in TERMINAL:
+            job.energy_kwh = whole_energy(earlier, last.energy_kwh)
+            production_costing.finish_job_cost(job)
+        session.add(job)
+        take_share(last, job, earlier)
+    return [row for row in attempts if row is not attempt]

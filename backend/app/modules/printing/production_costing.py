@@ -13,6 +13,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.production_attempts import ProductionAttempt
 from app.modules.administration import runtime_config
 from app.modules.printing.costing import (
     cost_profiles,
@@ -272,3 +273,26 @@ def finish_job_cost(job: PrintJob) -> None:
             and rates.material_per_kg is not None
         ),
     )
+
+
+def recost_attempt(attempt: ProductionAttempt) -> None:
+    """Replace what was estimated for a past attempt by what was measured since."""
+    if attempt.production_rates is None:
+        return
+    measured = _job_receipt(
+        JobCostRates.model_validate(attempt.production_rates),
+        attempt.actual_duration_s,
+        attempt.filament_used_g,
+        energy_kwh=attempt.energy_kwh,
+        estimated=False,
+    )
+    if measured is None:
+        return
+    cost = JobProductionCost.model_validate(measured)
+    if attempt.production_cost is not None and None in (cost.machine, cost.material):
+        before = JobProductionCost.model_validate(attempt.production_cost)
+        cost.machine = before.machine if cost.machine is None else cost.machine
+        cost.material = before.material if cost.material is None else cost.material
+        cost.total = round((cost.machine or 0) + (cost.material or 0), 4)
+        cost.estimated = before.estimated
+    attempt.production_cost = cost.model_dump()
