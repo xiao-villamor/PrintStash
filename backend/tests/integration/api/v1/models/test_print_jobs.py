@@ -805,3 +805,85 @@ class TestArtifactOutcomes:
         )
 
         assert response.status_code == 401, response.text
+
+
+class TestRecordedFault:
+    """A maker's code reads in the words of the printer page, not as a number."""
+
+    @pytest.mark.parametrize(
+        ("provider", "source", "error", "fault"),
+        [
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                "vault",
+                str(0x07008011),
+                {"code": "0700_8011", "part": "ams", "cause": "filament_runout"},
+                id="bambu-known-cause",
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                "vault",
+                str(0x03008003),
+                {"code": "0300_8003", "part": "motion", "cause": None},
+                id="bambu-known-part",
+            ),
+            pytest.param(
+                PrinterProvider.ELEGOO_CENTAURI,
+                "external",
+                "1",
+                {"code": "1", "part": None, "cause": "file_damaged"},
+                id="elegoo",
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                "vault",
+                "provider_job_disappeared",
+                None,
+                id="our-own-code",
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN, "vault", None, None, id="no-reason"
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                "manual",
+                str(0x07008011),
+                None,
+                id="written-by-a-person",
+            ),
+            pytest.param(
+                PrinterProvider.MOONRAKER,
+                "vault",
+                str(0x07008011),
+                None,
+                id="maker-without-codes",
+            ),
+        ],
+    )
+    def test_reads_the_code_of_a_failed_print(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        make_printer,
+        make_file,
+        model,
+        provider,
+        source,
+        error,
+        fault,
+    ):
+        build_print_job(
+            db_session,
+            make_file(model),
+            printer=make_printer(provider=provider),
+            state=PrintJobState.FAILED,
+            source=source,
+            error=error,
+        )
+
+        [job] = client.get(
+            f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+        ).json()
+
+        assert (job["error"], job["fault"]) == (error, fault)

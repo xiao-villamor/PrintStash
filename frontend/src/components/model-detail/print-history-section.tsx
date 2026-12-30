@@ -12,6 +12,7 @@ import type { FileRead, ModelPrintJobRead } from "@/types";
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { useObservedText } from "@/features/printers/observed/text";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
@@ -52,10 +53,27 @@ function printJobErrorText(job: ModelPrintJobRead, error: string): string {
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
 }
 
+function JobError({ job, error }: { job: ModelPrintJobRead; error: string }) {
+  const t = useObservedText();
+  const { fault } = job;
+  return (
+    <p className="break-words text-sm text-error">
+      {fault ? (
+        <>
+          {t?.(`fault.${fault.cause ?? fault.part ?? "printer"}`)}{" "}
+          <span className="font-mono text-xs">{fault.code}</span>
+        </>
+      ) : (
+        printJobErrorText(job, error)
+      )}
+    </p>
+  );
+}
+
 function JobOutcome({ job }: { job: ModelPrintJobRead }) {
   return (
     <div className="flex flex-col items-start gap-2">
-      <PrintStateBadge state={job.state} className="min-w-24" />
+      <PrintStateBadge job={job} className="min-w-24" />
       <PrintPhoto
         photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
         className="w-24"
@@ -285,11 +303,7 @@ export function PrintHistorySection({
                           onSaved={onCategorySaved}
                         />
                       )}
-                      {job.error && (
-                        <p className="break-words text-sm text-error">
-                          {printJobErrorText(job, job.error)}
-                        </p>
-                      )}
+                      {job.error && <JobError job={job} error={job.error} />}
                     </div>
                   </article>
                 );

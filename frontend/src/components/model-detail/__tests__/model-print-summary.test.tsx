@@ -91,6 +91,19 @@ describe("ModelPrintSummary", () => {
     expect(screen.getByRole("button", { name: "Prepare print" })).not.toHaveClass("bg-primary");
   });
 
+  it.each([
+    { error: null, shown: /^Failed on Workshop/ },
+    { error: "provider_job_disappeared", shown: /^Print outcome unknown on Workshop/ },
+  ])("says how the last print ended when its error is $error", ({ error, shown }) => {
+    const revision = aRevision();
+    renderSummary({
+      revision,
+      jobs: [aModelPrintJob({ file_id: revision.id, state: "failed", error })],
+    });
+
+    expect(screen.getByTestId("latest-print")).toHaveTextContent(shown);
+  });
+
   it("offers to mark a Needs test revision known good after a successful print", async () => {
     const mark = vi.fn<() => void>();
     const revision = aRevision({ revision_status: "needs_test" });

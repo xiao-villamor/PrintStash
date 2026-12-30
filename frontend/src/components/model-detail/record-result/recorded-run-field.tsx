@@ -63,7 +63,7 @@ export function RecordedRunField({
                     </span>
                   )}
                 </span>
-                <PrintStateBadge state={run.state} className="shrink-0" />
+                <PrintStateBadge job={run} className="shrink-0" />
               </span>
             </RadioOption>
           ))}

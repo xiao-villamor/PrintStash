@@ -50,6 +50,7 @@ from app.modules.printing import (
     fleet_summary,
     job_names,
     job_outcomes,
+    job_progress,
     maintenance,
     materials,
     observations,
@@ -119,6 +120,7 @@ def _stock_held_jobs(session: Session, rows: list[PrintJob]) -> set[int]:
 def _print_job_read(session: Session, job: PrintJob, reader: User) -> PrintJobRead:
     return _job_item(
         job,
+        job_progress.shown_progress(session, [job])[stored_id(job)],
         job_names.job_files(session, reader, [job]).get(job.file_id),
         feed_assignments.selections_for_jobs(session, {stored_id(job)}).get(
             stored_id(job), []
@@ -134,6 +136,7 @@ def _print_job_read(session: Session, job: PrintJob, reader: User) -> PrintJobRe
 
 def _job_item(
     job: PrintJob,
+    progress: float,
     file: job_names.JobFile | None,
     selections: list[PrintJobFeedAssignment] | None = None,
     *,
@@ -142,6 +145,7 @@ def _job_item(
 ) -> PrintJobRead:
     return PrintJobRead(
         display_name=job_names.display_name(job, file),
+        progress=progress,
         stock_held=stock_held,
         review=review["review"] if review is not None else None,
         can_review=review is not None and review["can_review"],
@@ -149,7 +153,11 @@ def _job_item(
             FeedAssignmentRead(**row.model_dump()) for row in selections or []
         ],
         **job.model_dump(
-            exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
+            exclude={
+                "progress",
+                "artifact_capture_error_code",
+                "artifact_capture_error_message",
+            }
         ),
         **reproducibility_payload(
             job,
@@ -350,10 +358,12 @@ def get_queue(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     held = _stock_held_jobs(session, rows)
+    progress = job_progress.shown_progress(session, rows)
     reviews = job_outcomes.reviews_with_release(session, current_user, rows)
     return [
         _job_item(
             job,
+            progress[stored_id(job)],
             files.get(job.file_id),
             assignments.get(stored_id(job)),
             stock_held=job.id in held,
@@ -547,11 +557,13 @@ async def create_batch(
     )
     held = _stock_held_jobs(session, jobs)
     files = job_names.job_files(session, current_user, jobs)
+    progress = job_progress.shown_progress(session, jobs)
     return PrintBatchRead(
         **batch.model_dump(),
         jobs=[
             _job_item(
                 job,
+                progress[stored_id(job)],
                 files.get(job.file_id),
                 assignments.get(stored_id(job)),
                 stock_held=job.id in held,

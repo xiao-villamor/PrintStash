@@ -1,6 +1,7 @@
 {
   "title.print_completed": "Print completed",
   "title.print_failed": "Print failed",
+  "title.outcome_unknown": "Print outcome unknown",
   "title.print_cancelled": "Print cancelled",
   "title.print_failure_suspected": "Print may be failing",
   "title.printer_offline": "Printer offline",

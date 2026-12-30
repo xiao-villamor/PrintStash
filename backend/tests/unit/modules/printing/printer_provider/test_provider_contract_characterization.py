@@ -120,7 +120,6 @@ class TestQueryStatus:
                             "nozzle_diameter_mm": 0.4,
                         }
                     ],
-                    "faults": {"active": [], "maintenance": []},
                 }
             }
         }
@@ -230,7 +229,7 @@ class TestQueryStatus:
                     "print_stats": {
                         "state": "printing",
                         "filename": "cube.gcode",
-                        "message": "Printing",
+                        "message": "",
                         "print_duration": 120,
                         "remaining_minutes": None,
                     },

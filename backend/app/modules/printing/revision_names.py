@@ -22,7 +22,7 @@ from app.db.models import File, FileType
 from app.db.scopes import live
 
 _VAULT_MARKER_RE = re.compile(
-    r"__vault-f(?P<file_id>\d+)-(?P<sha>[a-fA-F0-9]{8,64})(?=\.[^.]+$|$)",
+    r"__vault-f(?P<file_id>\d+)-(?P<sha>[a-fA-F0-9]{8,64})(?=(?:\.gcode)?\.[^.]+$|$)",
     re.IGNORECASE,
 )
 
@@ -32,7 +32,8 @@ class VaultMarker:
     """The revision a name claims to be; ``file_id`` is None beyond any stored ID.
 
     ``build_traceable_remote_filename`` appends the marker as the last segment,
-    ``<stem>__vault-f<id>-<sha><ext>``. Reading only that place keeps a lookalike
+    ``<stem>__vault-f<id>-<sha><ext>``. A sliced project can end in both of its
+    extensions, ``.gcode.3mf``. Reading only that place keeps a lookalike
     earlier in a user's own stem from being consulted. The digest still decides.
     """
 
@@ -67,6 +68,13 @@ def delivered_stem(remote_name: str) -> str:
     name = basename(remote_name)
     found = _VAULT_MARKER_RE.search(name)
     return name[: found.start()] if found is not None else PurePosixPath(name).stem
+
+
+def delivered_suffix(remote_name: str) -> str:
+    """The extension after a delivery name's marker, or the last one."""
+    name = basename(remote_name)
+    found = _VAULT_MARKER_RE.search(name)
+    return name[found.end() :] if found is not None else PurePosixPath(name).suffix
 
 
 def sliced_archive_name(remote_name: str) -> str | None:

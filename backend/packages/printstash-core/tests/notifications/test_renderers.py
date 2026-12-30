@@ -317,6 +317,139 @@ class TestSummaryLines:
         assert summary_lines({"event": "printer_offline"}) == []
 
 
+class TestPrintEnding:
+    """How a print that failed, or that nobody saw end, reads on a phone."""
+
+    CONFIGS: dict[NotificationTarget, dict[str, str]] = {
+        NotificationTarget.WEBHOOK: {"url": "https://example.test/hook"},
+        NotificationTarget.DISCORD: {"url": "https://example.test/hook"},
+        NotificationTarget.TELEGRAM: {"bot_token": BOT_TOKEN, "chat_id": "42"},
+        NotificationTarget.NTFY: {"topic": "prints"},
+        NotificationTarget.BARK: {"device_key": "key"},
+        NotificationTarget.WECOM: {"url": "https://example.test/hook"},
+        NotificationTarget.FEISHU: {"url": "https://example.test/hook"},
+        NotificationTarget.DINGTALK: {"url": "https://example.test/hook"},
+    }
+    UNSEEN = {
+        "event": "print_failed",
+        "outcome_unknown": True,
+        "error": "provider_job_disappeared",
+    }
+
+    @pytest.mark.parametrize(
+        "target", [t for t in NotificationTarget if t is not NotificationTarget.WEBHOOK]
+    )
+    def test_no_channel_calls_an_unseen_end_a_failure(
+        self, target: NotificationTarget
+    ) -> None:
+        request = render(target, _context(**self.UNSEEN), self.CONFIGS[target])
+
+        title = _decoded_header(request.headers.get("Title", ""))
+        sent = f"{title}{json.dumps(request.json, ensure_ascii=False)}{request.data}"
+        assert "Print outcome unknown" in sent
+        assert "PrintStash did not see how the print ended" in sent
+        assert "Print failed" not in sent
+        assert "provider_job_disappeared" not in sent
+
+    def test_an_unseen_end_is_not_shown_with_the_marks_of_a_failure(self) -> None:
+        context = _context(**self.UNSEEN)
+
+        discord = _json(
+            render_discord(context, self.CONFIGS[NotificationTarget.DISCORD])
+        )
+        ntfy = render_ntfy(context, self.CONFIGS[NotificationTarget.NTFY])
+
+        assert discord["embeds"][0]["color"] == 0xF39C12
+        assert discord["embeds"][0]["title"].startswith("⚠️ ")
+        assert ntfy.headers["Tags"] == "warning"
+
+    def test_an_unseen_end_is_as_urgent_as_a_failure(self) -> None:
+        context = _context(**self.UNSEEN)
+
+        ntfy = render_ntfy(context, self.CONFIGS[NotificationTarget.NTFY])
+        bark = render_bark(context, self.CONFIGS[NotificationTarget.BARK])
+
+        assert ntfy.headers["Priority"] == "high"
+        assert _json(bark)["level"] == "timeSensitive"
+
+    @pytest.mark.parametrize(
+        ("details", "reason"),
+        [
+            pytest.param(
+                {
+                    "cause": "the filament ran out",
+                    "fault_part": "the AMS",
+                    "fault_code": "0700_8011",
+                },
+                "Reason: the filament ran out, reported by the AMS, "
+                "printer error 0700_8011",
+                id="cause-with-part",
+            ),
+            pytest.param(
+                {
+                    "cause": "the bed does not heat",
+                    "fault_part": None,
+                    "fault_code": "101",
+                },
+                "Reason: the bed does not heat, printer error 101",
+                id="cause",
+            ),
+            pytest.param(
+                {"cause": None, "fault_part": None, "fault_code": "9900_8001"},
+                "Reason: printer error 9900_8001",
+                id="unknown",
+            ),
+        ],
+    )
+    def test_a_makers_code_is_replaced_by_its_reason(
+        self, details: dict[str, Any], reason: str
+    ) -> None:
+        lines = summary_lines(
+            _context(event="print_failed", error="117473297", **details)
+        )
+
+        assert reason in lines
+        assert not any("117473297" in line for line in lines)
+
+    def test_a_failure_without_an_error_gives_no_reason(self) -> None:
+        lines = summary_lines(_context(event="print_failed", outcome_unknown=False))
+
+        assert not any(line.startswith(("Reason", "Error")) for line in lines)
+
+    def test_names_the_file_as_the_app_does(self) -> None:
+        lines = summary_lines(
+            _context(
+                filename="pot__vault-f12-abcdef01.gcode.3mf", display_name="花盆_<v2>"
+            )
+        )
+
+        assert "File: 花盆_<v2>" in lines
+        assert not any("__vault" in line for line in lines)
+
+    def test_a_webhook_keeps_every_field_it_had(self) -> None:
+        old = _context(event="print_failed", error="117473297", filename="raw.gcode")
+
+        request = render_webhook(
+            {**old, "display_name": "Pot.gcode", "fault_code": "0700_8011"},
+            self.CONFIGS[NotificationTarget.WEBHOOK],
+        )
+
+        data = json.loads(request.data or "")["data"]
+        assert {key: data[key] for key in old} == old
+
+    @pytest.mark.parametrize("target", list(NotificationTarget))
+    def test_a_message_queued_by_an_older_version_still_renders(
+        self, target: NotificationTarget
+    ) -> None:
+        queued = _context(event="print_failed", error="Thermal runaway")
+
+        request = render(target, queued, self.CONFIGS[target])
+
+        sent = f"{json.dumps(request.json, ensure_ascii=False)}{request.data}"
+        assert "benchy.gcode" in sent
+        assert "Thermal runaway" in sent
+
+
 class TestRenderWebhook:
     def test_posts_the_whole_context_as_json(self) -> None:
         request = render_webhook(_context(), {"url": "https://example.test/hook"})

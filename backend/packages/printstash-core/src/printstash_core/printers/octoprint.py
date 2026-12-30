@@ -140,6 +140,14 @@ def _connection_closed(text: object, flags: Mapping[str, Any]) -> bool:
     )
 
 
+def _message(state: str, text: object) -> str:
+    """OctoPrint's text when it says more than the state, which it always names."""
+    if not isinstance(text, str):
+        return ""
+    explains = state == "shutdown" or (state == "error" and text.startswith("Error:"))
+    return text if explains else ""
+
+
 def _temperatures(raw: object, *, push: bool) -> dict[str, dict[str, float | None]]:
     sensors = raw if isinstance(raw, Mapping) else {}
     readings: dict[str, dict[str, float | None]] = {}
@@ -395,7 +403,7 @@ class OctoPrintClient:
                 remaining_minutes(progress.get("printTimeLeft")) if active else None
             )
         if not push or "text" in printer_state:
-            stats["message"] = printer_state.get("text") or ""
+            stats["message"] = _message(state, printer_state.get("text"))
         if not push or "printTime" in progress:
             stats["print_duration"] = progress.get("printTime")
         if not push or "completion" in progress:
@@ -616,12 +624,13 @@ class OctoPrintClient:
         return cls._normalize_status(printer, payload, push=True)
 
     @staticmethod
-    def _ending(filename: str, state: str) -> dict[str, Any]:
+    def _ending(filename: str, state: str, message: str = "") -> dict[str, Any]:
         """How a print ended. OctoPrint sends no event for one it lost while paused."""
         return {
             "print_stats": {
                 "state": state,
                 "filename": filename,
+                "message": message,
                 "remaining_minutes": None,
             }
         }
@@ -676,7 +685,11 @@ class OctoPrintClient:
                             status = self._push_status(payload)
                             stats = status.get("print_stats", {})
                             if printing and stats.get("state") == "shutdown":
-                                await on_status(self._ending(printing, "error"))
+                                await on_status(
+                                    self._ending(
+                                        printing, "error", stats.get("message", "")
+                                    )
+                                )
                             if "state" in stats:
                                 active = stats["state"] in ("printing", "paused")
                                 printing = (

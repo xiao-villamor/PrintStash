@@ -94,6 +94,7 @@ export function PrintReviewControl({
   job: {
     id: number;
     state: PrintJobState;
+    error?: string | null;
     review?: PrintReviewRead | null;
     can_review?: boolean;
     failure_category?: FailureCategory | null;

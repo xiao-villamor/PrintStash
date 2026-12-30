@@ -14617,6 +14617,50 @@
         "title": "FailureWatchStatus",
         "type": "string"
       },
+      "FaultCause": {
+        "enum": [
+          "bed_temperature_sensor",
+          "filament_not_fed",
+          "filament_runout",
+          "wrong_build_plate",
+          "bed_not_heating",
+          "nozzle_not_heating",
+          "nozzle_temperature_sensor",
+          "chamber_temperature_sensor",
+          "z_motor",
+          "leveling_sensor",
+          "leveling_failed",
+          "mainboard_fan",
+          "hotend_fan",
+          "part_fan",
+          "auxiliary_fan",
+          "chamber_fan",
+          "toolhead_cover_off",
+          "toolhead_disconnected",
+          "air_vent",
+          "filament_not_loaded",
+          "filament_station_jam",
+          "filament_not_extruding",
+          "filament_stuck",
+          "filament_cutter",
+          "cloud_unreachable",
+          "file_damaged",
+          "file_for_another_printer"
+        ],
+        "title": "FaultCause",
+        "type": "string"
+      },
+      "FaultPart": {
+        "enum": [
+          "motion",
+          "mainboard",
+          "ams",
+          "toolhead",
+          "camera"
+        ],
+        "title": "FaultPart",
+        "type": "string"
+      },
       "FeedAssignmentRead": {
         "properties": {
           "expected_color": {
@@ -26195,6 +26239,16 @@
               }
             ]
           },
+          "fault": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintJobFaultRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filament_cost": {
             "anyOf": [
               {
@@ -31618,6 +31672,42 @@
           "total_cost"
         ],
         "title": "PrintHistoryTotals",
+        "type": "object"
+      },
+      "PrintJobFaultRead": {
+        "description": "A maker's code for what stopped a print, with its meaning when known.",
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FaultCause"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FaultPart"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "part",
+          "cause"
+        ],
+        "title": "PrintJobFaultRead",
         "type": "object"
       },
       "PrintJobIdentityRead": {

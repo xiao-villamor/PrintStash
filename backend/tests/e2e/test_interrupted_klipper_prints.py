@@ -11,11 +11,13 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, Iterator
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 from printstash_core_testkit.mock_printer import MockState
 from sqlmodel import Session, col, select
 
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     FailureCategory,
     OperatorGateState,
@@ -23,17 +25,29 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.modules.printing import history_sync
+from app.modules.printing.expenses import jobs as settlement_jobs
+from app.modules.printing.expenses.reporting import read as cost_report
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
 )
 from app.modules.printing.printer_reports import epoch_instant
-from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from app.modules.printing.production_costing import launch_job_cost
+from app.schemas.cost_reports import CostReportQuery
+from tests.factories import (
+    a_gcode_artifact,
+    build_metadata,
+    build_print_job,
+    build_printer,
+    build_printer_profile,
+    build_user,
+)
 from tests.fakes.mock_printer import create_app
 from tests.fakes.server import start_server
 
@@ -41,6 +55,15 @@ FILE = "bracket.gcode"
 LENGTH_S = 600.0
 LAYERS = "G1 X10 Y10 E1.5 F1800\nG1 X20 Y10 E1.5\n" * 60
 SLICER_SETTINGS = "; slicer_setting = 0.2\n" * 12
+_EXPENSES = {
+    "acquisition_cost": 500,
+    "lifetime_hours": 1000,
+    "lifetime_maintenance": 100,
+    "power_watts": 200,
+    "electricity_per_kwh": 0.25,
+    "extra_per_hour": 1,
+    "failure_rate_percent": 20,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +141,52 @@ class Bench:
                 select(ProductionAttempt).order_by(col(ProductionAttempt.ordinal))
             )
             return [(row.provider_job_id, row.state) for row in rows]
+
+    def send_priced(self) -> None:
+        """A print PrintStash sent to a printer whose costs are known."""
+        profile = build_printer_profile(self.session, expenses=_EXPENSES)
+        self.printer.cost_profile_id = profile.id
+        artifact = a_gcode_artifact(self.session, "Bracket", filename=FILE)
+        build_metadata(
+            self.session,
+            artifact,
+            material_type="PLA",
+            filament_weight_g=100,
+            filament_cost=2,
+        )
+        job = build_print_job(
+            self.session,
+            artifact,
+            printer=self.printer,
+            state=PrintJobState.STARTED,
+            source="vault",
+            remote_filename=FILE,
+        )
+        launch_job_cost(self.session, self.printer, job, artifact)
+        self.session.commit()
+
+    def reported_materials(self) -> list[Decimal]:
+        """What the cost report charges for the filament of each attempt."""
+        now = ensure_utc(utcnow())
+        with get_session_factory().scoped_session() as session:
+            for work in session.exec(select(AttemptSettlement)).all():
+                work.due_at = now - timedelta(seconds=1)
+                settlement_jobs.settle(session, work.attempt_id)
+            session.commit()
+            report = cost_report.read(
+                session,
+                build_user(session, superuser=True),
+                CostReportQuery(
+                    currency="USD",
+                    start=now - timedelta(days=1),
+                    end=now + timedelta(days=1),
+                ),
+            )
+            return [
+                entry.technical_amount
+                for entry in report.entries
+                if entry.category == "material" and entry.technical_amount is not None
+            ]
 
     def windows(self) -> list[timedelta | None]:
         with get_session_factory().scoped_session() as session:
@@ -409,6 +478,30 @@ class TestPowerLossRecovery:
         ]
         with get_session_factory().scoped_session() as session:
             assert session.exec(select(PrintFailure)).all() == []
+
+    @pytest.mark.asyncio
+    async def test_the_cost_report_counts_a_resumed_print_once(
+        self, bench: Bench
+    ) -> None:
+        bench.send_priced()
+        async with bench.watched():
+            await self._lose_power(bench)
+            bench.state.recover(FILE, LENGTH_S / 2)
+            await bench.reach(PrintJobState.PRINTING)
+            await bench.named("000002")
+            bench.state.advance(LENGTH_S)
+            await bench.reach(PrintJobState.COMPLETED)
+        await bench.read_history()
+        await bench.read_history()
+
+        [job] = bench.jobs()
+        materials = bench.reported_materials()
+        assert job.filament_used_mm == pytest.approx(1000, abs=5)
+        assert job.production_cost is not None
+        assert len(materials) == 2
+        assert float(sum(materials)) == pytest.approx(
+            job.production_cost["material"], abs=0.0002
+        )
 
     @pytest.mark.asyncio
     async def test_a_second_power_cut_is_a_third_attempt(self, bench: Bench) -> None:

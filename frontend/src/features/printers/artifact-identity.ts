@@ -2,7 +2,7 @@ import {
   printJobArtifactLabel,
   resolvePrintJobReproducibility,
 } from "@/lib/print-job-reproducibility";
-import type { PrinterFileRead, PrintJobRead } from "@/types";
+import type { PrinterFileRead, PrinterSnapshot, PrintJobRead } from "@/types";
 
 export function remoteFileName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -34,12 +34,12 @@ export function identifyPrintJob(job: PrintJobRead, inventory: PrinterArtifactIn
     job.source === "external" && !identity.gcode_file && inventory.byPath.has(job.remote_filename)
       ? remoteFileName(job.remote_filename)
       : printJobArtifactLabel(job);
+  const isNamedByLibrary = job.source !== "external" || job.display_name !== job.remote_filename;
   return {
     title:
       visibleMatch?.model_name ??
       visibleMatch?.original_filename ??
-      identity.display_name ??
-      (job.source === "external" ? artifact : job.display_name),
+      (isNamedByLibrary ? job.display_name : (identity.display_name ?? artifact)),
     artifact,
     original: visibleMatch?.original_filename,
   };
@@ -50,29 +50,46 @@ interface RunningPrintIdentity {
   filename: string;
 }
 
+type ReportedPrint = NonNullable<PrinterSnapshot["print_stats"]>;
+
+function isReported(job: PrintJobRead, print: ReportedPrint) {
+  const sameId = (ours: string | null, theirs: string | null | undefined) =>
+    ours !== null && ours !== "0" && ours === theirs;
+  return (
+    job.remote_filename === print.filename ||
+    sameId(job.external_subtask_id, print.external_subtask_id) ||
+    sameId(job.external_task_id, print.external_task_id)
+  );
+}
+
 export function identifyRunningPrint(
   printerId: number,
-  reportedFilename: string | undefined,
+  print: ReportedPrint | undefined,
   jobs: readonly PrintJobRead[],
   inventory: PrinterArtifactInventory,
 ): RunningPrintIdentity | null {
-  if (reportedFilename?.trim()) {
+  const onThePrinter = jobs.filter(
+    (job) =>
+      job.printer_id === printerId &&
+      job.finished_at === null &&
+      (job.state === "started" || job.state === "printing" || job.state === "paused"),
+  );
+  const reportedFilename = print?.filename;
+  if (print && reportedFilename?.trim()) {
     const reported = inventory.byPath.get(reportedFilename);
     if (reported?.model_id) {
       return { title: printerFileTitle(reported), filename: reportedFilename };
     }
-    return { title: reportedFilename, filename: reportedFilename };
+    const job = onThePrinter.find((candidate) => isReported(candidate, print));
+    return {
+      title: job ? identifyPrintJob(job, inventory).title : reportedFilename,
+      filename: reportedFilename,
+    };
   }
 
   // The printer is active, but a sparse transition can omit the unchanged
   // filename on an exact repeat. Never borrow a queued, uploading or past run.
-  const managed = jobs.find(
-    (job) =>
-      job.printer_id === printerId &&
-      job.source === "vault" &&
-      job.finished_at === null &&
-      (job.state === "started" || job.state === "printing" || job.state === "paused"),
-  );
+  const managed = onThePrinter.find((job) => job.source === "vault");
   return managed
     ? { title: identifyPrintJob(managed, inventory).title, filename: managed.remote_filename }
     : null;

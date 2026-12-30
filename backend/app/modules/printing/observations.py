@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from pydantic import TypeAdapter
-from sqlalchemy import delete
+from sqlalchemy import delete, or_
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
@@ -38,7 +38,11 @@ def record(
     version: int,
     epoch: str,
 ) -> None:
-    """Only newer evidence from the current printer configuration may win."""
+    """Only newer evidence from the current printer configuration may win.
+
+    A row dated ahead of the clock was written before the clock was set back, so it
+    is older than whatever arrives now.
+    """
     from sqlalchemy.dialects.postgresql import insert as pg_insert
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -57,7 +61,10 @@ def record(
         statement.on_conflict_do_update(
             index_elements=[col(PrinterObservation.printer_id)],
             set_=values,
-            where=col(PrinterObservation.observed_at) < received,
+            where=or_(
+                col(PrinterObservation.observed_at) < received,
+                col(PrinterObservation.observed_at) > utcnow(),
+            ),
         )
     )
     session.commit()
@@ -73,9 +80,10 @@ def clear(session: Session, printer_id: int) -> None:
 
 
 def _current(ids: set[int]):
+    now = utcnow()
     return (
         col(PrinterObservation.printer_id).in_(ids),
-        col(PrinterObservation.observed_at) >= utcnow() - _FRESH,
+        col(PrinterObservation.observed_at).between(now - _FRESH, now + _FRESH),
         col(PrinterObservation.printer_id) == col(Printer.id),
         col(PrinterObservation.edit_version) == col(Printer.edit_version),
         col(PrinterObservation.edit_epoch) == Printer.edit_epoch,

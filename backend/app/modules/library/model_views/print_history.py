@@ -22,8 +22,13 @@ from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.modules.analytics.print_facts import projected_failure_category
 from app.modules.printing import costing, print_photos, print_reviews, print_spools
+from app.modules.printing.printer_faults import recorded_fault
 from app.modules.printing.printer_jobs import reproducibility_payload
-from app.schemas.models import ModelPrinterFileRead, ModelPrintJobRead
+from app.schemas.models import (
+    ModelPrinterFileRead,
+    ModelPrintJobRead,
+    PrintJobFaultRead,
+)
 from app.schemas.print_spools import (
     PlannedSpoolRead,
     PrintJobSpoolsRead,
@@ -140,6 +145,9 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
             state=job.state,
             material_type=md.material_type if md else None,
             error=job.error,
+            fault=PrintJobFaultRead.model_validate(fault)
+            if (fault := recorded_fault(printer, job))
+            else None,
             failure_category=failure_category,
             filament_used_g=job.filament_used_g,
             actual_duration_s=job.actual_duration_s,
