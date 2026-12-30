@@ -13,10 +13,10 @@ export default defineConfig({
   globalTimeout: 450_000,
   timeout: 180_000,
   expect: { timeout: 15_000 },
-  fullyParallel: false,
+  fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
-  workers: 1,
+  workers: process.env.CI ? 3 : 1,
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   projects: [{ name: "chromium", use: { ...DESKTOP_CHROMIUM } }],
 });
