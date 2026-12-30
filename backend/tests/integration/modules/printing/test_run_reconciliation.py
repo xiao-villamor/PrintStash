@@ -667,6 +667,42 @@ class TestAnotherRun:
 
 
 class TestFinishedJob:
+    @pytest.mark.parametrize(
+        ("ended", "error", "recorded"),
+        [
+            pytest.param(PrintJobState.COMPLETED, None, 1, id="completed"),
+            pytest.param(PrintJobState.FAILED, "jam", 1, id="failed"),
+            pytest.param(
+                PrintJobState.FAILED, "provider_job_disappeared", 2, id="vanished"
+            ),
+        ],
+    )
+    def test_a_late_status_of_an_ended_run_is_not_another_print(
+        self,
+        hub: PrinterHub,
+        db_session: Session,
+        make_printer: MakePrinter,
+        running,
+        ended: PrintJobState,
+        error: str | None,
+        recorded: int,
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.ELEGOO_CENTAURI)
+        assert printer.id is not None
+        job = running(
+            printer,
+            state=ended,
+            error=error,
+            provider_job_id="run-a",
+            finished_at=utcnow(),
+        )
+
+        hub._sync_active_job_db(printer.id, "printing", FILE, 0.98, {"run_id": "run-a"})
+
+        jobs = _recorded_on(printer)
+        assert len(jobs) == recorded
+        assert (jobs[0].id, jobs[0].state) == (job.id, ended)
+
     def test_a_reused_run_id_starts_another_job(
         self, hub: PrinterHub, make_printer: MakePrinter, running
     ) -> None:

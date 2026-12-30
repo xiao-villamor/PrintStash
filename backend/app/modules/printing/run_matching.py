@@ -39,6 +39,7 @@ from app.db.models import (
     ProductionAttempt,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.modules.printing import dispatch_leases
 from app.modules.printing.dispatch_leases import NEXT_RUN_NAMED_FOR
 from app.modules.printing.printer_reports import (
@@ -947,10 +948,16 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
 
     A printer can go on printing for a while after PrintStash cancelled its run.
     Some printers count their runs from the beginning again, so later the same
-    number is another print.
+    number is another print. A Centauri Carbon gives every run an ID of its own,
+    and a status from before the end can arrive after it.
     """
     return (
         not report.active
+        or (
+            report.provider is PrinterProvider.ELEGOO_CENTAURI
+            and report.run.names(job)
+            and job.error != PROVIDER_JOB_DISAPPEARED
+        )
         or confirms_cancelled_start(job, report)
         or (
             job.state is PrintJobState.CANCELLED
