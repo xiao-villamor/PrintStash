@@ -12,6 +12,7 @@ export * from "./components/input";
 export * from "./components/modal";
 export * from "./components/page-container";
 export * from "./components/page-header";
+export * from "./components/segmented";
 export * from "./components/separator";
 export * from "./components/skeleton";
 export * from "./components/spinner";

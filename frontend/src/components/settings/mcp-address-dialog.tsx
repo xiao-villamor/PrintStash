@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FieldErrors } from "@/components/ui/field-errors";
@@ -109,7 +109,7 @@ export function McpAddressDialog({
               className="inline-flex items-center gap-1 text-foreground underline underline-offset-2"
             >
               {uiText("Setup guide")}
-              <ExternalLink className="size-3.5" aria-hidden />
+              <ArrowUpRight className="size-4" aria-hidden />
             </a>
           </p>
         )}

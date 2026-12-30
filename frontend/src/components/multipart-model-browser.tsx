@@ -1,5 +1,6 @@
 "use client";
 
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { MultipartExportAction } from "@/components/multipart-export-action";
 import { ReadFailure } from "@/components/read-failure";
 import type { EditingBase } from "@/types/editing";
@@ -26,7 +27,6 @@ import {
   FileText,
   Trash2,
 } from "lucide-react";
-import { MultipartSet } from "@/components/ui/multipart-set";
 
 import { Chip } from "@/components/ui/chip";
 import { Modal } from "@/components/ui/modal";
@@ -531,9 +531,6 @@ function MultipartOverview({
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted/70 text-muted-foreground">
-                <MultipartSet className="h-4 w-4" aria-hidden />
-              </span>
               <div>
                 <h2 id="multipart-overview-parts" className="text-sm font-semibold">
                   {t("multipart.partsHeading")}
@@ -555,6 +552,7 @@ function MultipartOverview({
           </div>
           {model.parts.length === 0 ? (
             <EmptyState
+              icon={MultipartSet}
               title={t("multipart.noParts")}
               description={t("multipart.noPartsHelp")}
               action={
@@ -1451,6 +1449,7 @@ function MultipartDetail({ id }: { id: number }) {
               </div>
               {model.parts.length === 0 && (
                 <EmptyState
+                  icon={MultipartSet}
                   title={t("multipart.noParts")}
                   description={t("multipart.noPartsHelp")}
                   action={
@@ -1521,8 +1520,8 @@ function MultipartDetail({ id }: { id: number }) {
                     {t("multipart.linkedNotice")}
                   </p>
                 </div>
-                <label className="block space-y-1.5">
-                  <span className="text-sm font-medium">{t("multipart.name")}</span>
+                <label className="field-label">
+                  <span>{t("multipart.name")}</span>
                   <Input
                     value={model.name}
                     onChange={(event) => setDraft({ ...model, name: event.target.value })}
@@ -1530,7 +1529,7 @@ function MultipartDetail({ id }: { id: number }) {
                   />
                 </label>
                 <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">{t("multipart.tagsLabel")}</span>
+                  <span className="block text-field font-medium">{t("multipart.tagsLabel")}</span>
                   <EntityTagsDialog
                     entityLabel={model.name}
                     tags={model.tags}
@@ -1542,7 +1541,7 @@ function MultipartDetail({ id }: { id: number }) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">
+                  <span className="block text-field font-medium">
                     {t("multipart.collectionLabel")}
                   </span>
                   <DropdownMenu
@@ -1589,8 +1588,8 @@ function MultipartDetail({ id }: { id: number }) {
                     {t("multipart.collectionHelp")}
                   </span>
                 </div>
-                <label className="block space-y-1.5">
-                  <span className="text-sm font-medium">{t("multipart.descriptionLabel")}</span>
+                <label className="field-label">
+                  <span>{t("multipart.descriptionLabel")}</span>
                   <textarea
                     value={model.description ?? ""}
                     onChange={(event) => setDraft({ ...model, description: event.target.value })}
@@ -1601,7 +1600,9 @@ function MultipartDetail({ id }: { id: number }) {
                 </label>
                 <div className="space-y-3">
                   <div>
-                    <span className="block text-sm font-medium">{t("multipart.coverImage")}</span>
+                    <span className="block text-field font-medium">
+                      {t("multipart.coverImage")}
+                    </span>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {t("multipart.coverUploadHelp")}
                     </p>
@@ -1650,7 +1651,7 @@ function MultipartDetail({ id }: { id: number }) {
                     </p>
                   )}
                   <div className="space-y-1.5 border-t border-border pt-3">
-                    <label htmlFor="multipart-cover-image" className="block text-sm font-medium">
+                    <label htmlFor="multipart-cover-image" className="block text-field font-medium">
                       {t("multipart.coverImageUrl")}
                     </label>
                     <Input
@@ -1710,7 +1711,7 @@ function MultipartDetail({ id }: { id: number }) {
                 </div>
                 {model.guides.length === 0 ? (
                   <div className="rounded-md border border-dashed border-border p-5 text-center">
-                    <FileText className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden />
+                    <FileText className="mx-auto h-5 w-5 text-muted-foreground" aria-hidden />
                     <p className="mt-2 text-sm font-medium">{t("multipart.noGuides")}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {t("multipart.guideFormats")}
@@ -1727,8 +1728,8 @@ function MultipartDetail({ id }: { id: number }) {
                         >
                           {guide.name}
                         </Link>
-                        <span className="text-xs uppercase text-muted-foreground">
-                          {guide.kind}
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {guide.kind.toUpperCase()}
                         </span>
                         {canEdit && (
                           <Button

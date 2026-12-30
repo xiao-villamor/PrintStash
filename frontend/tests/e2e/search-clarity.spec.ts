@@ -180,7 +180,7 @@ test.describe("search clarity", () => {
     await expect(
       page.getByRole("region", { name: "Search options" }).getByRole("status"),
     ).toHaveText("30 results");
-    await expect(page.getByRole("group", { name: "Result types" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Result types" })).toBeVisible();
     const ai = page.getByRole("button", { name: "AI Search", exact: true });
     await expect(ai).toHaveText("AI on");
     await expect(ai).toHaveAttribute("aria-pressed", "true");

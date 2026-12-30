@@ -219,6 +219,45 @@ describe("PrinterDetailPage", () => {
       expect(await screen.findByText("Command acknowledged")).toBeVisible();
     });
 
+    it.each([
+      {
+        macros: ["END_PRINT", "M600"],
+        hint: "While it prints, only M600 (filament change) can be chosen.",
+      },
+      { macros: ["END_PRINT"], hint: "Macros can be chosen when the print pauses or ends." },
+    ])("holds $macros during a print, except a filament change", async ({ macros, hint }) => {
+      renderPrinter({ routes: { "GET /api/v1/printers/4/macros": json(macros) } });
+      await pushSnapshot({ ...READY, ...PRINTING });
+      const panel = within(screen.getByRole("region", { name: "Macros" }));
+
+      expect(await panel.findByText(hint)).toBeVisible();
+      const open = panel
+        .getAllByRole("button")
+        .filter((button) => !button.hasAttribute("disabled"))
+        .map((button) => button.textContent);
+      expect(open).toEqual(["Refresh macros", ...macros.filter((name) => name === "M600")]);
+    });
+
+    it("offers every macro while the print is paused", async () => {
+      renderPrinter({ routes: { "GET /api/v1/printers/4/macros": json(["LOAD_FILAMENT"]) } });
+      await pushSnapshot({ ...READY, print_stats: { state: "paused" } });
+
+      expect(await screen.findByRole("button", { name: "LOAD_FILAMENT" })).toBeEnabled();
+    });
+
+    it("copies the address of a Klipper printer from its machine panel", async () => {
+      const user = userEvent.setup();
+      const copied = vi.spyOn(navigator.clipboard, "writeText");
+      const printer = aPrinter({ id: 4, moonraker_url: "http://voron.example:7125" });
+      renderPrinter({ printer });
+      const machine = within(await screen.findByRole("region", { name: "Machine" }));
+
+      expect(await machine.findByText("voron.example:7125")).toBeVisible();
+      await user.click(machine.getByRole("button", { name: "Copy Address" }));
+
+      expect(copied).toHaveBeenCalledWith("http://voron.example:7125");
+    });
+
     it("respects the operator’s local artwork preference", async () => {
       writePrinterCardImagePreference(true);
       renderPrinter({ printer: aPrinter({ id: 4, model_name: "Unknown custom printer" }) });
@@ -531,8 +570,8 @@ describe("PrinterDetailPage", () => {
         await screen.findByRole("tab", { name: "Materials & maintenance", selected: true }),
       ).toBeVisible();
       expect(
-        within(screen.getByRole("region", { name: "Maintenance" })).getByRole("button", {
-          name: "Schedule window",
+        await within(screen.getByRole("region", { name: "Maintenance" })).findByRole("button", {
+          name: "Plan maintenance",
         }),
       ).toBeVisible();
       expect(screen.getByRole("region", { name: "Materials & tools" })).toBeVisible();
@@ -754,7 +793,7 @@ describe("PrinterDetailPage", () => {
       await pushSnapshot(PRINTING);
 
       expect(await screen.findByRole("button", { name: "Pause" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel print…" })).toBeDisabled();
     });
 
     it("withholds a control the provider cannot perform", async () => {
@@ -819,7 +858,7 @@ describe("PrinterDetailPage", () => {
       await user.click(job.getByRole("button", { name: "Pause" }));
       expect(job.getByText("Sending command…")).toBeVisible();
       expect(job.getByText("bracket.gcode")).toBeVisible();
-      expect(job.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(job.getByRole("button", { name: "Cancel print…" })).toBeDisabled();
 
       await act(async () => pending.resolve(json({ detail: "printer_not_ready" }, 409)));
       expect(job.getByRole("alert")).toHaveTextContent("The printer is not ready.");
@@ -1007,6 +1046,37 @@ describe("PrinterDetailPage", () => {
   });
 
   describe("preheating", () => {
+    it.each([
+      { hotend: 195, bed: 50, marked: [], now: "Now 195 / 50 °C" },
+      { hotend: 240, bed: 80, marked: ["PETG 240 / 80 °C"], now: "Now 240 / 80 °C" },
+    ])(
+      "marks the preset a print really uses at $hotend / $bed",
+      async ({ hotend, bed, marked, now }) => {
+        renderPrinter();
+        await pushSnapshot({
+          ...READY,
+          ...PRINTING,
+          extruder: { temperature: hotend, target: hotend },
+          heater_bed: { temperature: bed, target: bed },
+        });
+
+        const presets = within(screen.getByRole("group", { name: "Material preset" }));
+        expect(presets.getByText(now)).toBeVisible();
+        expect(presets.queryAllByRole("radio", { checked: true })).toEqual(
+          marked.map((name) => presets.getByRole("radio", { name })),
+        );
+      },
+    );
+
+    it("asks for a material before it preheats", async () => {
+      renderPrinter();
+      await pushSnapshot(READY);
+
+      expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+      expect(screen.getByRole("button", { name: "Preheat" })).toBeDisabled();
+      expect(screen.queryByText(/^Now /)).toBeNull();
+    });
+
     it("sets both heaters for the chosen material", async () => {
       // A preset is one gesture standing for two heaters; setting only the
       // hotend leaves the bed cold and the first layer will not stick.
@@ -1504,6 +1574,44 @@ describe("PrinterDetailPage", () => {
 
       expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
       expect(stops(app)).toHaveLength(1);
+    });
+
+    it.each([
+      "Telemetry",
+      "Files",
+      "Jobs",
+      "Materials & maintenance",
+      "Config",
+      "Diagnostics",
+      "Settings",
+    ])("is offered on the %s tab", async (tab) => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        routes: {
+          [`POST ${ENDPOINT}`]: json({ ok: true }),
+          "GET /api/v1/printers/4/energy": json({ detail: "missing" }, 404),
+          "GET /api/v1/printers/4/energy-alerts": json({ detail: "missing" }, 404),
+        },
+      });
+      await user.click(await screen.findByRole("tab", { name: tab }));
+
+      await confirm(user);
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("is withheld on every tab from someone who may only look", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: aPrinter({ id: 4, access: printerAccess({ can_control: false }) }),
+      });
+      const tabs = await screen.findAllByRole("tab");
+
+      for (const tab of tabs) {
+        await user.click(tab);
+        expect(screen.queryByRole("button", { name: "Emergency stop" })).not.toBeInTheDocument();
+      }
     });
 
     it("sends a stop before the printer has reported anything", async () => {
@@ -2506,7 +2614,8 @@ describe("PrinterDetailPage", () => {
       renderPrinter();
       await screen.findByRole("tab", { name: "Status" });
 
-      expect(printerHeading().getByText(/Connecting…/)).toBeVisible();
+      const job = within(screen.getByRole("region", { name: "Current job" }));
+      expect(job.getByText("Connecting…")).toBeVisible();
       expect(screen.queryByText(/Reconnecting…/)).not.toBeInTheDocument();
     });
 
@@ -2519,9 +2628,44 @@ describe("PrinterDetailPage", () => {
         act(() => FakeSocket.latest?.onclose?.());
 
         expect(printerHeading().getByText("unknown")).toBeVisible();
-        expect(printerHeading().getByText(/Reconnecting…/)).toBeVisible();
+        expect(printerHeading().getByText(/Last reading now/)).toBeVisible();
+        expect(printerHeading().queryByText(/Reconnecting…|Live/)).toBeNull();
       },
     );
+
+    it("dates the saved state in the heading until the printer reports", async () => {
+      const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      renderPrinter({
+        printer: aPrinter({ id: 4, status: "ready", last_seen_at: twoHoursAgo }),
+      });
+      await screen.findByRole("heading", { level: 1 });
+
+      expect(printerHeading().getByText("ready")).toBeVisible();
+      expect(printerHeading().getByText(/Moonraker · Last reading 2h ago/)).toBeVisible();
+
+      await pushSnapshot(PRINTING);
+
+      expect(printerHeading().getByText("Moonraker · Live")).toBeVisible();
+    });
+
+    it.each([{ status: "offline" }, { status: "error" }, { status: "unknown" }] as const)(
+      "dates the last contact of a saved $status printer",
+      async ({ status }) => {
+        const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+        renderPrinter({ printer: aPrinter({ id: 4, status, last_seen_at: twoHoursAgo }) });
+        await screen.findByRole("heading", { level: 1 });
+
+        expect(printerHeading().getByText(status)).toBeVisible();
+        expect(printerHeading().getByText(/Moonraker · Last reading 2h ago/)).toBeVisible();
+      },
+    );
+
+    it("claims no reading from a printer that never answered", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, status: "ready", last_seen_at: null }) });
+      await screen.findByRole("heading", { level: 1 });
+
+      expect(printerHeading().getByText("Moonraker")).toBeVisible();
+    });
 
     it("shows a reported outage in the heading until recovery", async () => {
       renderPrinter();
@@ -2987,7 +3131,7 @@ describe("PrinterDetailPage", () => {
       await pushSnapshot({ print_stats: { state: "printing" }, device: { developer_mode: "off" } });
       const job = within(screen.getByRole("region", { name: "Current job" }));
       expect(job.getByRole("button", { name: "Pause" })).toBeDisabled();
-      expect(job.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(job.getByRole("button", { name: "Cancel print…" })).toBeDisabled();
       expect(
         job.getByText(
           "Developer Mode is off on the printer, so PrintStash cannot control its prints or delete its files.",
@@ -3645,6 +3789,21 @@ describe("printer page connection lifetimes", () => {
     page.unmount();
   });
 
+  it("ages the last reading while the connection stays lost", async () => {
+    const page = renderPrinter({
+      routes: { "POST /api/v1/printers/4/ws-ticket": json({ ticket: "t" }) },
+    });
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    act(() => FakeSocket.latest?.onclose?.());
+    expect(screen.getByText(/Last reading now/)).toBeVisible();
+
+    await act(async () => vi.advanceTimersByTimeAsync(150_000));
+
+    expect(screen.getByText(/Last reading 2m ago/)).toBeVisible();
+    page.unmount();
+  });
+
   it("keeps a quiet printer live while the server says it is there", async () => {
     const page = renderPrinter();
     await settle();
@@ -3871,7 +4030,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
     await act(async () => pending.resolve(json({ ok: true })));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel print…" })).toBeEnabled();
   });
 
   it("releases machine controls without announcing a retired command receipt", async () => {
@@ -4187,9 +4346,9 @@ describe("PrinterDetailPage state lifetimes", () => {
       "GET /api/v1/printers/4/cameras",
       "GET /api/v1/printers/4/material-state",
       "POST /api/v1/printers/4/ws-ticket",
-      "GET /api/v1/printers/4/bed-mesh/measurement",
       "GET /api/v1/printers/4/console",
       "GET /api/v1/printers/4/macros",
+      "GET /api/v1/printers/4/bed-mesh/measurement",
     ]);
   });
 
@@ -4324,7 +4483,7 @@ describe("PrinterDetailPage state lifetimes", () => {
     const user = userEvent.setup();
     const app = renderPrinter();
     await pushSnapshot(PRINTING);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel print…" }));
     await screen.findByRole("dialog", { name: "Cancel this print?" });
 
     await openNextPrinter(app);
@@ -4455,7 +4614,7 @@ describe("PrinterDetailPage state lifetimes", () => {
       const user = userEvent.setup();
       renderPrinter();
       await pushSnapshot(PRINTING);
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await user.click(screen.getByRole("button", { name: "Cancel print…" }));
       const dialog = await screen.findByRole("dialog", { name: "Cancel this print?" });
 
       act(() => FakeSocket.latest?.onclose?.());
@@ -4568,7 +4727,7 @@ describe("PrinterDetailPage state lifetimes", () => {
     const user = userEvent.setup();
     renderPrinter();
     await pushSnapshot(PRINTING);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel print…" }));
     await screen.findByRole("dialog");
     const previous = FakeSocket.latest;
 

@@ -4,7 +4,7 @@
  * `range`, plus `from` and `to` (both inclusive days) for a custom range,
  * so a link opens the same range and the tabs never disagree.
  */
-import type { StatsPeriod, StatsWindow } from "@/lib/api/statistics";
+import type { StatsWindow } from "@/lib/api/statistics";
 import { addDays, isDayKey, parseDay, startOfDay } from "@/lib/calendar-days";
 
 export const STATS_PRESETS = [
@@ -26,10 +26,6 @@ export type StatsRange =
 
 const DEFAULT_PRESET = "30d" satisfies StatsPreset;
 export const DEFAULT_STATS_RANGE: StatsRange = { kind: "preset", preset: DEFAULT_PRESET };
-
-/** Presets the server reads as a rolling period of its own, ending now. */
-const ROLLING_PERIODS = ["7d", "30d", "90d", "1y", "all"] as const satisfies readonly StatsPeriod[];
-type RollingPeriod = (typeof ROLLING_PERIODS)[number];
 
 const ROLLING_DAYS = { "7d": 7, "30d": 30, "90d": 90, "1y": 365 } as const;
 
@@ -76,11 +72,6 @@ export function statsRangeKey(range: StatsRange) {
   return range.kind === "custom" ? `${range.start}..${range.through}` : range.preset;
 }
 
-function rollingPeriod(range: StatsRange): RollingPeriod | null {
-  if (range.kind === "custom") return null;
-  return ROLLING_PERIODS.find((period) => period === range.preset) ?? null;
-}
-
 /**
  * The first and last local day the range covers on the day of `now`, both
  * inclusive; null for all history, which has no first day.
@@ -120,13 +111,12 @@ export function statsRangeBounds(range: StatsRange, now: Date): { from: Date; to
 }
 
 /**
- * What the server reads for the range: a rolling preset as the server's own
- * period, ending when it reads; any other range as its local-day bounds.
+ * What the server reads for the range: its whole local days, so every screen
+ * that shows the last 30 days counts the same prints; all history has none.
  */
 export function statsWindow(range: StatsRange, now: Date): StatsWindow {
-  const period = rollingPeriod(range);
-  if (period) return { period };
   const bounds = statsRangeBounds(range, now);
-  if (!bounds) throw new Error(`Statistics range ${statsRangeKey(range)} has no bounds`);
-  return { from: bounds.from.toISOString(), to: bounds.to.toISOString() };
+  return bounds
+    ? { from: bounds.from.toISOString(), to: bounds.to.toISOString() }
+    : { period: "all" };
 }

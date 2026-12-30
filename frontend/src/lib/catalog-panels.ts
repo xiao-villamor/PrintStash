@@ -6,7 +6,7 @@
  */
 import type { BusinessMetric, MetricLabels, MetricReportRow } from "@/lib/api/analytics";
 import type { CatalogMetric } from "@/lib/api/dashboards";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { uiText, type MessageKey } from "@/lib/locale";
@@ -252,7 +252,7 @@ function sum(rows: readonly MetricReportRow[], name: string): number | null {
 
 function money(value: number, currency: string | null) {
   return currency
-    ? formatCurrency(value, currency)
+    ? formatMoney(value, currency)
     : formatNumber(value, { maximumFractionDigits: 2 });
 }
 

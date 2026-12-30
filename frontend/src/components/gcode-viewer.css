@@ -51,10 +51,8 @@
 
 .toolpath-section-title {
   color: var(--muted-foreground);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
 .toolpath-field {
@@ -187,8 +185,7 @@
 
 .toolpath-bounds-unit {
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .toolpath-bounds-grid {
@@ -210,7 +207,7 @@
 
 .toolpath-bounds-grid dt {
   color: var(--muted-foreground);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 

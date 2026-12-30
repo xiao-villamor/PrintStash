@@ -55,7 +55,7 @@ function ParentFields({
 }) {
   return (
     <>
-      <label className="block space-y-1.5 text-sm font-medium text-foreground">
+      <label className="field-label">
         {uiText("designVersions.basedOn")}
         <select
           value={parentId}
@@ -74,9 +74,11 @@ function ParentFields({
         </select>
       </label>
       {open.length > 1 && (
-        <label className="block space-y-1.5 text-sm font-medium text-foreground">
-          {uiText("designVersions.mergeFrom")}{" "}
-          <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+        <label className="field-label">
+          <span>
+            {uiText("designVersions.mergeFrom")}{" "}
+            <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+          </span>
           <select
             value={mergeId ?? ""}
             disabled={submitting}
@@ -238,9 +240,11 @@ function DescriptionFields({
 }) {
   return (
     <>
-      <label className="block space-y-1.5 text-sm font-medium text-foreground">
-        {uiText("designVersions.versionName")}{" "}
-        <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+      <label className="field-label">
+        <span>
+          {uiText("designVersions.versionName")}{" "}
+          <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+        </span>
         <Input
           value={label}
           maxLength={128}
@@ -249,9 +253,11 @@ function DescriptionFields({
           placeholder={uiText("designVersions.versionNamePlaceholder")}
         />
       </label>
-      <label className="block space-y-1.5 text-sm font-medium text-foreground">
-        {uiText("designVersions.whatChanged")}{" "}
-        <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+      <label className="field-label">
+        <span>
+          {uiText("designVersions.whatChanged")}{" "}
+          <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+        </span>
         <textarea
           value={notes}
           maxLength={4096}
@@ -414,7 +420,7 @@ export function NewVersionDialog({
           />
 
           <div className="space-y-1.5">
-            <span className="text-sm font-medium text-foreground">
+            <span className="block text-field font-medium text-foreground">
               {uiText("designVersions.sourceFile")}
             </span>
             <GeometryDrop file={file} submitting={submitting} onSelect={selectFile} />

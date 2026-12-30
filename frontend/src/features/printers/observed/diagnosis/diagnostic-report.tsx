@@ -22,7 +22,7 @@ export function DiagnosticReport({ printerId }: { printerId: number }) {
           {report && (
             <>
               <Button size="xs" variant="outline" onClick={() => void copyValue(report)}>
-                <Copy className="size-3.5" aria-hidden="true" />
+                <Copy className="size-4" aria-hidden="true" />
                 {t("report.copy")}
               </Button>
               <Button
@@ -35,7 +35,7 @@ export function DiagnosticReport({ printerId }: { printerId: number }) {
                   )
                 }
               >
-                <Download className="size-3.5" aria-hidden="true" />
+                <Download className="size-4" aria-hidden="true" />
                 {t("report.download")}
               </Button>
             </>

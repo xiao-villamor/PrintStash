@@ -118,7 +118,11 @@ test.describe("localization", () => {
   test("labels the successful print total in Spanish", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
     await page.goto("/models/1?tab=revisions");
-    await expect(page.getByText("ender · 2 impresiones correctas", { exact: true })).toBeVisible();
+    const ender = page
+      .getByRole("list", { name: "Resultados por impresora" })
+      .getByRole("listitem")
+      .filter({ hasText: "ender" });
+    await expect(ender.getByText("2 bien", { exact: true })).toBeVisible();
   });
 
   test("keeps all three default measurements visible in German", async ({ page }) => {

@@ -360,7 +360,7 @@ export function TopBar() {
                 {activeTaskCount > 0 && (
                   <span
                     aria-hidden
-                    className="absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-2xs font-semibold leading-none text-primary-foreground ring-2 ring-background"
+                    className="absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold leading-none text-primary-foreground ring-2 ring-background"
                   >
                     {activeTaskCount > 9 ? "9+" : activeTaskCount}
                   </span>

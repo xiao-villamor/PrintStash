@@ -1,4 +1,5 @@
-import { ChartLine, ChevronRight, Files, Printer, RefreshCw } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { RefreshCw, Layers } from "lucide-react";
 import { type ReactNode } from "react";
 import { Figure } from "@/components/statistics/figure";
 import { RankingList } from "@/components/statistics/ranking-list";
@@ -16,8 +17,6 @@ import { cn } from "@/lib/utils";
 import { Money } from "../cost-lots/presentation";
 import { useReportLots } from "./access";
 import { label, reportText as t } from "./text";
-
-export type ReportDetail = "prints" | "trends" | "records";
 
 const cell = "px-4 py-2.5 text-right font-mono tabular-nums";
 const head = "px-4 py-2.5 text-right font-medium";
@@ -41,80 +40,6 @@ function Missing({ why }: { why: string }) {
 /** One of the three answers at the top of the closed lots. */
 function Headline({ children }: { children: ReactNode }) {
   return <div className="min-w-0 p-4 wrap-anywhere">{children}</div>;
-}
-
-/**
- * Each destination shows the scope of the detail in the current report.
- */
-function ReportDetails({
-  report,
-  onView,
-}: {
-  report: CostReport;
-  onView: (view: ReportDetail) => void;
-}) {
-  const { n, eligible } = report.totals.attempts.cost_coverage;
-  const pricing =
-    eligible === 0
-      ? null
-      : n === 0
-        ? t("printsNonePriced", { count: eligible })
-        : n === eligible
-          ? t("printsAllPriced", { count: eligible })
-          : t("printsSomePriced", { n: formatNumber(n), count: eligible });
-  const records =
-    report.attempts.length +
-    report.lots.length +
-    report.shipments.length +
-    report.adjustments.length +
-    report.periods.length;
-  const rows: { view: ReportDetail; title: string; note: string; icon: typeof Printer }[] = [
-    {
-      view: "prints",
-      title: t("viewPrints"),
-      note: pricing ?? t("noPrintsFinished"),
-      icon: Printer,
-    },
-    {
-      view: "trends",
-      title: t("viewTrends"),
-      note: t("trendsNote", { count: report.days.length }),
-      icon: ChartLine,
-    },
-    {
-      view: "records",
-      title: t("viewRecords"),
-      note: t("recordsNote", { count: records }),
-      icon: Files,
-    },
-  ];
-  return (
-    <nav
-      aria-label={t("reportDetails")}
-      className="grid divide-y rounded-lg border bg-card @min-[44rem]/costs:grid-cols-3 @min-[44rem]/costs:divide-x @min-[44rem]/costs:divide-y-0"
-    >
-      {rows.map(({ view, title, note, icon: Icon }) => (
-        <div key={view} className="min-w-0 p-1">
-          <Button
-            variant="ghost"
-            type="button"
-            data-report-view={view}
-            aria-label={title}
-            aria-description={note}
-            className="h-full w-full justify-start gap-3 px-3 py-3 text-start whitespace-normal"
-            onClick={() => onView(view)}
-          >
-            <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="grid min-w-0 gap-0.5 wrap-anywhere">
-              <span className="font-semibold">{title}</span>
-              <span className="font-normal text-muted-foreground">{note}</span>
-            </span>
-            <ChevronRight className="ms-auto size-4 shrink-0 text-muted-foreground" aria-hidden />
-          </Button>
-        </div>
-      ))}
-    </nav>
-  );
 }
 
 /** Where the closed lots' cost went: every category, largest first. */
@@ -146,15 +71,9 @@ function CostBreakdown({ values, currency }: { values: Record<string, string>; c
  * The report as a seller reads it: what the lots closed in the period cost,
  * what one accepted piece cost on average and how many are still available,
  * set right above the lots they come from, with the cost broken down beside
- * them and the detail one step away.
+ * them.
  */
-export function ReportOverview({
-  report,
-  onView,
-}: {
-  report: CostReport;
-  onView: (view: ReportDetail) => void;
-}) {
+export function ReportOverview({ report }: { report: CostReport }) {
   const { cut, totals, lots, days } = report;
   const { manufacturing } = totals;
   const currency = cut.currency;
@@ -205,17 +124,20 @@ export function ReportOverview({
     return (
       <div className="grid gap-4">
         <StatsPanel title={t("closedLots")}>
-          <div className="grid justify-items-start gap-3 p-4 text-sm">
-            <p>{days.length === 0 ? t("empty") : t("noLotsClosed", { currency })}</p>
-            <Link
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-              href={lotHref(null)}
-            >
-              {t("openLots")}
-            </Link>
-          </div>
+          <EmptyState
+            icon={Layers}
+            title={days.length === 0 ? t("empty") : t("noLotsClosed", { currency })}
+            description={uiText("costLots.empty")}
+            action={
+              <Link
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                href={lotHref(null)}
+              >
+                {t("openLots")}
+              </Link>
+            }
+          />
         </StatsPanel>
-        {days.length > 0 && <ReportDetails report={report} onView={onView} />}
       </div>
     );
 
@@ -383,7 +305,6 @@ export function ReportOverview({
         </StatsPanel>
         <CostBreakdown values={manufacturing.by_category} currency={currency} />
       </div>
-      <ReportDetails report={report} onView={onView} />
     </div>
   );
 }

@@ -24,12 +24,8 @@
   gap: 12px;
 }
 .routing-map-heading {
-  gap: 9px;
-  font-size: 16px;
-  font-weight: 650;
-}
-.routing-map-heading svg {
-  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
 }
 .routing-map-actions {
   gap: 2px;
@@ -147,15 +143,15 @@
 }
 .routing-station-copy small {
   color: color-mix(in srgb, var(--port) 55%, var(--foreground));
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
 }
 .routing-station-copy strong {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.4;
 }
 .routing-station-copy > span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .routing-station .react-flow__handle {
@@ -178,7 +174,7 @@
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .routing-print-progress strong {
@@ -271,14 +267,9 @@
   align-items: flex-start;
   gap: 8px;
 }
-.routing-inspector-title svg {
-  color: var(--primary);
-  flex: none;
-  margin-top: 3px;
-}
 .routing-inspector-title h3 {
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .routing-inspector dl {
@@ -294,7 +285,7 @@
 .routing-inspector dd {
   text-align: end;
   overflow-wrap: anywhere;
-  font-weight: 550;
+  font-weight: 500;
 }
 .routing-key {
   margin-top: auto;
@@ -372,11 +363,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-weight: 550;
+  font-weight: 500;
   font-size: 12px;
 }
 .routing-capacity strong {
-  font-size: 22px;
+  font-size: 24px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
@@ -430,7 +421,7 @@
   color: var(--foreground);
 }
 .routing-directory small {
-  font-size: 11px;
+  font-size: 12px;
 }
 .routing-stage .routing-key {
   position: absolute;
@@ -448,7 +439,7 @@
   pointer-events: none;
 }
 .routing-stage .react-flow__attribution {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .routing-stage .react-flow__attribution {

@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { ErrorState } from "@/components/ui/error-state";
 import { inputClasses } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getMetricReport, type MetricReportRow } from "@/lib/api/analytics";
@@ -22,13 +23,15 @@ import {
   getPrinterPrintHistoryJobs,
   PRINT_HISTORY_PAGE_SIZE,
   type FinishedPrintState,
+  type PrinterPrintHistoryJob,
   type PrintedRevision,
   type PrintHistoryTotals,
 } from "@/lib/api/statistics";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { usePrinters } from "@/lib/queries";
 import { overviewWindows } from "@/lib/statistics-overview";
 import { statsRangeKey, statsWindow, type StatsRange } from "@/lib/stats-range";
@@ -42,7 +45,7 @@ function focusJobsHeading(heading: HTMLElement | null) {
 
 function costLabel(cost: number | null, currency: string | null) {
   if (cost === null) return uiText("Unknown");
-  return currency === null ? uiText("stats.costUnavailable") : formatCurrency(cost, currency);
+  return currency === null ? uiText("stats.costUnavailable") : formatMoney(cost, currency);
 }
 
 function rateOf({ completed, failed }: PrintHistoryTotals) {
@@ -116,7 +119,7 @@ function HistoryPagination({
       >
         {uiText("Previous page")}
       </Button>
-      <span className="font-mono text-xs text-muted-foreground" aria-live="polite">
+      <span className="text-xs text-muted-foreground" aria-live="polite">
         {uiText("Page {page}", { page: formatNumber(offset / PRINT_HISTORY_PAGE_SIZE + 1) })}
       </span>
       <Button
@@ -129,6 +132,130 @@ function HistoryPagination({
       </Button>
     </div>
   );
+}
+
+function PrintJobDialog({
+  job,
+  printerId,
+  facts,
+  onClose,
+}: {
+  job: PrinterPrintHistoryJob;
+  printerId: number;
+  facts: string;
+  onClose: () => void;
+}) {
+  return (
+    <Modal open onClose={onClose} title={job.filename} description={facts} className="max-w-120">
+      <div className="flex flex-col items-start gap-4 text-sm">
+        <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
+        <PrintPhoto
+          photo={finishPhotoOf({ ...job, finished_at: job.occurred_at }, printerId, job.filename)}
+          className="w-40"
+        />
+        <PrintReviewControl job={job} modelId={null} variant="prompt" />
+      </div>
+    </Modal>
+  );
+}
+
+function HistoryJobRow({
+  job,
+  printerId,
+  canAttach,
+  occurredAt,
+  currency,
+  asks,
+  onOpen,
+  onSaved,
+}: {
+  job: PrinterPrintHistoryJob;
+  printerId: number;
+  canAttach: boolean;
+  occurredAt: string;
+  currency: string | null;
+  asks: boolean;
+  onOpen: () => void;
+  onSaved: () => void;
+}) {
+  return (
+    <tr className="border-t align-middle hover:bg-muted/50">
+      <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
+        <PrintPhoto
+          photo={finishPhotoOf({ ...job, finished_at: job.occurred_at }, printerId, job.filename)}
+          className="float-right ml-3"
+        />
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="rounded-sm text-start hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={onOpen}
+        >
+          {job.filename}
+        </button>{" "}
+        <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
+        {canAttach && job.state === "completed" && (
+          <PrintTimelapse
+            printerId={printerId}
+            jobId={job.id}
+            filename={job.filename}
+            date={occurredAt}
+          />
+        )}
+      </td>
+      <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
+      <td className="whitespace-nowrap px-2 font-mono text-xs tabular-nums">{occurredAt}</td>
+      <td className="px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
+          {(job.review || asks) && <PrintReviewControl job={job} modelId={null} variant="prompt" />}
+          {job.failure_category && !job.review && (
+            <PrintFailureCategoryControl
+              jobId={job.id}
+              category={job.failure_category}
+              onSaved={onSaved}
+            />
+          )}
+        </div>
+        {job.state === "failed" && job.error && (
+          <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+            {printErrorText(job.error)}
+          </p>
+        )}
+      </td>
+      <td className="pl-2 pr-4 text-right font-mono tabular-nums">
+        <span
+          aria-hidden
+          className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
+        >
+          {uiText("Filament cost")}{" "}
+        </span>
+        {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
+      </td>
+    </tr>
+  );
+}
+
+function finishedState(value: string | null): FinishedPrintState | null {
+  return value === "completed" || value === "failed" || value === "cancelled" ? value : null;
+}
+
+function useHistoryParam<Value extends string | number>(
+  name: "printer" | "state",
+  read: (value: string | null) => Value | null,
+): [Value | null, (value: Value | null) => void] {
+  const params = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  return [
+    read(params.get(name)),
+    (value) => {
+      const next = new URLSearchParams(params);
+      if (value === null) next.delete(name);
+      else next.set(name, String(value));
+      router.replace(`${path}?${next}`, { resetScroll: false });
+    },
+  ];
 }
 
 type JobFilter = { revision: number | "unknown"; label: string } | null;
@@ -151,12 +278,13 @@ function HistoryJobs({
   onClear: () => void;
 }) {
   const [offset, setOffset] = useState(0);
-  const [state, setState] = useState<FinishedPrintState | null>(null);
+  const [state, setState] = useHistoryParam("state", finishedState);
   const date = new Intl.DateTimeFormat(currentLocale(), {
     dateStyle: "medium",
     timeStyle: "short",
   });
   const revision = filter?.revision ?? null;
+  const [openId, setOpenId] = useState<number | null>(null);
   const result = useQuery({
     queryKey: [
       "print-stats",
@@ -176,6 +304,7 @@ function HistoryJobs({
       ),
   });
 
+  const opened = result.data?.items.find((job) => job.id === openId);
   return (
     <StatsPanel
       title={
@@ -204,12 +333,7 @@ function HistoryJobs({
               className={cn(inputClasses, "h-8 w-auto text-sm text-foreground")}
               value={state ?? ""}
               onChange={(event) => {
-                const value = event.target.value;
-                setState(
-                  value === "completed" || value === "failed" || value === "cancelled"
-                    ? value
-                    : null,
-                );
+                setState(finishedState(event.target.value));
                 setOffset(0);
               }}
             >
@@ -253,71 +377,43 @@ function HistoryJobs({
                       {uiText("Status")}
                     </th>
                     <th scope="col" className="pl-2 pr-4 text-right font-medium">
-                      {uiText("Frozen filament cost")}
+                      {uiText("Filament cost")}
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {result.data.items.map((job) => (
-                    <tr key={job.id} className="border-t align-middle hover:bg-muted/50">
-                      <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
-                        <PrintPhoto
-                          photo={finishPhotoOf(
-                            { ...job, finished_at: job.occurred_at },
-                            printerId,
-                            job.filename,
-                          )}
-                          className="float-right ml-3"
-                        />
-                        {job.filename}{" "}
-                        <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
-                        {canAttach && job.state === "completed" && (
-                          <PrintTimelapse
-                            printerId={printerId}
-                            jobId={job.id}
-                            filename={job.filename}
-                            date={date.format(new Date(job.occurred_at))}
-                          />
-                        )}
-                      </td>
-                      <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
-                      <td className="whitespace-nowrap px-2 font-mono text-xs tabular-nums">
-                        {date.format(new Date(job.occurred_at))}
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
-                          <PrintReviewControl job={job} modelId={null} variant="compact" />
-                          {job.failure_category && !job.review && (
-                            <PrintFailureCategoryControl
-                              jobId={job.id}
-                              category={job.failure_category}
-                              onSaved={() => void result.refetch()}
-                            />
-                          )}
-                        </div>
-                        {job.state === "failed" && job.error && (
-                          <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
-                            {printErrorText(job.error)}
-                          </p>
-                        )}
-                      </td>
-                      <td className="pl-2 pr-4 text-right font-mono tabular-nums">
-                        <span
-                          aria-hidden
-                          className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
-                        >
-                          {uiText("Frozen filament cost")}{" "}
-                        </span>
-                        {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
-                      </td>
-                    </tr>
+                  {result.data.items.map((job, index) => (
+                    <HistoryJobRow
+                      canAttach={canAttach}
+                      key={job.id}
+                      job={job}
+                      printerId={printerId}
+                      occurredAt={date.format(new Date(job.occurred_at))}
+                      currency={currency}
+                      asks={offset === 0 && index === 0}
+                      onOpen={() => setOpenId(job.id)}
+                      onSaved={() => void result.refetch()}
+                    />
                   ))}
                 </tbody>
               </table>
             </div>
           )}
           <HistoryPagination offset={offset} hasMore={result.data.has_more} onChange={setOffset} />
+          {opened && (
+            <PrintJobDialog
+              job={opened}
+              printerId={printerId}
+              facts={[
+                revisionLabel(opened.revision),
+                date.format(new Date(opened.occurred_at)),
+                opened.state === "completed" && costLabel(opened.cost, currency),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              onClose={() => setOpenId(null)}
+            />
+          )}
         </>
       ) : (
         <p role="status" className="px-4 py-6 text-sm text-muted-foreground">
@@ -362,7 +458,7 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
   const mine = causeCounts(printer.data);
   const everyone = causeCounts(fleet.data);
   const causes = [...(mine ?? new Map<string, number>())].sort((left, right) => right[1] - left[1]);
-  const largest = causes[0]?.[1] ?? 0;
+  const total = causes.reduce((sum, [, count]) => sum + count, 0);
   return (
     <StatsPanel title={uiText("stats.failureCauses")}>
       {printer.isPending ? (
@@ -396,7 +492,7 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
                 <div className="h-1.5 rounded-full bg-muted">
                   <ChartBar
                     className="h-1.5 rounded-full bg-destructive"
-                    style={{ width: `${(count / largest) * 100}%` }}
+                    style={{ width: `${(count / Math.max(fleetCount ?? total, count)) * 100}%` }}
                   />
                 </div>
               </li>
@@ -419,7 +515,7 @@ function revisionSortLabel(key: RevisionSort) {
     case "cancelled":
       return uiText("Cancelled");
     case "cost":
-      return uiText("Frozen filament cost");
+      return uiText("Filament cost");
   }
 }
 
@@ -490,7 +586,7 @@ function RevisionsPanel({
               {header("name", uiText("Revision"), "py-2.5 pl-4 pr-2", "start")}
               {header("rate", uiText("Success rate"), "w-2/5 px-2", "start")}
               {header("cancelled", uiText("Cancelled"), "px-2", "end")}
-              {header("cost", uiText("Frozen filament cost"), "px-2", "end")}
+              {header("cost", uiText("Filament cost"), "px-2", "end")}
               <th scope="col" className="pl-2 pr-4 @max-[44rem]/history:sr-only">
                 <span className="sr-only">{uiText("Print jobs")}</span>
               </th>
@@ -542,7 +638,7 @@ function RevisionsPanel({
                         aria-hidden
                         className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
                       >
-                        {uiText("Frozen filament cost")}{" "}
+                        {uiText("Filament cost")}{" "}
                       </span>
                       {costLabel(row.total_cost, currency)}
                     </div>
@@ -649,7 +745,7 @@ function PrinterReport({
             better: "neither",
           },
           {
-            label: uiText("Frozen filament cost"),
+            label: uiText("Filament cost"),
             note: totals.known_cost < totals.completed ? coverageLabel(totals) : undefined,
             value: costLabel(totals.total_cost, currency),
             change: null,
@@ -694,7 +790,7 @@ export function PrinterPrintHistory({
   range: StatsRange;
   currency: string | null;
 }) {
-  const [printerId, setPrinterId] = useState<number | null>(null);
+  const [printerId, setPrinterId] = useHistoryParam("printer", Number);
   const printers = usePrinters();
   if (printers.isError) {
     return (

@@ -1,7 +1,7 @@
+import { CircleAlert } from "lucide-react";
 import { SettingsSwitch } from "@/components/settings-card";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { History, ScanSearch, SlidersHorizontal } from "lucide-react";
 
 import { CollectionPicker } from "@/components/collection-picker";
 import { formatDateTime } from "@/components/settings/settings-format";
@@ -99,11 +99,13 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
             </div>
           </div>
           <div className="space-y-2">
-            <label className="block space-y-2 text-sm">
-              {t("similarity.threshold")}{" "}
-              <output className="font-mono tabular-nums">
-                {Math.round(draft.minimum_confidence * 100)}%
-              </output>
+            <label className="field-label">
+              <span>
+                {t("similarity.threshold")}{" "}
+                <output className="font-mono tabular-nums">
+                  {Math.round(draft.minimum_confidence * 100)}%
+                </output>
+              </span>
               <input
                 aria-label={t("similarity.threshold")}
                 type="range"
@@ -240,9 +242,11 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
           </label>
         </section>
       </fieldset>
-      <Button size="sm" type="submit" loading={save.isPending} disabled={readOnly}>
-        {t("similarity.save")}
-      </Button>
+      <div className="settings-card-foot">
+        <Button size="sm" type="submit" loading={save.isPending} disabled={readOnly}>
+          {t("Save")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -335,7 +339,6 @@ export function SimilaritySettingsPanel({
     <>
       <Card hidden={view !== "scan"} className="overflow-hidden">
         <div className="flex items-start gap-3 border-b px-4 py-3 sm:px-5">
-          <ScanSearch className="h-8 w-8 shrink-0 rounded-md bg-muted p-1.5" aria-hidden />
           <div>
             <h2 className="text-sm font-semibold">{t("similarity.runTitle")}</h2>
             <p className="mt-1 text-xs text-muted-foreground">{t("similarity.runHelp")}</p>
@@ -344,6 +347,7 @@ export function SimilaritySettingsPanel({
 
         {view === "scan" && status.isError && (
           <EmptyState
+            icon={CircleAlert}
             title={t("similarity.loadError")}
             action={
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
@@ -469,7 +473,7 @@ export function SimilaritySettingsPanel({
         )}
         {scope.kind === "models" && (
           <div className="space-y-3 border-b p-4">
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("similarity.selectModels")}
               <Input value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} />
             </label>
@@ -544,11 +548,11 @@ export function SimilaritySettingsPanel({
       </Card>
       <Card hidden={view !== "settings"} className="overflow-hidden">
         <div className="flex items-center gap-3 border-b px-4 py-3 sm:px-5">
-          <SlidersHorizontal className="h-8 w-8 shrink-0 rounded-md bg-muted p-1.5" aria-hidden />
           <h2 className="text-sm font-semibold">{t("similarity.settingsTab")}</h2>
         </div>
         {view === "settings" && status.isError && (
           <EmptyState
+            icon={CircleAlert}
             title={t("similarity.loadError")}
             action={
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
@@ -587,7 +591,6 @@ export function SimilaritySettingsPanel({
       </Card>
       <Card hidden={view !== "history"} className="overflow-hidden">
         <div className="flex items-center gap-3 border-b px-4 py-3 sm:px-5">
-          <History className="h-8 w-8 shrink-0 rounded-md bg-muted p-1.5" aria-hidden />
           <h2 className="text-sm font-semibold">{t("similarity.history")}</h2>
         </div>
         {history.isError && (

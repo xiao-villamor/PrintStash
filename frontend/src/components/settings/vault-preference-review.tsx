@@ -13,7 +13,7 @@ import {
 function preferenceLabel(intent: PreferenceIntent): string {
   switch (intent.kind) {
     case "multi-angle":
-      return uiText("Multi-angle previews");
+      return uiText("previews.angles");
     case "recreate-embedded-covers":
       return uiText("Recreate embedded covers");
     case "auto-mark":
@@ -23,9 +23,9 @@ function preferenceLabel(intent: PreferenceIntent): string {
     case "pricing":
       return uiText("Default pricing");
     case "thumbnail-width":
-      return uiText("Model image quality");
+      return uiText("previews.imageQuality");
     case "thumbnail-supersample":
-      return uiText("Supersampling");
+      return uiText("previews.smooth");
     case "trash-retention":
       return uiText("Trash retention");
   }
@@ -71,7 +71,7 @@ export function VaultPreferenceReview({ preferences }: { preferences: VaultPrefe
             </Button>
             <Button
               size="sm"
-              disabled={preferences.read.isError || !preferences.retryable}
+              disabled={preferences.read.isError}
               onClick={() => void preferences.retry()}
             >
               {uiText("library.retryDraft")}

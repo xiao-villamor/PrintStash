@@ -57,7 +57,7 @@ function HandoverRow({
             )
           }
         >
-          <Copy className="size-3.5" aria-hidden />
+          <Copy className="size-4" aria-hidden />
           {uiText("Copy")}
         </Button>
       )}

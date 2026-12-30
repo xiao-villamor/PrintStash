@@ -91,7 +91,7 @@ export function SetupGate({ children }: Props) {
     <>
       {!ready && (
         <div className="min-h-screen w-full flex items-center justify-center bg-surface-container-lowest">
-          <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
+          <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
         </div>
       )}
       <Activity key={retiredAt} mode={ready ? "visible" : "hidden"}>

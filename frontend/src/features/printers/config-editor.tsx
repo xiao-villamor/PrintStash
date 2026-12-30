@@ -320,10 +320,7 @@ function ConfigFileWorkspace({
   return (
     <Card className="overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-        <div className="flex items-center gap-2">
-          <FileCog aria-hidden className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold">{uiText("Configuration files")}</h2>
-        </div>
+        <h2 className="text-sm font-semibold">{uiText("Configuration files")}</h2>
         <Button variant="outline" size="sm" onClick={onRefresh}>
           {uiText("Refresh files")}
         </Button>

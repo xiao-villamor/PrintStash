@@ -13,7 +13,7 @@ the main user guide.
 | Topic | Guides |
 | --- | --- |
 | Installation | [Deployment](deployment.md) · [First run](first-run.md) · [GPU and compute settings](compute.md) · [中文指南](zh-cn.md) |
-| Printers | [Find printers on your network](printer-discovery.md) · [Printer cameras](cameras.md) · [Failure alerts](failure-alerts.md) · [Notification channels](notifications.md) · [Choose when a print starts](scheduled-start.md) |
+| Printers | [Find printers on your network](printer-discovery.md) · [Printer cameras](cameras.md) · [Failure alerts](failure-alerts.md) · [Notification channels](notifications.md) · [Choose when a print starts](scheduled-start.md) · [Look after your printers](printer-maintenance.md) |
 | Library | [Ready to print](ready-to-print.md) · [Design Versions](design-versions.md) · [Folders and NAS](library-sources.md) · [Similar Models](similar-models.md) · [Multipart builds](multipart-builds.md) · [Share with a link](sharing.md) · [Connect assistants with MCP](mcp.md) · [Dashboard totals](dashboards.md) |
 | Files | [3MF capabilities](3mf-capabilities.md) · [BGCODE previews](bgcode-preview.md) · [Browser rendering](webgpu-preview.md) · [Slicers](slicers.md) · [OrcaSlicer hook](orcaslicer.md) |
 | Materials | [Find a spool](provider-support.md#find-a-spool) · [Printer feeds](provider-support.md#material-and-tool-state) · [Consumption and reconciliation](provider-support.md#spoolman-consumption) |
@@ -33,15 +33,16 @@ Cancellations have their own count. Jobs use the finish time when available
 and the recorded creation time otherwise. Each reprint counts as its own job.
 Jobs with no known G-code revision appear under **Unknown revision**.
 
-**Frozen filament cost** sums the saved filament costs of completed jobs.
+**Filament cost** sums the filament costs saved when jobs were completed.
+Press a job to see its photo and say whether it came out well.
 The coverage count shows how many completed jobs contributed a known amount.
 Use **View jobs** on a revision to see the individual records. Use **Status**
 in the job list to inspect a particular outcome. This report is available to
 superusers and covers live records.
 
 When recording a failed print, use **Failure category** to assign a cause.
-To correct it later, select the category beside **Failed** in printer history or
-in the Model's **Activity** tab. PrintStash recognizes specific Bambu filament
+To correct it later, select the category beside **Failed** in printer history, or
+open the print in the Model's **Activity** tab. PrintStash recognizes specific Bambu filament
 runout codes and Klipper heater errors. Other failures start as **Unknown**
 unless you choose a category. The record keeps its original error or note.
 

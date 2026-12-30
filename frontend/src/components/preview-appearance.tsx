@@ -127,10 +127,9 @@ export function PreviewAppearance({
                   aria-hidden
                 >
                   {value.preview_look === look && (
-                    <Check
-                      strokeWidth={3}
-                      className="size-5 rounded-full bg-inverse-surface p-0.5 text-inverse-on-surface"
-                    />
+                    <span className="grid size-5 place-items-center rounded-full bg-inverse-surface text-inverse-on-surface">
+                      <Check className="size-3" />
+                    </span>
                   )}
                 </span>
               </label>

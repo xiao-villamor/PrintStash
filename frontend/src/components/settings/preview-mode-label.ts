@@ -4,9 +4,9 @@ import type { PreviewMode } from "@/types/config";
 export function previewModeLabel(mode: PreviewMode): string {
   return uiText(
     mode === "single"
-      ? "One thumbnail"
+      ? "previews.anglesOne"
       : mode === "oblique"
-        ? "Angle views"
-        : "Angle views + top and bottom",
+        ? "previews.anglesFour"
+        : "previews.anglesSix",
   );
 }

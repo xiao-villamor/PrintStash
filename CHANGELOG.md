@@ -32,13 +32,39 @@
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
 - **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
+- **Printer care.** **Maintenance** shows how many print hours are left until each printer needs lubrication, belts or a nozzle, with the most pressing first. You set the intervals. The page also shows what is planned and what was done. [Look after your printers](docs/printer-maintenance.md)
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
 - **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
 
+### Changed
+
+- **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
+- **Empty screens say what to do.** Builds, Materials, the queue, printers, documents and cost reports show what goes there and the button that starts it.
+- **Search.** One row holds the type, filters, sort and view. Choose one type at a time. Saved links with several types still work.
+- **Materials.** Spools show the name of their color, and **Running low** lists only the ones to buy.
+- **Settings.** Save has one name and one place, and a switch says when it has saved. Trash retention is a choice of 7, 30 or 90 days or Forever. Preview options use plain words.
+- **Selected items.** The background alone marks what is selected in the sidebar and in the revision list, without a bar at the side.
+- **Library bar.** A list beside the order says whether you see a folder with its subfolders or alone, and Ready and Needs test have the colors of their cards.
+- **New multipart set.** The description has room to grow, twelve parts fit at once, and the window keeps its size and its buttons however many you pick. It asks for a name and at least one model.
+- **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
+- **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
+- **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.
+- **One window to print.** Sending and queueing use the same fields and the same size from a model, the Library and Printers, and **Add to queue** in Printers takes copies. It proposes a printer that is ready, shows its state, and says beside the button when the print goes or what is missing.
+- **Printer cards.** All have the same size and three parts: name, job and a foot with filaments, power and camera. Each state has its color. A printer that cannot be reached says so where its job was, with when it last answered and a button to check the connection.
+- **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
+- **Klipper dashboard.** Its panels line up and fit on one screen. **Pause** and **Cancel print…** sit at opposite ends, a material preset is marked only when the printer uses its temperatures, and during a print only `M600` can be chosen among the macros.
+- **Forms.** Every field name has the same size and the same distance to its box.
+- **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.
+- **Insights.** Each printer opens with what is wrong and what to do. Its findings are grouped by what they are compared with, and pressing one shows its prints day by day.
+- **Cost reports.** Summary, prints, trends and records sit in one row with lots, shipments and expenses, without opening and going back.
+- **One figure for each cost.** Filament cost is the same amount on Home, Statistics and Costs, and Total cost adds machine and power. The days start at your midnight on every screen, and money is written one way, such as $607.16.
+- **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
+
 ### Fixed
 
+- **Retry in your language.** The Retry button of a failed read is translated on every screen.
 - **Printer screens.** Fleet, Home and Status show the filament loaded in Klipper, Snapmaker, Creality and Elegoo stations. A failed print says why in the queue and the history. A printer that takes no jobs says the reason and what to do, and waiting jobs say what they wait for.
 - **Prints that end unseen.** A print whose end was missed is closed when the printer begins the next one. Sending the same file twice no longer skips the second print. An Elegoo Centauri print keeps its duration, its failure and a single record. Found with simulated printers of ten brands.
 - **Files sent without a start.** A file that was only sent to a printer, or whose upload failed, no longer counts as a print in statistics, filters and model pages. Reports are worked out again once after the update.

@@ -1,4 +1,4 @@
-import { ExternalLink, Plus } from "lucide-react";
+import { ArrowUpRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { BrowserDeviceRow, BrowserSummary } from "@/components/settings/browser-device-row";
 import { SettingsCard } from "@/components/settings-card";
@@ -89,7 +89,7 @@ export function ConnectedBrowsersCard({
           <Button asChild variant="outline" size="sm">
             <a href={CHROME_EXTENSION_URL} target="_blank" rel="noopener noreferrer">
               {uiText("Get the extension")}
-              <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
+              <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
             </a>
           </Button>
           <Button size="sm" onClick={onConnect}>

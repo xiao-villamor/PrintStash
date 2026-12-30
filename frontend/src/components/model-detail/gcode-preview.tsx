@@ -164,7 +164,7 @@ export function GcodePreview({
             className="pointer-events-none absolute inset-0 flex items-center gap-2 px-3 text-xs"
           >
             <span className="min-w-0 flex-1 truncate">{file.original_filename}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
           </span>
         </span>
       </label>
@@ -220,7 +220,7 @@ export function GcodePreview({
           <Suspense
             fallback={
               <div role="status" className="toolpath-notice">
-                <Loader2 className="h-8 w-8 animate-spin" aria-hidden />
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                 {uiText("Loading sliced plates…")}
               </div>
             }

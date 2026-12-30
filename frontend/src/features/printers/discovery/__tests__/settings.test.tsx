@@ -1,8 +1,9 @@
 /** Settings writes each choice at once and always sends the whole set. */
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { toast } from "@/lib/toast";
 import type { DiscoverySettings, PrinterDiscovery } from "@/lib/api/printer-discovery";
 import { aPrinterDiscovery } from "@/test-support/factories";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
@@ -51,6 +52,7 @@ describe("PrinterDiscoverySettings", () => {
   });
 
   it("adds a range", async () => {
+    const confirmed = vi.spyOn(toast, "success").mockImplementation(() => {});
     const { saved } = renderSettings();
 
     await userEvent.type(await screen.findByLabelText("Network range"), "10.0.0.0/24{Enter}");
@@ -58,6 +60,7 @@ describe("PrinterDiscoverySettings", () => {
     expect(await screen.findByText("10.0.0.0/24")).toBeVisible();
     expect(screen.getByLabelText("Network range")).toHaveValue("");
     expect(saved()).toEqual([{ ...DEFAULTS, ranges: ["10.0.0.0/24"] }]);
+    expect(confirmed).toHaveBeenCalledWith("Saved.");
   });
 
   it("removes a range", async () => {

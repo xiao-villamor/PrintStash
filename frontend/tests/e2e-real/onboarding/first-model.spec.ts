@@ -199,7 +199,7 @@ test.describe("Browser onboarding", () => {
       await expect(page.getByRole("button", { name: "Upload my first files" })).toBeVisible();
       await collapseNavigationSidebar(page);
       await page.getByRole("link", { name: "Materials", exact: true }).click();
-      await expect(page.getByText("Spoolman is turned off.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Connect Spoolman" })).toBeVisible();
       await page.goBack();
       await expect(page).toHaveURL(/\/getting-started$/);
       const config = await page.request.get("/api/v1/config");

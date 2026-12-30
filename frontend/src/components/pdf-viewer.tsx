@@ -158,7 +158,7 @@ export function PdfViewer({
             {loadError ? (
               <div className="py-16 text-center text-sm text-muted-foreground">
                 <p>{uiText("Could not render this PDF.")}</p>
-                <p className="mt-2 max-w-md break-words font-mono text-xs">{loadError}</p>
+                <p className="mt-2 max-w-md break-words text-xs">{loadError}</p>
               </div>
             ) : (
               renderDocument({

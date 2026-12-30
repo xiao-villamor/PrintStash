@@ -26,7 +26,7 @@ import {
   type CatalogTopic,
   type PanelScope,
 } from "@/lib/catalog-panels";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { isMessageKey, uiText, type MessageKey, type MessageValues } from "@/lib/locale";
 
@@ -421,7 +421,7 @@ export function formatMeasure(measure: DashboardMeasure, value: number, currency
       return `${formatNumber(value, { maximumFractionDigits: 2 })} kg`;
     case "print_cost":
       return currency
-        ? formatCurrency(value, currency)
+        ? formatMoney(value, currency)
         : formatNumber(value, { maximumFractionDigits: 2 });
     default:
       return formatNumber(value, { maximumFractionDigits: 0 });

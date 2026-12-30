@@ -5,4 +5,4 @@ export { NozzleReadings } from "./nozzle-readings";
 export { OfflineHelp } from "./offline-help";
 export { PrinterFaults, PrinterMaintenance, PrintStageLine } from "./print-condition";
 export { useObservedText, type ObservedText } from "./text";
-export { ThisPrinter } from "./this-printer";
+export { PrinterAddress, ThisPrinter } from "./this-printer";

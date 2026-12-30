@@ -160,7 +160,7 @@ export function ShipmentFlow({
   }
 
   const reasonField = (
-    <label className="grid gap-1 text-sm">
+    <label className="field-label">
       {text("reason")}
       <Input
         value={reason}

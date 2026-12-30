@@ -198,15 +198,11 @@ export function SavedViewSelector({
               className={cn(
                 "max-w-56",
                 (open || railExpanded) && "bg-accent text-accent-foreground",
-                railTrigger &&
-                  (open || railExpanded) &&
-                  "relative before:absolute before:-left-1.5 before:bottom-[9px] before:top-[9px] before:w-[3px] before:bg-primary",
                 triggerClassName,
               )}
             >
               <Bookmark
                 className={cn("shrink-0", railTrigger ? "h-5 w-5" : "h-4 w-4")}
-                strokeWidth={railTrigger ? 1.6 : undefined}
                 aria-hidden
               />
               <span className={railTrigger ? "sr-only" : "truncate"}>
@@ -223,7 +219,7 @@ export function SavedViewSelector({
               {!railTrigger && (
                 <ChevronDown
                   aria-hidden
-                  className={cn("ml-auto h-3.5 w-3.5 shrink-0", open && "rotate-180")}
+                  className={cn("ml-auto h-4 w-4 shrink-0", open && "rotate-180")}
                 />
               )}
             </Button>
@@ -272,9 +268,7 @@ export function SavedViewSelector({
                     >
                       <span className="min-w-0 flex-1 truncate">{view.name}</span>
                       {!query && index < recentIds.length && recentIds.includes(view.id) && (
-                        <span className="font-mono text-3xs text-muted-foreground">
-                          {uiText("Recent")}
-                        </span>
+                        <span className="text-xs text-muted-foreground">{uiText("Recent")}</span>
                       )}
                       {view.id === activeId && <Check className="h-4 w-4 text-primary" />}
                     </button>
@@ -286,7 +280,7 @@ export function SavedViewSelector({
                         onClick={() => void run(() => onUpdate(view))}
                         className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
+                        <RefreshCw className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
@@ -300,7 +294,7 @@ export function SavedViewSelector({
                         }}
                         className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
@@ -309,7 +303,7 @@ export function SavedViewSelector({
                         onClick={() => void run(() => onDuplicate(view))}
                         className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
@@ -322,7 +316,7 @@ export function SavedViewSelector({
                         }}
                         className="rounded p-1.5 text-destructive hover:bg-destructive/10"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -372,8 +366,8 @@ export function SavedViewSelector({
             }}
             className="space-y-4"
           >
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-foreground">{uiText("View name")}</span>
+            <label className="field-label">
+              <span>{uiText("View name")}</span>
               <Input
                 ref={nameInput}
                 value={name}

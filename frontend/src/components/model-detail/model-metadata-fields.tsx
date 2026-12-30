@@ -101,7 +101,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                       {editor.collectionLabel || uiText("None")}
                     </span>
                     <ChevronDown
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
                   </span>
@@ -126,7 +126,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
           />
           {/* Source URL */}
           <div>
-            <label htmlFor={sourceUrlId} className="mb-1.5 block text-sm font-medium">
+            <label htmlFor={sourceUrlId} className="mb-1.5 block text-field font-medium">
               {uiText("Source URL")}
             </label>
             <input
@@ -140,7 +140,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
           </div>
           {/* Tags */}
           <div>
-            <label htmlFor={tagsId} className="mb-1.5 block text-sm font-medium">
+            <label htmlFor={tagsId} className="mb-1.5 block text-field font-medium">
               {uiText("Model tags")}
             </label>
             <div>

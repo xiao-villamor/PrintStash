@@ -26,7 +26,8 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { CollectionPicker } from "@/components/collection-picker";
 import {
-  SelectionBrowserToolbar,
+  SelectionBrowserActions,
+  SelectionBrowserSearch,
   SelectionBrowserViewport,
   SelectionBrowserBreadcrumbs,
   SelectionFolderCard,
@@ -419,7 +420,7 @@ function ArchiveReview({
               )}
             </p>
             <fieldset className="space-y-3 rounded border border-border p-3" disabled={submitting}>
-              <legend className="px-1 text-sm font-medium">{uiText("Import as")}</legend>
+              <legend className="px-1 text-field font-medium">{uiText("Import as")}</legend>
               <div className="flex flex-wrap gap-4 text-sm">
                 <label className="flex items-center gap-2">
                   <input
@@ -442,7 +443,7 @@ function ArchiveReview({
               </div>
               {mode === "multipart" && (
                 <div className="space-y-3">
-                  <label className="block space-y-1 text-sm">
+                  <label className="field-label">
                     <span>{uiText("Multipart name")}</span>
                     <Input
                       value={groupName ?? defaultGroupName}
@@ -455,7 +456,7 @@ function ArchiveReview({
                       "Creates references to the selected Models after every required piece and guide has imported. Originals stay unchanged.",
                     )}
                   </p>
-                  <label className="block space-y-1 text-sm">
+                  <label className="field-label">
                     <span>{uiText("Multipart cover")}</span>
                     <select
                       value={cover ?? ""}
@@ -475,7 +476,7 @@ function ArchiveReview({
                     </select>
                   </label>
                   {[...selected].map((name) => (
-                    <label key={name} className="block space-y-1 text-sm">
+                    <label key={name} className="field-label">
                       <span className="break-all">
                         {uiText("Piece name: {value1}", { value1: name })}
                       </span>
@@ -633,22 +634,28 @@ function ArchiveReview({
                 )}
               </div>
             )}
-            <SelectionBrowserToolbar
+            <SelectionBrowserSearch
               query={query}
               onQueryChange={setQuery}
               searchLabel={uiText("Search ZIP files")}
-              summary={uiText("{value1} importable files in this ZIP", {
-                value1: String(importable.length),
-              })}
-              selectLabel={uiText("Select all {value1} ZIP files", {
-                value1: String(importable.length),
-              })}
-              clearLabel={uiText("Clear selection")}
-              selectDisabled={importable.length === 0 || selected.size === importable.length}
-              clearDisabled={selected.size === 0}
-              onSelectAll={() => setSelected(new Set(importable.map((entry) => entry.name)))}
-              onClear={() => setSelected(new Set())}
             />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/30 px-3 py-2">
+              <p className="text-xs text-muted-foreground">
+                {uiText("{value1} importable files in this ZIP", {
+                  value1: String(importable.length),
+                })}
+              </p>
+              <SelectionBrowserActions
+                selectLabel={uiText("Select all {value1} ZIP files", {
+                  value1: String(importable.length),
+                })}
+                clearLabel={uiText("Clear selection")}
+                selectDisabled={importable.length === 0 || selected.size === importable.length}
+                clearDisabled={selected.size === 0}
+                onSelectAll={() => setSelected(new Set(importable.map((entry) => entry.name)))}
+                onClear={() => setSelected(new Set())}
+              />
+            </div>
             <SelectionBrowserBreadcrumbs
               label={uiText("Browse ZIP folders")}
               items={[

@@ -423,14 +423,14 @@ test.describe("Existing Model review", () => {
             await expect(plateOption(slicedPlates.plates[1])).toBeChecked();
             const copies = send.getByRole("spinbutton", { name: "Copies" });
             const submitQueue = send.getByRole("button", { name: "Add to queue", exact: true });
-            const evidence = send.getByLabel("Queue details");
-            await expect(evidence.getByText("Revision test status")).toBeVisible();
             if (sliced!.revision_status === "needs_test")
-              await expect(evidence.getByText("Needs test", { exact: true })).toBeVisible();
+              await expect(
+                send.getByRole("button", { name: "Revision", exact: true }),
+              ).toContainText("Needs test");
             for (const number of slicedPlates.plates.slice(0, 2)) {
               await plateOption(number).check();
               for (const value of expectedEstimates.get(number)!) {
-                await expect(evidence.getByText(value, { exact: true }).first()).toBeVisible();
+                await expect(plateOption(number)).toHaveAccessibleName(new RegExp(value));
               }
               await review.capture("queue-estimates-plate-" + number);
             }
@@ -441,7 +441,7 @@ test.describe("Existing Model review", () => {
             await copies.fill("2");
             await expect(submitQueue).toBeEnabled();
             if (printerless) {
-              await send.getByRole("radio", { name: "Choose printer", exact: true }).check();
+              await send.getByRole("radio", { name: "One printer", exact: true }).check();
               const setup = send.getByRole("link", { name: "Manage printers" });
               await expect(submitQueue).toBeDisabled();
               await review.capture("queue-manual-no-printers");

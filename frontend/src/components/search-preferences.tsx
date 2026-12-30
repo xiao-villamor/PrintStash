@@ -55,7 +55,7 @@ export function SearchPreferences({ value, userId }: { value: Preferences; userI
               />
               {t("aiSearch.personalOptIn")}
             </label>
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.personalTimezone")}
               <Input
                 maxLength={128}

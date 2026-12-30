@@ -130,10 +130,10 @@ function PageField({ label, hint, htmlFor, children }: SettingFieldProps) {
   useUiLocale();
   const error = useFieldError(htmlFor);
   return (
-    <label className="printer-settings-field block space-y-1.5" htmlFor={htmlFor}>
-      <span className="flex items-center justify-between gap-3 text-xs font-medium text-foreground">
+    <label className="printer-settings-field field-label" htmlFor={htmlFor}>
+      <span className="flex items-center justify-between gap-3">
         {label}
-        {hint && <span className="font-normal text-muted-foreground">{hint}</span>}
+        {hint && <span className="text-xs font-normal text-muted-foreground">{hint}</span>}
       </span>
       {children}
       {error && (

@@ -39,7 +39,7 @@ function VersionPicker({
   onChange: (version: DesignVersionRead) => void;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+    <label className="field-label min-w-0">
       {label}
       <select
         value={version.id}

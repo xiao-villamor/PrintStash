@@ -31,7 +31,7 @@ export function FilterGroup({
         />
         <span className="flex-1">{label}</span>
         {count > 0 && (
-          <span className="rounded-full bg-accent px-1.5 text-3xs text-accent-foreground">
+          <span className="rounded-full bg-accent px-1.5 text-xs text-accent-foreground">
             {count}
           </span>
         )}

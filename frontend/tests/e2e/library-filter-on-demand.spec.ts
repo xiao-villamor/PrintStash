@@ -31,7 +31,7 @@ async function holdResults(page: Page) {
 }
 
 async function statusCountsArrived(page: Page) {
-  await expect(page.locator(".library-toolbar-filters")).toHaveText(/\d.*\d.*\d/);
+  await expect(page.locator(".library-status-filters")).toHaveText(/\d.*\d.*\d/);
 }
 
 async function sheetArrived(page: Page) {

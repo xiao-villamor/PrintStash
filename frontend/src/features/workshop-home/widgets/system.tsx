@@ -4,7 +4,7 @@
  */
 import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import {
   Area,
   AreaChart,
@@ -27,19 +27,10 @@ import {
 import { getHostLoad } from "@/lib/api/system";
 import { formatBytes, formatDuration, formatNumber, formatPercent } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { useNow } from "@/lib/use-now";
 import type { HostLoad } from "@/types/system";
 import { Panel, ReadError } from "../panel";
 import { WidgetLoading } from "./row-link";
-
-/** The current time, renewed each second while the widget is drawn. */
-function useNow() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
-}
 
 /**
  * The time large, then the date and the time zone. The figures follow the
@@ -47,7 +38,7 @@ function useNow() {
  */
 export function ClockWidget() {
   const { t, locale } = useI18n();
-  const now = useNow();
+  const now = useNow(1000);
   // The seconds and the day period keep their place in the locale's order, drawn quieter.
   const parts = new Intl.DateTimeFormat(locale, {
     hour: "numeric",

@@ -36,9 +36,7 @@ export function PendingSidebar() {
   return (
     <aside aria-label={t("inbox.title")} className="flex h-full w-full shrink-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <h2 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {t("inbox.title")}
-        </h2>
+        <h2 className="text-xs font-medium text-muted-foreground">{t("inbox.title")}</h2>
         {pathname !== "/inbox" && (
           <Button asChild size="xs" variant="outline">
             <Link href="/inbox">{t("inbox.openInbox")}</Link>
@@ -112,9 +110,7 @@ export function SavedViewsSidebar() {
   return (
     <aside aria-label={uiText("Saved views")} className="flex h-full w-full shrink-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
-        <h2 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {uiText("Saved views")}
-        </h2>
+        <h2 className="text-xs font-medium text-muted-foreground">{uiText("Saved views")}</h2>
         <button
           type="button"
           aria-label={uiText("Manage saved views")}
@@ -165,11 +161,7 @@ export function SavedViewsSidebar() {
                 router.push(`/?${writeLibraryFilters(view.filters, user?.is_superuser === true)}`);
             }}
           >
-            <ListFilter
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-              strokeWidth={1.6}
-              aria-hidden
-            />
+            <ListFilter className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="truncate">{view.name}</span>
           </button>
         ))}

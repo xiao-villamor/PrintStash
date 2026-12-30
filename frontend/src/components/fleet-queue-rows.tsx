@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/empty-state";
 import { memo } from "react";
 import { ArrowDown, ArrowUp, FileBox, Layers3, Pencil, Trash2 } from "lucide-react";
 
@@ -18,6 +19,7 @@ import type { PrinterRead, PrintJobRead } from "@/types";
 /** The waiting jobs. Live progress of an active print must not redraw them. */
 export const WaitingJobs = memo(function WaitingJobs({
   emptyState,
+  emptyHelp,
   emptyAction,
   queue,
   printers,
@@ -31,6 +33,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   onDelete,
 }: {
   emptyState: string;
+  emptyHelp?: string;
   emptyAction: React.ReactNode;
   queue: ReturnType<typeof visibleQueue>;
   printers: Map<number, PrinterRead>;
@@ -51,6 +54,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   return (
     <QueueSection
       emptyState={emptyState}
+      emptyHelp={emptyHelp}
       emptyAction={emptyAction}
       title={uiText("Queued")}
       jobs={queue.jobs}
@@ -76,7 +80,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id || laneIndex === 0}
               onClick={() => move(job, laneIndex)}
             >
-              <ArrowUp className="h-3.5 w-3.5" />
+              <ArrowUp className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -85,7 +89,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id || laneIndex === laneSize - 1}
               onClick={() => move(job, laneIndex + 2)}
             >
-              <ArrowDown className="h-3.5 w-3.5" />
+              <ArrowDown className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -94,7 +98,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id}
               onClick={() => onEdit(job)}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -103,7 +107,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id}
               onClick={() => onDelete(job)}
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
             </Button>
           </>
         );
@@ -186,6 +190,7 @@ function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRe
 export function QueueSection({
   title,
   emptyState,
+  emptyHelp,
   emptyAction,
   jobs,
   printers,
@@ -197,6 +202,7 @@ export function QueueSection({
 }: {
   title: string;
   emptyState: string;
+  emptyHelp?: string;
   emptyAction: React.ReactNode;
   jobs: PrintJobRead[];
   printers: Map<number, PrinterRead>;
@@ -225,7 +231,7 @@ export function QueueSection({
     >
       <div className="queue-register-name">
         <span className="queue-file-mark">
-          <FileBox size={17} />
+          <FileBox className="size-4" />
         </span>
         <div>
           <strong title={job.display_name}>
@@ -244,7 +250,7 @@ export function QueueSection({
         </div>
       </div>
       <div className="queue-register-destination">
-        <Printer3D size={15} />
+        <Printer3D className="size-4" />
         <div>
           <strong>
             {job.printer_id
@@ -295,11 +301,13 @@ export function QueueSection({
               <span>{uiText("Actions")}</span>
             </div>
           ) : (
-            <div className="queue-register-empty">
-              <Layers3 size={22} />
-              <strong>{emptyState}</strong>
-              {emptyAction}
-            </div>
+            <EmptyState
+              icon={Layers3}
+              title={emptyState}
+              description={emptyHelp}
+              action={emptyAction}
+              className="py-10"
+            />
           )}
           {groups.map(([key, entries]) =>
             entries[0].job.batch_id == null ? (

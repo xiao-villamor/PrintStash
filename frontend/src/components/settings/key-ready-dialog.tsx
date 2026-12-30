@@ -68,7 +68,7 @@ export function KeyReadyDialog({ apiKeys }: { apiKeys: ApiKeyIssuing }) {
               aria-label={uiText("Copy API key")}
               onClick={() => void apiKeys.copySecret()}
             >
-              <Copy className="size-3.5" aria-hidden />
+              <Copy className="size-4" aria-hidden />
               {uiText("Copy")}
             </Button>
           </div>
@@ -92,7 +92,7 @@ export function KeyReadyDialog({ apiKeys }: { apiKeys: ApiKeyIssuing }) {
                 )
               }
             >
-              <Copy className="size-3.5" aria-hidden />
+              <Copy className="size-4" aria-hidden />
               {uiText("Copy")}
             </Button>
           </div>
@@ -117,7 +117,7 @@ export function KeyReadyDialog({ apiKeys }: { apiKeys: ApiKeyIssuing }) {
                 )
               }
             >
-              <Copy className="size-3.5" aria-hidden />
+              <Copy className="size-4" aria-hidden />
               {uiText("Orca command")}
             </Button>
           </div>

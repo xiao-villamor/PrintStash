@@ -304,7 +304,7 @@ export function WidgetGrid({ editor }: { editor: HomeEditor }) {
                     editor.announce(t("workshop.grid.removed", { name: title }));
                   }}
                 >
-                  <X className="size-3.5" aria-hidden />
+                  <X className="size-4" aria-hidden />
                 </button>
                 <span
                   aria-hidden

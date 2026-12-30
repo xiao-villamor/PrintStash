@@ -5,7 +5,7 @@
 import { Box, ChartColumn, CircleCheck, Printer, type LucideIcon } from "lucide-react";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import type { PrintStatisticsRead } from "@/types";
@@ -215,13 +215,13 @@ function monthFigures(
       seriesMax: Math.max(1, ...days.map((day) => day.filament_g ?? 0)),
     },
     {
-      label: t("Total cost"),
+      label: t("Filament cost"),
       value:
         currency === null
           ? t("stats.costUnavailable")
           : month.total_cost === null
             ? null
-            : formatCurrency(month.total_cost, currency),
+            : formatMoney(month.total_cost, currency),
       change: null,
       better: "neither",
     },

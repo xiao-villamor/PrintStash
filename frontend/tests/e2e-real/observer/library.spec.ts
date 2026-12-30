@@ -65,7 +65,10 @@ async function signIn(page: Page, { admin }: Installation) {
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password", { exact: true }).fill(admin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Navigation", exact: true })
+    .getByRole("link", { name: "Library", exact: true })
+    .click();
   await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
 }
 

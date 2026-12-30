@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ImageIcon, LayoutGrid, List, Search } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List, Search, CircleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { SearchFilterControls } from "@/components/search-filter-controls";
@@ -20,6 +20,7 @@ import { uiText } from "@/lib/locale";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
 import {
   parsedSearchOptions,
   searchPreferencesOptions,
@@ -30,10 +31,55 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/locale";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import type { SearchSubjectType } from "@/types/search";
 
 const subjectTypes: SearchSubjectType[] = ["model", "collection", "multipart_model", "document"];
+
+type ResultType = SearchSubjectType | "all";
+const resultTypes: { value: ResultType; name: MessageKey }[] = [
+  { value: "all", name: "All" },
+  { value: "model", name: "vault.models" },
+  { value: "collection", name: "Collections" },
+  { value: "multipart_model", name: "vault.multipart" },
+  { value: "document", name: "vault.documents" },
+];
+
+type ResultView = "grid" | "list";
+const resultViews = [
+  { value: "grid", label: "aiSearch.gridView", Icon: LayoutGrid },
+  { value: "list", label: "aiSearch.listView", Icon: List },
+] as const;
+
+function ResultViewSwitch({
+  view,
+  onChange,
+}: {
+  view: ResultView;
+  onChange: (view: ResultView) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="ml-auto flex gap-1" role="group" aria-label={t("aiSearch.resultView")}>
+      {resultViews.map(({ value, label, Icon }) => (
+        <Button
+          key={value}
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className={view === value ? "bg-accent text-accent-foreground" : undefined}
+          aria-label={t(label)}
+          title={t(label)}
+          aria-pressed={view === value}
+          onClick={() => onChange(value)}
+        >
+          <Icon className="size-4" aria-hidden />
+        </Button>
+      ))}
+    </div>
+  );
+}
 
 export default function SearchPage() {
   const params = useSearchParams();
@@ -60,7 +106,7 @@ function SearchContent() {
   const modelId = Number.isSafeInteger(sourceModel) && sourceModel > 0 ? sourceModel : 0;
   const [image, setImage] = useState<File | null>(null);
   const [imageVersion, setImageVersion] = useState(0);
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [view, setView] = useState<ResultView>("grid");
   const mode = params.get("mode") === "lexical" ? "lexical" : "hybrid";
   const types = subjectTypes.filter((type) => params.getAll("type").includes(type));
   const status = useQuery(searchStatusOptions(user?.id));
@@ -117,11 +163,10 @@ function SearchContent() {
   );
   const queryKey = options.queryKey;
   const results = useInfiniteQuery(options);
-  function changeType(type: SearchSubjectType) {
-    const next = types.includes(type) ? types.filter((item) => item !== type) : [...types, type];
+  function changeType(type: ResultType) {
     const query = new URLSearchParams(params);
     query.delete("type");
-    next.forEach((item) => query.append("type", item));
+    if (type !== "all") query.set("type", type);
     router.push(`/search?${query}`);
   }
   const inaccessible =
@@ -132,6 +177,12 @@ function SearchContent() {
   const resultCount = t(
     results.hasNextPage ? "aiSearch.resultsCountMore" : "aiSearch.resultsCount",
     { count: items.length },
+  );
+  const countInField = desktop && !sidebarSearch;
+  const count = !!items.length && (
+    <span role="status" className="whitespace-nowrap text-xs text-muted-foreground">
+      {resultCount}
+    </span>
   );
   const capability =
     status.isError && [401, 403, 404].includes(parseApiError(status.error).status)
@@ -159,7 +210,7 @@ function SearchContent() {
   }
   return (
     <div className="@container/search relative flex h-full flex-col overflow-y-auto bg-background md:[@media(min-height:32rem)]:overflow-hidden">
-      <div className="shrink-0 px-4 pb-3 pt-6 sm:ps-6 sm:pe-8.5 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
+      <div className="shrink-0 px-4 pb-3 pt-6 sm:px-6 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
         <PageHeader
           actions={
             <Button
@@ -179,9 +230,9 @@ function SearchContent() {
               ? t("aiSearch.relatedModels")
               : imageMode
                 ? t("aiSearch.searchByImage")
-                : q
+                : sidebarSearch && q
                   ? t("aiSearch.resultsFor", { query: q })
-                  : t("aiSearch.startSearch")
+                  : undefined
           }
         />
       </div>
@@ -191,100 +242,40 @@ function SearchContent() {
           className="@container/options shrink-0 px-4 sm:px-6"
         >
           {!sidebarSearch && (
-            <div className="mb-4">
-              <LibrarySearch />
+            <div className="mb-3">
+              <LibrarySearch placement="page" trailing={countInField ? count : undefined} />
             </div>
           )}
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t("aiSearch.resultTypes")}>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={types.length === 0 ? "bg-accent text-accent-foreground" : undefined}
-              aria-pressed={types.length === 0}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                next.delete("type");
-                router.push(`/search?${next}`);
-              }}
-            >
-              {uiText("All results")}
-            </Button>
-            {subjectTypes.map((type) => (
-              <Button
-                key={type}
-                type="button"
-                variant="outline"
-                size="sm"
-                className={types.includes(type) ? "bg-accent text-accent-foreground" : undefined}
-                aria-pressed={types.includes(type)}
-                onClick={() => changeType(type)}
-              >
-                {t(`aiSearch.type.${type}`)}
-              </Button>
-            ))}
-          </div>
-          <div className="mt-2">
-            <SearchFilterControls
-              key={q}
-              filters={filters}
-              q={q}
-              sort={sort}
-              showQuery={false}
-              onChange={applySearch}
-              actions={
-                <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground @min-[34rem]/options:ml-auto @min-[34rem]/options:w-auto @min-[34rem]/options:justify-end">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    className="h-9 @max-[21rem]/options:w-9 @max-[21rem]/options:p-0"
-                    title={uiText("Image search")}
-                    disabled={!visualReady}
-                    onClick={() => router.push("/search?image=1")}
-                  >
-                    <ImageIcon className="size-4 @min-[21rem]/options:hidden" aria-hidden />
-                    <span className="@max-[21rem]/options:sr-only">{uiText("Image search")}</span>
-                  </Button>
-                  {user && (
-                    <SearchSavedViews
-                      userId={user.id}
-                      filters={{ ...filters, q, sort }}
-                      onSelect={(value) => router.push(`/search?${writeSearchFilters(value)}`)}
-                    />
-                  )}
-                  <div className="flex w-full items-center gap-2 @min-[34rem]/options:w-auto">
-                    {!!items.length && (
-                      <span role="status" className="whitespace-nowrap">
-                        {resultCount}
-                      </span>
-                    )}
-                    <div
-                      className="ml-auto flex gap-1"
-                      role="group"
-                      aria-label={t("aiSearch.resultView")}
-                    >
-                      {(["grid", "list"] as const).map((mode) => (
-                        <Button
-                          key={mode}
-                          variant="ghost"
-                          size="xs"
-                          className={view === mode ? "bg-accent text-accent-foreground" : undefined}
-                          aria-label={t(
-                            mode === "grid" ? "aiSearch.gridView" : "aiSearch.listView",
-                          )}
-                          aria-pressed={view === mode}
-                          onClick={() => setView(mode)}
-                        >
-                          {uiText(mode === "grid" ? "Grid" : "List")}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
+          <SearchFilterControls
+            key={q}
+            filters={filters}
+            q={q}
+            sort={sort}
+            onChange={applySearch}
+            leading={
+              <Segmented
+                label={t("aiSearch.resultTypes")}
+                value={types.length > 1 ? undefined : (types[0] ?? "all")}
+                options={resultTypes.map(({ value, name }) => ({ value, label: t(name) }))}
+                onChange={changeType}
+              />
+            }
+            actions={
+              <>
+                {user && (
+                  <SearchSavedViews
+                    userId={user.id}
+                    filters={{ ...filters, q, sort }}
+                    onSelect={(value) => router.push(`/search?${writeSearchFilters(value)}`)}
+                  />
+                )}
+                <div className="flex items-center gap-2 @max-[34rem]/options:w-full">
+                  {!countInField && count}
+                  <ResultViewSwitch view={view} onChange={setView} />
                 </div>
-              }
-            />
-          </div>
+              </>
+            }
+          />
         </section>
       )}
       <div className="relative px-4 py-4 sm:px-6 shrink-0 md:[@media(min-height:32rem)]:min-h-0 md:[@media(min-height:32rem)]:flex-1 md:[@media(min-height:32rem)]:overflow-y-auto md:[@media(min-height:32rem)]:overscroll-y-contain">
@@ -363,7 +354,11 @@ function SearchContent() {
         {modelId ? null : imageMode ? (
           !image && <EmptyState icon={Search} title={t("aiSearch.imagePrompt")} />
         ) : !q.trim() && !filtered ? (
-          <EmptyState icon={Search} title={t("aiSearch.startSearch")} />
+          <EmptyState
+            icon={Search}
+            title={t("aiSearch.startSearch")}
+            description={t("aiSearch.keywordHelp")}
+          />
         ) : null}
         {(!!modelId || (imageMode ? !!image : !!q.trim() || filtered)) &&
           (wantsParse ? null : results.isLoading ? (
@@ -372,6 +367,7 @@ function SearchContent() {
             </p>
           ) : results.isError && !items.length ? (
             <EmptyState
+              icon={CircleAlert}
               title={t(
                 results.error instanceof ApiError && results.error.code === "search_timeout"
                   ? "aiSearch.timeout"
@@ -388,28 +384,7 @@ function SearchContent() {
               {(imageMode || !!modelId) && (
                 <div className="mb-4 flex items-center justify-between gap-3 text-sm text-muted-foreground">
                   <span role="status">{resultCount}</span>
-                  <div className="flex gap-1" role="group" aria-label={t("aiSearch.resultView")}>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className={view === "grid" ? "bg-accent text-accent-foreground" : undefined}
-                      aria-label={t("aiSearch.gridView")}
-                      aria-pressed={view === "grid"}
-                      onClick={() => setView("grid")}
-                    >
-                      <LayoutGrid className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className={view === "list" ? "bg-accent text-accent-foreground" : undefined}
-                      aria-label={t("aiSearch.listView")}
-                      aria-pressed={view === "list"}
-                      onClick={() => setView("list")}
-                    >
-                      <List className="h-4 w-4" />
-                    </Button>
-                  </div>
+                  <ResultViewSwitch view={view} onChange={setView} />
                 </div>
               )}
               <ul

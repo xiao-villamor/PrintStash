@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import { NEW_KEY, type KeyDraft } from "@/components/settings/api-key-access";
 import { CopyField } from "@/components/settings/copy-field";
@@ -52,7 +52,7 @@ export function SlicerCard({
         <Button asChild variant="outline" size="sm">
           <a href={SLICER_GUIDE} target="_blank" rel="noopener noreferrer">
             {uiText("Setup guide")}
-            <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
+            <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
           </a>
         </Button>
       }

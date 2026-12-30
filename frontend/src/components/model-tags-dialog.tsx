@@ -357,7 +357,7 @@ export function ModelTagsDialog({
                       onClick={() => commit(query)}
                       className={`flex w-full items-center gap-2 px-2 py-2 text-left text-sm text-primary hover:bg-popover-hover ${matching.length === nav.activeIndex ? "bg-popover-hover" : ""}`}
                     >
-                      <Plus className="size-3.5 shrink-0" aria-hidden="true" />
+                      <Plus className="size-4 shrink-0" aria-hidden="true" />
                       <span className="min-w-0 wrap-anywhere">
                         {uiText(' Create tag "')}
                         {query.trim()}
@@ -390,7 +390,7 @@ export function ModelTagsDialog({
                     }
                     aria-label={uiText("Remove {value1}", { value1: name })}
                   >
-                    <X className="size-3.5" aria-hidden="true" />
+                    <X className="size-4" aria-hidden="true" />
                   </Button>
                 </span>
               ))}

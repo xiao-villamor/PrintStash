@@ -195,7 +195,7 @@ export function SettingsNav({
           </label>
           <Search
             aria-hidden
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             id={searchId}
@@ -222,9 +222,7 @@ export function SettingsNav({
         )}
         {filtered.map((group) => (
           <div key={group.id} className="px-1 py-2">
-            <p className="px-2 pb-1 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-              {group.label}
-            </p>
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
             {group.sections.map((section) => {
               const Icon = section.icon;
               const isActive = section.id === active;
@@ -250,7 +248,7 @@ export function SettingsNav({
         ))}
         {elsewhere.length > 0 && (
           <div className="px-1 py-2">
-            <p className="px-2 pb-1 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">
               {uiText("Elsewhere")}
             </p>
             {elsewhere.map((shortcut) => {

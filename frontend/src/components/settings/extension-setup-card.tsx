@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, Link2 } from "lucide-react";
+import { Copy, ArrowUpRight, Link2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { SettingsCard } from "@/components/settings-card";
 import type { ApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
@@ -47,7 +47,7 @@ function ManualKey({ secret, apiKeys }: { secret: string; apiKeys: ApiKeyIssuing
         aria-label={uiText("Copy API key")}
         onClick={() => void apiKeys.copySecret()}
       >
-        <Copy className="size-3.5" aria-hidden />
+        <Copy className="size-4" aria-hidden />
         {uiText("Copy")}
       </Button>
       <Button variant="ghost" size="sm" onClick={apiKeys.dismissReceipt}>
@@ -93,7 +93,7 @@ export function ExtensionSetupCard({
           <Button asChild size="sm" variant={receipt ? "outline" : "default"}>
             <a href={CHROME_EXTENSION_URL} target="_blank" rel="noopener noreferrer">
               {receipt ? uiText("Get the extension") : uiText("Add to Chrome")}
-              {receipt && <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />}
+              {receipt && <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />}
             </a>
           </Button>
         </Step>

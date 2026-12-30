@@ -4,7 +4,7 @@ import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, HardDrive, Server, ArrowRight } from "lucide-react";
+import { Check, HardDrive, Server, ChevronRight } from "lucide-react";
 import { Link } from "@/lib/link";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -287,7 +287,7 @@ export function AiSearchSetup({
             <Button size="sm" asChild>
               <Link href="/search?q=a%20holder%20for%20my%20tools">
                 {t("Try AI Search")}
-                <ArrowRight className="ml-2 h-4 w-4" aria-hidden />
+                <ChevronRight className="h-4 w-4" aria-hidden />
               </Link>
             </Button>
           </>
@@ -373,10 +373,8 @@ export function AiSearchSetup({
             )}
           </fieldset>
           {path && (
-            <label className="block space-y-1.5 text-sm">
-              <span className="font-medium">
-                {t(path === "local" ? "AI model" : "aiSearch.modelOrServer")}
-              </span>
+            <label className="field-label">
+              <span>{t(path === "local" ? "AI model" : "aiSearch.modelOrServer")}</span>
               <select
                 className={`${SETTINGS_FIELD} flex w-full items-center`}
                 value={path === "local" ? (local?.id ?? "") : String(remote?.id ?? "")}

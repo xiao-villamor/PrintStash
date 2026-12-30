@@ -12,7 +12,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
+          "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-accent disabled:text-muted-foreground disabled:opacity-100",
         destructive:
           "border border-destructive bg-destructive-action text-destructive-action-foreground hover:bg-destructive-action-hover",
         /** An irreversible action offered beside ordinary ones: the neutral
@@ -65,7 +65,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={disabled || loading}
         {...props}
       >
-        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+        {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
         {children}
       </button>
     );

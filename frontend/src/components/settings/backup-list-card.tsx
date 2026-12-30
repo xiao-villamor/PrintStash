@@ -1,4 +1,4 @@
-import { RotateCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BackupRunHistory } from "@/components/backup-run-history";
@@ -211,7 +211,7 @@ export function BackupListCard({
           title={uiText("Refresh backups")}
           onClick={() => void refresh()}
         >
-          {!archives.loading && <RotateCw className="size-4" aria-hidden />}
+          {!archives.loading && <RefreshCw className="size-4" aria-hidden />}
         </Button>
       </div>
       {tab === "backups" ? (

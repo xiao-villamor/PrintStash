@@ -229,7 +229,7 @@ function CostBreakdown({
         <dl aria-label={uiText("Cost per piece")} className="space-y-3 text-sm">
           <div className="rounded-md border border-outline-variant bg-surface-container-low p-3">
             <dt className="text-sm text-muted-foreground">{uiText("Final price")}</dt>
-            <dd className="text-3xl font-bold tracking-tight tabular-nums">
+            <dd className="text-3xl font-semibold tracking-tight tabular-nums">
               {money(costs.final_price)}
             </dd>
             <dd className="mt-1 text-xs text-muted-foreground">

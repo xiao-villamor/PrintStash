@@ -164,10 +164,12 @@ export function TelemetryRetentionSettingsCard() {
                   <label htmlFor={daysId}>{uiText("days")}</label>
                 </div>
               )}
-              <Button size="sm" type="submit" disabled={!valid || !changed || save.isPending}>
-                {uiText("Save")}
-              </Button>
             </div>
+          </div>
+          <div className="settings-card-foot">
+            <Button size="sm" type="submit" disabled={!valid || !changed || save.isPending}>
+              {uiText("Save")}
+            </Button>
           </div>
           {save.isError && (
             <p className="settings-preference-row" role="alert">

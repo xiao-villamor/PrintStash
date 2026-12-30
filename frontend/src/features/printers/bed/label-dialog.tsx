@@ -27,7 +27,7 @@ function BedLabel({ name, url, text }: { name: string; url: string | null; text:
       <p className="bed-label-name">{name}</p>
       {url === null ? (
         <span className="bed-label-code grid place-items-center">
-          <LabelIcon className="size-24 opacity-20" strokeWidth={1} aria-hidden />
+          <LabelIcon className="size-12 opacity-20" aria-hidden />
         </span>
       ) : (
         <QrCode value={url} label={text("label.qr", { name })} className="bed-label-code" />

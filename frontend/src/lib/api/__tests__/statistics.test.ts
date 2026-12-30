@@ -31,9 +31,9 @@ describe("getPrintStatistics", () => {
   it("asks for the window the caller chose", async () => {
     respondWith({ total_cost: 0 });
 
-    await getPrintStatistics({ period: "90d" });
+    await getPrintStatistics({ period: "all" });
 
-    expectRequest("/api/v1/models/stats/prints?period=90d");
+    expectRequest("/api/v1/models/stats/prints?period=all");
   });
 
   it("sends explicit bounds in place of a period", async () => {
@@ -68,12 +68,12 @@ describe("getPrinterPrintHistory", () => {
     respondWith({ end_at: "", totals: {}, revisions: [], has_more: false });
 
     await getPrinterPrintHistory(3, {
-      window: { period: "30d" },
+      window: { period: "all" },
       offset: 20,
       endAt: "2026-03-01T00:00:00Z",
     });
 
-    expect(query().get("period")).toBe("30d");
+    expect(query().get("period")).toBe("all");
     expect(query().get("offset")).toBe("20");
     expect(query().get("end_at")).toBe("2026-03-01T00:00:00Z");
   });

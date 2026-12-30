@@ -49,7 +49,9 @@ export function TelemetrySamplingFields({
         />
       </div>
       <fieldset disabled={disabled || !value.enabled} className="min-w-0">
-        <legend className="mb-1.5 text-sm font-medium">{uiText("telemetrySampling.every")}</legend>
+        <legend className="mb-1.5 text-field font-medium">
+          {uiText("telemetrySampling.every")}
+        </legend>
         <div className="grid gap-1 sm:grid-cols-2">
           {TELEMETRY_INTERVALS.map((interval) => (
             <RadioOption

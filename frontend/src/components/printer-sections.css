@@ -22,7 +22,7 @@
 }
 .printer-sections-panel > header h2 {
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 .printer-sections-body {
   padding: 16px 20px;
@@ -52,7 +52,7 @@
   color: var(--muted-foreground);
 }
 .printer-check-table tbody th {
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: break-word;
 }
 .printer-check-table tbody td:first-of-type {

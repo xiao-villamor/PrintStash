@@ -3,7 +3,6 @@ import { useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   activationSuggestion,
-  comparisonFor,
   designVersionsKey,
   requestedVersionNumber,
   selectedDesignVersion,
@@ -82,14 +81,9 @@ export function useDesignVersionView(
     suggested: canChange ? activationSuggestion(versions, model.active_design_version_id) : null,
     filesView: filesView ?? (multiple ? "versions" : "files"),
     setFilesView,
-    comparing: comparing !== null,
     compared: left && right ? { left, right } : null,
     compare,
     stopComparing: () => setComparing(null),
-    startComparing() {
-      const pair = selected && comparisonFor(selected, active, versions);
-      if (pair) compare(pair.reference, pair.compare);
-    },
     showVersion,
     activate,
     remove,

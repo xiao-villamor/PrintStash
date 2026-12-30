@@ -277,7 +277,7 @@ export function EntityTagsEditor({
           )}
         </div>
         <div className="space-y-2">
-          <label htmlFor="entity-tag-input" className="text-sm font-medium text-on-surface">
+          <label htmlFor="entity-tag-input" className="text-field font-medium text-on-surface">
             {uiText("Find or create tag")}
           </label>
           <Input

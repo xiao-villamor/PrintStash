@@ -1,4 +1,4 @@
-import { FolderClosed, Search, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import { Link } from "@/lib/link";
@@ -16,8 +16,6 @@ import {
   useWorkshopModels,
   useWorkshopUploadAccess,
 } from "@/features/workshop-home/reads";
-
-const actionStyle = buttonVariants({ variant: "outline", size: "sm" });
 
 /** The greeting follows the viewer's clock, as the date beside it does. */
 function greetingKey(hour: number): MessageKey {
@@ -69,23 +67,11 @@ export default function WorkshopHome() {
           <p className="mt-1 text-sm text-muted-foreground">{facts.join(" · ")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 @max-[24rem]/page:w-full @max-[24rem]/page:[&>a]:h-10 @max-[24rem]/page:[&>a]:flex-auto @max-[24rem]/page:[&>a]:px-2 @max-[24rem]/page:[&>a>svg]:hidden">
-          {!editor.editing && (
-            <>
-              <Link href={libraryHref} className={actionStyle}>
-                <FolderClosed className="size-4" aria-hidden />
-                {t("Library")}
-              </Link>
-              <Link href="/search" className={actionStyle}>
-                <Search className="size-4" aria-hidden />
-                {t("Search")}
-              </Link>
-              {canImport && (
-                <Link href="/?upload=1" className={buttonVariants({ size: "sm" })}>
-                  <Upload className="size-4" aria-hidden />
-                  {t("workshop.import")}
-                </Link>
-              )}
-            </>
+          {!editor.editing && canImport && (
+            <Link href="/?upload=1" className={buttonVariants({ size: "sm" })}>
+              <Upload className="size-4" aria-hidden />
+              {t("Upload")}
+            </Link>
           )}
           <HomeEditActions editor={editor} />
         </div>

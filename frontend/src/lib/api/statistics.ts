@@ -1,11 +1,8 @@
 import { getJson, GetJsonOptions } from "@/lib/api/request";
 import type { FailureCategory, PrintOutcomeFields, PrintStatisticsRead } from "@/types";
 
-/** The server's own rolling periods, each ending when it reads. */
-export type StatsPeriod = "7d" | "30d" | "90d" | "1y" | "all";
-
-/** What a statistics read covers: a rolling period, or bounds with `to` exclusive. */
-export type StatsWindow = { period: StatsPeriod } | { from: string; to: string };
+/** What a statistics read covers: all history, or bounds with `to` exclusive. */
+export type StatsWindow = { period: "all" } | { from: string; to: string };
 
 function windowSearch(window: StatsWindow) {
   return "period" in window
@@ -48,17 +45,19 @@ interface PrinterPrintHistory {
   has_more: boolean;
 }
 
+export type PrinterPrintHistoryJob = PrintOutcomeFields & {
+  id: number;
+  filename: string;
+  revision: PrintedRevision | null;
+  state: FinishedPrintState;
+  failure_category: FailureCategory | null;
+  error: string | null;
+  occurred_at: string;
+  cost: number | null;
+};
+
 interface PrintHistoryJobs {
-  items: (PrintOutcomeFields & {
-    id: number;
-    filename: string;
-    revision: PrintedRevision | null;
-    state: FinishedPrintState;
-    failure_category: FailureCategory | null;
-    error: string | null;
-    occurred_at: string;
-    cost: number | null;
-  })[];
+  items: PrinterPrintHistoryJob[];
   has_more: boolean;
 }
 

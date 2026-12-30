@@ -7339,6 +7339,47 @@
         "title": "CardPrintOutcome",
         "type": "object"
       },
+      "CareIntervalRead": {
+        "properties": {
+          "care": {
+            "$ref": "#/components/schemas/MaintenanceCare"
+          },
+          "print_hours": {
+            "title": "Print Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "care",
+          "print_hours"
+        ],
+        "title": "CareIntervalRead",
+        "type": "object"
+      },
+      "CareIntervalsUpdate": {
+        "additionalProperties": false,
+        "description": "The kinds of care named here change; the others keep their interval.",
+        "properties": {
+          "print_hours": {
+            "additionalProperties": {
+              "maximum": 100000.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "minProperties": 1,
+            "propertyNames": {
+              "$ref": "#/components/schemas/MaintenanceCare"
+            },
+            "title": "Print Hours",
+            "type": "object"
+          }
+        },
+        "required": [
+          "print_hours"
+        ],
+        "title": "CareIntervalsUpdate",
+        "type": "object"
+      },
       "CatalogExpenseCopy": {
         "additionalProperties": false,
         "properties": {
@@ -16018,6 +16059,38 @@
         "title": "FleetAttentionRead",
         "type": "object"
       },
+      "FleetCareRead": {
+        "properties": {
+          "intervals": {
+            "items": {
+              "$ref": "#/components/schemas/CareIntervalRead"
+            },
+            "title": "Intervals",
+            "type": "array"
+          },
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/MaintenanceWindowRead"
+            },
+            "title": "Planned",
+            "type": "array"
+          },
+          "printers": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterCaresRead"
+            },
+            "title": "Printers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "intervals",
+          "printers",
+          "planned"
+        ],
+        "title": "FleetCareRead",
+        "type": "object"
+      },
       "FleetHistory": {
         "properties": {
           "ends_at": {
@@ -22487,6 +22560,16 @@
         "title": "LotVersion",
         "type": "object"
       },
+      "MaintenanceCare": {
+        "description": "The kinds of care PrintStash counts print hours for.\n\nA maintenance record belongs to one of them when its category is this value.",
+        "enum": [
+          "lubrication",
+          "belts",
+          "nozzle"
+        ],
+        "title": "MaintenanceCare",
+        "type": "string"
+      },
       "MaintenanceLogCreate": {
         "additionalProperties": false,
         "properties": {
@@ -22583,8 +22666,15 @@
             "type": "integer"
           },
           "note": {
-            "title": "Note",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "performed_at": {
             "format": "date-time",
@@ -22606,7 +22696,6 @@
           "printer_id",
           "performed_at",
           "category",
-          "note",
           "created_at",
           "updated_at"
         ],
@@ -34260,6 +34349,56 @@
         "title": "PrinterCapabilities",
         "type": "object"
       },
+      "PrinterCareRead": {
+        "properties": {
+          "care": {
+            "$ref": "#/components/schemas/MaintenanceCare"
+          },
+          "last_done_at": {
+            "format": "date-time",
+            "title": "Last Done At",
+            "type": "string"
+          },
+          "print_hours_since": {
+            "title": "Print Hours Since",
+            "type": "number"
+          }
+        },
+        "required": [
+          "care",
+          "last_done_at",
+          "print_hours_since"
+        ],
+        "title": "PrinterCareRead",
+        "type": "object"
+      },
+      "PrinterCaresRead": {
+        "properties": {
+          "cares": {
+            "description": "A kind of care nobody has recorded on the printer is left out.",
+            "items": {
+              "$ref": "#/components/schemas/PrinterCareRead"
+            },
+            "title": "Cares",
+            "type": "array"
+          },
+          "print_hours": {
+            "title": "Print Hours",
+            "type": "number"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "printer_id",
+          "print_hours",
+          "cares"
+        ],
+        "title": "PrinterCaresRead",
+        "type": "object"
+      },
       "PrinterConfigFile": {
         "properties": {
           "content": {
@@ -42260,6 +42399,74 @@
         ],
         "title": "SeriesTier",
         "type": "string"
+      },
+      "ServiceCreate": {
+        "additionalProperties": false,
+        "description": "One visit to a printer, which may cover several kinds of care.",
+        "properties": {
+          "done": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Done",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "performed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Performed At"
+          }
+        },
+        "required": [
+          "done"
+        ],
+        "title": "ServiceCreate",
+        "type": "object"
+      },
+      "ServicePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MaintenanceLogRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ServicePage",
+        "type": "object"
       },
       "SetLight": {
         "additionalProperties": false,
@@ -65306,6 +65513,163 @@
         ]
       }
     },
+    "/api/v1/fleet/maintenance": {
+      "get": {
+        "operationId": "get_fleet_care_api_v1_fleet_maintenance_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetCareRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Fleet Care",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/maintenance/intervals": {
+      "patch": {
+        "description": "Set the print hours between two rounds of each kind of care, on every printer.",
+        "operationId": "patch_intervals_api_v1_fleet_maintenance_intervals_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CareIntervalsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CareIntervalRead"
+                  },
+                  "title": "Response Patch Intervals Api V1 Fleet Maintenance Intervals Patch",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Patch Intervals",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/maintenance/services": {
+      "get": {
+        "operationId": "get_services_api_v1_fleet_maintenance_services_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Services",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/api/v1/fleet/models/{model_id}/print-options": {
       "get": {
         "operationId": "get_print_options_api_v1_fleet_models__model_id__print_options_get",
@@ -65941,6 +66305,68 @@
           }
         ],
         "summary": "Patch Printer Routing",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/printers/{printer_id}/services": {
+      "post": {
+        "description": "Record one visit to a printer as one entry for each kind of care.",
+        "operationId": "post_service_api_v1_fleet_printers__printer_id__services_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MaintenanceLogRead"
+                  },
+                  "title": "Response Post Service Api V1 Fleet Printers  Printer Id  Services Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Post Service",
         "tags": [
           "fleet"
         ]

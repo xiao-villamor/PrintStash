@@ -348,7 +348,7 @@ describe("CostLotsPanel", () => {
       accepted_units: 4,
     });
     await app.preview();
-    expect(headline("Cost per accepted piece")).toHaveTextContent("2.35 EUR");
+    expect(headline("Cost per accepted piece")).toHaveTextContent("€2.35");
     expect(screen.getByRole("row", { name: /^Bag/ })).toHaveTextContent(/0\.40$/);
     expect(screen.getByRole("button", { name: "Close lot" })).toBeDisabled();
     await app.user.click(
@@ -401,7 +401,7 @@ describe("CostLotsPanel", () => {
     await app.preview();
     // A loss has no cost per piece: the whole lot cost reads as the loss.
     expect(screen.queryByTitle("Cost per accepted piece")).toBeNull();
-    expect(headline("Loss")).toHaveTextContent("8.00 EUR");
+    expect(headline("Loss")).toHaveTextContent("€8.00");
     await app.user.click(screen.getByRole("button", { name: "Close as loss" }));
     await app.user.click(
       within(screen.getByRole("dialog", { name: "Close as loss" })).getByRole("button", {
@@ -526,7 +526,7 @@ describe("CostLotsPanel", () => {
     });
     await app.open();
     await app.preview();
-    expect(headline("Known cost so far")).toHaveTextContent("0.00 EUR");
+    expect(headline("Known cost so far")).toHaveTextContent("€0.00");
     // The print's own step names the missing cost and where to set it.
     expect(screen.getByText("1 print has no electricity cost.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Set an electricity tariff" })).toBeVisible();

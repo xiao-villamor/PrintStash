@@ -1,8 +1,19 @@
 /** Multipart groupings link existing Models without taking ownership of their files. */
 import type { ModelPageRead, MultipartModelRead } from "../../src/types";
 import { collapseNavigationSidebar, openModelPage } from "./util";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
 import { createCollectionViaVault, modelCard, uploadModel } from "./util";
+
+async function createSetFrom(page: Page, name: string, model: string) {
+  await page.getByRole("button", { name: "New multipart set" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New multipart set", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("textbox", { name: "Search existing models" }).fill(model);
+  await dialog.getByRole("button", { name: model, exact: true }).click();
+  await dialog.getByRole("button", { name: "Create multipart set" }).click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+}
 
 test.describe("multipart models", () => {
   test("finds a multipart set by a tag saved from the UI", async ({ page }) => {
@@ -88,17 +99,8 @@ test.describe("multipart models", () => {
     await uploadModel(page, long, { mesh: true, gcode: true });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "New multipart set" }).first().click();
-    await page.getByLabel("Name", { exact: true }).fill(group);
-    await page.getByRole("button", { name: "Create multipart set" }).click();
-
-    await page.getByRole("button", { name: "Add a part" }).click();
-    await page
-      .getByRole("dialog", { name: "Choose existing models" })
-      .getByRole("textbox", { name: "Search existing models" })
-      .fill(base);
-    await page.getByRole("button", { name: new RegExp(base) }).click();
-    await page.getByRole("button", { name: "Add parts (1)" }).click();
+    await createSetFrom(page, group, base);
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
     await page.getByRole("button", { name: "Add another part" }).click();
     await page
       .getByRole("dialog", { name: "Choose existing models" })
@@ -282,18 +284,7 @@ test.describe("multipart models", () => {
     await expect(page.getByRole("link", { name: new RegExp(base) })).toBeVisible();
 
     await page.goto("/?type=all");
-    await page.getByRole("button", { name: "New multipart set" }).first().click();
-    await page.getByLabel("Name", { exact: true }).fill(secondGroup);
-    await page.getByRole("button", { name: "Create multipart set" }).click();
-    await page.getByRole("button", { name: "Add a part" }).click();
-    await page
-      .getByRole("dialog", { name: "Choose existing models" })
-      .getByRole("textbox", { name: "Search existing models" })
-      .fill(base);
-    await page.getByRole("button", { name: new RegExp(base) }).click();
-    await page.getByRole("button", { name: "Add parts (1)" }).click();
-    await page.getByRole("button", { name: "Save changes" }).click();
-    await expect(page.getByText("Changes saved")).toBeVisible();
+    await createSetFrom(page, secondGroup, base);
 
     await page.goto("/?type=all");
     await expect(modelCard(page, base)).toHaveCount(1);
@@ -339,20 +330,21 @@ test.describe("multipart models", () => {
     const group = `kit-${stamp}`;
 
     await createCollectionViaVault(page, folder);
+    const starter = `starter-${stamp}`;
+    await uploadModel(page, starter);
     await uploadModel(page, first, { collection: folder });
     await uploadModel(page, second, { collection: folder });
     await page.goto("/");
-    await page.getByRole("button", { name: "New multipart set" }).first().click();
-    await page.getByLabel("Name", { exact: true }).fill(group);
-    await page.getByRole("button", { name: "Create multipart set" }).click();
-    await page.getByRole("button", { name: "Add a part" }).click();
+    await createSetFrom(page, group, starter);
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
+    await page.getByRole("button", { name: "Add another part" }).click();
     const picker = page.getByRole("dialog", { name: "Choose existing models" });
     await picker.getByRole("button", { name: folder, exact: true }).click();
     await picker.getByRole("button", { name: new RegExp(first) }).click();
     await picker.getByRole("textbox", { name: "Search existing models" }).fill(second);
     await picker.getByRole("button", { name: new RegExp(second) }).click();
     await picker.getByRole("button", { name: "Add parts (2)" }).click();
-    await expect(page.getByLabel("Part name", { exact: true })).toHaveCount(2);
+    await expect(page.getByLabel("Part name", { exact: true })).toHaveCount(3);
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Changes saved")).toBeVisible();
     await page.reload();

@@ -136,7 +136,7 @@ test.describe("Pixel 9", () => {
     await expect(account).toBeInViewport({ ratio: 1 });
     await expect(logout).toBeHidden();
     await account.press("Enter");
-    await expect(page.getByRole("menuitem", { name: "Statistics" })).toBeFocused();
+    await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeFocused();
     await page.setViewportSize(PIXEL_9.viewport);
     await expect(more).toBeFocused();
     await expect(logout).toBeHidden();
@@ -268,7 +268,7 @@ test.describe("Workspace navigation", () => {
     await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Home", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await page.getByRole("main").getByRole("link", { name: "Search", exact: true }).first().click();
+    await page.goto("/search");
     await expect(page.getByRole("searchbox", { name: "Search library" })).toBeInViewport();
     const library = nav.getByRole("link", { name: "Library", exact: true });
     await expect(library).toHaveAttribute("aria-current", "page");
@@ -296,14 +296,20 @@ test.describe("Workspace navigation", () => {
         await page.setViewportSize({ width, height });
         const measurements = await nav.evaluate((el) => {
           const bar = el.getBoundingClientRect();
+          let previous = bar.left;
           return [...el.querySelectorAll("a, button")].map((control, index) => {
             const label = control.querySelector(":scope > span:last-child")!;
             const icon = control.querySelector("svg")!.getBoundingClientRect();
+            const words = document.createRange();
+            words.selectNodeContents(label);
+            const { left, right } = words.getBoundingClientRect();
+            const readable = left - previous >= (index === 0 ? 0 : 2) && right <= bar.right;
+            previous = right;
             return {
               centered:
                 Math.abs(icon.x + icon.width / 2 - bar.x - (bar.width * (index + 0.5)) / 5) < 1,
               singleLine: label.scrollHeight <= parseFloat(getComputedStyle(label).lineHeight) + 1,
-              readable: label.scrollWidth <= control.clientWidth - 2,
+              readable,
               touch: control.clientWidth >= 44 && control.clientHeight >= 44,
             };
           });
@@ -334,17 +340,13 @@ test.describe("Workspace navigation", () => {
     );
   });
 
-  test("keeps Spanish Home shortcuts together on a small phone", async ({ page }) => {
+  test("opens the Spanish upload from Home on a small phone", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
     await page.goto("/home");
-    const actions = page.getByRole("main").locator("header").first().getByRole("link");
-    await expect(actions).toHaveCount(3);
-    await page.evaluate(() => document.fonts.ready);
-    const positions = await actions.evaluateAll((elements) =>
-      elements.map((el) => el.getBoundingClientRect().top),
-    );
-    expect(new Set(positions).size).toBe(1);
-    await actions.getByText("Importar").click();
+    const upload = page.getByRole("main").locator("header").first().getByRole("link");
+    await expect(upload).toHaveText("Subir");
+    await expect(upload).toBeInViewport({ ratio: 1 });
+    await upload.click();
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
@@ -662,7 +664,7 @@ test.describe("Workshop summaries", () => {
     await page.goto("/home");
     const cost = page
       .getByRole("region", { name: "Last 30 days" })
-      .getByText("Total cost", { exact: true });
+      .getByText("Filament cost", { exact: true });
     await expect(cost).toBeVisible();
     const summary = page.getByRole("region", { name: "Period summary" });
     expect(await summary.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(
@@ -735,7 +737,7 @@ test.describe("with the tablet tree open", () => {
     if ((await tree.getAttribute("aria-expanded")) === "false") await tree.click();
     const panel = page.getByRole("region", { name: "Mantenimiento", exact: true });
     const routing = panel.getByRole("heading", { name: "Enrutamiento" });
-    const status = panel.getByText(/Acepta trabajos programados/);
+    const status = panel.getByText("Acepta impresiones de la cola");
     await expect(status).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     for (const width of [1024, 1180, 768, 320]) {
@@ -747,7 +749,7 @@ test.describe("with the tablet tree open", () => {
           (el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
         ),
       ).toBeLessThan(3.1);
-      for (const name of ["Establecer como predeterminada", "Drenaje suave"]) {
+      for (const name of ["Establecer como predeterminada", "Detener trabajos nuevos"]) {
         const action = panel.getByRole("button", { name });
         await action.scrollIntoViewIfNeeded();
         await expect(action).toBeInViewport({ ratio: 1 });

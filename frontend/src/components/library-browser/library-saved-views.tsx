@@ -60,8 +60,8 @@ export function SaveLibraryViewDialog({ draft }: { draft: LibrarySavedViews["dra
           void draft.save();
         }}
       >
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-foreground">{uiText("View name")}</span>
+        <label className="field-label">
+          <span>{uiText("View name")}</span>
           <Input
             ref={nameInput}
             value={draft.name}

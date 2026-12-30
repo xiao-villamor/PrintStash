@@ -1,5 +1,4 @@
 import type { QueueAdvice } from "@/lib/api/fleet";
-import { formatDuration } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 
@@ -28,18 +27,5 @@ export function QueueHistoryAdvice({
         {uiText("View print history")}
       </Link>
     </div>
-  );
-}
-
-export function QueueCorrectedEstimate({
-  estimate,
-}: {
-  estimate: NonNullable<QueueAdvice["estimate"]>;
-}) {
-  return (
-    <>
-      {formatDuration(estimate.corrected_seconds)}{" "}
-      <span className="text-muted-foreground">{uiText("(corrected)")}</span>
-    </>
   );
 }

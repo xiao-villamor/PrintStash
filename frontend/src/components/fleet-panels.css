@@ -19,19 +19,6 @@
   font-size: 13px;
   color: var(--foreground);
 }
-.fleet-list-panel {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-popover);
-  overflow: hidden;
-  background: var(--card);
-}
-.fleet-list-panel > h2 {
-  margin: 0;
-  border-bottom: 1px solid var(--border);
-  padding: 16px 20px;
-  font-size: 16px;
-  font-weight: 600;
-}
 .fleet-plain-row {
   display: flex;
   flex-wrap: wrap;
@@ -187,21 +174,31 @@
 
 .farm-routing-state {
   display: inline-block;
-  border-inline-start: 3px solid var(--muted-foreground);
-  padding-inline-start: 8px;
+  position: relative;
+  padding-inline-start: 16px;
 }
 .farm-routing-state::first-letter {
   text-transform: uppercase;
 }
-.farm-routing-state[data-state="ready"] {
-  border-color: var(--success);
+.farm-routing-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  position: absolute;
+  inset-block-start: 0.45em;
+  inset-inline-start: 0;
+  background: var(--muted-foreground);
 }
-.farm-routing-state[data-state="printing"] {
-  border-color: var(--primary);
+.farm-routing-state[data-state="ready"]::before {
+  background: var(--success);
 }
-.farm-routing-state[data-state="held"],
-.farm-routing-state[data-state="paused"] {
-  border-color: var(--warning);
+.farm-routing-state[data-state="printing"]::before {
+  background: var(--primary);
+}
+.farm-routing-state[data-state="held"]::before,
+.farm-routing-state[data-state="paused"]::before {
+  background: var(--warning);
 }
 .farm-dispatch-board td > button {
   display: block;

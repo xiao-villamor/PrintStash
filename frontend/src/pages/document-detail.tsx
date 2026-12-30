@@ -623,7 +623,7 @@ export default function DocumentDetailPage({
                     aria-label={uiText("Markdown source")}
                   >
                     <div className="flex items-center gap-2 border-b border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground">
-                      <FileText className="size-3.5" aria-hidden />
+                      <FileText className="size-4" aria-hidden />
                       {uiText("Markdown source")}
                     </div>
                     <textarea
@@ -656,7 +656,7 @@ export default function DocumentDetailPage({
                     className="hidden min-h-0 min-w-0 flex-col border-s border-border bg-card @min-[60rem]/document:flex"
                   >
                     <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
-                      <Eye className="size-3.5" aria-hidden />
+                      <Eye className="size-4" aria-hidden />
                       {uiText("Live preview")}
                     </div>
                     <div className="min-h-0 flex-1 overflow-auto px-5 py-4 sm:px-6">
@@ -673,7 +673,7 @@ export default function DocumentDetailPage({
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-surface-container-low px-4 py-2 text-xs text-muted-foreground">
                   {uploading ? (
                     <span className="flex items-center gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       {uiText(" Uploading image…")}
                     </span>
                   ) : (

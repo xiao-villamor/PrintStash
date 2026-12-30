@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from threading import Barrier
@@ -18,7 +18,7 @@ from sqlalchemy import event, inspect
 from sqlmodel import Session, col, create_engine, select
 
 from app.core.config import _overlay, settings
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
     FailureCategory,
@@ -512,8 +512,34 @@ class TestPrinterHubMarkStatus:
 
         db_session.refresh(printer)
         assert (printer.status, printer.last_error) == (status, error)
-        assert printer.last_seen_at == received
         assert printer.updated_at == received
+
+    @pytest.mark.parametrize(
+        ("status", "error", "answered"),
+        [
+            pytest.param(PrinterStatus.READY, None, True, id="ready"),
+            pytest.param(PrinterStatus.PRINTING, None, True, id="printing"),
+            pytest.param(PrinterStatus.PAUSED, None, True, id="paused"),
+            pytest.param(PrinterStatus.ERROR, None, True, id="reported-error"),
+            pytest.param(PrinterStatus.ERROR, "auth: no", False, id="setup-error"),
+            pytest.param(PrinterStatus.OFFLINE, "refused", False, id="offline"),
+            pytest.param(PrinterStatus.UNKNOWN, None, False, id="unknown"),
+        ],
+    )
+    def test_keeps_the_last_contact_when_the_printer_did_not_answer(
+        self, hub, db_session: Session, monkeypatch, status, error, answered
+    ) -> None:
+        contact = datetime(2026, 1, 1, tzinfo=UTC)
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, last_seen_at=contact
+        )
+        received = contact + timedelta(hours=2)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, status, error)
+
+        db_session.refresh(printer)
+        assert ensure_utc(printer.last_seen_at) == (received if answered else contact)
 
     def test_ignores_status_for_a_retired_printer(
         self, hub, db_session: Session

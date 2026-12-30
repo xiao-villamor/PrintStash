@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  aFleetCare,
   aLibrarySelectionPage,
   aVaultConfig,
   aPrinter,
   aRevision,
+  printerCares,
 } from "../../src/test-support/factories";
 import { NO_PREVIEWS } from "../../src/types/previews";
 import type { CompatibilityRead, VaultConfigUpdate, PrinterUpdate } from "../../src/types";
@@ -2005,6 +2007,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         file_id: 2,
         remote_filename: "subtask-9",
         source: "external",
+        is_print: true,
         external_display_name: "Bambu project label",
         artifact_evidence: "project_archived",
         reproducibility_level: "exact",
@@ -2054,6 +2057,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         file_id: 2,
         remote_filename: "cache/partial.gcode",
         source: "external",
+        is_print: true,
         external_display_name: "Partial Bambu plate",
         artifact_evidence: "capture_failed",
         reproducibility_level: "metadata",
@@ -2101,6 +2105,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         file_id: 2,
         remote_filename: "cache/basic.gcode",
         source: "external",
+        is_print: true,
         external_display_name: "Basic external print",
         artifact_evidence: "metadata_only",
         reproducibility_level: "basic",
@@ -2223,6 +2228,26 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/telegram/bot") {
+    sendJson(res, { bot: null });
+    return;
+  }
+  if (url.pathname === "/api/v1/telegram/me") {
+    sendJson(res, { bot_username: null, linked_at: null });
+    return;
+  }
+  if (/^\/api\/v1\/fleet\/printers\/\d+\/maintenance-(log|windows)$/.test(url.pathname)) {
+    sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/maintenance") {
+    sendJson(res, aFleetCare({ printers: [printerCares(printer.id, {})] }));
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/maintenance/services") {
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/fleet/compatibility" && req.method === "POST") {
     let body = "";
     req.on("data", (chunk: string) => {
@@ -2331,6 +2356,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, { supported: false });
     return;
   }
+  if (url.pathname === "/api/v1/printers/3/bed-label") {
+    sendJson(res, null);
+    return;
+  }
   if (url.pathname === "/api/v1/printers/3/bed-mesh") {
     sendJson(res, { state: "unconfigured" });
     return;
@@ -2398,6 +2427,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         state: "completed",
         progress: 100,
         source: "vault",
+        is_print: true,
         external_display_name: null,
         artifact_evidence: "vault",
         reproducibility_level: "exact",
@@ -2443,6 +2473,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         state: "failed",
         progress: 0.2,
         source: "external",
+        is_print: true,
         external_display_name: "Partial Bambu plate",
         external_task_id: "task-43",
         external_subtask_id: "subtask-10",
@@ -2497,6 +2528,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         state: "completed",
         progress: 1,
         source: "external",
+        is_print: true,
         external_display_name: "Basic external print",
         artifact_evidence: "metadata_only",
         reproducibility_level: "basic",

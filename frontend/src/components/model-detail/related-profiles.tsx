@@ -65,7 +65,7 @@ function ProfileCard({
         ).map(([label, value]) => (
           <div key={label} className="min-w-0 space-y-0.5 px-4 py-2.5">
             <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="wrap-anywhere text-[15px] font-medium tabular-nums">{value}</dd>
+            <dd className="wrap-anywhere text-sm font-medium tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>

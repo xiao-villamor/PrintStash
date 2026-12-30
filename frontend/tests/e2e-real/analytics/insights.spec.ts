@@ -81,7 +81,8 @@ test.describe("Print insights", () => {
         reference,
         Array.from({ length: 30 }, () => "completed"),
       );
-      const segmentTitle = "Material · PLA";
+      const segmentLabel = "Material · PLA";
+      const segmentTitle = "With PLA";
       const readFindings = async () => {
         const response = await page.request.get(`/api/v1/analytics/insights?printer_id=${target}`);
         expect(response.ok()).toBe(true);
@@ -94,7 +95,7 @@ test.describe("Print insights", () => {
             finding.model_name === name,
         );
         const segmentFinding = findings.find(
-          (finding) => finding.kind === "segment_failure" && finding.label === segmentTitle,
+          (finding) => finding.kind === "segment_failure" && finding.label === segmentLabel,
         );
         if (!modelFinding || !segmentFinding) throw new Error("Missing model or PLA finding");
         return { modelFinding, segmentFinding };
@@ -131,14 +132,17 @@ test.describe("Print insights", () => {
         await Promise.all([
           dailySeries(modelFinding.id),
           dailySeries(segmentFinding.id),
-          page.goto(`/statistics?tab=insights&insight=printer:${target}`),
+          (async () => {
+            await page.goto(`/statistics?tab=insights&insight=printer:${target}`);
+            await segmentRow.getByRole("button", { name: segmentTitle, exact: true }).click();
+            await modelRow.getByRole("button", { name: modelTitle, exact: true }).click();
+          })(),
         ]);
-        const header = modelRow.getByRole("rowheader");
-        await expect(header).toContainText("On this printer: 100% failed (30 of 30)");
-        await expect(header).toContainText("On other printers: 0% failed (0 of 30)");
-        const series = { name: "Share of matching prints by day (UTC)", exact: true };
-        await expect(modelRow.getByRole("img", series)).toBeVisible();
-        await expect(segmentRow.getByRole("img", series)).toBeVisible();
+        await expect(modelRow).toContainText("100% 30 of 30 failed");
+        await expect(modelRow).toContainText("0% 0 of 30 failed");
+        await expect(
+          page.getByRole("application", { name: `${modelTitle}, day by day` }),
+        ).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath("insight-series.png") });
       });
 

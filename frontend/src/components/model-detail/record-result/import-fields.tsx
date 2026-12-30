@@ -23,9 +23,9 @@ function ImportResults({ results }: { results: NonNullable<HistoryImport["result
           className="flex items-center gap-2 text-xs"
         >
           {run.imported ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
+            <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
           ) : (
-            <XCircle className="h-3.5 w-3.5 text-on-surface-variant shrink-0" />
+            <XCircle className="h-4 w-4 text-on-surface-variant shrink-0" />
           )}
           <span className={run.imported ? "text-on-surface" : "text-on-surface-variant"}>
             {run.filename}

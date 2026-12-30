@@ -125,7 +125,10 @@ export async function signInUser(
       if (answer.status() !== 429) break;
       await pause(TOO_MANY_MS);
     }
-    await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Navigation", exact: true })
+      .getByRole("link", { name: "Library", exact: true })
+      .click();
     await button(page, "Upload").first().waitFor();
   };
   const signOut = async (page: Page) => {

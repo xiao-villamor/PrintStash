@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { SettingsCard, SettingsEmptyRow, SettingsStatus } from "@/components/settings-card";
 import { formatDate } from "@/components/settings/settings-format";
@@ -38,7 +38,7 @@ function BotFatherLink({ text }: { text: TelegramText }) {
     <Button asChild variant="outline" size="sm">
       <a href={BOTFATHER_URL} target="_blank" rel="noopener noreferrer">
         {text("botfather")}
-        <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
+        <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
       </a>
     </Button>
   );

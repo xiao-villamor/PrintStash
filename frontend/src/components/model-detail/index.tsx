@@ -113,6 +113,7 @@ import {
   normalizeRecommendedGcodeFiles,
   plateLabel,
 } from "./presentation";
+import { PrintSectionNav } from "./print-section-nav";
 import { PrintHistorySection } from "./print-history-section";
 import { ProductionCosting } from "./production-costing";
 import { RevisionsTab } from "./revisions-tab";
@@ -143,7 +144,7 @@ const compareBackLabel = {
   settings: "Back to print settings",
 } as const;
 
-const ViewerFallback = <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />;
+const ViewerFallback = <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />;
 
 // The resizable sidebar publishes its width as a custom property so the
 // `md:[width:var(--detail-sidebar-width)]` class can pick it up on desktop only.
@@ -157,7 +158,6 @@ declare module "react" {
 
 const DETAIL_SIDEBAR_STORAGE_KEY = "ps-model-detail-inspector-preferred-width";
 const DETAIL_PRIMARY_TABS = ["overview", "files", "documentation", "revisions", "history"] as const;
-const PRINT_DETAIL_SECTIONS = ["revisions", "settings", "costing"] as const;
 const DETAIL_SIDEBAR_MIN_WIDTH = 400;
 const DETAIL_SIDEBAR_MAX_WIDTH = 1100;
 
@@ -872,8 +872,8 @@ function ModelDetailPresentation({
                         aria-hidden
                         className={
                           model.starred
-                            ? "size-4.5 fill-primary text-primary"
-                            : "size-4.5 text-muted-foreground"
+                            ? "size-4 fill-primary text-primary"
+                            : "size-4 text-muted-foreground"
                         }
                       />
                     </Button>
@@ -1119,7 +1119,7 @@ function ModelDetailPresentation({
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-2 text-on-surface-variant">
-                    <FileText className="h-20 w-20 opacity-20" />
+                    <FileText className="h-5 w-5 opacity-20" />
                     {sourceFiles.some((file) => file.file_type === "dxf") && (
                       <span>
                         {uiText(
@@ -1220,7 +1220,7 @@ function ModelDetailPresentation({
           <div
             data-testid="model-detail-sidebar"
             style={{ "--detail-sidebar-width": `${detailSidebarWidth}px` }}
-            className="model-detail-inspector relative flex min-h-0 w-full shrink-0 flex-col rounded-lg border border-outline-variant bg-surface-container-lowest md:[width:var(--detail-sidebar-width)]"
+            className="model-detail-inspector relative flex min-h-0 w-full shrink-0 flex-col rounded-lg border border-outline-variant bg-card md:[width:var(--detail-sidebar-width)]"
           >
             <div
               role="separator"
@@ -1251,7 +1251,7 @@ function ModelDetailPresentation({
             </div>
 
             <div className="model-detail-tabs shrink-0">
-              <div className="border-b border-border-strong py-2">
+              <div className="py-2">
                 <TabBar
                   tabs={tabItems}
                   active={activePrimary}
@@ -1268,34 +1268,14 @@ function ModelDetailPresentation({
             </div>
             {activePrimary === "revisions" && (
               <div className="model-detail-print-tabs shrink-0">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
-                  <nav
-                    aria-label={uiText("modelDetail.printSections")}
-                    className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-card p-0.75"
-                  >
-                    {PRINT_DETAIL_SECTIONS.map((section) => (
-                      <Button
-                        key={section}
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-current={section === activeTab ? "page" : undefined}
-                        className={
-                          section === activeTab
-                            ? " bg-foreground/12 px-2.5 text-foreground"
-                            : " px-2.5 text-muted-foreground"
-                        }
-                        onClick={() => {
-                          setCompareOrigin(null);
-                          openSection(section);
-                        }}
-                      >
-                        {section === "revisions"
-                          ? uiText("Revisions")
-                          : modelDetailSectionLabel(section)}
-                      </Button>
-                    ))}
-                  </nav>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-border pt-1">
+                  <PrintSectionNav
+                    active={activeTab}
+                    onOpen={(section) => {
+                      setCompareOrigin(null);
+                      openSection(section);
+                    }}
+                  />
                   {hasGcode && canViewPrinters && (
                     <RevisionDeliveryActions
                       className="ms-auto shrink-0"

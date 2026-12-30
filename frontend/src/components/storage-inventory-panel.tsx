@@ -12,7 +12,6 @@ import {
   HardDrive,
   Images,
   Info,
-  TrendingUp,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -404,12 +403,9 @@ export function StorageInventoryPanel() {
           )}
           {current.locations.length > 0 && (
             <section aria-labelledby="storage-by-place-title" className="border-b py-4">
-              <div className="flex items-center gap-2">
-                <HardDrive className="h-4 w-4 text-muted-foreground" aria-hidden />
-                <h3 id="storage-by-place-title" className="text-sm font-semibold">
-                  {t("Where your files live")}
-                </h3>
-              </div>
+              <h3 id="storage-by-place-title" className="text-sm font-semibold">
+                {t("Where your files live")}
+              </h3>
               <PlacesSplit
                 here={bytesByWhere(current.locations).here}
                 remote={bytesByWhere(current.locations).remote}
@@ -424,10 +420,7 @@ export function StorageInventoryPanel() {
                     <li key={place.library_id ?? "vault"}>
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <span className="flex min-w-0 items-center gap-2">
-                          <Icon
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden
-                          />
+                          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                           <span className="truncate font-medium">
                             {place.kind === "vault" ? t("Vault") : place.label}
                           </span>
@@ -460,7 +453,7 @@ export function StorageInventoryPanel() {
                         />
                       </span>
                       {place.kind === "library" && (
-                        <p className="mt-1 text-2xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-muted-foreground">
                           {t("{count} files read in place", { count: place.count })}
                         </p>
                       )}
@@ -482,12 +475,9 @@ export function StorageInventoryPanel() {
               aria-labelledby="storage-by-purpose-title"
               className="min-w-0 border-b py-4 @min-[42rem]:border-b-0 @min-[42rem]:border-r @min-[42rem]:pe-6"
             >
-              <div className="flex items-center gap-2">
-                <Box className="h-4 w-4 text-muted-foreground" aria-hidden />
-                <h3 id="storage-by-purpose-title" className="text-sm font-semibold">
-                  {t("What uses space")}
-                </h3>
-              </div>
+              <h3 id="storage-by-purpose-title" className="text-sm font-semibold">
+                {t("What uses space")}
+              </h3>
               {visibleGroups.length ? (
                 <div className="mt-4 space-y-3">
                   {visibleGroups.map((group) => (
@@ -495,7 +485,7 @@ export function StorageInventoryPanel() {
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <span className="flex min-w-0 items-center gap-2">
                           <group.Icon
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
                             aria-hidden
                           />
                           <span className="truncate">{group.label}</span>
@@ -530,12 +520,9 @@ export function StorageInventoryPanel() {
               aria-labelledby="storage-history-title"
               className="min-w-0 py-4 @min-[42rem]:ps-6"
             >
-              <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-muted-foreground" aria-hidden />
-                <h3 id="storage-history-title" className="text-sm font-semibold">
-                  {t("Storage over time")}
-                </h3>
-              </div>
+              <h3 id="storage-history-title" className="text-sm font-semibold">
+                {t("Storage over time")}
+              </h3>
               {samples.length > 1 && firstSample && lastSample ? (
                 <div className="mt-4">
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">

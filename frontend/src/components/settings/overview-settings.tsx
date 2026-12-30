@@ -8,7 +8,7 @@ import {
   Download,
   Files,
   HardDrive,
-  RotateCw,
+  Power,
   Upload,
 } from "lucide-react";
 import { ImportCopyWarning } from "@/components/import-copy-warning";
@@ -92,7 +92,7 @@ function VaultTotals({ stats }: { stats: VaultStatsRead | null }) {
         >
           <p className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
             {item.label}
-            <item.icon className="hidden h-3.5 w-3.5 shrink-0 @min-[20rem]:block" aria-hidden />
+            <item.icon className="hidden h-4 w-4 shrink-0 @min-[20rem]:block" aria-hidden />
           </p>
           <p className="mt-1 break-words text-2xl font-semibold text-foreground">{item.value}</p>
           <p className="mt-1 text-xs text-muted-foreground">{item.desc}</p>
@@ -216,7 +216,7 @@ function SystemFactsCard({
       action={
         admin && health?.capabilities?.restart ? (
           <Button variant="outline" size="sm" onClick={onRestart}>
-            <RotateCw className="size-3.5" aria-hidden />
+            <Power className="size-4" aria-hidden />
             {t("settings.restartAction")}
           </Button>
         ) : undefined
@@ -226,9 +226,11 @@ function SystemFactsCard({
         {admin && (
           <>
             <Fact label="PrintStash">
-              <span className="font-mono text-field">
-                {health ? health.version : uiText("Loading…")}
-              </span>
+              {health ? (
+                <span className="font-mono text-field">{health.version}</span>
+              ) : (
+                uiText("Loading…")
+              )}
             </Fact>
             <Fact label={uiText("Database")}>{databaseStatus(health)}</Fact>
           </>
@@ -381,7 +383,7 @@ function LibraryTransferCard({
               disabled={archiveBusy !== null}
               onClick={() => picker.current?.click()}
             >
-              <Upload className="size-3.5" aria-hidden />
+              <Upload className="size-4" aria-hidden />
               {uiText("Import")}
             </Button>
           </>
@@ -394,7 +396,7 @@ function LibraryTransferCard({
           aria-label={uiText("Export full library")}
           onClick={() => void exportArchive()}
         >
-          <Download className="size-3.5" aria-hidden />
+          <Download className="size-4" aria-hidden />
           {uiText("Export")}
         </Button>
       </TransferRow>
@@ -418,7 +420,7 @@ function LibraryTransferCard({
             disabled={exporting !== null}
             onClick={() => void exportData(format)}
           >
-            <Download className="size-3.5" aria-hidden />
+            <Download className="size-4" aria-hidden />
             {label}
           </Button>
         ))}

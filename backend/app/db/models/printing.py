@@ -957,7 +957,7 @@ class PrinterMaintenanceLog(SQLModel, table=True):
     printer_id: int = Field(foreign_key="printers.id", index=True)
     performed_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
     category: str = Field(max_length=64, index=True)
-    note: str = Field(max_length=4096)
+    note: Optional[str] = Field(default=None, max_length=4096)
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
     deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)

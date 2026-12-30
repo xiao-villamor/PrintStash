@@ -1,7 +1,7 @@
 """save a timelapse per print attempt
 
 Revision ID: a201a28b6c2d
-Revises: 481f3aa1c441
+Revises: 717fedfefed1
 Create Date: 2026-12-30 07:28:29.208342
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a201a28b6c2d"
-down_revision: Union[str, Sequence[str], None] = "481f3aa1c441"
+down_revision: Union[str, Sequence[str], None] = "717fedfefed1"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

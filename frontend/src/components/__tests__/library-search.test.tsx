@@ -17,7 +17,7 @@ function Location() {
     </output>
   );
 }
-function searchBox(options: RenderAppOptions = {}, placement: "header" | "sidebar" = "header") {
+function searchBox(options: RenderAppOptions = {}, placement: "page" | "sidebar" = "page") {
   return renderApp(
     <>
       <LibrarySearch placement={placement} />

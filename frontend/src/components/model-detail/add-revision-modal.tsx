@@ -16,7 +16,7 @@ import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { formatBytes } from "@/lib/format";
 import type { ModelLibrarySource, ModelRead } from "@/types";
-import { ChoiceField } from "./choice-field";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -188,7 +188,9 @@ export function AddGcodeRevisionModal({
           />
 
           <div className="space-y-1.5">
-            <span className="text-sm font-medium text-foreground">{uiText("G-code file")}</span>
+            <span className="block text-field font-medium text-foreground">
+              {uiText("G-code file")}
+            </span>
             {file ? (
               <div
                 onDragEnter={(event) => {
@@ -208,7 +210,7 @@ export function AddGcodeRevisionModal({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="wrap-anywhere text-sm font-medium text-foreground">{file.name}</p>
-                  <p className="mt-0.5 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+                  <p className="mt-0.5 text-xs font-medium text-muted-foreground">
                     {uiText("{value1} · G-code", { value1: String(formatBytes(file.size) ?? "") })}
                   </p>
                 </div>
@@ -284,9 +286,11 @@ export function AddGcodeRevisionModal({
           )}
 
           <div className="grid gap-4">
-            <label className="space-y-1.5 text-sm font-medium text-foreground">
-              {uiText("Revision label ")}
-              <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+            <label className="field-label">
+              <span>
+                {uiText("Revision label ")}
+                <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+              </span>
               <Input
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
@@ -294,9 +298,11 @@ export function AddGcodeRevisionModal({
                 placeholder={uiText("e.g. Stronger walls")}
               />
             </label>
-            <label className="space-y-1.5 text-sm font-medium text-foreground">
-              {uiText("Notes ")}
-              <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+            <label className="field-label">
+              <span>
+                {uiText("Notes ")}
+                <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+              </span>
               <textarea
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}

@@ -126,7 +126,7 @@ test.describe("filters in a folder of folders", () => {
     await folderOfFolders(page, { withModels: true });
     await page.goto("/?c=parent&scope=here");
     const main = page.getByRole("main");
-    await main.getByRole("button", { name: "Include subfolders", exact: true }).click();
+    await main.getByRole("combobox", { name: "Subfolders", exact: true }).selectOption("all");
 
     await expect(main.getByText("Model in parent", { exact: true })).toBeVisible();
     await expect(main.getByText("Model in child", { exact: true })).toBeVisible();
@@ -144,63 +144,42 @@ test.describe("filters in a folder of folders", () => {
     await expect(main.getByText("Model in parent", { exact: true })).toHaveCount(0);
   });
 
-  test("distinguishes hovering from an enabled subfolder scope in dark mode", async ({
-    page,
-  }, testInfo) => {
-    await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
+  test("keeps the subfolder choice on one line beside the order", async ({ page }) => {
     await folderOfFolders(page, { withModels: true });
     await page.goto("/?c=parent&scope=here");
     await collapseNavigationSidebar(page);
 
-    const scope = page.getByRole("button", { name: "Include subfolders", exact: true });
+    const scope = page.getByRole("combobox", { name: "Subfolders", exact: true });
+    const sort = page.getByRole("combobox", { name: "Sort models", exact: true });
+    const filters = page.getByRole("button", { name: "Filters", exact: true });
     await expect(scope).toBeEnabled();
-    await expect(scope).toHaveAttribute("aria-pressed", "false");
-    const restingFill = await scope.evaluate((button) => getComputedStyle(button).backgroundColor);
-    await scope.screenshot({ path: testInfo.outputPath("scope-rest.png"), animations: "disabled" });
-
-    await scope.hover();
-    await scope.screenshot({
-      path: testInfo.outputPath("scope-hover.png"),
-      animations: "disabled",
-    });
-    const hoverFill = await scope.evaluate((button) => getComputedStyle(button).backgroundColor);
-
-    await scope.click();
-    await expect(scope).toHaveAttribute("aria-pressed", "true");
-    await expect(scope).toBeEnabled();
-    await scope.screenshot({
-      path: testInfo.outputPath("scope-enabled-hover.png"),
-      animations: "disabled",
-    });
-    const enabledHoverFill = await scope.evaluate(
-      (button) => getComputedStyle(button).backgroundColor,
-    );
-
-    await page.mouse.move(0, 0);
-    await scope.screenshot({
-      path: testInfo.outputPath("scope-enabled.png"),
-      animations: "disabled",
-    });
-    // Hover alone must never look like the selected scope, even as the palette changes.
-    expect(hoverFill).not.toBe(restingFill);
-    expect(enabledHoverFill).not.toBe(restingFill);
-    expect(enabledHoverFill).not.toBe(hoverFill);
-    await expect(scope).toHaveCSS("background-color", enabledHoverFill);
+    for (const choice of ["all", "here"]) {
+      await scope.selectOption(choice);
+      await expect(scope).toHaveValue(choice);
+      const [button, middle, last] = await Promise.all(
+        [filters, scope, sort].map((control) => control.boundingBox()),
+      );
+      expect(middle!.height).toBe(last!.height);
+      expect(Math.abs(middle!.y - last!.y)).toBeLessThanOrEqual(1);
+      expect(button!.x + button!.width).toBeLessThan(middle!.x);
+      expect(middle!.x + middle!.width).toBeLessThan(last!.x);
+    }
   });
 
   test("restores the keyboard-selected subfolder scope on reload", async ({ page }) => {
     await folderOfFolders(page, { withModels: true });
     await page.goto("/?c=parent&scope=here");
-    const scope = page.getByRole("button", { name: "Include subfolders", exact: true });
+    const scope = page.getByRole("combobox", { name: "Subfolders", exact: true });
 
     await expect(scope).toBeEnabled();
-    await scope.press("Space");
+    await scope.focus();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/scope=all/);
     await page.reload();
-    await expect(scope).toHaveAttribute("aria-pressed", "true");
+    await expect(scope).toHaveValue("all");
     await expect(scope).toBeEnabled();
-    await scope.press("Space");
-    await expect(scope).toHaveAttribute("aria-pressed", "false");
   });
 
   test("an explicit current-folder scope lists only its own models", async ({ page }) => {

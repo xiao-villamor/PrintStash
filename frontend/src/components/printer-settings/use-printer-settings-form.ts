@@ -55,8 +55,6 @@ export function usePrinterSettingsForm(
   const validation = useFormValidation();
   const lifecycle = useCommandLifecycle();
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [discarded, setDiscarded] = useState(false);
 
   if (
     initialPrinter.edit_epoch === printer.edit_epoch &&
@@ -98,8 +96,6 @@ export function usePrinterSettingsForm(
       adopt(updated);
       await afterSave?.();
       if (!current()) return;
-      setSaved(true);
-      setDiscarded(false);
       toast.success(uiText("Printer settings saved"));
       onSaved?.();
     } catch (err) {
@@ -119,8 +115,6 @@ export function usePrinterSettingsForm(
     unsaved,
     dirty,
     saving,
-    saved,
-    discarded,
     error,
     canSave:
       canEdit &&
@@ -129,10 +123,7 @@ export function usePrinterSettingsForm(
       Boolean(draft.name.trim()) &&
       (compact || dirty),
     canDiscard: !saving && (compact || (dirty && !command.blocked)),
-    discard: () => {
-      adopt(printer);
-      setDiscarded(true);
-    },
+    discard: () => adopt(printer),
     validation,
     submit: (event: FormEvent) => {
       event.preventDefault();

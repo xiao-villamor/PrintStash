@@ -52,7 +52,7 @@ export function FleetReservationAccounting({
     >
       <p>{uiText("fleet.reservations.accountingHelp")}</p>
       {spoolIds.map((id) => (
-        <label key={id} className="block space-y-1">
+        <label key={id} className="field-label">
           <span>{uiText("Spool {value1}", { value1: String(id) })}</span>
           <select
             className={inputClasses}

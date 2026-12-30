@@ -19,11 +19,10 @@ import {
 } from "@/lib/api";
 import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useTags } from "@/lib/queries";
-import { formatBytes, formatNumber, timeAgo } from "@/lib/format";
+import { formatBytes, timeAgo } from "@/lib/format";
 import { artifactOutcomesOptions } from "@/lib/queries/artifact-outcomes";
 import { useGcodePlates } from "@/lib/queries/file-plates";
 import { useFileReading } from "@/lib/queries/file-reading";
-import { hasUnknownOutcome } from "@/lib/print-outcome";
 import { toast } from "@/lib/toast";
 import {
   FileRead,
@@ -34,8 +33,9 @@ import {
   ModelPrintJobRead,
 } from "@/types";
 
-import { PRINT_JOB_PRESENTATION, revisionStatusLabel } from "./presentation";
-import { ChoiceField } from "./choice-field";
+import { revisionStatusLabel } from "./presentation";
+import { RevisionResults } from "./revision-results";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Modal } from "@/components/ui/modal";
 import { RevisionCompare, type ComparisonMode } from "./revision-compare";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -56,45 +56,6 @@ import { isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
 
 /** The revision statuses the edit form offers, in menu order; `""` is unmarked. */
 const REVISION_STATUS_CHOICES = ["", "known_good", "needs_test", "failed", "archived"] as const;
-
-function RevisionResults({ fileId, jobs }: { fileId: number; jobs: ModelPrintJobRead[] | null }) {
-  useUiLocale();
-  if (jobs === null) return <span className="text-muted-foreground">{uiText("Not recorded")}</span>;
-  const results = new Map<
-    string,
-    { printer: string; state: ModelPrintJobRead["state"] | "unknown"; count: number }
-  >();
-  for (const job of jobs) {
-    if (job.file_id !== fileId || !job.is_print) continue;
-    const state = hasUnknownOutcome(job) ? "unknown" : job.state;
-    const key = JSON.stringify([job.printer_name, state]);
-    const row = results.get(key);
-    if (row) row.count++;
-    else results.set(key, { printer: job.printer_name, state, count: 1 });
-  }
-  return results.size ? (
-    <div className="flex flex-wrap gap-x-3 gap-y-1">
-      {[...results.entries()].map(([key, result]) => (
-        <span key={key} className={result.state === "failed" ? "text-destructive" : undefined}>
-          {result.printer} ·{" "}
-          {result.state === "completed"
-            ? uiText("modelDetail.successfulPrints", { count: result.count })
-            : result.state === "failed"
-              ? uiText("modelDetail.failedPrints", { count: result.count })
-              : uiText("modelDetail.printStateCount", {
-                  status:
-                    result.state === "unknown"
-                      ? uiText("Print outcome unknown")
-                      : PRINT_JOB_PRESENTATION[result.state].label,
-                  count: formatNumber(result.count),
-                })}
-        </span>
-      ))}
-    </div>
-  ) : (
-    <span className="text-muted-foreground">{uiText("No recorded prints")}</span>
-  );
-}
 
 function isArchive3mf(file: FileRead) {
   return file.original_filename.toLowerCase().endsWith(".3mf");
@@ -161,7 +122,7 @@ function RevisionListRow({
       data-revision-id={file.id}
       aria-pressed={selected}
       onClick={onInspect}
-      className={`flex min-w-0 flex-1 flex-col gap-1 border-s-2 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected ? "border-foreground bg-accent/60" : "border-transparent hover:bg-muted/50"}`}
+      className={`flex min-w-0 flex-1 flex-col gap-1 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"}`}
     >
       <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
         <strong className="whitespace-nowrap font-semibold">
@@ -809,7 +770,7 @@ export function RevisionsTab({
                         <PropertyList label={uiText("Revision facts")}>
                           <SlicedFacts modelId={modelId} file={f} />
                           <PropertyRow label={uiText("Printed")}>
-                            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                            <div className="flex min-w-0 flex-col items-start gap-2">
                               <RevisionResults fileId={f.id} jobs={jobs} />
                               {onActivity && (
                                 <Button
@@ -910,7 +871,7 @@ export function RevisionsTab({
                           }
                         >
                           <div className="space-y-5">
-                            <label className="grid gap-2 text-sm">
+                            <label className="field-label">
                               {uiText("Revision label")}
                               <input
                                 value={revisionLabel}
@@ -930,7 +891,7 @@ export function RevisionsTab({
                               onChange={setRevisionStatus}
                               inline
                             />
-                            <label className="grid gap-2 text-sm">
+                            <label className="field-label">
                               {uiText("Notes")}
                               <textarea
                                 value={revisionNotes}

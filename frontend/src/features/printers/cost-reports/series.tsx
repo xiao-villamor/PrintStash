@@ -166,7 +166,7 @@ export function Series({
     <StatsPanel title={t("dailySeries")} status={t(selected.clock)}>
       <div className="grid gap-3 p-4">
         <div className="grid gap-1">
-          <label className="text-sm font-medium" htmlFor={selector}>
+          <label className="text-field font-medium" htmlFor={selector}>
             {t("indicator")}
           </label>
           <select
