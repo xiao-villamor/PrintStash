@@ -27,7 +27,7 @@ from functools import cached_property
 from itertools import takewhile
 from typing import Any
 
-from printstash_core.printers.models import telemetry_counter
+from printstash_core.printers.models import telemetry_counter, telemetry_number
 from sqlalchemy import ColumnElement, and_, or_, true
 from sqlmodel import col
 
@@ -98,6 +98,11 @@ def newest_first(jobs: Iterable[PrintJob]) -> list[PrintJob]:
     return sorted(jobs, key=lambda job: (job.created_at, job.id), reverse=True)
 
 
+def _reported_length(value: object) -> float | None:
+    millimetres = telemetry_number(value)
+    return millimetres if millimetres is not None and millimetres >= 0 else None
+
+
 def _printed_for(progress: float, remaining_minutes: object) -> timedelta | None:
     """How long the shown part of a print takes, by the printer's own estimate."""
     remaining = telemetry_counter(remaining_minutes)
@@ -125,6 +130,7 @@ class RunReport:
     identity: dict[str, str]
     cache_path: object
     total_duration: float | None
+    filament_used_mm: float | None
     observed_at: datetime
     pending_start: PendingStart | None
     pending_invalidated: bool
@@ -161,6 +167,7 @@ class RunReport:
             identity=identity,
             cache_path=print_stats.get("external_gcode_file"),
             total_duration=reported_duration(print_stats.get("total_duration")),
+            filament_used_mm=_reported_length(print_stats.get("filament_used")),
             observed_at=observed_at,
             pending_start=print_stats.get("_moonraker_pending_start"),
             pending_invalidated=print_stats.get("_moonraker_pending_invalidated")
