@@ -345,7 +345,7 @@ function Measured({
             role="status"
             className="absolute inset-x-0 bottom-3 mx-auto flex w-fit items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-card-foreground"
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Loader2 className="size-4 animate-spin" aria-hidden />
             {working}
           </p>
         )}

@@ -502,7 +502,9 @@ for published builds.
 - Automatic dispatch requires a provider that advertises both upload and start
   capabilities. Status/control-only integrations remain visible but are not
   eligible routing targets.
-- Maintenance windows are one-off. Recurring maintenance, deadlines,
+- Maintenance windows are one-off. [Care intervals](printer-maintenance.md) count
+  print hours and are the same on every printer; a care that is due does not plan a
+  window, stop jobs or send a notification. Recurring maintenance, deadlines,
   dependency graphs, production orders, and automatic print-failure recovery
   are not implemented.
 - Parts queued from a Multipart build start as soon as possible. The

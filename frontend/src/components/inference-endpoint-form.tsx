@@ -81,7 +81,7 @@ export function InferenceEndpointForm({
         <div className="grid gap-3 sm:grid-cols-2">
           {!compact && (
             <fieldset className="space-y-2 sm:col-span-2">
-              <legend className="text-sm font-medium">{t("aiSearch.endpointKind")}</legend>
+              <legend className="text-field font-medium">{t("aiSearch.endpointKind")}</legend>
               <div className="flex flex-wrap gap-4">
                 {(["embedding", "chat"] as const).map((value) => (
                   <label key={value} className="flex items-center gap-2 text-sm">
@@ -104,7 +104,7 @@ export function InferenceEndpointForm({
             </fieldset>
           )}
 
-          <label className="space-y-1 text-sm">
+          <label className="field-label">
             {t("aiSearch.endpointUrl")}
             <Input
               type="url"
@@ -115,7 +115,7 @@ export function InferenceEndpointForm({
               placeholder={t("aiSearch.endpointPlaceholder")}
             />
           </label>
-          <label className="space-y-1 text-sm">
+          <label className="field-label">
             {t("aiSearch.model")}
             <Input
               value={model}
@@ -126,7 +126,7 @@ export function InferenceEndpointForm({
           </label>
 
           {kind === "embedding" && (
-            <label className="space-y-1 text-sm">
+            <label className="field-label">
               {t(compact ? "Model output size (from your server)" : "aiSearch.nativeDimension")}
               <Input
                 type="number"
@@ -138,7 +138,7 @@ export function InferenceEndpointForm({
               />
             </label>
           )}
-          <label className="space-y-1 text-sm">
+          <label className="field-label">
             {t("aiSearch.apiKey")}
             <Input
               aria-label={t("aiSearch.apiKey")}
@@ -162,7 +162,7 @@ export function InferenceEndpointForm({
           >
             <h4 className="text-sm font-semibold">{t("Server options")}</h4>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-sm">
+              <label className="field-label">
                 {t("aiSearch.revision")}
                 <Input
                   value={revision}
@@ -171,7 +171,7 @@ export function InferenceEndpointForm({
                   maxLength={128}
                 />
               </label>
-              <label className="space-y-1 text-sm">
+              <label className="field-label">
                 {t("aiSearch.repository")}
                 <Input
                   value={repo}
@@ -179,7 +179,7 @@ export function InferenceEndpointForm({
                   placeholder={t("aiSearch.repoPlaceholder")}
                 />
               </label>
-              <label className="space-y-1 text-sm">
+              <label className="field-label">
                 {t("aiSearch.endpointTimeout")}
                 <Input
                   type="number"

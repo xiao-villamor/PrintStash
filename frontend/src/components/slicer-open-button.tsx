@@ -5,7 +5,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useState } from "react";
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { ChevronDown, ArrowUpRight } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -91,8 +91,8 @@ export function SlicerOpenButton({
   const storedPreference = preferenceKey ? localStorage.getItem(preferenceKey) : null;
   const preferred = preference?.key === preferenceKey ? preference.scheme : storedPreference;
 
-  const iconSize = size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4";
-  const chevronSize = size === "sm" ? "h-2.5 w-2.5" : "h-3 w-3";
+  const iconSize = "h-4 w-4";
+  const chevronSize = "h-3 w-3";
 
   const slicers = SLICERS.filter((s) => s.types.has(fileType));
   slicers.sort((a, b) => Number(b.scheme === preferred) - Number(a.scheme === preferred));
@@ -214,7 +214,7 @@ export function SlicerOpenButton({
               aria-expanded={open}
               className="inline-flex items-center gap-0.5 text-on-surface-variant hover:text-primary p-2 rounded hover:bg-surface-container-high transition-colors"
             >
-              <ExternalLink className={iconSize} />
+              <ArrowUpRight className={iconSize} />
               {showLabel && <span className="px-1 text-xs">{uiText("Open in slicer")}</span>}
               <ChevronDown className={chevronSize} />
             </button>

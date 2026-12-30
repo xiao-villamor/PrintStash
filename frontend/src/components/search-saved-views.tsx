@@ -74,7 +74,7 @@ export function SearchSavedViews({
             save.mutate();
           }}
         >
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("aiSearch.viewName")}
             <Input
               value={name}

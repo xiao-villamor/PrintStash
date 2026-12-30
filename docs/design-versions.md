@@ -84,7 +84,10 @@ Saving a project in a slicer never creates a version.
 
 ## Compare versions
 
-Choose **Compare** to read two versions together. It opens with the older
+In **Files**, select a version and choose **Compare v1 with v3** to read two
+versions together. The button names the pair: the selected version with the
+active one, or the active one with the version it came from. When it came from
+none, it is compared with the newest. It opens with the older
 version as the **Reference** and the newer one to compare, so what a later
 version added reads as added; pick either side at the top, or **Swap
 versions**. One table holds both versions row by row: 3D previews with one

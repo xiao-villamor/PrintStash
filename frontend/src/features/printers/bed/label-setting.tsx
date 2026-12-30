@@ -33,7 +33,7 @@ export function BedLabelSetting({
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
       <p className="min-w-0 max-w-prose flex-1 basis-64 text-sm">{text?.("label.how")}</p>
       <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
-        <Printer className="size-3.5" aria-hidden />
+        <Printer className="size-4" aria-hidden />
         {uiText("printer.bedLabel")}
       </Button>
       <DeferredDialog open={open} title={uiText("printer.bedLabel")} onClose={close}>

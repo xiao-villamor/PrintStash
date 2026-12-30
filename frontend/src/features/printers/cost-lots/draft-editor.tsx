@@ -509,7 +509,7 @@ export function DraftEditor({
       )}
       <fieldset className="grid min-w-0 gap-5" disabled={busy || frozen}>
         <div className="grid max-w-3xl gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {lotText("reference")}
             <Input
               required
@@ -519,7 +519,7 @@ export function DraftEditor({
               onChange={(event) => update("reference", event.target.value)}
             />
           </label>
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {lotText("currency")}
             <Input
               required

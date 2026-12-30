@@ -187,7 +187,7 @@ export function SearchGenerationControls({
           <h3 className="text-base font-semibold">{t("aiSearch.prepareIndex")}</h3>
           <p className="max-w-prose text-sm text-muted-foreground">{t("aiSearch.pendingHelp")}</p>
           <fieldset className="space-y-3">
-            <legend className="text-sm font-semibold">{t("aiSearch.indexPurpose")}</legend>
+            <legend className="text-field font-medium">{t("aiSearch.indexPurpose")}</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {profileChoices.map((choice) => (
                 <label
@@ -216,7 +216,7 @@ export function SearchGenerationControls({
           </fieldset>
           {profile === "multiview" && (
             <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">{t("aiSearch.aggregation")}</legend>
+              <legend className="text-field font-medium">{t("aiSearch.aggregation")}</legend>
               <div className="flex flex-wrap gap-4">
                 {(["mean", "max"] as const).map((value) => (
                   <label key={value} className="flex items-center gap-2 text-sm">
@@ -234,7 +234,7 @@ export function SearchGenerationControls({
             </fieldset>
           )}
           <fieldset className="space-y-3">
-            <legend className="text-sm font-semibold">{t("aiSearch.modelOrServer")}</legend>
+            <legend className="text-field font-medium">{t("aiSearch.modelOrServer")}</legend>
             <p className="text-xs text-muted-foreground">{t("aiSearch.newIndexModelHelp")}</p>
             {localChoices.length + serverChoices.length ? (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -426,7 +426,7 @@ export function SearchGenerationControls({
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
-              <label className="space-y-1 text-sm">
+              <label className="field-label">
                 {t("aiSearch.indexDimension")}
                 <select
                   className={inputClasses}
@@ -441,7 +441,7 @@ export function SearchGenerationControls({
                   ))}
                 </select>
               </label>
-              <label className="space-y-1 text-sm">
+              <label className="field-label">
                 {t("aiSearch.quantization")}
                 <select
                   className={inputClasses}
@@ -457,7 +457,7 @@ export function SearchGenerationControls({
                   <option value="binary">{t("aiSearch.binary")}</option>
                 </select>
               </label>
-              <label className="space-y-1 text-sm">
+              <label className="field-label">
                 {t("aiSearch.backend")}
                 <select
                   className={inputClasses}
@@ -485,7 +485,7 @@ export function SearchGenerationControls({
                 </label>
                 {customPrefixes && (
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <label className="space-y-1 text-sm">
+                    <label className="field-label">
                       {t("aiSearch.queryPrefix")}
                       <Input
                         value={queryPrefix}
@@ -493,7 +493,7 @@ export function SearchGenerationControls({
                         onChange={(event) => setQueryPrefix(event.target.value)}
                       />
                     </label>
-                    <label className="space-y-1 text-sm">
+                    <label className="field-label">
                       {t("aiSearch.documentPrefix")}
                       <Input
                         value={documentPrefix}

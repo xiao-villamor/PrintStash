@@ -2,7 +2,7 @@ import { Chip } from "@/components/ui/chip";
 import { uiText } from "@/lib/locale";
 import type { VersionState } from "./version-format";
 
-/** The one-word state of a Design Version: active, latest of its branch, or archived. */
+/** The one-word state of a Design Version: active, latest, or archived. */
 export function VersionStateChip({ state }: { state: VersionState }) {
   if (state === null) return null;
   const tone = state === "active" ? "success" : "neutral";

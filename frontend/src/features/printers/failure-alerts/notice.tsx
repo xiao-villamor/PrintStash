@@ -99,7 +99,7 @@ function Alert({
         <div className="flex flex-wrap gap-2">
           {onOpenCamera && (
             <Button size="sm" variant="outline" onClick={onOpenCamera}>
-              <Camera className="size-3.5" aria-hidden />
+              <Camera className="size-4" aria-hidden />
               {t("failureAlerts.openCamera")}
             </Button>
           )}

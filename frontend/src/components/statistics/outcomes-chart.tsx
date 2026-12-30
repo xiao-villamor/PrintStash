@@ -64,20 +64,32 @@ function stacks(drawing: Drawing, keep: (at: number) => boolean) {
   return paths;
 }
 
-function OutcomeTooltip({ row, title }: { row: OutcomeBucket; title: string }) {
+export type OutcomeWords = Pick<Record<Outcome, string>, "completed" | "failed">;
+
+function OutcomeTooltip({
+  row,
+  title,
+  words,
+}: {
+  row: OutcomeBucket;
+  title: string;
+  words: OutcomeWords | null;
+}) {
   const decided = row.completed + row.failed;
   return (
     <ChartTooltipCard title={title}>
-      {OUTCOMES.map(({ key, labelKey, fill }) => (
-        <ChartTooltipRow
-          key={key}
-          bar
-          color={fill}
-          label={uiText(labelKey)}
-          value={formatNumber(row[key])}
-        />
-      ))}
-      {decided > 0 && (
+      {OUTCOMES.filter(({ key }) => !words || key !== "cancelled").map(
+        ({ key, labelKey, fill }) => (
+          <ChartTooltipRow
+            key={key}
+            bar
+            color={fill}
+            label={words && key !== "cancelled" ? words[key] : uiText(labelKey)}
+            value={formatNumber(row[key])}
+          />
+        ),
+      )}
+      {!words && decided > 0 && (
         <div className="mt-1.5 flex justify-between gap-2 border-t pt-1.5 text-muted-foreground">
           <span>{uiText("stats.seriesSuccess")}</span>
           <span className="tabular-nums">
@@ -99,12 +111,14 @@ export function OutcomesChart({
   label,
   height,
   formatBucket,
+  words = null,
 }: {
   rows: OutcomeBucket[];
   step: BucketStep;
   label: string;
   height: number;
   formatBucket: (bucket: string, style: BucketStyle) => string;
+  words?: OutcomeWords | null;
 }) {
   const id = chartId("outcomes", useId());
   const buckets = rows.map((row) => row.bucket);
@@ -136,7 +150,9 @@ export function OutcomesChart({
       target={target}
       tooltip={(at) => {
         const row = byDay.get(at);
-        return row ? <OutcomeTooltip row={row} title={formatBucket(row.bucket, "long")} /> : null;
+        return row ? (
+          <OutcomeTooltip row={row} title={formatBucket(row.bucket, "long")} words={words} />
+        ) : null;
       }}
       above={(drawing) => {
         if (!busiest) return null;

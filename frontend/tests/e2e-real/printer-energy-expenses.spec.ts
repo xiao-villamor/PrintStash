@@ -74,12 +74,12 @@ test.describe("Production expenses", () => {
     await page.goto(
       `/statistics?tab=costs&view=reports&reportFrom=${month}-01&through=${lastDay}&currency=EUR`,
     );
-    await page.getByRole("button", { name: "Records", exact: true }).click();
+    await page.getByRole("tab", { name: "Records", exact: true }).click();
     const ledger = page.getByRole("region", { name: "Reconcile costs" }).getByRole("row");
     await expect(ledger).toHaveCount(2);
-    await expect(ledger.nth(1)).toHaveAccessibleName(/^Period 1 14\.65 EUR/);
+    await expect(ledger.nth(1)).toHaveAccessibleName(/^Period 1 €14\.65/);
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV ZIP" }).click();
+    await page.getByRole("button", { name: "Download" }).click();
     expect((await download).suggestedFilename()).toBe("cost-report.zip");
   });
 });
@@ -126,6 +126,10 @@ test.describe("Attempt reconciliation", () => {
     const { id } = await job.json();
     await page.goto(`/models/${model}?tab=history`);
     await collapseNavigationSidebar(page);
+    await page
+      .getByRole("list", { name: "Print history" })
+      .getByRole("button", { name: new RegExp(` on ${name}`) })
+      .click();
     await page.getByRole("button", { name: "Attempt history" }).click();
     const dialog = page.getByRole("dialog", { name: "Attempt history" });
     await dialog.getByRole("button", { name: /^Attempt 1 ·/ }).click();
@@ -148,12 +152,11 @@ test.describe("Attempt reconciliation", () => {
     await picker.getByRole("button", { name: "Monday, March 31, 2025" }).click();
     await picker.getByLabel("Currency").fill("EUR");
     await picker.getByRole("button", { name: "Apply" }).click();
-    await page.getByRole("button", { name: "Records", exact: true }).click();
+    await page.getByRole("tab", { name: "Records", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^Attempt #.+ · Job #${id}\\b`) }).click();
     await expect(page.getByText(warning)).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Back to report" }).click();
-    await page.getByRole("button", { name: "Trends", exact: true }).click();
+    await page.getByRole("tab", { name: "Trends", exact: true }).click();
     await expect(page.getByRole("rowheader", { name: "Mar 7", exact: true })).toBeVisible();
   });
 });

@@ -96,7 +96,6 @@ const REMOTE_CATEGORIES = [
   label: string;
   icon: typeof Cloud;
 }>;
-const FIELD_LABEL = "space-y-1.5 text-xs font-medium text-on-surface-variant";
 const SELECT = cn(inputClasses, "text-on-surface focus-visible:ring-ring");
 
 function isPurpose(value: string): value is StorageConnectionPurpose {
@@ -570,7 +569,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                       )}
                     </div>
                     <div className="grid gap-3 sm:grid-cols-[minmax(11rem,13rem)_auto] sm:items-end">
-                      <label className={FIELD_LABEL}>
+                      <label className="field-label">
                         {uiText("Use for")}
                         <select
                           className={SELECT}
@@ -806,7 +805,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                 </div>
               </fieldset>
               <div className="grid items-start gap-4">
-                <label className={FIELD_LABEL}>
+                <label className="field-label">
                   {uiText("Connection name")}
                   <Input
                     value={name}
@@ -820,7 +819,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                   />
                 </label>
                 <fieldset className="space-y-1.5">
-                  <legend className="text-xs font-medium text-on-surface-variant">
+                  <legend className="text-field font-medium text-foreground">
                     {uiText("Use for")}
                   </legend>
                   <div className="flex flex-wrap gap-1.5">

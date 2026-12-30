@@ -42,8 +42,6 @@
 
 .printer-explorer-path svg,
 .printer-explorer-folder svg {
-  width: 14px;
-  height: 14px;
   flex: none;
   color: var(--muted-foreground);
 }
@@ -180,7 +178,7 @@
   overflow-wrap: anywhere;
   text-align: start;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-explorer-pick:hover {
@@ -201,7 +199,7 @@
   margin-block: 3px 8px;
   overflow-wrap: anywhere;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-explorer-details {

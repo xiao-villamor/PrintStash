@@ -177,7 +177,7 @@ test.describe("desktop workspace quick access", () => {
     const trigger = page.getByRole("button", { name: "My workspace", exact: true });
     await trigger.click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem", { name: "Statistics", exact: true })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Printers", exact: true })).toHaveCount(0);
     const box = await menu.boundingBox();
     const anchor = await trigger.boundingBox();

@@ -31,6 +31,7 @@ import { clearLogin } from "@/lib/auth-store";
 import { inboxKeys } from "@/lib/queries/inbox";
 import { I18nProvider } from "@/lib/i18n";
 import InboxPage, { type InboxPageDeps } from "@/pages/inbox";
+import { CHROME_EXTENSION_URL } from "@/lib/browser-extension-setup";
 import { inboxCanImport, inboxFiles, inboxProviderLabel } from "@/pages/inbox-summary";
 
 const listPendingImports = vi.fn<InboxPageDeps["listPendingImports"]>();
@@ -333,6 +334,52 @@ describe("InboxPage", () => {
     const retry = screen.getByRole("button", { name: "Retry" });
     await userEvent.setup().click(retry);
     await waitFor(() => expect(retryPendingImport).toHaveBeenCalledWith(2));
+  });
+
+  it.each([
+    [
+      "makerworld_extension_required",
+      "MakerWorld imports must be sent from the PrintStash browser extension.",
+    ],
+    [
+      "thingiverse_extension_required",
+      "Thingiverse imports must be sent from the PrintStash browser extension.",
+    ],
+  ])("offers the extension instead of a retry for %s", async (errorCode, text) => {
+    renderApp(<InboxPage />, {
+      at: "/inbox",
+      routePath: "/inbox",
+      routes: {
+        "GET /api/v1/inbox": json([
+          { ...pendingImport, state: "failed", error_code: errorCode, retryable: true },
+        ]),
+      },
+    });
+
+    const row = within(await screen.findByRole("listitem"));
+
+    expect(row.getByText(text)).toBeVisible();
+    expect(row.getByRole("link", { name: "Get the extension" })).toHaveAttribute(
+      "href",
+      CHROME_EXTENSION_URL,
+    );
+    expect(row.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Delete import" })).toBeVisible();
+  });
+
+  it.each([
+    ["review", "warning", "Needs review"],
+    ["failed", "destructive", "Failed"],
+  ] as const)("marks a %s import with a %s dot", async (state, tone, label) => {
+    renderApp(<InboxPage />, {
+      at: "/inbox",
+      routePath: "/inbox",
+      routes: { "GET /api/v1/inbox": json([{ ...pendingImport, state }]) },
+    });
+
+    const row = within(await screen.findByRole("listitem"));
+
+    expect(row.getByText(label)).toHaveAttribute("data-tone", tone);
   });
 
   it("marks a damaged capture while listing the rest", async () => {

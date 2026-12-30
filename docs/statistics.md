@@ -181,7 +181,7 @@ count and includes their completed count for context.
   Counts can be zero. A grouped result can omit a group with no eligible
   observations. Ratios expose their numerator and denominator and have a
   null value when the denominator is zero.
-- Frozen filament cost is the saved `cost` of the print. A later adjustment to a
+- Filament cost is the saved `cost` of the print. A later adjustment to a
   profile or rate does not change it. Effective filament grams can come from
   recorded usage or a slicer estimate. The dashboard distinguishes recorded
   and slicer-derived coverage. Total printed time uses recorded duration
@@ -383,9 +383,11 @@ episode. Administrators can opt in by finding type and destination under
 Statistical findings report the target and reference counts, 95% Wilson
 intervals, and observation windows. Comparisons use a one-sided Fisher exact
 test with Benjamini–Hochberg correction and require a minimum sample and a
-material effect. The daily chart shows the rate for the same cohort and
-condition used in the finding. Empty UTC days stay as gaps. Fleet and spool
-alerts chart the measurement recorded at evaluation time.
+material effect. Each printer opens with what stands out most, why, and what to
+do about it. Its findings are grouped by what they are compared with: other
+printers, its own past, or its last maintenance. Press a finding to see its
+prints day by day (UTC) and both intervals under the table. Fleet and spool
+alerts state the measurement recorded at evaluation time.
 
 The calendar-series endpoint accepts `insight_id` and `observed_through`
 from the finding. The metric must match the finding, and insight series use

@@ -1,13 +1,5 @@
 import { startTransition, type ReactNode } from "react";
-import {
-  Check,
-  FolderTree,
-  ListChecks,
-  MoreHorizontal,
-  Plus,
-  ScanSearch,
-  Share2,
-} from "lucide-react";
+import { ListChecks, MoreHorizontal, Plus, ScanSearch, Share2 } from "lucide-react";
 import { LibraryFilterControl } from "@/components/library-filter-control";
 import { LibraryStatusFilters } from "@/components/library-status-filters";
 import { Button } from "@/components/ui/button";
@@ -232,7 +224,7 @@ export function CollectionOverviewToolbar({
               aria-label={uiText("Select")}
               onClick={selection.active ? selection.clear : selection.start}
             >
-              <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <ListChecks className="h-4 w-4 shrink-0" aria-hidden />
               <span className="library-toolbar-label">{uiText("Select")}</span>
             </Button>
           </div>
@@ -264,7 +256,7 @@ export function CollectionOverviewToolbar({
   );
 }
 
-/** Status, scope and filters on one side of the Models; order and more actions on the other. */
+/** Status on one side of the Models; filters, subfolders, order and more actions on the other. */
 export function LibraryToolbar({
   address,
   status,
@@ -284,7 +276,6 @@ export function LibraryToolbar({
   filters: ReactNode;
 }) {
   const { locale, t } = useI18n();
-  const ScopeIcon = scope.includesSubfolders ? Check : FolderTree;
   return (
     <DropdownMenu
       open={open}
@@ -308,34 +299,29 @@ export function LibraryToolbar({
           className="library-model-toolbar flex min-w-0 flex-wrap items-center gap-2"
         >
           <h2 className="sr-only">{t("vault.models")}</h2>
-          <div className="library-toolbar-filters flex min-w-0 flex-wrap items-center gap-2">
-            {address.section === "models" && (
-              <LibraryStatusFilters
-                value={address.structured.revision_status}
-                counts={status.counts}
-                total={status.total}
-                onChange={(value) => address.setStructured("revision_status", value)}
-                onIntent={status.onIntent}
-              />
-            )}
-            {scope.showsScopeToggle && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                aria-pressed={scope.includesSubfolders}
-                aria-label={uiText("Include subfolders")}
-                disabled={scope.disabled}
-                onClick={() => address.setParam("scope", scope.includesSubfolders ? "here" : "all")}
-                className="aria-pressed:bg-accent aria-pressed:text-accent-foreground dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
-              >
-                <ScopeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="library-toolbar-label">{uiText("Include subfolders")}</span>
-              </Button>
-            )}
-            {filters}
-          </div>
+          {address.section === "models" && (
+            <LibraryStatusFilters
+              value={address.structured.revision_status}
+              counts={status.counts}
+              total={status.total}
+              onChange={(value) => address.setStructured("revision_status", value)}
+              onIntent={status.onIntent}
+            />
+          )}
           <div className="library-display-controls ml-auto flex min-w-0 flex-wrap items-center gap-2">
+            {filters}
+            {scope.showsScopeToggle && (
+              <select
+                aria-label={uiText("Subfolders")}
+                className="library-toolbar-scope h-8 w-40 max-w-full whitespace-nowrap px-2 text-xs text-foreground"
+                value={scope.includesSubfolders ? "all" : "here"}
+                disabled={scope.disabled}
+                onChange={(event) => address.setParam("scope", event.target.value)}
+              >
+                <option value="all">{uiText("With subfolders")}</option>
+                <option value="here">{uiText("This folder only")}</option>
+              </select>
+            )}
             <select
               aria-label={uiText("Sort models")}
               className="library-toolbar-sort h-8 w-32 max-w-full px-2 text-xs text-foreground"

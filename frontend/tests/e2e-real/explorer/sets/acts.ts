@@ -121,7 +121,9 @@ export const setActs: ActsOf<SetSteps> = {
       await button(main(page), "New multipart set").first().click();
       const dialog = page.getByRole("dialog", { name: "New multipart set" });
       await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(set);
-      await dialog.getByRole("textbox", { name: "Description", exact: true }).fill(description);
+      await dialog
+        .getByRole("textbox", { name: "Description (optional)", exact: true })
+        .fill(description);
       for (const model of models) {
         await dialog.getByRole("textbox", { name: "Search existing models" }).fill(model);
         await dialog.getByRole("button", { name: model, exact: true }).click();

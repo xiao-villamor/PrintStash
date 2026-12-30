@@ -31,7 +31,7 @@ export type PreferenceIntent =
   | { kind: "recreate-embedded-covers" | "auto-mark"; value: boolean }
   | { kind: "currency"; value: string }
   | { kind: "pricing"; value: PricingRates }
-  | { kind: "trash-retention"; value: number; draft: string }
+  | { kind: "trash-retention"; value: number }
   | { kind: "thumbnail-width"; value: NonNullable<VaultConfigUpdate["model_thumbnail_width"]> }
   | { kind: "thumbnail-supersample"; value: ThumbnailSupersample };
 type PendingPreference = { intent: PreferenceIntent; base: EditingBase };

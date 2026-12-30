@@ -70,7 +70,7 @@ export function ExpenseSelectionEditor({
   return (
     <div className="grid gap-3">
       {scopes.length > 1 && (
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {catalogText("selectScope")}
           <select
             className={inputClasses}

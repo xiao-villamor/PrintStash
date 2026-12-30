@@ -204,7 +204,7 @@ export function SetupFolder({
           </div>
         )}
         <div className="space-y-2">
-          <label htmlFor="setup-source-name" className="text-sm font-medium">
+          <label htmlFor="setup-source-name" className="text-field font-medium">
             {t("setup.folderName")}
           </label>
           <Input
@@ -220,7 +220,7 @@ export function SetupFolder({
           />
         </div>
         <div className="space-y-2">
-          <label htmlFor="setup-source-path" className="text-sm font-medium">
+          <label htmlFor="setup-source-path" className="text-field font-medium">
             {t("setup.folderPath")}
           </label>
           <Input

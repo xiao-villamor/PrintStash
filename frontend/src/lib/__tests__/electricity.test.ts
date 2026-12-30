@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatEnergy,
+  formatEnergyTotal,
   formatPower,
   kilowattsFromWatts,
   kwhFromMilliwattHours,
@@ -27,6 +28,16 @@ describe("electricity", () => {
     expect(formatEnergy(0)).toBe("0.000 kWh");
     expect(formatEnergy(0.0002)).toBe("< 0.001 kWh");
     expect(formatEnergy(0.0005)).toBe("0.001 kWh");
+  });
+
+  it("rounds a total to a tenth of a kilowatt-hour", () => {
+    expect(formatEnergyTotal("217.726")).toBe("217.7 kWh");
+    expect(formatEnergyTotal(1.009)).toBe("1.0 kWh");
+  });
+
+  it("keeps the watt-hours of a total below one kilowatt-hour", () => {
+    expect(formatEnergyTotal(0.232)).toBe("0.232 kWh");
+    expect(formatEnergyTotal(0.0002)).toBe("< 0.001 kWh");
   });
 
   it("prices a nominal wattage per kilowatt-hour", () => {

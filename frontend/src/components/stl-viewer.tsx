@@ -696,7 +696,7 @@ export function STLViewer({
         aria-label={uiText("Preparing 3D preview…")}
         className="flex h-full items-center justify-center gap-2 text-on-surface-variant"
       >
-        <Loader2 className="h-8 w-8 animate-spin" aria-hidden />
+        <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
         <span className="text-xs">{uiText("Preparing 3D preview…")}</span>
       </div>
     );
@@ -745,7 +745,7 @@ export function STLViewer({
           aria-label={uiText("Loading 3D preview")}
           className="pointer-events-none absolute inset-0 flex items-center justify-center"
         >
-          <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />
+          <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
         </div>
       )}
     </div>

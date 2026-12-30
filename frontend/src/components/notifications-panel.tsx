@@ -58,7 +58,7 @@ import type { NotificationsSettings, NotificationChannelUpdate } from "@/types";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const INPUT = SETTINGS_FIELD;
-const LABEL = "mb-1 block text-sm font-medium";
+const LABEL = "mb-1.5 block text-field font-medium";
 
 const EVENTS: { value: NotificationEvent; label: string }[] = [
   {
@@ -341,7 +341,9 @@ export function NotificationsPanel({
     setError(null);
     try {
       await commands.enable(intent.enabled, captureEditingBase(snapshot), session);
-      if (current(session)) setSwitchReview(null);
+      if (!current(session)) return;
+      setSwitchReview(null);
+      deps.toast.success(uiText("Saved."));
     } catch (cause) {
       if (current(session)) {
         setError(userMessage(cause));
@@ -1037,7 +1039,7 @@ function ChannelForm({
                   <p role="status">{uiText("Loading printer choices…")}</p>
                 ) : null}
                 {!printersError && printers?.length === 0 && (
-                  <span className="text-2xs text-muted-foreground italic">
+                  <span className="text-xs text-muted-foreground italic">
                     {uiText("No printers configured.")}
                   </span>
                 )}

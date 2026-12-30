@@ -190,7 +190,7 @@
   flex-shrink: 0;
   white-space: nowrap;
   color: var(--foreground);
-  font: 600 13px/1.4 var(--font-mono);
+  font: 600 13px/1.4 var(--font-sans);
 }
 .library-card-recommended,
 .library-card-revision-separator {
@@ -295,13 +295,9 @@
   width: 28px;
   height: 28px;
 }
-.library-card-revision-actions svg {
-  width: 14px;
-  height: 14px;
-}
 .library-card-outcome {
   color: var(--foreground);
-  font: 500 12px/1.4 var(--font-mono);
+  font: 500 12px/1.4 var(--font-sans);
 }
 .library-card-result > span + span::before {
   content: " · ";
@@ -433,7 +429,7 @@
   font-size: 1rem;
 }
 [data-compact] .collection-card-name {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
 }
 [data-compact] .collection-card-count {
   font-size: 0.8125rem;

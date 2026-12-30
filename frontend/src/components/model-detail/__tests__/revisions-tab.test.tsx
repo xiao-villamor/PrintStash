@@ -190,8 +190,10 @@ describe("RevisionsTab", () => {
       ],
     });
 
-    expect(screen.getByText("Workshop · 1 failed print")).toBeVisible();
-    expect(screen.getByText("Workshop · Print outcome unknown: 2")).toBeVisible();
+    const printed = within(screen.getByRole("list", { name: "Results by printer" }));
+    expect(printed.getByRole("listitem")).toHaveTextContent(
+      /^Workshop1\sfailed · 2\sprint\soutcome\sunknown$/,
+    );
   });
 
   it("counts no print for a file that was sent or could not be", () => {
@@ -203,7 +205,8 @@ describe("RevisionsTab", () => {
       jobs: [job(1, "completed", true), job(2, "completed", false), job(3, "failed", false)],
     });
 
-    expect(screen.getByText("Workshop · 1 successful print")).toBeVisible();
+    const results = screen.getByRole("list", { name: "Results by printer" });
+    expect(within(results).getByRole("listitem")).toHaveTextContent(/^Workshop1 good$/);
     expect(screen.getByText(/^1 print ·/)).toBeVisible();
   });
 

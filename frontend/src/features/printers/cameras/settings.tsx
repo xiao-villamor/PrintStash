@@ -378,7 +378,7 @@ function CameraEditor({
         </FormField>
         {!camera && (
           <fieldset className="space-y-1">
-            <legend className="mb-1 text-sm font-medium">{uiText("Camera source")}</legend>
+            <legend className="mb-1 text-field font-medium">{uiText("Camera source")}</legend>
             <div className="grid gap-1 sm:grid-cols-2">
               {kinds.map((option) => (
                 <RadioOption
@@ -444,7 +444,7 @@ function CameraEditor({
         {mayEditCredential && (
           <div className="space-y-3">
             <fieldset className="space-y-1">
-              <legend className="mb-1 text-sm font-medium">
+              <legend className="mb-1 text-field font-medium">
                 {uiText("Camera authentication")}
               </legend>
               <div className="grid gap-1 sm:grid-cols-2">
@@ -497,7 +497,7 @@ function CameraEditor({
         {mayConfigure && kind === "gateway" && catalog.gateway_configured && (
           <div className="grid gap-3 sm:grid-cols-2">
             <fieldset className="space-y-1 sm:col-span-2">
-              <legend className="mb-1 text-sm font-medium">{uiText("Transcode video")}</legend>
+              <legend className="mb-1 text-field font-medium">{uiText("Transcode video")}</legend>
               <div className="grid gap-1 sm:grid-cols-3">
                 {TRANSCODES.map((option) => (
                   <RadioOption

@@ -14,9 +14,7 @@ export function LibraryActiveFilters({
   if (filters.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
-      <span className="text-3xs font-mono uppercase tracking-wider text-muted-foreground">
-        {uiText("Filters")}
-      </span>
+      <span className="text-xs font-medium text-muted-foreground">{uiText("Filters")}</span>
       {filters.map((item) => (
         <Button
           key={item.label}

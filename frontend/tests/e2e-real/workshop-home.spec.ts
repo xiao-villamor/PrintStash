@@ -234,7 +234,7 @@ test.describe("Workshop Home", () => {
     await expectHome(page);
 
     const libraryShortcut = page
-      .getByRole("main")
+      .getByRole("navigation", { name: "Navigation", exact: true })
       .getByRole("link", { name: "Library", exact: true });
     const [libraryTab] = await Promise.all([
       page.context().waitForEvent("page"),
@@ -316,7 +316,10 @@ test.describe("Workshop Home", () => {
       await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
       await page.goBack();
       await expectHome(page);
-      await main.getByRole("link", { name: "Library", exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "Navigation", exact: true })
+        .getByRole("link", { name: "Library", exact: true })
+        .click();
       await expect(page).toHaveURL((url) => url.pathname === "/");
       await page.reload();
       await expect(page).toHaveURL((url) => url.pathname === "/");
@@ -507,7 +510,11 @@ test.describe("Workshop Home", () => {
         }
         await expect(page.getByText("No printers are shared with you.")).toBeVisible();
         await expect(page.getByRole("link", { name: "Printers", exact: true })).toHaveCount(0);
-        await expect(main.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+        await expect(
+          page
+            .getByRole("navigation", { name: "Navigation", exact: true })
+            .getByRole("link", { name: "Library", exact: true }),
+        ).toBeVisible();
         await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
         await page.goto(designSettings);
         await collapseNavigationSidebar(page);

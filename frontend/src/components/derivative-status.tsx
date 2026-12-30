@@ -147,7 +147,7 @@ export function DerivativeStatus({
   return (
     <ul className={cn("min-w-0 space-y-2", className)}>
       {showPreviewFailure && (
-        <li role="status" className="flex items-start gap-1.5 text-2xs">
+        <li role="status" className="flex items-start gap-1.5 text-xs">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" aria-hidden />
           <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-medium text-on-surface">{uiText("Failed to load 3D preview")}</p>
@@ -171,7 +171,7 @@ export function DerivativeStatus({
         </li>
       )}
       {preparing.length > 0 && (
-        <li role="status" className="flex items-center gap-1.5 text-2xs text-on-surface-variant">
+        <li role="status" className="flex items-center gap-1.5 text-xs text-on-surface-variant">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           {uiText("Preparing {kinds}…", {
             kinds: kindList.format(preparing.map((item) => kindLabel(item.kind))),
@@ -179,7 +179,7 @@ export function DerivativeStatus({
         </li>
       )}
       {[...failures].map(([cause, items]) => (
-        <li key={cause} className="flex items-start gap-1.5 text-2xs">
+        <li key={cause} className="flex items-start gap-1.5 text-xs">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" aria-hidden />
           <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-medium text-on-surface">

@@ -112,11 +112,9 @@ export function NewShareLink({
 
   return (
     <div className="rounded-md border border-border bg-muted/30 p-3">
-      <p className="font-mono text-3xs uppercase tracking-wider text-on-surface-variant mb-1">
-        {label}
-      </p>
+      <p className="text-xs font-medium text-on-surface-variant mb-1">{label}</p>
       <div className="flex items-center gap-2">
-        <Input readOnly value={url} aria-label={label} className="flex-1 font-mono text-2xs" />
+        <Input readOnly value={url} aria-label={label} className="flex-1 font-mono text-xs" />
         <Button
           type="button"
           variant="outline"

@@ -13,7 +13,7 @@ import { queryKeys } from "@/lib/query-client";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import type { SpoolRead } from "@/types";
 import MaterialsPage from "@/pages/materials";
-import { aSpool, aSpoolmanStatus } from "@/test-support/factories";
+import { aSpool, aSpoolmanStatus, aVaultConfig } from "@/test-support/factories";
 import { adminSession, json, renderApp, type RenderAppOptions } from "@/test-support/render";
 
 const statusPath = "/api/v1/spoolman";
@@ -625,7 +625,12 @@ describe("Materials", () => {
       routes: { [`GET ${statusPath}`]: json(aSpoolmanStatus({ enabled: false })) },
     });
 
-    expect(await screen.findByText("Spoolman is turned off.")).toBeVisible();
+    expect(await screen.findByText("No spools yet")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Connect Spoolman" })).toHaveAttribute(
+      "href",
+      "/settings?section=spoolman",
+    );
+    expect(screen.queryByRole("searchbox")).toBeNull();
     expect(app.client.getQueryData(queryKeys.spools)).toBeUndefined();
     expect(app.requests().some(({ url }) => url === spoolPath)).toBe(false);
   });
@@ -635,14 +640,16 @@ describe("Materials", () => {
       routes: { [`GET ${statusPath}`]: json(aSpoolmanStatus({ base_url: null })) },
     });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Spoolman's address isn't set.");
+    expect(await screen.findByRole("link", { name: "Connect Spoolman" })).toBeVisible();
     expect(app.requests().some(({ url }) => url === spoolPath)).toBe(false);
   });
 
   it("confirms an empty enabled inventory from a successful read", async () => {
     renderMaterials({ routes: { [`GET ${spoolPath}`]: json([]) } });
 
-    expect(await screen.findByText("Spoolman has no active spools.")).toBeVisible();
+    expect(await screen.findByText("No spools yet")).toBeVisible();
+    expect(screen.getByText("Add spools in Spoolman and they appear here.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Connect Spoolman" })).toBeNull();
     expect(screen.getByText(/^Last read:/)).toHaveAttribute("datetime");
   });
 
@@ -652,7 +659,7 @@ describe("Materials", () => {
     await userEvent.type(screen.getByRole("searchbox", { name: "Search spools" }), "#666");
 
     expect(screen.getByText("No spools match your search.")).toBeVisible();
-    expect(screen.queryByText("Spoolman has no active spools.")).toBeNull();
+    expect(screen.queryByText("No spools yet")).toBeNull();
   });
 
   it("uses the physical bobina terminology in the Spanish catalog", async () => {
@@ -741,11 +748,71 @@ describe("Materials", () => {
     expect(within(untracked).queryByRole("meter")).not.toBeInTheDocument();
   });
 
-  it("uses the supplier's cost without adding a currency", async () => {
-    renderMaterials({ routes: { [`GET ${spoolPath}`]: json([aSpool({ cost_per_kg: 19.5 })]) } });
+  it("shows the supplier's cost in the installation's currency", async () => {
+    renderMaterials({
+      routes: {
+        [`GET ${spoolPath}`]: json([aSpool({ cost_per_kg: 19.5 })]),
+        "GET /api/v1/config": json(aVaultConfig({ currency: "EUR" })),
+      },
+    });
+
+    const row = await screen.findByRole("row", { name: /PLA Red/ });
+    await waitFor(() => expect(within(row).getAllByRole("cell")[5]).toHaveAccessibleName("€19.50"));
+  });
+
+  it("shows the bare cost while the currency cannot be read", async () => {
+    renderMaterials({
+      routes: {
+        [`GET ${spoolPath}`]: json([aSpool({ cost_per_kg: 19.5 })]),
+        "GET /api/v1/config": json({}, 503),
+      },
+    });
 
     const row = await screen.findByRole("row", { name: /PLA Red/ });
     expect(within(row).getAllByRole("cell")[5]).toHaveAccessibleName("19.50");
+  });
+
+  it("reads what Spoolman does not hold as a dash, not as a name", async () => {
+    renderMaterials({
+      routes: {
+        [`GET ${spoolPath}`]: json([
+          aSpool({ location: null, color_hex: null, vendor_name: null, cost_per_kg: null }),
+        ]),
+      },
+    });
+
+    const cells = within(await screen.findByRole("row", { name: /PLA Red/ })).getAllByRole("cell");
+    for (const cell of [cells[1], cells[2], cells[3], cells[5]]) {
+      expect(cell).toHaveTextContent("—");
+      expect(cell).toHaveAccessibleName("Unknown");
+    }
+  });
+
+  it("narrows the inventory to the spools running low", async () => {
+    const user = userEvent.setup();
+    renderMaterials({
+      at: "/materials?stock=low",
+      routes: {
+        [`GET ${spoolPath}`]: json([
+          aSpool({ id: 1, filament_name: "PLA Full", remaining_weight: 812, used_weight: 188 }),
+          aSpool({ id: 2, filament_name: "PLA Low", remaining_weight: 120, used_weight: 880 }),
+        ]),
+      },
+    });
+
+    expect(await screen.findByRole("row", { name: /PLA Low/ })).toBeVisible();
+    expect(screen.queryByRole("row", { name: /PLA Full/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Running low 1" })).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "All 2" }));
+    expect(screen.getByRole("row", { name: /PLA Full/ })).toBeVisible();
+    expect(screen.getByRole("row", { name: /PLA Low/ })).toBeVisible();
+  });
+
+  it("says so when no spool is running low", async () => {
+    renderMaterials({ at: "/materials?stock=low" });
+
+    expect(await screen.findByText("No spools are running low.")).toBeVisible();
   });
 
   it("keeps long stock labels complete", async () => {
@@ -759,7 +826,7 @@ describe("Materials", () => {
     renderMaterials({ routes: { [`GET ${spoolPath}`]: timeout } });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Spoolman didn't answer in time.");
-    expect(screen.queryByText("Spoolman has no active spools.")).toBeNull();
+    expect(screen.queryByText("No spools yet")).toBeNull();
     expect(screen.queryByText(/^Last read:/)).toBeNull();
   });
 
@@ -806,7 +873,7 @@ describe("Materials", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Spoolman returned invalid inventory data.",
     );
-    expect(screen.queryByText("Spoolman has no active spools.")).toBeNull();
+    expect(screen.queryByText("No spools yet")).toBeNull();
   });
 
   it("coalesces repeated Refresh input into one confirmation cycle", async () => {

@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ArrowUpRight, Loader2 } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
@@ -73,7 +73,7 @@ export function OctoPrintKeyField({
               rel="noopener noreferrer"
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
-              <ExternalLink className="size-3.5" aria-hidden />
+              <ArrowUpRight className="size-4" aria-hidden />
               {uiText("octoprintKey.open")}
             </a>
           )}

@@ -100,17 +100,15 @@ export function PrinterControls({
     );
 
   return (
-    <div className="printer-workbench-column">
-      <section aria-label={uiText("Toolhead")} className="printer-desk-section">
+    <>
+      <section
+        aria-label={uiText("Toolhead")}
+        className="printer-desk-section content-start"
+        data-panel="toolhead"
+      >
         <div className="printer-desk-heading">
           <h2>{uiText("Toolhead")}</h2>
-          <span>
-            {homed
-              ? uiText("Homed {value1}", { value1: homed.toUpperCase() })
-              : homed === ""
-                ? uiText("Not homed")
-                : uiText("Homing unknown")}
-          </span>
+          <span>{homingText(homed)}</span>
         </div>
         <dl className="flex flex-wrap gap-x-7 gap-y-2">
           {AXES.map((axis, index) => (
@@ -206,7 +204,11 @@ export function PrinterControls({
         )}
         <CommandReceipt receipt={receipts.toolhead} pending={pending === "toolhead"} />
       </section>
-      <section className="printer-desk-section" aria-label={uiText("Print tuning")}>
+      <section
+        className="printer-desk-section content-start"
+        data-panel="tuning"
+        aria-label={uiText("Print tuning")}
+      >
         <div className="printer-desk-heading">
           <h2>{uiText("Print tuning")}</h2>
         </div>
@@ -258,7 +260,11 @@ export function PrinterControls({
           ))}
         </div>
       </section>
-      <section className="printer-desk-section" aria-label={uiText("Filament")}>
+      <section
+        className="printer-desk-section content-start"
+        data-panel="filament"
+        aria-label={uiText("Filament")}
+      >
         <div className="printer-desk-heading">
           <h2>{uiText("Filament")}</h2>
           {materialsHref && (
@@ -290,9 +296,9 @@ export function PrinterControls({
                 }
               >
                 {distance > 0 ? (
-                  <ArrowDownToLine className="size-3.5" aria-hidden="true" />
+                  <ArrowDownToLine className="size-4" aria-hidden="true" />
                 ) : (
-                  <ArrowUpFromLine className="size-3.5" aria-hidden="true" />
+                  <ArrowUpFromLine className="size-4" aria-hidden="true" />
                 )}
                 {uiText(label)} {millimetres(Math.abs(distance))}
               </Button>
@@ -310,8 +316,13 @@ export function PrinterControls({
         </p>
         <CommandReceipt receipt={receipts.filament} pending={pending === "filament"} />
       </section>
-    </div>
+    </>
   );
+}
+
+function homingText(homed: string | undefined) {
+  if (homed === undefined) return uiText("Homing unknown");
+  return homed ? uiText("Homed {value1}", { value1: homed.toUpperCase() }) : uiText("Not homed");
 }
 
 function canTuneFactor(control: "fan" | "speed" | "flow", factor: number | null | undefined) {
@@ -321,6 +332,10 @@ function canTuneFactor(control: "fan" | "speed" | "flow", factor: number | null 
 
 function millimetres(value: number) {
   return uiText("{value1} mm", { value1: formatNumber(value, { maximumFractionDigits: 2 }) });
+}
+
+function celsius(value: number | null) {
+  return value === null ? "—" : formatNumber(value, { maximumFractionDigits: 0 });
 }
 
 function measurement(value: number | null | undefined) {
@@ -483,6 +498,7 @@ export function HeaterTarget({
 export function ThermalPresets({
   disabled,
   activePrint,
+  targets,
   preheat,
   cooldown,
   pending,
@@ -490,20 +506,24 @@ export function ThermalPresets({
 }: {
   disabled: boolean;
   activePrint: boolean;
+  targets: { hotend: number | null; bed: number | null };
   preheat: (preset: (typeof PREHEAT_PRESETS)[number]) => void;
   cooldown: () => void;
   pending: boolean;
   receipt: PrinterCommandReceipt | undefined;
 }) {
   const group = useId();
-  const [selected, setSelected] = useState(PREHEAT_PRESETS[0]);
+  const [selected, setSelected] = useState<(typeof PREHEAT_PRESETS)[number] | null>(null);
+  const { hotend, bed } = targets;
+  const heating = PREHEAT_PRESETS.find((preset) => preset.hotend === hotend && preset.bed === bed);
+  const marked = (activePrint ? null : selected) ?? heating;
   const options = useMemo(
     () =>
       PREHEAT_PRESETS.map((preset) => (
         <RadioOption
           key={preset.name}
           name={group}
-          checked={selected === preset}
+          checked={marked === preset}
           onChange={() => setSelected(preset)}
         >
           <span className="font-medium">{preset.name}</span>{" "}
@@ -512,17 +532,27 @@ export function ThermalPresets({
           </span>
         </RadioOption>
       )),
-    [group, selected],
+    [group, marked],
   );
 
   return (
     <div className="space-y-1.5">
       <fieldset disabled={disabled}>
         <legend className="mb-1.5 text-xs font-medium">{uiText("Material preset")}</legend>
+        {Boolean(hotend || bed) && (
+          <p className="mb-1 text-xs text-muted-foreground">
+            {uiText("thermal.heatingTo", { hotend: celsius(hotend), bed: celsius(bed) })}
+          </p>
+        )}
         <div className="flex flex-wrap gap-1.5">{options}</div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="xs" disabled={disabled} onClick={() => preheat(selected)}>
+        <Button
+          variant="outline"
+          size="xs"
+          disabled={disabled || !marked}
+          onClick={() => marked && preheat(marked)}
+        >
           {uiText("Preheat")}
         </Button>
         <Button variant="outline" size="xs" disabled={disabled} onClick={cooldown}>

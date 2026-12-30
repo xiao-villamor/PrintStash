@@ -38,8 +38,8 @@ class MeshErrorBoundary extends React.Component<MeshErrorBoundaryProps, MeshErro
       return (
         this.props.fallback ?? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-on-surface-variant">
-            <AlertTriangle className="h-8 w-8" />
-            <span className="font-mono text-xs">{uiText("Failed to load 3D preview")}</span>
+            <AlertTriangle className="h-5 w-5" />
+            <span className="text-sm">{uiText("Failed to load 3D preview")}</span>
           </div>
         )
       );

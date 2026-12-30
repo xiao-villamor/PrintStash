@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { RadioOption } from "@/components/ui/radio-option";
+import { cn } from "@/lib/utils";
 
 /** Visible choices keep the available printer and revision decisions together. */
 export function ChoiceField<T extends string | number>({
@@ -19,9 +20,14 @@ export function ChoiceField<T extends string | number>({
 }) {
   const name = useId();
   return (
-    <fieldset className="detail-choice-field" disabled={disabled}>
-      <legend>{label}</legend>
-      <div className={inline ? "detail-visible-choices is-inline" : "detail-visible-choices"}>
+    <fieldset className="min-w-0" disabled={disabled}>
+      <legend className="mb-1.5 text-field font-medium">{label}</legend>
+      <div
+        className={cn(
+          "max-h-72 overflow-auto *:rounded-lg *:border *:border-border *:has-checked:border-ring",
+          inline ? "flex flex-wrap gap-1.5" : "grid gap-2 *:px-3",
+        )}
+      >
         {options.map((option) => (
           <RadioOption
             key={option.value}
@@ -32,7 +38,11 @@ export function ChoiceField<T extends string | number>({
             onChange={() => onChange(option.value)}
           >
             <span>{option.label}</span>
-            {option.description && <small>{option.description}</small>}
+            {option.description && (
+              <small className="mt-0.5 block text-xs text-muted-foreground">
+                {option.description}
+              </small>
+            )}
           </RadioOption>
         ))}
       </div>

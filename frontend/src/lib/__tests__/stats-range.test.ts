@@ -119,8 +119,14 @@ describe("statsRangeDays", () => {
 });
 
 describe("statsWindow", () => {
-  it("leaves a rolling preset to the server's own period", () => {
-    expect(statsWindow({ kind: "preset", preset: "1y" }, NOW)).toEqual({ period: "1y" });
+  it("reads the last 30 days as whole local days, today included", () => {
+    expect(statsWindow({ kind: "preset", preset: "30d" }, NOW)).toEqual({
+      from: new Date(2026, 10, 16).toISOString(),
+      to: new Date(2026, 11, 16).toISOString(),
+    });
+  });
+
+  it("leaves all history without bounds", () => {
     expect(statsWindow({ kind: "preset", preset: "all" }, NOW)).toEqual({ period: "all" });
   });
 

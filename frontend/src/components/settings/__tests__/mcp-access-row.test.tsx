@@ -5,6 +5,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@/lib/toast";
 import type { McpAccessRead } from "@/lib/api/mcp-access";
 import { json, memberSession, type RouteTable } from "@/test-support/render";
 import { IdleIntersectionObserver, renderSettings } from "@/test-support/settings";
@@ -99,6 +100,7 @@ describe("McpAccess", () => {
   });
 
   it("removes the connection details once assistants are off", async () => {
+    const saved = vi.spyOn(toast, "success").mockImplementation(() => {});
     renderAccess(anAccess({ enabled: true, address: SAVED }));
     expect(await screen.findByText(SAVED)).toBeVisible();
 
@@ -106,6 +108,7 @@ describe("McpAccess", () => {
 
     await waitFor(() => expect(screen.queryByText(SAVED)).toBeNull());
     expect(await accessSwitch()).not.toBeChecked();
+    expect(saved).toHaveBeenCalledWith("Saved.");
   });
 
   it("changes the address of a vault that already lets assistants in", async () => {

@@ -21,6 +21,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "@/lib/toast";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { clearLogin } from "@/lib/auth-store";
 import { SUPPORTED_LOCALES } from "@/lib/locale";
@@ -516,12 +517,14 @@ describe("SpoolmanConnectCard", () => {
     });
 
     it("turns write-back off immediately", async () => {
+      const saved = vi.spyOn(toast, "success").mockImplementation(() => {});
       const app = renderCard({ status: aStatus({ write_enabled: true }) });
       await userEvent.click(await screen.findByRole("switch", { name: /Write consumption/ }));
 
       expect(app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
         { write_enabled: false },
       ]);
+      await waitFor(() => expect(saved).toHaveBeenCalledWith("Saved."));
     });
 
     it("keeps a connection draft separate from consent for the saved target", async () => {

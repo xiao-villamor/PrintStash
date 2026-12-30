@@ -39,7 +39,7 @@ export function ExpenseFields({
   return (
     <div className="grid gap-3">
       <div className={currencyField ? "grid grid-cols-[minmax(0,1fr)_7rem] gap-3" : undefined}>
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {catalogText("expenseLabel")}
           <Input
             required
@@ -51,7 +51,7 @@ export function ExpenseFields({
         {currencyField}
       </div>
       <div className={currencyField ? "grid grid-cols-2 gap-3" : "grid gap-3"}>
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {uiText("Category")}
           <select
             className={inputClasses}
@@ -75,7 +75,7 @@ export function ExpenseFields({
               ))}
           </select>
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {catalogText("expenseType")}
           <select
             className={inputClasses}
@@ -119,7 +119,7 @@ function TemplateValues({
     case "unit":
       return (
         <div className="grid grid-cols-2 gap-3">
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {catalogText("unitName")}
             <Input
               required

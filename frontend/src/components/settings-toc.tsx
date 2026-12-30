@@ -81,9 +81,7 @@ export function SettingsToc({ scope, section }: { scope: string; section: string
       aria-label={uiText("On this page")}
       className="sticky top-0 hidden self-start @min-[70rem]/page:block"
     >
-      <p className="mb-2.5 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground [&:lang(ja)]:font-sans [&:lang(ja)]:tracking-normal">
-        {uiText("On this page")}
-      </p>
+      <p className="mb-2.5 text-xs font-medium text-muted-foreground">{uiText("On this page")}</p>
       <ul>
         {items.map((item) => (
           <li key={item.id}>

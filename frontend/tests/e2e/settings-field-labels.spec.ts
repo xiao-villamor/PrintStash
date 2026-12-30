@@ -60,7 +60,7 @@ test.describe("Settings field labels", () => {
         await expect(type).toBeFocused();
         await type.selectOption("telegram");
         await expect(
-          page.getByLabel(definition.messages["Bot token"], { exact: true }),
+          page.getByLabel(definition.messages["Bot token"], { exact: true }).last(),
         ).toBeVisible();
         await expect(
           page.getByLabel(definition.messages["Chat ID"], { exact: true }),

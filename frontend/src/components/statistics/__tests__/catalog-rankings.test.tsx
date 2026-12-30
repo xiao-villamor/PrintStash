@@ -263,14 +263,14 @@ describe("A ranking larger than the rows it reads", () => {
       }),
     );
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     await waitFor(async () =>
       expect(await collectionNames()).toEqual(["Folder 90", "Folder 80", "Folder 70"]),
     );
     expect(orders).toEqual(["total_cost desc"]);
-    expect(screen.getByText("Top 8 of 25000 by Cost")).toBeVisible();
-    expect(screen.getByRole("columnheader", { name: "Cost" })).toHaveAttribute(
+    expect(screen.getByText("Top 8 of 25000 by Filament cost")).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Filament cost" })).toHaveAttribute(
       "aria-sort",
       "descending",
     );
@@ -298,7 +298,7 @@ describe("A ranking larger than the rows it reads", () => {
         url.includes("sort_by") ? answer.promise : firstCollections(LEADERS),
     });
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     expect((await collectionNames())[0]).toBe("Folder 1");
     answer.resolve(firstCollections([90]));
@@ -314,7 +314,7 @@ describe("A ranking larger than the rows it reads", () => {
       ),
     );
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect((await collectionNames())[0]).toBe("Folder 1");
@@ -333,13 +333,13 @@ describe("A ranking larger than the rows it reads", () => {
         return firstCollections(periods.size === 1 ? [90] : [77]);
       }),
     );
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
     await waitFor(async () => expect(await collectionNames()).toEqual(["Folder 90"]));
 
     rerender(rankings({ kind: "preset", preset: "90d" }));
 
     await waitFor(async () => expect(await collectionNames()).toEqual(["Folder 77"]));
-    expect(screen.getByText("Top 8 of 25000 by Cost")).toBeVisible();
+    expect(screen.getByText("Top 8 of 25000 by Filament cost")).toBeVisible();
   });
 });
 
@@ -349,7 +349,7 @@ describe("A ranking read whole", () => {
       [`${METRICS}/collection_totals`]: firstCollections([4, 9, 2], 3),
     });
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     expect(await collectionNames()).toEqual(["Folder 9", "Folder 4", "Folder 2"]);
     expect(collectionReads(requests)).toHaveLength(1);

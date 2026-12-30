@@ -125,7 +125,7 @@ export function LibraryFilterPicker({
         </div>
       )}
       <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2">
-        <Check className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <Check className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="flex-1 text-xs text-muted-foreground">{t("library.filters.instant")}</span>
         <Button
           variant="ghost"

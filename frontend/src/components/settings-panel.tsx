@@ -431,7 +431,7 @@ function SettingsSections() {
             {activeSection === "spoolman" && (
               <div className="space-y-6">
                 <SpoolmanConsumptionReview />
-                <SpoolmanConnectCard canEdit={superuser} actionHost={headerActionHost} />
+                <SpoolmanConnectCard canEdit={superuser} />
               </div>
             )}
             <AppearanceSettings

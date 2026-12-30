@@ -53,7 +53,7 @@ test.describe("printers", () => {
       await expect(card.getByText("Nozzle", { exact: true })).toBeVisible();
       await expect(card.getByText("Bed", { exact: true })).toBeVisible();
       await expect(card.getByText("25 °C", { exact: true })).toHaveCount(2);
-      await expect(card.getByText("Part cooling fan", { exact: true })).toBeVisible();
+      await expect(card.getByText("Fan", { exact: true })).toBeVisible();
       await expect(card.getByText("0%", { exact: true })).toBeVisible();
       await link.press("Enter");
       await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();

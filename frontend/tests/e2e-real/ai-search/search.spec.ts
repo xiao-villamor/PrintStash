@@ -76,7 +76,7 @@ test.describe("AI Search", () => {
       await page.goto("/search");
       await page
         .getByRole("region", { name: "Search options" })
-        .getByRole("button", { name: "Image search", exact: true })
+        .getByRole("button", { name: "Search by image", exact: true })
         .click();
       await expect(page).toHaveURL(/\/search\?image=1$/);
       const transfer = await page.evaluateHandle(

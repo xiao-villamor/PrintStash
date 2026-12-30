@@ -61,7 +61,7 @@ function SignInAccessCard({ editor }: { editor: OidcEditor }) {
           data-testid="sso-button-preview"
           className="flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-field"
         >
-          <LogIn className="size-3.5 shrink-0" aria-hidden />
+          <LogIn className="size-4 shrink-0" aria-hidden />
           <span className="truncate">
             {t("auth.signInWith", { provider: draft.oidc_display_name })}
           </span>

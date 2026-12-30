@@ -114,7 +114,7 @@ function Progress({ status }: { status: (typeof STEPS)[number] }) {
           )}
         >
           <span className="flex items-center gap-1.5 wrap-anywhere">
-            {index < reached && <Check className="size-3.5 shrink-0" aria-hidden />}
+            {index < reached && <Check className="size-4 shrink-0" aria-hidden />}
             {printRequestStatusLabel(step)}
           </span>
         </li>

@@ -117,7 +117,7 @@ test.describe("Standalone similarity", () => {
     expect((await statusResponse.json()).settings.triangle_cap).toBe(190000);
     await page.getByRole("tab", { name: "Analysis settings", exact: true }).click();
     await expect(budget).toHaveValue("150000");
-    await form.getByRole("button", { name: "Save settings" }).click();
+    await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Similarity settings saved")).toBeVisible();
     const saved = await page.request.get(`${API}/api/v1/similarity/status`);
     expect((await saved.json()).settings.triangle_cap).toBe(150000);
@@ -139,7 +139,7 @@ test.describe("Standalone similarity", () => {
     const settings = page.getByRole("form", { name: "Similar models" });
     const enabled = settings.getByRole("switch", { name: "Enable similarity analysis" });
     if (!(await enabled.isChecked())) await enabled.click();
-    await settings.getByRole("button", { name: "Save settings" }).click();
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Similarity settings saved")).toBeVisible();
     for (const [label, width, height] of [
       ["desktop", 1920, 1080],

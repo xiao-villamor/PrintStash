@@ -149,3 +149,23 @@ export function segmentLabel(label: string): SegmentLabel {
             : raw;
   return { dimension: uiText(SEGMENT_DIMENSIONS[name]), value };
 }
+
+export function segmentPhrase(label: string): string {
+  const { value } = segmentLabel(label);
+  const at = label.indexOf(" · ");
+  switch (at === -1 ? "" : label.slice(0, at)) {
+    case "Material":
+    case "Brand":
+      return uiText("insights.withValue", { value });
+    case "Filament profile":
+      return uiText("insights.withProfile", { value });
+    case "Layer height":
+      return uiText("insights.atLayers", { value });
+    case "Infill":
+      return uiText("insights.atInfill", { value });
+    case "Supports":
+      return uiText(label.endsWith("true") ? "insights.withSupports" : "insights.withoutSupports");
+    default:
+      return label;
+  }
+}

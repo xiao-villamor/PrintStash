@@ -34,6 +34,12 @@ export function cameOutWell({ state, review }: JudgedPrint): boolean {
   return review ? review.verdict === "good" : state === "completed";
 }
 
+/** How a print ended: a person's answer first, then what the printer reported. */
+export function judgedState(job: JudgedPrint): PrintJobState {
+  if (cameOutWell(job)) return "completed";
+  return job.state === "completed" ? "failed" : job.state;
+}
+
 /** The answer a question starts from. A failed or stopped print seldom left a good part. */
 export function suggestedVerdict({
   state,

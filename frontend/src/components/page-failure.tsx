@@ -89,7 +89,7 @@ export function PageFailure({
             aria-hidden="true"
             className="mx-auto mb-6 flex h-16 w-16 items-center justify-center bg-muted text-muted-foreground"
           >
-            <Icon className="h-7 w-7" strokeWidth={1.5} />
+            <Icon className="h-5 w-5" />
           </div>
           {!fullScreen && presentation.code && (
             <p className="mb-2 font-mono text-xs tabular-nums text-muted-foreground">

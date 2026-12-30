@@ -281,7 +281,7 @@ function Detail({
                 aria-expanded={history}
                 onClick={() => setHistory(!history)}
               >
-                <HistoryIcon size={16} aria-hidden />
+                <HistoryIcon className="size-4" aria-hidden />
                 {text("history")}
               </Button>
               {history && <History id={id} />}
@@ -349,12 +349,7 @@ function Workspace() {
   return (
     <section className="grid min-w-0 gap-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <span className="grid size-8 place-items-center rounded-md bg-muted">
-            <Truck size={16} aria-hidden />
-          </span>
-          {text("title")}
-        </h2>
+        <h2 className="text-base font-semibold">{text("title")}</h2>
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -362,11 +357,11 @@ function Workspace() {
             loading={query.isFetching}
             onClick={() => void client.invalidateQueries({ queryKey: access.key })}
           >
-            <RefreshCw aria-hidden size={16} />
+            <RefreshCw aria-hidden className="size-4" />
             {text("refresh")}
           </Button>
           <Button size="sm" onClick={() => open({ kind: "create" })}>
-            <Plus aria-hidden size={16} />
+            <Plus aria-hidden className="size-4" />
             {text("create")}
           </Button>
         </div>

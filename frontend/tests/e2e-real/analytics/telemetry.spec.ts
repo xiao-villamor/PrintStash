@@ -98,8 +98,8 @@ test.describe("Printer telemetry history", () => {
     try {
       await current.getByRole("button", { name: "Add to queue" }).click();
       const addJob = page.getByRole("dialog", { name: "Add to queue" });
-      await addJob.getByRole("button", { name: "Revision" }).click();
-      const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+      await addJob.getByRole("button", { name: "Model", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "Model", exact: true });
       await picker.getByRole("button", { name: model }).click();
       await picker.getByRole("button", { name: /Revision 1/ }).click();
       await addJob.getByText("Allow material or nozzle mismatch", { exact: true }).click();

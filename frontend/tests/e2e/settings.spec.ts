@@ -729,7 +729,7 @@ test.describe("settings route", () => {
   test("preview settings persist quality choices and queue image recreation", async ({ page }) => {
     await page.goto("/settings?section=previews");
 
-    await page.getByRole("radio", { name: "High detail · 2×" }).click();
+    await page.getByRole("radio", { name: "High detail" }).click();
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("printstash.preview.preferences:v1")))
       .toContain('"previewQuality":"detail"');
@@ -738,7 +738,7 @@ test.describe("settings route", () => {
       page.waitForRequest(
         (request) => request.url().includes("/api/v1/config") && request.method() === "PUT",
       ),
-      page.getByRole("radio", { name: "High · 1280 × 960" }).click(),
+      page.getByRole("radio", { name: "High", exact: true }).click(),
     ]);
 
     await Promise.all([
@@ -758,8 +758,8 @@ test.describe("settings route", () => {
     await page.goto("/settings?section=previews");
     await collapseNavigationSidebar(page);
     const quality = page.getByRole("radiogroup", { name: "Preview quality" });
-    await quality.getByRole("radio", { name: "High detail · 2×" }).click();
-    await quality.getByRole("radio", { name: "Performance · 1×" }).click();
+    await quality.getByRole("radio", { name: "High detail" }).click();
+    await quality.getByRole("radio", { name: "Performance" }).click();
 
     const notifications = page.getByRole("region", { name: /^Messages/ });
     const message = notifications.getByText("Preview settings saved for this browser.", {
@@ -773,7 +773,7 @@ test.describe("settings route", () => {
     await close.click();
     await expect(message).toHaveCount(0, { timeout: 1200 });
     await page.reload();
-    await expect(quality.getByRole("radio", { name: "Performance · 1×" })).toBeChecked();
+    await expect(quality.getByRole("radio", { name: "Performance" })).toBeChecked();
   });
 
   test("settings warns administrators when a newer release is available", async ({ page }) => {

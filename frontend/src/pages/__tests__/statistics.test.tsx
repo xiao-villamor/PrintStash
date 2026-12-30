@@ -175,10 +175,10 @@ describe("StatisticsPage", () => {
       expect(await screen.findByText("Statistics")).toBeInTheDocument();
     });
 
-    it("reports the total cost", async () => {
+    it("reports the filament cost", async () => {
       renderStatistics();
 
-      expect(await screen.findByText("Total cost")).toBeInTheDocument();
+      expect((await screen.findAllByText("Filament cost"))[0]).toBeInTheDocument();
     });
 
     it("reports the filament used", async () => {
@@ -211,11 +211,17 @@ describe("StatisticsPage", () => {
   });
 
   describe("the reporting period", () => {
+    function lastDays(days: number) {
+      const today = new Date();
+      const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1 - days);
+      return `/api/v1/models/stats/prints?from=${encodeURIComponent(from.toISOString())}`;
+    }
+
     it("asks for thirty days by default", async () => {
       const { requests } = renderStatistics();
 
       await waitFor(() =>
-        expect(requests().some((call) => call.url.includes("period=30d"))).toBe(true),
+        expect(requests().some((call) => call.url.includes(lastDays(30)))).toBe(true),
       );
     });
 
@@ -224,12 +230,12 @@ describe("StatisticsPage", () => {
       // answers, and neither is wrong — so this is the control that matters.
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await pickRange(user, "Last 7 days");
 
       await waitFor(() =>
-        expect(requests().some((call) => call.url.includes("period=7d"))).toBe(true),
+        expect(requests().some((call) => call.url.includes(lastDays(7)))).toBe(true),
       );
     });
 
@@ -242,13 +248,11 @@ describe("StatisticsPage", () => {
       const user = userEvent.setup();
       const app = renderStatistics({
         routes: {
-          "GET /api/v1/models/stats/prints?period=30d": (_url, init) => {
+          [`GET ${lastDays(30)}`]: (_url, init) => {
             signal = init?.signal;
             return pending;
           },
-          "GET /api/v1/models/stats/prints?period=7d": json(
-            statistics({ period: "7d", total_cost: 77 }),
-          ),
+          [`GET ${lastDays(7)}`]: json(statistics({ period: "7d", total_cost: 77 })),
         },
       });
       await waitFor(() => expect(signal).toBeDefined());
@@ -268,14 +272,14 @@ describe("StatisticsPage", () => {
     it("asks for a calendar month as its local-day bounds", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await pickRange(user, "Last month");
 
       const today = new Date();
       const read = await waitFor(() => {
-        const call = requests().find((item) => item.url.includes("stats/prints?from="));
-        if (!call) throw new Error("no bounded read yet");
+        const call = requests().findLast((item) => item.url.includes("stats/prints?from="));
+        if (!call || call.url.includes(lastDays(30))) throw new Error("no month read yet");
         return new URL(call.url, window.location.origin).searchParams;
       });
       expect(read.has("period")).toBe(false);
@@ -289,7 +293,7 @@ describe("StatisticsPage", () => {
     it("applies a custom range picked on the calendar", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
       const today = new Date();
       const first = new Date(today.getFullYear(), today.getMonth() - 1, 1);
       const tenth = new Date(today.getFullYear(), today.getMonth() - 1, 10);
@@ -329,7 +333,7 @@ describe("StatisticsPage", () => {
     it("asks for everything when the user picks all time", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await pickRange(user, "All history");
 
@@ -343,7 +347,7 @@ describe("StatisticsPage", () => {
     it("plots filament usage when the filament metric is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "filament");
 
@@ -354,7 +358,7 @@ describe("StatisticsPage", () => {
     it("plots print counts when the prints metric is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "filament");
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "prints");
@@ -366,7 +370,7 @@ describe("StatisticsPage", () => {
     it("renders a line chart when the line chart type is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.click(screen.getByRole("button", { name: "Line" }));
 
@@ -376,7 +380,7 @@ describe("StatisticsPage", () => {
     it("renders a bar chart when the bar chart type is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.click(screen.getByRole("button", { name: "Bar" }));
 
@@ -404,7 +408,7 @@ describe("StatisticsPage", () => {
           cost_over_time: [{ bucket: "2026-01-01", cost: 10, filament_g: null, print_count: 3 }],
         }),
       });
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "filament");
 
@@ -416,7 +420,7 @@ describe("StatisticsPage", () => {
     it("opts into print outcomes with cancellations excluded from success rate", async () => {
       const user = userEvent.setup();
       renderStatistics({ stats: statistics({ outcomes: { failed: 4, cancelled: 8 } }) });
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
       expect(screen.queryByText("Success rate")).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Customize" }));
       await user.click(screen.getByRole("checkbox", { name: "Print outcomes" }));
@@ -562,7 +566,7 @@ describe("StatisticsPage", () => {
 
       renderStatistics();
 
-      expect(await screen.findByText("Total cost")).toBeInTheDocument();
+      expect((await screen.findAllByText("Filament cost"))[0]).toBeInTheDocument();
     });
 
     it("falls back to the default widgets for a preference of the wrong shape", async () => {
@@ -570,7 +574,7 @@ describe("StatisticsPage", () => {
 
       renderStatistics();
 
-      expect(await screen.findByText("Total cost")).toBeInTheDocument();
+      expect((await screen.findAllByText("Filament cost"))[0]).toBeInTheDocument();
     });
   });
 
@@ -664,10 +668,14 @@ describe("Printer history in Statistics", () => {
   const totals = { completed: 2, failed: 1, cancelled: 1, known_cost: 1, total_cost: 2 };
   const url = "/api/v1/models/stats/prints/printers/4";
 
-  function renderHistory() {
+  function renderHistory(at?: string) {
     return renderStatistics({
+      ...(at && { at }),
       routes: {
-        "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Test bench" })]),
+        "GET /api/v1/printers": json([
+          ...(at ? [aPrinter({ id: 3, name: "Ender" })] : []),
+          aPrinter({ id: 4, name: "Test bench" }),
+        ]),
         [`GET ${url}`]: json({
           totals,
           end_at: endAt,
@@ -733,13 +741,33 @@ describe("Printer history in Statistics", () => {
     expect(
       Object.fromEntries(new URL(last?.url ?? "", window.location.origin).searchParams),
     ).toEqual({
-      period: "7d",
+      from: expect.any(String),
       limit: "20",
       offset: "20",
       end_at: endAt,
       revision: "17",
       state: "completed",
     });
+  });
+
+  it("opens on the printer with the outcome named in the address", async () => {
+    const app = renderHistory("/statistics?tab=printer-history&printer=4&state=failed");
+
+    expect(await screen.findByRole("combobox", { name: "Status" })).toHaveValue("failed");
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Test bench");
+    const jobs = app.requests().filter(({ url: target }) => target.includes(`${url}/jobs`));
+    expect(new URL(jobs[0]?.url ?? "", window.location.origin).searchParams.get("state")).toBe(
+      "failed",
+    );
+  });
+
+  it("withholds a bookmarked printer history from members", async () => {
+    renderStatistics({ auth: memberSession(), at: "/statistics?tab=printer-history&printer=4" });
+
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("keeps the printer history entry point hidden from members", async () => {

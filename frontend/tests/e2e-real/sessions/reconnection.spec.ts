@@ -36,7 +36,7 @@ test.describe("a page whose connection was lost", () => {
       page.on("load", () => (loads += 1));
 
       await stop(installation.home, [service]);
-      await expect(page.getByText("Moonraker · Reconnecting…")).toBeVisible();
+      await expect(page.getByText(/Moonraker · Last reading /)).toBeVisible();
       await administrator.heat(degrees);
       const commands = administrator.printerCommands();
       await resume(installation.home, [service]);

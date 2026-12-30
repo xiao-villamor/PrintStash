@@ -807,13 +807,17 @@ Nothing is recorded until the new attempt is submitted.
 
 ### Fleet cards
 
-Each printer card on **Printers → Fleet** lists its loaded feeds under
-**Filaments**. A tile shows the feed number in the filament's colour, the
-material and the recorded spool. The gauge uses the Spoolman balance of the
-recorded spool. Without one, it uses the fill level the printer reports, such
-as a Bambu AMS estimate. Select a tile for its feed, material, colour and
-amount left, and for **Assign spool** or **Change spool**, which opens the
-printer's **Materials & maintenance** tab.
+The foot of each printer card on **Printers → Fleet** shows its first four
+loaded feeds, each with the filament's color, its material and a gauge. **+N**
+opens the rest on the printer's **Materials & maintenance** tab. The gauge uses
+the Spoolman balance of the recorded spool. Without one, it uses the fill level
+the printer reports, such as a Bambu AMS estimate. Press a feed for its spool,
+material, color and amount left, and for **Assign spool** or **Change spool**,
+which opens the same tab.
+
+A printer that PrintStash cannot reach says so in place of its job, with when it
+last answered. **Check connection** opens the printer's **Diagnostics** for
+administrators, where the technical reason is.
 
 Anyone who can view the printer sees these levels. They come from
 `GET /api/v1/fleet/spool-levels`, which returns only the spools loaded in the
@@ -822,8 +826,8 @@ only when the current Spoolman spool has the filament recorded on the feed.
 A spool number from another inventory, or a feed saved without its filament,
 shows no gauge.
 
-A printer bound to a smart outlet shows **Power** with the outlet name and its
-latest power reading. When no reading arrived in the last ten minutes the card
+A printer bound to a smart outlet shows its latest power reading beside the
+feeds, and the outlet name when you point at it. When no reading arrived in the last ten minutes the card
 says **No recent reading**, and an outlet that needs attention shows its state
 instead.
 Administrators can assign, change or remove the outlet from the card's
@@ -1155,7 +1159,7 @@ missing. A dedicated chamber sensor takes priority over a chamber heater,
 including at 0 °C. SV08, SV08 MAX and Zero use the part cooling channel
 `fan0` when the standard fan is absent.
 
-Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.
+Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. While the printer prints, only `M600` can be chosen from the list. The others come back when the print pauses or ends. **Refresh macros** reloads the list after a Klipper configuration change.
 
 Support level: stable.
 
@@ -1174,8 +1178,8 @@ Current behavior:
 - part-cooling fan (0–100%), print speed (50–150%) and extrusion flow
   (50–150%) tuning on ready, printing, and paused machines. Fan tuning
   requires a configured Klipper `fan`.
-- Bed surface inspection on the printer dashboard when Klipper reports
-  an active mesh, including the probe grid, profile, extents and height variation
+- how uneven the bed is, on the printer dashboard, when Klipper reports an
+  active mesh. **View mesh** opens the probe grid, profile and extents
 - Measure bed for Control operators on a ready, idle printer with X, Y and Z
   homed, a configured Klipper bed mesh and an automatic probe. Clear the bed
   before confirming. The measured mesh becomes active for the current firmware

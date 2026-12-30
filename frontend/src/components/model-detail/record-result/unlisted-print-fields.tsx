@@ -35,7 +35,7 @@ function PrinterFields({ draft }: { draft: UnlistedPrintDraft }) {
       />
       {print.otherPrinter && (
         <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor={nameId}>
+          <label className="mb-1.5 block text-field font-medium" htmlFor={nameId}>
             {uiText("Printer name")}
           </label>
           <Input
@@ -125,7 +125,7 @@ function FailureNote({
   const id = useId();
   return (
     <div>
-      <label className="mb-1.5 block text-sm font-medium" htmlFor={id}>
+      <label className="mb-1.5 block text-field font-medium" htmlFor={id}>
         {uiText("What went wrong")}
       </label>
       <textarea

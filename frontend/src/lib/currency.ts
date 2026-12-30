@@ -1,5 +1,5 @@
 import * as display from "@printstash/domain/format";
-import { formatCurrency as format, CURRENCY_OPTIONS as options } from "@printstash/domain/currency";
+import { CURRENCY_OPTIONS as options } from "@printstash/domain/currency";
 import { currentLocale } from "./locale";
 
 export const CURRENCY_OPTIONS = options.map((option) => ({
@@ -12,15 +12,17 @@ export const CURRENCY_OPTIONS = options.map((option) => ({
   },
 }));
 export type { CurrencyOption } from "@printstash/domain/currency";
-export const formatCurrency = (value: number | null | undefined, code: string) =>
-  format(value, code, currentLocale());
 
 /** Amounts arrive as decimal strings with up to six fractional digits. */
 type Amount = string | number;
 
+function namesCurrency(currency: string) {
+  return /^[A-Z]{3}$/.test(currency);
+}
+
 /** The currency's standard fractional digits (2 for USD, 0 for JPY, 3 for KWD). */
 export function currencyDigits(currency: string) {
-  if (!/^[A-Z]{3}$/.test(currency)) return 2;
+  if (!namesCurrency(currency)) return 2;
   return (
     new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
       .maximumFractionDigits ?? 2
@@ -66,19 +68,23 @@ function decimal(value: Amount, options: Intl.NumberFormatOptions) {
   return (formatter.format as (value: Amount) => string)(value);
 }
 
-function figure(value: Amount, digits: number, rate: boolean) {
+function precision(value: Amount, digits: number, rate: boolean): Intl.NumberFormatOptions {
   const amount = Number(value);
-  if (rate) return decimal(value, { minimumFractionDigits: digits, maximumFractionDigits: 6 });
+  if (rate) return { minimumFractionDigits: digits, maximumFractionDigits: 6 };
   // A nonzero amount below the currency's precision keeps two significant
   // digits instead of reading as zero.
-  if (amount !== 0 && Math.abs(amount) < 10 ** -digits)
-    return decimal(value, { maximumSignificantDigits: 2 });
-  return decimal(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (amount !== 0 && Math.abs(amount) < 10 ** -digits) return { maximumSignificantDigits: 2 };
+  return { minimumFractionDigits: digits, maximumFractionDigits: digits };
+}
+
+function missing(value: Amount | null | undefined): value is null | undefined | "" {
+  return value === null || value === undefined || value === "";
 }
 
 /**
- * The one money format: the amount at its currency's precision, then the code
- * ("64.91 USD"). A rate (price per gram or per hour) keeps up to six digits.
+ * The one money format: the amount at its currency's precision with the
+ * currency's own sign, placed as the reader's language places it ("$64.91",
+ * "64,91 €"). A rate (price per gram or per hour) keeps up to six digits.
  * Without a currency the amount is shown alone.
  */
 export function formatMoney(
@@ -86,9 +92,18 @@ export function formatMoney(
   currency: string | null,
   { rate = false }: { rate?: boolean } = {},
 ) {
-  if (value === null || value === undefined || value === "") return "—";
-  if (currency === null) return figure(value, 2, rate);
-  return `${figure(value, currencyDigits(currency), rate)} ${currency}`;
+  if (missing(value)) return "—";
+  if (currency === null) return decimal(value, precision(value, 2, rate));
+  const digits = precision(value, currencyDigits(currency), rate);
+  return namesCurrency(currency)
+    ? decimal(value, { ...digits, style: "currency", currency })
+    : `${decimal(value, digits)} ${currency}`.trim();
+}
+
+/** The amount alone, for a column whose heading already names the currency. */
+export function formatAmount(value: Amount | null | undefined, currency: string | null) {
+  if (missing(value)) return "—";
+  return decimal(value, precision(value, currency === null ? 2 : currencyDigits(currency), false));
 }
 
 /** An integer amount in minor units, shown in the same format. */
@@ -98,10 +113,10 @@ export function formatMinorMoney(minor: string, currency: string, exponent?: num
 
 /**
  * The full stored decimal for a `title`, when the standard precision hides
- * digits ("8.11375 USD" behind "8.11 USD"); otherwise undefined.
+ * digits ("$8.11375" behind "$8.11"); otherwise undefined.
  */
 export function exactMoneyTitle(value: Amount | null | undefined, currency: string | null) {
-  if (value === null || value === undefined || value === "") return undefined;
+  if (missing(value)) return undefined;
   const exact = formatMoney(value, currency, { rate: true });
   return exact === formatMoney(value, currency) ? undefined : exact;
 }

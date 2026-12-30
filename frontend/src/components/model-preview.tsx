@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Box, ChevronLeft, ChevronRight, FileText, Images, RotateCw } from "lucide-react";
+import { Box, ChevronLeft, ChevronRight, FileText, Images, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
@@ -72,7 +72,7 @@ function PreviewImage({
   imageClassName,
   placeholder = (
     <div className="flex h-full w-full items-center justify-center">
-      <FileText className="h-10 w-10 text-muted-foreground/40" />
+      <FileText className="h-5 w-5 text-muted-foreground/40" />
     </div>
   ),
   loadingPlaceholder,
@@ -120,7 +120,7 @@ function ViewIndicator({ state, className }: { state: PreviewCard; className?: s
   return (
     <div
       className={cn(
-        "pointer-events-none flex min-w-0 items-center gap-2 rounded-md bg-card px-2 py-1 text-2xs text-card-foreground dark:bg-card/75",
+        "pointer-events-none flex min-w-0 items-center gap-2 rounded-md bg-card px-2 py-1 text-xs text-card-foreground dark:bg-card/75",
         className,
       )}
       aria-live="polite"
@@ -228,9 +228,9 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
               }}
             >
               {index === 0 ? (
-                <ChevronLeft className={iconClass} strokeWidth={1.5} />
+                <ChevronLeft className={iconClass} />
               ) : (
-                <ChevronRight className={iconClass} strokeWidth={1.5} />
+                <ChevronRight className={iconClass} />
               )}
             </Button>
           ),
@@ -287,7 +287,7 @@ export function ModelPreviewControls({
               {...keepOffCard}
               variant="outline"
               size="xs"
-              className="library-preview-views pointer-events-auto border-input bg-card px-1.5 py-0 text-2xs shadow-md hover:bg-card focus-visible:bg-card"
+              className="library-preview-views pointer-events-auto border-input bg-card px-1.5 py-0 text-xs shadow-md hover:bg-card focus-visible:bg-card"
               aria-label={uiText("modelPreview.gallery")}
               title={
                 navigationViews.length >= 2
@@ -313,7 +313,7 @@ export function ModelPreviewControls({
                   )}
                 </>
               ) : (
-                <Images className="size-3.5" aria-hidden />
+                <Images className="size-4" aria-hidden />
               )}
             </Button>
           </div>
@@ -338,7 +338,7 @@ export function ModelPreviewControls({
               preview.retry();
             }}
           >
-            <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+            <RefreshCw className="h-4 w-4" aria-hidden />
           </Button>
         )}
       </div>
@@ -540,7 +540,7 @@ export function ModelPreviewGallery({
                         imageKind === "slicer_render" && "dark:bg-preview-image-matte",
                       )}
                     />
-                    <span className="block w-full truncate text-2xs">{label}</span>
+                    <span className="block w-full truncate text-xs">{label}</span>
                   </button>
                 </Fragment>
               );

@@ -65,9 +65,15 @@ test.describe("model detail route", () => {
       .getByRole("list", { name: "Revisions", exact: true })
       .locator("..")
       .boundingBox())!;
-    const sections = (await sidebar.locator(".model-detail-print-tabs nav").boundingBox())!;
+    const section = await sidebar
+      .locator(".model-detail-print-tabs nav")
+      .getByText("Revisions", { exact: true })
+      .evaluate(
+        (label) =>
+          label.getBoundingClientRect().x + parseFloat(getComputedStyle(label).paddingInlineStart),
+      );
     expect(tabs.x).toBeCloseTo(rows.x, 0);
-    expect(sections.x).toBeCloseTo(rows.x, 0);
+    expect(section).toBeCloseTo(rows.x, 0);
     expect(prepare.x + prepare.width).toBeCloseTo(tabs.x + tabs.width, 0);
     expect(add.x + add.width).toBeCloseTo(tabs.x + tabs.width, 0);
     expect(tabs.height).toBeLessThan(48);
@@ -1627,33 +1633,36 @@ test.describe("model detail route", () => {
     await page.goto("/models/1");
     await selectModelDetailTab(page, /Activity/);
 
+    const prints = page.getByRole("list", { name: "Print history" }).getByRole("button");
+    await expect(prints).toHaveCount(3);
     const evidence = page.getByTestId("print-job-reproducibility");
-    await expect(evidence).toHaveCount(3);
+    await expect(evidence).toHaveCount(0);
+    const level = evidence.getByTestId("reproducibility-level");
+    async function closePrint() {
+      await page.keyboard.press("Escape");
+      await expect(evidence).toHaveCount(0);
+    }
+
+    await prints.nth(1).click();
+    await expect(level).toHaveText("Partially reproducible");
+    await expect(evidence.getByText(/Error code: bambu_ftps_unavailable/)).toBeVisible();
     await expect(
-      evidence.getByTestId("reproducibility-level").filter({ hasText: "Exactly reproducible" }),
-    ).toHaveCount(1);
-    const exactBadge = evidence
-      .getByTestId("reproducibility-level")
-      .filter({ hasText: "Exactly reproducible" });
-    await expect(exactBadge).toHaveCSS("text-transform", "none");
-    await expect(exactBadge).toHaveCSS("border-top-width", "1px");
-    await expect(
-      evidence.getByTestId("reproducibility-level").filter({ hasText: "Partially reproducible" }),
-    ).toHaveCount(1);
-    await expect(
-      evidence.getByTestId("reproducibility-level").filter({ hasText: "External/basic evidence" }),
-    ).toHaveCount(1);
-    await expect(page.getByText(/Error code: bambu_ftps_unavailable/)).toBeVisible();
-    await expect(
-      page.getByText("The printer cache is unavailable.", { exact: true }),
+      evidence.getByText("The printer cache is unavailable.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Bambu project label", { exact: true })).toBeVisible();
-    await expect(evidence.nth(0).getByText("Archived artifact", { exact: true })).toHaveCount(1);
-    await expect(evidence.getByRole("button", { name: /download archived artifact/i })).toHaveCount(
-      1,
-    );
-    await expect(evidence.nth(0).getByRole("button", { name: /preview toolpath/i })).toHaveCount(1);
-    await expect(evidence.getByRole("link", { name: "Open model detail" })).toHaveCount(1);
+    await expect(evidence.getByRole("button", { name: /download archived/i })).toHaveCount(0);
+    await closePrint();
+
+    await prints.nth(2).click();
+    await expect(level).toHaveText("External/basic evidence");
+    await expect(evidence.getByRole("button", { name: /download archived/i })).toHaveCount(0);
+    await closePrint();
+
+    await prints.nth(0).click();
+    await expect(level).toHaveText("Exactly reproducible");
+    await expect(level).toHaveCSS("text-transform", "none");
+    await expect(level).toHaveCSS("border-top-width", "1px");
+    await expect(evidence.getByText("Archived artifact", { exact: true })).toBeVisible();
+    await expect(evidence.getByRole("link", { name: "Open model detail" })).toBeVisible();
 
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -1663,10 +1672,7 @@ test.describe("model detail route", () => {
 
     const [toolpathRequest] = await Promise.all([
       page.waitForRequest((request) => request.url().endsWith("/api/v1/files/2/toolpath-preview")),
-      evidence
-        .nth(0)
-        .getByRole("button", { name: /preview toolpath/i })
-        .click(),
+      evidence.getByRole("button", { name: /preview toolpath/i }).click(),
     ]);
     expect(toolpathRequest.method()).toBe("GET");
     const toolpathDialog = page.getByRole("dialog", { name: "Toolpath preview" });
@@ -1677,6 +1683,7 @@ test.describe("model detail route", () => {
     );
     await page.keyboard.press("Escape");
     await expect(toolpathDialog).toHaveCount(0);
+    await expect(evidence).toBeVisible();
   });
 
   test("model detail uses focused send dialog and compact actions", async ({ page }) => {

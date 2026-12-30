@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
 import { CopyField } from "@/components/settings/copy-field";
 import { McpAccessRow, McpAddressButton } from "@/components/settings/mcp-access-row";
@@ -39,7 +39,7 @@ function AssistantRow({
               aria-label={`${link.label}: ${name}`}
             >
               {link.label}
-              <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
+              <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
             </a>
           </Button>
         </div>

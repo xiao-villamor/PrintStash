@@ -50,21 +50,17 @@ export function AuthBanner() {
   if (!show) return null;
 
   return (
-    <div className="bg-warning/10 border-b border-warning/30 px-6 py-2 flex items-center gap-3 text-xs font-mono text-warning">
+    <div className="bg-warning/10 border-b border-warning/30 px-6 py-2 flex items-center gap-3 text-xs text-warning">
       <AlertTriangle className="h-4 w-4 flex-shrink-0" />
       <span className="flex-1">{knownUiText(BANNER_MESSAGES[reason])}</span>
       {!isLoggedIn() && (
-        <Link
-          href="/login"
-          className="uppercase tracking-wider underline hover:no-underline"
-          onClick={() => setShow(false)}
-        >
+        <Link href="/login" className="underline hover:no-underline" onClick={() => setShow(false)}>
           {uiText("Sign in")}
         </Link>
       )}
       <Link
         href="/settings"
-        className="uppercase tracking-wider underline hover:no-underline"
+        className="underline hover:no-underline"
         onClick={() => setShow(false)}
       >
         {uiText("Settings")}
@@ -75,7 +71,7 @@ export function AuthBanner() {
         className="p-1 rounded hover:bg-warning/20 transition-colors"
         aria-label={uiText("Dismiss")}
       >
-        <X className="h-3.5 w-3.5" />
+        <X className="h-4 w-4" />
       </button>
     </div>
   );

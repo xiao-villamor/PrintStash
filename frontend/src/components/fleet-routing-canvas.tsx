@@ -18,11 +18,9 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import {
-  ArrowRight,
+  ChevronRight,
   Cable,
   ChevronLeft,
-  ChevronRight,
-  CircuitBoard,
   FileBox,
   Focus,
   GitBranch,
@@ -125,7 +123,7 @@ function StationNode({ data, sourcePosition, targetPosition }: NodeProps<Station
               }}
             />
           ) : (
-            <Icon size={22} />
+            <Icon className="size-5" />
           )}
         </span>
         <span className="routing-station-copy">
@@ -392,7 +390,6 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
     if (job && printer) onEdit(job, printer);
   }
   const overview = !selectedJob && !selectedPrinter;
-  const InspectorIcon = selectedPrinter ? Printer3D : selectedJob ? FileBox : CircuitBoard;
   return (
     <div className="routing-workspace">
       <div className="routing-grid">
@@ -533,7 +530,6 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
             </Button>
           )}
           <div className="routing-inspector-title">
-            <InspectorIcon size={19} />
             <h3>
               {selectedPrinter?.name ??
                 (selectedJob ? selectedJob.display_name : uiText("Farm dispatcher"))}
@@ -593,7 +589,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                 href={"/printers/" + selectedPrinter.printer_id}
               >
                 {uiText("Open printer")}
-                <ArrowRight size={15} />
+                <ChevronRight className="size-4" />
               </Link>
               <Button
                 variant="outline"
@@ -640,12 +636,12 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                     type="button"
                     onClick={() => setSelection({ id: "printer-" + row.printer_id })}
                   >
-                    <Printer3D size={16} />
+                    <Printer3D className="size-4" />
                     <span>
                       <strong>{row.name}</strong>
                       <small data-printer-status={row.status}>{machineState(row)}</small>
                     </span>
-                    <ChevronRight size={15} />
+                    <ChevronRight className="size-4" />
                   </button>
                 ))}
               </div>
@@ -654,7 +650,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
         </aside>
       </div>
       <div className="routing-foot">
-        <Cable size={16} />
+        <Cable className="size-4" />
         {uiText("Drag a queued job’s port to a printer, or select the job and edit its routing.")}
       </div>
     </div>

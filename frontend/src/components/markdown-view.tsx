@@ -53,7 +53,9 @@ export function MarkdownView({
   publicImages?: boolean;
 }) {
   return (
-    <div className={`prose prose-sm dark:prose-invert max-w-none ${className ?? ""}`}>
+    <div
+      className={`prose prose-sm dark:prose-invert prose-headings:font-semibold max-w-none ${className ?? ""}`}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}

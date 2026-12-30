@@ -49,7 +49,7 @@ export function SearchSubjectPreview({
           }
         />
       ) : (
-        <Icon className={large ? "size-10" : "size-6"} />
+        <Icon className={"size-5"} />
       )}
     </div>
   );

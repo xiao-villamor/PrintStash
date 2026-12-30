@@ -83,7 +83,7 @@ test.describe("Workshop Home", () => {
 
       const strip = page.getByRole("region", { name: "Resumen del periodo" });
       await expect(strip.getByText("Impresiones completadas")).toBeVisible();
-      await expect(strip.getByText("Coste total")).toBeVisible();
+      await expect(strip.getByText("Coste del filamento")).toBeVisible();
       const charts = strip.getByRole("img");
       await expect(charts).toHaveCount(2);
       await page.evaluate(() => document.fonts.ready);

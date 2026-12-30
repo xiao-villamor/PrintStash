@@ -104,17 +104,6 @@ describe("PrinterSettings", () => {
     expect(screen.queryAllByRole("button", { name: "Bed label" })).toHaveLength(labels);
   });
 
-  it("shows the save bar only while something differs", async () => {
-    showSettings();
-    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
-
-    await userEvent.type(screen.getByLabelText("Notes"), "belt");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-
-    await userEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(screen.getByText("Changes discarded")).toBeVisible();
-  });
-
   it("orders its sections as its navigation does", () => {
     showSettings();
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
@@ -138,7 +127,7 @@ describe("PrinterSettings", () => {
       { routes: { "GET /api/v1/printer-profiles": json([]) } },
     );
 
-    await userEvent.type(screen.getByLabelText("Notes"), "belt");
+    fireEvent.input(screen.getByLabelText("Notes"), { target: { value: "Left of the door" } });
     const card = screen.getByRole("heading", { name: "Failure alerts" });
     const save = screen.getByRole("button", { name: "Save changes" });
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
@@ -150,12 +139,64 @@ describe("PrinterSettings", () => {
     expect(card.compareDocumentPosition(save)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  describe("the save bar", () => {
+    const save = () => screen.queryByRole("button", { name: "Save changes" });
+
+    it("appears with the first change", async () => {
+      showSettings();
+      expect(save()).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText("Notes"), "L");
+
+      expect(save()).toBeEnabled();
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+    });
+
+    it("goes away when the change is typed back", async () => {
+      showSettings();
+      await userEvent.type(screen.getByLabelText("Notes"), "L");
+      await userEvent.clear(screen.getByLabelText("Notes"));
+      expect(save()).not.toBeInTheDocument();
+    });
+
+    it("goes away with a discarded draft", async () => {
+      const { requestsWithMethod } = showSettings();
+      await userEvent.type(screen.getByLabelText("Notes"), "Left of the door");
+      await userEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+
+      expect(screen.getByLabelText("Notes")).toHaveValue("");
+      expect(save()).not.toBeInTheDocument();
+      expect(requestsWithMethod("PATCH")).toHaveLength(0);
+    });
+
+    it("goes away once the server has saved the change", async () => {
+      showSettings({}, aDuetPrinter());
+      fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Printer 2" } });
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText("Printer settings saved")).toBeVisible();
+      expect(save()).not.toBeInTheDocument();
+    });
+
+    it("stays while a refused change is still unsaved", async () => {
+      showSettings({
+        routes: { "PATCH /api/v1/printers/1": json({ detail: "invalid" }, 400) },
+      });
+      await userEvent.type(screen.getByLabelText("Notes"), "Left of the door");
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(save()).toBeEnabled();
+    });
+  });
+
   it("saves the form from the bar outside it", async () => {
     const { requestsWithMethod } = showSettings();
     await userEvent.type(screen.getByLabelText("Notes"), "Left of the door");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     expect(JSON.parse(requestsWithMethod("PATCH")[0].body)).toEqual({ notes: "Left of the door" });
   });
 
@@ -221,7 +262,7 @@ describe("PrinterSettings", () => {
     fireEvent.input(input, { target: { value: ` ${next} ` } });
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     expect(input).toHaveValue(next);
     expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({ [field]: next });
   });
@@ -243,7 +284,7 @@ describe("PrinterSettings", () => {
     expect(password).toBeDisabled();
     expect(requestsWithMethod("PATCH")).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({ duet_password: null });
     expect(screen.queryByText("Remove saved password")).toBeNull();
     expect(screen.getByLabelText(/^Duet password/)).toHaveAttribute(
@@ -260,7 +301,7 @@ describe("PrinterSettings", () => {
     expect(screen.getByLabelText(/^Duet password/)).toBeEnabled();
     fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Printer 2" } });
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({ name: "Printer 2" });
   });
 
@@ -298,7 +339,7 @@ describe("PrinterSettings", () => {
     await userEvent.type(password, " test-password ");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     expect(password).toHaveValue("");
     expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({
       [field]: " test-password ",
@@ -436,7 +477,7 @@ describe("PrinterSettings", () => {
       expect(screen.getByText("Unsaved changes")).toBeVisible();
       await save();
 
-      expect(await screen.findByText("Saved")).toBeVisible();
+      expect(await screen.findByText("Printer settings saved")).toBeVisible();
       expect(choice()).toHaveDisplayValue("Creality K2 family");
       expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({
         provider_variant: "creality_k2",
@@ -452,7 +493,7 @@ describe("PrinterSettings", () => {
       await userEvent.selectOptions(choice(), "Moonraker / Klipper");
       await save();
 
-      expect(await screen.findByText("Saved")).toBeVisible();
+      expect(await screen.findByText("Printer settings saved")).toBeVisible();
       expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({ provider_variant: null });
     });
 
@@ -460,7 +501,7 @@ describe("PrinterSettings", () => {
       showSettings({}, aPrinter({ provider_variant: "generic" }));
 
       expect(choice()).toHaveDisplayValue("Moonraker / Klipper");
-      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
     });
 
     it("locks the choice while the save is running", async () => {
@@ -548,7 +589,7 @@ describe("PrinterSettings", () => {
     await user.clear(serial);
     await user.type(serial, " TEST-5M ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     const writes = requestsWithMethod("PATCH");
     expect(writes).toHaveLength(1);
     expect(JSON.parse(writes[0]!.body)).toEqual({
@@ -565,7 +606,7 @@ describe("PrinterSettings", () => {
     expect(code).not.toBeRequired();
     await userEvent.type(code, "12345678");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(await screen.findByText("Printer settings saved")).toBeVisible();
     expect(code).toHaveValue("");
     expect(JSON.parse(requestsWithMethod("PATCH")[0]!.body)).toEqual({
       flashforge_check_code: "12345678",

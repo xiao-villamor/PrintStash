@@ -52,11 +52,10 @@ async function webdavRemoteHrefs(page: Page): Promise<string[]> {
 }
 
 async function previewExpiredTrashWithoutApproval(page: Page, modelName: string): Promise<void> {
+  const saved = await page.request.put("/api/v1/config", { data: { trash_retention_days: 0 } });
+  expect(saved.ok(), await saved.text()).toBe(true);
   await page.goto("/settings?section=trash");
   await expect(page.getByText(modelName)).toBeVisible();
-  await page.getByRole("spinbutton").fill("0");
-  await page.getByRole("button", { name: "Save retention" }).click();
-  await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
   await page.getByRole("button", { name: "Review expired" }).click();
   const dialog = page.getByRole("dialog", { name: "Review expired items?" });
   await expect(dialog).toContainText("Their expiry dates stay the same.");
@@ -155,7 +154,7 @@ test.describe("storage provider setup", () => {
         (response) =>
           response.url().includes("/api/v1/config") && response.request().method() === "PUT",
       ),
-      page.getByRole("button", { name: "Save configuration" }).click(),
+      page.getByRole("button", { name: "Save", exact: true }).click(),
     ]);
     expect(conflict.status()).toBe(412);
     await expect(page.getByPlaceholder("Stored — leave blank to keep")).toHaveValue(
@@ -225,7 +224,7 @@ test.describe("storage provider setup", () => {
     await page.getByLabel("Username").fill(nextcloudUsername);
     await page.getByLabel("Password").fill(nextcloudPassword);
     await page.getByLabel("Root").fill("vault-data");
-    await page.getByRole("button", { name: "Save configuration" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await page.goto("about:blank");
     await writeFile(restartTrigger, "restart\n", "utf8");
@@ -296,7 +295,7 @@ test.describe("storage provider setup", () => {
     await page.getByLabel("Password").fill(sftpPassword);
     await page.getByLabel("Host key").fill(sftpHostKey!);
     await page.getByLabel("Root").fill("vault-data");
-    await page.getByRole("button", { name: "Save configuration" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await page.goto("about:blank");
     await writeFile(restartTrigger, "restart\n", "utf8");

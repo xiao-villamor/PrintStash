@@ -145,7 +145,7 @@ test.describe("design versions", () => {
     ).toHaveCount(3);
 
     await page.getByRole("combobox", { name: "Design version" }).selectOption(String(v2.id));
-    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    await page.getByRole("button", { name: "Compare v1 with v2", exact: true }).click();
     const compare = page.getByRole("region", { name: "Compare versions" });
     await expect(compare.getByRole("combobox", { name: "Reference" })).toHaveValue(String(v1.id));
     await expect(compare.getByRole("combobox", { name: "Compare" })).toHaveValue(String(v2.id));
@@ -208,7 +208,7 @@ test.describe("design versions", () => {
 
     await page.goto(`/models/${modelId}?tab=files`);
     await newVersion(page, `${name}-v2`, "Longer", boxStl(`${name}-v2`, [0, 0, 0], [20, 14, 5]));
-    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    await page.getByRole("button", { name: "Compare v1 with v2", exact: true }).click();
     const compare = page.getByRole("region", { name: "Compare versions" });
     await compare.getByRole("tab", { name: "Geometry changes" }).click();
 

@@ -1,4 +1,5 @@
 import { finiteReading } from "@/features/printers/telemetry";
+import { MissingReading } from "@/components/ui/missing-reading";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { PrinterSnapshot } from "@/types/printers";
@@ -49,7 +50,11 @@ export function NozzleReadings({ snapshot }: { snapshot: PrinterSnapshot }) {
             {active && <span className="text-foreground">{t("nozzle.active")}</span>}
           </p>
           <p className="font-mono text-lg font-semibold leading-tight tabular-nums">
-            {temperature === null ? uiText("Unavailable") : degrees(temperature)}
+            {temperature === null ? (
+              <MissingReading>{uiText("Unavailable")}</MissingReading>
+            ) : (
+              degrees(temperature)
+            )}
           </p>
           {target !== null && (
             <p className="text-xs text-muted-foreground">

@@ -16,15 +16,14 @@ export function versionTag(version: Pick<DesignVersionRead, "number">): string {
 
 export type VersionState = "active" | "archived" | "latest" | null;
 
-/**
- * Latest: the newest version of its branch, which no version is based on yet.
- * Those are the candidates to try or activate; whether a version has printed
- * is already in its row.
- */
-export function versionState(version: DesignVersionRead, tip: boolean): VersionState {
+/** Latest is the newest version of the Model, so at most one version carries it. */
+export function versionState(
+  version: DesignVersionRead,
+  versions: readonly DesignVersionRead[],
+): VersionState {
   if (version.is_active) return "active";
   if (version.archived_at) return "archived";
-  return tip ? "latest" : null;
+  return versions.every((other) => other.number <= version.number) ? "latest" : null;
 }
 
 export function versionDate(version: DesignVersionRead): string {

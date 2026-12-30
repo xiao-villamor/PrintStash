@@ -24,7 +24,7 @@ export function CollapseSetsToggle({
       aria-pressed={collapsed}
       onClick={() => onChange(collapsed ? "all" : "grouped")}
     >
-      <Icon className="h-4 w-4" strokeWidth={1.6} aria-hidden />
+      <Icon className="h-4 w-4" aria-hidden />
     </Button>
   );
 }

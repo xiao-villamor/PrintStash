@@ -47,7 +47,7 @@ export function LibraryFilterControl({
       aria-controls="library-filter-panel"
       className="h-8 w-full gap-2 aria-expanded:bg-accent aria-expanded:text-accent-foreground"
     >
-      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden />
       <span className="library-toolbar-filter-label">{t("Filters")}</span>
       {activeCount > 0 && (
         <span className="text-xs tabular-nums text-muted-foreground">{activeCount}</span>

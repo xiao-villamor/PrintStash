@@ -51,7 +51,6 @@ describe("WorkspaceMenu", () => {
         .getAllByRole("menuitem")
         .map((x) => x.textContent),
     ).toEqual([
-      "Statistics",
       "Settings",
       "LanguageEnglish",
       "Connect MCP",

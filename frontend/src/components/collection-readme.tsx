@@ -257,7 +257,7 @@ export function CollectionReadme({
         </Button>
         {uploading && (
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-4 h-4 animate-spin" />
             {uiText(" Uploading image…")}
           </span>
         )}
@@ -320,7 +320,7 @@ export function CollectionReadme({
                 aria-haspopup={compact ? "dialog" : undefined}
                 aria-expanded={compact ? editing : undefined}
               >
-                <Pencil className="h-3.5 w-3.5" aria-hidden />
+                <Pencil className="h-4 w-4" aria-hidden />
                 {uiText(" Edit")}
               </Button>
             )}
@@ -351,7 +351,7 @@ export function CollectionReadme({
             </>
           ) : (
             <>
-              <FileText className="size-3.5 shrink-0" aria-hidden />
+              <FileText className="size-4 shrink-0" aria-hidden />
               {uiText(" Add a description for this collection")}
             </>
           )}

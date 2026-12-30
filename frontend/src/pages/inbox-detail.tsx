@@ -4,22 +4,23 @@ import {
   inboxProfileCount,
   inboxProviderLabel,
   inboxResultPath,
+  inboxNeedsExtension,
   inboxRetryScope,
 } from "./inbox-summary";
+import { GetExtensionAction, ImportStateChip } from "./inbox-state";
 import { ProfileFacts } from "@/components/model-detail/profile-facts";
 import { CaptureSourceSummary } from "@/components/model-detail/source-summary";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
-import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { getErrorMessage, userMessage } from "@/lib/errors";
 import { useMemo, useState } from "react";
-import { ArrowLeft, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, RefreshCw, Trash2 } from "lucide-react";
 import { useParams } from "@tanstack/react-router";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Chip } from "@/components/ui/chip";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { CollectionPicker } from "@/components/collection-picker";
 import { Input, inputClasses } from "@/components/ui/input";
@@ -71,26 +72,6 @@ const defaultInboxDetailApi: InboxDetailApi = {
 const NEW_COLLECTION = "new";
 const NO_COLLECTION = "none";
 const PICK_COLLECTION = "pick";
-
-function statusLabel(item: InboxItem, t: ReturnType<typeof useI18n>["t"]): string {
-  if (item.completion === "partial") return t("inbox.partial");
-  switch (item.state) {
-    case "review":
-      return t("inbox.needsReview");
-    case "completed":
-      return t("inbox.completed");
-    case "captured":
-      return t("inbox.state.captured");
-    case "resolving":
-      return t("inbox.state.resolving");
-    case "importing":
-      return t("inbox.state.importing");
-    case "failed":
-      return t("inbox.state.failed");
-    default:
-      return knownUiText(item.state);
-  }
-}
 
 function resultLabel(result: InboxItem["results"][number], t: ReturnType<typeof useI18n>["t"]) {
   switch (result.state) {
@@ -411,7 +392,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
             {sourceUrl && (
               <Button variant="outline" size="sm" asChild>
                 <a href={sourceUrl} target="_blank" rel="noreferrer">
-                  <ExternalLink className="h-4 w-4" aria-hidden />
+                  <ArrowUpRight className="h-4 w-4" aria-hidden />
                   {uiText("Open source")}
                 </a>
               </Button>
@@ -437,19 +418,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
             )}
           </div>
           <div className="flex items-center gap-2">
-            <Badge
-              variant={
-                item.state === "failed"
-                  ? "destructive"
-                  : item.state === "completed"
-                    ? "success"
-                    : item.state === "review"
-                      ? "warning"
-                      : "secondary"
-              }
-            >
-              {statusLabel(item, t)}
-            </Badge>
+            <ImportStateChip item={item} />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -457,7 +426,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
               title={t("inbox.delete")}
               onClick={() => setConfirmDeleteId(inboxId)}
             >
-              <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
+              <Trash2 className="h-4 w-4 text-muted-foreground" />
             </Button>
           </div>
         </div>
@@ -474,6 +443,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                 </a>
               )}
             </span>
+            {inboxNeedsExtension(item) && <GetExtensionAction />}
             {retryScope === "import" && (
               <Button variant="outline" size="xs" onClick={() => void retry()}>
                 <RefreshCw className="h-4 w-4" aria-hidden />
@@ -537,8 +507,11 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                               <ProfileFacts profile={item.manifest.profiles[file.id]} />
                             )}
                         </div>
-                        <span className="text-xs uppercase text-muted-foreground @max-[24rem]/files:col-start-2">
-                          {[file.file_type, file.size === null ? null : formatBytes(file.size)]
+                        <span className="text-xs font-medium text-muted-foreground @max-[24rem]/files:col-start-2">
+                          {[
+                            file.file_type.toUpperCase(),
+                            file.size === null ? null : formatBytes(file.size),
+                          ]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
@@ -587,7 +560,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                   </dl>
                 ) : (
                   <>
-                    <label className="block text-sm font-medium">
+                    <label className="field-label">
                       {uiText("Collection")}
                       <select
                         value={destination}
@@ -628,7 +601,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     )}
                     {destination === NEW_COLLECTION && (
                       <div>
-                        <label htmlFor={collectionNameId} className="block text-sm font-medium">
+                        <label htmlFor={collectionNameId} className="block text-field font-medium">
                           {t("inbox.collectionName")}
                         </label>
                         <Input
@@ -647,7 +620,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                         </p>
                       </div>
                     )}
-                    <label className="block text-sm font-medium">
+                    <label className="field-label">
                       <span>{t("inbox.tags")}</span>
                       <Input
                         className="mt-1.5"
@@ -690,9 +663,9 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
               <h2 className="text-sm font-medium">{t("inbox.results")}</h2>
               {item.results.map((result) => (
                 <div key={result.id} className="flex flex-wrap items-center gap-2 text-sm">
-                  <Badge variant={result.state === "failed" ? "destructive" : "success"}>
+                  <Chip tone={result.state === "failed" ? "destructive" : "success"}>
                     {resultLabel(result, t)}
-                  </Badge>
+                  </Chip>
                   <span>{result.original_filename}</span>
                   {result.error_code && (
                     <p className="w-full text-sm text-destructive">

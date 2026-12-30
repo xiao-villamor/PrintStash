@@ -226,7 +226,7 @@ export function SimilarityComparison({
                   <div className="space-y-1 border-b border-border bg-muted/20 px-3 py-2">
                     {(overlay ? modelRefs : [modelRefs[index]]).map((model, modelIndex) => (
                       <div key={model.id} className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           {t(
                             (overlay ? modelIndex : index) === 0
                               ? "similarity.modelA"
@@ -339,7 +339,7 @@ export function SimilarityComparison({
                 </th>
                 {modelRefs.map((model, index) => (
                   <th scope="col" className="w-1/3 px-3 py-2 font-medium" key={model.id}>
-                    <span className="block font-mono text-muted-foreground">
+                    <span className="block text-muted-foreground">
                       {t(index === 0 ? "similarity.modelA" : "similarity.modelB")}
                     </span>
                     <span className="block truncate" title={model.name}>
