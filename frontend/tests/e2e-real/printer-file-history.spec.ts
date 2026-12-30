@@ -32,8 +32,7 @@ test.describe("printer Files and Jobs", () => {
       response.setHeader("Content-Type", "application/json");
       response.end(JSON.stringify({ result: inventory }));
     });
-    // Its status is the emulator's, so the printer stays online however long the test takes.
-    const live = new Set<Socket>();
+    const emulatorStatus = new Set<Socket>();
     printer.on("upgrade", (request, socket: Socket, head) => {
       const { hostname, port } = new URL(emulator);
       const upstream = connect(Number(port), hostname);
@@ -43,7 +42,7 @@ test.describe("printer Files and Jobs", () => {
       upstream.write([`GET ${request.url} HTTP/1.1`, ...sent, "", ""].join("\r\n"));
       upstream.write(head);
       for (const end of [socket, upstream]) {
-        live.add(end);
+        emulatorStatus.add(end);
         end.on("error", () => end.destroy());
       }
       socket.pipe(upstream).pipe(socket);
@@ -150,7 +149,7 @@ test.describe("printer Files and Jobs", () => {
         if (api) await page.request.delete(api);
       } finally {
         printer.closeAllConnections();
-        for (const socket of live) socket.destroy();
+        for (const socket of emulatorStatus) socket.destroy();
         await new Promise<void>((resolve) => printer.close(() => resolve()));
       }
     }
