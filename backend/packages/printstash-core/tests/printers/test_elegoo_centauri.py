@@ -801,6 +801,26 @@ class TestNormalizeStatus:
         ) == expected
 
     @pytest.mark.parametrize(
+        ("code", "ticks", "duration"),
+        [
+            pytest.param(PRINTING_CODE, 0, 0, id="printing-just-begun"),
+            pytest.param(PRINTING_CODE, 120, 120, id="printing"),
+            pytest.param(9, 0, None, id="complete-reset"),
+            pytest.param(9, 120, 120, id="complete-kept"),
+            pytest.param(8, 0, None, id="stopped-reset"),
+            pytest.param(0, 0, None, id="idle"),
+        ],
+    )
+    def test_elapsed_time_reset_at_rest_is_not_a_measurement(
+        self, code: int, ticks: int, duration: int | None
+    ) -> None:
+        status = _status(PrintInfo={"Status": code, "CurrentTicks": ticks})
+
+        stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert stats["print_duration"] == duration
+
+    @pytest.mark.parametrize(
         ("code", "machine"),
         [
             pytest.param(0, 0, id="idle"),
