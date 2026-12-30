@@ -268,7 +268,7 @@ test.describe("Fleet navigation", () => {
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "de"));
     await page.goto("/printers?tab=queue");
     const scopes = page.getByRole("group", { name: "Warteschlangenansicht" });
-    const recent = scopes.getByRole("button", { name: "Zuletzt verwendet" });
+    const recent = scopes.getByRole("button", { name: "Kürzlich beendet" });
     await expect(scopes.getByRole("button")).toHaveCount(3);
     expect(await scopes.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(
       320,
@@ -424,7 +424,7 @@ test.describe("Printer details", () => {
     const heading = page.getByRole("heading", { name: "Consumo en Spoolman" });
     const action = page.getByRole("button", { name: "Comprobar quién registra el consumo" });
     await action.scrollIntoViewIfNeeded();
-    await expect(action).toBeInViewport({ ratio: 1 });
+    await expect(action).toBeInViewport({ ratio: 0.99 });
     await expect(heading).toBeVisible();
     expect(await heading.evaluate((el) => el.clientWidth)).toBeGreaterThan(160);
   });

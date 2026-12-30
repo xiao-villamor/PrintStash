@@ -31,7 +31,7 @@ export function identifyPrintJob(job: PrintJobRead, inventory: PrinterArtifactIn
   const visibleMatch = file?.model_id === job.model_id ? file : undefined;
   const identity = resolvePrintJobReproducibility(job).identity;
   const artifact =
-    job.source === "external" && !identity.gcode_file && inventory.byPath.has(job.remote_filename)
+    job.source === "external" && !identity.gcode_file && job.remote_filename
       ? remoteFileName(job.remote_filename)
       : printJobArtifactLabel(job);
   const isNamedByLibrary = job.source !== "external" || job.display_name !== job.remote_filename;

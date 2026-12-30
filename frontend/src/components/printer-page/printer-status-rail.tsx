@@ -68,7 +68,7 @@ export function PrinterStatusRail({
       {takesGcode && access.can_admin && (
         <PrinterConsole key={printer.id} printerId={printer.id} live={live} busy={commands.busy} />
       )}
-      {!moonraker && (reportsMaterials || access.can_print) && (
+      {!moonraker && (reportsMaterials || setup.slots.length > 0) && (
         <MachineMaterials
           setup={setup}
           reportsMaterials={reportsMaterials}
@@ -79,7 +79,7 @@ export function PrinterStatusRail({
           }
         />
       )}
-      {!takesGcode && provider !== "bambu_lan" && (
+      {!takesGcode && provider !== "bambu_lan" && finiteReading(snapshot.fan?.speed) !== null && (
         <div className="printer-desk-section">
           <PartCoolingFan speed={snapshot.fan?.speed} />
         </div>

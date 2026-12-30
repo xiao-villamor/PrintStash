@@ -563,6 +563,7 @@
     "app/api/v1/bed_labels.py",
     "app/db/models/bed_labels.py",
     "app/modules/printing/bed_labels.py",
-    "app/schemas/bed_labels.py"
+    "app/schemas/bed_labels.py",
+    "app/modules/printing/queue_lanes.py"
   ]
 }

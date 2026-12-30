@@ -405,7 +405,7 @@ describe("FleetQueuePanel", () => {
     });
     const map = within(screen.getByRole("region", { name: "Farm routing" }));
     expect(map.getByText("42%")).toBeInTheDocument();
-    expect(map.getByText("3 min remaining")).toBeInTheDocument();
+    expect(map.getByText("3m left")).toBeInTheDocument();
     expect(map.getByText("Available capacity")).toBeVisible();
     expect(map.queryByText("AD5X")).toBeNull();
     expect(map.getByText(/^All groups · \d+ printers$/)).toBeInTheDocument();
@@ -413,9 +413,9 @@ describe("FleetQueuePanel", () => {
     const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
     expect(board.getByText("1 of 2 printing")).toBeVisible();
     expect(board.getByRole("progressbar")).toHaveValue(42);
-    expect(board.getByText("3 min remaining")).toBeVisible();
+    expect(board.getByText("3m left")).toBeVisible();
     expect(board.getByTitle("花盆.3mf")).toHaveTextContent("花盆.3mf");
-    expect(board.getByText("Operator release required")).toBeVisible();
+    expect(board.getByText("Remove the finished part")).toBeVisible();
     await userEvent.click(board.getByRole("button", { name: first.name }));
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
     expect(list.getByText("next.gcode")).toBeVisible();
@@ -456,10 +456,10 @@ describe("FleetQueuePanel", () => {
     });
     const map = within(screen.getByRole("region", { name: "Farm routing" }));
     expect(map.getByText("Awaiting progress")).toBeInTheDocument();
-    expect(map.getByText("0 min remaining")).toBeInTheDocument();
+    expect(map.getByText("0m left")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Table" }));
     const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
-    expect(board.getByText("0 min remaining")).toBeVisible();
+    expect(board.getByText("0m left")).toBeVisible();
     expect(board.queryByRole("progressbar")).toBeNull();
   });
 
@@ -503,6 +503,21 @@ describe("FleetQueuePanel", () => {
     expect(screen.getByText("The queue is empty")).toBeInTheDocument();
   });
 
+  it.each([
+    ["offline", "Waiting for the printer to come back online"],
+    ["printing", "Waiting for the current print to end"],
+    ["error", "Waiting for the printer to accept work"],
+  ] as const)("says what a job waits for when its printer is %s", (status, words) => {
+    const printer = makePrinter({ status });
+    renderQueuePanel({
+      printers: [printer],
+      jobs: [makeJob({ printer_id: printer.id, blocked_reason: "printer_unavailable" })],
+    });
+
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText(words)).toBeVisible();
+  });
+
   it("clears an empty printer filter from the queue", async () => {
     renderQueuePanel({
       jobs: [makeJob({ remote_filename: "bracket.gcode", blocked_reason: "printer_unavailable" })],
@@ -527,6 +542,17 @@ describe("FleetQueuePanel", () => {
 
     expect(screen.getByText("Print outcome unknown")).toBeVisible();
     expect(screen.queryByText("failed")).toBeNull();
+  });
+
+  it.each([
+    ["provider_error", "The printer integration reported an error."],
+    ["bambu_commands_unauthorized", /Turn on LAN Only and Developer Mode/],
+    ["Nozzle too cold", "Nozzle too cold"],
+  ])("says why a print failed with %s", async (error, reason) => {
+    renderQueuePanel({ jobs: [makeJob({ state: "failed", error })] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByText(reason)).toBeVisible();
   });
 
   it("skips queued labels when a print starts", async () => {
@@ -594,6 +620,36 @@ describe("FleetQueuePanel", () => {
     });
   });
 
+  it("numbers the waiting jobs by a turn that an edit keeps", async () => {
+    updateJob.mockResolvedValue(makeJob());
+    renderQueuePanel({
+      jobs: [
+        makeJob({ id: 1, queue_position: 3, remote_filename: "first.gcode" }),
+        makeJob({ id: 2, queue_position: 14, remote_filename: "second.gcode" }),
+        makeJob({ id: 3, queue_position: 20, priority: "low", remote_filename: "spare.gcode" }),
+      ],
+    });
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getAllByText(/^Position/).map(({ textContent }) => textContent)).toEqual([
+      "Position 1",
+      "Position 2",
+      "Position 1 · low",
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit second.gcode" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByDisplayValue("2")).toBeVisible();
+    await userEvent.selectOptions(dialog.getByLabelText("Priority"), "rush");
+    await userEvent.click(dialog.getByRole("button", { name: "Save job" }));
+
+    await waitFor(() =>
+      expect(updateJob).toHaveBeenCalledWith(2, {
+        priority: "rush",
+        expected_updated_at: "2026-07-15T00:00:00Z",
+      }),
+    );
+  });
+
   it("moving a queued job down calls updateFleetJob with the new queue position", async () => {
     updateJob.mockResolvedValue(makeJob());
     renderQueuePanel({
@@ -630,6 +686,32 @@ describe("FleetQueuePanel", () => {
         expected_updated_at: "2026-07-15T00:00:00Z",
       }),
     );
+  });
+
+  it.each([
+    [
+      "cannot start prints",
+      { start_block: "bambu_several_nozzles_unsupported" },
+      /several nozzles/,
+    ],
+    ["is read-only", {}, "This printer does not take queued prints. Choose another one."],
+  ] as const)("names the printer of a job when it %s", async (_why, over, reason) => {
+    const taken = makePrinter({
+      id: 2,
+      name: "H2D",
+      capabilities: { ...makePrinter().capabilities, can_start: false, can_upload: false },
+      ...over,
+    });
+    renderQueuePanel({
+      printers: [makePrinter(), taken],
+      jobs: [makeJob({ printer_id: 2, routing_strategy: "manual" })],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("combobox", { name: "Printer" })).toHaveDisplayValue("H2D");
+    expect(dialog.getByText(reason)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Save job" })).toBeDisabled();
   });
 
   it("deleting a queued job confirms then calls deleteFleetJob", async () => {
@@ -1181,7 +1263,7 @@ describe("FleetMaintenancePanel", () => {
     expect(screen.getByText("Read-only")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Set default" })).toBeNull();
     expect(screen.queryByRole("button", { name: /More actions for/ })).toBeNull();
-    expect(screen.queryByText("Accepting scheduled work")).toBeNull();
+    expect(screen.queryByText("Takes prints from the queue")).toBeNull();
   });
 
   it("keeps service records available on a monitor", async () => {
@@ -1209,7 +1291,7 @@ describe("FleetMaintenancePanel", () => {
     );
 
     expect(screen.getByRole("button", { name: "Unset default" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop new jobs" })).toBeNull();
   });
 
   it("says why a printer takes no work instead of calling it read-only", () => {
@@ -1243,7 +1325,7 @@ describe("FleetMaintenancePanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
     expect(screen.getByRole("menuitem", { name: "Set default" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Soft drain" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Stop new jobs" }));
 
     await waitFor(() =>
       expect(updateRouting).toHaveBeenCalledWith(1, {
@@ -1255,7 +1337,7 @@ describe("FleetMaintenancePanel", () => {
   });
 
   it.each([
-    ["Manual soft drain", "Auftragszuweisung manuell pausiert"],
+    ["Manual soft drain", "Neue Aufträge wurden hier von Hand gesperrt"],
     ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
     [
       "bambu_commands_unauthorized",
@@ -1301,7 +1383,7 @@ describe("FleetMaintenancePanel", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Resume routing" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Take new jobs" }));
 
     await waitFor(() =>
       expect(updateRouting).toHaveBeenCalledWith(1, {

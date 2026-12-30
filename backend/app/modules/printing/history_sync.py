@@ -105,6 +105,18 @@ def request(session: Session, printer: Printer) -> bool:
     return True
 
 
+def can_tell(session: Session, printer: Printer) -> bool:
+    """Whether the printer's own history can still say how a print ended."""
+    if printer.provider not in history_providers():
+        return False
+    sync = session.get(PrinterHistorySync, printer.id)
+    return sync is None or _answered(sync) or sync.last_error != _NO_HISTORY
+
+
+def _answered(sync: PrinterHistorySync) -> bool:
+    return sync.synced_at is not None or sync.cursor is not None
+
+
 def request_for(printer_id: int) -> None:
     """Request a sync in its own transaction (the hub's reconnect path)."""
     with get_session_factory().scoped_session() as session:
@@ -321,7 +333,7 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
         if printer.provider not in history_providers():
             return SyncReport(error=_NO_HISTORY)
         position = _position(session, sync, printer)
-        answered = sync.synced_at is not None or sync.cursor is not None
+        answered = _answered(sync)
         watched = (
             job_import.watched_ultimaker_ids(session, printer_id)
             if printer.provider is PrinterProvider.ULTIMAKER

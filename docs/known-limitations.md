@@ -49,6 +49,9 @@ for published builds.
 - A Bambu print that reports no remaining time is charged for the hours it stood
   still. So is one that never goes on after an outage, or that ends while PrintStash
   has no connection to the printer.
+- A Bambu print cancelled on the screen while PrintStash is away can be recorded as
+  failed. Failures of a Flashforge or a Raise3D are recorded with an unknown end, and
+  prints read from PrusaLink have no duration.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - Sending or starting a print on an Elegoo Centauri needs room for one more
@@ -510,7 +513,7 @@ for published builds.
 - [Slicer uploads](slicers.md): Bambu Studio replaces spaces in names, so a source
   file with spaces is not recognized. PrusaSlicer needs **Label objects** and cuts
   names at 60 characters. Cura shows its own text for a refused upload.
-- Soft drain blocks new dispatches but deliberately never pauses or cancels an
+- **Stop new jobs** blocks new dispatches but deliberately never pauses or cancels an
   active print.
 - The default dispatcher uses the local database and asyncio. No Redis or
   external queue is required; horizontal multi-node scheduling is not a 0.11

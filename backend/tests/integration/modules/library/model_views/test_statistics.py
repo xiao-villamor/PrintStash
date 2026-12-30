@@ -430,6 +430,30 @@ class TestPrintVerdicts:
 
 
 class TestPrinterPrintHistoryJobs:
+    @pytest.mark.parametrize("error", ["provider_error", None])
+    def test_carries_the_recorded_reason_of_a_failed_print(
+        self, db_session, make_printer, make_finished_print, error
+    ) -> None:
+        printer = make_printer()
+        make_finished_print(
+            printer=printer,
+            state=PrintJobState.FAILED,
+            started_at=datetime(2026, 3, 2),
+            error=error,
+        )
+
+        [row] = printer_print_history_jobs(
+            db_session,
+            printer.id,
+            MARCH,
+            limit=10,
+            offset=0,
+            state=None,
+            revision=None,
+        ).items
+
+        assert row.error == error
+
     @pytest.mark.parametrize(
         ("review", "cause"),
         [

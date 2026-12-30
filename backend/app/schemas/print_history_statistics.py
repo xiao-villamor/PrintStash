@@ -47,6 +47,7 @@ class PrintHistoryJobRead(BaseModel):
     occurred_at: datetime
     cost: float | None
     failure_category: FailureCategory | None
+    error: str | None
     finish_photo_id: int | None
     review: PrintReviewRead | None
     can_review: bool

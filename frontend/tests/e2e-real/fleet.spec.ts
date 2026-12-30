@@ -80,11 +80,15 @@ test.describe("fleet queue", () => {
     const maintenanceCard = page.locator("section").filter({ hasText: printerName });
     await expect(maintenanceCard).toBeVisible();
     await maintenanceCard.getByRole("button", { name: /^More actions for/ }).click();
-    await page.getByRole("menuitem", { name: "Soft drain" }).click();
-    await expect(maintenanceCard.getByText("Manual soft drain", { exact: true })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Stop new jobs" }).click();
+    await expect(
+      maintenanceCard.getByText("Someone stopped new jobs here", { exact: true }),
+    ).toBeVisible();
     await maintenanceCard.getByRole("button", { name: /^More actions for/ }).click();
-    await page.getByRole("menuitem", { name: "Resume routing" }).click();
-    await expect(maintenanceCard.getByText("Manual soft drain", { exact: true })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Take new jobs" }).click();
+    await expect(
+      maintenanceCard.getByText("Someone stopped new jobs here", { exact: true }),
+    ).toHaveCount(0);
 
     // Cleanup: remove the printer so it doesn't linger as "offline" in later runs
     // once this webServer instance's port is inevitably reused.

@@ -1,3 +1,4 @@
+import { blockedReasonText, routingHold } from "@/features/printers/routing-hold";
 import { queueHoldLabel } from "@/lib/queue-holds";
 import { routingLayout, type StationKind } from "./fleet-routing-layout";
 import { candidates, isRunning, routes, turn } from "./fleet-routing-edges";
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { Button } from "@/components/ui/button";
+import { formatMinutes } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
 import { upcomingStart } from "@/features/printers/start-schedule";
 import { Link } from "@/lib/link";
@@ -80,13 +82,12 @@ function scope(printers: number) {
 }
 function machineState(row: Machine) {
   if (row.status === "error") return uiText("Error");
-  if (row.maintenance) return uiText("Maintenance");
-  if (row.pending_operator_release) return uiText("Operator release required");
-  if (row.drain_mode) return uiText("Draining");
+  const hold = routingHold(row);
+  if (hold) return hold;
   if (row.status === "ready" && row.current_job_id != null) return uiText("Review active job");
   if (row.status === "ready") return uiText("Ready");
   if (row.status === "printing") return uiText("Printing");
-  return knownUiText(row.status);
+  return row.status === "paused" ? uiText("Paused") : knownUiText(row.status);
 }
 
 function StationNode({ data, sourcePosition, targetPosition }: NodeProps<Station>) {
@@ -142,7 +143,7 @@ function StationNode({ data, sourcePosition, targetPosition }: NodeProps<Station
                 : Math.round(100 * data.progress) + "%"}
             </strong>
             {data.remaining != null && (
-              <span>{uiText("{value1} min remaining", { value1: data.remaining })}</span>
+              <span>{uiText("workshop.timeLeft", { value1: formatMinutes(data.remaining) })}</span>
             )}
           </div>
           <progress aria-label={uiText("Progress")} value={data.progress ?? undefined} max={1} />
@@ -330,7 +331,10 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       detail: job.hold_reason
         ? queueHoldLabel(job.hold_reason)
         : job.blocked_reason
-          ? knownUiText(job.blocked_reason)
+          ? blockedReasonText(
+              job.blocked_reason,
+              printers.find((printer) => printer.id === job.printer_id)?.status,
+            )
           : [job.target_group || uiText("All groups"), scope(candidates(job, rows).length)]
               .filter(Boolean)
               .join(" · "),
@@ -550,7 +554,10 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                     <dd>
                       {selectedJob.hold_reason
                         ? queueHoldLabel(selectedJob.hold_reason)
-                        : knownUiText(selectedJob.blocked_reason ?? "")}
+                        : blockedReasonText(
+                            selectedJob.blocked_reason ?? "",
+                            selectedMachine?.status,
+                          )}
                     </dd>
                   </>
                 )}

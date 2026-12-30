@@ -95,11 +95,11 @@ export function PrinterSettingsReview({
           {canSchedulePrinter(latest) && (
             <>
               <div>
-                <dt>{uiText("Provider material sync")}</dt>
+                <dt>{uiText("printers.materialSync")}</dt>
                 <dd>{uiText(latest.provider_material_sync_enabled ? "Enabled" : "Disabled")}</dd>
               </div>
               <div>
-                <dt>{uiText("Require operator release")}</dt>
+                <dt>{uiText("printers.waitForBed")}</dt>
                 <dd>{uiText(latest.operator_release_required ? "Enabled" : "Disabled")}</dd>
               </div>
             </>

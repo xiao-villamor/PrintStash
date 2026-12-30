@@ -1780,7 +1780,7 @@ export function SendToButtons({
                   destinationStatus={
                     routingStrategy === "manual" && queuePrinter
                       ? queuePrinter.drain_mode
-                        ? uiText("Draining")
+                        ? uiText("printers.hold.noNewJobs")
                         : knownUiText(queuePrinter.status)
                       : undefined
                   }

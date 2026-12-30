@@ -310,7 +310,7 @@ class TestRunContinuity:
     async def test_replacement_preserves_managed_job(
         self, hub, make_printer, make_print_job, make_file, make_model
     ):
-        printer = make_printer(provider=PrinterProvider.DUET)
+        printer = make_printer(provider=PrinterProvider.CREALITY_LAN)
         managed = make_print_job(
             make_file(make_model(), filename="managed.gcode"),
             printer=printer,

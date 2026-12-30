@@ -34,9 +34,11 @@ from app.modules.printing import job_names, start_schedule
 from app.modules.printing.energy import bindings as energy_bindings
 from app.modules.printing.failure_alerts.alerts import printers_with_alerts
 from app.modules.printing.maintenance_windows import active_maintenance_ids
+from app.modules.printing.materials import STATION_SOURCES
 from app.modules.printing.printer_fit import (
     effective_physical_slots,
     effective_tools,
+    reported_station_slots,
 )
 from app.modules.printing.printer_reports import bambu_identity
 from app.modules.printing.queue_page import visible_jobs
@@ -347,10 +349,18 @@ def _next_print(
 def _loaded_material(
     printer: Printer, rows: Iterable[PrinterMaterialSlot]
 ) -> dict[str, object]:
-    """The filament a person would find in the printer, as text and as fields."""
+    """The filament a person would find in the printer, as text and as fields.
+
+    A station's slots are shown here and never matched, and its spool number
+    belongs to an inventory PrintStash cannot identify.
+    """
+    rows = list(rows)
     loaded = [
         row
-        for row in effective_physical_slots(printer, rows)
+        for row in (
+            *effective_physical_slots(printer, rows),
+            *reported_station_slots(printer, rows),
+        )
         if row.state == MaterialSlotState.LOADED
     ]
     return {
@@ -370,7 +380,7 @@ def _loaded_material(
                 "material_brand": row.material_brand,
                 "spool_filament_id": row.spool_filament_id,
                 "color_hex": row.color_hex,
-                "spool_id": row.spool_id,
+                "spool_id": None if row.source in STATION_SOURCES else row.spool_id,
                 "spool_name": row.spool_name,
                 "remain_percent": _fill_percent(row.remain_percent),
             }

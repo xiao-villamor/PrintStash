@@ -222,7 +222,7 @@ queue manager.
 
 - Queue visibility with a provider-normalized job model
 - Optional routing strategies: manual, default printer, least busy
-- Printer maintenance windows, soft-drain mode, and a simple maintenance log
+- Printer maintenance windows, a switch that stops new jobs, and a simple maintenance log
 
 ## 0.11.1 — Vault Confidence and Capture (delivered in 0.11.1)
 

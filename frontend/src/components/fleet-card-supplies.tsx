@@ -12,6 +12,7 @@ import {
   type FleetLoadedSlot,
   type FleetPrinterRow,
 } from "@/components/fleet-supplies";
+import { loadedSlotName } from "@/features/printers/slot-banks";
 import {
   isLowSpool,
   spoolDisplayColor,
@@ -34,21 +35,12 @@ function slotFill(slot: FleetLoadedSlot, level: FleetSpoolLevel | undefined) {
   };
 }
 
-/** Pick dark or light digits for legibility on an arbitrary filament swatch. */
-function badgeInk(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luminance > 0.55 ? "var(--ink-on-light)" : "var(--ink-on-dark)";
-}
-
 function FeedTile({
   printerId,
-  index,
   slot,
   level,
 }: {
   printerId: number;
-  index: number;
   slot: FleetLoadedSlot;
   level: FleetSpoolLevel | undefined;
 }) {
@@ -57,7 +49,8 @@ function FeedTile({
   const spool = slot.spool_id != null ? spoolIdentityLabel(slot.spool_id, slot.spool_name) : null;
   const { percent, grams } = slotFill(slot, level);
   const low = percent !== null && isLowSpool(percent);
-  const name = spool ?? slot.label;
+  const place = loadedSlotName(slot);
+  const name = spool ?? place.place;
   return (
     <li className="min-w-0">
       <DropdownMenu
@@ -65,7 +58,7 @@ function FeedTile({
         onOpenChange={setOpen}
         portal
         role="dialog"
-        aria-label={uiText("Feed {value1}", { value1: slot.label })}
+        aria-label={uiText("Feed {value1}", { value1: place.full })}
         className="h-full"
         contentClassName="w-64 border border-border bg-popover p-3 text-popover-foreground shadow-lg"
         trigger={
@@ -73,17 +66,17 @@ function FeedTile({
             type="button"
             aria-haspopup="dialog"
             aria-expanded={open}
-            title={[name, slot.material_type, color?.label].filter(Boolean).join(" · ")}
+            title={[spool ?? place.full, slot.material_type, color?.label]
+              .filter(Boolean)
+              .join(" · ")}
             onClick={() => setOpen((value) => !value)}
             className="relative z-20 flex h-full w-full min-w-0 flex-col items-center gap-1 rounded-md border border-border bg-muted/40 px-2 pt-1.5 pb-2 text-center hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span
               aria-hidden
-              className="flex size-4 items-center justify-center rounded-full font-mono text-2xs font-semibold leading-none ring-1 ring-border-strong"
-              style={color ? { backgroundColor: color.hex, color: badgeInk(color.hex) } : undefined}
-            >
-              {index + 1}
-            </span>
+              className="size-4 rounded-full ring-1 ring-border-strong"
+              style={color ? { backgroundColor: color.hex } : undefined}
+            />
             <span className="max-w-full truncate text-xs font-semibold">
               {slot.material_type ?? uiText("Unknown")}
             </span>
@@ -103,11 +96,11 @@ function FeedTile({
               className="size-4 shrink-0 rounded-full border border-input"
               style={color ? { backgroundColor: color.hex } : undefined}
             />
-            <p className="min-w-0 truncate font-semibold">{name}</p>
+            <p className="min-w-0 truncate font-semibold">{spool ?? place.full}</p>
           </div>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
             <dt className="text-muted-foreground">{uiText("Slot")}</dt>
-            <dd className="truncate text-end">{slot.label}</dd>
+            <dd className="truncate text-end">{place.full}</dd>
             <dt className="text-muted-foreground">{uiText("Material")}</dt>
             <dd className="truncate text-end">
               {[slot.material_type, slot.material_brand].filter(Boolean).join(" · ") ||
@@ -171,16 +164,15 @@ function FleetFeeds({
       {slots.length === 0 && (
         <p className="flex flex-1 items-center justify-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
           <FilamentSpool aria-hidden className="size-4 shrink-0" />
-          {uiText("No material slots reported.")}
+          {uiText("printers.noFilamentReported")}
         </p>
       )}
       {slots.length > 0 && (
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
-          {slots.map((slot, index) => (
+          {slots.map((slot) => (
             <FeedTile
               key={slot.slot_key}
               printerId={printerId}
-              index={index}
               slot={slot}
               level={levels.get(slot.slot_key)}
             />

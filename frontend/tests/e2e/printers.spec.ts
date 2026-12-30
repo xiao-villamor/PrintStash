@@ -993,14 +993,16 @@ test.describe("printer routes", () => {
       await page.goto("/printers");
       await collapseNavigationSidebar(page);
       const card = fleetCard(page, "Monitor");
-      const notice = card.getByText("No material slots reported.", { exact: true });
+      const notice = card.getByText("No filament reported", { exact: true });
       await expect(notice).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`fleet-${layout.name}.png`) });
 
       const frame = await boxOf(card);
       const filler = await boxOf(notice);
       const tallestContent = await boxOf(
-        page.getByText("Connection issue: Connection refused", { exact: true }),
+        page.getByText("PrintStash cannot reach it. Check its address and network.", {
+          exact: true,
+        }),
       );
 
       expect(frame.height).toBe((await boxOf(fleetCard(page, "Queued feeder"))).height);
@@ -1033,7 +1035,9 @@ test.describe("printer routes", () => {
       page,
       "Offline printer with a workshop label that needs several lines",
     );
-    const issue = offline.getByText("Connection issue: Connection refused", { exact: true });
+    const issue = offline.getByText("PrintStash cannot reach it. Check its address and network.", {
+      exact: true,
+    });
     await expect(issue).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("fleet-without-supplies.png") });
 
@@ -1041,7 +1045,7 @@ test.describe("printer routes", () => {
 
     expect(frame.bottom - (await boxOf(issue)).bottom).toBeLessThanOrEqual(18);
     expect((await boxOf(fleetCard(page, "Monitor"))).height).toBe(frame.height);
-    await expect(page.getByText("No material slots reported.")).toHaveCount(0);
+    await expect(page.getByText("No filament reported")).toHaveCount(0);
   });
 
   test("keeps the printer status in the top right corner of every card", async ({ page }) => {
@@ -1289,9 +1293,10 @@ test.describe("printer routes", () => {
     const sections = page.getByRole("navigation", { name: "Settings sections" });
     await expect(sections.getByRole("button", { name: "Identity & routing" })).toBeVisible();
     const save = page.getByRole("button", { name: "Save changes", exact: true });
-    await expect(save).toBeInViewport();
+    await expect(save).toHaveCount(0);
     const printerName = page.getByLabel("Name");
     await printerName.fill("Workshop printer");
+    await expect(save).toBeInViewport();
     await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
     await save.click();
     await expect(page.getByRole("heading", { name: "Workshop printer" })).toBeVisible();

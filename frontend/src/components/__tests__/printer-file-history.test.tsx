@@ -321,6 +321,43 @@ describe("PrinterRecentRuns", () => {
     expect(within(last!).getByRole("group", { name: "Did it come out well?" })).toBeVisible();
     expect(within(before!).getByRole("button", { name: "Did it come out well?" })).toBeVisible();
   });
+
+  it("says why a failed print failed", () => {
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[{ ...external, error: "provider_error" }]}
+        inventory={printerArtifactInventory([])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    const run = within(screen.getByRole("listitem"));
+    expect(run.getByText("The printer integration reported an error.")).toBeVisible();
+  });
+
+  it("names a print started at the printer after its file", () => {
+    const local = aPrintJob({
+      id: 9,
+      printer_id: 4,
+      source: "external",
+      state: "completed",
+      artifact_evidence: "metadata_only",
+      remote_filename: "local/Bracket.gcode",
+      finished_at: "2026-01-01T03:20:05Z",
+    });
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[local]}
+        inventory={printerArtifactInventory([])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    expect(screen.getByRole("listitem")).toHaveTextContent("Bracket.gcode");
+    expect(screen.queryByText("External print evidence")).toBeNull();
+  });
 });
 
 describe("Printer Jobs", () => {
@@ -448,6 +485,14 @@ describe("Printer Jobs", () => {
 
     expect(row.getByRole("cell", { name: "Print outcome unknown" })).toBeVisible();
     expect(row.queryByText("Failed")).toBeNull();
+  });
+
+  it("says why the selected run failed", () => {
+    const refused = { ...external, error: "provider_error" };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[refused]} />);
+
+    const detail = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(detail.getByText("The printer integration reported an error.")).toBeVisible();
   });
 
   it("selects a run from its result cell", async () => {

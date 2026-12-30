@@ -215,6 +215,7 @@ def _reconciliation_facts(
     print_stats: dict[str, object],
     status: Mapping[str, object],
     client: PrinterProviderClient | None,
+    provider: PrinterProvider | None,
 ) -> dict[str, object]:
     """Copy the merged print fields and add only what this process vouches for."""
     facts = dict(print_stats)
@@ -233,6 +234,11 @@ def _reconciliation_facts(
         facts["_capture_available"] = True
     if isinstance(rfid := status.get("bambu_rfid"), dict):
         facts["_bambu_rfid"] = rfid
+    if (
+        provider is PrinterProvider.ELEGOO_CENTAURI
+        and print_stats.get("state") == "error"
+    ):
+        facts["_error_without_job"] = True
     return facts
 
 
@@ -610,9 +616,14 @@ class PrinterHub:
                     PrinterProvider.OCTOPRINT,
                 )
             except Exception as exc:  # noqa: BLE001 — last-ditch
-                logger.exception(
-                    "printer worker[%s] subscribe crash: %s", printer_id, exc
-                )
+                if isinstance(exc, (ProviderError, OSError)):
+                    logger.warning(
+                        "printer worker[%s] subscribe lost: %s", printer_id, exc
+                    )
+                else:
+                    logger.exception(
+                        "printer worker[%s] subscribe crash: %s", printer_id, exc
+                    )
                 log.problem(exc)
                 await self._provider_offline(printer_id, str(exc))
                 await asyncio.sleep(reconnect_delay)
@@ -792,7 +803,7 @@ class PrinterHub:
         changes = _merge_frame(snap, status, provider)
         print_stats = snap.get("print_stats", {})
         reported_stats = changes.get("print_stats", {})
-        facts = _reconciliation_facts(print_stats, status, client)
+        facts = _reconciliation_facts(print_stats, status, client, provider)
         print_stats.pop("external_artifact_path", None)
         ms_state, vault_status = derive_printer_status(snap, provider)
         if ms_state not in NO_ACTIVE_JOB_STATES:
@@ -1164,7 +1175,8 @@ class PrinterHub:
             if prev_status != status or p.last_error != error:
                 p.updated_at = now
             p.status = status
-            p.last_seen_at = now
+            if status != PrinterStatus.OFFLINE:
+                p.last_seen_at = now
             p.last_error = error
             session.add(p)
             if status == PrinterStatus.OFFLINE and prev_status not in (
