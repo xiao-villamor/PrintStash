@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Sparkline } from "@/components/statistics/sparkline";
@@ -13,7 +13,7 @@ const TONE = {
   neutral: "bg-muted text-muted-foreground",
 } as const;
 
-const ARROW = { up: ArrowUpRight, down: ArrowDownRight, flat: ArrowRight } as const;
+const ARROW = { up: ArrowUp, down: ArrowDown, flat: Minus } as const;
 
 /**
  * A change against the previous period as a small tinted chip: green when it

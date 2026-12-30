@@ -123,9 +123,6 @@
   padding-bottom: 0;
 }
 @media (max-width: 639px) {
-  .library-model-toolbar .library-toolbar-filters {
-    display: contents;
-  }
   .library-model-toolbar .library-status-filters {
     flex-basis: 100%;
   }
@@ -135,14 +132,6 @@
     padding-inline: 6px;
     gap: 4px;
     font-size: 12px;
-  }
-  .library-model-toolbar .library-toolbar-filters > button {
-    width: 40px;
-    height: 40px;
-    padding-inline: 0;
-  }
-  .library-model-toolbar .library-toolbar-filters > button .library-toolbar-label {
-    display: none;
   }
   .library-model-toolbar .library-display-controls {
     flex: 1 0 9rem;
@@ -154,7 +143,17 @@
     width: 100%;
     max-width: 9rem;
   }
-  .library-model-toolbar :is(button[data-menu-trigger], .library-toolbar-sort) {
+  .library-model-toolbar .library-display-controls > :not(.library-toolbar-sort) {
+    flex-shrink: 0;
+  }
+  .library-model-toolbar .library-toolbar-scope {
+    width: 8.25rem;
+  }
+  .library-model-toolbar:has(.library-toolbar-scope) .library-toolbar-filter-label {
+    display: none;
+  }
+  .library-model-toolbar
+    :is(button[data-menu-trigger], .library-toolbar-sort, .library-toolbar-scope) {
     min-height: 40px;
   }
 }
@@ -224,10 +223,10 @@
 }
 /* Dots stay neutral like the badge; only a failure is coloured. */
 .library-status-ready {
-  background: var(--muted-foreground);
+  background: var(--success);
 }
 .library-status-test {
-  background: var(--muted-foreground);
+  background: var(--warning);
 }
 .library-status-failed {
   background: var(--destructive);
@@ -269,11 +268,8 @@
 .library-folder-search input {
   text-overflow: ellipsis;
 }
-.library-toolbar-filters,
 .library-display-controls {
   max-width: 100%;
-}
-.library-display-controls {
   width: max-content;
 }
 .library-collection-title {
@@ -470,23 +466,15 @@
     padding-inline: 12px;
   }
   @container library (720px <= width < 1250px) {
-    [data-inspector-open] .library-model-toolbar .library-toolbar-label {
-      display: none;
-    }
-    [data-inspector-open] .library-model-toolbar button:has(> .library-toolbar-label) {
-      width: 32px;
-      padding-inline: 0;
-    }
     /* Compact icons must not move the cards beneath the toolbar. */
     [data-inspector-open] .library-model-toolbar {
       min-height: 36px;
     }
     [data-inspector-open] .library-model-toolbar,
-    [data-inspector-open] .library-model-toolbar .library-toolbar-filters,
     [data-inspector-open] .library-model-toolbar .library-display-controls {
       flex-wrap: nowrap;
     }
-    [data-inspector-open] .library-model-toolbar .library-toolbar-filters {
+    [data-inspector-open] .library-model-toolbar .library-status-filters {
       flex: none;
     }
     [data-inspector-open] .library-model-toolbar .library-display-controls {

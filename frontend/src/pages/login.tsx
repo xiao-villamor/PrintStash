@@ -70,6 +70,7 @@ export default function LoginPage() {
   const [remember_me, setremember_me] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [missing, setMissing] = useState({ username: false, password: false });
+  const [credentialsRefused, setCredentialsRefused] = useState(false);
   const providerRead = useQuery({
     ...loginProvidersOptions(),
     enabled: !user && !externalSessionCheck,
@@ -157,6 +158,7 @@ export default function LoginPage() {
     }
     submitting.current = true;
     setFormError(null);
+    setCredentialsRefused(false);
     setSsoFailed(false);
     setBusy(true);
     try {
@@ -165,6 +167,7 @@ export default function LoginPage() {
       if (controller.signal.aborted) return;
       if (err instanceof Error && err.message.includes("401")) {
         setFormError(t("auth.invalid"));
+        setCredentialsRefused(true);
       } else {
         setFormError(userMessage(err));
       }
@@ -195,7 +198,7 @@ export default function LoginPage() {
 
         {error && (
           <div id="login-error">
-            <ErrorState message={error} />
+            <ErrorState message={error} className="border-destructive/40 bg-destructive/10" />
           </div>
         )}
 
@@ -209,9 +212,10 @@ export default function LoginPage() {
             value={username}
             onChange={(e) => {
               setUsername(e.target.value);
+              setCredentialsRefused(false);
               setMissing((current) => ({ ...current, username: false }));
             }}
-            aria-invalid={missing.username ? true : undefined}
+            aria-invalid={missing.username || credentialsRefused ? true : undefined}
             aria-describedby={
               [fieldDescription, missing.username && "login-username-error"]
                 .filter(Boolean)
@@ -242,9 +246,10 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
+                setCredentialsRefused(false);
                 setMissing((current) => ({ ...current, password: false }));
               }}
-              aria-invalid={missing.password ? true : undefined}
+              aria-invalid={missing.password || credentialsRefused ? true : undefined}
               aria-describedby={
                 [fieldDescription, missing.password && "login-password-error"]
                   .filter(Boolean)
@@ -300,7 +305,7 @@ export default function LoginPage() {
         </div>
 
         {/* The whole row toggles the box, as a native checkbox label would. */}
-        <label className="flex min-h-6 w-fit cursor-action items-center gap-2.5 text-field text-on-surface-variant">
+        <label className="flex min-h-6 w-fit cursor-action items-center gap-2.5 text-field text-foreground">
           <Checkbox
             checked={remember_me}
             onChange={setremember_me}

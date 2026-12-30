@@ -64,7 +64,7 @@ export function PreviewAppearanceSettings({
         "Colour and floor of generated Model images. Try a look in the preview; applying it re-renders existing images in the background.",
       )}
       footer={
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
             size="sm"
@@ -81,7 +81,7 @@ export function PreviewAppearanceSettings({
             loading={command.isPending}
             disabled={!pending || disabled}
           >
-            {t("Apply look")}
+            {t("Save")}
           </Button>
         </div>
       }

@@ -296,7 +296,7 @@ test.describe("Statistics and reports", () => {
     await page.goto("/statistics");
     await page.getByRole("tab", { name: "Printer history" }).click();
     const summary = page.getByRole("region", { name: "Period summary" });
-    const cost = summary.getByText("Frozen filament cost", { exact: true });
+    const cost = summary.getByText("Filament cost", { exact: true });
     await expect(cost).toBeVisible();
     expect(await cost.evaluate((el) => el.clientWidth)).toBeGreaterThan(200);
     const revisions = page.getByRole("table", { name: "G-code revisions" });

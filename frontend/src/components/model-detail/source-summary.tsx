@@ -4,7 +4,7 @@ import { Link } from "@/lib/link";
 import { useLocation } from "@tanstack/react-router";
 import { useSearchParams } from "@/lib/navigation";
 import { currentLocale, uiText } from "@/lib/locale";
-import { CalendarDays, ExternalLink, Globe, Scale, User } from "lucide-react";
+import { CalendarDays, ArrowUpRight, Globe, Scale, User } from "lucide-react";
 import {
   CardLinkRow,
   InspectorSection,
@@ -195,7 +195,7 @@ function ExternalSourceLink({ href, label }: { href: string; label: string }) {
       className="inline-flex min-w-0 items-center gap-1 rounded-sm text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <span className="min-w-0 wrap-anywhere">{label}</span>
-      <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+      <ArrowUpRight className="size-4 shrink-0" aria-hidden />
       <span className="sr-only">{uiText("Opens in a new tab")}</span>
     </a>
   );

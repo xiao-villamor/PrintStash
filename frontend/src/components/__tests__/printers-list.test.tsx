@@ -166,11 +166,15 @@ function LocationProbe() {
   return <output data-testid="location-search">{search}</output>;
 }
 
+function fleetCard(name: string) {
+  const card = screen.getByRole("link", { name }).closest("article");
+  if (!card) throw new Error(`No fleet card for ${name}`);
+  return card;
+}
+
 /** Opens a printer card's context menu, as a right click does. */
 function openCardMenu(name: string) {
-  const card = screen.getByRole("link", { name }).closest("article");
-  expect(card).not.toBeNull();
-  fireEvent.contextMenu(card!);
+  fireEvent.contextMenu(fleetCard(name));
 }
 
 async function chooseCardAction(name: string, action: string) {
@@ -905,7 +909,7 @@ describe("PrinterCard", () => {
     const feeds = screen.getByRole("region", { name: "Filaments" });
     expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
     expect(screen.queryByText(/#D42C2C/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Part cooling fan")).not.toBeInTheDocument();
+    expect(screen.queryByText("Fan")).not.toBeInTheDocument();
   });
 
   function cardRow(
@@ -1044,68 +1048,117 @@ describe("PrinterCard", () => {
     expect(within(unknown).queryByRole("meter")).not.toBeInTheDocument();
   });
 
-  it.each([
-    {
-      neighbour: "filament",
-      supplies: { loaded_material_slots: [tracked] },
-    },
-    {
-      neighbour: "only a nozzle",
-      supplies: { nozzle_diameter_mm: 0.4 },
-    },
-  ])("says a printer reports no filament beside one that reports $neighbour", ({ supplies }) => {
+  it("says when a printer reports no filament", () => {
     renderPrintersPage({
       printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
       summary: {
         ...EMPTY_FLEET_SUMMARY,
-        printers: [cardRow(supplies), cardRow({ printer_id: 2 })],
+        printers: [cardRow({ loaded_material_slots: [tracked] }), cardRow({ printer_id: 2 })],
       },
     });
 
-    const card = screen
-      .getAllByRole("article")
-      .find((article) => within(article).queryByRole("link", { name: "Monitor" }));
-    expect(within(card!).getByText("No filament reported")).toBeVisible();
+    expect(within(fleetCard("Monitor")).getByText("No filament reported")).toBeVisible();
     expect(screen.getAllByText("No filament reported")).toHaveLength(1);
   });
 
-  it.each([
-    { fleet: "reports only nozzles", first: { nozzle_diameter_mm: 0.4 } },
-    { fleet: "reports nothing", first: {} },
-  ])("omits the filament notice when every printer $fleet", ({ first }) => {
+  it("links the feeds that do not fit to the printer's materials", () => {
     renderPrintersPage({
-      printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
+      printers: [makePrinter({ id: 1 })],
       summary: {
         ...EMPTY_FLEET_SUMMARY,
-        printers: [cardRow(first), cardRow({ ...first, printer_id: 2 })],
+        printers: [
+          cardRow({
+            loaded_material_slots: Array.from({ length: 16 }, (_, index) => ({
+              ...tracked,
+              slot_key: `tray${index}`,
+            })),
+          }),
+        ],
       },
     });
 
-    expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect(screen.queryByText("No filament reported")).not.toBeInTheDocument();
+    const feeds = within(screen.getByRole("region", { name: "Filaments" }));
+    expect(feeds.getAllByRole("button")).toHaveLength(4);
+    expect(feeds.getByRole("link", { name: "12 more filaments" })).toHaveAttribute(
+      "href",
+      "/printers/1?tab=materials",
+    );
   });
 
-  it("says in words that a printer does not answer", () => {
+  it.each([
+    { status: "offline", last_error: null, advice: "Check that it is on and on your network." },
+    {
+      status: "offline",
+      last_error: "transport error: [Errno -2]",
+      advice: "Check that it is on and on your network.",
+    },
+    {
+      status: "error",
+      last_error: "printer_auth: rejected",
+      advice: "Check its address and password.",
+    },
+  ] as const)(
+    "explains an unreachable printer saved as $status with $last_error",
+    ({ status, last_error, advice }) => {
+      renderPrintersPage({
+        printers: [makePrinter({ status, last_error })],
+        summary: {
+          ...EMPTY_FLEET_SUMMARY,
+          printers: [cardRow({ status, next_job_name: "a.gcode" })],
+        },
+      });
+
+      const card = within(fleetCard("Voron 2.4"));
+      expect(card.getByText("Can’t reach this printer")).toBeVisible();
+      expect(card.getByText(advice)).toBeVisible();
+      expect(card.getByText("a.gcode")).toBeVisible();
+      expect(card.queryByText("No active print")).toBeNull();
+      expect(card.queryByText(/transport error|printer_auth/)).toBeNull();
+    },
+  );
+
+  it("keeps the job of a printer that reports an error itself", () => {
     renderPrintersPage({
-      printers: [
-        makePrinter({
-          status: "offline",
-          last_error: "transport error: All connection attempts failed",
-        }),
-      ],
+      printers: [makePrinter({ status: "error" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ status: "error", current_job_id: 1, current_job_name: "lid.gcode" })],
+      },
     });
 
-    expect(screen.getByText(/PrintStash cannot reach it/)).toBeVisible();
-    expect(screen.queryByText(/transport error/)).not.toBeInTheDocument();
+    expect(screen.getByText("lid.gcode")).toBeVisible();
+    expect(screen.queryByText("Can’t reach this printer")).toBeNull();
+  });
+
+  it.each([
+    { seen: "never", last_seen_at: null, text: "Not seen yet" },
+    { seen: "in January", last_seen_at: "2026-01-05T12:30:00Z", text: /^Last seen Jan 5, / },
+  ])("tells an unreachable printer was seen $seen", ({ last_seen_at, text }) => {
+    renderPrintersPage({ printers: [makePrinter({ status: "offline", last_seen_at })] });
+
+    expect(within(fleetCard("Voron 2.4")).getByText(text)).toBeVisible();
+  });
+
+  it.each([
+    { reader: "an administrator", can_admin: true, links: 1 },
+    { reader: "a viewer", can_admin: false, links: 0 },
+  ])("offers the connection check to $reader $links times", ({ can_admin, links }) => {
+    const access = { ...makePrinter().access, can_admin };
+    renderPrintersPage({ printers: [makePrinter({ status: "offline", access })] });
+
+    const checks = screen.queryAllByRole("link", { name: "Check connection" });
+    expect(checks.map((check) => check.getAttribute("href"))).toEqual(
+      Array.from({ length: links }, () => "/printers/1?tab=diagnostics"),
+    );
   });
 
   it.each(["HTTP 401: Unauthorized", "invalid access code"])(
-    "keeps the reason of an offline printer that refused its sign-in: %s",
+    "asks to check the address and password after a refused sign-in: %s",
     (reason) => {
       renderPrintersPage({ printers: [makePrinter({ status: "offline", last_error: reason })] });
 
-      expect(screen.getByText(new RegExp(reason))).toBeVisible();
-      expect(screen.queryByText(/PrintStash cannot reach it/)).not.toBeInTheDocument();
+      const advice = within(fleetCard("Voron 2.4")).getByText("Check its address and password.");
+      expect(advice).toHaveAttribute("title", reason);
     },
   );
 
@@ -1223,7 +1276,7 @@ describe("PrinterCard", () => {
 
     expect(screen.getByText("No active print")).toBeVisible();
     expect(screen.getByText("Nozzle").parentElement).toHaveTextContent("72 °C");
-    expect(screen.getByText("Part cooling fan").parentElement).toHaveTextContent("0%");
+    expect(screen.getByText("Fan").parentElement).toHaveTextContent("0%");
     expect(screen.queryByText("Bed", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText("Front feed")).toBeVisible();
   });
@@ -1241,6 +1294,17 @@ describe("PrinterCard", () => {
     expect(filter).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("link", { name: "Draining Voron" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Available Voron" })).not.toBeInTheDocument();
+  });
+
+  it("offers the way back when no printer matches", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, name: "Available Voron", status: "ready" })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    expect(screen.getByText("No matching printers")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("link", { name: "Available Voron" })).toBeVisible();
   });
 
   it("omits artwork when the preference explicitly disables it", () => {
@@ -1447,13 +1511,9 @@ describe("PrintersPage", () => {
     });
     const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
     await userEvent.click(queue.getByRole("button", { name: "Add to queue" }));
-    const destination = await screen.findByRole(
-      "button",
-      { name: "Destination" },
-      { timeout: 5000 },
-    );
+    const destination = await screen.findByRole("button", { name: "Printer" }, { timeout: 5000 });
     await userEvent.click(destination);
-    const targets = within(screen.getByRole("listbox", { name: "Destination" }));
+    const targets = within(screen.getByRole("listbox", { name: "Printer" }));
     expect(targets.getByRole("option", { name: /Voron 2.4/ })).toBeVisible();
     expect(targets.queryByRole("option", { name: /AD5X/ })).toBeNull();
   });

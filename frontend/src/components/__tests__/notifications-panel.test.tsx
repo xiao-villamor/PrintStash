@@ -1046,6 +1046,7 @@ describe("NotificationsPanel", () => {
           signal: expect.any(AbortSignal),
         }),
       );
+      await waitFor(() => expect(deps.toast.success).toHaveBeenCalledWith("Saved."));
     });
 
     it("leaves the switch alone when the server refuses", async () => {

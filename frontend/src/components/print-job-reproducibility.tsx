@@ -4,7 +4,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useState, type ComponentType } from "react";
-import { ExternalLink, FileWarning, Loader2 } from "lucide-react";
+import { ChevronRight, FileWarning, Loader2 } from "lucide-react";
 
 import { downloadAuthenticatedFile } from "@/lib/api/request";
 import { useOptionalI18n } from "@/lib/i18n";
@@ -78,8 +78,8 @@ function Detail({ label, value }: { label: string; value: string | number | null
   if (value === null || value === undefined || value === "") return null;
   return (
     <div className="min-w-0">
-      <dt className="font-mono text-3xs uppercase tracking-wider text-muted-foreground">{label}</dt>
-      <dd className="truncate font-mono text-2xs text-foreground" title={String(value)}>
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className="truncate font-mono text-xs text-foreground" title={String(value)}>
         {value}
       </dd>
     </div>
@@ -205,10 +205,11 @@ export function PrintJobReproducibility({
           className="flex gap-2 border-t border-border pt-2 text-destructive"
           data-testid="reproducibility-error"
         >
-          <FileWarning className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          <div className="min-w-0 font-mono text-2xs">
+          <FileWarning className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <div className="min-w-0 text-xs">
             <p>
-              <span className="font-semibold">{uiText("Error code:")}</span> {resolved.error.code}
+              <span className="font-semibold">{uiText("Error code:")}</span>{" "}
+              <span className="font-mono">{resolved.error.code}</span>
             </p>
             <p className="break-words">{resolved.error.message}</p>
           </div>
@@ -235,8 +236,8 @@ export function PrintJobReproducibility({
               className={cn(buttonVariants({ variant: "outline", size: "xs" }))}
               aria-label={modelDetailLabel}
             >
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
               {modelDetailLabel}
+              <ChevronRight className="h-4 w-4" aria-hidden />
             </Link>
           )}
           {resolved.toolpathPreviewUrl && (
@@ -265,7 +266,7 @@ export function PrintJobReproducibility({
               fallback={
                 <div className="absolute inset-0 flex items-center justify-center gap-2 text-muted-foreground">
                   <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
-                  <span className="font-mono text-2xs">{loadingToolpathLabel}</span>
+                  <span className="text-xs">{loadingToolpathLabel}</span>
                 </div>
               }
             >

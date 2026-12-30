@@ -38,7 +38,7 @@ export function RecordedRunField({
 }) {
   return (
     <fieldset className="min-w-0" disabled={disabled}>
-      <legend className="mb-1.5 text-sm font-medium">{uiText("Which print was it?")}</legend>
+      <legend className="mb-1.5 text-field font-medium">{uiText("Which print was it?")}</legend>
       <div className="divide-y divide-border rounded-lg border border-border">
         <div className="max-h-60 overflow-y-auto p-1">
           {runs.map((run) => (

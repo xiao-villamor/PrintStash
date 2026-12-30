@@ -103,7 +103,7 @@ test.describe("Member Settings presentation", () => {
         ).toHaveCount(0);
         await expect(
           page.getByRole("button", {
-            name: definition.messages["Save configuration"],
+            name: definition.messages.Save,
             exact: true,
           }),
         ).toHaveCount(0);

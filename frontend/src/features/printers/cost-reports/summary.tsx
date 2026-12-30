@@ -9,12 +9,17 @@ import type {
   DeliveredTotals,
   EnergyTotal,
   ManufacturingTotals,
+  ReportCut,
   ReportTotals,
   TimeCoverage,
 } from "@/lib/api/cost-reports";
+import { getPrintStatistics } from "@/lib/api/statistics";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { coverageText, energyText, valueText } from "./presentation";
+import { uiText } from "@/lib/locale";
+import { useReportRead } from "./access";
+import { coverageText, energyText, energyTotalText, valueText } from "./presentation";
 import { label, reportText as t, type ReportMessage } from "./text";
 
 const linkClass = "text-sm font-medium underline underline-offset-4 focus-visible:outline-ring";
@@ -63,10 +68,11 @@ function Energy({ energy }: { energy: EnergyTotal }) {
   const sources = Object.entries(energy.by_source);
   const entries: [string, string][] = [];
   if (energy.measured_kwh !== null)
-    entries.push([t("measuredEnergy"), energyText(energy.measured_kwh)]);
+    entries.push([t("measuredEnergy"), energyTotalText(energy.measured_kwh)]);
   if (energy.estimated_kwh !== null)
-    entries.push([t("estimatedEnergy"), energyText(energy.estimated_kwh)]);
-  if (energy.manual_kwh !== null) entries.push([t("manualEnergy"), energyText(energy.manual_kwh)]);
+    entries.push([t("estimatedEnergy"), energyTotalText(energy.estimated_kwh)]);
+  if (energy.manual_kwh !== null)
+    entries.push([t("manualEnergy"), energyTotalText(energy.manual_kwh)]);
   if (energy.pending_review) entries.push([t("pendingReview"), valueText(energy.pending_review)]);
   if (!entries.length && !sources.length) return null;
   return (
@@ -75,7 +81,9 @@ function Energy({ energy }: { energy: EnergyTotal }) {
       {sources.length > 0 && (
         <p className="text-sm text-muted-foreground">
           {t("bySource")} ·{" "}
-          {sources.map(([source, amount]) => label(source) + " " + energyText(amount)).join(" · ")}
+          {sources
+            .map(([source, amount]) => label(source) + " " + energyTotalText(amount))
+            .join(" · ")}
         </p>
       )}
     </div>
@@ -124,7 +132,116 @@ function Headline({
   );
 }
 
-export function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
+function FilamentCost({ cut }: { cut: ReportCut }) {
+  const read = useReportRead(["filament", cut], (signal) =>
+    getPrintStatistics({ from: cut.start, to: cut.end }, { signal }),
+  );
+  const title = uiText("Filament cost");
+  if (read.isPending)
+    return (
+      <div className="grid min-w-0 content-start gap-1.5 p-4">
+        <span className="text-sm text-muted-foreground">{title}</span>
+        <Skeleton className="h-8 w-28" />
+      </div>
+    );
+  const cost = read.data?.total_cost ?? null;
+  return (
+    <Headline
+      title={title}
+      value={cost === null ? null : formatMoney(cost, cut.currency)}
+      note={read.isError ? t("filamentFailed") : uiText("Completed prints")}
+    />
+  );
+}
+
+function OutcomeTable({ totals, currency }: { totals: ReportTotals; currency: string }) {
+  const { attempts, by_outcome } = totals;
+  const count = attempts.cost_coverage.eligible;
+  const hasCosts = attempts.known_cost !== null;
+  const hasEnergy = attempts.energy.known_kwh !== null;
+  const outcomeCell =
+    "@max-[32rem]/costs:flex @max-[32rem]/costs:justify-between @max-[32rem]/costs:gap-3";
+  const outcomeLabel = "text-start text-muted-foreground @min-[32rem]/costs:hidden";
+  return (
+    <table className="w-full text-right text-sm tabular-nums">
+      <thead className="text-muted-foreground @max-[32rem]/costs:sr-only">
+        <tr>
+          <th scope="col" className="text-left font-normal">
+            {t("outcome")}
+          </th>
+          <th scope="col" className="font-normal">
+            {t("attempts")}
+          </th>
+          {hasCosts && (
+            <th scope="col" className="font-normal">
+              {t("attemptCost")}
+            </th>
+          )}
+          {hasEnergy && (
+            <th scope="col" className="font-normal">
+              {t("energy")}
+            </th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {outcomes.map((key) => {
+          const row = by_outcome[key];
+          const n = row.cost_coverage.eligible;
+          return (
+            <tr
+              key={key}
+              className="border-b @max-[32rem]/costs:grid @max-[32rem]/costs:gap-1 @max-[32rem]/costs:py-3"
+            >
+              <th scope="row" className="text-left font-medium @min-[32rem]/costs:py-3">
+                <span className={"me-2 inline-block size-2.5 rounded-full " + colors[key]} />
+                {t(key)}
+              </th>
+              <td className={outcomeCell}>
+                <span className={outcomeLabel} aria-hidden>
+                  {t("attempts")}
+                </span>
+                <span>
+                  {formatNumber(n)}{" "}
+                  <span className="text-muted-foreground">
+                    ({formatNumber(n / count, { style: "percent" })})
+                  </span>
+                </span>
+              </td>
+              {hasCosts && (
+                <td className={outcomeCell}>
+                  <span className={outcomeLabel} aria-hidden>
+                    {t("attemptCost")}
+                  </span>
+                  {formatMoney(row.known_cost, currency)}
+                </td>
+              )}
+              {hasEnergy && (
+                <td className={outcomeCell}>
+                  <span className={outcomeLabel} aria-hidden>
+                    {t("energy")}
+                  </span>
+                  {energyTotalText(row.energy.known_kwh)}
+                </td>
+              )}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+export function PrintSummary({
+  totals,
+  cut,
+  workspaceCurrency,
+}: {
+  totals: ReportTotals;
+  cut: ReportCut;
+  workspaceCurrency: string | null;
+}) {
+  const { currency } = cut;
   const { attempts, by_outcome, manufacturing } = totals;
   const [selected, setSelected] = useState<"allPrints" | (typeof outcomes)[number]>("allPrints");
   const scope = selected === "allPrints" ? attempts : by_outcome[selected];
@@ -134,18 +251,19 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
   // Known costs include partial receipts. Dividing by the number of complete receipts would overstate the average.
   const complete = count > 0 && cost.n === count && attempts.known_cost !== null;
   if (!count) return null;
-  const hasCosts = attempts.known_cost !== null;
-  const hasEnergy = energy.known_kwh !== null;
-  const outcomeCell =
-    "@max-[32rem]/costs:flex @max-[32rem]/costs:justify-between @max-[32rem]/costs:gap-3";
-  const outcomeLabel = "text-start text-muted-foreground @min-[32rem]/costs:hidden";
   return (
     <>
       <div className="grid divide-border rounded-lg border bg-card @min-[36rem]/costs:grid-cols-2 @min-[66rem]/costs:grid-flow-col @min-[66rem]/costs:auto-cols-fr @min-[66rem]/costs:grid-cols-none @min-[66rem]/costs:divide-x">
+        {currency === workspaceCurrency && <FilamentCost cut={cut} />}
         <Headline
           title={t("attemptCost")}
           value={attempts.known_cost === null ? null : formatMoney(attempts.known_cost, currency)}
-          note={coverageText(cost, "priced")}
+          note={
+            <span className="grid gap-0.5">
+              <span>{t("totalIncludes")}</span>
+              <span>{coverageText(cost, "priced")}</span>
+            </span>
+          }
         />
         <Headline
           title={t("perPrint")}
@@ -154,7 +272,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
         />
         <Headline
           title={t("energy")}
-          value={energyText(energy.known_kwh)}
+          value={energyTotalText(energy.known_kwh)}
           note={coverageText(energy.coverage, "recorded")}
         />
         <Headline title={t("attempts")} value={valueText(count)} note={t("finishedClock")} />
@@ -178,74 +296,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
                 />
               ))}
             </div>
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="text-muted-foreground @max-[32rem]/costs:sr-only">
-                <tr>
-                  <th scope="col" className="text-left font-normal">
-                    {t("outcome")}
-                  </th>
-                  <th scope="col" className="font-normal">
-                    {t("attempts")}
-                  </th>
-                  {hasCosts && (
-                    <th scope="col" className="font-normal">
-                      {t("attemptCost")}
-                    </th>
-                  )}
-                  {hasEnergy && (
-                    <th scope="col" className="font-normal">
-                      {t("energy")}
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {outcomes.map((key) => {
-                  const row = by_outcome[key];
-                  const n = row.cost_coverage.eligible;
-                  return (
-                    <tr
-                      key={key}
-                      className="border-b @max-[32rem]/costs:grid @max-[32rem]/costs:gap-1 @max-[32rem]/costs:py-3"
-                    >
-                      <th scope="row" className="text-left font-medium @min-[32rem]/costs:py-3">
-                        <span
-                          className={"me-2 inline-block size-2.5 rounded-full " + colors[key]}
-                        />
-                        {t(key)}
-                      </th>
-                      <td className={outcomeCell}>
-                        <span className={outcomeLabel} aria-hidden>
-                          {t("attempts")}
-                        </span>
-                        <span>
-                          {formatNumber(n)}{" "}
-                          <span className="text-muted-foreground">
-                            ({formatNumber(n / count, { style: "percent" })})
-                          </span>
-                        </span>
-                      </td>
-                      {hasCosts && (
-                        <td className={outcomeCell}>
-                          <span className={outcomeLabel} aria-hidden>
-                            {t("attemptCost")}
-                          </span>
-                          {formatMoney(row.known_cost, currency)}
-                        </td>
-                      )}
-                      {hasEnergy && (
-                        <td className={outcomeCell}>
-                          <span className={outcomeLabel} aria-hidden>
-                            {t("energy")}
-                          </span>
-                          {energyText(row.energy.known_kwh)}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <OutcomeTable totals={totals} currency={currency} />
             {!complete && (
               <Link className={linkClass} href="/profiles?tab=printers">
                 {t("pricingHelp")}
@@ -339,7 +390,7 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
         </div>
       )}
       <p className="text-sm">
-        {t("energy")} · {energyText(data.energy.known_kwh)} ·{" "}
+        {t("energy")} · {energyTotalText(data.energy.known_kwh)} ·{" "}
         {coverageText(data.energy.coverage, "recorded")}
       </p>
       <Energy energy={data.energy} />

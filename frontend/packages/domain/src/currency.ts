@@ -20,19 +20,3 @@ export const CURRENCY_OPTIONS: CurrencyOption[] = [
   { code: "BRL", label: "BRL — Brazilian Real (R$)" },
   { code: "MXN", label: "MXN — Mexican Peso ($)" },
 ];
-
-export function formatCurrency(
-  value: number | null | undefined,
-  code: string,
-  locale = "en",
-): string {
-  if (value == null) return "—";
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: code || "USD",
-    }).format(value);
-  } catch {
-    return `${new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }).format(value)} ${code}`;
-  }
-}

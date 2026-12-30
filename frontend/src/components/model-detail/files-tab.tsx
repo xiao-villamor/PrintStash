@@ -250,7 +250,7 @@ export function FilesTab({
           )}
         </div>
         {sourceFiles.length === 0 && (
-          <p className="font-mono text-xs text-on-surface-variant">
+          <p className="text-xs text-on-surface-variant">
             {uiText(
               "No source files for this Model. Revisions and print history remain available.",
             )}
@@ -269,7 +269,7 @@ export function FilesTab({
                 <SoftCard>
                   <div className="space-y-3 px-4 py-3">
                     <div className="flex min-w-0 items-start gap-3">
-                      <FileText className="mt-0.5 size-[18px] shrink-0 text-muted-foreground" />
+                      <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-foreground">
                           <span className="min-w-0 wrap-anywhere">{f.original_filename}</span>
@@ -278,7 +278,7 @@ export function FilesTab({
                               title={uiText(
                                 "Indexed from a library source; original bytes stay in external storage",
                               )}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-3xs uppercase tracking-wider text-primary"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
                             >
                               <FolderSync className="h-3 w-3" />
                               {uiText("Linked")}

@@ -32,7 +32,7 @@ test.describe("Printer service workspace", () => {
         "true",
       );
       await expect(materials.getByRole("button", { name: "Add feed" })).toBeVisible();
-      await expect(maintenance.getByRole("button", { name: "Schedule window" })).toBeVisible();
+      await expect(maintenance.getByRole("button", { name: "Plan maintenance" })).toBeVisible();
       await maintenance.getByRole("button", { name: "Stop new jobs", exact: true }).click();
       await expect(
         maintenance.getByRole("button", { name: "Take new jobs", exact: true }),
@@ -52,10 +52,10 @@ test.describe("Printer service workspace", () => {
       await notes.fill("Draft only");
       await page.getByRole("button", { name: "Discard changes", exact: true }).click();
       await expect(notes).toHaveValue("");
-      await expect(page.getByText("Changes discarded", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
       await notes.fill("Service inspection passed");
       await page.getByRole("button", { name: "Save changes", exact: true }).click();
-      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      await expect(page.getByText("Printer settings saved", { exact: true })).toBeVisible();
       await page.reload();
       await expect(notes).toHaveValue("Service inspection passed");
       await page.screenshot({ path: testInfo.outputPath("moonraker-settings-light.png") });

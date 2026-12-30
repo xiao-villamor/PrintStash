@@ -1200,6 +1200,51 @@ describe("ModelBrowser", () => {
       expect(whole).toEqual([]);
     });
 
+    it.each([
+      { from: "here", shown: "This folder only", pick: "With subfolders", to: "all" },
+      { from: "all", shown: "With subfolders", pick: "This folder only", to: "here" },
+    ])("offers $pick while showing $shown", async ({ from, shown, pick, to }) => {
+      const user = userEvent.setup();
+      const { requests } = renderVault({
+        at: `/?c=parts&scope=${from}`,
+        collections: [
+          aCollection({ id: 1, name: "Parts", path: "parts" }),
+          aCollection({ id: 2, name: "Brackets", path: "parts/brackets", parent_id: 1 }),
+        ],
+        models: [aModelListItem({ name: "Benchy", collection: "parts", collection_id: 1 })],
+      });
+      const main = within(screen.getByRole("main"));
+      const scope = await main.findByRole("combobox", { name: "Subfolders" });
+      await waitFor(() => expect(scope).toBeEnabled());
+      expect(scope).toHaveDisplayValue(shown);
+      await user.selectOptions(scope, pick);
+      await waitFor(() => expect(scope).toHaveValue(to));
+      await waitFor(() =>
+        expect(
+          requests()
+            .map((call) => new URL(call.url, "http://test"))
+            .filter((url) => url.pathname === "/api/v1/models/browse")
+            .at(-1)
+            ?.searchParams.get("direct"),
+        ).toBe(to === "here" ? "true" : null),
+      );
+    });
+
+    it("heads the folders of a collection with their number", async () => {
+      renderVault({
+        at: "/?c=parts",
+        collections: [
+          aCollection({ id: 1, name: "Parts", path: "parts" }),
+          aCollection({ id: 2, name: "Brackets", path: "parts/brackets", parent_id: 1 }),
+          aCollection({ id: 3, name: "Hinges", path: "parts/hinges", parent_id: 1 }),
+        ],
+        models: [aModelListItem({ name: "Benchy", collection: "parts", collection_id: 1 })],
+      });
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByRole("heading", { name: "Collections · 2" })).toBeInTheDocument();
+      expect(main.getByRole("region", { name: "Collections" })).toBeInTheDocument();
+    });
+
     it("shows server-provided folder identity on its card", async () => {
       renderVault({
         at: "/?scope=all",

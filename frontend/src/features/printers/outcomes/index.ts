@@ -2,6 +2,7 @@ export { PrintPhoto, PrintPhotoDialog, PrintPhotoThumbnail } from "./photo";
 export {
   cameOutWell,
   finishPhotoOf,
+  judgedState,
   printReviewLabel,
   suggestedCause,
   suggestedVerdict,

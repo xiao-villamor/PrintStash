@@ -60,7 +60,7 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
 import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 import type { CollectionStatRead, FilamentStatRead, PrintStatisticsRead } from "@/types";
@@ -69,7 +69,7 @@ const METRICS = [
   {
     id: "cost",
     get label() {
-      return uiText("Cost");
+      return uiText("Filament cost");
     },
   },
   {
@@ -319,7 +319,7 @@ function TimeSeriesCard({
     metric === "cost"
       ? currency === null
         ? t("stats.costUnavailable")
-        : formatCurrency(v, currency)
+        : formatMoney(v, currency)
       : metric === "filament"
         ? formatFilament(v)
         : String(Math.round(v));
@@ -610,7 +610,7 @@ function StatsContent({
         {panels}
         <Card className="animate-panel-in">
           <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-            <BarChart3 className="h-8 w-8 text-muted-foreground" />
+            <BarChart3 className="h-5 w-5 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
               {translateUiText(locale, "No completed prints in this period.")}
             </p>
@@ -638,7 +638,7 @@ function StatsContent({
   const weeklyFilament =
     stats.total_filament_g == null ? null : (stats.total_filament_g / periodDays) * 7;
   const money = (value: number | null | undefined) =>
-    value == null || currency === null ? "—" : formatCurrency(value, currency);
+    value == null || currency === null ? "—" : formatMoney(value, currency);
   const prints = (value: number) => formatNumber(value);
 
   const rankingCards = [
@@ -699,7 +699,7 @@ function StatsContent({
           nameLabel={uiText("Material")}
           measureLabel={uiText("Filament weight")}
           formatMeasure={formatFilament}
-          columns={[uiText("Prints"), uiText("Cost")]}
+          columns={[uiText("Prints"), uiText("Filament cost")]}
           rows={stats.top_filaments.map((filament: FilamentStatRead) => ({
             key: `${filament.material_type ?? ""}:${filament.material_brand ?? ""}`,
             name: filament.material_type ?? uiText("Unknown"),
@@ -722,7 +722,7 @@ function StatsContent({
           nameLabel={uiText("Collection")}
           measureLabel={uiText("Prints")}
           formatMeasure={prints}
-          columns={[uiText("Cost")]}
+          columns={[uiText("Filament cost")]}
           rows={stats.top_collections.map((collection: CollectionStatRead) => ({
             key: `${collection.collection_id ?? "unfiled"}:${collection.name}`,
             name: collection.name,
@@ -743,11 +743,11 @@ function StatsContent({
       <div hidden={section !== "overview"} className="space-y-4">
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 2xl:grid-cols-6">
           <MetricCard
-            label={uiText("Total cost")}
+            label={uiText("Filament cost")}
             value={
               currency === null
                 ? t("stats.costUnavailable")
-                : formatCurrency(stats.total_cost, currency)
+                : formatMoney(stats.total_cost, currency)
             }
           />
           <MetricCard
@@ -807,12 +807,10 @@ export default function StatisticsPage() {
     const target = writeStatsRange(params, next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
-  const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
-    "overview",
-  );
+  const [legacySection, setLegacySection] = useState<"overview" | "rankings">("overview");
   const urlTab = params.get("tab");
   const section =
-    (urlTab === "costs" && user?.is_superuser) ||
+    ((urlTab === "costs" || urlTab === "printer-history") && user?.is_superuser) ||
     urlTab === "series" ||
     ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
@@ -827,12 +825,12 @@ export default function StatisticsPage() {
     const target = new URLSearchParams(params);
     target.delete("dashboard");
     target.delete("view");
-    if (next === "costs" || next === "series" || next === "insights" || next === "dashboards")
-      target.set("tab", next);
-    else {
+    target.delete("printer");
+    target.delete("state");
+    if (next === "overview" || next === "rankings") {
       target.delete("tab");
       setLegacySection(next);
-    }
+    } else target.set("tab", next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -884,7 +882,7 @@ export default function StatisticsPage() {
                     aria-expanded={customizeOpen}
                     onClick={() => setCustomizeOpen((open) => !open)}
                   >
-                    <Settings2 className="h-3.5 w-3.5" />
+                    <Settings2 className="h-4 w-4" />
                     {translateUiText(locale, "Customize")}
                   </Button>
                 }

@@ -49,8 +49,8 @@ describe("PeriodLedger", () => {
     show([march, lateMarch, dollars]);
 
     const total = screen.getByRole("button", { name: /^All months/ });
-    expect(total).toHaveTextContent("12.50 EUR");
-    expect(total).toHaveTextContent("7.00 USD");
+    expect(total).toHaveTextContent("€12.50");
+    expect(total).toHaveTextContent("$7.00");
   });
 
   it("narrows the receipts to the chosen month", async () => {
@@ -85,6 +85,6 @@ describe("PeriodLedger", () => {
     show([march]);
 
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByRole("button", { name: /^All months/ })).toHaveTextContent("10.00 EUR");
+    expect(screen.getByRole("button", { name: /^All months/ })).toHaveTextContent("€10.00");
   });
 });

@@ -97,7 +97,7 @@ export function PeriodEditor({
       <form id={formId} noValidate onSubmit={submit} className="grid gap-3">
         <fieldset disabled={command.locked} className="grid min-w-0 gap-5">
           <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-3">
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {catalogText("reference")}
               <Input
                 data-autofocus=""
@@ -108,7 +108,7 @@ export function PeriodEditor({
                 onChange={(event) => setReference(event.target.value)}
               />
             </label>
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {uiText("Currency")}
               <Input
                 required
@@ -163,7 +163,7 @@ export function PeriodEditor({
               </div>
             </div>
             <div className="grid gap-3 md:grid-cols-3">
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {catalogText("startsAt")}
                 <Input
                   type="datetime-local"
@@ -172,7 +172,7 @@ export function PeriodEditor({
                   onChange={(event) => setBounds({ start: event.target.value, end })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {catalogText("endsAt")}
                 <Input
                   type="datetime-local"
@@ -181,7 +181,7 @@ export function PeriodEditor({
                   onChange={(event) => setBounds({ start, end: event.target.value })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {catalogText("effectiveAt")}
                 <Input
                   type="datetime-local"

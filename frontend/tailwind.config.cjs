@@ -113,11 +113,6 @@ const config = {
         md: "var(--radius)",
         sm: "var(--radius)",
       },
-      fontSize: {
-        // The app's mono-label ramp, previously text-[11px]/text-[10px].
-        "2xs": "0.6875rem",
-        "3xs": "0.625rem",
-      },
       zIndex: {
         floating: "30",
         nav: "40",

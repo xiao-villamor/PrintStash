@@ -491,9 +491,9 @@ describe("ShipmentsPanel", () => {
     await app.user.type(dialog.getByRole("textbox", { name: "Credit amount (optional)" }), "0,10");
     await app.addRange(dialog, 1);
     await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
-    expect(await dialog.findByText(/Postage · -0\.10 EUR/)).toBeVisible();
+    expect(await dialog.findByText(/Postage · -€0\.10/)).toBeVisible();
     await app.user.click(dialog.getByRole("button", { name: "Issue credit" }));
-    expect(await screen.findByText(/Credited to date: 0\.10 EUR/)).toBeVisible();
+    expect(await screen.findByText(/Credited to date: €0\.10/)).toBeVisible();
     expect(JSON.parse(app.requestsWithMethod("POST").at(-1)?.body ?? "")).toMatchObject({
       kind: "credit",
       credits: [{ line_id: 2, positions: [b], amount: "0.10" }],

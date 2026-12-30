@@ -25,7 +25,9 @@ export function SharedFileCard({
     <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 text-field">{name}</span>
-        <span className="font-mono text-xs uppercase text-on-surface-variant shrink-0">{type}</span>
+        <span className="text-xs font-medium text-on-surface-variant shrink-0">
+          {type.toUpperCase()}
+        </span>
       </div>
       {children}
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2">

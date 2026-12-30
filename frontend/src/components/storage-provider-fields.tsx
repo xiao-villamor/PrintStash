@@ -48,13 +48,14 @@ export function StorageProviderFields({
             <div key={field.name} className="space-y-1.5">
               <label
                 htmlFor={id}
-                className={cn(
-                  "flex items-center justify-between gap-2 text-field font-medium",
-                  onboarding ? "text-foreground" : "text-on-surface-variant",
-                )}
+                className="flex items-center justify-between gap-2 text-field font-medium text-foreground"
               >
                 <span>{knownUiText(field.label)}</span>
-                {!field.required && <span>{uiText("Optional")}</span>}
+                {!field.required && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {uiText("Optional")}
+                  </span>
+                )}
               </label>
               {field.options?.length ? (
                 <select

@@ -2,7 +2,7 @@ import { ReadFailure } from "@/components/read-failure";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
-import { ChevronLeft, ExternalLink, Image } from "lucide-react";
+import { ChevronLeft, ArrowUpRight, Image, Link2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -109,7 +109,7 @@ function SourceRow({
             className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
           >
             <span className="min-w-0">{link}</span>
-            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+            <ArrowUpRight className="size-4 shrink-0" aria-hidden />
           </a>
         ) : (
           field?.effective_value || notSupplied
@@ -189,7 +189,7 @@ function SourceEditForm({
         </p>
       </div>
       <div className="space-y-1.5">
-        <label htmlFor={`${id}-link`} className="block text-sm font-medium">
+        <label htmlFor={`${id}-link`} className="block text-field font-medium">
           {uiText("Source link")}
         </label>
         <Input id={`${id}-link`} readOnly value={source.canonical_url} />
@@ -200,7 +200,7 @@ function SourceEditForm({
         const canRestore = field?.user_override_set && !restored.includes(name);
         return (
           <div key={name} className="space-y-1.5">
-            <label htmlFor={`${id}-${name}`} className="block text-sm font-medium">
+            <label htmlFor={`${id}-${name}`} className="block text-field font-medium">
               {label}
             </label>
             <Input
@@ -342,7 +342,7 @@ function SourceCover({
             alt={`${t("source.cover")} - ${source.provider}`}
           />
         ) : (
-          <Image className="h-6 w-6 text-muted-foreground" aria-hidden />
+          <Image className="h-5 w-5 text-muted-foreground" aria-hidden />
         )}
       </div>
       <div className="min-w-0 flex-1 space-y-2">
@@ -527,7 +527,11 @@ function SourceTabContent({
           )}
           {feedback}
           {!data.sources.length && (
-            <EmptyState title={t("source.emptyTitle")} description={t("source.emptyDescription")} />
+            <EmptyState
+              icon={Link2}
+              title={t("source.emptyTitle")}
+              description={t("source.emptyDescription")}
+            />
           )}
           {data.sources.map((source) => {
             const canonicalUrl = safeHttpUrl(source.canonical_url);
@@ -600,7 +604,7 @@ function SourceTabContent({
                                 ? ` · ${creatorField.effective_value}`
                                 : ""}
                             </span>
-                            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                            <ArrowUpRight className="size-4 shrink-0" aria-hidden />
                             <span className="sr-only">{uiText("Opens in a new tab")}</span>
                           </a>
                         ) : (
@@ -631,7 +635,7 @@ function SourceTabContent({
                           className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
                         >
                           {uiText("source.licenseTerms", { site })}
-                          <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                          <ArrowUpRight className="size-4 shrink-0" aria-hidden />
                           <span className="sr-only">{uiText("Opens in a new tab")}</span>
                         </a>
                       )}

@@ -36,9 +36,9 @@ export function AddAttachmentMenu({
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          <Paperclip className="size-3.5" aria-hidden />
+          <Paperclip className="size-4" aria-hidden />
           {uiText("Add attachment")}
-          <ChevronDown className="size-3.5" aria-hidden />
+          <ChevronDown className="size-4" aria-hidden />
         </Button>
       }
       contentClassName="min-w-44 border border-border-strong bg-popover p-1 text-popover-foreground shadow-lg"

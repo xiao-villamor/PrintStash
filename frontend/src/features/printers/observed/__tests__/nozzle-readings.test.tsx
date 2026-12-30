@@ -18,7 +18,9 @@ async function readings(snapshot: PrinterSnapshot) {
   const list = await screen.findByRole("list", { name: "Nozzles" });
   return within(list)
     .getAllByRole("listitem")
-    .map((item) => Array.from(item.querySelectorAll("span, p + p"), (part) => part.textContent));
+    .map((item) =>
+      Array.from(item.querySelectorAll("p:first-child > span, p + p"), (part) => part.textContent),
+    );
 }
 
 describe("NozzleReadings", () => {

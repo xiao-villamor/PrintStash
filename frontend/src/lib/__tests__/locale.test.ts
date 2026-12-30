@@ -163,8 +163,8 @@ describe("added catalogs", () => {
 
   it("uses the supplied Japanese comparison multiplier once", () => {
     expect(
-      translate("ja", "insights.headlineTimes", { reference: "他のプリンター", times: "2.5×" }),
-    ).toBe("失敗頻度は他のプリンターの2.5×");
+      translate("ja", "insights.headlineTimes", { reference: "他のプリンター", times: "2.5" }),
+    ).toBe("失敗頻度は他のプリンターの2.5倍");
   });
 
   it("shows a single spool balance in French", () => {

@@ -153,42 +153,6 @@
 .detail-printer-status > div {
   flex: 1;
 }
-.detail-choice-field {
-  min-width: 0;
-}
-.detail-choice-field > legend {
-  margin-bottom: 8px;
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-.detail-visible-choices {
-  display: grid;
-  gap: 6px;
-  max-height: 18rem;
-  overflow: auto;
-}
-.detail-visible-choices.is-inline {
-  display: flex;
-  flex-wrap: wrap;
-}
-.detail-visible-choices small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-.detail-delivery-layout {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 24px 32px;
-}
-@media (max-width: 899px) {
-  .detail-delivery-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-  }
-}
 .detail-printer-summary {
   display: flex;
   flex-wrap: wrap;
@@ -507,7 +471,9 @@
 }
 .detail-history-evidence > div:first-child {
   grid-column: 1;
-  display: block;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
 }
 .detail-history-evidence > dl {
   grid-column: 1 / -1;
@@ -588,10 +554,6 @@
     font-size: 0.875rem;
     box-shadow: none;
     border: 0;
-  }
-  .model-detail-actions > button svg {
-    width: 18px;
-    height: 18px;
   }
   .model-detail-layout {
     padding-top: 4px;
@@ -690,25 +652,6 @@
 }
 
 /* Prepare print: choices are bordered cards and the two columns share a divider. */
-.detail-visible-choices:not(.is-inline) {
-  display: grid;
-  gap: 8px;
-}
-.detail-visible-choices > label {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-}
-.detail-visible-choices > label:has(input:checked) {
-  border-color: var(--ring);
-}
-@media (min-width: 900px) {
-  .detail-delivery-layout > :nth-child(2) {
-    padding-left: 32px;
-    border-left: 1px solid var(--border);
-  }
-}
-
 /* The selected plate's name and the total each sit above the measurements. */
 @container plates (width < 28rem) {
   .plate-estimates tr {

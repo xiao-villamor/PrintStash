@@ -2,7 +2,6 @@ import { memo } from "react";
 import { CheckCircle2, CircleAlert, Clock3, FileCheck2, RefreshCw, Trash2 } from "lucide-react";
 
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { retryPendingImport } from "@/lib/api";
@@ -12,7 +11,14 @@ import { Link } from "@/lib/link";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { InboxItem } from "@/types";
-import { inboxCanImport, inboxFiles, inboxProviderLabel, inboxResultPath } from "./inbox-summary";
+import { GetExtensionAction, ImportStateChip } from "./inbox-state";
+import {
+  inboxCanImport,
+  inboxFiles,
+  inboxNeedsExtension,
+  inboxProviderLabel,
+  inboxResultPath,
+} from "./inbox-summary";
 
 /** One Pending Import. Typing or selecting elsewhere on the page must not redraw it. */
 export const ImportRow = memo(function ImportRow({
@@ -100,7 +106,7 @@ export const ImportRow = memo(function ImportRow({
             {item.results.length > 0 && (
               <span>{t("inbox.resultSummary", { count: String(item.results.length) })}</span>
             )}
-            <Badge variant={statusVariant(item)}>{statusLabel(item, t)}</Badge>
+            <ImportStateChip item={item} />
           </div>
         </div>
       </div>
@@ -130,6 +136,7 @@ function ImportActions({
 }) {
   const { t } = useI18n();
   const resultPath = inboxResultPath(item);
+  const needsExtension = inboxNeedsExtension(item);
   return (
     <div className="flex min-w-0 shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:justify-end sm:border-0 sm:pt-0">
       <div className="flex flex-wrap justify-end gap-2">
@@ -138,7 +145,8 @@ function ImportActions({
             {t("inbox.import")}
           </Button>
         )}
-        {item.state === "failed" && item.retryable && (
+        {needsExtension && <GetExtensionAction />}
+        {item.state === "failed" && item.retryable && !needsExtension && (
           <Button
             size="xs"
             variant="outline"
@@ -153,7 +161,7 @@ function ImportActions({
                 });
             }}
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            <RefreshCw className="h-4 w-4" aria-hidden />
             {t("inbox.retry")}
           </Button>
         )}
@@ -184,7 +192,7 @@ function ImportActions({
             loading={deleting}
             onClick={() => onDelete(item)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+            <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden />
           </Button>
         )}
       </div>
@@ -208,29 +216,4 @@ function StateIcon({ item }: { item: InboxItem }) {
   if (item.state === "review")
     return <FileCheck2 className="h-4 w-4 text-primary" aria-hidden="true" />;
   return <Clock3 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />;
-}
-
-function statusVariant(item: InboxItem): "destructive" | "success" | "warning" | "secondary" {
-  if (item.state === "failed") return "destructive";
-  if (item.state === "completed") return "success";
-  if (item.state === "review") return "warning";
-  return "secondary";
-}
-
-function statusLabel(item: InboxItem, t: ReturnType<typeof useI18n>["t"]): string {
-  if (item.completion === "partial") return t("inbox.partial");
-  if (item.state === "review") return t("inbox.needsReview");
-  if (item.state === "completed") return t("inbox.completed");
-  switch (item.state) {
-    case "captured":
-      return t("inbox.state.captured");
-    case "resolving":
-      return t("inbox.state.resolving");
-    case "importing":
-      return t("inbox.state.importing");
-    case "failed":
-      return t("inbox.state.failed");
-    default:
-      return item.state;
-  }
 }

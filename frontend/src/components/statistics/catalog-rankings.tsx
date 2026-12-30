@@ -23,7 +23,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsRange } from "@/lib/stats-range";
 import { type MetricReport, type MetricReportRow, type RankingSort } from "@/lib/api/analytics";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
@@ -151,7 +151,7 @@ function Rankings({
 }) {
   const [models, printers, materials, collections] = reports;
   const money = (value: number) =>
-    currency ? formatCurrency(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
+    currency ? formatMoney(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
   const count = (value: number) => formatNumber(value);
 
   return (
@@ -252,7 +252,7 @@ function Rankings({
         nameLabel={uiText("Collection")}
         measureLabel={uiText("Prints")}
         formatMeasure={count}
-        columns={[uiText("Print hours"), uiText("Cost")]}
+        columns={[uiText("Print hours"), uiText("Filament cost")]}
         columnSorts={["print_hours", "total_cost"]}
         readRows={({ rows, labels }) =>
           rows.map((row) => {

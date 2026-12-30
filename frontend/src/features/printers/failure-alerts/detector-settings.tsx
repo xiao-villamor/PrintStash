@@ -223,7 +223,7 @@ function DetectorForm({
   }
 
   return (
-    <form className="grid gap-4 py-4" onSubmit={submit} autoComplete="off">
+    <form className="grid gap-4 pt-4" onSubmit={submit} autoComplete="off">
       <FormField label={t("failureAlerts.url")} htmlFor={`${id}-url`}>
         <Input
           id={`${id}-url`}
@@ -277,10 +277,24 @@ function DetectorForm({
           ),
       )}
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" loading={save.isPending} disabled={busy || !complete}>
-          {t("Save")}
-        </Button>
+      <div className="settings-card-foot">
+        {server && (
+          <Button
+            type="button"
+            size="sm"
+            variant="danger"
+            className="mr-auto"
+            disabled={busy}
+            onClick={onRemove}
+          >
+            {t("Remove")}
+          </Button>
+        )}
+        {onCancel && (
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+            {t("Cancel")}
+          </Button>
+        )}
         <Button
           type="button"
           size="sm"
@@ -291,23 +305,9 @@ function DetectorForm({
         >
           {t("failureAlerts.test")}
         </Button>
-        {onCancel && (
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
-            {t("Cancel")}
-          </Button>
-        )}
-        {server && (
-          <Button
-            type="button"
-            size="sm"
-            variant="danger"
-            className="ml-auto"
-            disabled={busy}
-            onClick={onRemove}
-          >
-            {t("Remove")}
-          </Button>
-        )}
+        <Button type="submit" size="sm" loading={save.isPending} disabled={busy || !complete}>
+          {t("Save")}
+        </Button>
       </div>
     </form>
   );

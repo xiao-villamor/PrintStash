@@ -21,7 +21,10 @@ export async function expectSignedInAs(page: Page, { username }: Admin): Promise
 export async function signIn(page: Page, account: Admin): Promise<void> {
   await page.goto("/login");
   await fillSignIn(page, account);
-  await page.getByRole("main").getByRole("link", { name: "Library", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Navigation", exact: true })
+    .getByRole("link", { name: "Library", exact: true })
+    .click();
   await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
 }
 
@@ -142,8 +145,8 @@ export async function draftQueueJob(page: Page, printer: PrinterRead, model: Mod
     .getByRole("button", { name: "Add to queue" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Add to queue" });
-  await dialog.getByRole("button", { name: "Revision" }).click();
-  const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+  await dialog.getByRole("button", { name: "Model", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Model", exact: true });
   await picker.getByRole("button", { name: model.name }).click();
   await picker.getByRole("button", { name: /Revision 1/ }).click();
   await dialog.getByText("Allow material or nozzle mismatch", { exact: true }).click();

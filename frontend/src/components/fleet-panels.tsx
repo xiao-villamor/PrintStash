@@ -9,9 +9,8 @@ import {
 import { ReleaseBedActions, reviewChanged } from "@/features/printers/outcomes";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
-import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
-import { formatMinutes, parseApiInstant } from "@/lib/format";
+import { formatMinutes } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import {
   useCallback,
@@ -29,16 +28,7 @@ import {
   reviewedMismatches,
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
-import { createPortal } from "react-dom";
-import {
-  ListOrdered,
-  GitFork,
-  Network,
-  Table2,
-  Wrench,
-  RefreshCw,
-  PackageSearch,
-} from "lucide-react";
+import { Network, Table2, RefreshCw, PackageSearch } from "lucide-react";
 
 import {
   checkFleetCompatibility,
@@ -53,26 +43,18 @@ import {
 import { getFocusedFleetJob } from "@/lib/api/fleet";
 import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
-import { canSchedulePrinter, isDispatchDestination } from "@/lib/printer-providers";
+import { isDispatchDestination } from "@/lib/printer-providers";
 import { ErrorState } from "@/components/ui/error-state";
 import { useFleetQueue, useFleetSummary, useSpoolmanStatus } from "@/lib/queries";
 import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
 import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import { getSessionVersion } from "@/lib/session-transport";
-import {
-  usePrinterMaintenance,
-  useMaintenanceMutation,
-  maintenanceApi,
-  type MaintenanceApi,
-} from "@/features/printers/queries";
 import { toast } from "@/lib/toast";
 import type { FleetSummary, PrinterRead, PrintJobRead, QueueJobUpdate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Input, inputClasses } from "@/components/ui/input";
+import { inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { SettingsRowMenu } from "@/components/settings-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
@@ -85,12 +67,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import { lanePosition, visibleQueue } from "@/lib/queue-lanes";
-import {
-  blockedReasonText,
-  drainReasonText,
-  MANUAL_SOFT_DRAIN,
-  routingHold,
-} from "@/features/printers/routing-hold";
+import { blockedReasonText, routingHold } from "@/features/printers/routing-hold";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
@@ -372,7 +349,7 @@ export function FleetQueuePanel({
           title={label}
           onClick={(event) => openStockReview(event.currentTarget, job.id)}
         >
-          <PackageSearch className="h-3.5 w-3.5" aria-hidden />
+          <PackageSearch className="h-4 w-4" aria-hidden />
         </Button>
       );
     },
@@ -1060,10 +1037,7 @@ export function FleetQueuePanel({
             {farmRows.length > 0 && (
               <section className="routing-map-shell" aria-label={uiText("Farm routing")}>
                 <header className="routing-map-title">
-                  <h2 className="routing-map-heading">
-                    <GitFork size={20} />
-                    {uiText("Farm routing")}
-                  </h2>
+                  <h2 className="routing-map-heading">{uiText("Farm routing")}</h2>
                   <div className="routing-map-actions">
                     <Button
                       size="sm"
@@ -1107,7 +1081,6 @@ export function FleetQueuePanel({
             <div className="queue-register">
               <div className="fleet-filter-row queue-register-toolbar">
                 <h2 ref={queueHeading} tabIndex={-1} className="scroll-mt-3">
-                  <ListOrdered size={19} />
                   {uiText("Print queue")}
                 </h2>
                 <div
@@ -1202,6 +1175,7 @@ export function FleetQueuePanel({
               {queueView === "queued" && (
                 <WaitingJobs
                   emptyState={emptyState}
+                  emptyHelp={filtered ? undefined : uiText("queue.emptyHelp")}
                   emptyAction={visible.jobs.length ? null : emptyAction}
                   queue={visible}
                   printers={printerById}
@@ -1263,571 +1237,6 @@ export function FleetQueuePanel({
             </div>
           </>
         )}
-      </div>
-    </Localized>
-  );
-}
-
-/**
- * Everything `FleetMaintenancePanel` reaches for outside itself, on the same
- * terms as `FleetQueueDeps`: omit `deps` in application code, override entries
- * in a test.
- */
-export type FleetMaintenanceDeps = MaintenanceApi;
-
-export function FleetMaintenancePanel({
-  printers,
-  onPrintersChanged,
-  deps,
-  compact = false,
-  actionsHost,
-}: {
-  printers: PrinterRead[];
-  onPrintersChanged: () => void;
-  deps?: Partial<FleetMaintenanceDeps>;
-  compact?: boolean;
-  actionsHost?: HTMLDivElement | null;
-}) {
-  useUiLocale();
-  const api = { ...maintenanceApi, ...deps };
-  const maintenance = usePrinterMaintenance(
-    printers.map((printer) => printer.id),
-    api,
-  );
-  const mutation = useMaintenanceMutation(api);
-  const { windows, logs } = maintenance;
-  const [selected, setSelected] = useState<PrinterRead | null>(null);
-  const [mode, setMode] = useState<"window" | "log" | null>(null);
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [reason, setReason] = useState("");
-  const [category, setCategory] = useState("service");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [printerFilter, setPrinterFilter] = useState("all");
-  const [windowFilter, setWindowFilter] = useState<"upcoming" | "all">("upcoming");
-  const [performedAt, setPerformedAt] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  });
-  const [deleteTarget, setDeleteTarget] = useState<{
-    kind: "delete-window" | "delete-log";
-    printerId: number;
-    id: number;
-    session: number;
-  } | null>(null);
-  const visiblePrinters = printers.filter(
-    (printer) => printerFilter === "all" || String(printer.id) === printerFilter,
-  );
-  const validWindow =
-    !!startsAt &&
-    !!endsAt &&
-    Number.isFinite(new Date(startsAt).getTime()) &&
-    new Date(endsAt).getTime() > new Date(startsAt).getTime();
-
-  async function toggleRouting(printer: PrinterRead, field: "default" | "drain") {
-    const scope = getSessionVersion();
-    try {
-      await mutation.mutateAsync({
-        kind: "routing",
-        printerId: printer.id,
-        payload:
-          field === "default"
-            ? { is_default: !printer.is_default }
-            : {
-                drain_mode: !printer.drain_mode,
-                drain_reason: printer.drain_mode ? null : MANUAL_SOFT_DRAIN,
-              },
-      });
-      if (scope === getSessionVersion()) onPrintersChanged();
-    } catch (error) {
-      if (scope === getSessionVersion()) toast.error(error);
-    }
-  }
-
-  async function removeMaintenance(
-    kind: "delete-window" | "delete-log",
-    printerId: number,
-    id: number,
-  ) {
-    const scope = getSessionVersion();
-    try {
-      await mutation.mutateAsync({ kind, printerId, id });
-      return scope === getSessionVersion();
-    } catch (error) {
-      if (scope === getSessionVersion()) toast.error(error);
-      return false;
-    }
-  }
-
-  async function submit() {
-    if (!selected) return;
-    const scope = getSessionVersion();
-    setBusy(true);
-    try {
-      if (mode === "window") {
-        await mutation.mutateAsync({
-          kind: "create-window",
-          printerId: selected.id,
-          payload: {
-            starts_at: new Date(startsAt).toISOString(),
-            ends_at: new Date(endsAt).toISOString(),
-            reason: reason || null,
-          },
-        });
-      } else if (mode === "log") {
-        await mutation.mutateAsync({
-          kind: "create-log",
-          printerId: selected.id,
-          payload: { category, note, performed_at: new Date(`${performedAt}T00:00`).toISOString() },
-        });
-      } else {
-        throw new Error("maintenance_mode_missing");
-      }
-      if (scope !== getSessionVersion()) return;
-      setMode(null);
-      setSelected(null);
-      setNote("");
-      setReason("");
-      toast.success(uiText("Maintenance updated"));
-    } catch (error) {
-      if (scope === getSessionVersion()) toast.error(error);
-    } finally {
-      if (scope === getSessionVersion()) setBusy(false);
-    }
-  }
-
-  return (
-    <Localized>
-      <div
-        className={`fleet-panels space-y-4 ${compact ? "printer-reference-surface printer-maintenance-reference" : ""}`}
-      >
-        {actionsHost &&
-          createPortal(
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                disabled={printers.length === 0}
-                onClick={() => {
-                  setSelected(printers[0] ?? null);
-                  setMode("window");
-                }}
-              >
-                {uiText("Schedule window")}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={printers.length === 0}
-                onClick={() => {
-                  setSelected(printers[0] ?? null);
-                  setMode("log");
-                }}
-              >
-                {uiText("Log service")}
-              </Button>
-            </div>,
-            actionsHost,
-          )}
-        {!compact && (
-          <div className="fleet-filter-row">
-            <label>
-              {uiText("Printer")}
-              <select
-                className={inputClasses}
-                aria-label={uiText("Printer")}
-                value={printerFilter}
-                onChange={(event) => setPrinterFilter(event.target.value)}
-              >
-                <option value="all">{uiText("All printers")}</option>
-                {printers.map((printer) => (
-                  <option key={printer.id} value={printer.id}>
-                    {printer.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {uiText("Windows")}
-              <select
-                className={inputClasses}
-                aria-label={uiText("Windows")}
-                value={windowFilter}
-                onChange={(event) => {
-                  if (event.target.value === "all" || event.target.value === "upcoming")
-                    setWindowFilter(event.target.value);
-                }}
-              >
-                <option value="upcoming">{uiText("Upcoming windows")}</option>
-                <option value="all">{uiText("All windows")}</option>
-              </select>
-            </label>
-          </div>
-        )}
-        {maintenance.error && (
-          <div role="alert" className="space-y-2 text-sm text-destructive">
-            <p>{userMessage(maintenance.error)}</p>
-            <Button variant="outline" onClick={() => void maintenance.retry()}>
-              {uiText("Retry")}
-            </Button>
-          </div>
-        )}
-        <Modal
-          open={mode !== null}
-          onClose={() => {
-            if (!busy) setMode(null);
-          }}
-          title={mode === "window" ? uiText("Schedule maintenance") : uiText("Log printer service")}
-          description={
-            mode === "window"
-              ? uiText("Reserve a window and record why the printer is unavailable.")
-              : uiText("Keep a dated record of maintenance on this printer.")
-          }
-          footer={
-            <>
-              <Button variant="outline" onClick={() => setMode(null)} disabled={busy}>
-                {uiText("Cancel")}
-              </Button>
-              <Button
-                onClick={() => void submit()}
-                loading={busy}
-                disabled={
-                  !selected ||
-                  (mode === "window"
-                    ? !validWindow
-                    : !note.trim() || !category.trim() || !performedAt)
-                }
-              >
-                {uiText(mode === "window" ? "Schedule window" : "Save service log")}
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-5">
-            {compact ? (
-              <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-4 bg-plate p-4 text-field">
-                <dt className="text-muted-foreground">{uiText("Printer")}</dt>
-                <dd className="font-medium">{selected?.name}</dd>
-              </dl>
-            ) : (
-              <label className="block space-y-2 text-field font-medium">
-                {uiText("Printer")}
-                <select
-                  className={inputClasses}
-                  value={selected?.id ?? ""}
-                  onChange={(event) =>
-                    setSelected(
-                      printers.find((printer) => String(printer.id) === event.target.value) ?? null,
-                    )
-                  }
-                >
-                  <option value="" disabled>
-                    {uiText("Choose printer")}
-                  </option>
-                  {printers.map((printer) => (
-                    <option key={printer.id} value={printer.id}>
-                      {printer.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {mode === "window" ? (
-              <fieldset className="space-y-4 border-t border-border pt-4">
-                <legend className="pr-3 text-sm font-semibold">
-                  {uiText("Maintenance window")}
-                </legend>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Starts")}
-                    <Input
-                      type="datetime-local"
-                      value={startsAt}
-                      onChange={(event) => setStartsAt(event.target.value)}
-                    />
-                  </label>
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Ends")}
-                    <Input
-                      type="datetime-local"
-                      value={endsAt}
-                      onChange={(event) => setEndsAt(event.target.value)}
-                    />
-                  </label>
-                </div>
-                <label className="block space-y-2 text-field font-medium">
-                  {uiText("Reason")}
-                  <textarea
-                    rows={3}
-                    value={reason}
-                    onChange={(event) => setReason(event.target.value)}
-                    className={`${inputClasses} min-h-24 py-2`}
-                  />
-                </label>
-                {startsAt && endsAt && !validWindow && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {uiText("The maintenance end must be after its start.")}
-                  </p>
-                )}
-              </fieldset>
-            ) : (
-              <fieldset className="space-y-4 border-t border-border pt-4">
-                <legend className="pr-3 text-sm font-semibold">{uiText("Service record")}</legend>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Date")}
-                    <Input
-                      type="date"
-                      value={performedAt}
-                      onChange={(event) => setPerformedAt(event.target.value)}
-                    />
-                  </label>
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Category")}
-                    <Input value={category} onChange={(event) => setCategory(event.target.value)} />
-                  </label>
-                </div>
-                <label className="block space-y-2 text-field font-medium">
-                  {uiText("Service notes")}
-                  <textarea
-                    rows={4}
-                    value={note}
-                    onChange={(event) => setNote(event.target.value)}
-                    className={`${inputClasses} min-h-28 py-2`}
-                  />
-                </label>
-              </fieldset>
-            )}
-          </div>
-        </Modal>
-        <ConfirmModal
-          open={deleteTarget !== null}
-          title={uiText("Delete maintenance record?")}
-          description={uiText(
-            "Remove this maintenance record? Printer routing and active prints remain unchanged.",
-          )}
-          confirmLabel={uiText("Delete")}
-          busy={mutation.isPending}
-          onClose={() => {
-            if (!mutation.isPending) setDeleteTarget(null);
-          }}
-          onConfirm={() => {
-            if (!deleteTarget || deleteTarget.session !== getSessionVersion()) return;
-            const target = deleteTarget;
-            void removeMaintenance(target.kind, target.printerId, target.id).then((saved) => {
-              if (saved) setDeleteTarget(null);
-            });
-          }}
-        />
-        {printers.length === 0 ? (
-          <EmptyState
-            icon={Wrench}
-            title={uiText("No printers to maintain")}
-            className="rounded-lg border border-border bg-card"
-          />
-        ) : (
-          <section
-            className={compact ? "printer-reference-list" : "fleet-list-panel"}
-            aria-label={uiText("Routing & service")}
-          >
-            {!compact && <h2>{uiText("Routing & service")}</h2>}
-            {visiblePrinters.length === 0 && (
-              <p className="p-5 text-field text-muted-foreground">
-                {uiText("No maintenance records match these filters.")}
-              </p>
-            )}
-            {visiblePrinters.map((printer) => {
-              const schedulable = canSchedulePrinter(printer);
-              const routingActions = [];
-              if (schedulable || printer.is_default) {
-                routingActions.push({
-                  label: uiText(printer.is_default ? "Unset default" : "Set default"),
-                  onSelect: () => void toggleRouting(printer, "default"),
-                });
-              }
-              if (schedulable || printer.drain_mode) {
-                routingActions.push({
-                  label: uiText(
-                    printer.drain_mode ? "printers.takeNewJobs" : "printers.stopNewJobs",
-                  ),
-                  onSelect: () => void toggleRouting(printer, "drain"),
-                });
-              }
-              const printerWindows = windows.filter((row) => {
-                if (row.printer_id !== printer.id) return false;
-                if (compact || windowFilter === "all") return true;
-                const end = parseApiInstant(row.ends_at);
-                return end !== null && end.getTime() >= Date.now();
-              });
-              const printerLogs =
-                compact || windowFilter === "all"
-                  ? logs.filter((row) => row.printer_id === printer.id)
-                  : [];
-              return (
-                <div key={printer.id} className="border-b border-border last:border-b-0">
-                  <div className="fleet-plain-row">
-                    <div>
-                      <h3 className="text-field font-semibold">
-                        {compact ? uiText("Routing") : printer.name}
-                      </h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {printer.group ? `${printer.group} · ` : ""}
-                        {printer.is_default ? `${uiText("Default printer")} · ` : ""}
-                        {printer.drain_mode
-                          ? drainReasonText(printer.drain_reason)
-                          : printer.start_block
-                            ? knownUiText(printer.start_block)
-                            : uiText(schedulable ? "printers.takesQueuedPrints" : "Read-only")}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {compact ? (
-                        routingActions.map(({ label, onSelect }) => (
-                          <Button
-                            key={label}
-                            size="xs"
-                            variant="outline"
-                            disabled={mutation.isPending}
-                            onClick={onSelect}
-                          >
-                            {label}
-                          </Button>
-                        ))
-                      ) : (
-                        <>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              setSelected(printer);
-                              setMode("window");
-                            }}
-                          >
-                            {uiText("Schedule window")}
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              setSelected(printer);
-                              setMode("log");
-                            }}
-                          >
-                            {uiText("Log service")}
-                          </Button>
-                          {routingActions.length > 0 && (
-                            <SettingsRowMenu
-                              label={uiText("More actions for {value1}", { value1: printer.name })}
-                              disabled={mutation.isPending}
-                              items={routingActions}
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  {compact && (
-                    <div className="printer-service-subhead">
-                      <h3>{uiText("Maintenance windows")}</h3>
-                      {!printerWindows.length && (
-                        <p>
-                          {uiText(
-                            maintenance.loadingWindows
-                              ? "Loading…"
-                              : "No maintenance windows scheduled.",
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {printerWindows.map((row) => (
-                    <div key={`window-${row.id}`} className="fleet-plain-row">
-                      <div>
-                        <h3 className="text-field font-medium">
-                          {compact
-                            ? uiText("Maintenance window")
-                            : `${printer.name} · ${uiText("Maintenance window")}`}
-                        </h3>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {parseApiInstant(row.starts_at)?.toLocaleString(currentLocale()) ??
-                            uiText("Not recorded")}{" "}
-                          –{" "}
-                          {parseApiInstant(row.ends_at)?.toLocaleString(currentLocale()) ??
-                            uiText("Not recorded")}
-                          {row.reason ? ` · ${row.reason}` : ""}
-                        </p>
-                      </div>
-                      <div>
-                        <Button
-                          size="xs"
-                          variant="danger"
-                          disabled={mutation.isPending}
-                          aria-label={uiText("Delete maintenance window")}
-                          onClick={() =>
-                            setDeleteTarget({
-                              kind: "delete-window",
-                              printerId: printer.id,
-                              id: row.id,
-                              session: getSessionVersion(),
-                            })
-                          }
-                        >
-                          {uiText("Delete")}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                  {compact && (
-                    <div className="printer-service-subhead">
-                      <h3>{uiText("Service history")}</h3>
-                      {!printerLogs.length && (
-                        <p>
-                          {uiText(
-                            maintenance.loadingLogs ? "Loading…" : "No service entries recorded.",
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {printerLogs.map((row) => (
-                    <div key={`log-${row.id}`} className="fleet-plain-row">
-                      <div>
-                        <h3 className="text-field font-medium">
-                          {compact ? row.category : `${printer.name} · ${row.category}`}
-                        </h3>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {new Date(row.performed_at).toLocaleDateString(currentLocale())} ·{" "}
-                          {row.note}
-                        </p>
-                      </div>
-                      <div>
-                        <Button
-                          size="xs"
-                          variant="danger"
-                          disabled={mutation.isPending}
-                          aria-label={uiText("Delete maintenance log")}
-                          onClick={() =>
-                            setDeleteTarget({
-                              kind: "delete-log",
-                              printerId: printer.id,
-                              id: row.id,
-                              session: getSessionVersion(),
-                            })
-                          }
-                        >
-                          {uiText("Delete")}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </section>
-        )}
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {uiText(compact ? "printers.maintenanceHelp" : "printers.stopNewJobsHelp")}
-        </p>
       </div>
     </Localized>
   );

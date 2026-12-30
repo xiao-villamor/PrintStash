@@ -226,9 +226,7 @@ describe("LoginPage", () => {
       expect(screen.getByLabelText("Password")).toHaveAttribute("aria-describedby", "login-error");
     });
 
-    it("does not blame one field for a refusal that names neither", async () => {
-      // A 401 cannot say whether the username or the password was wrong, so
-      // neither field is marked invalid; the banner carries the message.
+    it("marks both fields after a refusal, until one of them changes", async () => {
       const user = userEvent.setup();
       renderLogin({
         auth: signedOut({
@@ -241,8 +239,30 @@ describe("LoginPage", () => {
       await user.click(screen.getByRole("button", { name: "Sign in" }));
 
       await screen.findByRole("alert");
-      expect(screen.getByLabelText("Username")).not.toHaveAttribute("aria-invalid", "true");
-      expect(screen.getByLabelText("Password")).not.toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByLabelText("Username")).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
+
+      await user.type(screen.getByLabelText("Password"), "x");
+
+      expect(screen.getByLabelText("Username")).not.toHaveAttribute("aria-invalid");
+      expect(screen.getByLabelText("Password")).not.toHaveAttribute("aria-invalid");
+    });
+
+    it("leaves the fields unmarked when the server itself failed", async () => {
+      const user = userEvent.setup();
+      renderLogin({
+        auth: signedOut({
+          login: vi.fn<AuthState["login"]>().mockRejectedValue(new Error("HTTP 503: down")),
+        }),
+      });
+      await user.type(screen.getByLabelText("Username"), "maker");
+      await user.type(screen.getByLabelText("Password"), "hunter2");
+
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+      await screen.findByRole("alert");
+      expect(screen.getByLabelText("Username")).not.toHaveAttribute("aria-invalid");
+      expect(screen.getByLabelText("Password")).not.toHaveAttribute("aria-invalid");
     });
   });
 

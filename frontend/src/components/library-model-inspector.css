@@ -130,7 +130,7 @@
 .library-inspector-revision h4 {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 .library-inspector-recommended {
@@ -456,7 +456,7 @@ details.library-inspector-section > summary {
   padding: 0 10px;
   border: 1px solid var(--input);
   border-radius: var(--radius);
-  font: 500 12px/1 var(--font-mono);
+  font: 500 12px/1 var(--font-sans);
 }
 .library-inspector-workspace .library-inspector-print-summary {
   padding-block: 0 14px;

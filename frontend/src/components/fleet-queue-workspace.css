@@ -12,17 +12,12 @@
   gap: 14px;
   border-bottom: 1px solid var(--border);
 }
-.queue-register-toolbar h2,
-.queue-ticket h3 {
+.queue-register-toolbar h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
-  font-weight: 650;
-}
-.queue-register-toolbar h2 svg,
-.queue-ticket h3 svg {
-  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
 }
 .queue-register-toolbar .farm-queue-scopes {
   margin-right: auto;
@@ -49,7 +44,7 @@
 }
 .queue-register-columns {
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--muted-foreground);
   background: var(--muted);
 }
@@ -57,9 +52,8 @@
   min-height: 76px;
   border-top: 1px solid var(--border);
 }
-.queue-register-row strong,
-.queue-register-empty strong {
-  font-weight: 580;
+.queue-register-row strong {
+  font-weight: 600;
   font-size: 14px;
 }
 .queue-register-row small {
@@ -70,7 +64,6 @@
 .queue-register-destination,
 .queue-register-actions,
 .queue-register-state strong,
-.queue-register-empty,
 .queue-register-progress {
   display: flex;
   align-items: center;
@@ -90,8 +83,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.queue-file-mark,
-.queue-register-empty > svg {
+.queue-file-mark {
   color: var(--primary);
   background: var(--muted);
   border-radius: 4px;
@@ -173,82 +165,16 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.queue-register-empty {
-  padding: 17px 20px;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.queue-register-empty strong {
-  flex: 1 1 11rem;
-}
-.queue-register-empty > svg {
-  width: 36px;
-  height: 36px;
-  padding: 7px;
-}
-.queue-register-empty button {
-  margin-left: auto;
-  max-width: 100%;
-  min-height: 36px;
-  height: auto;
-  white-space: normal;
-}
-.print-task-dialog {
-  height: min(63rem, calc(100dvh - 2rem));
-}
 .queue-compose-body {
   scrollbar-gutter: stable;
-}
-.queue-compose {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
-  align-items: stretch;
-}
-.queue-compose-fields,
-.queue-ticket {
-  min-width: 0;
-  padding: 24px;
-}
-.queue-compose-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  align-content: start;
 }
 .queue-compose-group {
   min-width: 0;
 }
-.queue-compose-group legend,
-.queue-compose-label {
-  font-size: 14px;
-  font-weight: 600;
-}
 .queue-compose-group legend {
-  margin-bottom: 8px;
-}
-.queue-revision-choice {
-  display: flex;
-  align-items: start;
-  gap: 12px;
-}
-.queue-revision-choice > svg {
-  flex: none;
-  color: var(--primary);
-  margin-top: 2px;
-}
-.queue-revision-choice > div {
-  flex: 1;
-  min-width: 0;
-}
-.queue-revision-choice label {
+  margin-bottom: 6px;
+  font-size: 0.8125rem;
   font-weight: 500;
-}
-/* The two columns of the prepare dialog open with a plain group heading. */
-.prepare-group-heading {
-  margin: 0 0 14px;
-  color: var(--foreground);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 .queue-options {
   display: flex;
@@ -258,85 +184,6 @@
 .queue-options label {
   flex: 1 1 auto;
   max-width: 100%;
-}
-.queue-ticket small {
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.queue-ticket {
-  container: ticket / inline-size;
-  background: var(--muted);
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 20px;
-}
-.queue-ticket-route {
-  display: grid;
-  grid-template-columns: 19px minmax(0, 1fr);
-  column-gap: 8px;
-  row-gap: 16px;
-  position: relative;
-}
-.queue-ticket-route:before {
-  content: "";
-  position: absolute;
-  top: 9px;
-  bottom: 28px;
-  left: 7px;
-  width: 1px;
-  background: var(--border);
-}
-.queue-ticket-route svg {
-  margin-top: 3px;
-  color: var(--primary);
-  background: var(--muted);
-  position: relative;
-}
-.queue-ticket-route > div {
-  display: grid;
-  overflow-wrap: anywhere;
-  gap: 2px;
-}
-.queue-ticket-route b,
-.queue-ticket dd {
-  font-size: 14px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.queue-ticket dl {
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-  display: grid;
-  gap: 3px;
-}
-.queue-ticket dt,
-.queue-ticket p {
-  font-size: 13px;
-  color: var(--muted-foreground);
-}
-.queue-ticket p {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.queue-ticket p svg {
-  flex: none;
-}
-.queue-compose > p[role="alert"] {
-  grid-column: 1/-1;
-  padding: 12px 24px;
-  border-top: 1px solid var(--border);
-}
-@media (max-width: 767px) {
-  .queue-compose {
-    grid-template-columns: 1fr;
-  }
-  .queue-ticket {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-  }
 }
 @container queue (width < 44rem) {
   .queue-register-columns {
@@ -381,36 +228,5 @@
   }
   .queue-register-actions:empty {
     display: none;
-  }
-}
-.queue-plates {
-  overflow: auto;
-  max-height: 120px;
-  padding: 2px;
-}
-.queue-plates label {
-  flex: 0 1 auto;
-  min-width: 70px;
-}
-.queue-ticket dl {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 7px;
-}
-.queue-ticket dd {
-  text-align: end;
-}
-@container ticket (width < 16rem) {
-  .queue-ticket dl {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-
-  .queue-ticket dd {
-    text-align: start;
-  }
-
-  .queue-ticket dd + dt {
-    margin-top: 6px;
   }
 }

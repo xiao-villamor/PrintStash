@@ -1,4 +1,4 @@
-import { ArrowRight, TriangleAlert } from "lucide-react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/lib/i18n";
@@ -47,7 +47,7 @@ export function RowLink({
       {timestamp && (
         <span className="hidden text-xs text-muted-foreground sm:inline">{time(timestamp)}</span>
       )}
-      <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
     </Link>
   );
 }

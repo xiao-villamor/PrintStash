@@ -17,6 +17,7 @@ const chipVariants = cva(
       tone: {
         neutral: "",
         success: "",
+        active: "",
         warning: "",
         destructive: "",
       },
@@ -36,6 +37,7 @@ const chipVariants = cva(
 const MARK = {
   neutral: { dot: "bg-muted-foreground/60", icon: "text-muted-foreground" },
   success: { dot: "bg-success", icon: "text-success" },
+  active: { dot: "bg-chart-1", icon: "text-chart-1" },
   warning: { dot: "bg-warning", icon: "text-warning" },
   destructive: { dot: "bg-destructive", icon: "text-destructive" },
 } as const;

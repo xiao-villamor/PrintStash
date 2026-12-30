@@ -23,6 +23,7 @@ interface TelemetryFrame {
 export function usePrinterTelemetry(printer: PrinterRead | null) {
   const [snapshot, setSnapshot] = useState<PrinterSnapshot>({});
   const [state, setState] = useState<TelemetryState>("waiting");
+  const [heardAt, setHeardAt] = useState<number | null>(null);
   const [observed, setObserved] = useState(emptyHeaterHistory);
   const heaters = usePrinterHeaterHistory(printer, observed);
   const connection = useRef(0);
@@ -31,6 +32,7 @@ export function usePrinterTelemetry(printer: PrinterRead | null) {
     const reportedBy = connection.current;
     setState("live");
     setSnapshot(frame.snapshot);
+    setHeardAt(frame.at);
     setObserved((history) =>
       observeHeaters(history, frame.reported, frame.at, reportedBy, frame.full),
     );
@@ -44,7 +46,16 @@ export function usePrinterTelemetry(printer: PrinterRead | null) {
 
   const forgetHeaters = useCallback(() => setObserved(emptyHeaterHistory), []);
 
-  return { snapshot, state, live: state === "live", heaters, report, disconnect, forgetHeaters };
+  return {
+    snapshot,
+    state,
+    live: state === "live",
+    heardAt,
+    heaters,
+    report,
+    disconnect,
+    forgetHeaters,
+  };
 }
 
 export type PrinterTelemetry = ReturnType<typeof usePrinterTelemetry>;
@@ -53,6 +64,10 @@ export function connectionLabel(printer: PrinterRead, telemetry: TelemetryState)
   if (telemetry === "live") return uiText("Live");
   if (telemetry === "offline" || printer.status === "offline") return uiText("Offline");
   return telemetry === "lost" ? uiText("Reconnecting…") : uiText("printers.connecting");
+}
+
+export function lastReadingAt(printer: PrinterRead, { heardAt }: PrinterTelemetry): string | null {
+  return heardAt === null ? printer.last_seen_at : new Date(heardAt).toISOString();
 }
 
 /** Why nothing that depends on the printer's state may be started, once that state is gone. */

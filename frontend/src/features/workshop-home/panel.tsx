@@ -1,4 +1,4 @@
-import { ArrowUpRight, type LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -69,7 +69,7 @@ export function ReadError({ message, retry }: { message: string; retry: () => vo
   return <ErrorState className="m-3" message={message} retryLabel={t("Retry")} onRetry={retry} />;
 }
 
-/** Where a widget's full view lives: one quiet arrow in the header, named for the place it opens. */
+/** Where a widget's full view lives: one quiet chevron in the header, named for the place it opens. */
 export function PanelLink({ href, label }: { href: string; label: string }) {
   return (
     <Link
@@ -82,7 +82,7 @@ export function PanelLink({ href, label }: { href: string; label: string }) {
         "-me-2 h-8 w-8 shrink-0",
       )}
     >
-      <ArrowUpRight className="size-4" aria-hidden />
+      <ChevronRight className="size-4" aria-hidden />
     </Link>
   );
 }

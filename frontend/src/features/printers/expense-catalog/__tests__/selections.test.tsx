@@ -177,8 +177,8 @@ describe("ExpenseSelectionEditor", () => {
 
 describe("LineValue", () => {
   const prices: [ExpenseLine, string][] = [
-    [{ kind: "fixed", category: "labor", label: "Line", amount: "3" }, "3.00 EUR"],
-    [sanding, "30.00 EUR / h"],
+    [{ kind: "fixed", category: "labor", label: "Line", amount: "3" }, "€3.00"],
+    [sanding, "€30.00 / h"],
     [fee, "10%"],
   ];
 

@@ -3,7 +3,7 @@ import { ClipboardCheck, RefreshCw } from "lucide-react";
 import { TrashCleanupPlan } from "@/components/settings/trash-cleanup-plan";
 import { TrashDialogs } from "@/components/settings/trash-dialogs";
 import { TrashItemsCard } from "@/components/settings/trash-items-card";
-import { TrashRetentionForm } from "@/components/settings/trash-retention-form";
+import { TrashRetention } from "@/components/settings/trash-retention";
 import { useTrashCleanup } from "@/components/settings/use-trash-cleanup";
 import { useTrashItems } from "@/components/settings/use-trash-items";
 import { useTrashOperation } from "@/components/settings/use-trash-operation";
@@ -32,7 +32,7 @@ export function TrashSettings({
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
-  const { config, trashRetention } = preferences;
+  const { config } = preferences;
   const operation = useTrashOperation();
   const trash = useTrashItems(active, operation, config);
   const cleanup = useTrashCleanup(active, operation);
@@ -61,8 +61,7 @@ export function TrashSettings({
             cleanup.held ||
             cleanup.open ||
             preferences.saving("trash-retention") ||
-            trashRetention.days === null ||
-            trashRetention.days < 0
+            (config?.trash_retention_days ?? 0) < 0
           }
         >
           <ClipboardCheck className="h-4 w-4" aria-hidden />
@@ -93,7 +92,7 @@ export function TrashSettings({
               onRetry={() => void preferences.read.refetch()}
             />
           )}
-          <TrashRetentionForm preferences={preferences} />
+          <TrashRetention preferences={preferences} />
           <TrashCleanupPlan trash={trash} cleanup={cleanup} />
           <TrashItemsCard trash={trash} />
         </div>

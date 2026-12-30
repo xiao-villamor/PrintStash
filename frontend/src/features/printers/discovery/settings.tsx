@@ -22,6 +22,7 @@ import type {
 import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import { toast } from "@/lib/toast";
 
 import { NetworkGuide } from "./network-guide";
 import { useSaveDiscoverySettings, useStartDiscovery } from "./queries";
@@ -171,7 +172,15 @@ function Choices({ discovery }: { discovery: PrinterDiscovery }) {
   const command = useSaveDiscoverySettings();
   const { settings } = discovery;
   const save = (change: Partial<DiscoverySettings>, done?: () => void) =>
-    command.mutate({ ...settings, ...change }, { onSuccess: done });
+    command.mutate(
+      { ...settings, ...change },
+      {
+        onSuccess: () => {
+          toast.success(uiText("Saved."));
+          done?.();
+        },
+      },
+    );
   return (
     <>
       {command.error && (

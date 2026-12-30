@@ -306,14 +306,14 @@ export function ModelTagsField({
               className={` gap-1.5 rounded-md border border-dotted border-muted-foreground/70 px-2 text-muted-foreground hover:border-foreground hover:text-foreground ${model.tags.length ? "w-8 px-0" : ""}`}
               onClick={() => setOpen((value) => !value)}
             >
-              <Pencil className="size-3.5" aria-hidden />
+              <Pencil className="size-4" aria-hidden />
               {model.tags.length === 0 && <span className="text-sm">{uiText("Add tags")}</span>}
             </Button>
           }
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor={inputId} className="text-sm font-medium">
+              <label htmlFor={inputId} className="text-field font-medium">
                 {uiText("Find or create tag")}
               </label>
               <span id={statusId} role="status" className="text-sm text-muted-foreground">
@@ -389,7 +389,7 @@ export function ModelTagsField({
                     }}
                     className={`flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-popover-hover ${matching.length === nav.activeIndex ? "bg-popover-hover" : ""}`}
                   >
-                    <Plus className="size-3.5 shrink-0" aria-hidden />
+                    <Plus className="size-4 shrink-0" aria-hidden />
                     <span className="min-w-0 wrap-anywhere">
                       {uiText("modelDetail.createTag", { value1: query.trim() })}
                     </span>
@@ -419,7 +419,7 @@ export function ModelTagsField({
                       }}
                       aria-label={uiText("Remove {value1}", { value1: name })}
                     >
-                      <X className="size-3.5" aria-hidden />
+                      <X className="size-4" aria-hidden />
                     </Button>
                   </li>
                 ))}

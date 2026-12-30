@@ -47,6 +47,7 @@ from app.api.v1 import (
     print_reviews,
     printer_cameras,
     printer_card,
+    printer_care,
     printer_config_files,
     printer_controls,
     printer_diagnostics,
@@ -145,6 +146,7 @@ api_router.include_router(artifact_uploads.router)
 api_router.include_router(external_libraries.router)
 api_router.include_router(source_archives.router)
 api_router.include_router(fleet.router)
+api_router.include_router(printer_care.router)
 api_router.include_router(notifications.router)
 api_router.include_router(telegram.router)
 api_router.include_router(spoolman.router)

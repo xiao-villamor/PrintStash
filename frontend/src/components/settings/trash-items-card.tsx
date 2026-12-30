@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Box, Clock, Folder, RotateCcw, Trash2 } from "lucide-react";
+import { Box, Folder, RotateCcw, Trash2 } from "lucide-react";
 import { formatBytes, formatDate } from "@/components/settings/settings-format";
 import { trashRowMeta, trashRowSelectLabel } from "@/components/settings/trash-format";
 import type { TrashItems } from "@/components/settings/use-trash-items";
@@ -15,28 +15,30 @@ import { formatNumber, parseApiInstant } from "@/lib/format";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { trashRowKey, type TrashRow } from "@/lib/queries/settings-trash";
-import { cn } from "@/lib/utils";
 
-function TrashExpiry({ expiresAt }: { expiresAt: string | null | undefined }) {
+function TrashExpiry({ item }: { item: TrashRow }) {
   useUiLocale();
   const [now] = useState(Date.now);
-  const expiry = parseApiInstant(expiresAt);
+  const expiry = parseApiInstant(item.expires_at);
   if (!expiry) return null;
   const days = Math.ceil((expiry.getTime() - now) / 86_400_000);
   return (
-    <span
-      className={cn(
-        "mt-1.5 inline-flex h-5.5 items-center gap-1.5 rounded-full bg-foreground/10 px-2.5 text-xs font-medium",
-        days <= 3 ? "text-destructive" : "text-foreground/80",
-      )}
-    >
-      <Clock className="size-3" aria-hidden="true" />
-      {days <= 0
-        ? uiText("Expired")
-        : days === 1
-          ? uiText("1 day left")
-          : uiText("{value1} days left", { value1: formatNumber(days) })}
-    </span>
+    <>
+      {" · "}
+      <span
+        className={days <= 3 ? "text-destructive" : undefined}
+        title={uiText("Deleted {value1} · Expires {value2}", {
+          value1: String(formatDate(item.deleted_at)),
+          value2: String(formatDate(item.expires_at)),
+        })}
+      >
+        {days <= 0
+          ? uiText("Expired")
+          : days === 1
+            ? uiText("1 day left")
+            : uiText("{value1} days left", { value1: formatNumber(days) })}
+      </span>
+    </>
   );
 }
 
@@ -77,7 +79,7 @@ function TrashSelectionBar({ trash }: { trash: TrashItems }) {
             disabled={busy !== null}
             className={BTN_SECONDARY}
           >
-            <RotateCcw className="size-3.5" aria-hidden="true" />
+            <RotateCcw className="size-4" aria-hidden="true" />
             {uiText("Restore selected")}
           </button>
           <button
@@ -86,7 +88,7 @@ function TrashSelectionBar({ trash }: { trash: TrashItems }) {
             disabled={busy !== null}
             className={BTN_DANGER}
           >
-            <Trash2 className="size-3.5" aria-hidden="true" />
+            <Trash2 className="size-4" aria-hidden="true" />
             {uiText("Delete selected")}
           </button>
         </span>
@@ -133,19 +135,9 @@ function TrashItem({ item, trash }: { item: TrashRow; trash: TrashItems }) {
       <div className="min-w-0">
         <p className="settings-list-title break-words">{item.name}</p>
         <p className="settings-list-meta">
-          {[
-            ...trashRowMeta(item),
-            item.expires_at
-              ? uiText("Deleted {value1} · Expires {value2}", {
-                  value1: String(formatDate(item.deleted_at)),
-                  value2: String(formatDate(item.expires_at)),
-                })
-              : uiText("Deleted {value1} · No expiry", {
-                  value1: String(formatDate(item.deleted_at)),
-                }),
-          ].join(" · ")}
+          {trashRowMeta(item).join(" · ")}
+          <TrashExpiry item={item} />
         </p>
-        <TrashExpiry expiresAt={item.expires_at} />
       </div>
       <div className="col-start-3 flex flex-wrap gap-2 lg:col-start-auto lg:justify-end">
         <button
@@ -154,7 +146,7 @@ function TrashItem({ item, trash }: { item: TrashRow; trash: TrashItems }) {
           disabled={busy !== null}
           className={BTN_SECONDARY}
         >
-          <RotateCcw className="size-3.5" aria-hidden="true" />
+          <RotateCcw className="size-4" aria-hidden="true" />
           {uiText("Restore")}
         </button>
         <button
@@ -163,7 +155,7 @@ function TrashItem({ item, trash }: { item: TrashRow; trash: TrashItems }) {
           disabled={busy !== null}
           className={BTN_DANGER}
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
+          <Trash2 className="size-4" aria-hidden="true" />
           {uiText("Delete")}
         </button>
       </div>

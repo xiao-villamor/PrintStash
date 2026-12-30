@@ -63,6 +63,15 @@ class TestReadLayout:
         )
         assert "print_month" not in names
 
+    def test_what_needs_attention_opens_the_page(
+        self, client: TestClient, auth_headers: dict[str, str], make_printer
+    ):
+        make_printer()
+
+        placed = client.get(URL, headers=auth_headers).json()["widgets"]
+
+        assert {p["widget"] for p in placed if p["y"] == 0} == {"printers", "attention"}
+
     def test_the_month_joins_the_default_after_a_finished_print(
         self,
         client: TestClient,

@@ -95,7 +95,7 @@ describe("ExpenseCatalogPanel", () => {
     });
     const row = await screen.findByRole("button", { name: /^Utilities/ });
     expect(row).toHaveTextContent(/Power/);
-    expect(within(row).getByTitle("1,234.56 JPY")).toHaveTextContent("1,235 JPY");
+    expect(within(row).getByTitle("¥1,234.56")).toHaveTextContent("¥1,235");
   });
 
   it("hides the catalog for a member", () => {
@@ -148,7 +148,7 @@ describe("ExpenseCatalogPanel", () => {
     expect(
       await dialog.findByText(/^Price from Feb 28, 2026|^Price from Mar 1, 2026/),
     ).toBeVisible();
-    expect(dialog.getAllByText(/12\.123 KWD/)[0]).toBeVisible();
+    expect(dialog.getAllByText(/KWD 12\.123/)[0]).toBeVisible();
   });
 
   it("loads the latest template before starting a revision", async () => {

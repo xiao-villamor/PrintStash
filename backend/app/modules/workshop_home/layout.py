@@ -186,7 +186,9 @@ def default_layout(session: Session, user: User) -> list[Placement]:
 
     A workshop without printers or finished prints would otherwise open on
     widgets that only say so; they join the default once there is something
-    to show. A saved layout keeps whatever its owner placed.
+    to show. The printers and what needs attention come first, so nobody
+    scrolls to learn that a print stopped. A saved layout keeps whatever its
+    owner placed.
     """
     admin = user.is_superuser
     has_printers = session.exec(select(exists().where(live(Printer)))).one()
@@ -210,20 +212,21 @@ def default_layout(session: Session, user: User) -> list[Placement]:
     )
     spoolman = admin and spoolman_enabled(session)
 
-    rows: list[tuple[HomeWidget, int, int, int]] = [
+    rows: list[tuple[HomeWidget, int, int, int]] = []
+    if has_printers:
+        rows += [(HomeWidget.PRINTERS, 0, 8, 4), (HomeWidget.ATTENTION, 8, 4, 4)]
+    if has_prints:
+        rows.append((HomeWidget.PRINT_MONTH, 0, 12, 2))
+    rows += [
         (HomeWidget.LIBRARY_FIGURES, 0, 4, 3),
         (HomeWidget.STORAGE if admin else HomeWidget.HEAVIEST_MODELS, 4, 4, 3),
         (HomeWidget.COLLECTIONS, 8, 4, 3),
     ]
-    if has_prints:
-        rows.append((HomeWidget.PRINT_MONTH, 0, 12, 2))
-    if has_printers:
-        rows += [(HomeWidget.PRINTERS, 0, 8, 4), (HomeWidget.ATTENTION, 8, 4, 4)]
-        if admin:
-            rows += [
-                (HomeWidget.UTILIZATION, 0, 8, 4),
-                (HomeWidget.PRINTER_ACTIVITY, 8, 4, 4),
-            ]
+    if has_printers and admin:
+        rows += [
+            (HomeWidget.UTILIZATION, 0, 8, 4),
+            (HomeWidget.PRINTER_ACTIVITY, 8, 4, 4),
+        ]
     side: list[HomeWidget] = []
     if has_prints:
         side.append(HomeWidget.MOST_PRINTED)

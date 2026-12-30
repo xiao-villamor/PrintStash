@@ -111,7 +111,7 @@ function ShareContent({ token }: { token: string }) {
         aria-label={t("Loading…")}
         className="min-h-screen flex items-center justify-center bg-surface"
       >
-        <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
+        <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
       </div>
     );
   }
@@ -148,7 +148,7 @@ function ShareContent({ token }: { token: string }) {
   return (
     <div className="min-h-screen bg-surface text-on-surface">
       <header className="border-b border-outline-variant bg-surface-container-lowest px-4 py-4 md:px-6">
-        <p className="font-mono text-3xs uppercase tracking-widest text-on-surface-variant">
+        <p className="text-xs font-medium text-on-surface-variant">
           {uiText("Shared model · PrintStash")}
         </p>
         <h1 className="mt-1 text-balance wrap-anywhere text-xl font-semibold leading-tight">
@@ -216,7 +216,7 @@ function ShareContent({ token }: { token: string }) {
               <Suspense
                 fallback={
                   <div className="flex h-full items-center justify-center">
-                    <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
+                    <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
                   </div>
                 }
               >
@@ -239,10 +239,8 @@ function ShareContent({ token }: { token: string }) {
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-on-surface-variant">
-                <Box className="h-8 w-8" />
-                <p className="font-mono text-xs">
-                  {uiText("No previewable mesh or G-code in this share.")}
-                </p>
+                <Box className="h-5 w-5" />
+                <p className="text-sm">{uiText("No previewable mesh or G-code in this share.")}</p>
               </div>
             )}
           </div>
@@ -260,12 +258,10 @@ function ShareContent({ token }: { token: string }) {
           {selectedGcode && (
             <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-mono text-xs uppercase tracking-widest text-on-surface-variant">
+                <h2 className="text-xs font-medium text-on-surface-variant">
                   {uiText("Shared revision")}
                 </h2>
-                <span className="font-mono text-xs uppercase text-primary">
-                  {uiText("G-code preview")}
-                </span>
+                <span className="text-xs font-medium text-primary">{uiText("G-code preview")}</span>
               </div>
               <p className="mt-2 text-sm font-medium text-on-surface">
                 {revisionTitle(selectedGcode)}
@@ -277,43 +273,43 @@ function ShareContent({ token }: { token: string }) {
               )}
               <div className="mt-3 grid grid-cols-2 gap-2 text-field">
                 <div>
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Status")}
                   </span>
                   <span>{revisionStatusLabel(selectedGcode.revision_status)}</span>
                 </div>
                 <div>
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Print time")}
                   </span>
                   <span>{formatDuration(selectedGcode.estimated_time_s)}</span>
                 </div>
                 <div>
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Layer")}
                   </span>
                   <span>{value(selectedGcode.layer_height_mm, " mm")}</span>
                 </div>
                 <div>
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Nozzle")}
                   </span>
                   <span>{value(selectedGcode.nozzle_diameter_mm, " mm")}</span>
                 </div>
                 <div>
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Material")}
                   </span>
                   <span>{selectedGcode.material_type ?? "—"}</span>
                 </div>
                 <div>
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Filament")}
                   </span>
                   <span>{value(selectedGcode.filament_weight_g, " g")}</span>
                 </div>
                 <div className="col-span-2">
-                  <span className="block font-mono text-xs uppercase text-on-surface-variant">
+                  <span className="block text-xs font-medium text-on-surface-variant">
                     {uiText("Printer")}
                   </span>
                   <span>{selectedGcode.printer_model ?? "—"}</span>
@@ -322,7 +318,7 @@ function ShareContent({ token }: { token: string }) {
             </div>
           )}
 
-          <h2 className="font-mono text-xs uppercase tracking-widest text-on-surface-variant">
+          <h2 className="text-xs font-medium text-on-surface-variant">
             {uiText("Files ({value1})", { value1: String(model.files.length ?? "") })}
           </h2>
           {model.files.map((f) => (
@@ -335,7 +331,7 @@ function ShareContent({ token }: { token: string }) {
               downloadUrl={model.allow_download ? sharedDownloadUrl(token, f.id) : null}
             >
               {f.file_type === "gcode" && (
-                <div className="mt-1 flex items-center gap-1 font-mono text-xs uppercase tracking-wider text-on-surface-variant">
+                <div className="mt-1 flex items-center gap-1 text-xs font-medium text-on-surface-variant">
                   <Layers className="h-3 w-3" />
                   {revisionTitle(f)}
                   {f.is_recommended ? uiText(" · Recommended") : ""}
@@ -344,7 +340,7 @@ function ShareContent({ token }: { token: string }) {
             </SharedFileCard>
           ))}
           {!model.allow_download && (
-            <p className="font-mono text-xs text-on-surface-variant/70">
+            <p className="text-xs text-on-surface-variant">
               {uiText("Downloads are disabled for this link — view only.")}
             </p>
           )}

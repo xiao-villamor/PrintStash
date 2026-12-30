@@ -13,9 +13,10 @@ when changing folders or pages. A folder checkbox selects or deselects its Model
 including subfolders; its counter shows the selection within that folder. A folder
 that exceeds the remaining space is left unselected so you can browse into it.
 **Select this page** selects the visible Models,
-up to 100 per set. Choose the destination collection separately, then create the
-set. Each selected Model starts as one Part with quantity one, and remains
-independently reusable. The set and its initial Parts are saved together.
+up to 100 per set. The models you picked stay in one row above the list, where
+you can remove them. Choose the destination collection separately, then create the
+set. It needs a name and at least one Model. Each selected Model starts as one
+Part with quantity one, and remains independently reusable. The set and its initial Parts are saved together.
 
 Choose **Collapse sets** in the bar above the collection tree to list a set once
 instead of repeating the Models inside it. On a phone the button is in the

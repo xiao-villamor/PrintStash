@@ -1230,6 +1230,36 @@ export function aMaintenanceLog(
   };
 }
 
+/** One printer with the print hours since each kind of care that was recorded. */
+export function printerCares(
+  printerId: number,
+  hoursSince: Partial<Record<import("@/types").MaintenanceCare, number>>,
+): import("@/types").PrinterCares {
+  const cares = (["lubrication", "belts", "nozzle"] as const).flatMap((care) => {
+    const hours = hoursSince[care];
+    return hours === undefined
+      ? []
+      : [{ care, last_done_at: FROZEN_NOW, print_hours_since: hours }];
+  });
+  return { printer_id: printerId, print_hours: 1000, cares };
+}
+
+/** The care of a fleet with the default intervals. */
+export function aFleetCare(
+  override?: Partial<import("@/types").FleetCare>,
+): import("@/types").FleetCare {
+  return {
+    intervals: [
+      { care: "lubrication", print_hours: 500 },
+      { care: "belts", print_hours: 800 },
+      { care: "nozzle", print_hours: 300 },
+    ],
+    printers: [],
+    planned: [],
+    ...override,
+  };
+}
+
 /** A known remote file linked to a vault Artifact. */
 export function aPrinterFile(
   override?: Partial<import("@/types").PrinterFileRead>,

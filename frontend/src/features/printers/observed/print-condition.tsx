@@ -1,4 +1,4 @@
-import { CircleAlert, ExternalLink, Info, Wrench } from "lucide-react";
+import { CircleAlert, ArrowUpRight, Info, Wrench } from "lucide-react";
 
 import type { PrinterFault, PrinterSnapshot } from "@/types/printers";
 import { codePage, codeSearch, type CodeOwner, type CodePage } from "./code-pages";
@@ -28,7 +28,7 @@ function FaultCode({ code, page, t }: { code: string; page: CodePage | null; t: 
       className="inline-flex items-center gap-1 font-mono underline underline-offset-2 hover:text-foreground"
     >
       {code}
-      <ExternalLink className="size-3" aria-hidden="true" />
+      <ArrowUpRight className="size-3" aria-hidden="true" />
     </a>
   );
 }

@@ -18,6 +18,7 @@ import {
 } from "@/features/printers/saved-revision";
 
 export function SavedRevisionPicker({
+  label = uiText("Revision"),
   emptyLabel,
   pickerOpen,
   onOpenChange,
@@ -25,6 +26,7 @@ export function SavedRevisionPicker({
   file,
   chosen,
 }: {
+  label?: string;
   emptyLabel?: string;
   pickerOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,9 +67,9 @@ export function SavedRevisionPicker({
       .includes(revisionTerm),
   );
   return (
-    <div className="grid grid-cols-1 gap-2">
-      <label className="text-field" htmlFor={revisionId}>
-        {uiText("Revision")}
+    <div className="grid grid-cols-1 gap-1.5">
+      <label className="text-field font-medium" htmlFor={revisionId}>
+        {label}
       </label>
       <DropdownMenu
         open={pickerOpen}
@@ -78,7 +80,7 @@ export function SavedRevisionPicker({
         portal
         align="start"
         role="dialog"
-        aria-label={uiText("Revision")}
+        aria-label={label}
         className="w-full min-w-0"
         contentClassName="w-[36rem] max-w-[calc(100vw-2rem)] overflow-hidden border border-border bg-popover text-popover-foreground shadow-lg"
         trigger={
@@ -115,7 +117,7 @@ export function SavedRevisionPicker({
               className="self-start"
               onClick={() => setBrowsedModel(null)}
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-4 w-4" />
               {uiText("Models")}
             </Button>
             <h3 className="my-3 break-words text-sm font-semibold">
@@ -227,7 +229,7 @@ export function SavedRevisionPicker({
                     className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   >
                     <span className="min-w-0 break-words">{model.name}</span>
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 -rotate-90 text-muted-foreground" />
+                    <ChevronDown className="h-4 w-4 shrink-0 -rotate-90 text-muted-foreground" />
                   </button>
                 ))
               ) : (

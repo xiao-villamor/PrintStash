@@ -475,9 +475,17 @@ describe("Multipart manufacturing", () => {
     );
   });
   it.each([
-    { label: "empty", history: [] },
-    { label: "populated", history: [aBuild()] },
-  ])("offers a multipart selection entry from $label build history", async ({ history }) => {
+    {
+      label: "empty",
+      history: [],
+      help: "A build tracks the pieces of a multipart set.",
+    },
+    {
+      label: "populated",
+      history: [aBuild()],
+      help: "Open a multipart set, then choose Create build to plan its pieces.",
+    },
+  ])("offers a multipart selection entry from $label build history", async ({ history, help }) => {
     renderApp(<MultipartBuildsPage />, {
       at: "/builds",
       routePath: "/builds",
@@ -489,9 +497,7 @@ describe("Multipart manufacturing", () => {
       "href",
       "/?type=multipart",
     );
-    expect(
-      screen.getByText("Open a multipart set, then choose Create build to plan its pieces."),
-    ).toBeVisible();
+    expect(screen.getByText(help)).toBeVisible();
   });
 
   it("keeps a selected multipart creation flow focused", async () => {
@@ -518,7 +524,8 @@ describe("Multipart manufacturing", () => {
         "GET /api/v1/multipart-builds": json([]),
       },
     });
-    await waitFor(() => expect(screen.getByText(/No builds here yet/)).toBeVisible());
+    await waitFor(() => expect(screen.getByText(/No builds yet/)).toBeVisible());
+    expect(screen.getAllByRole("link", { name: "Choose a multipart set" })).toHaveLength(1);
   });
   it("queues the proposed physical pieces through the shared routing contract", async () => {
     const app = renderBuild(aBuild(), {
@@ -628,7 +635,7 @@ describe("Multipart manufacturing", () => {
       routes: { "GET /api/v1/multipart-builds": json([]) },
     });
     const user = userEvent.setup();
-    await screen.findByText(/No builds here yet/);
+    await screen.findByText(/No builds yet/);
     await user.click(screen.getByRole("checkbox"));
     await waitFor(() =>
       expect(app.requests().some((request) => request.url.includes("archived=true"))).toBe(true),
@@ -668,7 +675,7 @@ describe("Manufacturing discovery", () => {
   });
   it("omits pagination for empty build history", async () => {
     renderList({}, "/builds");
-    await screen.findByText(/No builds here yet/);
+    await screen.findByText(/No builds yet/);
     expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
   });
@@ -715,7 +722,7 @@ describe("Manufacturing discovery", () => {
 
     await screen.findByRole("alert");
     expect(screen.queryByRole("link", { name: "Kitchen table" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/No builds here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No builds yet/)).not.toBeInTheDocument();
   });
 
   it("distinguishes failed build history from empty history", async () => {
@@ -723,7 +730,7 @@ describe("Manufacturing discovery", () => {
 
     await screen.findByRole("alert");
 
-    expect(screen.queryByText(/No builds here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No builds yet/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
   });
 
@@ -813,7 +820,7 @@ describe("Manufacturing discovery", () => {
   });
   it("reports failure when refreshing the history list", async () => {
     const app = renderList({}, "/builds");
-    await screen.findByText(/No builds here yet/);
+    await screen.findByText(/No builds yet/);
     app.route({ "GET /api/v1/multipart-builds": json({ detail: "unreachable" }, 503) });
     await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be completed");

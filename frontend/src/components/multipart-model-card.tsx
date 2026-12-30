@@ -9,7 +9,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale, useI18n } from "@/lib/i18n";
 import { LibraryCardSelection } from "@/components/library-card-selection";
 import { useRef, useState } from "react";
-import { ArrowUpRight, Star, Tags } from "lucide-react";
+import { ChevronRight, Star, Tags } from "lucide-react";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Localized } from "@/components/ui/localized";
 import { MultipartModelTagsDialog } from "@/components/multipart-model-tags-dialog";
@@ -179,7 +179,7 @@ export function MultipartModelCard({
             >
               <div className="library-preview relative h-36 shrink-0 overflow-hidden">
                 <Cover src={item.cover_thumbnail_url} alt="" />
-                <span className="absolute left-3.5 bottom-2.5 max-w-[calc(100%-6rem)] truncate font-mono text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="absolute left-3.5 bottom-2.5 max-w-[calc(100%-6rem)] truncate text-xs font-medium text-muted-foreground">
                   {t("multipart.badge")}
                 </span>
               </div>
@@ -217,7 +217,7 @@ export function MultipartModelCard({
                         <span
                           key={tag}
                           title={tag}
-                          className="max-w-24 truncate rounded border border-primary-soft bg-accent px-1.5 py-0.5 font-mono text-xs font-semibold tracking-wider text-accent-foreground"
+                          className="max-w-24 truncate rounded border border-primary-soft bg-accent px-1.5 py-0.5 text-xs font-semibold text-accent-foreground"
                         >
                           {tag}
                         </span>
@@ -275,7 +275,7 @@ export function MultipartModelCard({
           className="library-card-menu-item"
           onClick={() => setMenuOpen(false)}
         >
-          <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+          <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
           {uiText("Open page")}
         </LibraryItemLink>
         <div role="separator" className="my-1 border-t border-border" />

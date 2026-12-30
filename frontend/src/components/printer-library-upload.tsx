@@ -161,7 +161,7 @@ export function PrinterLibraryUpload({
                 )}
               </p>
             ) : (
-              <label className="grid gap-1.5 text-sm">
+              <label className="field-label">
                 {uiText("Sliced plate")}
                 <select
                   className={inputClasses}

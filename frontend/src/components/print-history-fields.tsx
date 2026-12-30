@@ -33,9 +33,11 @@ export function PrintHistoryFields({
       }
     >
       {historyKeys.map((key) => (
-        <label key={key} className="min-w-0 space-y-1 text-xs text-muted-foreground">
-          {t(`aiSearch.filter.${key}`)}
-          {key.includes("duration") && ` (${t("aiSearch.seconds")})`}
+        <label key={key} className="field-label min-w-0">
+          <span>
+            {t(`aiSearch.filter.${key}`)}
+            {key.includes("duration") && ` (${t("aiSearch.seconds")})`}
+          </span>
           <Input
             type={key.includes("duration") ? "number" : datePicker ? "date" : "text"}
             min={key.includes("duration") ? (key === "print_duration_max_s" ? 1 : 0) : undefined}

@@ -36,11 +36,16 @@ the feature. Add a reusable token or primitive only when none fits.
   and `outline*` for layers, `field-surface` for text entry and `input` for
   field edges. Reserve `brand` and `brand-fold` for the mark. Keep
   `preview-image-matte` neutral across themes.
+- Where text and choice fields share a form row, wrap them in `matched-fields` so
+  that all of them get the same fill and edge.
 - Hover uses `bg-muted`, a text lift on tabs or `bg-popover-hover` in a menu.
   Selection uses
   `bg-accent text-accent-foreground`. Keep selected controls free of colored
   outlines. Keyboard focus stays visible over hover and selection with
   `ring-ring`. Keep the inspected Model distinguishable from bulk selection.
+- Never put a thick bar on one side of a card, row or icon. The background
+  marks what is selected, and a dot with its word marks a state.
+- Separate two regions once. A bordered tab bar needs no rule under it.
 - Use `success`, `warning` and `destructive` for meaning. Always give the
   meaning in words. Check text, marks, focus and disabled states in both themes.
 - Round every bordered box. Controls and Library cards use `rounded-md`
@@ -84,7 +89,8 @@ layout owns the title. Give sections meaningful headings in reading order.
    a trailing chevron. Replace the local body, show Back with the parent name
    and focus the detail heading. Restore the originating row on return.
    Preserve filters, period, currency and list position. Keep addressable
-   report state in the URL. Prints, Trends and Records belong under Reports.
+   report state in the URL. Views someone moves between belong side by side in
+   the section switcher, as Prints, Trends and Records do in Costs.
    A short inspection of one source record can use a Modal over that list.
 
 A choice that changes the data in place is a filter. Use `RangeSegments` for a
@@ -113,6 +119,9 @@ independent task, table or editable group. Never wrap each row in a shadowed
   in `src/components/printer-detail.css`. Keep the reading or job next to the
   relevant controls. Give sibling sections equal treatment. Keep live state
   visible while changing the time window.
+  The Klipper layout gives each section a `data-panel` area, so sections in a
+  row start and end on the same lines. Mark the one that takes the spare height
+  with `printer-desk-fill`.
 - **Inspector.** Use `InspectorSection` and `PropertyList` from
   `src/components/model-detail/inspector-section.tsx`. Align labels and values.
   Keep a missing editable property in place with the action that fills it.
@@ -131,9 +140,16 @@ Use Inter and sentence case for names, headings, labels, table headers, state
 words and prose. Use `text-sm` or larger for decisions, instructions, errors
 and reasons. Use `text-field` for compact controls. Reserve `text-xs` for
 supporting detail such as timestamps, counts, unit suffixes, chart ticks,
-compact headers and short Chip labels. Use JetBrains Mono for aligned readings,
-identifiers and technical keys. Reserve `text-2xs` and `text-3xs` for ancillary
-marks. Never set arbitrary pixel type sizes or require uppercase for a field.
+compact headers and short Chip labels. It is the smallest size: 12px.
+
+Use three weights: 400 for prose, 500 for labels, controls and state words, and
+600 for titles, names and headline figures. Size and color carry the rest of
+the hierarchy, so never reach for bold.
+
+Use JetBrains Mono for figures that line up or change in place, identifiers and
+technical keys. Words stay in Inter, also inside a mono reading: use
+`MissingReading` for "not reported". Write labels in sentence case. Capitals are
+for initials and for codes the user types, such as a currency.
 
 ### Lead with the answer
 
@@ -168,9 +184,14 @@ Use consistent precision within a measure. Label the sort and expose its state.
   Preserve currency-specific precision, nonzero amounts below a minor unit and
   the extra digits of rates. Include the basis of a rate. Never total rounded
   display strings or combine currencies into one sum.
-- Show a currency code with each independent amount and each mixed-currency
-  row. In a single-currency table put the code once in a visible heading or
-  caption that clearly covers the values. Repeat it when that context is lost.
+- `formatMoney` writes every amount with its currency's sign where the reader's
+  language puts it, `$607.16` or `607,16 €`. In a single-currency table put the
+  code once in a visible heading or caption that clearly covers the values and
+  use `formatAmount` for the cells. Repeat the sign when that context is lost.
+- Two costs, two names. **Filament cost** is the filament of completed prints
+  and is the same figure on Home, Statistics and Costs for the same days.
+  **Total cost** adds machine, power and extras. Never call either one "Cost"
+  where both can be read.
   Use `Money` in `src/features/printers/cost-lots/presentation.tsx` for priced
   lot and ledger amounts. Its missing label means unpriced. Use
   `exactMoneyTitle` for supplementary precision only.
@@ -179,7 +200,8 @@ Use consistent precision within a measure. Label the sort and expose its state.
   and explicit input units. Keep conversions out of labels.
 - Use `src/lib/electricity.ts` for readings, units and conversions everywhere.
   Show watts to one decimal and kWh to three, including trailing zeros and
-  the formatter’s below-resolution indication. Never append units in a screen
+  the formatter’s below-resolution indication. A total of 1 kWh or more in a
+  report takes one decimal (`formatEnergyTotal`). Never append units in a screen
   or translation or convert mW or mWh locally.
 
 ### Missing readings and panel states
@@ -200,7 +222,7 @@ elsewhere.
 | --- | --- |
 | First read | Stable heading and controls with a matching `Skeleton` or a compact status for a short wait. Reserve the body. Wait for dependent fields before revealing a form. |
 | Refresh | Keep valid same-scope content visible and mark it busy. Never carry old facts across identity, scope or permission changes. |
-| Successful, empty | Name what is absent and the relevant period, date basis or filter. Offer a reset or a way to add records when useful. Use `EmptyState` or one inline sentence at the scale of the region. |
+| Successful, empty | Name what is absent and the relevant period, date basis or filter. Use `EmptyState` for a page, card or list: its icon, one sentence, what the place is for and the button that starts it. A page whose header already holds that button may leave it out. A filter that matches nothing offers to clear it. A small region inside a panel takes one inline sentence. |
 | Partial | Show known facts with coverage and reasons for gaps. Isolate a failed supporting read and its recovery. |
 | Unavailable or denied | Name the missing setup or access. Hide restricted data and offer only actions the operator can take. |
 | Failed read | Use `ErrorState` with a useful message and local Retry when retryable. Keep unrelated work available. Never show an empty result or duplicate the error in a toast. |
@@ -230,7 +252,8 @@ Change the shared owners for Statistics, cost reports and printer telemetry.
 
 Use `Button` and `buttonVariants`. Set size through `size` only. Choose at
 most one filled primary per task. As the next step changes, keep the controls
-in place and change emphasis. Explain a disabled primary beside it.
+in place and change emphasis. A disabled primary stays a grey button, and the
+words beside it say what is missing.
 
 - Use `default` for the next command, `outline` for secondary commands,
   Refresh, Retry and Cancel, and `ghost` for quiet actions such as Back.
@@ -238,26 +261,43 @@ in place and change emphasis. Explain a disabled primary beside it.
 - Keep at most two visible secondary actions per object. Move the rest to a
   named `DropdownMenu`. Put destructive actions last after a separator.
   Use `danger` before confirmation and filled `destructive` only to confirm.
-- Use sentence-case verbs. A familiar 16px leading icon may help scan a
-  toolbar. Omit decoration. A down chevron opens choices, a trailing right
-  chevron opens detail and an external icon accompanies a named destination.
-  Give success feedback a useful next action when there is one.
+  The printer's Emergency stop is the one exception: filled, on every tab.
+- Use sentence-case verbs. Give success feedback a useful next action when
+  there is one.
+- Keep an icon only where it is scanned faster than its label: navigation,
+  toolbars, state and icon-only controls. Titles and most buttons carry none.
+  Draw it at 12, 16 or 20px. `globals.css` gives every Lucide icon the same
+  line at each size, so never pass `strokeWidth`. Larger drawings only stand in
+  for a missing picture or head an `EmptyState`.
+- Give each meaning one icon. A down chevron opens choices, a trailing right
+  chevron opens something inside PrintStash, `ArrowUpRight` leaves the app,
+  `RefreshCw` reads again and `Power` restarts a machine.
 - Use a neutral `Badge` for a count or kind. Use `Chip` for state on a row or
   card, with a colored dot or icon and readable words. Use a dot and plain
-  text in a section heading. Preserve the printer-specific state icon in
-  `PrinterStatusBadge`. A numerical change uses `ChangeChip`.
+  text in a section heading. `PrinterStatusBadge` gives each printer state one
+  color: green ready, blue printing, amber paused, amber text offline and red
+  text error, so the two that need someone stand out. A numerical change uses `ChangeChip`.
 
 ## Forms and overlays
 
+- Every way into a print is one dialog of one size, `printDialogSize`: what to
+  print at the left, where it goes at the right. `PrintDialogFooter` says what the
+  command will do or what it still needs. Propose a printer that is ready.
 - Use `FormField`, `Input`, `PasswordToggle`, `FieldErrors` and
   `useFormValidation`. Mark optional fields. Use `noValidate`, identify the
   invalid control and associate the error beneath it. Preserve drafts on
   failure. Show pending submission and prevent duplicate commands.
+- A label over its control is `text-field`, medium, 6px above it. `FormField` does
+  that. Give a label that wraps its control by hand the `field-label` class.
+- Show a page's save bar only while something is unsaved.
 - Use `Switch` for an on/off setting, `Checkbox` for independent options
-  and `RadioOption` for visible single choices. Make the label clickable.
+  and `RadioOption` for visible single choices. Use `Segmented` to switch
+  between two to five short, exclusive views of the same list, with the count
+  beside the name when it helps. Make the label clickable.
   Keep On/Off readable and check keyboard behavior.
 - Use native `select` for a plain list. Keep the shared customizable select
-  and native fallback. Use `OptionPicker` for searchable, growing choices.
+  and native fallback. Use `OptionPicker` for searchable, growing choices. Give
+  an option its state as a `badge`, so the chosen one shows it too.
   Use `dropdown-field` on custom triggers and `useComboboxNav` for listbox
   navigation. Open below when possible, above when needed.
 - Use `DropdownMenu` for actions and rich rows. Support arrow keys, outside
@@ -292,8 +332,11 @@ visible above routine configuration.
 Order a section by what people come to do. Put its state and main action first in
 `SettingsBanner`, then the lists, then routine and advanced options. A page that
 saves several fields together uses one `SettingsSaveBar`, shown only while
-something differs, and never a save button per card. Dialogs and lists that write
-one thing at once have no save bar.
+something differs. A card that is a form of its own, such as a connection, ends in
+`settings-card-foot`: one button named **Save** at the right, checks such as Test
+before it and Remove at the far left. A control that saves itself has no button and
+confirms with the toast "Saved.". Dialogs and lists that write one thing at once
+have no save bar.
 
 Show lists of people, keys, backups and destinations as `settings-table` with a
 labelled header row. Below 48rem each row stacks. Choose access where it is shown,

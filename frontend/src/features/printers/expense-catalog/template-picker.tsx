@@ -131,7 +131,7 @@ function RevisionOptions({
   const selected = matches.find(({ id }) => String(id) === choice);
   return (
     <div className="grid min-w-0 basis-full gap-2 rounded-md border border-border p-3">
-      <label className="grid gap-1 text-sm">
+      <label className="field-label">
         {catalogText("findTemplate")}
         <Input
           value={search}
@@ -153,7 +153,7 @@ function RevisionOptions({
       {query.isSuccess && (
         <>
           {matches.length ? (
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {catalogText("templateChoice")}
               <select
                 className={inputClasses}

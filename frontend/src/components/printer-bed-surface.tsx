@@ -3,6 +3,7 @@ import { useId, useState, type CSSProperties } from "react";
 import { RefreshCw, Ruler } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { Modal } from "@/components/ui/modal";
 import { printerControlAvailability } from "@/features/printers/controls";
 import { usePrinterBedMesh, type BedMesh } from "@/features/printers/inspection";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
@@ -21,7 +22,9 @@ function meshCoordinate(min: number, max: number, index: number, count: number) 
   return min * (1 - fraction) + max * fraction;
 }
 
-function BedMeshReadout({ mesh }: { mesh: Extract<BedMesh, { state: "active" }> }) {
+type ActiveBedMesh = Extract<BedMesh, { state: "active" }>;
+
+function BedMeshReadout({ mesh }: { mesh: ActiveBedMesh }) {
   const tableTitle = useId();
   const { mesh_min: min, mesh_max: max, probed_matrix: rows, variation_mm: variation } = mesh;
   const columnCount = rows[0].length;
@@ -36,7 +39,7 @@ function BedMeshReadout({ mesh }: { mesh: Extract<BedMesh, { state: "active" }> 
       <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
         <div>
           <dt className="text-muted-foreground">{uiText("Active profile")}</dt>
-          <dd className="font-mono">{mesh.profile_name ?? uiText("Unnamed")}</dd>
+          <dd>{mesh.profile_name ?? uiText("Unnamed")}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">{uiText("X extent")}</dt>
@@ -137,6 +140,51 @@ type MeasurementFeedback =
   | { state: "success" }
   | { state: "error" | "needs-refresh"; error: ApiError };
 
+function meshSummary(pending: boolean, failed: boolean, mesh: BedMesh | undefined) {
+  if (mesh?.state === "active" && !failed)
+    return uiText("bedMesh.unevenBy", { value: height(mesh.variation_mm) });
+  if (pending) return uiText("Reading bed mesh…");
+  if (failed) return uiText("Could not read the bed mesh.");
+  return mesh?.state === "inactive"
+    ? uiText("No active bed mesh.")
+    : uiText("Klipper bed mesh is not configured.");
+}
+
+function MeasurementNote({
+  measurement,
+  blocked,
+}: {
+  measurement: MeasurementFeedback | null;
+  blocked: "busy" | "not-homed" | null;
+}) {
+  switch (measurement?.state) {
+    case "pending":
+    case "success":
+      return (
+        <p role="status" className="text-xs text-muted-foreground">
+          {uiText(measurement.state === "pending" ? "Measuring bed…" : "Bed measured")}
+        </p>
+      );
+    case "error":
+    case "needs-refresh":
+      return (
+        <p role="alert" className="text-xs text-destructive">
+          {userMessage(measurement.error)}
+        </p>
+      );
+    case undefined:
+      return blocked === null ? null : (
+        <p className="text-xs text-muted-foreground">
+          {uiText(
+            blocked === "busy"
+              ? "Wait until the printer is idle to measure the bed."
+              : "Home X, Y and Z before measuring the bed.",
+          )}
+        </p>
+      );
+  }
+}
+
 export function PrinterBedSurface({
   printerId,
   control,
@@ -152,6 +200,8 @@ export function PrinterBedSurface({
   const canCheck = controls?.moonraker === true && controls.connected;
   const { mesh, availability, measure, session } = usePrinterBedMesh(printerId, canCheck);
   const { data, isFetching, isPending, isError, refetch } = mesh;
+  const active: ActiveBedMesh | null = !isError && data?.state === "active" ? data : null;
+  const [inspecting, setInspecting] = useState(false);
   const [confirmation, setConfirmation] = useState<{ printerId: number; session: number } | null>(
     null,
   );
@@ -220,66 +270,65 @@ export function PrinterBedSurface({
     );
   }
   return (
-    <section className="printer-desk-section" aria-labelledby={title} aria-busy={isFetching}>
-      <div className="printer-desk-heading">
-        <h2 id={title}>{uiText("Bed surface")}</h2>
-        <div className="flex flex-wrap items-center gap-2">
+    <section
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-2.5"
+      aria-labelledby={title}
+      aria-busy={isFetching}
+    >
+      <div className="min-w-0 flex-1 basis-32 space-y-0.5">
+        <h3 id={title} className="text-sm font-medium">
+          {uiText("Bed mesh")}
+        </h3>
+        <p
+          role="status"
+          className="text-xs text-muted-foreground"
+          title={active?.profile_name ?? undefined}
+        >
+          {meshSummary(isPending, isError, data)}
+        </p>
+        <MeasurementNote
+          measurement={measurement}
+          blocked={!permitted ? null : !idle ? "busy" : !homed ? "not-homed" : null}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {active && (
+          <Button size="xs" variant="outline" onClick={() => setInspecting(true)}>
+            {uiText("bedMesh.view")}
+          </Button>
+        )}
+        {permitted && (
           <Button
             size="xs"
             variant="outline"
-            disabled={isFetching || measuring}
-            onClick={() => void refresh()}
+            disabled={!canMeasure}
+            onClick={() => setConfirmation({ printerId, session })}
           >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            {uiText("Refresh bed mesh")}
+            <Ruler className="size-4" aria-hidden="true" />
+            {uiText("Measure bed")}
           </Button>
-          {permitted && (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!canMeasure}
-              onClick={() => setConfirmation({ printerId, session })}
-            >
-              <Ruler className="size-3.5" aria-hidden="true" />
-              {uiText("Measure bed")}
-            </Button>
-          )}
-        </div>
+        )}
+        <Button
+          size="icon-sm"
+          className="size-8"
+          variant="ghost"
+          aria-label={uiText("Refresh bed mesh")}
+          title={uiText("Refresh bed mesh")}
+          disabled={isFetching || measuring}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw className="size-4" aria-hidden="true" />
+        </Button>
       </div>
-      {measuring ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {uiText("Measuring bed…")}
-        </p>
-      ) : measurement?.state === "success" ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {uiText("Bed measured")}
-        </p>
-      ) : measurement ? (
-        <p role="alert" className="text-sm text-destructive">
-          {userMessage(measurement.error)}
-        </p>
-      ) : permitted && !idle ? (
-        <p className="text-sm text-muted-foreground">
-          {uiText("Wait until the printer is idle to measure the bed.")}
-        </p>
-      ) : permitted && !homed ? (
-        <p className="text-sm text-muted-foreground">
-          {uiText("Home X, Y and Z before measuring the bed.")}
-        </p>
-      ) : null}
-      {isPending || isError || data.state !== "active" ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {isPending
-            ? uiText("Reading bed mesh…")
-            : isError
-              ? uiText("Could not read the bed mesh.")
-              : data.state === "inactive"
-                ? uiText("No active bed mesh.")
-                : uiText("Klipper bed mesh is not configured.")}
-        </p>
-      ) : (
-        <BedMeshReadout mesh={data} />
-      )}
+      <Modal
+        open={inspecting && active !== null}
+        onClose={() => setInspecting(false)}
+        title={uiText("Bed mesh")}
+        className="w-fit max-w-4xl"
+        bodyClassName="space-y-4"
+      >
+        {active && <BedMeshReadout mesh={active} />}
+      </Modal>
       <ConfirmModal
         open={confirming}
         onClose={() => setConfirmation(null)}

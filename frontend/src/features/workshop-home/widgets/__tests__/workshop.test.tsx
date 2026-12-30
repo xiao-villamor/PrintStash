@@ -324,7 +324,7 @@ describe("the month's prints", () => {
   it("does not price the month in a currency it could not read", async () => {
     show({}, null);
 
-    expect(await figure("Total cost")).toHaveTextContent("Cost unavailable");
+    expect(await figure("Filament cost")).toHaveTextContent("Cost unavailable");
     expect(await figure("Filament used")).toHaveTextContent("2.5 kg");
   });
 
@@ -333,7 +333,7 @@ describe("the month's prints", () => {
 
     expect(await figure("Filament used")).toHaveTextContent(/^Filament used—$/);
     await waitFor(async () =>
-      expect(await figure("Total cost")).toHaveTextContent(/^Total cost—$/),
+      expect(await figure("Filament cost")).toHaveTextContent(/^Filament cost—$/),
     );
   });
 

@@ -353,7 +353,7 @@ function CandidateReview({
               </li>
             ))}
           </ul>
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("similarity.searchMultipart")}
             <Input
               type="search"
@@ -362,7 +362,7 @@ function CandidateReview({
               onChange={(event) => setTargetSearch(event.target.value)}
             />
           </label>
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("similarity.multipartTarget")}
             <select
               className={inputClasses}
@@ -421,7 +421,7 @@ function CandidateReview({
             <p className="text-sm text-muted-foreground">{t("similarity.multipartAppendHelp")}</p>
           )}
           {targetId === undefined && (
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("similarity.multipartName")}
               <Input
                 autoFocus

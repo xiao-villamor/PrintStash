@@ -87,11 +87,40 @@ describe("spoolMatcher", () => {
 describe("spoolDisplayColor", () => {
   it.each([
     ["ff0000", { hex: "#FF0000", label: "Red" }],
-    ["#00aacc", { hex: "#00AACC", label: "#00AACC" }],
+    ["#00aacc", { hex: "#00AACC", label: "Cyan" }],
     [null, null],
     ["var(--accent)", null],
-  ] as const)("displays the safe exact color for %j", (raw, expected) => {
+  ] as const)("names the color for %j and keeps its exact code", (raw, expected) => {
     expect(spoolDisplayColor(raw)).toEqual(expected);
+  });
+});
+
+describe("everyday color names", () => {
+  it.each([
+    ["#F4F4F0", "White"],
+    ["#FFFFF0", "White"],
+    ["#1A1A1A", "Black"],
+    ["#282828", "Black"],
+    ["#8A8D8F", "Gray"],
+    ["#C1272D", "Red"],
+    ["#F5B7B1", "Pink"],
+    ["#F08080", "Pink"],
+    ["#FF69B4", "Pink"],
+    ["#F72323", "Red"],
+    ["#FF6A13", "Orange"],
+    ["#5C4033", "Brown"],
+    ["#3B2F0B", "Brown"],
+    ["#E8D8C0", "Beige"],
+    ["#F4EE2A", "Yellow"],
+    ["#2E8B57", "Green"],
+    ["#0ACC38", "Green"],
+    ["#1F6FEB", "Blue"],
+    ["#0A2989", "Blue"],
+    ["#5E43B7", "Purple"],
+    ["#6A0572", "Purple"],
+    ["#D02090", "Magenta"],
+  ])("calls %s %s", (hex, label) => {
+    expect(spoolDisplayColor(hex)?.label).toBe(label);
   });
 });
 

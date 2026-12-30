@@ -483,7 +483,7 @@ function ReportResults({ panel, access }: { panel: CostReportPanel; access: Allo
             loading={query.isFetching}
             onClick={refresh}
           >
-            <RefreshCw aria-hidden className="size-3.5" />
+            <RefreshCw aria-hidden className="size-4" />
           </Button>
         </div>
       </div>
@@ -546,7 +546,7 @@ export function CostDashboardEditor({
       }}
     >
       <div className="grid grid-cols-2 gap-3">
-        <label className="col-span-2 grid gap-1 text-sm">
+        <label className="field-label col-span-2">
           {t("costDashboards.metric")}
           <select
             className={inputClasses}
@@ -563,7 +563,7 @@ export function CostDashboardEditor({
             ))}
           </select>
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {t("costDashboards.days")}
           <Input
             type="number"
@@ -574,7 +574,7 @@ export function CostDashboardEditor({
             onChange={(event) => setDays(event.target.value)}
           />
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {t("costDashboards.currency")}
           <Input
             className="uppercase"
@@ -587,7 +587,7 @@ export function CostDashboardEditor({
             onChange={(event) => setCurrency(event.target.value)}
           />
         </label>
-        <label className="col-span-2 grid gap-1 text-sm">
+        <label className="field-label col-span-2">
           {t("costDashboards.timezone")}
           <Input
             required

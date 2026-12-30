@@ -155,7 +155,7 @@ function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
                 <span
                   aria-hidden
                   className={cn(
-                    "absolute inset-x-0 text-center font-mono text-2xs text-muted-foreground tabular-nums",
+                    "absolute inset-x-0 text-center font-mono text-xs text-muted-foreground tabular-nums",
                     counts.className,
                   )}
                   onAnimationEnd={counts.onAnimationEnd}
@@ -168,10 +168,7 @@ function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
           );
         })}
       </div>
-      <figcaption
-        aria-hidden
-        className="flex justify-between font-mono text-2xs text-muted-foreground"
-      >
+      <figcaption aria-hidden className="flex justify-between text-xs text-muted-foreground">
         <span>{startsOn(weeks[0])}</span>
         <span>{t("workshop.thisWeek")}</span>
       </figcaption>

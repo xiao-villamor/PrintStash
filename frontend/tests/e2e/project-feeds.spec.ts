@@ -68,7 +68,22 @@ test.describe("project feed assignment", () => {
     );
     await page.route("**/api/v1/fleet/compatibility", (route) =>
       route.fulfill({
-        json: { file_id: revisionId, printers: [{ printer_id: 77, verdict: "compatible" }] },
+        json: {
+          file_id: revisionId,
+          sliced_for: null,
+          requirements: [],
+          nozzle_diameter_mm: null,
+          printers: [
+            {
+              printer_id: 77,
+              verdict: "compatible",
+              reasons: [],
+              missing_materials: [],
+              color_advisories: [],
+              compatibility_confirmation: null,
+            },
+          ],
+        },
       }),
     );
     const job = () => ({
@@ -112,8 +127,7 @@ test.describe("project feed assignment", () => {
     await send.getByRole("radio", { name: /^Plate 02/ }).check();
     await send.getByRole("radio", { name: "Add to queue", exact: true }).check();
     const prepare = page.getByRole("dialog", { name: "Add to queue", exact: true });
-    await prepare.getByRole("radio", { name: "Choose printer", exact: true }).check();
-    await prepare.getByRole("button", { name: "Destination", exact: true }).click();
+    await prepare.getByRole("button", { name: "Printer", exact: true }).click();
     await page.getByText("Workshop P1S", { exact: true }).last().click();
     await expect(
       prepare

@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ChevronRight, ExternalLink, Plug } from "lucide-react";
+import { ChevronRight, ArrowUpRight, Plug } from "lucide-react";
 
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { uiText } from "@/lib/locale";
@@ -58,7 +58,7 @@ export function WorkspaceMcpMenu({
           className={itemClass}
           onClick={() => setOpen(!open)}
         >
-          <Plug className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+          <Plug className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="flex-1">{label}</span>
           <ChevronRight
             className="h-4 w-4 shrink-0 text-muted-foreground rtl:rotate-180"
@@ -86,11 +86,7 @@ export function WorkspaceMcpMenu({
           >
             <span className="min-w-0 flex-1">{name}</span>
             {href && (
-              <ExternalLink
-                className="h-4 w-4 shrink-0 text-muted-foreground"
-                strokeWidth={1.6}
-                aria-hidden
-              />
+              <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             )}
           </a>
         </Fragment>
