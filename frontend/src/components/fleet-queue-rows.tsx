@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/empty-state";
 import { memo } from "react";
 import { ArrowDown, ArrowUp, FileBox, Layers3, Pencil, Trash2 } from "lucide-react";
 
@@ -15,6 +16,7 @@ import type { PrintJobRead } from "@/types";
 /** The waiting jobs. Live progress of an active print must not redraw them. */
 export const WaitingJobs = memo(function WaitingJobs({
   emptyState,
+  emptyHelp,
   emptyAction,
   queue,
   printerNames,
@@ -28,6 +30,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   onDelete,
 }: {
   emptyState: string;
+  emptyHelp?: string;
   emptyAction: React.ReactNode;
   queue: ReturnType<typeof visibleQueue>;
   printerNames: Map<number, string>;
@@ -48,6 +51,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   return (
     <QueueSection
       emptyState={emptyState}
+      emptyHelp={emptyHelp}
       emptyAction={emptyAction}
       title={uiText("Queued")}
       jobs={queue.jobs}
@@ -138,6 +142,7 @@ export function StartNowButton({
 export function QueueSection({
   title,
   emptyState,
+  emptyHelp,
   emptyAction,
   jobs,
   printerNames,
@@ -148,6 +153,7 @@ export function QueueSection({
 }: {
   title: string;
   emptyState: string;
+  emptyHelp?: string;
   emptyAction: React.ReactNode;
   jobs: PrintJobRead[];
   printerNames: Map<number, string>;
@@ -273,11 +279,13 @@ export function QueueSection({
               <span>{uiText("Actions")}</span>
             </div>
           ) : (
-            <div className="queue-register-empty">
-              <Layers3 className="size-5" />
-              <strong>{emptyState}</strong>
-              {emptyAction}
-            </div>
+            <EmptyState
+              icon={Layers3}
+              title={emptyState}
+              description={emptyHelp}
+              action={emptyAction}
+              className="py-10"
+            />
           )}
           {groups.map(([key, entries]) =>
             entries[0].job.batch_id == null ? (

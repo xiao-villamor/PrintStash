@@ -2,7 +2,7 @@
  * What a user sees when a list has nothing in it — an empty library, a printer with
  * no jobs, a search that matched nothing.
  *
- * Everything but the title is optional, and each optional slot is a branch: the
+ * The icon and the title are always there. The rest is optional, and each optional slot is a branch: the
  * component must not render an empty paragraph or an empty action row when the caller
  * omits one, because a stray empty block in a centred column is visible as a gap. The
  * icon is decorative and must stay out of the accessibility tree, or a screen reader
@@ -23,9 +23,8 @@ describe("EmptyState", () => {
   });
 
   it("renders nothing for the slots the caller omitted", () => {
-    const { container } = render(<EmptyState title="No models yet" />);
+    const { container } = render(<EmptyState title="No models yet" icon={Inbox} />);
 
     expect(container.querySelectorAll("p")).toHaveLength(1);
-    expect(container.querySelector("svg")).toBeNull();
   });
 });

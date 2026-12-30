@@ -647,17 +647,16 @@ export function StorageConfigCard({
 
           {/* Save row */}
           {canEdit && (!migrationManaged || credentialFields.length > 0) && (
-            <div className="flex items-center gap-3 pt-2">
+            <div className="settings-card-foot items-center">
+              {saveState === "saved" && <span className="settings-status">{uiText("Saved")}</span>}
               <button
                 type="button"
                 onClick={() => void save()}
                 disabled={configCommand.isPending || review.phase !== "idle"}
                 className={SETTINGS_BUTTON_PRIMARY}
               >
-                {saveState === "saving" ? uiText("Saving...") : uiText("Save configuration")}
+                {saveState === "saving" ? uiText("Saving...") : uiText("Save")}
               </button>
-
-              {saveState === "saved" && <span className="settings-status">{uiText("Saved")}</span>}
             </div>
           )}
 

@@ -1,4 +1,5 @@
-import { ChartLine, ChevronRight, Files, Printer, RefreshCw } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ChartLine, ChevronRight, Files, Printer, RefreshCw, Layers } from "lucide-react";
 import { type ReactNode } from "react";
 import { Figure } from "@/components/statistics/figure";
 import { RankingList } from "@/components/statistics/ranking-list";
@@ -205,15 +206,19 @@ export function ReportOverview({
     return (
       <div className="grid gap-4">
         <StatsPanel title={t("closedLots")}>
-          <div className="grid justify-items-start gap-3 p-4 text-sm">
-            <p>{days.length === 0 ? t("empty") : t("noLotsClosed", { currency })}</p>
-            <Link
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-              href={lotHref(null)}
-            >
-              {t("openLots")}
-            </Link>
-          </div>
+          <EmptyState
+            icon={Layers}
+            title={days.length === 0 ? t("empty") : t("noLotsClosed", { currency })}
+            description={uiText("costLots.empty")}
+            action={
+              <Link
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                href={lotHref(null)}
+              >
+                {t("openLots")}
+              </Link>
+            }
+          />
         </StatsPanel>
         {days.length > 0 && <ReportDetails report={report} onView={onView} />}
       </div>

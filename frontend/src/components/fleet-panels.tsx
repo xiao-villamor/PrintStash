@@ -1193,6 +1193,7 @@ export function FleetQueuePanel({
               {queueView === "queued" && (
                 <WaitingJobs
                   emptyState={emptyState}
+                  emptyHelp={filtered ? undefined : uiText("queue.emptyHelp")}
                   emptyAction={visible.jobs.length ? null : emptyAction}
                   queue={visible}
                   printerNames={printerNames}
@@ -1614,6 +1615,7 @@ export function FleetMaintenancePanel({
           <EmptyState
             icon={Wrench}
             title={uiText("No printers to maintain")}
+            description={uiText("maintenance.emptyHelp")}
             className="rounded-lg border border-border bg-card"
           />
         ) : (

@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, CheckCircle2, Clock3, History, RefreshCw } from "lucide-react";
+import { ArrowLeft, ChevronRight, CheckCircle2, Clock3, RefreshCw } from "lucide-react";
 import { MultipartSet } from "@/components/ui/multipart-set";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -97,6 +97,11 @@ function BuildList() {
   const rows = denied(history.error) ? [] : (history.data ?? []);
   const readError = history.error ?? composition.error;
   const displayedError = error ?? (readError ? errorKey(readError.message) : null);
+  const chooseSet = (
+    <Button asChild>
+      <Link href="/?type=multipart">{t("build.chooseMultipart")}</Link>
+    </Button>
+  );
   if (created) return <Navigate to="/builds/$id" params={{ id: String(created) }} />;
   return (
     <PageContainer>
@@ -105,7 +110,9 @@ function BuildList() {
         description={
           <>
             {t("build.help")}
-            {compositionId <= 0 && <span className="block">{t("build.startHelp")}</span>}
+            {compositionId <= 0 && rows.length > 0 && (
+              <span className="block">{t("build.startHelp")}</span>
+            )}
           </>
         }
         actions={
@@ -117,9 +124,7 @@ function BuildList() {
               </Link>
             </Button>
           ) : (
-            <Button asChild>
-              <Link href="/?type=multipart">{t("build.chooseMultipart")}</Link>
-            </Button>
+            rows.length > 0 && chooseSet
           )
         }
       />
@@ -317,9 +322,10 @@ function BuildList() {
           ) : rows.length === 0 ? (
             history.isSuccess ? (
               <EmptyState
-                icon={History}
+                icon={MultipartSet}
                 title={t("build.empty")}
-                description={archived ? t("build.archivedEmptyHelp") : undefined}
+                description={t(archived ? "build.archivedEmptyHelp" : "build.emptyHelp")}
+                action={!archived && compositionId <= 0 ? chooseSet : undefined}
                 className="py-14"
               />
             ) : null

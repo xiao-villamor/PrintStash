@@ -219,7 +219,7 @@ test.describe("settings", () => {
     const selected = colours.getByRole("radio", { checked: true });
     const original = await selected.getAttribute("aria-label");
     if (!original) throw new Error("The palette must identify the current colour");
-    const apply = page.getByRole("button", { name: "Apply look", exact: true });
+    const apply = page.getByRole("button", { name: "Save", exact: true });
     const selectColour = async (colour: string) => {
       const radio = colours.getByRole("radio", { name: colour, exact: true });
       await expect(radio).toBeEnabled();
@@ -1572,15 +1572,17 @@ test.describe("settings", () => {
     await expect(item).toBeVisible();
 
     // Retention 0 means everything already in trash is past expiry.
-    const retention = page.getByRole("spinbutton", { name: "Keep deleted items for" });
+    const retention = page.getByRole("combobox", { name: "Keep deleted items for" });
     await expect(retention).toBeEnabled();
     const originalRetention = await retention.inputValue();
     try {
-      if (originalRetention !== "0") {
-        await retention.fill("0");
-        await page.getByRole("button", { name: "Save retention" }).click();
-        await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
-      }
+      // The list offers no zero-day window; the API still takes one.
+      const expired = await page.request.put("/api/v1/config", {
+        data: { trash_retention_days: 0 },
+      });
+      expect(expired.ok(), await expired.text()).toBe(true);
+      await page.reload();
+      await expect(retention).toHaveValue("0");
       await expect(item.locator("..").getByText("Expired", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Review expired" }).click();
       const dialog = page.getByRole("dialog", { name: "Review expired items?" });

@@ -53,8 +53,7 @@
   min-height: 76px;
   border-top: 1px solid var(--border);
 }
-.queue-register-row strong,
-.queue-register-empty strong {
+.queue-register-row strong {
   font-weight: 600;
   font-size: 14px;
 }
@@ -66,7 +65,6 @@
 .queue-register-destination,
 .queue-register-actions,
 .queue-register-state strong,
-.queue-register-empty,
 .queue-register-progress {
   display: flex;
   align-items: center;
@@ -86,8 +84,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.queue-file-mark,
-.queue-register-empty > svg {
+.queue-file-mark {
   color: var(--primary);
   background: var(--muted);
   border-radius: 4px;
@@ -168,25 +165,6 @@
 .queue-register-progress span {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-.queue-register-empty {
-  padding: 17px 20px;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.queue-register-empty strong {
-  flex: 1 1 11rem;
-}
-.queue-register-empty > svg {
-  box-sizing: content-box;
-  padding: 8px;
-}
-.queue-register-empty button {
-  margin-left: auto;
-  max-width: 100%;
-  min-height: 36px;
-  height: auto;
-  white-space: normal;
 }
 .print-task-dialog {
   height: min(63rem, calc(100dvh - 2rem));

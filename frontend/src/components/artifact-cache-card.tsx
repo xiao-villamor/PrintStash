@@ -503,9 +503,16 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   {uiText("wait until nothing is using them.")}
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" type="submit" disabled={busy}>
-                  {uiText("Save settings")}
+              <div className="settings-card-foot">
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="danger"
+                  className="mr-auto"
+                  disabled={busy}
+                  onClick={() => void perform("clear")}
+                >
+                  {uiText("Delete local copies")}
                 </Button>
                 <Button
                   size="sm"
@@ -516,14 +523,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                 >
                   {uiText("Use server defaults")}
                 </Button>
-                <Button
-                  size="sm"
-                  type="button"
-                  variant="danger"
-                  disabled={busy}
-                  onClick={() => void perform("clear")}
-                >
-                  {uiText("Delete local copies")}
+                <Button size="sm" type="submit" disabled={busy}>
+                  {uiText("Save")}
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">

@@ -208,7 +208,12 @@ function Spools({ session }: { session: number }) {
     <Panel
       title={t("Spools")}
       status={low > 0 && t("workshop.lowSpools", { value1: formatNumber(low), count: low })}
-      action={<PanelLink href="/materials" label={t("workshop.openMaterials")} />}
+      action={
+        <PanelLink
+          href={low > 0 ? "/materials?stock=low" : "/materials"}
+          label={t("workshop.openMaterials")}
+        />
+      }
     >
       {(status.isError || inventory.isError) && (
         <ReadError

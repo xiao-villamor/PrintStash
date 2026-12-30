@@ -256,6 +256,17 @@ describe("NewMultipartModelModal destination", () => {
     expect(view.onClose).not.toHaveBeenCalled();
   });
 
+  it("shows the picture of each model", async () => {
+    const model = aModelListItem({ id: 10, name: "Base", thumbnail_url: "/api/v1/thumbs/10" });
+    renderModal(null, {
+      "GET /api/v1/models/page": json({ items: [model], total: 1, next_cursor: null }),
+      "GET /api/v1/thumbs/10": () => new Response(new Blob(["png"], { type: "image/png" })),
+    });
+
+    const card = await screen.findByRole("button", { name: "Base" });
+    await waitFor(() => expect(card.querySelector("img")).not.toBeNull());
+  });
+
   it("retries a failed model search", async () => {
     const user = userEvent.setup();
     const view = renderModal(null, {

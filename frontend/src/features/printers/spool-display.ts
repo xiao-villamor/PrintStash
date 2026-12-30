@@ -21,7 +21,37 @@ const knownColors: ReadonlyMap<string, MessageKey> = new Map([
 /** The colour picker's starting value when a material has no colour yet. */
 export const DEFAULT_FILAMENT_HEX = "#808080";
 
-/** Use names only for exact, known swatches. Other RGB colors keep their measured hex. */
+/** The everyday name of a measured colour. The exact code stays beside it as `hex`. */
+function colorName(hex: string): MessageKey {
+  const exact = knownColors.get(hex);
+  if (exact) return exact;
+  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = max - min;
+  const light = (max + min) / 2;
+  if (light < 0.12) return "Black";
+  if (light > 0.95) return "White";
+  if (chroma < 0.1) return light > 0.88 ? "White" : light < 0.16 ? "Black" : "Gray";
+  const sector =
+    max === r
+      ? ((g - b) / chroma + 6) % 6
+      : max === g
+        ? (b - r) / chroma + 2
+        : (r - g) / chroma + 4;
+  const hue = sector * 60;
+  if (hue >= 15 && hue < 70 && light > 0.7 && chroma < 0.35) return "Beige";
+  if (hue < 15 || hue >= 345) return light > 0.7 ? "Pink" : "Red";
+  if (hue < 45) return light < 0.4 || chroma < 0.35 ? "Brown" : "Orange";
+  if (hue < 65) return light < 0.25 ? "Brown" : "Yellow";
+  if (hue < 165) return "Green";
+  if (hue < 200) return "Cyan";
+  if (hue < 248) return "Blue";
+  if (hue < 290) return "Purple";
+  if (hue < 325 && light < 0.7) return light < 0.42 ? "Purple" : "Magenta";
+  return "Pink";
+}
+
 export function spoolDisplayColor(
   raw: string | null,
   locale: Locale = currentLocale(),
@@ -30,8 +60,7 @@ export function spoolDisplayColor(
   const value = raw.trim();
   if (!/^#?[\da-f]{6}$/i.test(value)) return null;
   const hex = `#${value.replace(/^#/, "").toUpperCase()}`;
-  const name = knownColors.get(hex);
-  return { hex, label: name ? translate(locale, name) : hex };
+  return { hex, label: translate(locale, colorName(hex)) };
 }
 
 export function spoolWeight(grams: number | null): string {

@@ -21,7 +21,6 @@ import type { PreviewQuality } from "@/lib/preview-preferences";
 import { previewMode, type PreferenceIntent } from "@/lib/queries/settings-preferences";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import { cn } from "@/lib/utils";
 import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 
 const PREVIEW_QUALITIES = [
@@ -29,6 +28,11 @@ const PREVIEW_QUALITIES = [
   "balanced",
   "detail",
 ] as const satisfies readonly PreviewQuality[];
+const PREVIEW_MODES = [
+  "single",
+  "oblique",
+  "oblique-poles",
+] as const satisfies readonly PreviewMode[];
 const MODEL_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
 const THUMBNAIL_SUPERSAMPLES = [
   "1x",
@@ -50,9 +54,7 @@ function InteractivePreviewsCard({ viewer }: { viewer: ViewerPreferences }) {
         <div className="settings-preference-row">
           <span>
             {uiText("Preview quality")}
-            <span className="settings-row-hint">
-              {uiText("Performance 1× · Balanced 1.5× · High detail 2×")}
-            </span>
+            <span className="settings-row-hint">{uiText("previews.viewerHint")}</span>
           </span>
           <SettingsSegmented
             label={uiText("Preview quality")}
@@ -63,74 +65,14 @@ function InteractivePreviewsCard({ viewer }: { viewer: ViewerPreferences }) {
               })
             }
             options={[
-              { value: "performance", label: uiText("Performance · 1×") },
-              { value: "balanced", label: uiText("Balanced · 1.5×") },
-              { value: "detail", label: uiText("High detail · 2×") },
+              { value: "performance", label: uiText("previews.performance") },
+              { value: "balanced", label: uiText("previews.balanced") },
+              { value: "detail", label: uiText("previews.detail") },
             ]}
           />
         </div>
       </div>
     </SettingsCard>
-  );
-}
-
-function PreviewModeChoice({
-  selected: selectedPreviewMode,
-  disabled,
-  onChange,
-}: {
-  selected: PreviewMode;
-  disabled: boolean;
-  onChange: (mode: PreviewMode) => void;
-}) {
-  useUiLocale();
-  return (
-    <div className="settings-preference-row settings-preference-row--stack">
-      <span>
-        {uiText("Multi-angle previews")}
-        <span className="settings-row-hint">
-          {uiText(
-            "Start with one thumbnail for faster imports. Enable four angle views, optionally adding top and bottom. Existing Models update in the background.",
-          )}
-        </span>
-      </span>
-      <div
-        role="radiogroup"
-        aria-label={uiText("Multi-angle previews")}
-        className="grid w-full gap-2 @min-[36rem]:grid-cols-3"
-      >
-        {(["single", "oblique", "oblique-poles"] as const).map((mode) => {
-          const selected = selectedPreviewMode === mode;
-          return (
-            <button
-              key={mode}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={disabled}
-              onClick={() => onChange(mode)}
-              className={cn(
-                "flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                selected
-                  ? "border-primary bg-primary/10"
-                  : "border-border bg-muted/30 hover:bg-popover-hover",
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                  selected ? "border-primary" : "border-border",
-                )}
-              >
-                {selected && <span className="size-2 rounded-full bg-primary" />}
-              </span>
-              {previewModeLabel(mode)}
-            </button>
-          );
-        })}
-      </div>
-    </div>
   );
 }
 
@@ -216,13 +158,11 @@ function PreviewImagesCard({
       <div className="settings-preference-fields">
         <div className="settings-preference-row">
           <span>
-            {uiText("Model image quality")}
-            <span className="settings-row-hint">
-              {uiText("Compact 320 × 240 · Standard 640 × 480 · High 1280 × 960")}
-            </span>
+            {uiText("previews.imageQuality")}
+            <span className="settings-row-hint">{uiText("previews.imageQualityHint")}</span>
           </span>
           <SettingsSegmented
-            label={uiText("Model image quality")}
+            label={uiText("previews.imageQuality")}
             value={String(modelThumbnailWidth)}
             onChange={(value) =>
               void save(
@@ -230,29 +170,25 @@ function PreviewImagesCard({
                   kind: "thumbnail-width",
                   value: selectedOption(MODEL_THUMBNAIL_WIDTHS, Number(value)),
                 },
-                () => uiText("Model image quality updated for new previews."),
+                () => uiText("previews.imageQualitySaved"),
               )
             }
             disabled={disabled}
             options={[
               ...customWidthOption(modelThumbnailWidth, locale),
-              { value: "320", label: uiText("Compact · 320 × 240") },
-              { value: "640", label: uiText("Standard · 640 × 480") },
-              { value: "1280", label: uiText("High · 1280 × 960") },
+              { value: "320", label: uiText("previews.compact") },
+              { value: "640", label: uiText("previews.standard") },
+              { value: "1280", label: uiText("previews.high") },
             ]}
           />
         </div>
         <div className="settings-preference-row">
           <span>
-            {uiText("Supersampling")}
-            <span className="settings-row-hint">
-              {uiText(
-                "Smoother edges take longer to render. Applies to Compact and Standard; High always renders at 1×.",
-              )}
-            </span>
+            {uiText("previews.smooth")}
+            <span className="settings-row-hint">{uiText("previews.smoothHint")}</span>
           </span>
           <SettingsSegmented
-            label={uiText("Supersampling")}
+            label={uiText("previews.smooth")}
             value={thumbnailSupersample}
             onChange={(value) =>
               void save(
@@ -260,26 +196,32 @@ function PreviewImagesCard({
                   kind: "thumbnail-supersample",
                   value: selectedOption(THUMBNAIL_SUPERSAMPLES, value),
                 },
-                () => uiText("Supersampling updated for new previews."),
+                () => uiText("previews.smoothSaved"),
               )
             }
             disabled={disabled}
             options={[
-              { value: "1x", label: uiText("1×") },
-              { value: "1.5x", label: uiText("1.5×") },
-              { value: "2x", label: uiText("2×") },
+              { value: "1x", label: uiText("previews.smoothOff") },
+              { value: "1.5x", label: uiText("previews.smoothSome") },
+              { value: "2x", label: uiText("previews.smoothFull") },
             ]}
           />
         </div>
-        <PreviewModeChoice
-          selected={selectedPreviewMode}
-          disabled={disabled}
-          onChange={(value) =>
-            void save({ kind: "multi-angle", value }, () =>
-              uiText("Multi-angle preview setting saved."),
-            )
-          }
-        />
+        <div className="settings-preference-row">
+          <span>
+            {uiText("previews.angles")}
+            <span className="settings-row-hint">{uiText("previews.anglesHint")}</span>
+          </span>
+          <SettingsSegmented
+            label={uiText("previews.angles")}
+            value={selectedPreviewMode}
+            onChange={(value) =>
+              void save({ kind: "multi-angle", value }, () => uiText("previews.anglesSaved"))
+            }
+            disabled={disabled}
+            options={PREVIEW_MODES.map((mode) => ({ value: mode, label: previewModeLabel(mode) }))}
+          />
+        </div>
         <div className="settings-preference-row">
           <span>
             {uiText("Recreate embedded covers")}

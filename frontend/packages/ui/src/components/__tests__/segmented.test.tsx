@@ -24,7 +24,7 @@ describe("Segmented", () => {
   });
 
   it("selects nothing while the value is unknown", () => {
-    render(<Segmented label="Angles" value={undefined} options={options} onChange={vi.fn()} />);
+    render(<Segmented label="Angles" value={undefined} options={options} onChange={() => {}} />);
     for (const option of screen.getAllByRole("radio")) expect(option).not.toBeChecked();
   });
 

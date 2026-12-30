@@ -1,3 +1,5 @@
+import { EmptyState } from "@/components/ui/empty-state";
+import { ChartLine } from "lucide-react";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -396,9 +398,11 @@ export function StatisticsSeries({
               </div>
             </div>
           ) : (
-            <p className="rounded-lg border bg-card px-4 py-6 text-sm text-muted-foreground">
-              {uiText("stats.seriesUnavailable")}
-            </p>
+            <EmptyState
+              icon={ChartLine}
+              title={uiText("stats.seriesUnavailable")}
+              className="rounded-lg border bg-card"
+            />
           )
         }
       </Held>

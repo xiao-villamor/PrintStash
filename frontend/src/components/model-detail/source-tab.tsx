@@ -2,7 +2,7 @@ import { ReadFailure } from "@/components/read-failure";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
-import { ChevronLeft, ArrowUpRight, Image } from "lucide-react";
+import { ChevronLeft, ArrowUpRight, Image, Link2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -527,7 +527,11 @@ function SourceTabContent({
           )}
           {feedback}
           {!data.sources.length && (
-            <EmptyState title={t("source.emptyTitle")} description={t("source.emptyDescription")} />
+            <EmptyState
+              icon={Link2}
+              title={t("source.emptyTitle")}
+              description={t("source.emptyDescription")}
+            />
           )}
           {data.sources.map((source) => {
             const canonicalUrl = safeHttpUrl(source.canonical_url);

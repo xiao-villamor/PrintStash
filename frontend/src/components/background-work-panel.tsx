@@ -340,7 +340,9 @@ function BackgroundWorkView({
   }
 
   function savePolicy(policy: WorkDerivativePolicy) {
-    void act("policy", { kind: "policy", body: policy }, () => {});
+    void act("policy", { kind: "policy", body: policy }, () => {
+      toast.success(uiText("Saved."));
+    });
   }
 
   function saveLane(lane: WorkLane, concurrency: number | null) {

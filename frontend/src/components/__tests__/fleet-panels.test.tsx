@@ -501,6 +501,7 @@ describe("FleetQueuePanel", () => {
   it("shows the empty state when there are no jobs", () => {
     renderQueuePanel({ printers: [] });
     expect(screen.getByText("The queue is empty")).toBeInTheDocument();
+    expect(screen.getByText("Jobs wait here until a printer is free.")).toBeVisible();
   });
 
   it("clears an empty printer filter from the queue", async () => {
@@ -1149,6 +1150,9 @@ describe("FleetMaintenancePanel", () => {
       />,
     );
     expect(screen.getByText("No printers to maintain")).toBeInTheDocument();
+    expect(
+      screen.getByText("Service hours and tasks appear once you add a printer."),
+    ).toBeVisible();
   });
 
   it.each([

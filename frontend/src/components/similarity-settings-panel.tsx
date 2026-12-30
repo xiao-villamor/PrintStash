@@ -1,3 +1,4 @@
+import { CircleAlert } from "lucide-react";
 import { SettingsSwitch } from "@/components/settings-card";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -239,9 +240,11 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
           </label>
         </section>
       </fieldset>
-      <Button size="sm" type="submit" loading={save.isPending} disabled={readOnly}>
-        {t("similarity.save")}
-      </Button>
+      <div className="settings-card-foot">
+        <Button size="sm" type="submit" loading={save.isPending} disabled={readOnly}>
+          {t("Save")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -342,6 +345,7 @@ export function SimilaritySettingsPanel({
 
         {view === "scan" && status.isError && (
           <EmptyState
+            icon={CircleAlert}
             title={t("similarity.loadError")}
             action={
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
@@ -546,6 +550,7 @@ export function SimilaritySettingsPanel({
         </div>
         {view === "settings" && status.isError && (
           <EmptyState
+            icon={CircleAlert}
             title={t("similarity.loadError")}
             action={
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>

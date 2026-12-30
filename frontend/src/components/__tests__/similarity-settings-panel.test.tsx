@@ -279,7 +279,7 @@ describe("SimilaritySettingsPanel", () => {
       },
     });
     expect(await screen.findByText("Advanced settings", { selector: "form h4" })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(screen.getByRole("spinbutton", { name: "Triangle limit per mesh" })).toHaveValue(
         123456,
@@ -315,7 +315,7 @@ describe("SimilaritySettingsPanel", () => {
     await user.type(input, "2000000");
     expect(input).toBeValid();
 
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(rendered.requestsWithMethod("PATCH")).toHaveLength(1));
     expect(JSON.parse(rendered.requestsWithMethod("PATCH")[0].body)).toMatchObject({
@@ -327,7 +327,7 @@ describe("SimilaritySettingsPanel", () => {
     const user = userEvent.setup();
     const rendered = renderSettings({ view: "settings" });
     await user.click(await screen.findByRole("switch", { name: "Enable similarity analysis" }));
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(rendered.requestsWithMethod("PATCH")).toHaveLength(1));
     expect(JSON.parse(rendered.requestsWithMethod("PATCH")[0].body)).toMatchObject({
       enabled: false,
@@ -540,7 +540,7 @@ describe("Scoped analysis", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not update the candidate count",
     );
-    expect(screen.getByRole("button", { name: "Save settings" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 });
 

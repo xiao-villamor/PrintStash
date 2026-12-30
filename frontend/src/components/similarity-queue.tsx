@@ -3,7 +3,7 @@ import { inputClasses } from "@/components/ui/input";
 import { useLocation } from "@tanstack/react-router";
 import { useRouter, useHistoryAction } from "@/lib/navigation";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Box, Columns2, ScanSearch, SlidersHorizontal } from "lucide-react";
+import { Box, Columns2, ScanSearch, SlidersHorizontal, CircleAlert } from "lucide-react";
 
 import { DetailTabLoading } from "@/components/model-detail/tab-loading";
 import { SimilaritySearch } from "@/components/similarity-search";
@@ -649,6 +649,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
           ) : queue.isError && !queue.data ? (
             <SimilarityEmptyState
               modelDetail={modelDetail}
+              icon={CircleAlert}
               title={t("similarity.loadError")}
               action={
                 <Button variant="outline" onClick={() => void queue.refetch()}>

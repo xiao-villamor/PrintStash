@@ -1,5 +1,6 @@
 "use client";
 
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { MultipartExportAction } from "@/components/multipart-export-action";
 import { ReadFailure } from "@/components/read-failure";
 import type { EditingBase } from "@/types/editing";
@@ -551,6 +552,7 @@ function MultipartOverview({
           </div>
           {model.parts.length === 0 ? (
             <EmptyState
+              icon={MultipartSet}
               title={t("multipart.noParts")}
               description={t("multipart.noPartsHelp")}
               action={
@@ -1447,6 +1449,7 @@ function MultipartDetail({ id }: { id: number }) {
               </div>
               {model.parts.length === 0 && (
                 <EmptyState
+                  icon={MultipartSet}
                   title={t("multipart.noParts")}
                   description={t("multipart.noPartsHelp")}
                   action={

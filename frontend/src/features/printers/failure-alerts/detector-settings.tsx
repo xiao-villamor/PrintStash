@@ -182,10 +182,19 @@ function DetectorForm({ state: { detector, public_url } }: { state: FailureDetec
             <SettingsNotice key={index} role="alert" tone="danger" title={userMessage(error)} />
           ),
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" loading={save.isPending} disabled={busy || !complete}>
-          {t("Save")}
-        </Button>
+      <div className="settings-card-foot">
+        {detector && (
+          <Button
+            type="button"
+            size="sm"
+            variant="danger"
+            className="mr-auto"
+            disabled={busy}
+            onClick={() => setRemoving(true)}
+          >
+            {t("Remove")}
+          </Button>
+        )}
         <Button
           type="button"
           size="sm"
@@ -196,18 +205,9 @@ function DetectorForm({ state: { detector, public_url } }: { state: FailureDetec
         >
           {t("failureAlerts.test")}
         </Button>
-        {detector && (
-          <Button
-            type="button"
-            size="sm"
-            variant="danger"
-            className="ml-auto"
-            disabled={busy}
-            onClick={() => setRemoving(true)}
-          >
-            {t("Remove")}
-          </Button>
-        )}
+        <Button type="submit" size="sm" loading={save.isPending} disabled={busy || !complete}>
+          {t("Save")}
+        </Button>
       </div>
       {removing && (
         <ConfirmModal

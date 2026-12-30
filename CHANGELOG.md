@@ -33,6 +33,11 @@
 ### Changed
 
 - **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
+- **Empty screens say what to do.** Builds, Materials, the queue, printers, documents and cost reports show what goes there and the button that starts it.
+- **Search.** One row holds the type, filters, sort and view. Choose one type at a time. Saved links with several types still work.
+- **Materials.** Spools show the name of their color, and **Running low** lists only the ones to buy.
+- **Settings.** Save has one name and one place, and a switch says when it has saved. Trash retention is a choice of 7, 30 or 90 days or Forever. Preview options use plain words.
+- **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
 
 ### Fixed
 

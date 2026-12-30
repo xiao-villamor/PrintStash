@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, LayoutGrid, List, Search } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List, Search, CircleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { SearchFilterControls } from "@/components/search-filter-controls";
@@ -354,7 +354,11 @@ function SearchContent() {
         {modelId ? null : imageMode ? (
           !image && <EmptyState icon={Search} title={t("aiSearch.imagePrompt")} />
         ) : !q.trim() && !filtered ? (
-          <EmptyState icon={Search} title={t("aiSearch.startSearch")} />
+          <EmptyState
+            icon={Search}
+            title={t("aiSearch.startSearch")}
+            description={t("aiSearch.keywordHelp")}
+          />
         ) : null}
         {(!!modelId || (imageMode ? !!image : !!q.trim() || filtered)) &&
           (wantsParse ? null : results.isLoading ? (
@@ -363,6 +367,7 @@ function SearchContent() {
             </p>
           ) : results.isError && !items.length ? (
             <EmptyState
+              icon={CircleAlert}
               title={t(
                 results.error instanceof ApiError && results.error.code === "search_timeout"
                   ? "aiSearch.timeout"

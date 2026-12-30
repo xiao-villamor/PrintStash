@@ -1,5 +1,6 @@
+import { EmptyState } from "@/components/ui/empty-state";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, RefreshCw } from "lucide-react";
+import { ArrowLeft, Download, RefreshCw, ChartLine } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -217,9 +218,9 @@ function Results({
           <ReportOverview report={query.data} onView={open} />
         </div>
       ) : days.length === 0 ? (
-        <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">
-          {t("empty")}
-        </p>
+        <div role="status">
+          <EmptyState icon={ChartLine} title={t("empty")} className="rounded-lg border bg-card" />
+        </div>
       ) : (
         <>
           {view === "prints" && (

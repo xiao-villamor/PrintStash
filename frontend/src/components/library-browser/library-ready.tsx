@@ -61,6 +61,7 @@ export function ReadyResults({
   if (found === 0 && !more)
     return (
       <EmptyState
+        icon={Printer3D}
         title={reason}
         action={
           <Button type="button" variant="outline" size="xs" onClick={onShowAll}>

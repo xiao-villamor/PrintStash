@@ -230,6 +230,7 @@ export function SelectionItemCard({
   label,
   title,
   icon,
+  picture,
   summary,
   selected,
   disabled,
@@ -238,12 +239,18 @@ export function SelectionItemCard({
   name: string;
   label: string;
   title: string;
-  icon: ReactNode;
+  icon?: ReactNode;
+  picture?: ReactNode;
   summary: ReactNode;
   selected: boolean;
   disabled?: boolean;
   onToggle: () => void;
 }) {
+  const mark = selected ? (
+    <CheckSquare className="h-5 w-5 shrink-0" aria-hidden />
+  ) : (
+    <Square className="h-5 w-5 shrink-0" aria-hidden />
+  );
   return (
     <button
       type="button"
@@ -252,24 +259,33 @@ export function SelectionItemCard({
       disabled={disabled}
       onClick={onToggle}
       className={cn(
-        "flex h-28 w-full flex-col justify-between gap-2 rounded-lg border border-border p-3 text-left transition-transform duration-press active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-disabled disabled:opacity-50",
+        "flex h-28 w-full gap-3 rounded-lg border border-border p-3 text-left transition-transform duration-press active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-disabled disabled:opacity-50",
         selected
           ? "bg-accent text-accent-foreground"
           : "bg-card text-card-foreground hover:bg-muted",
       )}
     >
-      <span className="flex w-full items-start justify-between gap-2">
-        {icon}
-        {selected ? (
-          <CheckSquare className="h-5 w-5 shrink-0" aria-hidden />
-        ) : (
-          <Square className="h-5 w-5 shrink-0" aria-hidden />
+      {picture && (
+        <span className="size-20 shrink-0 self-center overflow-hidden rounded-md bg-muted">
+          {picture}
+        </span>
+      )}
+      <span className="flex h-full min-w-0 flex-1 flex-col justify-between gap-2">
+        {icon && (
+          <span className="flex w-full items-start justify-between gap-2">
+            {icon}
+            {mark}
+          </span>
         )}
+        <span
+          className={cn("break-words text-sm font-medium", icon ? "line-clamp-2" : "line-clamp-3")}
+          title={title}
+        >
+          {name}
+        </span>
+        <span className="truncate text-xs text-muted-foreground">{summary}</span>
       </span>
-      <span className="line-clamp-2 break-words text-sm font-medium" title={title}>
-        {name}
-      </span>
-      <span className="truncate text-xs text-muted-foreground">{summary}</span>
+      {!icon && mark}
     </button>
   );
 }

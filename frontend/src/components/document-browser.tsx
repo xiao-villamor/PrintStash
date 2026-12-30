@@ -1,5 +1,6 @@
 "use client";
 
+import { EmptyState } from "@/components/ui/empty-state";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -119,17 +120,17 @@ export function DocumentBrowser({
             <Loader2 className="w-5 h-5 animate-spin" />
           </div>
         ) : docs.length === 0 ? (
-          <div className="flex flex-col items-start gap-1 px-5 py-6 text-muted-foreground">
-            <FileText className="w-5 h-5 mb-2 opacity-40" />
-            <p className="text-sm">{uiText("No documents here yet.")}</p>
-            {canCreate && (
-              <p className="text-xs mt-1">
-                {uiText(
-                  "Create a markdown doc or upload any file, including spreadsheets and resin slices.",
-                )}
-              </p>
-            )}
-          </div>
+          <EmptyState
+            icon={FileText}
+            title={uiText("No documents here yet.")}
+            description={
+              canCreate
+                ? uiText(
+                    "Create a markdown doc or upload any file, including spreadsheets and resin slices.",
+                  )
+                : undefined
+            }
+          />
         ) : (
           <div className="divide-y divide-border">
             {docs.map((doc) => (

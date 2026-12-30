@@ -1,3 +1,4 @@
+import { Box, Folder, SearchX, Star, type LucideIcon } from "lucide-react";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
 import { LibraryEmptyCollection } from "@/components/library-empty-collection";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,13 @@ const TITLES = {
   collection: "library.collectionEmpty",
   library: "No models found",
 } as const satisfies Record<EmptyReason, string>;
+
+const ICONS = {
+  favorites: Star,
+  filtered: SearchX,
+  collection: Folder,
+  library: Box,
+} as const satisfies Record<EmptyReason, LucideIcon>;
 
 /** Why nothing is listed, and the reader's next step from here. */
 export function LibraryEmpty({
@@ -90,6 +98,7 @@ export function LibraryEmpty({
   } satisfies Record<EmptyReason, () => React.ReactNode>;
   return (
     <EmptyState
+      icon={ICONS[reason]}
       title={uiText(TITLES[reason])}
       description={uiText(descriptions[reason])}
       action={actions[reason]()}

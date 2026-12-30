@@ -341,7 +341,9 @@ export function NotificationsPanel({
     setError(null);
     try {
       await commands.enable(intent.enabled, captureEditingBase(snapshot), session);
-      if (current(session)) setSwitchReview(null);
+      if (!current(session)) return;
+      setSwitchReview(null);
+      deps.toast.success(uiText("Saved."));
     } catch (cause) {
       if (current(session)) {
         setError(userMessage(cause));

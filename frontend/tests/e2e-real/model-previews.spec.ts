@@ -7,7 +7,7 @@ import type { DerivativeRead, JobAccepted, JobStatus, ModelRead } from "../../sr
 
 function previewMode(page: Page, name: string) {
   return page
-    .getByRole("radiogroup", { name: "Multi-angle previews", exact: true })
+    .getByRole("radiogroup", { name: "Angles", exact: true })
     .getByRole("radio", { name, exact: true });
 }
 
@@ -15,7 +15,7 @@ test.describe("Generated Model views", () => {
   test("browses every generated flat-model view from its card", async ({ page }, testInfo) => {
     test.setTimeout(240_000);
     await page.goto("/settings?section=previews");
-    const mode = previewMode(page, "Angle views");
+    const mode = previewMode(page, "Four");
     await expect(mode).toBeEnabled();
     await mode.click();
     await expect(mode).toBeChecked();
@@ -105,9 +105,9 @@ test.describe("Generated Model views", () => {
   }, testInfo) => {
     test.setTimeout(240_000);
     await page.goto("/settings?section=previews");
-    const single = previewMode(page, "One thumbnail");
-    const angles = previewMode(page, "Angle views");
-    const poles = previewMode(page, "Angle views + top and bottom");
+    const single = previewMode(page, "One");
+    const angles = previewMode(page, "Four");
+    const poles = previewMode(page, "Six");
     await single.click();
     await expect(single).toBeEnabled();
     await page.reload();
@@ -225,7 +225,7 @@ test.describe("Generated Model views", () => {
       const settingsTab = await page.context().newPage();
       try {
         await settingsTab.goto("/settings?section=previews");
-        const choice = previewMode(settingsTab, "One thumbnail");
+        const choice = previewMode(settingsTab, "One");
         await expect(choice).toBeEnabled();
         await choice.click();
         await expect(choice).toBeChecked();

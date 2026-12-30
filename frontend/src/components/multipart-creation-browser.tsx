@@ -1,8 +1,8 @@
 /** A bounded library browser for choosing the first pieces of a multipart set. */
+import { Cover } from "@/components/multipart-model-presentation";
 import { ReadFailure } from "@/components/read-failure";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box } from "lucide-react";
 import { useCollectionChildren, useCollectionLookup, useQueryApi } from "@/lib/queries";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -304,7 +304,7 @@ export function MultipartCreationBrowser({
                 name={item.name}
                 label={item.name}
                 title={item.name}
-                icon={<Box className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
+                picture={<Cover src={item.thumbnail_url} alt="" />}
                 summary={item.collection_label ?? t("multipart.vaultOnly")}
                 selected={selected.has(item.id)}
                 disabled={

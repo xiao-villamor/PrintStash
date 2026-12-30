@@ -207,7 +207,7 @@ elsewhere.
 | --- | --- |
 | First read | Stable heading and controls with a matching `Skeleton` or a compact status for a short wait. Reserve the body. Wait for dependent fields before revealing a form. |
 | Refresh | Keep valid same-scope content visible and mark it busy. Never carry old facts across identity, scope or permission changes. |
-| Successful, empty | Name what is absent and the relevant period, date basis or filter. Offer a reset or a way to add records when useful. Use `EmptyState` or one inline sentence at the scale of the region. |
+| Successful, empty | Name what is absent and the relevant period, date basis or filter. Use `EmptyState` for a page, card or list: its icon, one sentence, what the place is for and the button that starts it. A page whose header already holds that button may leave it out. A filter that matches nothing offers to clear it. A small region inside a panel takes one inline sentence. |
 | Partial | Show known facts with coverage and reasons for gaps. Isolate a failed supporting read and its recovery. |
 | Unavailable or denied | Name the missing setup or access. Hide restricted data and offer only actions the operator can take. |
 | Failed read | Use `ErrorState` with a useful message and local Retry when retryable. Keep unrelated work available. Never show an empty result or duplicate the error in a toast. |
@@ -251,7 +251,7 @@ in place and change emphasis. Explain a disabled primary beside it.
   toolbars, state and icon-only controls. Titles and most buttons carry none.
   Draw it at 12, 16 or 20px. `globals.css` gives every Lucide icon the same
   line at each size, so never pass `strokeWidth`. Larger drawings only stand in
-  for a missing picture.
+  for a missing picture or head an `EmptyState`.
 - Give each meaning one icon. A down chevron opens choices, a trailing right
   chevron opens something inside PrintStash, `ArrowUpRight` leaves the app,
   `RefreshCw` reads again and `Power` restarts a machine.
@@ -267,7 +267,9 @@ in place and change emphasis. Explain a disabled primary beside it.
   invalid control and associate the error beneath it. Preserve drafts on
   failure. Show pending submission and prevent duplicate commands.
 - Use `Switch` for an on/off setting, `Checkbox` for independent options
-  and `RadioOption` for visible single choices. Make the label clickable.
+  and `RadioOption` for visible single choices. Use `Segmented` to switch
+  between two to five short, exclusive views of the same list, with the count
+  beside the name when it helps. Make the label clickable.
   Keep On/Off readable and check keyboard behavior.
 - Use native `select` for a plain list. Keep the shared customizable select
   and native fallback. Use `OptionPicker` for searchable, growing choices.
@@ -305,8 +307,11 @@ visible above routine configuration.
 Order a section by what people come to do. Put its state and main action first in
 `SettingsBanner`, then the lists, then routine and advanced options. A page that
 saves several fields together uses one `SettingsSaveBar`, shown only while
-something differs, and never a save button per card. Dialogs and lists that write
-one thing at once have no save bar.
+something differs. A card that is a form of its own, such as a connection, ends in
+`settings-card-foot`: one button named **Save** at the right, checks such as Test
+before it and Remove at the far left. A control that saves itself has no button and
+confirms with the toast "Saved.". Dialogs and lists that write one thing at once
+have no save bar.
 
 Show lists of people, keys, backups and destinations as `settings-table` with a
 labelled header row. Below 48rem each row stacks. Choose access where it is shown,

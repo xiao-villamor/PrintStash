@@ -16,9 +16,9 @@ test.describe("remote Artifact cache", () => {
       await other.getByRole("tab", { name: "Local copies", exact: true }).click();
       await other.getByRole("tab", { name: "Limits" }).click();
       await other.getByRole("spinbutton", { name: "Files to keep at most" }).fill("140");
-      await other.getByRole("button", { name: "Save settings" }).click();
+      await other.getByRole("button", { name: "Save", exact: true }).click();
       await expect(other.getByText("Settings for local copies saved.")).toBeVisible();
-      await page.getByRole("button", { name: "Save settings" }).click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(maximum).toHaveValue("120");
       await page.getByRole("button", { name: "Review current values", exact: true }).click();
       await page.getByRole("button", { name: "Use current values", exact: true }).click();
@@ -43,7 +43,7 @@ test.describe("remote Artifact cache", () => {
         response.url().endsWith("/api/v1/config/artifact-cache") &&
         response.request().method() === "PUT",
     );
-    await page.getByRole("button", { name: "Save settings" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     const saveResponse = await saved;
     expect(saveResponse.ok()).toBe(true);
     const savedPolicy = (await saveResponse.json()).policy;

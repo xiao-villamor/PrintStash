@@ -1213,6 +1213,17 @@ describe("PrinterCard", () => {
     expect(screen.queryByRole("link", { name: "Available Voron" })).not.toBeInTheDocument();
   });
 
+  it("offers the way back when no printer matches", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, name: "Available Voron", status: "ready" })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    expect(screen.getByText("No matching printers")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("link", { name: "Available Voron" })).toBeVisible();
+  });
+
   it("omits artwork when the preference explicitly disables it", () => {
     window.localStorage.setItem("printstash.printer-card.show-image", "false");
     const plain = renderPrintersPage({

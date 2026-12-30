@@ -525,6 +525,7 @@ export function PrintersPage() {
                 <EmptyState
                   icon={Printer3D}
                   title={uiText("No printers configured yet.")}
+                  description={uiText("printers.emptyHelp")}
                   action={
                     user?.is_superuser ? (
                       <Button size="xs" onClick={() => setAddOpen(true)}>
@@ -540,6 +541,19 @@ export function PrintersPage() {
                     <EmptyState
                       icon={Printer3D}
                       title={uiText("No matching printers")}
+                      action={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setHealthFilter(null);
+                            setSelectedGroup(null);
+                          }}
+                        >
+                          {uiText("Clear filters")}
+                        </Button>
+                      }
                       className="rounded-lg border border-border bg-card"
                     />
                   ) : grouped ? (
