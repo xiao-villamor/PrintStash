@@ -807,12 +807,10 @@ export default function StatisticsPage() {
     const target = writeStatsRange(params, next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
-  const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
-    "overview",
-  );
+  const [legacySection, setLegacySection] = useState<"overview" | "rankings">("overview");
   const urlTab = params.get("tab");
   const section =
-    (urlTab === "costs" && user?.is_superuser) ||
+    ((urlTab === "costs" || urlTab === "printer-history") && user?.is_superuser) ||
     urlTab === "series" ||
     ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
@@ -827,12 +825,12 @@ export default function StatisticsPage() {
     const target = new URLSearchParams(params);
     target.delete("dashboard");
     target.delete("view");
-    if (next === "costs" || next === "series" || next === "insights" || next === "dashboards")
-      target.set("tab", next);
-    else {
+    target.delete("printer");
+    target.delete("state");
+    if (next === "overview" || next === "rankings") {
       target.delete("tab");
       setLegacySection(next);
-    }
+    } else target.set("tab", next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
   const [customizeOpen, setCustomizeOpen] = useState(false);

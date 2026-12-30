@@ -2,11 +2,12 @@
 import "@testing-library/jest-dom/vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrintInsights } from "@/components/print-insights";
 import type { Locale } from "@/lib/locale";
 import type { ComparisonInsight, DurationInsight, OperationalInsight } from "@/lib/api/insights";
+import { givePlotsRoom } from "@/test-support/plots";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
 const OPENED = "2026-03-01T00:00:00Z";
@@ -14,6 +15,7 @@ const OBSERVED = "2026-03-30T00:00:00Z";
 const DURATION = "GET /api/v1/analytics/insights/duration";
 const CATALOG = "GET /api/v1/analytics/insights?";
 const SERIES = "GET /api/v1/analytics/metrics/";
+const NO_DAYS = { from: OBSERVED, to: OBSERVED, rows: [] };
 
 function rate(numerator: number, denominator: number, ci95: [number, number] = [0, 1]) {
   return { numerator, denominator, value: numerator / denominator, ci95 };
@@ -102,7 +104,7 @@ function renderCatalog(
     auth: memberSession(),
     routes: {
       [CATALOG]: json(findings),
-      [SERIES]: json({ from: OBSERVED, to: OBSERVED, rows: [] }),
+      [SERIES]: json(NO_DAYS),
       ...routes,
     },
   });
@@ -114,6 +116,9 @@ async function openActions(subject: string) {
 }
 
 describe("PrintInsights", () => {
+  beforeEach(givePlotsRoom);
+  afterEach(() => vi.restoreAllMocks());
+
   it("stays hidden on a page without findings", async () => {
     const { requests } = renderApp(<PrintInsights printerId={3} />, {
       routes: { [DURATION]: json([]), [CATALOG]: json([]) },
@@ -166,16 +171,16 @@ describe("PrintInsights", () => {
     ]);
 
     const panel = within(await screen.findByRole("region", { name: "Voron" }));
-    expect(panel.getByText("3 findings")).toBeVisible();
-    expect(panel.getByText(/Seen across 3 unrelated settings/)).toBeVisible();
+    expect(panel.getByText(/It happens with 3 different settings/)).toBeVisible();
     // The broadest setting speaks for the printer against its peers.
     expect(
-      panel.getByText("Fails 4.5× as often as comparable printers (Supports · Off)"),
+      panel.getByText("Fails 4.5 times as often as comparable printers (Supports · Off)"),
     ).toBeVisible();
-    expect(panel.getByText(": 22.5% of these prints against 5%.")).toBeVisible();
-    expect(
-      panel.getAllByRole("rowheader").map((header) => header.firstElementChild?.textContent),
-    ).toEqual(["Supports · Off", "Infill · 15%", "Material · PLA"]);
+    expect(panel.getAllByRole("button", { pressed: false }).map((row) => row.textContent)).toEqual([
+      "At 15% infill",
+      "With PLA",
+    ]);
+    expect(panel.getByRole("button", { pressed: true })).toHaveTextContent("Without supports");
     expect(panel.getByRole("link", { name: "View print history" })).toHaveAttribute(
       "href",
       "/printers/3?tab=jobs",
@@ -183,10 +188,16 @@ describe("PrintInsights", () => {
   });
 
   it.each([
-    { locale: "en", headline: "Fails 6× as often as the rest of the fleet" },
-    { locale: "es", headline: "La tasa de fallos es 6× la de las demás impresoras de la flota" },
-    { locale: "de", headline: "Die Fehldruckquote ist 6× so hoch wie im Rest der Druckerflotte" },
-    { locale: "zh-CN", headline: "与打印机群中的其他打印机相比，打印失败率为其 6×" },
+    { locale: "en", headline: "Fails 6 times as often as the rest of the fleet" },
+    {
+      locale: "es",
+      headline: "La tasa de fallos es 6 veces la de las demás impresoras de la flota",
+    },
+    {
+      locale: "de",
+      headline: "Die Fehldruckquote ist 6-mal so hoch wie im Rest der Druckerflotte",
+    },
+    { locale: "zh-CN", headline: "与打印机群中的其他打印机相比，打印失败率为其 6 倍" },
   ] satisfies { locale: Locale; headline: string }[])(
     "uses the fleet reference in the $locale headline",
     async ({ locale, headline }) => {
@@ -212,11 +223,95 @@ describe("PrintInsights", () => {
   it("compares each finding with its reference", async () => {
     renderCatalog([comparison()]);
 
-    const row = await screen.findByRole("row", { name: /This printer is failing more often/ });
-    expect(row).toHaveTextContent("Last 30 days: 30% failed (6 of 20)");
-    expect(row).toHaveTextContent("95% CI 15%–50%");
-    expect(row).toHaveTextContent("Previous 30 days: 5% failed (2 of 40)");
-    expect(row).toHaveTextContent("6× as often");
+    const row = await screen.findByRole("row", { name: /^Failed prints/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .slice(0, 4)
+        .map((cell) => cell.textContent),
+    ).toEqual(["30% 6 of 20", "5% 2 of 40", "", "6 times"]);
+  });
+
+  it("files every finding under what it is compared with", async () => {
+    renderCatalog([
+      comparison({ id: 1, kind: "printer_failure" }),
+      comparison({ id: 2, kind: "segment_failure", label: "Layer height · 0.2" }),
+      comparison({ id: 3 }),
+      comparison({ id: 4, kind: "filament_waste", metric: "failed_waste", label: "" }),
+      comparison({ id: 5, kind: "maintenance_drift", label: "Belts" }),
+      comparison({ id: 6, kind: "temperature_failure", label: "ABS · chamber <30 °C" }),
+      comparison({ id: 7, kind: "thermal_instability", metric: "thermal_deviation", label: "" }),
+      comparison({
+        id: 8,
+        kind: "filament_drift",
+        metric: "filament_accuracy",
+        label: "PLA · above",
+      }),
+    ]);
+
+    const table = await screen.findByRole("table");
+    const sections = within(table)
+      .getAllByRole("rowgroup")
+      .map((section) => ({
+        heads: within(section)
+          .getAllByRole("columnheader")
+          .map((head) => head.textContent),
+        rows: within(section)
+          .getAllByRole("button", { name: /^(?!Actions)/ })
+          .map((row) => row.textContent),
+      }));
+    expect(sections).toEqual([
+      {
+        heads: ["Against other printers", "This printer", "Other printers"],
+        rows: ["All prints", "At 0.2 mm layers", "PLA uses more than estimated"],
+      },
+      {
+        heads: ["Against itself", "Last 30 days", "The 30 days before"],
+        rows: ["Failed prints", "Prints that waste filament"],
+      },
+      {
+        heads: ["Since its last maintenance", "After 300 print hours", "Before 300 print hours"],
+        rows: ["Belts"],
+      },
+      {
+        heads: ["By temperature", "When that happens", "The rest of its prints"],
+        rows: ["ABS with the chamber below 30 °C"],
+      },
+      {
+        heads: ["Just before the print ends", "Failed prints", "Completed prints"],
+        rows: ["Unsteady nozzle temperature"],
+      },
+    ]);
+  });
+
+  it.each([
+    ["printer_degradation", "None before"],
+    ["printer_failure", "None elsewhere"],
+  ] as const)("says there was nothing to compare with for %s", async (kind, words) => {
+    renderCatalog([comparison({ kind, reference: rate(0, 40) })]);
+
+    expect(await screen.findByRole("cell", { name: words })).toBeVisible();
+  });
+
+  it("opens the failed prints of the printer from the verdict", async () => {
+    renderCatalog([comparison({ kind: "printer_failure" })]);
+
+    expect(await screen.findByRole("link", { name: "See its failed prints" })).toHaveAttribute(
+      "href",
+      "/statistics?tab=printer-history&printer=3&state=failed",
+    );
+  });
+
+  it("counts the printers to check beside the findings", async () => {
+    renderCatalog([
+      comparison({ id: 1 }),
+      comparison({ id: 2, kind: "printer_failure" }),
+      comparison({ id: 3, printer_id: 4, printer_name: "Ender" }),
+    ]);
+
+    expect(
+      await screen.findByRole("heading", { name: "2 printers to check · 3 findings" }),
+    ).toBeVisible();
   });
 
   it("links a model's repeated failures to the model", async () => {
@@ -276,42 +371,65 @@ describe("PrintInsights", () => {
     );
   });
 
-  it("draws the days behind each finding", async () => {
-    const { requests } = renderCatalog([comparison()], {
-      [SERIES]: json({
+  it("draws the days of the finding that heads the printer, then of the one pressed", async () => {
+    const day = (numerator: number) =>
+      json({
         from: "2026-03-28T00:00:00Z",
         to: "2026-03-30T00:00:00Z",
         rows: [
           {
             keys: { bucket: "2026-03-28" },
             n: 4,
-            values: { observation: { numerator: 1, denominator: 4, n: 4 } },
+            values: { observation: { numerator, denominator: 4, n: 4 } },
           },
         ],
-      }),
-    });
-
+      });
+    const { requests } = renderCatalog(
+      [
+        comparison({ id: 11, kind: "printer_failure" }),
+        comparison({ id: 12, kind: "segment_failure", label: "Material · PLA" }),
+      ],
+      { [SERIES]: day(1) },
+    );
     expect(
-      await screen.findByRole("img", { name: "Share of matching prints by day (UTC)" }),
+      await screen.findByRole("application", { name: "All prints, day by day" }),
     ).toBeVisible();
-    expect(requests().map(({ url }) => url)).toContain(
-      `/api/v1/analytics/metrics/success_rate/series?insight_id=11&observed_through=${encodeURIComponent(OBSERVED)}`,
+
+    await userEvent.click(screen.getByRole("button", { name: "With PLA" }));
+
+    expect(await screen.findByRole("application", { name: "With PLA, day by day" })).toBeVisible();
+    expect(requests().map(({ url }) => url)).toEqual(
+      expect.arrayContaining(
+        [11, 12].map(
+          (id) =>
+            `/api/v1/analytics/metrics/success_rate/series?insight_id=${id}&observed_through=${encodeURIComponent(OBSERVED)}`,
+        ),
+      ),
     );
   });
 
-  it.each([
-    ["fleet_imbalance", "printer_utilization"],
-    ["spool_shortage", "spool_consumption"],
-  ] as const)("reads the %s evidence from %s", async (kind, metric) => {
-    const evidence =
-      kind === "fleet_imbalance"
-        ? ({ kind, queued: 1, observed_idle_seconds: 30 } as const)
-        : ({ kind, spool_id: 7, queued: 1, required_grams: 2, remaining_grams: 1 } as const);
-    const { requests } = renderCatalog([operational(evidence)]);
+  it("states how sure each side of the pressed finding is", async () => {
+    renderCatalog([comparison()]);
 
-    await waitFor(() =>
-      expect(requests().some(({ url }) => url.includes(`/metrics/${metric}/series`))).toBe(true),
-    );
+    const days = within(await screen.findByRole("figure", { name: "Failed prints, day by day" }));
+    expect(days.getByText("Last 30 days: 30%, 95% CI 15%–50%")).toBeVisible();
+    expect(days.getByText("The 30 days before: 5%, 95% CI 1%–17%")).toBeVisible();
+  });
+
+  it("says so when a finding has no daily record", async () => {
+    renderCatalog([comparison()]);
+
+    expect(await screen.findByText("This finding has no daily record.")).toBeVisible();
+  });
+
+  it("offers a retry when the days cannot load", async () => {
+    const { route } = renderCatalog([comparison()], { [SERIES]: json({ detail: "busy" }, 503) });
+    expect(await screen.findByText("Could not load its days.")).toBeVisible();
+    route({ [SERIES]: json(NO_DAYS) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("This finding has no daily record.")).toBeVisible();
   });
 
   it("records feedback for the open episode", async () => {
@@ -319,7 +437,7 @@ describe("PrintInsights", () => {
       "PUT /api/v1/analytics/insights/11/feedback": json(null, 204),
     });
 
-    const menu = await openActions("This printer is failing more often");
+    const menu = await openActions("Failed prints");
     await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Not helpful" }));
 
     await waitFor(() =>
@@ -334,7 +452,7 @@ describe("PrintInsights", () => {
       "PUT /api/v1/analytics/insights/11/feedback": json({ detail: "insight_changed" }, 409),
     });
 
-    const menu = await openActions("This printer is failing more often");
+    const menu = await openActions("Failed prints");
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Dismiss" }));
 
     expect(await screen.findByRole("alert")).toBeVisible();
@@ -342,11 +460,11 @@ describe("PrintInsights", () => {
 
   it("schedules maintenance for the observed episode", async () => {
     const { requestsWithMethod } = renderCatalog(
-      [comparison({ kind: "maintenance_drift", action: "create_maintenance" })],
+      [comparison({ kind: "maintenance_drift", label: "Belts", action: "create_maintenance" })],
       { "PUT /api/v1/analytics/insights/11/maintenance": json({ id: 4, printer_id: 3 }) },
     );
 
-    const menu = await openActions("More failures after 300 printing hours since maintenance");
+    const menu = await openActions("Belts");
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Schedule maintenance" }));
     await userEvent.click(await screen.findByRole("button", { name: "Schedule window" }));
 
@@ -364,23 +482,40 @@ describe("PrintInsights", () => {
     renderCatalog([
       comparison({
         kind: "maintenance_drift",
+        label: "Belts",
         action: "create_maintenance",
         maintenance_window_id: 4,
       }),
     ]);
 
-    const menu = await openActions("More failures after 300 printing hours since maintenance");
+    const menu = await openActions("Belts");
     expect(within(menu).getByRole("menuitem", { name: "Maintenance scheduled" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: "Schedule maintenance" })).toBeNull();
+  });
+
+  it("schedules maintenance from the verdict", async () => {
+    const { requestsWithMethod } = renderCatalog(
+      [
+        comparison({ id: 10, kind: "printer_failure" }),
+        comparison({ kind: "maintenance_drift", label: "Belts", action: "create_maintenance" }),
+      ],
+      { "PUT /api/v1/analytics/insights/11/maintenance": json({ id: 4, printer_id: 3 }) },
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: "Schedule maintenance" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Schedule window" }));
+
+    await waitFor(() => expect(requestsWithMethod("PUT")).toHaveLength(1));
   });
 
   it("explains a slower printer cohort", async () => {
     renderApp(<PrintInsights printerId={3} />, {
-      routes: { [DURATION]: json([drift()]), [CATALOG]: json([]), [SERIES]: json({ rows: [] }) },
+      routes: { [DURATION]: json([drift()]), [CATALOG]: json([]), [SERIES]: json(NO_DAYS) },
     });
 
-    const row = await screen.findByRole("row", { name: /Prints take longer than estimated/ });
-    expect(row).toHaveTextContent("PLA Basic · OrcaSlicer");
-    expect(row).toHaveTextContent("Median duration: 1.25× the slicer estimate");
+    const row = await screen.findByRole("row", { name: /PLA Basic takes longer/ });
+    expect(row).toHaveTextContent("Median duration: 1.25× the slicer estimate · OrcaSlicer");
   });
 
   it("names a faster cohort", async () => {
@@ -388,11 +523,11 @@ describe("PrintInsights", () => {
       routes: {
         [DURATION]: json([drift({ direction: "faster", duration_factor: 0.8 })]),
         [CATALOG]: json([]),
-        [SERIES]: json({ rows: [] }),
+        [SERIES]: json(NO_DAYS),
       },
     });
 
-    expect(await screen.findByText("Prints finish sooner than estimated")).toBeVisible();
+    expect(await screen.findByText("PLA Basic finishes sooner than estimated")).toBeVisible();
   });
 
   it("applies the confirmed correction for the observed window", async () => {
@@ -400,7 +535,7 @@ describe("PrintInsights", () => {
       routes: {
         [DURATION]: json([drift()]),
         [CATALOG]: json([]),
-        [SERIES]: json({ rows: [] }),
+        [SERIES]: json(NO_DAYS),
         "PUT /api/v1/analytics/insights/duration/21/correction": json({
           factor: 1.25,
           observed_through: OBSERVED,
@@ -409,7 +544,7 @@ describe("PrintInsights", () => {
       },
     });
 
-    const menu = await openActions("Prints take longer than estimated");
+    const menu = await openActions("PLA Basic takes longer than estimated");
     await userEvent.click(
       within(menu).getByRole("menuitem", { name: "Apply estimate correction" }),
     );
@@ -427,7 +562,7 @@ describe("PrintInsights", () => {
       routes: {
         [DURATION]: json([drift()]),
         [CATALOG]: json([]),
-        [SERIES]: json({ rows: [] }),
+        [SERIES]: json(NO_DAYS),
         "PUT /api/v1/analytics/insights/duration/21/correction": json(
           { detail: "insight_changed" },
           409,
@@ -435,7 +570,7 @@ describe("PrintInsights", () => {
       },
     });
 
-    const menu = await openActions("Prints take longer than estimated");
+    const menu = await openActions("PLA Basic takes longer than estimated");
     await userEvent.click(
       within(menu).getByRole("menuitem", { name: "Apply estimate correction" }),
     );
@@ -449,11 +584,11 @@ describe("PrintInsights", () => {
       routes: {
         [DURATION]: json([drift({ applied_factor: 1.25 })]),
         [CATALOG]: json([]),
-        [SERIES]: json({ rows: [] }),
+        [SERIES]: json(NO_DAYS),
       },
     });
 
-    const menu = await openActions("Prints take longer than estimated");
+    const menu = await openActions("PLA Basic takes longer than estimated");
     expect(within(menu).getByRole("menuitem", { name: "Correction applied" })).toBeDisabled();
   });
 

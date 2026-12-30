@@ -664,10 +664,14 @@ describe("Printer history in Statistics", () => {
   const totals = { completed: 2, failed: 1, cancelled: 1, known_cost: 1, total_cost: 2 };
   const url = "/api/v1/models/stats/prints/printers/4";
 
-  function renderHistory() {
+  function renderHistory(at?: string) {
     return renderStatistics({
+      ...(at && { at }),
       routes: {
-        "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Test bench" })]),
+        "GET /api/v1/printers": json([
+          aPrinter({ id: 3, name: "Ender" }),
+          aPrinter({ id: 4, name: "Test bench" }),
+        ]),
         [`GET ${url}`]: json({
           totals,
           end_at: endAt,
@@ -740,6 +744,26 @@ describe("Printer history in Statistics", () => {
       revision: "17",
       state: "completed",
     });
+  });
+
+  it("opens on the printer with the outcome named in the address", async () => {
+    const app = renderHistory("/statistics?tab=printer-history&printer=4&state=failed");
+
+    expect(await screen.findByRole("combobox", { name: "Status" })).toHaveValue("failed");
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Test bench");
+    const jobs = app.requests().filter(({ url: target }) => target.includes(`${url}/jobs`));
+    expect(new URL(jobs[0]?.url ?? "", window.location.origin).searchParams.get("state")).toBe(
+      "failed",
+    );
+  });
+
+  it("withholds a bookmarked printer history from members", async () => {
+    renderStatistics({ auth: memberSession(), at: "/statistics?tab=printer-history&printer=4" });
+
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("keeps the printer history entry point hidden from members", async () => {

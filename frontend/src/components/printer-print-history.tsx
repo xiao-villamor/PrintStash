@@ -29,6 +29,7 @@ import { formatCurrency } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { usePrinters } from "@/lib/queries";
 import { overviewWindows } from "@/lib/statistics-overview";
 import { statsRangeKey, statsWindow, type StatsRange } from "@/lib/stats-range";
@@ -218,6 +219,28 @@ function HistoryJobRow({
   );
 }
 
+function finishedState(value: string | null): FinishedPrintState | null {
+  return value === "completed" || value === "failed" || value === "cancelled" ? value : null;
+}
+
+function useHistoryParam<Value extends string | number>(
+  name: "printer" | "state",
+  read: (value: string | null) => Value | null,
+): [Value | null, (value: Value | null) => void] {
+  const params = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  return [
+    read(params.get(name)),
+    (value) => {
+      const next = new URLSearchParams(params);
+      if (value === null) next.delete(name);
+      else next.set(name, String(value));
+      router.replace(`${path}?${next}`, { resetScroll: false });
+    },
+  ];
+}
+
 type JobFilter = { revision: number | "unknown"; label: string } | null;
 
 function HistoryJobs({
@@ -236,7 +259,7 @@ function HistoryJobs({
   onClear: () => void;
 }) {
   const [offset, setOffset] = useState(0);
-  const [state, setState] = useState<FinishedPrintState | null>(null);
+  const [state, setState] = useHistoryParam("state", finishedState);
   const date = new Intl.DateTimeFormat(currentLocale(), {
     dateStyle: "medium",
     timeStyle: "short",
@@ -291,12 +314,7 @@ function HistoryJobs({
               className={cn(inputClasses, "h-8 w-auto text-sm text-foreground")}
               value={state ?? ""}
               onChange={(event) => {
-                const value = event.target.value;
-                setState(
-                  value === "completed" || value === "failed" || value === "cancelled"
-                    ? value
-                    : null,
-                );
+                setState(finishedState(event.target.value));
                 setOffset(0);
               }}
             >
@@ -749,7 +767,7 @@ export function PrinterPrintHistory({
   range: StatsRange;
   currency: string | null;
 }) {
-  const [printerId, setPrinterId] = useState<number | null>(null);
+  const [printerId, setPrinterId] = useHistoryParam("printer", Number);
   const printers = usePrinters();
   if (printers.isError) {
     return (

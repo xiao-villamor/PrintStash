@@ -49,6 +49,7 @@
 - **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
 - **Forms.** Every field name has the same size and the same distance to its box.
 - **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.
+- **Insights.** Each printer opens with what is wrong and what to do. Its findings are grouped by what they are compared with, and pressing one shows its prints day by day.
 - **Cost reports.** Summary, prints, trends and records sit in one row with lots, shipments and expenses, without opening and going back.
 - **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
 
