@@ -96,6 +96,7 @@ class TestCarbonPrintEnds:
         [
             pytest.param(PrintSim.progress, PrintJobState.COMPLETED, id="completed"),
             pytest.param(PrintSim.cancel, PrintJobState.CANCELLED, id="cancelled"),
+            pytest.param(PrintSim.fail, PrintJobState.FAILED, id="failed"),
         ],
     )
     async def test_an_elapsed_time_reset_at_the_end_is_not_recorded(
