@@ -1259,7 +1259,7 @@ describe("FleetMaintenancePanel", () => {
     ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
     [
       "bambu_commands_unauthorized",
-      "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut.",
+      "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut. Um ohne sie zu drucken, sende die Datei und starte sie am Bildschirm des Druckers.",
     ],
   ])("localizes the generated drain reason %s", (reason, label) => {
     renderApp(

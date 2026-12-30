@@ -51,6 +51,7 @@ from app.modules.printing.costing import (
     cost_profiles,
     match_cost_profile,
 )
+from app.modules.printing.sent_files import is_print
 from app.schemas.models import (
     FileRead,
     MetadataRead,
@@ -338,6 +339,7 @@ def _list_related_queries():
         .where(
             col(PrintJob.model_id).in_(bindparam("model_ids", expanding=True)),
             live(PrintJob),
+            is_print(),
         )
         .group_by(col(PrintJob.model_id)),
     )

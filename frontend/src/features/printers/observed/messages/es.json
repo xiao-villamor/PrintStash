@@ -123,7 +123,7 @@
   "remedy.provider_authentication_failed": "La impresora rechazó la contraseña o clave guardada. Pon la actual en los ajustes de la impresora.",
   "remedy.bambu_access_code": "La impresora rechazó el código de acceso. Mira el actual en la pantalla de la impresora, en sus ajustes de red, y ponlo aquí en los ajustes de la impresora.",
   "remedy.bambu_serial_mismatch": "En esta dirección responde otra impresora. Comprueba el número de serie y la dirección en los ajustes de la impresora.",
-  "remedy.bambu_developer_mode_off": "PrintStash puede ver esta impresora, pero no enviarle impresiones. Para imprimir desde PrintStash, activa LAN Only y Developer Mode en la impresora.",
+  "remedy.bambu_developer_mode_off": "PrintStash puede ver esta impresora, pero no iniciar impresiones en ella. Activa LAN Only y Developer Mode en la impresora, o envía el archivo e inícialo en su pantalla.",
   "remedy.provider_timeout": "La impresora tardó demasiado en responder. Comprueba su señal de red y repite las comprobaciones.",
   "remedy.provider_transport_error": "La conexión se cortó antes de que la impresora respondiera. Comprueba que está encendida y que la dirección es correcta, y repite las comprobaciones.",
   "remedy.provider_invalid_response": "La respuesta no es la que envía este tipo de impresora. Comprueba el tipo de conexión y la dirección.",

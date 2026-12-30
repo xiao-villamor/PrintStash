@@ -23,8 +23,9 @@ from app.db.models import (
 )
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
+from app.modules.printing.sent_files import is_print
 
-_TERMINAL_STATES = (
+TERMINAL_STATES = (
     PrintJobState.COMPLETED,
     PrintJobState.FAILED,
     PrintJobState.CANCELLED,
@@ -151,7 +152,8 @@ def projected_failure_category():
 def confirmed_terminal_print() -> ColumnElement[bool]:
     """A read-only monitor losing a live job does not establish a failed print.
 
-    Someone saying how that print came out does.
+    Someone saying how that print came out does. Nor does a file that was only
+    sent, or could not be, establish a print.
     """
     recorded_provider = (
         select(col(ProductionAttempt.provider))
@@ -163,12 +165,13 @@ def confirmed_terminal_print() -> ColumnElement[bool]:
         .scalar_subquery()
     )
     provider = func.coalesce(recorded_provider, col(Printer.provider))
-    return col(PrintJob.state).in_(_TERMINAL_STATES) & or_(
+    known_end = or_(
         col(PrintJob.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
         col(PrintJob.source) != "external",
         provider.in_(MONITORING_PROVIDERS).is_not(True),
         _judged(*PrintVerdict),
     )
+    return col(PrintJob.state).in_(TERMINAL_STATES) & is_print() & known_end
 
 
 def live_terminal_prints():

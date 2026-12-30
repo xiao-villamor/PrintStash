@@ -34,6 +34,28 @@ describe("getErrorMessage for Bambu refusals", () => {
     },
   );
 
+  it("leads from a refused start to sending the file", () => {
+    expect(getErrorMessage("bambu_commands_unauthorized")).toContain(
+      "send the file and start it on the printer’s screen",
+    );
+  });
+
+  it.each([
+    ["bambu_ftps_storage_full", "no space left"],
+    ["bambu_ftps_storage_unavailable", "could not save the file"],
+    ["bambu_ftps_timeout", "connection to the printer was lost"],
+    ["bambu_ftps_connection_reset", "connection to the printer was lost"],
+    ["bambu_ftps_eof", "connection to the printer was lost"],
+    ["bambu_ftps_transport_error", "connection to the printer was lost"],
+    ["bambu_ftps_tls_error", "connection to the printer was lost"],
+    ["bambu_ftps_server_rejected", "did not complete the transfer"],
+    ["bambu_ftps_size_mismatch", "did not complete the transfer"],
+    ["bambu_ftps_authentication_failed", "access code"],
+  ])("says what stopped a transfer that failed with %s", (code, said) => {
+    const cause = new ApiError(502, code, "");
+    expect(userMessage(cause)).toContain(said);
+  });
+
   it.each([
     ["bambu_several_nozzles_unsupported", "several nozzles"],
     ["bambu_model_unknown", "serial number"],

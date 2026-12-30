@@ -1,10 +1,11 @@
 """Did a print come out well? One verdict per attempt.
 
 A person may judge a completed print, and one that failed or was stopped after
-it started. The verdict is theirs; the printer's own state never changes. A bad print
-counts as failed in Statistics and takes back a ``known_good`` that PrintStash
-gave the revision for this print alone. A print that belongs to a multipart
-build is not asked about twice: confirming its pieces records the verdict.
+it started. A file that was only sent is not a print. The verdict is theirs; the
+printer's own state never changes. A bad print counts as failed in Statistics and
+takes back a ``known_good`` that PrintStash gave the revision for this print
+alone. A print that belongs to a multipart build is not asked about twice:
+confirming its pieces records the verdict.
 """
 
 from collections.abc import Collection, Mapping
@@ -32,12 +33,13 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.identity import printer_rbac
 from app.modules.printing import print_results
+from app.modules.printing.sent_files import prints_among
 from app.modules.work import events
 from app.schemas.print_reviews import PrintReviewFields, PrintReviewRead
 
 
 class Run(NamedTuple):
-    """What the printer said about an attempt, which decides if it can be judged."""
+    """What the printer said about an attempt, which decides if it ended."""
 
     state: PrintJobState
     started_at: datetime | None
@@ -47,7 +49,7 @@ class Run(NamedTuple):
         return cls(job.state, job.started_at)
 
     @property
-    def can_be_judged(self) -> bool:
+    def ended(self) -> bool:
         if self.state is PrintJobState.COMPLETED:
             return True
         return self.started_at is not None and self.state in (
@@ -72,7 +74,7 @@ def for_jobs(
     session: Session, runs: Mapping[int, Run], *, may_review: bool = True
 ) -> dict[int, PrintReviewFields]:
     """The verdict of each listed job, and whether the reader may give one."""
-    ended = [job_id for job_id, run in runs.items() if run.can_be_judged]
+    ended = prints_among(session, [job_id for job_id, run in runs.items() if run.ended])
     reviews = (
         {
             review.job_id: PrintReviewRead.model_validate(review)
@@ -83,9 +85,7 @@ def for_jobs(
         if ended
         else {}
     )
-    open_jobs = (
-        set(ended) - _in_builds(session, ended) if ended and may_review else set()
-    )
+    open_jobs = ended - _in_builds(session, ended) if ended and may_review else set()
     return {
         job_id: {"review": reviews.get(job_id), "can_review": job_id in open_jobs}
         for job_id in runs
@@ -109,7 +109,7 @@ def _reviewable(session: Session, user: User, job_id: int) -> PrintJob:
             raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
     elif not user.is_superuser:
         raise OperationError("print_job_not_found", kind=ErrorKind.NOT_FOUND)
-    if not Run.of(job).can_be_judged:
+    if not Run.of(job).ended or not prints_among(session, [job_id]):
         raise OperationError("review_requires_ended_print", kind=ErrorKind.CONFLICT)
     if _in_builds(session, [job_id]):
         raise OperationError("review_belongs_to_build", kind=ErrorKind.CONFLICT)

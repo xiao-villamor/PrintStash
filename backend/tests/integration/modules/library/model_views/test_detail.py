@@ -7,6 +7,7 @@ from sqlalchemy import event
 from sqlmodel import Session
 
 from app.core.errors import OperationError
+from app.core.time import utcnow
 from app.db.models import LibrarySourceKind, PrintJob, PrintJobState
 from app.db.stored_ids import stored_id
 from app.modules.administration.runtime_config import set_external_libraries_enabled
@@ -125,6 +126,7 @@ class TestArtifactOutcomes:
             make_print_job(
                 file,
                 state=state,
+                started_at=utcnow(),
                 actual_duration_s=seconds,
                 filament_g_effective=grams,
                 cost=cost,
@@ -159,13 +161,34 @@ class TestArtifactOutcomes:
         self, db_session, make_model, make_file, make_print_job, make_print_review
     ):
         file = make_file(make_model())
-        make_print_job(file, state=PrintJobState.COMPLETED)
-        make_print_review(make_print_job(file, state=PrintJobState.COMPLETED))
+        printed = {"state": PrintJobState.COMPLETED, "started_at": utcnow()}
+        make_print_job(file, **printed)
+        make_print_review(make_print_job(file, **printed))
 
         [row] = artifact_outcomes(db_session, file.model_id, [file.id])
 
         assert (row["completed_count"], row["failed_count"]) == (1, 1)
         assert row["success_rate"] == 0.5
+
+    @pytest.mark.parametrize(
+        ("job", "prints"),
+        [
+            pytest.param({}, 0, id="only-uploaded"),
+            pytest.param({"started_at": utcnow()}, 1, id="printed"),
+            pytest.param({"start_requested_at": utcnow()}, 1, id="told-by-hand"),
+            pytest.param({"source": "manual"}, 1, id="recorded-by-hand"),
+        ],
+    )
+    def test_counts_no_print_for_a_file_that_was_only_sent(
+        self, db_session, make_model, make_file, make_print_job, job, prints
+    ):
+        file = make_file(make_model())
+        sent = {"state": PrintJobState.COMPLETED, "start_requested_at": None}
+        make_print_job(file, **(sent | job))
+
+        [row] = artifact_outcomes(db_session, file.model_id, [file.id])
+
+        assert (row["print_count"], row["completed_count"]) == (prints, prints)
 
     def test_rejects_mixed_model_outcomes(self, db_session, make_model, make_file):
         model = make_model()

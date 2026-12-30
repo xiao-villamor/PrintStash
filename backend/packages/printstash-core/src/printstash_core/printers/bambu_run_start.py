@@ -7,6 +7,7 @@ code still belong to the previous run then.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .bambu_answers import ACTIVE_STATES, IDLE_STATES
-from .models import telemetry_counter
+from .models import telemetry_counter, telemetry_number
 
 _IDS = ("subtask_id", "task_id")
 _TITLE = "subtask_name"
@@ -28,6 +29,7 @@ _UNREADABLE_FILE = 0x05004003
 _NEVER_BEGAN = frozenset({str(_START_FAILED), str(_UNREADABLE_FILE)})
 _POSITION = ("mc_percent", "layer_num", "total_layer_num", "mc_remaining_time")
 _PROJECT = ".3mf"
+_EXTRACTED_PLATE = re.compile(r"(?:^|/)Metadata/plate_(\d+)\.gcode$")
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,29 @@ class ShownRun:
     seen_to_begin: bool = True
     first_layer: int | None = None
     over_at_once: bool = False
+
+
+def extracted_plate(path: object) -> int | None:
+    """The plate a printer took out of a project, from where it keeps its G-code."""
+    found = _EXTRACTED_PLATE.search(path) if isinstance(path, str) else None
+    return telemetry_counter(found[1]) if found is not None else None
+
+
+def run_facts(report: Mapping[str, Any]) -> dict[str, int]:
+    """When the current run began and the plate it prints, as far as it says.
+
+    ``run_started_at`` is the printer's own start in epoch seconds. Unlike
+    ``task_id``, which is 0 for plain G-code started on the LAN, it differs
+    between two runs of the same file.
+    """
+    facts: dict[str, int] = {}
+    started = telemetry_number(report.get("gcode_start_time"))
+    if started is not None and started > 0 and started.is_integer():
+        facts["run_started_at"] = int(started)
+    plate = extracted_plate(report.get("gcode_file"))
+    if plate is not None:
+        facts["external_plate_index"] = plate
+    return facts
 
 
 def _names(report: Mapping[str, Any]) -> dict[str, str]:

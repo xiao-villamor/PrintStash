@@ -109,6 +109,34 @@ class TestAnalyticsProjectJob:
         [row] = projected_monthly_totals(analytics_path)
         assert row.total_cost == 2.5
 
+    def test_an_update_takes_sent_files_out_of_an_old_report(
+        self,
+        db_session,
+        make_file,
+        make_model,
+        make_print_job,
+        analytics_path,
+        work_engine,
+    ):
+        """Layout 6 counted a file that was only sent as a completed print."""
+        file = make_file(make_model())
+        make_print_job(file, state=PrintJobState.COMPLETED, cost=2.5)
+        sent = make_print_job(file, state=PrintJobState.COMPLETED, cost=4)
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        sent.start_requested_at = None
+        db_session.get_one(AnalyticsProjectionState, 1).layout = 6
+        db_session.commit()
+        assert pending_print_jobs(db_session) == []
+        [stale] = projected_monthly_totals(analytics_path)
+        assert stale.completed == 2
+
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        [row] = projected_monthly_totals(analytics_path)
+        assert (row.completed, row.total_cost) == (1, 2.5)
+
     def test_keeps_the_telemetry_ledger_through_a_generation_rebuild(
         self, db_session, analytics_path, work_engine
     ):

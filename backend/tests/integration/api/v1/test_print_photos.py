@@ -247,7 +247,7 @@ class TestHistoryPhotos:
         self, client, auth_headers, db_session, printer, job, photo
     ) -> None:
         job.state = PrintJobState.COMPLETED
-        job.finished_at = utcnow()
+        job.started_at = job.finished_at = utcnow()
         db_session.add(job)
         db_session.commit()
 

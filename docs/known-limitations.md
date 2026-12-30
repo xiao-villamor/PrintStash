@@ -86,6 +86,9 @@ for published builds.
   sending projects in clear text.
 - A filament cannot be assigned to an AMS HT tray. Assigning normal AMS trays
   beside one has not been tried on a printer.
+- A file sent to a Bambu printer and renamed on its card prints as an unknown
+  external print. So does a titled project on an X or H printer when PrintStash was
+  not connected as it began. P1 and A1 printers may not name the plate.
 - Bambu internal memory, manual motion and measured filament consumption are not
   supported.
 - A [3MF export](multipart-builds.md#export-a-set-as-one-3mf) fills one bed and holds geometry only.

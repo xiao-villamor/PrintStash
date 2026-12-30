@@ -1,4 +1,5 @@
 import { PrintConfirmationField } from "@/components/queue-composer";
+import { startsOnItsScreen } from "@/features/printers/bambu";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
 
@@ -29,6 +30,11 @@ export function StartAfterUploadField({
       <span className="block text-xs leading-relaxed text-muted-foreground">
         {uiText("Off by default. When enabled, selected printers begin printing after upload.")}
       </span>
+      {!checked && printers.some(startsOnItsScreen) && (
+        <span className="block text-xs leading-relaxed text-foreground">
+          {uiText("printers.startOnItsScreen")}
+        </span>
+      )}
       {!canStart && (
         <span className="block text-xs text-warning">
           {uiText("Remove upload-only printers to enable this option.")}

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import update
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import FileType, Model, MultipartModel, PrintJobState, User
 from app.modules.library.model_views.browse import page_items
 from app.schemas.library_browse import BrowseQuery
@@ -109,7 +110,12 @@ def build_plain_models(session: Session) -> list[tuple[str, int]]:
         matching[day] = ("model", model.id)
     other = build_model(session, updated_at=datetime(2025, 1, 4))
     tag_model(session, other, build_tag(session, "Bracket"))
-    build_print_job(session, build_file(session, other, file_type=FileType.GCODE))
+    build_print_job(
+        session,
+        build_file(session, other, file_type=FileType.GCODE),
+        state=PrintJobState.COMPLETED,
+        started_at=utcnow(),
+    )
     return [matching[day] for day in (3, 2, 1)]
 
 

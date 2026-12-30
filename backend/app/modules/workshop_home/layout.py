@@ -21,6 +21,7 @@ from app.core.time import utcnow
 from app.db.models import HomeLayout, Printer, PrintJob, PrintJobState, User
 from app.db.scopes import live
 from app.db.setup_state import spoolman_enabled
+from app.modules.printing.sent_files import is_print
 
 COLUMNS = 12
 MAX_ROWS = 96
@@ -199,6 +200,7 @@ def default_layout(session: Session, user: User) -> list[Placement]:
                 exists().where(
                     col(PrintJob.state) == PrintJobState.COMPLETED,
                     col(PrintJob.finished_at) >= since,
+                    is_print(),
                     # Statistics leaves out the prints of a removed printer.
                     col(PrintJob.printer_id) == col(Printer.id),
                     live(Printer),

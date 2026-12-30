@@ -26,6 +26,7 @@
 - **Creality K2, QIDI and Anycubic with Rinkhals.** Add them by name. Change the setup of a Moonraker printer in its Settings and keep its history. Not tried on a printer. [Printer setups](docs/provider-support.md#creality-k2-family)
 - **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
 - **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
+- **Bambu without Developer Mode.** Send a file and start it on the printer's screen. PrintStash links the print to the revision you sent. Not tried on a printer. [Send and start at the printer](docs/provider-support.md#send-a-file-and-start-it-at-the-printer)
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
 - **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
@@ -36,6 +37,7 @@
 
 ### Fixed
 
+- **Files sent without a start.** A file that was only sent to a printer, or whose upload failed, no longer counts as a print in statistics, filters and model pages. Reports are worked out again once after the update.
 - **Notifications after a network cut.** A notification sent while the network was down is tried again later. Before, PrintStash discarded it if it could not look up the address.
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
 - **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.

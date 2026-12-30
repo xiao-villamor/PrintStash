@@ -26620,6 +26620,11 @@
           "identity": {
             "$ref": "#/components/schemas/PrintJobIdentityRead"
           },
+          "is_print": {
+            "description": "Whether a start was requested or observed. A job whose file was only sent, or whose upload failed, is not a print.",
+            "title": "Is Print",
+            "type": "boolean"
+          },
           "material_type": {
             "anyOf": [
               {
@@ -26786,6 +26791,7 @@
           "reported_spools",
           "plate_index",
           "batch_id",
+          "is_print",
           "created_at"
         ],
         "title": "ModelPrintJobRead",

@@ -49,6 +49,7 @@ class TestAttemptBackfill:
             state=PrintJobState.FAILED,
             finished_at=utcnow(),
             error="upload_failed",
+            start_requested_at=None,
         )
         db_session.commit()
         assert attempt_backfill.advance(db_session) == 0
