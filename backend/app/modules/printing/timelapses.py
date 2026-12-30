@@ -129,7 +129,7 @@ def _pending(token: str):
 
 
 def _failed(session: Session, token: str) -> None:
-    session.execute(update(PrintTimelapse).where(*_pending(token)).values(failed=True))
+    session.exec(update(PrintTimelapse).where(*_pending(token)).values(failed=True))
 
 
 def _verify(client: BambuClient, access: CardAccess, video: PrintTimelapse) -> None:
