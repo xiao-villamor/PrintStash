@@ -278,7 +278,7 @@ describe("BedScreen", () => {
     { row: { drain_mode: true }, job: {}, text: "New prints are paused on this printer." },
     { row: { maintenance: true }, job: {}, text: /^The printer is in maintenance/ },
     { row: { status: "offline" }, job: {}, text: "Starts when the printer is back online." },
-    { row: { status: "error" }, job: {}, text: /clears the error on the printer$/ },
+    { row: { status: "error" }, job: {}, text: /clears the error on the printer\.$/ },
     { row: {}, job: { hold_reason: "feed_slot_empty" }, text: "An assigned feed is empty." },
     { row: { next_start_at: "2999-06-15T12:00:00Z" }, job: {}, text: /^Starts Jun 15/ },
     { row: {}, job: { blocked_reason: "kept_for_scheduled_print" }, text: /another print/i },

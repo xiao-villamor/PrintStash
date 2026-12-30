@@ -29,6 +29,7 @@
   "next.after": "确认热床后开始。",
   "next.soon": "打印机就绪后立即开始。",
   "next.offline": "打印机恢复在线后开始。",
+  "next.error": "等待有人在打印机上清除错误。",
   "gone.title": "这台打印机已不在 PrintStash 中",
   "gone.how": "此标签属于一台已移除的打印机。",
   "denied.title": "你无法查看这台打印机",

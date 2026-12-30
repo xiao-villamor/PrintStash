@@ -959,6 +959,17 @@ history, because the printer already says it is ready. This usually takes second
 If the read fails, the queue goes on at once. If the read never ends, the queue
 goes on after 5 minutes. This was tested against simulators, not tried on a printer.
 
+### Bed label
+
+A printer that waits for a clear bed has a **Bed label** in its settings. Print it
+and stick it next to the printer. Whoever takes the part off scans it with a phone,
+signs in and selects **The bed is clear**. Scanning alone changes nothing, and only
+an account with the print role on that printer can confirm.
+
+The code holds the address PrintStash was open at when you printed it. Open
+PrintStash at an address that phones can reach first, and print the label again if
+that address changes. It has not been tried with a paper label and a phone camera.
+
 ## Uncertain print starts
 
 For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an

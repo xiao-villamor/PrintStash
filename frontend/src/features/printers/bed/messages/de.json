@@ -29,6 +29,7 @@
   "next.after": "Startet, sobald das Druckbett bestätigt ist.",
   "next.soon": "Startet, sobald der Drucker bereit ist.",
   "next.offline": "Startet, wenn der Drucker wieder online ist.",
+  "next.error": "Wartet, bis jemand den Fehler am Drucker behebt.",
   "gone.title": "Dieser Drucker ist nicht mehr in PrintStash",
   "gone.how": "Das Etikett gehört zu einem Drucker, der entfernt wurde.",
   "denied.title": "Du kannst diesen Drucker nicht sehen",

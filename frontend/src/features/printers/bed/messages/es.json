@@ -29,6 +29,7 @@
   "next.after": "Empieza en cuanto se confirme la cama.",
   "next.soon": "Empieza en cuanto la impresora esté lista.",
   "next.offline": "Empieza cuando la impresora vuelva a estar en línea.",
+  "next.error": "Esperando a que alguien quite el error en la impresora.",
   "gone.title": "Esta impresora ya no está en PrintStash",
   "gone.how": "La etiqueta es de una impresora que se ha eliminado.",
   "denied.title": "No puedes ver esta impresora",

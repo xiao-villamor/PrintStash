@@ -99,7 +99,7 @@ function nextDetail(next: NextPrint, bedFirst: boolean, text: BedText): string |
     case "offline":
       return text("next.offline");
     case "error":
-      return knownUiText("printer_reports_error");
+      return text("next.error");
     case "ready":
       return text(bedFirst ? "next.after" : "next.soon");
   }

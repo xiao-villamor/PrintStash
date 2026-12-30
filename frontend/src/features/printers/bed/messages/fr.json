@@ -29,6 +29,7 @@
   "next.after": "Démarre dès que le plateau est confirmé.",
   "next.soon": "Démarre dès que l’imprimante est prête.",
   "next.offline": "Démarre quand l’imprimante est de nouveau en ligne.",
+  "next.error": "En attente que quelqu’un efface l’erreur sur l’imprimante.",
   "gone.title": "Cette imprimante n’est plus dans PrintStash",
   "gone.how": "L’étiquette est celle d’une imprimante supprimée.",
   "denied.title": "Vous ne pouvez pas voir cette imprimante",
