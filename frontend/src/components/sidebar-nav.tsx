@@ -320,7 +320,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
                 >
                   <UserAvatar
                     user={user}
-                    className="size-7 border border-input bg-accent text-xs text-accent-foreground"
+                    className="size-7 rounded-full border border-input bg-accent text-xs text-accent-foreground"
                   />
                   <span className="sr-only">{user.username}</span>
                 </button>

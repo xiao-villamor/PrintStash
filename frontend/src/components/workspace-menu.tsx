@@ -162,7 +162,7 @@ export function WorkspaceMenu({
           <UserAvatar
             user={{ id: userId, username, avatar_version: avatarVersion }}
             className={cn(
-              "border border-input bg-accent text-accent-foreground",
+              "rounded-full border border-input bg-accent text-accent-foreground",
               mobile ? "size-10 text-base" : "size-7 text-xs",
             )}
           />

@@ -18,6 +18,7 @@ export const ELSEWHERE = {
     "createAdminUser",
     "updateAdminUser",
     "resetAdminUserPassword",
+    "saveProfilePhoto",
     "deactivateAdminUser",
     "removeAdminUser",
     "createApiKey",
