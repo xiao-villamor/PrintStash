@@ -131,7 +131,6 @@ function HistoryPagination({
   );
 }
 
-/** What the row leaves out of one print: when, which revision, and whether it came out well. */
 function PrintJobDialog({
   job,
   printerId,

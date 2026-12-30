@@ -95,7 +95,6 @@ function Export({ cut }: { cut: ReportCut }) {
   );
 }
 
-/**
  * The applied report: the period and the report's actions, then the view that
  * the Costs tabs chose. Every view reads the same report, so moving between
  * them never asks for it again.
@@ -114,7 +113,6 @@ function Results({
   period: ReactNode;
   view: ReportView;
   gap: RecordGap | null;
-  /** Opens the records, all of them or only those that leave a gap. */
   onRecords: (gap: RecordGap | null) => void;
   indicator: string | null;
   onIndicator: (metric: ReportMessage) => void;
