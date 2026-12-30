@@ -1099,6 +1099,16 @@ describe("PrinterCard", () => {
     expect(screen.queryByText(/transport error/)).not.toBeInTheDocument();
   });
 
+  it.each(["HTTP 401: Unauthorized", "invalid access code"])(
+    "keeps the reason of an offline printer that refused its sign-in: %s",
+    (reason) => {
+      renderPrintersPage({ printers: [makePrinter({ status: "offline", last_error: reason })] });
+
+      expect(screen.getByText(new RegExp(reason))).toBeVisible();
+      expect(screen.queryByText(/PrintStash cannot reach it/)).not.toBeInTheDocument();
+    },
+  );
+
   it("opens the finished prints a printer page links to", () => {
     renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=queue&queue=recent" });
 

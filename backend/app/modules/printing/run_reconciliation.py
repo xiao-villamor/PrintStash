@@ -153,6 +153,7 @@ class RunMemory:
     active_jobs: dict[int, tuple[str, int]] = field(default_factory=dict)
     last_writes: dict[int, SyncWrite] = field(default_factory=dict)
     pauses_asked: dict[int, float] = field(default_factory=dict)
+    alone: dict[int, int] = field(default_factory=dict)
 
     def take_asked_pause(self, printer_id: int) -> bool:
         """Whether the pause just seen was pressed in PrintStash. It answers once."""
@@ -831,14 +832,18 @@ def _end_replaced_jobs(
     """Close what was open when the printer turned out to print ``job_id``.
 
     A printer prints one thing at a time. Unless its history can say how the
-    earlier print ended, nothing ever will.
+    earlier print ended, nothing ever will. One report may arrive out of order, so
+    the second one that names the print decides, once.
     """
     if (
         printer is None
         or not report.active
-        or memory.active_jobs.get(report.printer_id) == (report.filename, job_id)
-        or history_sync.can_tell(session, printer)
+        or memory.active_jobs.get(report.printer_id) != (report.filename, job_id)
+        or memory.alone.get(report.printer_id) == job_id
     ):
+        return
+    memory.alone[report.printer_id] = job_id
+    if history_sync.can_tell(session, printer):
         return
     replaced = [
         job.id

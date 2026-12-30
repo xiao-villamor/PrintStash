@@ -20,7 +20,7 @@ Editing a job a restore left on hold prepares it; it does not release it.
 from __future__ import annotations
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.db.models import (
     CompatibilityPolicy,
@@ -28,7 +28,10 @@ from app.db.models import (
     File,
     JobPriority,
     Printer,
+    PrinterPermission,
+    PrinterRole,
     PrinterStatus,
+    PrintJob,
     PrintJobFeedAssignment,
     PrintJobState,
     RestoreHoldReason,
@@ -38,7 +41,7 @@ from app.db.models import (
 )
 from app.modules.printing import fleet, printer_jobs, restored_jobs
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
-from tests.factories import build_model, build_printer
+from tests.factories import build_model, build_print_job, build_printer, build_user
 from tests.factories.printable import build_free_printer, build_printable
 from tests.integration.modules.printing.fleet.conftest import (
     evidence_for,
@@ -428,3 +431,68 @@ class TestRestoredJob:
         released = fleet.operator_decision(db_session, job.id, "release", operator)
 
         assert released.hold_reason is after_release
+
+
+class TestTurnAmongVisibleJobs:
+    """A person who sees some printers counts places among the jobs they see."""
+
+    @pytest.fixture
+    def lane(self, db_session: Session, artifact: File, grouped_printer: Printer):
+        """Two jobs of a hidden printer around each of the three that are seen."""
+        hidden = build_printer(db_session, name="Hidden", moonraker_url="http://hidden")
+        jobs = {}
+        for position, name in enumerate(("h1", "a", "h2", "b", "h3", "c", "h4"), 1):
+            printer = hidden if name.startswith("h") else grouped_printer
+            job = build_print_job(
+                db_session, artifact, printer=printer, queue_position=position
+            )
+            jobs[name] = job.id
+        return jobs
+
+    @pytest.fixture
+    def member(self, db_session: Session, grouped_printer: Printer) -> User:
+        user = build_user(db_session, "queue-member")
+        db_session.add(
+            PrinterPermission(
+                user_id=user.id, printer_id=grouped_printer.id, role=PrinterRole.PRINT
+            )
+        )
+        db_session.commit()
+        return user
+
+    @pytest.mark.parametrize(
+        ("moved", "place", "order"),
+        [
+            ("a", 2, "h1 h2 b a h3 c h4"),
+            ("a", 3, "h1 h2 b h3 c a h4"),
+            ("c", 2, "h1 a h2 c b h3 h4"),
+            ("c", 1, "h1 c a h2 b h3 h4"),
+            ("b", 2, "h1 a h2 b h3 c h4"),
+            ("b", 9, "h1 a h2 h3 c b h4"),
+        ],
+    )
+    def test_moves_past_the_jobs_it_was_moved_past(
+        self, db_session: Session, lane, member: User, moved, place, order
+    ) -> None:
+        fleet.update_queue_job(
+            db_session, lane[moved], QueueJobUpdate(queue_position=place), member
+        )
+
+        assert self._order(db_session, lane) == order
+
+    def test_an_administrator_counts_every_job(
+        self, db_session: Session, lane, operator: User
+    ) -> None:
+        operator.is_superuser = True
+
+        fleet.update_queue_job(
+            db_session, lane["c"], QueueJobUpdate(queue_position=2), operator
+        )
+
+        assert self._order(db_session, lane) == "h1 c a h2 b h3 h4"
+
+    @staticmethod
+    def _order(session: Session, lane: dict[str, int]) -> str:
+        names = {job_id: name for name, job_id in lane.items()}
+        ordered = session.exec(select(PrintJob.id).order_by(PrintJob.queue_position))
+        return " ".join(names[job_id] for job_id in ordered)

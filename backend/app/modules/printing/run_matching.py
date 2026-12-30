@@ -69,6 +69,7 @@ _UNFINISHED_JOB_STATES = (
 )
 
 _CANCEL_CARRIED_OUT_WITHIN = timedelta(minutes=10)
+_LATE_STATUS_WITHIN = timedelta(minutes=1)
 
 PendingStart = tuple[int, datetime]
 StartIntent = Callable[[PrintJob], bool]
@@ -948,8 +949,8 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
 
     A printer can go on printing for a while after PrintStash cancelled its run.
     Some printers count their runs from the beginning again, so later the same
-    number is another print. A Centauri Carbon gives every run an ID of its own,
-    and a status from before the end can arrive after it.
+    number is another print. A status of a Centauri Carbon from before the end can
+    arrive shortly after it. Later, the print whose job was closed goes on.
     """
     return (
         not report.active
@@ -957,6 +958,9 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
             report.provider is PrinterProvider.ELEGOO_CENTAURI
             and report.run.names(job)
             and job.error != PROVIDER_JOB_DISAPPEARED
+            and job.finished_at is not None
+            and ensure_utc(report.observed_at) - ensure_utc(job.finished_at)
+            < _LATE_STATUS_WITHIN
         )
         or confirms_cancelled_start(job, report)
         or (

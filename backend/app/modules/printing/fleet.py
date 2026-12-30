@@ -1438,8 +1438,15 @@ def update_queue_job(
         _settle_machine_confirmation(session, job, evidence)
     if payload.queue_position is not None:
         queued = _locked_queue_lane(locked, job)
-        index = min(payload.queue_position - 1, len(queued))
-        queued.insert(index, job)
+        turn = _turn_among(
+            queued,
+            job,
+            payload.queue_position,
+            None
+            if current_user.is_superuser
+            else printer_rbac.accessible_printer_ids(session, current_user),
+        )
+        queued.insert(turn, job)
         for position, row in enumerate(queued, start=1):
             row.queue_position = position
             row.updated_at = utcnow()
@@ -1522,6 +1529,31 @@ def _reschedule_batch(
         row.updated_by = current_user.id
         row.updated_at = utcnow()
         session.add(row)
+
+
+def _turn_among(
+    queued: list[PrintJob], job: PrintJob, position: int, seen_printers: set[int] | None
+) -> int:
+    """Where *job* goes for *position* to be its place among the jobs a person sees.
+
+    ``None`` sees every job. The others keep their turn: the job moves only past the
+    visible ones it was moved past.
+    """
+    seen = [
+        index
+        for index, row in enumerate(queued)
+        if seen_printers is None or row.printer_id in seen_printers
+    ]
+    now = sum(
+        (row.queue_position, row.created_at, row.id or 0)
+        < (job.queue_position, job.created_at, job.id or 0)
+        for row in queued
+    )
+    before = sum(index < now for index in seen)
+    place = min(position - 1, len(seen))
+    if place == before:
+        return now
+    return seen[place] if place < before else seen[place - 1] + 1
 
 
 def _locked_queue_lane(rows: list[PrintJob], job: PrintJob) -> list[PrintJob]:

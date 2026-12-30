@@ -685,6 +685,13 @@ function holdOf(printer: PrinterRead, row: FleetPrinterRow | undefined) {
   return routingHold(row ?? { drain_mode: printer.drain_mode });
 }
 
+const REFUSED_SIGN_IN =
+  /\b40[13]\b|unauthori[sz]ed|forbidden|password|access.code|api.key|credential|auth/i;
+
+function refusedSignIn(error: string): boolean {
+  return REFUSED_SIGN_IN.test(error);
+}
+
 function isReady(printer: PrinterRead, row: FleetPrinterRow | undefined) {
   return (
     liveStatus(printer, row) === "ready" &&
@@ -856,7 +863,7 @@ function FleetPrinterCard({
               )}
               {printer.last_error && (
                 <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>
-                  {status === "offline"
+                  {status === "offline" && !refusedSignIn(printer.last_error)
                     ? uiText("printers.cannotConnect")
                     : `${uiText("Connection issue: ")}${printer.last_error}`}
                 </p>

@@ -110,7 +110,7 @@ def can_tell(session: Session, printer: Printer) -> bool:
     if printer.provider not in history_providers():
         return False
     sync = session.get(PrinterHistorySync, printer.id)
-    return sync is None or sync.attempted_at is None or _answered(sync)
+    return sync is None or _answered(sync) or sync.last_error != _NO_HISTORY
 
 
 def _answered(sync: PrinterHistorySync) -> bool:
