@@ -165,9 +165,8 @@ from .identity import (
 from .identity import (
     ShareLink as ShareLink,
 )
-from .identity import (
-    User as User,
-)
+from .identity import User as User
+from .identity import UserAvatar as UserAvatar
 from .identity import WebSocketTicket as WebSocketTicket
 from .inference import EmbeddingSpace as EmbeddingSpace
 from .inference import IndexGeneration as IndexGeneration

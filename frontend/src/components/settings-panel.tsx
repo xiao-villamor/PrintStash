@@ -24,6 +24,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  UserRound,
   Users,
 } from "lucide-react";
 import { AiSearchSettings } from "@/components/ai-search-settings";
@@ -52,6 +53,7 @@ import { RemoteStorageSettings } from "@/components/settings/remote-storage-sett
 import { StorageSettings } from "@/components/settings/storage-settings";
 import { SystemReadErrors } from "@/components/settings/system-read-errors";
 import { TrashSettings } from "@/components/settings/trash-settings";
+import { ProfileSettings } from "@/components/settings/profile-settings";
 import { UsersSettings } from "@/components/settings/users-settings";
 import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { useBackupArchives } from "@/components/settings/use-backup-archives";
@@ -93,6 +95,7 @@ const SECTION_ICONS = {
   backup: Database,
   "remote-storage": Cloud,
   maintenance: HeartPulse,
+  profile: UserRound,
   access: Users,
   api: KeyRound,
   sso: ShieldCheck,
@@ -118,6 +121,7 @@ const SECTION_KEYWORDS = {
   backup: "settings.keywords.backup",
   "remote-storage": "settings.keywords.remoteStorage",
   maintenance: "settings.keywords.maintenance",
+  profile: "settings.keywords.profile",
   access: "settings.keywords.access",
   api: "settings.keywords.api",
   sso: "settings.keywords.sso",
@@ -139,7 +143,7 @@ const SECTION_KEYWORDS = {
 
 const SETTINGS_GROUPS: { labelKey: MessageKey; ids: ListedSection[] }[] = [
   { labelKey: "Vault", ids: ["overview", "storage", "backup", "remote-storage", "maintenance"] },
-  { labelKey: "Access", ids: ["access", "api", "sso"] },
+  { labelKey: "Access", ids: ["profile", "access", "api", "sso"] },
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search"] },
   {
     labelKey: "Integrations",
@@ -159,6 +163,7 @@ const CONFIGURED: readonly SettingsSection[] = [
 
 const SETTINGS_SUBTITLES = {
   overview: "settings.subtitle.overview",
+  profile: "settings.subtitle.profile",
   access: "settings.subtitle.access",
   api: "settings.subtitle.api",
   storage: "settings.subtitle.storage",
@@ -386,7 +391,7 @@ function SettingsSections() {
               account={
                 user
                   ? {
-                      name: user.username,
+                      user,
                       role: user.is_superuser ? uiText("Administrator") : uiText("Member"),
                     }
                   : undefined
@@ -405,6 +410,9 @@ function SettingsSections() {
               archives={archives}
               onOpenSection={changeSection}
             />
+            {user && activeSection === "profile" && (
+              <ProfileSettings key={`profile-${user.id}`} user={user} />
+            )}
             {superuser && (
               <UsersSettings
                 active={activeSection === "access"}

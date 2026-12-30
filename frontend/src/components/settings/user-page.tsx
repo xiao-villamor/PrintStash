@@ -2,7 +2,8 @@ import { ChevronLeft, ShieldCheck } from "lucide-react";
 import type { UserDirectory } from "@/components/settings/use-user-administration";
 import { UserCollectionsCard } from "@/components/settings/user-collections-card";
 import { UserMenu } from "@/components/settings/user-dialogs";
-import { UserAvatar, UserStatus } from "@/components/settings/user-identity";
+import { UserAvatar } from "@/components/user-avatar";
+import { UserStatus } from "@/components/settings/user-identity";
 import { UserPrintersCard } from "@/components/settings/user-printers-card";
 import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,7 @@ function Person({ person, accounts }: { person: UserRead; accounts: UserDirector
   return (
     <>
       <div className="flex flex-wrap items-center gap-4">
-        <UserAvatar name={person.username} large />
+        <UserAvatar user={person} className="size-12 text-lg" />
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold tracking-tight wrap-anywhere">{person.username}</h2>
           <div className="flex flex-wrap items-center gap-x-3 text-sm">

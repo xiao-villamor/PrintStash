@@ -22,6 +22,7 @@ export interface UserRead {
   is_superuser: boolean;
   is_active: boolean;
   oidc_managed?: boolean;
+  avatar_version?: string | null;
   created_at: string;
   updated_at: string;
 }

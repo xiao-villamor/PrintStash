@@ -52,6 +52,7 @@ class UserRead(BaseModel):
     is_superuser: bool
     is_active: bool
     oidc_managed: bool = False
+    avatar_version: str | None = None
     created_at: UtcInstant
     updated_at: UtcInstant
 

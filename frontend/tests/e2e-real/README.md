@@ -401,7 +401,11 @@ or remote file.
 
 `collection-sharing.spec.ts` shares a Collection, asks for two copies from a browser
 without an account, accepts them into the print queue and marks them ready. A second
-case revokes the link while the visitor is on the page.
+case opens a Model, returns to the Collection and revokes the link while the visitor is on the page.
+
+`avatar.spec.ts` adds, changes and removes a member’s profile photo. It checks
+that a rejected upload preserves the current photo and that the administrator
+sees changes in Users after reload.
 
 Dropdown placement covers Statistics customization at phone width, an open-menu
 resize, a short viewport, and member Model actions. Checkbox choices survive a

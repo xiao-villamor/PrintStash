@@ -9,6 +9,7 @@ from app.api.v1 import (
     artifact_uploads,
     attempt_receipts,
     auth,
+    avatars,
     backup,
     bed_labels,
     config,
@@ -91,6 +92,7 @@ api_router.include_router(vault_migration.router)
 api_router.include_router(storage_connections.router)
 api_router.include_router(system.router)
 api_router.include_router(auth.router)
+api_router.include_router(avatars.router)
 api_router.include_router(provider_connections.router)
 api_router.include_router(provider_connections.pairing_router)
 api_router.include_router(admin.router)

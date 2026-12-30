@@ -6,6 +6,7 @@ export const SETTINGS_SECTION_LABELS = {
   backup: "settings.backup",
   "remote-storage": "settings.remoteStorage",
   maintenance: "settings.maintenance",
+  profile: "settings.profile",
   access: "settings.access",
   api: "settings.api",
   sso: "settings.sso",

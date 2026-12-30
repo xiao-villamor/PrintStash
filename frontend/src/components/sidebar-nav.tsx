@@ -1,5 +1,6 @@
 "use client";
 
+import { UserAvatar } from "@/components/user-avatar";
 import {
   BarChart3,
   Bookmark,
@@ -317,10 +318,11 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
                   onClick={() => setAccountOpen((open) => !open)}
                   className="mt-1 flex h-10 w-10 items-center justify-center rounded-md hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full border border-input bg-accent text-xs font-semibold text-accent-foreground">
-                    {user.username.charAt(0).toUpperCase()}
-                    <span className="sr-only">{user.username}</span>
-                  </span>
+                  <UserAvatar
+                    user={user}
+                    className="size-7 border border-input bg-accent text-xs text-accent-foreground"
+                  />
+                  <span className="sr-only">{user.username}</span>
                 </button>
               }
             >
@@ -328,6 +330,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
                 pathname={pathname}
                 username={user.username}
                 userId={user.id}
+                avatarVersion={user.avatar_version}
                 printersInQuickAccess
                 isAdmin={user.is_superuser}
                 onNavigate={() => setAccountOpen(false)}
