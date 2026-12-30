@@ -22,6 +22,7 @@
     "app/api/v1/artifact_cache.py",
     "app/api/v1/artifact_uploads.py",
     "app/api/v1/attempt_receipts.py",
+    "app/api/v1/avatars.py",
     "app/api/v1/backup.py",
     "app/api/v1/captions.py",
     "app/api/v1/config.py",
