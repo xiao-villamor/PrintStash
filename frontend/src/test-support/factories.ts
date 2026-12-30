@@ -332,6 +332,7 @@ export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
     file_id: 1,
     model_id: 1,
     display_name: override?.remote_filename ?? "bracket.gcode",
+    model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
     progress: 0,

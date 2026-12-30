@@ -200,10 +200,10 @@
   width: 100%;
   min-height: 32px;
   resize: vertical;
-  border: 1px solid var(--input);
+  border: 1px solid var(--field-edge);
   border-radius: var(--radius);
   padding: 6px 8px;
-  background: var(--card);
+  background: var(--field-surface);
   font-size: 13px;
   line-height: 1.45;
 }

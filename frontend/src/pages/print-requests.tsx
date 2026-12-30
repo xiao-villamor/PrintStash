@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { ChevronRight, MessageSquareText } from "lucide-react";
+import { ChevronRight, ClipboardList } from "lucide-react";
 
 import { PreparePrintRequest } from "@/components/print-requests/prepare-print-request";
 import { PrintRequestDetail } from "@/components/print-requests/request-detail";
@@ -85,7 +85,7 @@ export default function PrintRequestsPage() {
           </ul>
         ) : items ? (
           <EmptyState
-            icon={MessageSquareText}
+            icon={ClipboardList}
             title={uiText(address.status ? "requests.emptyFilter" : "requests.empty")}
             description={address.status ? undefined : uiText("requests.emptyHelp")}
             action={

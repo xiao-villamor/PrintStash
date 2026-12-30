@@ -122,7 +122,7 @@ function PlanApproval({
         <label htmlFor="cleanup-approval-code" className="block text-field font-medium">
           {uiText("Cleanup approval code")}
         </label>
-        <code className="block break-all rounded-md border border-border bg-field-surface px-3 py-2 text-xs">
+        <code className="block break-all rounded-md border border-border bg-card px-3 py-2 text-xs">
           {gcPlan.digest}
         </code>
         <p className="text-sm text-muted-foreground">

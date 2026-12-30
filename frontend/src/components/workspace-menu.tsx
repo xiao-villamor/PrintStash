@@ -8,7 +8,7 @@ import {
   ArrowUpRight,
   Layers,
   LogOut,
-  MessageSquareText,
+  ClipboardList,
   Monitor,
   Moon,
   Sun,
@@ -69,7 +69,7 @@ export function WorkspaceMenu({
   const statistics = { href: "/statistics", text: t("nav.statistics"), icon: BarChart3 };
   const guide = { href: "/getting-started", text: t("nav.gettingStarted"), icon: Compass };
   const settings = { href: "/settings", text: t("nav.settings"), icon: Settings };
-  const requests = { href: "/requests", text: t("requests.title"), icon: MessageSquareText };
+  const requests = { href: "/requests", text: t("requests.title"), icon: ClipboardList };
   const { data: received } = usePrintRequestSummary(mobile);
   const materials = { href: "/materials", text: t("nav.materials"), icon: FilamentSpool };
   const items = mobile
