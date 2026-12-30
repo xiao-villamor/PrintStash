@@ -95,10 +95,6 @@ function Export({ cut }: { cut: ReportCut }) {
   );
 }
 
- * The applied report: the period and the report's actions, then the view that
- * the Costs tabs chose. Every view reads the same report, so moving between
- * them never asks for it again.
- */
 function Results({
   filters,
   period,
