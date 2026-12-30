@@ -16,6 +16,7 @@ from printstash_core.printers import (
     CrealityLanConfig,
     PrinterSnapshot,
     ProviderError,
+    RunOutcome,
     creality_lan,
 )
 from printstash_core.printers.creality_lan import CrealityLanClient
@@ -439,6 +440,110 @@ class TestCrealityLan:
             server.stop()
 
         assert (states[-1], device.connections) == ("standby", 1)
+
+
+@pytest.mark.asyncio
+class TestCrealityHistory:
+    @asynccontextmanager
+    async def watched(
+        self, *, trace: str = "k2-plus"
+    ) -> AsyncGenerator[tuple[CrealityLanClient, CrealityDevice]]:
+        """A printer whose live monitor is connected and must stay so."""
+        emulator, device = create_app(trace)
+        server = start_server(emulator)
+        client = CrealityLanClient(f"ws://127.0.0.1:{server.port}", timeout=5)
+        stop = asyncio.Event()
+        states: list[str | None] = []
+
+        async def receive(snapshot: PrinterSnapshot) -> None:
+            states.append(snapshot.state)
+
+        monitor = asyncio.create_task(
+            client.subscribe_snapshots(receive, stop_event=stop)
+        )
+        try:
+            async with asyncio.timeout(20):
+                while not states:
+                    await asyncio.sleep(0.01)
+                yield client, device
+                device.frames = [*device.frames, {"state": 9}]
+                device.position = len(device.frames) - 1
+                while states[-1] != "busy":
+                    assert not monitor.done()
+                    await asyncio.sleep(0.01)
+            stop.set()
+            await monitor
+        finally:
+            monitor.cancel()
+            server.stop()
+
+    async def test_reads_the_prints_that_ended(self):
+        async with self.watched() as (client, device):
+            device.load_history()
+
+            page = await client.print_history(since=None, limit=10)
+
+        assert page.complete
+        assert [
+            (run.filename, run.outcome, run.total_duration_s, run.filament_used_mm)
+            for run in page.runs
+        ] == [
+            ("bracket.gcode", RunOutcome.COMPLETED, 5400, 8120.5),
+            ("clip.gcode", RunOutcome.FAILED, 240, 310.25),
+        ]
+        assert device.connections == 2
+
+    async def test_a_large_history_keeps_the_monitor_connected(self):
+        async with self.watched() as (client, device):
+            device.history = [
+                {
+                    "id": started,
+                    "filename": f"{ROOT}/{started:0200}.gcode",
+                    "starttime": started,
+                    "usagetime": 60,
+                    "usagematerial": 100.5,
+                    "printfinish": 1,
+                }
+                for started in range(1700020000, 1700000000, -1)
+            ]
+
+            page = await client.print_history(since=None, limit=100)
+
+        assert (len(page.runs), page.complete) == (100, False)
+
+    async def test_a_broken_history_keeps_the_monitor_connected(self):
+        async with self.watched() as (client, device):
+            asking = asyncio.create_task(client.print_history(since=None, limit=10))
+            while not device.history_requests:
+                await asyncio.sleep(0.01)
+            device.broadcasts.append('{"historyList": [{"id": 17')
+
+            with pytest.raises(ProviderError) as error:
+                await asking
+
+        assert error.value.code == "provider_invalid_response"
+
+    async def test_an_unanswered_request_keeps_the_monitor_connected(self):
+        async with self.watched() as (client, device):
+            assert isinstance(client.config, CrealityLanConfig)
+            url = client.config.base_url
+            impatient = CrealityLanClient(url, timeout=0.5)
+            with pytest.raises(ProviderError) as error:
+                await impatient.print_history(since=None, limit=10)
+
+        assert error.value.code == "provider_history_unanswered"
+        assert device.history_requests == 1
+
+    async def test_asks_nothing_during_a_print(self):
+        async with self.watched(trace="finish") as (client, device):
+            device.load_history()
+            with pytest.raises(ProviderError) as error:
+                await client.print_history(since=None, limit=10)
+            while device.advance():
+                pass
+
+        assert error.value.code == "provider_busy"
+        assert device.history_requests == 0
 
 
 @asynccontextmanager

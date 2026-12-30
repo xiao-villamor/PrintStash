@@ -11551,6 +11551,44 @@
         "title": "DesignVersionUpdate",
         "type": "object"
       },
+      "DetectorModelRead": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "kind": {
+            "const": "model",
+            "default": "model",
+            "title": "Kind",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "problem",
+          "checked_at"
+        ],
+        "title": "DetectorModelRead",
+        "type": "object"
+      },
       "DetectorOutcome": {
         "enum": [
           "ran",
@@ -11568,7 +11606,10 @@
           "timeout",
           "unauthorized",
           "photo_unreachable",
-          "unexpected_answer"
+          "unexpected_answer",
+          "model_missing",
+          "model_failed",
+          "out_of_memory"
         ],
         "title": "DetectorProblem",
         "type": "string"
@@ -11615,6 +11656,59 @@
         ],
         "title": "DetectorReason",
         "type": "string"
+      },
+      "DetectorServerRead": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "has_access_token": {
+            "title": "Has Access Token",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "server",
+            "default": "server",
+            "title": "Kind",
+            "type": "string"
+          },
+          "photo_base_url": {
+            "title": "Photo Base Url",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectorProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "problem",
+          "checked_at",
+          "url",
+          "photo_base_url",
+          "has_access_token"
+        ],
+        "title": "DetectorServerRead",
+        "type": "object"
       },
       "DeviceInfo": {
         "additionalProperties": false,
@@ -14322,59 +14416,38 @@
         "title": "FailureCausesPanel",
         "type": "object"
       },
-      "FailureDetectorRead": {
+      "FailureDetectorState": {
+        "description": "``model`` is null where PrintStash cannot run one, as in the lite image.",
         "properties": {
-          "checked_at": {
+          "detector": {
             "anyOf": [
               {
-                "format": "date-time",
-                "type": "string"
+                "discriminator": {
+                  "mapping": {
+                    "model": "#/components/schemas/DetectorModelRead",
+                    "server": "#/components/schemas/DetectorServerRead"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DetectorServerRead"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DetectorModelRead"
+                  }
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Checked At"
+            "title": "Detector"
           },
-          "has_access_token": {
-            "title": "Has Access Token",
-            "type": "boolean"
-          },
-          "photo_base_url": {
-            "title": "Photo Base Url",
-            "type": "string"
-          },
-          "problem": {
+          "model": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DetectorProblem"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "photo_base_url",
-          "has_access_token",
-          "problem",
-          "checked_at"
-        ],
-        "title": "FailureDetectorRead",
-        "type": "object"
-      },
-      "FailureDetectorState": {
-        "properties": {
-          "detector": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FailureDetectorRead"
+                "$ref": "#/components/schemas/FailureModelRead"
               },
               {
                 "type": "null"
@@ -14395,6 +14468,7 @@
         },
         "required": [
           "detector",
+          "model",
           "public_url"
         ],
         "title": "FailureDetectorState",
@@ -14471,6 +14545,51 @@
           "failure_domain"
         ],
         "title": "FailureDomainDeclarationInput",
+        "type": "object"
+      },
+      "FailureModelRead": {
+        "description": "Obico's model: where it comes from, and its last installation if unfinished.",
+        "properties": {
+          "installation": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "failed": "#/components/schemas/ModelInstallFailed",
+                    "installing": "#/components/schemas/ModelInstalling"
+                  },
+                  "propertyName": "state"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelInstalling"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ModelInstallFailed"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "size_bytes",
+          "source_url",
+          "installation"
+        ],
+        "title": "FailureModelRead",
         "type": "object"
       },
       "FailureSensitivity": {
@@ -18856,6 +18975,7 @@
           "printing.dispatch",
           "printing.history_sync",
           "printing.failure_watch",
+          "printing.failure_model",
           "printing.energy_retention",
           "printing.energy",
           "printing.settle",
@@ -25639,6 +25759,61 @@
           }
         },
         "title": "ModelFilters",
+        "type": "object"
+      },
+      "ModelInstallFailed": {
+        "properties": {
+          "problem": {
+            "$ref": "#/components/schemas/ModelInstallProblem"
+          },
+          "state": {
+            "const": "failed",
+            "default": "failed",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "problem"
+        ],
+        "title": "ModelInstallFailed",
+        "type": "object"
+      },
+      "ModelInstallProblem": {
+        "description": "Why the model could not be installed.",
+        "enum": [
+          "no_space",
+          "download_failed",
+          "wrong_file",
+          "does_not_run",
+          "interrupted"
+        ],
+        "title": "ModelInstallProblem",
+        "type": "string"
+      },
+      "ModelInstalling": {
+        "description": "``progress`` is the part downloaded, from 0 to 1.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "state": {
+            "const": "installing",
+            "default": "installing",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "progress"
+        ],
+        "title": "ModelInstalling",
         "type": "object"
       },
       "ModelLibrarySourceRead": {
@@ -41742,6 +41917,25 @@
         "title": "SetupCheckResponse",
         "type": "object"
       },
+      "SetupFailureModel": {
+        "description": "What the wizard says before it offers to download the detection model.",
+        "properties": {
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "size_bytes",
+          "source_url"
+        ],
+        "title": "SetupFailureModel",
+        "type": "object"
+      },
       "SetupPreviewAppearance": {
         "additionalProperties": false,
         "properties": {
@@ -42017,6 +42211,11 @@
             "minLength": 3,
             "title": "Username",
             "type": "string"
+          },
+          "watch_prints": {
+            "default": false,
+            "title": "Watch Prints",
+            "type": "boolean"
           }
         },
         "required": [
@@ -42289,6 +42488,16 @@
               }
             ],
             "title": "Default Thumb Dir"
+          },
+          "failure_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupFailureModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "observed_host": {
             "anyOf": [
@@ -62673,6 +62882,33 @@
           }
         ],
         "summary": "Save Failure Detector",
+        "tags": [
+          "failure alerts"
+        ]
+      }
+    },
+    "/api/v1/failure-detector/model": {
+      "post": {
+        "description": "Download Obico's model and watch with it once it is installed.",
+        "operationId": "install_failure_model_api_v1_failure_detector_model_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureDetectorState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Install Failure Model",
         "tags": [
           "failure alerts"
         ]

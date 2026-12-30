@@ -168,6 +168,12 @@ describe("PrintHistorySection", () => {
     expect(screen.getByText(label)).toBeVisible();
   });
 
+  it("says that a bare number is the error the printer gave", () => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", error: "1299" })] });
+
+    expect(screen.getByText("Druckerfehler 1299")).toBeVisible();
+  });
+
   it.each([
     { source: "manual" as const, error: "operator_marked_failed" },
     { source: "printer" as const, error: "Open" },

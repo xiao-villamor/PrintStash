@@ -34,6 +34,7 @@ from app.db.models import (
     Printer,
     PrinterDispatchGrant,
     PrinterFile,
+    PrinterHistorySync,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterMaterialSlot,
@@ -44,6 +45,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.modules.printing import native_dispatch
 from tests.factories._support import nth, reject_aliases, save
 
@@ -268,6 +270,20 @@ def build_printer_file(
             **overrides,
         ),
     )
+
+
+def build_history_sync(
+    session: Session, printer: Printer, **overrides: Any
+) -> PrinterHistorySync:
+    """How far the history of *printer* was read: to its end just now, by default.
+
+    That is what PrintStash has of a printer it keeps watching. Without the row the
+    printer is one PrintStash has never read.
+    """
+    now = utcnow()
+    for field in ("requested_at", "attempted_at", "synced_at"):
+        overrides.setdefault(field, now)
+    return save(session, PrinterHistorySync(printer_id=stored_id(printer), **overrides))
 
 
 def print_job_config(

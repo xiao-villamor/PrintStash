@@ -15,13 +15,16 @@ import { Input } from "@/components/ui/input";
 import { PasswordToggle } from "@/components/ui/password-toggle";
 import {
   testFailureDetector,
+  type DetectorServer,
   type FailureDetector,
   type FailureDetectorDraft,
   type FailureDetectorState,
 } from "@/lib/api/failure-alerts";
 import { userMessage } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
+import { FailureModelSettings } from "./model-settings";
 import { failureDetectorOptions, useFailureDetectorCommands } from "./queries";
+import { useFailureModelText, type FailureModelText } from "./text";
 
 const GUIDE = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/failure-alerts.md";
 
@@ -61,26 +64,103 @@ export function FailureDetectorSettings() {
           <span role="alert">{userMessage(query.error)}</span>
         </SettingsEmptyRow>
       )}
-      {query.data && (
-        <>
-          {query.data.detector && <DetectorHealth detector={query.data.detector} />}
-          <DetectorForm key={query.data.detector?.url ?? ""} state={query.data} />
-        </>
-      )}
+      {query.data && <Detector state={query.data} />}
     </SettingsCard>
   );
 }
 
-function DetectorHealth({ detector: { problem, checked_at } }: { detector: FailureDetector }) {
+function Detector({ state }: { state: FailureDetectorState }) {
   const { t } = useI18n();
+  const text = useFailureModelText();
+  const [wantsServer, setWantsServer] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const { remove } = useFailureDetectorCommands();
+  const { detector, model, public_url } = state;
+  const server = detector?.kind === "server" ? detector : null;
+  const installed = detector?.kind === "model";
+
+  if (!text) {
+    return (
+      <p role="status" className="py-3.5 text-sm text-muted-foreground">
+        {t("Loading…")}
+      </p>
+    );
+  }
+  const form = (
+    <DetectorForm
+      key={server?.url ?? ""}
+      server={server}
+      publicUrl={public_url}
+      note={installed ? text("replacesModel") : undefined}
+      onSaved={() => setWantsServer(false)}
+      onCancel={model && !server ? () => setWantsServer(false) : undefined}
+      onRemove={() => setRemoving(true)}
+    />
+  );
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border py-3.5">
+    <div className="divide-y divide-border">
+      {detector && <DetectorHealth detector={detector} text={text} />}
+      {server && form}
+      {model && (
+        <FailureModelSettings
+          model={model}
+          text={text}
+          installed={installed}
+          replacesServer={server !== null}
+          onRemove={() => setRemoving(true)}
+        />
+      )}
+      {!server && (wantsServer || !model) && form}
+      {model && !server && !wantsServer && (
+        <SettingsEmptyRow
+          action={
+            <Button size="sm" variant="outline" onClick={() => setWantsServer(true)}>
+              {text("useServer")}
+            </Button>
+          }
+        >
+          {text("ownServer")}
+        </SettingsEmptyRow>
+      )}
+      {remove.error && (
+        <SettingsNotice role="alert" tone="danger" title={userMessage(remove.error)} />
+      )}
+      {removing && (
+        <ConfirmModal
+          open
+          title={t("failureAlerts.removeTitle")}
+          description={t("failureAlerts.removeHelp")}
+          confirmLabel={t("Remove")}
+          busy={remove.isPending}
+          onClose={() => setRemoving(false)}
+          onConfirm={() => remove.mutate(undefined, { onSettled: () => setRemoving(false) })}
+        />
+      )}
+    </div>
+  );
+}
+
+function problemText(
+  detector: FailureDetector,
+  t: ReturnType<typeof useI18n>["t"],
+  text: FailureModelText,
+) {
+  if (detector.problem === null) return null;
+  return detector.kind === "server"
+    ? t(`failureAlerts.problem.${detector.problem}`)
+    : text(`problem.${detector.problem}`);
+}
+
+function DetectorHealth({ detector, text }: { detector: FailureDetector; text: FailureModelText }) {
+  const { t } = useI18n();
+  const { checked_at } = detector;
+  const problem = problemText(detector, t, text);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3.5">
       <SettingsStatus
         tone={problem !== null ? "danger" : checked_at !== null ? "success" : "waiting"}
       >
-        {problem !== null
-          ? t(`failureAlerts.problem.${problem}`)
-          : t(checked_at !== null ? "failureAlerts.working" : "failureAlerts.unused")}
+        {problem ?? t(checked_at !== null ? "failureAlerts.working" : "failureAlerts.unused")}
       </SettingsStatus>
       {checked_at !== null && (
         <span className="text-xs text-muted-foreground">
@@ -91,20 +171,33 @@ function DetectorHealth({ detector: { problem, checked_at } }: { detector: Failu
   );
 }
 
-function DetectorForm({ state: { detector, public_url } }: { state: FailureDetectorState }) {
+function DetectorForm({
+  server,
+  publicUrl,
+  note,
+  onSaved,
+  onCancel,
+  onRemove,
+}: {
+  server: DetectorServer | null;
+  publicUrl: string | null;
+  note: string | undefined;
+  onSaved: () => void;
+  onCancel: (() => void) | undefined;
+  onRemove: () => void;
+}) {
   const { t } = useI18n();
   const id = useId();
-  const [url, setUrl] = useState(detector?.url ?? "");
+  const [url, setUrl] = useState(server?.url ?? "");
   const [token, setToken] = useState("");
   const [photoUrl, setPhotoUrl] = useState(
-    detector?.photo_base_url ?? public_url ?? window.location.origin,
+    server?.photo_base_url ?? publicUrl ?? window.location.origin,
   );
-  const [removing, setRemoving] = useState(false);
-  const { save, remove } = useFailureDetectorCommands();
+  const { save } = useFailureDetectorCommands();
   const test = useMutation({ mutationFn: testFailureDetector, gcTime: 0 });
-  const busy = save.isPending || test.isPending || remove.isPending;
-  const keepsToken = detector?.has_access_token === true && url.trim() === detector.url;
-  const losesToken = detector?.has_access_token === true && !keepsToken && token === "";
+  const busy = save.isPending || test.isPending;
+  const keepsToken = server?.has_access_token === true && url.trim() === server.url;
+  const losesToken = server?.has_access_token === true && !keepsToken && token === "";
   const complete = url.trim() !== "" && photoUrl.trim() !== "";
 
   const draft: FailureDetectorDraft = { url: url.trim(), photo_base_url: photoUrl.trim() };
@@ -124,6 +217,7 @@ function DetectorForm({ state: { detector, public_url } }: { state: FailureDetec
       onSuccess: () => {
         setToken("");
         save.reset();
+        onSaved();
       },
     });
   }
@@ -176,23 +270,29 @@ function DetectorForm({ state: { detector, public_url } }: { state: FailureDetec
           )}
         />
       )}
-      {[test.error, save.error, remove.error].map(
+      {[test.error, save.error].map(
         (error, index) =>
           error && (
             <SettingsNotice key={index} role="alert" tone="danger" title={userMessage(error)} />
           ),
       )}
+      {note && <p className="text-xs text-muted-foreground">{note}</p>}
       <div className="settings-card-foot">
-        {detector && (
+        {server && (
           <Button
             type="button"
             size="sm"
             variant="danger"
             className="mr-auto"
             disabled={busy}
-            onClick={() => setRemoving(true)}
+            onClick={onRemove}
           >
             {t("Remove")}
+          </Button>
+        )}
+        {onCancel && (
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+            {t("Cancel")}
           </Button>
         )}
         <Button
@@ -209,17 +309,6 @@ function DetectorForm({ state: { detector, public_url } }: { state: FailureDetec
           {t("Save")}
         </Button>
       </div>
-      {removing && (
-        <ConfirmModal
-          open
-          title={t("failureAlerts.removeTitle")}
-          description={t("failureAlerts.removeHelp")}
-          confirmLabel={t("Remove")}
-          busy={remove.isPending}
-          onClose={() => setRemoving(false)}
-          onConfirm={() => remove.mutate(undefined, { onSettled: () => setRemoving(false) })}
-        />
-      )}
     </form>
   );
 }

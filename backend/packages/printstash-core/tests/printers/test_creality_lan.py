@@ -10,6 +10,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +19,9 @@ from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
 
 from printstash_core.printers import creality_lan
-from printstash_core.printers.contracts import PrinterClient
+from printstash_core.printers.contracts import PrinterClient, PrintHistoryClient
 from printstash_core.printers.creality_lan import CrealityLanClient
+from printstash_core.printers.history import ProviderRun, RunOutcome
 from printstash_core.printers.models import (
     Capability,
     CrealityLanConfig,
@@ -133,7 +135,10 @@ class TestCrealityLan:
     async def test_reads_stock_status(self, model: str) -> None:
         printer = client({**PRINTING, "model": model, "ipaddr": "private"})
         assert isinstance(printer, PrinterClient)
-        assert printer.capabilities.supported == {Capability.LIVE_STATUS}
+        assert printer.capabilities.supported == {
+            Capability.LIVE_STATUS,
+            Capability.PRINT_HISTORY,
+        }
 
         snapshot = await printer.query_snapshot()
 
@@ -874,6 +879,10 @@ class TestStartListedFile:
             pytest.param([{"state": 0}, HEARTBEAT, LISTED], id="heartbeat"),
             pytest.param([HEARTBEAT, {"state": 0}, "ok", LISTED], id="acknowledgement"),
             pytest.param([{"state": 0, "cfsConnect": 0}, LISTED], id="no-cfs"),
+            pytest.param(
+                [{"state": 0}, '{"historyList": [{"id": 17', LISTED],
+                id="broken-history",
+            ),
         ],
     )
     async def test_starts_once_through_other_messages(self, start, frames) -> None:
@@ -1072,3 +1081,250 @@ class TestCrealityModelCode:
             await client(OSError()).model_code()
 
         assert caught.value.code == "provider_transport_error"
+
+
+STARTED = 1700100000
+IDLE = {"state": 0, "printFileName": "", "printId": ""}
+
+
+def row(**changes: object) -> dict[str, object]:
+    """One ended print with the fields a stock printer keeps about it."""
+    return {
+        "id": STARTED,
+        "filename": f"{ROOT}/bracket.gcode",
+        "size": 204800,
+        "ctime": STARTED - 60,
+        "starttime": STARTED,
+        "startway": 1,
+        "usagetime": 5400,
+        "usagematerial": 8120.5,
+        "printfinish": 1,
+        "thumbnail": f"/usr/data/creality/userdata/history/humbnail/{STARTED}.png",
+        "filemd5": "0" * 32,
+        **changes,
+    }
+
+
+def history(*rows: object) -> dict[str, object]:
+    return {"totalJob": len(rows), "historyList": list(rows)}
+
+
+def at(second: int) -> datetime:
+    return datetime.fromtimestamp(second, UTC)
+
+
+@pytest.mark.asyncio
+class TestCrealityHistory:
+    async def test_reads_a_finished_print(self) -> None:
+        device = Socket(IDLE, history(row()))
+        printer = CrealityLanClient(URL, websocket_connector=device.connect)
+        assert isinstance(printer, PrintHistoryClient)
+
+        page = await printer.print_history(since=None, limit=10)
+
+        assert page.complete
+        assert page.runs == (
+            ProviderRun(
+                filename="bracket.gcode",
+                started_at=at(STARTED),
+                finished_at=at(STARTED + 5400),
+                outcome=RunOutcome.COMPLETED,
+                status="1",
+                total_duration_s=5400,
+                filament_used_mm=8120.5,
+            ),
+        )
+        assert device.commands == [{"method": "get", "params": {"reqHistory": 1}}]
+
+    async def test_reads_a_stopped_print_as_failed(self) -> None:
+        page = await client(
+            IDLE, history(row(printfinish=0, usagetime=240))
+        ).print_history(since=None, limit=10)
+
+        (run,) = page.runs
+        assert (run.outcome, run.status) == (RunOutcome.FAILED, "0")
+        assert run.total_duration_s == 240
+
+    async def test_reads_numbers_sent_as_text(self) -> None:
+        texts = {
+            "starttime": str(STARTED),
+            "usagetime": "5400",
+            "usagematerial": "8120.500000",
+            "printfinish": "1",
+        }
+
+        page = await client(IDLE, history(row(**texts))).print_history(
+            since=None, limit=10
+        )
+
+        (run,) = page.runs
+        assert (run.started_at, run.outcome) == (at(STARTED), RunOutcome.COMPLETED)
+        assert (run.total_duration_s, run.filament_used_mm) == (5400, 8120.5)
+
+    @pytest.mark.parametrize("length", [-1, None, "n/a"])
+    async def test_leaves_an_unreadable_length_unknown(self, length) -> None:
+        page = await client(IDLE, history(row(usagematerial=length))).print_history(
+            since=None, limit=10
+        )
+
+        assert [run.filament_used_mm for run in page.runs] == [None]
+
+    @pytest.mark.parametrize(
+        "unknown",
+        [
+            pytest.param(row(usagetime=0, printfinish=0), id="end-never-recorded"),
+            pytest.param(row(usagetime=0), id="result-without-time"),
+            pytest.param(row(usagetime=None), id="no-time"),
+            pytest.param(row(usagetime=-5), id="negative-time"),
+            pytest.param(row(printfinish=2), id="unknown-result"),
+            pytest.param(row(printfinish=None), id="no-result"),
+            pytest.param(row(printfinish=True), id="result-of-another-type"),
+            pytest.param(row(starttime=0), id="clock-never-set"),
+            pytest.param(row(starttime=None), id="no-start"),
+            pytest.param(row(starttime="2026-01-01 10:00"), id="start-without-zone"),
+            pytest.param(row(starttime=10**15), id="start-out-of-range"),
+            pytest.param(row(filename=""), id="no-file"),
+            pytest.param(row(filename=f"{ROOT}/../passwd"), id="unsafe-file"),
+            pytest.param("bracket.gcode", id="not-a-record"),
+        ],
+    )
+    async def test_passes_over_a_print_it_cannot_tell(self, unknown) -> None:
+        known = row(filename=f"{ROOT}/lid.gcode")
+
+        page = await client(IDLE, history(unknown, known)).print_history(
+            since=None, limit=10
+        )
+
+        assert [run.filename for run in page.runs] == ["lid.gcode"]
+
+    async def test_continues_after_the_last_start(self) -> None:
+        rows = [row(starttime=STARTED + hour * 3600) for hour in (3, 2, 1)]
+
+        first = await client(IDLE, history(*rows)).print_history(since=None, limit=2)
+        rest = await client(IDLE, history(*rows)).print_history(
+            since=first.runs[-1].started_at, limit=2
+        )
+
+        assert [run.started_at for run in first.runs] == [
+            at(STARTED + 3600),
+            at(STARTED + 7200),
+        ]
+        assert not first.complete
+        assert [run.started_at for run in rest.runs] == [at(STARTED + 10800)]
+        assert rest.complete
+
+    async def test_reads_an_empty_history(self) -> None:
+        page = await client(IDLE, history()).print_history(since=None, limit=10)
+
+        assert (page.runs, page.complete) == ((), True)
+
+    async def test_waits_through_other_messages(self) -> None:
+        device = Socket(
+            {"connectionCount": 2},
+            IDLE,
+            HEARTBEAT,
+            LISTED,
+            {"nozzleTemp": "30.100000"},
+            history(row()),
+        )
+
+        page = await CrealityLanClient(
+            URL, websocket_connector=device.connect
+        ).print_history(since=None, limit=10)
+
+        assert len(page.runs) == 1
+        assert device.answers == ["ok"]
+
+    @pytest.mark.parametrize("state", [1, 5, 6, 7, 8, 9])
+    async def test_asks_nothing_during_a_print(self, state) -> None:
+        device = Socket({"state": state}, history(row()))
+
+        with pytest.raises(ProviderError) as error:
+            await CrealityLanClient(
+                URL, websocket_connector=device.connect
+            ).print_history(since=None, limit=10)
+
+        assert error.value.code == "provider_busy"
+        assert device.commands == []
+
+    async def test_gives_way_to_a_print_that_starts(self) -> None:
+        with pytest.raises(ProviderError) as error:
+            await client(IDLE, {"state": 9}, history(row())).print_history(
+                since=None, limit=10
+            )
+
+        assert error.value.code == "provider_busy"
+
+    @pytest.mark.parametrize(
+        ("messages", "code"),
+        [
+            pytest.param(
+                [IDLE, {"historyList": {"id": 1}}],
+                "provider_invalid_response",
+                id="not-a-list",
+            ),
+            pytest.param(
+                [IDLE, '{"historyList": [{"id": 17'],
+                "provider_invalid_response",
+                id="cut-short",
+            ),
+            pytest.param([history(row())], "provider_invalid_response", id="no-status"),
+            pytest.param(
+                [IDLE, ConnectionClosedError(None, None)],
+                "provider_transport_error",
+                id="connection-lost",
+            ),
+            pytest.param([asyncio.Event()], "provider_timeout", id="no-greeting"),
+        ],
+    )
+    async def test_reports_a_history_it_cannot_read(self, messages, code) -> None:
+        printer = CrealityLanClient(
+            URL, timeout=0.1, websocket_connector=Socket(*messages).connect
+        )
+
+        with pytest.raises(ProviderError) as error:
+            await printer.print_history(since=None, limit=10)
+
+        assert error.value.code == code
+
+    @pytest.mark.parametrize(
+        ("afterwards", "code"),
+        [
+            pytest.param(IDLE, "provider_history_unanswered", id="still-idle"),
+            pytest.param({"state": 1}, "provider_busy", id="printing"),
+            pytest.param(asyncio.Event(), "provider_timeout", id="hanging"),
+            pytest.param(OSError("no route"), "provider_transport_error", id="gone"),
+        ],
+    )
+    async def test_silence_counts_only_from_a_printer_still_idle(
+        self, afterwards, code
+    ) -> None:
+        device = Socket(
+            IDLE, {"nozzleTemp": "25.0"}, asyncio.Event(), refresh=Socket(afterwards)
+        )
+        printer = CrealityLanClient(
+            URL, timeout=0.1, websocket_connector=device.connect
+        )
+
+        with pytest.raises(ProviderError) as error:
+            await printer.print_history(since=None, limit=10)
+
+        assert error.value.code == code
+        assert len(device.commands) == 1
+
+    async def test_rejects_an_empty_page(self) -> None:
+        with pytest.raises(ValueError, match="history limit"):
+            await client(IDLE, history()).print_history(since=None, limit=0)
+
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            pytest.param('{"historyList": [{"id": 17', id="cut-short"),
+            pytest.param(b'{"historyList": [{"id": 17', id="binary"),
+            pytest.param('{"historyList": [{"id": 1, "id": 2}]}', id="repeated-field"),
+        ],
+    )
+    async def test_the_monitor_survives_a_broken_history(self, broken) -> None:
+        updates = await collect(PRINTING, broken, {"state": 2})
+
+        assert [update.state for update in updates] == ["printing", "complete"]

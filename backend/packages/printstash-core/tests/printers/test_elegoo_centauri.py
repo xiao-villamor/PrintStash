@@ -81,6 +81,7 @@ PRINTING_ENVELOPE = {
         "status": {
             "print_stats": {
                 "state": "printing",
+                "stage": None,
                 "filename": "cube.gcode",
                 "message": "Printing",
                 "print_duration": 120.0,
@@ -97,6 +98,7 @@ PRINTING_ENVELOPE = {
             "fan": {"speed": None},
             "gcode_move": {"speed_factor": None},
             "temperature_sensor chamber": {"temperature": 31.0},
+            "faults": {"active": [], "maintenance": []},
         }
     }
 }

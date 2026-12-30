@@ -6,7 +6,7 @@ import string
 import pytest
 from printstash_core.notifications import PrinterNeed
 from printstash_core.printers import PrintStage
-from printstash_core.printers.bambu_faults import FaultCause
+from printstash_core.printers.faults import FaultCause
 
 from app.db.models import (
     BotLocale,

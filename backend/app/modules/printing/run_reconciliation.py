@@ -19,7 +19,7 @@ from printstash_core.printers.models import (
     telemetry_diameter,
     telemetry_number,
 )
-from sqlalchemy import ColumnElement, or_, update
+from sqlalchemy import ColumnElement, delete, or_, update
 from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
@@ -28,11 +28,14 @@ from app.core.time import utcnow
 from app.db.models import (
     DispatchResolution,
     NotificationEventType,
+    OperatorGateState,
     Printer,
     PrinterDispatchLease,
     PrinterProvider,
     PrintJob,
     PrintJobState,
+    PrintTelemetrySummary,
+    ProductionAttempt,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
@@ -50,17 +53,19 @@ from app.modules.printing import (
     feed_changes,
     finish_photos,
     history_sync,
+    interrupted_runs,
     needs_you,
     print_results,
     production_attempts,
     production_costing,
+    run_continuity,
     run_matching,
     spool_consumption,
 )
 from app.modules.printing.costing import job_metadata
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.job_lifecycle import PRINT_JOB
-from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
     BAMBU_ID_FIELDS,
     NO_ACTIVE_JOB_STATES,
@@ -216,6 +221,8 @@ def reconcile_run(
             state=ms_state,
             filename=filename,
             observed_at=utcnow(),
+            progress=progress,
+            watched_job_id=memory.watched_job_id(printer_id),
         )
         if (
             watched is not None
@@ -373,6 +380,16 @@ def _reconcile_report(
             return None
         job = None
         memory.active_jobs.pop(report.printer_id, None)
+    if job is None and report.bambu and report.active:
+        interrupted = PrinterJobs(session, report.printer_id).last_ended()
+        if interrupted is not None:
+            match run_continuity.resumes(interrupted, report):
+                case run_continuity.Resumption.NOT_SHOWN_YET:
+                    return None
+                case run_continuity.Resumption.SAME_PRINT:
+                    job = _reopen(session, interrupted)
+                case run_continuity.Resumption.ANOTHER_PRINT:
+                    pass
     if job is None:
         if report.state not in _EXTERNAL_RUN_STATES:
             return None
@@ -381,7 +398,9 @@ def _reconcile_report(
             return None
         if report.provider in MONITORING_PROVIDERS:
             _stage_disappeared_jobs(session, report.printer_id, superseded=True)
-        job = _record_external_run(session, report)
+        job = interrupted_runs.resume(session, report) or _record_external_run(
+            session, report
+        )
     assert job.id is not None
     job_id = job.id
     watched_live = memory.watched_job_id(report.printer_id) == job_id
@@ -401,6 +420,23 @@ def _reconcile_report(
     )
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
+
+
+def _reopen(session: Session, vanished: PrintJob) -> PrintJob:
+    """Take back the end of a print its printer goes on with."""
+    assert vanished.id is not None
+    job = production_attempts.lock_job(session, vanished.id)
+    assert job is not None
+    job.finished_at = None
+    job.error = None
+    production_costing.restore_launch_cost(job)
+    session.exec(
+        delete(PrintTelemetrySummary).where(
+            col(PrintTelemetrySummary.print_job_id) == vanished.id
+        )
+    )
+    job.operator_gate_state = OperatorGateState.NOT_REQUIRED
+    return job
 
 
 def _belongs_to_the_run_before(
@@ -471,6 +507,11 @@ def _match_report(
             return Matched(job)
     now = utcnow()
     job = run_matching.match_typed_identity(report, jobs)
+    if report.bambu and (job is None or job.finished_at is not None):
+        job = next(
+            (row for row in jobs.unfinished if run_continuity.goes_on(row, report)),
+            job,
+        )
     if job is None:
         job = next(
             (
@@ -516,6 +557,33 @@ class PrinterJobs(run_matching.RecordedJobs):
         return run_matching.newest_first(
             self._session.exec(self._history.where(condition))
         )
+
+    def last_ended(self) -> PrintJob | None:
+        """The job of the last run that ended, whenever it was queued.
+
+        One that ended without a run says nothing: it left the queue or its
+        upload failed. An unknown outcome may have run.
+        """
+        ran = (
+            select(ProductionAttempt.id)
+            .where(
+                ProductionAttempt.job_id == PrintJob.id,
+                col(ProductionAttempt.is_current),
+            )
+            .exists()
+        )
+        return self._session.exec(
+            self._history.where(
+                col(PrintJob.finished_at).is_not(None),
+                ran | (col(PrintJob.error) == dispatch_leases.OUTCOME_UNKNOWN),
+            )
+            .order_by(
+                col(PrintJob.finished_at).desc(),
+                col(PrintJob.created_at).desc(),
+                col(PrintJob.id).desc(),
+            )
+            .limit(1)
+        ).first()
 
     def newest(self, condition: ColumnElement[bool]) -> Iterator[PrintJob]:
         matching = self._history.where(condition).order_by(
@@ -754,7 +822,7 @@ def _stage_disappeared_jobs(
             end_observed=False,
             terminal_usage=True,
         )
-        dispatch_leases.hold_bed(job, printer, seen_running=not superseded)
+        dispatch_leases.hold_bed(job, printer, part_left=not superseded)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)
@@ -921,10 +989,29 @@ def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool
     return changed
 
 
+def _forget_lost_ids(job: PrintJob, report: RunReport) -> bool:
+    """Leave a print the printer no longer names to be known by its file.
+
+    A print PrintStash sent is found by its file with its IDs in place.
+    """
+    if (
+        not report.bambu
+        or not report.active
+        or report.identity
+        or job.source != "external"
+        or not bambu_identity(job)
+    ):
+        return False
+    for name in BAMBU_ID_FIELDS:
+        setattr(job, name, None)
+    job.provider_job_id = None
+    return True
+
+
 def _fill_run_identity(
     job: PrintJob, report: RunReport, pending_start: PendingStart | None
 ) -> bool:
-    changed = False
+    changed = _forget_lost_ids(job, report)
     provider_job_id = report.provider_job_id
     if provider_job_id and job.provider_job_id != provider_job_id:
         job.provider_job_id = provider_job_id
@@ -1084,7 +1171,7 @@ def _settle_finished_run(
     dispatch_leases.hold_bed(
         job,
         session.get(Printer, job.printer_id),
-        seen_running=job.started_at is not None,
+        part_left=job.started_at is not None,
     )
     needs_you.bed_occupied(session, job)
     return staged

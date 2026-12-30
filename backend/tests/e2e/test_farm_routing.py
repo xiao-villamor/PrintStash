@@ -13,7 +13,12 @@ from app.modules.printing.bambu_adapter import BambuLanProvider
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import get_provider_client
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import a_gcode_artifact, build_material_requirement, build_printer
+from tests.factories import (
+    a_gcode_artifact,
+    build_history_sync,
+    build_material_requirement,
+    build_printer,
+)
 from tests.fakes import mock_bambu
 from tests.fakes.mock_printer import create_app
 from tests.fakes.print_sim import PrintSim
@@ -41,6 +46,7 @@ def routing_devices(e2e_db, monkeypatch, request):
             operator_release_required=True,
             status=PrinterStatus.UNKNOWN,
         )
+        build_history_sync(e2e_db, klipper)
         bambu = build_printer(
             e2e_db,
             provider=PrinterProvider.BAMBU_LAN,

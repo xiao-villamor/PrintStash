@@ -2170,7 +2170,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return sendJson(res, []);
   }
   if (url.pathname === "/api/v1/failure-detector") {
-    return sendJson(res, { detector: null, public_url: null });
+    return sendJson(res, { detector: null, model: null, public_url: null });
   }
   if (/^\/api\/v1\/printers\/\d+\/dispatch-grant$/.test(url.pathname)) {
     return sendJson(res, {

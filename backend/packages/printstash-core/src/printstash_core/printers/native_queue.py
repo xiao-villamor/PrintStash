@@ -41,7 +41,9 @@ type NativeConfig = (
 
 
 _FLASHFORGE_START_S = 15
+_FLASHFORGE_AT_REST = frozenset({"standby", "complete", "cancelled"})
 _DUET_CONTROL_S = 10
+_DUET_OPENING_S = 30
 _DUET_DEADLINE_S = 90
 _POLL_S = 0.5
 
@@ -129,7 +131,11 @@ async def _duet(
 ) -> None:
     origin = duet_address(config.base_url)
     client = DuetClient.from_config(config)
-    async with client.session(transport) as key:
+    controls = action in (_Action.PAUSE, _Action.RESUME, _Action.CANCEL)
+    async with (
+        asyncio.timeout(_DUET_OPENING_S if controls else None) as opening,
+        client.command_session(transport) as key,
+    ):
         headers = {"X-Session-Key": key}
 
         async def run(code: str) -> str:
@@ -166,13 +172,16 @@ async def _duet(
             stats = (await client.read(transport, key))["print_stats"]
             return stats["state"], stats["filename"]
 
-        await _control_duet(action, run, shown)
+        before = await shown()
+        opening.reschedule(None)
+        await _control_duet(action, run, shown, before)
 
 
 async def _control_duet(
     action: _Action,
     run: Callable[[str], Awaitable[str]],
     shown: Callable[[], Awaitable[tuple[str, str | None]]],
+    before: tuple[str, str | None],
 ) -> None:
     """Send a control to the print that is shown, and confirm it by its state.
 
@@ -181,7 +190,7 @@ async def _control_duet(
     when its macro ends, and a pause waits for a macro of the print, so a print can
     still be on its way to the asked state when the time is up.
     """
-    state, name = await shown()
+    state, name = before
     allowed = {
         _Action.PAUSE: ("printing",),
         _Action.RESUME: ("paused",),
@@ -304,6 +313,7 @@ async def _flashforge(
     path: Path | None,
 ) -> None:
     origin = monitor_address(config.base_url, "flashforge")
+    client = FlashForgeClient.from_config(config, transport=transport)
     auth = {"serialNumber": config.serial, "checkCode": config.check_code}
     if path is not None:
         headers = {
@@ -323,6 +333,11 @@ async def _flashforge(
                 ),
             )
     else:
+        if (
+            action is _Action.CANCEL
+            and (await client.query_snapshot()).state in _FLASHFORGE_AT_REST
+        ):
+            raise _rejected()
         if action == _Action.START:
             endpoint = "/printGcode"
             data = {**auth, "fileName": name, "levelingBeforePrint": True}
@@ -345,7 +360,6 @@ async def _flashforge(
         raise _invalid()
     if action is _Action.UPLOAD:
         return
-    client = FlashForgeClient.from_config(config, transport=transport)
     if action is _Action.START:
         await _flashforge_printing(client, name)
         return

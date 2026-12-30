@@ -4,11 +4,47 @@ PrintStash can watch a print through the printer's camera and alert you, with a
 photo, when it may be failing. It never pauses, cancels or changes anything on
 the printer. You decide what to do.
 
-The images are checked by your own [Obico ML server](https://github.com/TheSpaghettiDetective/obico-server/tree/release/ml_api),
-a free service you run beside PrintStash. Photos stay between the two. The
-default installation does not include it, and nothing runs until you set it up.
+The photos are checked by the failure detection model of
+[Obico](https://github.com/TheSpaghettiDetective/obico-server). PrintStash can
+run it for you, or ask an Obico ML server that you already have. Nothing is
+downloaded and nothing runs until you choose one.
 
-## 1. Run the detector
+## 1. Install the model
+
+Turn on **Install the detection model** during the first setup, or choose
+**Install** in **Settings → Failure alerts**. PrintStash downloads one file of
+about 200 MB, checks that it is the expected one and starts using it.
+
+- While it watches, the model uses about 600 MB of memory and under one second of
+  one CPU core for each photo, measured on a desktop processor. Each printer adds
+  one photo about every 15 seconds. When nothing prints, it frees that memory.
+- The model runs apart from the rest of PrintStash, with at most 1 GB of memory.
+  If it fails, PrintStash goes on and the page says what happened.
+- Photos never leave PrintStash.
+- Installing it turns on **Watch prints for failures** for each printer with an
+  enabled camera, and later for the cameras you add. A printer that you have
+  turned on or off yourself keeps your choice.
+
+The file is made by Obico and published under the AGPL-3.0 license. PrintStash
+does not include, change or redistribute it. Your installation downloads it from
+[Obico's GitHub](https://github.com/TheSpaghettiDetective/obico-server/releases/tag/ml-models-2026-11-23).
+
+The lite image cannot run the model and offers only the server.
+
+**Without internet access:** download `model-weights-5a6b1be1fa.onnx` from that
+page on another computer, copy it to `/data/failure-model/` in the PrintStash
+volume and choose **Install**. PrintStash checks and uses that file.
+
+Backups do not include the model. After you restore one on a new machine, remove
+the detector and install it again.
+
+## Use your own server instead
+
+This suits a small computer, such as a Raspberry Pi, that has another machine to
+do the work. PrintStash uses one detector at a time: saving a server removes the
+model, and installing the model removes the server.
+
+### Run the server
 
 Save this as `docker-compose.override.yml` next to PrintStash's
 `docker-compose.yml`, choose your own token, and run `docker compose up -d`:
@@ -31,9 +67,9 @@ your own network only.
 In the advanced stack, add `networks: [printstash_net]` to the service. There
 the PrintStash address for the detector is `http://api:8000`.
 
-## 2. Connect it
+### Connect it
 
-In **Settings → Failure alerts**, enter:
+In **Settings → Failure alerts**, choose **Use my server** and enter:
 
 | Field | With the file above |
 | --- | --- |
@@ -53,11 +89,11 @@ own container. Choose **Test** to check both directions, then **Save**.
 | The detector cannot download photos | The PrintStash address does not work from the detector. |
 | This is not an Obico ML server, or its model did not load | Read the detector's log. |
 
-## 3. Choose the printers
+## 2. Choose the printers
 
 The printer needs a [camera](cameras.md). Its primary camera is used, or the
-first enabled one. Open the printer's **Settings**, turn on **Watch prints for
-failures** and choose a sensitivity. High notices failures sooner and is wrong
+first enabled one. In the printer's **Settings**, **Watch prints for failures**
+turns it on or off, and you can choose a sensitivity. High notices failures sooner and is wrong
 more often.
 
 To hear about it outside PrintStash, select **Print may be failing** in a
@@ -96,10 +132,9 @@ keeps trying, less often while the problem lasts.
 
 ## Network access
 
-The detector must be in one of the networks listed in
+This applies only to your own server. The detector must be in one of the networks listed in
 `VAULT_FAILURE_DETECTOR_ALLOWED_NETWORKS`. The default permits RFC 1918 IPv4 and
-IPv6 unique local addresses. Set it to an empty value on hosted vaults, which
-turns the detector off.
+IPv6 unique local addresses. An empty value refuses every server.
 Addresses of the PrintStash server itself are refused. For a detector on the
 same machine without containers, add `127.0.0.0/8`.
 

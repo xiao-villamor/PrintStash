@@ -214,6 +214,42 @@ class TestRestartedProcess:
         assert large - small < 500, (small, large, plans)
         assert large < 1500, (large, plans)
 
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize("analyzed", [False, True])
+    def test_finding_the_last_run_costs_the_same_in_a_longer_history(
+        self, db_session, bambu, running, make_model, analyzed
+    ) -> None:
+        printer_id = stored_id(bambu)
+        ended = utcnow() - timedelta(days=30)
+        vanished = running(bambu, state=PrintJobState.FAILED, finished_at=ended)
+        production_attempts.record(db_session, vanished)
+        db_session.commit()
+        expected = stored_id(vanished)
+
+        def lookup(name: str, extra: int) -> tuple[int, list[str]]:
+            build_print_history_at_scale(
+                db_session,
+                model_ids=[stored_id(make_model(name))],
+                printer_ids=[printer_id],
+                prints=extra,
+                start=ended - timedelta(days=2),
+                spacing=timedelta(seconds=1),
+            )
+            if analyzed:
+                db_session.connection().exec_driver_sql("ANALYZE")
+            db_session.commit()
+            db_session.expire_all()
+            jobs = run_reconciliation.PrinterJobs(db_session, printer_id)
+            with query_plans(db_session) as plans, sqlite_work(db_session) as work:
+                last = jobs.last_ended()
+            assert last is not None
+            assert last.id == expected
+            return work.instructions, plans
+
+        small, _ = lookup("Initial", 100)
+        large, plans = lookup("Extended", 900)
+        assert large - small < 500, (small, large, plans)
+
     @pytest.mark.parametrize("history_size", [10, 100])
     @pytest.mark.parametrize("evidence", ["filename", "moonraker-run", "bambu-task"])
     def test_loads_only_candidates_for_the_report(

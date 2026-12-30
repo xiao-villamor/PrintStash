@@ -418,12 +418,15 @@ class _InventoryAccess:
 class _InventoryRead:
     access: _InventoryAccess
     ticket: fences.ReadTicket
+    removes_file: bool = False
 
     def claim(self, session: Session, printer: Printer) -> bool:
         self.access.recheck(session, printer)
         current = fences.consume_read(session, self.ticket)
         if not current and self.ticket.expired:
-            raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
+            if self.removes_file:
+                raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
+            raise OperationError("printer_file_list_timeout", kind=ErrorKind.TIMEOUT)
         return current
 
 
@@ -556,6 +559,7 @@ async def refresh_printer_files(
         read = _InventoryRead(
             access,
             fences.begin_read(session, _removal_key(target.row_id) if target else key),
+            removes_file=target is not None,
         )
         session.commit()
 

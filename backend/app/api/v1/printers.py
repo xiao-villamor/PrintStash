@@ -91,6 +91,7 @@ from app.modules.printing import (
     remote_start,
     start_options,
 )
+from app.modules.printing.command_deadline import in_time
 from app.modules.printing.job_lifecycle import PRINT_JOB
 from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_files import (
@@ -101,9 +102,7 @@ from app.modules.printing.printer_files import (
     retire_inventory,
 )
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.printer_jobs import (
-    reproducibility_payload,
-)
+from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.printing.printer_provider import (
     PrinterProviderRegistry,
     can_schedule_printer,
@@ -938,7 +937,7 @@ async def _printer_control(
     elif action == "resume":
         hub.forget_pause(printer_id)
     try:
-        await getattr(client, action)()
+        await in_time(getattr(client, action)())
     except ProviderError as exc:
         if exc.code == PrintCommandFailure.IN_PROGRESS:
             hub.restore_pause(printer_id, asked_before)
@@ -967,7 +966,7 @@ async def _printer_control(
             production_costing.finish_job_cost(job)
             production_attempts.record(session, job, observed=True, end_observed=True)
             dispatch_leases.hold_bed(
-                job, session.get(Printer, printer_id), seen_running=True
+                job, session.get(Printer, printer_id), part_left=True
             )
             session.add(job)
             assert job.id is not None
@@ -1052,7 +1051,7 @@ def _require_gcode_provider(request: Request, session: Session, printer_id: int)
 
 async def _run_gcode(provider, script: str) -> dict:
     try:
-        await provider.run_gcode(script)
+        await in_time(provider.run_gcode(script))
     except ProviderError as exc:
         raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     except Exception as exc:
@@ -1112,7 +1111,7 @@ async def _machine_control(
         provider = _require_gcode_provider(request, session, printer_id)
         if not isinstance(provider, MachineControlClient):
             raise HTTPException(409, detail="operation_not_supported_for_provider")
-        await command(provider)
+        await in_time(command(provider))
     except MachineControlError as exc:
         raise HTTPException(409, detail=exc.reason.value) from exc
     except ProviderError as exc:
@@ -1198,7 +1197,7 @@ async def emergency_stop_printer(
     )
     provider = _require_gcode_provider(request, session, printer_id)
     try:
-        await provider.emergency_stop()
+        await in_time(provider.emergency_stop())
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=exc.code) from exc
     except Exception as exc:

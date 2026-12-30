@@ -7,6 +7,7 @@ notification, or a printer nobody asked to watch is photographed.
 
 import json
 from datetime import timedelta
+from math import exp
 
 import pytest
 from sqlmodel import select
@@ -24,13 +25,15 @@ from app.db.models import (
     PrintPhotoKind,
 )
 from app.db.models.failure_alerts import (
+    DetectorKind,
     DetectorProblem,
     FailureAlertState,
     WatchProblem,
 )
 from app.modules.printing import print_photos
 from app.modules.printing.camera_media.network import CameraUnavailable
-from app.modules.printing.failure_alerts.detector import DetectorError
+from app.modules.printing.failure_alerts.detector import DetectorError, UnreadablePhoto
+from app.modules.printing.failure_alerts.model.process import model_process
 
 WARM_UP_PASSES = 21
 
@@ -372,3 +375,104 @@ class TestProblems:
         run_passes(apart_s=300)
 
         assert db_session.get(FailureDetector, 1).problem is None
+
+
+class TestInstalledModel:
+    """PrintStash looks by itself, one photo at a time, in its own process."""
+
+    @pytest.fixture
+    def model(self, make_failure_detector, workshop, monkeypatch):
+        make_failure_detector(kind=DetectorKind.MODEL)
+        closed: list[bool] = []
+
+        def confidences(_photo: bytes) -> list[float]:
+            workshop.inspected += 1
+            if workshop.detector_error is not None:
+                raise workshop.detector_error
+            return [workshop.score, workshop.score]
+
+        monkeypatch.setattr(model_process, "confidences", confidences)
+        monkeypatch.setattr(model_process, "close", lambda: closed.append(True))
+        return closed
+
+    def test_adds_up_what_it_sees_in_a_photo(
+        self, model, watched_printer, start_print, workshop, run_passes, watch_of
+    ) -> None:
+        job = start_print(watched_printer)
+        workshop.score = 0.5
+
+        run_passes()
+
+        expected = 0.75 * (1 - exp(-15 / 90))
+        assert watch_of(job).recent == pytest.approx(expected, rel=0.01)
+
+    def test_a_damaged_photo_is_the_cameras_problem(
+        self, model, watched_printer, start_print, workshop, run_passes, watch_of
+    ) -> None:
+        job = start_print(watched_printer)
+        workshop.detector_error = UnreadablePhoto()
+
+        run_passes()
+
+        assert watch_of(job).problem is WatchProblem.CAMERA_UNAVAILABLE
+
+    def test_a_damaged_photo_does_not_stop_the_other_printers(
+        self,
+        model,
+        watched_printer,
+        start_print,
+        workshop,
+        run_passes,
+        make_printer,
+        make_failure_settings,
+    ) -> None:
+        other = make_printer()
+        make_failure_settings(other)
+        start_print(watched_printer)
+        start_print(other)
+        workshop.detector_error = UnreadablePhoto()
+
+        run_passes()
+
+        assert workshop.inspected == 2
+
+    def test_a_crash_is_shown_while_the_print_goes_on(
+        self,
+        model,
+        watched_printer,
+        start_print,
+        workshop,
+        run_passes,
+        watch_of,
+        db_session,
+    ) -> None:
+        job = start_print(watched_printer)
+        workshop.detector_error = DetectorError(DetectorProblem.OUT_OF_MEMORY)
+
+        run_passes()
+
+        problem = db_session.get(FailureDetector, 1).problem
+        assert watch_of(job).problem is WatchProblem.DETECTOR_UNAVAILABLE
+        assert problem is DetectorProblem.OUT_OF_MEMORY
+        assert job.state is PrintJobState.PRINTING
+
+    def test_keeps_the_model_loaded_between_photos(
+        self, model, watched_printer, start_print, run_passes
+    ) -> None:
+        start_print(watched_printer)
+
+        run_passes(3)
+
+        assert model == []
+
+    def test_unloads_the_model_when_the_last_print_ends(
+        self, model, watched_printer, start_print, run_passes, db_session
+    ) -> None:
+        job = start_print(watched_printer)
+        run_passes()
+        job.state = PrintJobState.COMPLETED
+        db_session.commit()
+
+        run_passes()
+
+        assert model == [True]

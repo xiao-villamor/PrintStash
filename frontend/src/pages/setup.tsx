@@ -8,6 +8,7 @@ import {
   completeSetupEntry,
   type SetupEntryApi,
 } from "@/features/setup/entry";
+import { SetupFailureModelChoice } from "@/features/printers/failure-alerts";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useRouter } from "@/lib/navigation";
@@ -36,6 +37,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { resetTasksForNewSetup } from "@/lib/task-center";
 import { useI18n } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/locale";
 import { SetupFrame, type SetupStep } from "@/components/setup-frame";
 import { PreviewAppearance } from "@/components/preview-appearance";
 import { SetupReview } from "@/components/setup-review";
@@ -65,10 +67,15 @@ type AccountField = "username" | "password" | "confirm" | "email";
 const ACCOUNT_FIELDS = ["username", "email", "password", "confirm"] as const;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DEFAULT_APPEARANCE: Appearance = { preview_look: "sky", preview_floor_grid: true };
-const PREVIOUS_STEP = { 1: 1, 2: 1, 3: 2, 4: 3, 5: 4 } as const satisfies Record<
-  SetupStep,
-  SetupStep
->;
+const STEPS = ["account", "storage", "appearance", "telemetry", "failures", "review"] as const;
+const HEADING = {
+  account: "setup.accountHeading",
+  storage: "setup.files",
+  appearance: "setup.customizePreviews",
+  telemetry: "setup.telemetry",
+  failures: "failureAlerts.watch",
+  review: "setup.summary",
+} as const satisfies Record<SetupStep, MessageKey>;
 // The server's default, shown only if the status omits the deployment's own.
 const DEFAULT_TELEMETRY: SetupTelemetrySampling = { enabled: false, interval: "30s" };
 
@@ -101,7 +108,12 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
   const status = bootstrap.data?.status ?? null;
   const existing = bootstrap.data?.kind === "configured";
   const providers = bootstrap.data?.kind === "ready" ? bootstrap.data.providers : [];
-  const [step, setStep] = useState<SetupStep>(1);
+  const [step, setStep] = useState<SetupStep>("account");
+  const failureModel = status?.failure_model;
+  const steps: readonly SetupStep[] = failureModel
+    ? STEPS
+    : STEPS.filter((name) => name !== "failures");
+  const position = steps.indexOf(step);
   const [account, setAccount] = useState({ username: "", password: "", confirm: "", email: "" });
   const [appearanceDraft, setAppearanceDraft] = useState<Appearance | null>(null);
   const appearance = appearanceDraft ?? status?.preview_appearance ?? DEFAULT_APPEARANCE;
@@ -115,6 +127,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
       interval: status.telemetry_sampling.interval,
     }) ??
     DEFAULT_TELEMETRY;
+  const [watchPrints, setWatchPrints] = useState(false);
   const [visiblePasswords, setVisiblePasswords] = useState({ password: false, confirm: false });
   const initialStorage = useMemo(() => {
     const state = bootstrap.data;
@@ -169,7 +182,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
       form.current?.querySelector<HTMLInputElement>(`#setup-${invalid[0]}`)?.focus();
       return;
     }
-    setStep(2);
+    setStep("storage");
     setError("");
   }
   function storageBody() {
@@ -232,6 +245,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
       preview_appearance: appearanceDraft ?? undefined,
       preview_mode: previewModeDraft ?? undefined,
       telemetry_sampling: telemetryDraft ?? undefined,
+      watch_prints: watchPrints || undefined,
     };
     command.current = true;
     setOperation("create");
@@ -271,7 +285,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
   // the values still on screen; anything else leaves its message in place.
   if (advanceWhenChecked && operation === null) {
     setAdvanceWhenChecked(false);
-    if (currentCheck?.ready) setStep(3);
+    if (currentCheck?.ready) setStep("appearance");
   }
   const selectedProvider = providers.find((provider) => provider.id === providerId);
   const filesFree = currentCheck?.checks.find((item) => item.code === "data_writable")?.free_bytes;
@@ -300,25 +314,28 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
   } else if (status.setup_available) {
     actions = (
       <>
-        {step !== 1 && (
+        {step !== "account" && (
           <Button
             type="button"
             variant="outline"
             disabled={busy}
-            onClick={() => setStep(PREVIOUS_STEP[step])}
+            onClick={() => setStep(steps[position - 1] ?? "account")}
           >
             {t("setup.back")}
           </Button>
         )}
         <Button type="submit" form={formId} className="ml-auto" loading={busy}>
-          {t(step === 5 ? "setup.create" : "setup.next")}
+          {t(step === "review" ? "setup.create" : "setup.next")}
         </Button>
       </>
     );
   }
 
   return (
-    <SetupFrame step={bootstrap.data?.kind === "ready" ? step : undefined} actions={actions}>
+    <SetupFrame
+      progress={bootstrap.data?.kind === "ready" ? { steps, current: step } : undefined}
+      actions={actions}
+    >
       {bootstrap.data?.kind !== "ready" && (
         <h1 className="mb-3 text-xl font-semibold tracking-tight">{t("setup.welcome")}</h1>
       )}
@@ -345,16 +362,12 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
           className="space-y-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (step === 1) next();
-            else if (step === 2) {
-              if (currentCheck?.ready) setStep(3);
-              else {
-                setAdvanceWhenChecked(true);
-                void checkStorage();
-              }
-            } else if (step === 3) setStep(4);
-            else if (step === 4) setStep(5);
-            else void submit();
+            if (step === "account") next();
+            else if (step === "review") void submit();
+            else if (step === "storage" && !currentCheck?.ready) {
+              setAdvanceWhenChecked(true);
+              void checkStorage();
+            } else setStep(steps[position + 1] ?? "review");
           }}
         >
           <div>
@@ -363,31 +376,23 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
               tabIndex={-1}
               className="text-xl font-semibold tracking-tight text-foreground focus-visible:outline-none"
             >
-              {t(
-                (
-                  {
-                    1: "setup.accountHeading",
-                    2: "setup.files",
-                    3: "setup.customizePreviews",
-                    4: "setup.telemetry",
-                    5: "setup.summary",
-                  } as const
-                )[step],
-              )}
+              {t(HEADING[step])}
             </h1>
-            {step !== 5 && (
+            {step !== "review" && (
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                {step === 1
+                {step === "account"
                   ? t("setup.accountHelp")
-                  : step === 2
+                  : step === "storage"
                     ? `${t("setup.defaultHelp")} ${t("setup.existingHelp")}`
-                    : step === 3
+                    : step === "appearance"
                       ? t("setup.appearanceHelp")
-                      : t("setup.telemetryHelp")}
+                      : step === "telemetry"
+                        ? t("setup.telemetryHelp")
+                        : t("failureAlerts.watchHelp")}
               </p>
             )}
           </div>
-          {step === 1 ? (
+          {step === "account" ? (
             <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
               {ACCOUNT_FIELDS.map((field) => {
                 const invalid = fieldErrors.includes(field);
@@ -460,7 +465,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
                 );
               })}
             </div>
-          ) : step === 2 ? (
+          ) : step === "storage" ? (
             <>
               <StorageProviderPicker
                 onboarding
@@ -549,7 +554,7 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
                 </div>
               </div>
             </>
-          ) : step === 3 ? (
+          ) : step === "appearance" ? (
             <PreviewAppearance
               firstRun
               layout="setup"
@@ -557,13 +562,21 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
               onChange={setAppearanceDraft}
               views={{ value: previewMode, onChange: setPreviewModeDraft }}
             />
-          ) : step === 4 ? (
+          ) : step === "telemetry" ? (
             <div className="space-y-3">
               {status.telemetry_sampling && (
                 <TelemetryUnavailableNotice sampling={status.telemetry_sampling} />
               )}
               <TelemetrySamplingFields value={telemetry} onChange={setTelemetryDraft} />
             </div>
+          ) : step === "failures" ? (
+            failureModel && (
+              <SetupFailureModelChoice
+                model={failureModel}
+                chosen={watchPrints}
+                onChange={setWatchPrints}
+              />
+            )
           ) : (
             <SetupReview
               username={account.username.trim()}
@@ -575,16 +588,17 @@ function SetupEntry({ deps }: { deps: SetupEntryApi }) {
               appearance={appearance}
               previewMode={previewMode}
               telemetry={telemetry}
+              watchPrints={failureModel && watchPrints}
               busy={busy}
               onEdit={setStep}
             />
           )}
-          {error && step !== 2 && (
+          {error && step !== "storage" && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}
-          {step === 5 && busy && (
+          {step === "review" && busy && (
             <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
               {t("setup.creating")}
             </p>

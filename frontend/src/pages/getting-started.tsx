@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Box,
+  Camera,
   Check,
   Clock3,
   Eye,
@@ -419,6 +420,14 @@ export default function GettingStartedPage() {
                 >
                   <Activity className="h-4 w-4 text-muted-foreground" aria-hidden />
                   <span className="flex-1">{t("setup.telemetry")}</span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </Link>
+                <Link
+                  className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
+                  href="/settings?section=failure-alerts"
+                >
+                  <Camera className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">{t("failureAlerts.watch")}</span>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                 </Link>
               </nav>

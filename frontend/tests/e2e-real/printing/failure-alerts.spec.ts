@@ -136,6 +136,7 @@ test.describe("Failure alerts", () => {
     await expect.poll(() => printerStatus(workshop), { timeout: 30_000 }).toBe("ready");
 
     await page.goto("/settings?section=failure-alerts");
+    await page.getByRole("button", { name: "Use my server", exact: true }).click();
     await page.getByLabel("Detector address").fill(detector.url);
     await page.getByLabel(/^Access token/).fill(TOKEN);
     await page.getByRole("button", { name: "Test", exact: true }).click();

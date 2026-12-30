@@ -17,7 +17,7 @@ live tracking saw start outside PrintStash.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import batched
@@ -40,7 +40,9 @@ from app.db.models import (
     FileType,
     Metadata,
     Model,
+    OperatorGateState,
     Printer,
+    PrinterHistorySync,
     PrinterProvider,
     PrintJob,
     PrintJobState,
@@ -83,6 +85,7 @@ from app.modules.printing.start_evidence import (
     last_run_before,
     proves_own_run,
     recorded_run_age,
+    runs_since,
 )
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
@@ -136,6 +139,7 @@ class _Run:
     revision: LibraryRevision | None
     state: PrintJobState
     started_at: datetime
+    began_at: datetime
     finished_at: datetime | None
 
     @property
@@ -159,8 +163,8 @@ class _Run:
 
     @property
     def midpoint(self) -> datetime:
-        end = self.finished_at or self.started_at
-        return self.started_at + (end - self.started_at) / 2
+        end = self.finished_at or self.began_at
+        return self.began_at + (end - self.began_at) / 2
 
 
 @dataclass(frozen=True)
@@ -171,12 +175,14 @@ class RunImport:
     new row, or an unattributed live capture of it now attached to the
     revision. ``updated`` is a recorded attempt that gained facts from the
     run (its outcome, duration, filament, energy, or run identity).
+    ``holds_bed_as`` is the job that keeps the bed from now on because of it.
     """
 
     run: ProviderRun
     file_id: int | None
     imported: bool
     updated: bool = False
+    holds_bed_as: int | None = None
 
     def as_read(self) -> ImportedPrintJobRead:
         run = self.run
@@ -219,8 +225,13 @@ def _can_own_unseen_run(job: PrintJob) -> bool:
 
 
 def _distance_from_last_run(run: _Run, job: PrintJob) -> float:
-    """How long after the run before ``job`` this one began, on one clock."""
+    """How far behind the run before ``job`` this one is, by the printer's count.
+
+    Without a count, by how long after it began, on one clock.
+    """
     before = last_run_before(job)
+    if before is not None and (runs := runs_since(before, run.run.run_id)):
+        return float(runs)
     began = epoch_instant(before.started_at) if before is not None else None
     return (run.started_at - (began or datetime.min)).total_seconds()
 
@@ -239,7 +250,7 @@ def _distance_from_command(run: _Run, job: PrintJob) -> float | None:
         closed is not None and run.midpoint > closed + CLOCK_TOLERANCE
     ):
         return None
-    return abs((requested - run.started_at).total_seconds())
+    return abs((requested - run.began_at).total_seconds())
 
 
 def _ended_before(run: _Run, start: datetime) -> bool:
@@ -265,23 +276,31 @@ def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
     if job.error == dispatch_leases.OUTCOME_UNKNOWN:
         if _ended_before(run, requested):
             return None
-        distance = abs(requested - run.started_at)
+        distance = abs(requested - run.began_at)
         return distance.total_seconds() if distance <= _LOST_START_WINDOW else None
     return _distance_from_command(run, job)
 
 
-def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | None:
+def _measured_match(
+    run: _Run, job: PrintJob | ProductionAttempt, provider: PrinterProvider
+) -> float | None:
     """Distance between a run and an attempt PrintStash timed, if they match.
 
     A printer runs one job at a time, so a run PrintStash measured live, on its
     own clock, is the recorded attempt whose time span contains the run's
-    midpoint.
+    midpoint. Whether Creality writes the same second in its status and in its
+    history is not known, and no run ID links the two.
     """
     if _ids_disagree(run.run, job):
         return None
     if job.provider_started_at is not None:
         distance = abs(job.provider_started_at - run.started_at)
-        return distance.total_seconds() if distance <= _SAME_INSTANT else None
+        same_start = (
+            CLOCK_TOLERANCE
+            if provider is PrinterProvider.CREALITY_LAN
+            else _SAME_INSTANT
+        )
+        return distance.total_seconds() if distance <= same_start else None
     if job.source == "printer_history":
         if job.started_at is None:
             return None
@@ -300,7 +319,7 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
         dispatched = _naive(job.dispatch_claimed_at or job.created_at)
         if _ended_before(run, _naive(job.start_requested_at or dispatched)):
             return None
-        distance = abs(dispatched - run.started_at)
+        distance = abs(dispatched - run.began_at)
         return distance.total_seconds() if distance <= CLOCK_TOLERANCE else None
     if (
         isinstance(job, PrintJob)
@@ -323,7 +342,7 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
     if start - CLOCK_TOLERANCE <= run.midpoint and (
         end is None or run.midpoint <= end + CLOCK_TOLERANCE
     ):
-        return abs((start - run.started_at).total_seconds())
+        return abs((start - run.began_at).total_seconds())
     return None
 
 
@@ -385,7 +404,7 @@ def _matches_observed_terminal(run: _Run, job: PrintJob) -> bool:
         and job.started_at is not None
         and job.finished_at is not None
         and run.finished_at is not None
-        and run.started_at <= job.finished_at
+        and run.began_at <= job.finished_at
         and abs(run.finished_at - job.finished_at) <= CLOCK_TOLERANCE
     )
 
@@ -504,7 +523,7 @@ def _pair_recorded_attempts(
                     candidates.append((distance, run.index, job))
             elif job.provider_started_at is None and _id_match(run, job):
                 candidates.append((-1.0, run.index, job))
-            elif (distance := _measured_match(run, job)) is not None:
+            elif (distance := _measured_match(run, job, provider)) is not None:
                 candidates.append((distance, run.index, job))
     pairs: dict[int, PrintJob | ProductionAttempt] = {}
     claimed: set[tuple[type, int | None]] = set()
@@ -547,9 +566,9 @@ def _pair_recorded_attempts(
         run = min(
             remaining,
             key=lambda run: (
-                abs(run.started_at - when)
+                abs(run.began_at - when)
                 if when is not None
-                else run.started_at - datetime.min
+                else run.began_at - datetime.min
             ),
         )
         pairs[run.index] = job
@@ -644,11 +663,16 @@ def _attributed_revisions(
     return found
 
 
-def _grams(session: Session, job: PrintJob, used_mm: float) -> float | None:
-    if used_mm == 0:
-        return 0.0
-    material = print_results.material_type_for_file(session, job.file_id)
-    return filament_svc.mm_to_grams(used_mm, material)
+def _grams(
+    provider: PrinterProvider, used_mm: float | None, material: str | None
+) -> float | None:
+    """The weight of a reported length, unless the material is only assumed.
+
+    Creality names no material with its length, live or in its history.
+    """
+    if used_mm is None or provider is PrinterProvider.CREALITY_LAN:
+        return None
+    return filament_svc.mm_to_grams(used_mm, material) if used_mm else 0.0
 
 
 def _complete_recorded(
@@ -718,12 +742,12 @@ def _complete_recorded(
             or job.finished_at is None
             or (unseen_ending and run.finished_at is not None)
         ):
-            job.finished_at = run.finished_at or run.started_at
+            job.finished_at = run.finished_at or run.began_at
         if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
         dispatch_leases.release(session, job.id)
         if not (vanished and dispatch_leases.bed_used_since(session, job)):
-            dispatch_leases.hold_bed(job, printer, seen_running=False)
+            dispatch_leases.hold_bed(job, printer, part_left=False)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
         elif printer.provider is PrinterProvider.MOONRAKER:
@@ -740,7 +764,11 @@ def _complete_recorded(
             changed = True
         elif job.filament_used_mm is None:
             job.filament_used_mm = used_mm
-            job.filament_used_g = _grams(session, job, used_mm)
+            job.filament_used_g = _grams(
+                printer.provider,
+                used_mm,
+                print_results.material_type_for_file(session, job.file_id),
+            )
             changed = True
     if unresolved and job.state is PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
@@ -785,12 +813,109 @@ def _select_runs(
                 revision=revision,
                 state=_STATES[reported.outcome],
                 started_at=started_at,
+                began_at=_naive(reported.began_at),
                 finished_at=_naive(reported.finished_at)
                 if reported.finished_at
                 else None,
             )
         )
     return selected, results
+
+
+def _end_known(job: PrintJob | ProductionAttempt) -> bool:
+    return job.finished_at is not None and job.error not in (
+        dispatch_leases.OUTCOME_UNKNOWN,
+        _DISAPPEARED,
+    )
+
+
+def _answered(
+    job: PrintJob | ProductionAttempt, last_read: datetime | None, now: datetime
+) -> bool:
+    """Whether an earlier read, or a person, already settled the bed of this run.
+
+    An end on the printer's clock can lie ahead, so it does not tell when
+    PrintStash learned of it.
+    """
+    if isinstance(job, PrintJob) and job.operator_gate_state in (
+        OperatorGateState.RELEASED,
+        OperatorGateState.HELD,
+    ):
+        return True
+    on_printer_clock = job.source == "printer_history"
+    learned = job.finished_at
+    if on_printer_clock or learned is None or learned > now:
+        learned = job.created_at
+    return last_read is not None and learned <= last_read
+
+
+def _seen_beginning(job: PrintJob | ProductionAttempt) -> datetime | None:
+    """When PrintStash saw this print begin, on its own clock."""
+    if job.source not in dispatch_leases.WATCHED_SOURCES:
+        return None
+    return job.started_at if isinstance(job, PrintJob) else job.observed_started_at
+
+
+def _hold_newest_bed(
+    session: Session,
+    printer: Printer,
+    selected: Sequence[_Run],
+    recorded: Mapping[int, PrintJob | ProductionAttempt],
+    ended: Collection[int],
+    created: Mapping[Hashable, int],
+) -> tuple[int, int] | None:
+    """The run that keeps the bed from now on, by its index, and its job.
+
+    A run dated ahead that PrintStash knew already comes back in every read. It
+    ran before any other run here, whatever its date says, so it withdraws no hold
+    either. ``ended`` holds the indexes of the runs whose end was known before this
+    import. Of the prints PrintStash watched, the last is the one it saw begin last.
+    """
+    now = _naive(utcnow())
+    seen = {
+        index: moment
+        for index, job in recorded.items()
+        if (moment := _seen_beginning(job)) is not None
+    }
+    returned = {
+        run.index for run in selected if run.began_at > now and run.index in ended
+    }
+    candidates = [run for run in selected if run.index not in returned] or selected
+    newest = max(
+        candidates,
+        key=lambda run: (
+            seen.get(run.index, run.began_at) if run.began_at > now else run.began_at,
+            run.index,
+        ),
+    )
+    if newest.index in seen:
+        newest = max(
+            (run for run in candidates if run.index in seen),
+            key=lambda run: (seen[run.index], run.index),
+        )
+    sync = session.get(PrinterHistorySync, printer.id)
+    last_read = sync.synced_at if sync is not None else None
+    job = recorded.get(newest.index)
+    if job is None:
+        run_key = newest.began_at, newest.run.run_id
+        job = session.get_one(PrintJob, created[run_key])
+    elif newest.index in ended and _answered(job, last_read, now):
+        if newest.began_at > now:
+            return None
+        job = None
+    held = dispatch_leases.hold_bed_of_last_run(
+        session,
+        printer,
+        job if isinstance(job, PrintJob) else None,
+        dispatch_leases.LastRunOnBed(
+            started_at=newest.began_at,
+            finished_at=newest.finished_at,
+            read_before=last_read,
+            read_at=now,
+            seen_at=seen.get(newest.index),
+        ),
+    )
+    return (newest.index, job.id) if held and job and job.id is not None else None
 
 
 def import_runs(
@@ -808,6 +933,8 @@ def import_runs(
     matches. Filenames compare case-insensitively because printers can report
     different casing than was uploaded. Recovery outside the sync window
     can only resolve a watched UltiMaker UUID still outstanding under lock.
+    The newest run of a printer-wide import may hold the bed. A Model import
+    does not know what the printer ran since, and leaves that to the sync.
     """
     printer = session.get(Printer, printer_id)
     if printer is None:
@@ -842,7 +969,7 @@ def import_runs(
 
     # Filenames compare in Python: SQLite's lower() folds ASCII only. An
     # attempt that finished before the oldest reported run cannot be one.
-    oldest = min((run.started_at for run in selected), default=None)
+    oldest = min((min(run.started_at, run.began_at) for run in selected), default=None)
     provider_ids = {run.run.run_id for run in selected if run.run.run_id is not None}
     stable_ids = (
         provider_ids if printer.provider is PrinterProvider.ULTIMAKER else set()
@@ -862,8 +989,7 @@ def import_runs(
                         else False,
                         col(PrintJob.finished_at).is_(None),
                         col(PrintJob.finished_at) >= oldest - CLOCK_TOLERANCE,
-                        col(PrintJob.provider_started_at)
-                        >= oldest - _ID_START_TOLERANCE,
+                        col(PrintJob.provider_started_at) >= oldest - CLOCK_TOLERANCE,
                         (col(PrintJob.start_requested_at) >= oldest - CLOCK_ERROR_LIMIT)
                         & col(PrintJob.provider_started_at).is_(None),
                     )
@@ -910,7 +1036,7 @@ def import_runs(
                         col(ProductionAttempt.finished_at).is_(None),
                         col(ProductionAttempt.finished_at) >= oldest - CLOCK_TOLERANCE,
                         col(ProductionAttempt.provider_started_at)
-                        >= oldest - _ID_START_TOLERANCE,
+                        >= oldest - CLOCK_TOLERANCE,
                     ),
                 )
                 .order_by(col(ProductionAttempt.id))
@@ -937,6 +1063,7 @@ def import_runs(
             and job.source == "external"
             and (job.error == _DISAPPEARED or job.state in production_attempts.ACTIVE)
         ]
+    ended = {index for index, job in pairs.items() if _end_known(job)}
     paired_jobs = [job for job in pairs.values() if isinstance(job, PrintJob)]
     dispatch_leases.lock_stock_settlement(session, paired_jobs)
 
@@ -995,14 +1122,10 @@ def import_runs(
             assert recorded_job.id is not None
             recorded_reports[recorded_job.id] = report
         elif report:
-            new_reports[run.started_at, reported.run_id] = report
+            new_reports[run.began_at, reported.run_id] = report
         if recorded_job is not None:
             assert recorded_job.id is not None
-            end_observed = (
-                recorded_job.finished_at is not None
-                and recorded_job.error
-                not in (dispatch_leases.OUTCOME_UNKNOWN, _DISAPPEARED)
-            )
+            end_observed = run.index in ended
             was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = _complete_recorded(session, recorded_job, run, printer)
             if (
@@ -1058,15 +1181,13 @@ def import_runs(
             source="printer_history",
             provider_job_id=reported.run_id,
             provider_started_at=run.started_at,
-            started_at=run.started_at,
+            started_at=run.began_at,
             finished_at=run.finished_at,
             progress=1.0 if run.state is PrintJobState.COMPLETED else 0.0,
             actual_duration_s=reported.observed_duration_s,
             filament_used_mm=used_mm,
-            filament_used_g=(
-                filament_svc.mm_to_grams(used_mm, md.material_type if md else None)
-                if used_mm
-                else (0.0 if used_mm == 0 else None)
+            filament_used_g=_grams(
+                printer.provider, used_mm, md.material_type if md else None
             ),
             energy_kwh=reported.energy_kwh,
             artifact_evidence="vault" if run.file_id is not None else "metadata_only",
@@ -1109,6 +1230,11 @@ def import_runs(
             **{identities[key]: report for key, report in new_reports.items()},
         },
     )
+    if selected and model_id is None and not recover_only:
+        held = _hold_newest_bed(session, printer, selected, pairs, ended, identities)
+        if held is not None:
+            index, holder = held
+            results[index] = replace(results[index], holds_bed_as=holder)
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):

@@ -164,7 +164,7 @@ def record(
         row.address = item.address
         row.variant = item.variant
         row.serial = item.serial
-        row.name = item.name
+        row.name = item.name or row.name
         row.model = item.model
         row.last_seen_at = now
         row.missed_scans = 0

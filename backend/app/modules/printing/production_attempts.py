@@ -42,6 +42,8 @@ from app.modules.printing.failure_alerts import watches as failure_watches
 from app.modules.printing.feed_assignments import selections_for_jobs
 from app.modules.printing.print_spools import ReportedSpool, spools_for_jobs
 
+_CLOCK_CHANGE = timedelta(minutes=1)
+
 
 def _naive_utc(moment: datetime | None) -> datetime | None:
     return ensure_utc(moment).replace(tzinfo=None) if moment is not None else None
@@ -215,6 +217,8 @@ def _copy_job(attempt: ProductionAttempt, job: PrintJob, *, end_observed: bool) 
         attempt.observed_started_at = _naive_utc(job.started_at)
         if end_observed:
             attempt.observed_finished_at = _naive_utc(job.finished_at)
+    elif job.provider_started_at not in (None, job.started_at):
+        attempt.observed_started_at = _naive_utc(job.started_at)
     attempt.actual_duration_s = job.actual_duration_s
     attempt.filament_used_mm = job.filament_used_mm
     attempt.filament_used_g = job.filament_used_g
@@ -302,9 +306,35 @@ def stage_history(
         )
 
 
+def _start_of_window(
+    attempt: ProductionAttempt, end: datetime | None
+) -> datetime | None:
+    """The printer's own start, unless its clock was wrong when the run began.
+
+    A Klipper host without a battery clock boots with an old date and corrects
+    it later, often during the print. The start it told then disagrees with when
+    the print was seen, and only its end and its length can be trusted.
+    """
+    told, seen = attempt.provider_started_at, attempt.observed_started_at
+    if (
+        told is None
+        or seen is None
+        or attempt.provider is not PrinterProvider.MOONRAKER
+    ):
+        return told or seen
+    if attempt.source is ProductionAttemptSource.PRINTER_HISTORY:
+        return seen
+    if end is None or attempt.actual_duration_s is None:
+        return told
+    lasted = timedelta(seconds=attempt.actual_duration_s)
+    if told - _CLOCK_CHANGE <= seen <= told + lasted + _CLOCK_CHANGE:
+        return told
+    return end - lasted
+
+
 def _set_window(attempt: ProductionAttempt) -> None:
-    start = attempt.provider_started_at or attempt.observed_started_at
     end = attempt.provider_finished_at or attempt.observed_finished_at
+    start = _start_of_window(attempt, end)
     if start is not None and end is not None and end < start:
         # Keep conflicting source timestamps for review. The normalized
         # window has no accepted end until the conflict is reconciled.

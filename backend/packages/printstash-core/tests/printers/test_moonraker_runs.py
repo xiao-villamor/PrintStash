@@ -161,11 +161,44 @@ class TestRunFromHistoryJob:
         assert run is not None
         assert (run.print_duration_s, run.filament_used_mm) == (0.0, 0.0)
 
-    def test_an_end_before_the_start_is_dropped(self) -> None:
-        run = run_from_history_job(_job(end_time=1_600_000_000.0))
+    @pytest.mark.parametrize("unmeasured", ["total_duration", "print_duration"])
+    def test_an_end_before_the_start_of_an_unmeasured_run_is_dropped(
+        self, unmeasured: str
+    ) -> None:
+        run = run_from_history_job(_job(end_time=1_600_000_000.0, **{unmeasured: 0.0}))
 
         assert run is not None
-        assert run.finished_at is None
+        assert (run.finished_at, run.corrected_start) == (None, None)
+
+    @pytest.mark.parametrize(
+        "end_time",
+        [
+            pytest.param(1_699_900_000.0, id="clock-set-back"),
+            pytest.param(1_700_300_000.0, id="clock-set-forward"),
+        ],
+    )
+    def test_a_clock_changed_during_a_run_is_corrected_from_its_length(
+        self, end_time: float
+    ) -> None:
+        run = run_from_history_job(_job(end_time=end_time))
+
+        assert run is not None
+        assert run.finished_at is not None
+        assert (run.finished_at - run.began_at).total_seconds() == 600.0
+        assert run.started_at.timestamp() == 1_700_000_000.5
+
+    @pytest.mark.parametrize(
+        "end_time",
+        [
+            pytest.param(1_700_000_660.5, id="within-a-minute"),
+            pytest.param(1_700_000_060.5, id="restored-time"),
+        ],
+    )
+    def test_times_that_prove_no_clock_change_are_kept(self, end_time: float) -> None:
+        run = run_from_history_job(_job(end_time=end_time))
+
+        assert run is not None
+        assert (run.corrected_start, run.began_at) == (None, run.started_at)
 
     @pytest.mark.parametrize(
         "overrides",

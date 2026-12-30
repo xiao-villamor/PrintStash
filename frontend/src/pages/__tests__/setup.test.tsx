@@ -187,6 +187,11 @@ const providers: StorageProvider[] = [
   },
 ];
 
+const failureModel: SetupStatus["failure_model"] = {
+  size_bytes: 202_223_918,
+  source_url: "https://github.com/TheSpaghettiDetective/obico-server/releases/tag/weights",
+};
+
 const setupResponse: SetupResponse = {
   storage_ready: true,
   configured: true,
@@ -512,6 +517,38 @@ describe("SetupPage", () => {
 
     await waitFor(() => expect(currentPath()).toBe("/getting-started"));
     expect(submittedBody()).not.toHaveProperty("telemetry_sampling", expect.anything());
+  });
+  it("asks for the detection model only after the owner turns it on", async () => {
+    vi.mocked(deps.getSetupStatus).mockResolvedValue({ ...status, failure_model: failureModel });
+    const user = await reachStorage();
+    await continueToTelemetry(user);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Watch prints for failures" });
+    const install = await screen.findByRole("switch", { name: "Install the detection model" });
+    expect(install).not.toBeChecked();
+    expect(screen.getByText(/AGPL-3\.0 license/)).toBeVisible();
+    await user.click(install);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Edit failure alerts" }));
+    expect(
+      await screen.findByRole("switch", { name: "Install the detection model" }),
+    ).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Create account" }));
+
+    await waitFor(() => expect(currentPath()).toBe("/getting-started"));
+    expect(submittedBody()?.watch_prints).toBe(true);
+  });
+  it("downloads nothing when the detection model step is untouched", async () => {
+    vi.mocked(deps.getSetupStatus).mockResolvedValue({ ...status, failure_model: failureModel });
+    const user = await reachStorage();
+    await continueToTelemetry(user);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Create account" }));
+
+    await waitFor(() => expect(currentPath()).toBe("/getting-started"));
+    expect(submittedBody()).not.toHaveProperty("watch_prints", expect.anything());
   });
   it("opens Getting started for the authenticated administrator", async () => {
     const user = await reachStorage();

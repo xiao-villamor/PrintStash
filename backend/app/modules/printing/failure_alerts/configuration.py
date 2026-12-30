@@ -12,13 +12,17 @@ from app.db.models import (
     PrintFailureWatch,
     User,
 )
-from app.db.models.failure_alerts import FAILURE_DETECTOR_ID
+from app.db.models.failure_alerts import FAILURE_DETECTOR_ID, DetectorKind
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.printing.failure_alerts import detector
+from app.modules.printing.failure_alerts.defaults import watch_printers_with_cameras
 from app.modules.printing.failure_alerts.detector import Detector
+from app.modules.printing.failure_alerts.model import installation, requests
 from app.modules.work.submission import nudge_after_commit
 from app.schemas.failure_alerts import (
-    FailureDetectorRead,
+    DetectorModelRead,
+    DetectorServerRead,
     FailureDetectorState,
     FailureDetectorTest,
     FailureDetectorWrite,
@@ -26,8 +30,10 @@ from app.schemas.failure_alerts import (
 )
 
 
-def _read(row: FailureDetector) -> FailureDetectorRead:
-    return FailureDetectorRead(
+def _read(row: FailureDetector) -> DetectorServerRead | DetectorModelRead:
+    if row.url is None or row.photo_base_url is None:
+        return DetectorModelRead(problem=row.problem, checked_at=row.checked_at)
+    return DetectorServerRead(
         url=row.url,
         photo_base_url=row.photo_base_url,
         has_access_token=row.access_token is not None,
@@ -40,6 +46,9 @@ def read_detector(session: Session) -> FailureDetectorState:
     row = session.get(FailureDetector, FAILURE_DETECTOR_ID)
     return FailureDetectorState(
         detector=_read(row) if row is not None else None,
+        model=requests.read(
+            session, in_use=row is not None and row.kind is DetectorKind.MODEL
+        ),
         public_url=settings.public_url.strip() or None,
     )
 
@@ -70,12 +79,14 @@ def save_detector(
     token = _access_token(row, payload)
     if row is None:
         row = FailureDetector(
+            kind=DetectorKind.SERVER,
             url=payload.url,
             photo_base_url=payload.photo_base_url,
             access_token=token,
             updated_by=user.id,
         )
     else:
+        row.kind = DetectorKind.SERVER
         row.url = payload.url
         row.photo_base_url = payload.photo_base_url
         row.access_token = token
@@ -86,7 +97,34 @@ def save_detector(
     session.add(row)
     _look_again(session)
     session.commit()
+    installation.remove()
     return read_detector(session)
+
+
+def install_model(session: Session, user: User) -> FailureDetectorState:
+    begin_write(session, immediate=True)
+    requests.request(session, stored_id(user))
+    session.commit()
+    return read_detector(session)
+
+
+def use_model(session: Session, user_id: int | None) -> None:
+    """Watch with the model that has just been installed. The caller commits."""
+    row = session.get(FailureDetector, FAILURE_DETECTOR_ID, with_for_update=True)
+    if row is None:
+        row = FailureDetector(kind=DetectorKind.MODEL, updated_by=user_id)
+    else:
+        row.kind = DetectorKind.MODEL
+        row.url = None
+        row.photo_base_url = None
+        row.access_token = None
+        row.problem = None
+        row.checked_at = None
+        row.updated_at = utcnow()
+        row.updated_by = user_id
+    session.add(row)
+    watch_printers_with_cameras(session, user_id)
+    _look_again(session)
 
 
 def remove_detector(session: Session) -> None:
@@ -96,6 +134,7 @@ def remove_detector(session: Session) -> None:
         session.delete(row)
         nudge_after_commit(session, JobKind.PRINTING_FAILURE_WATCH)
     session.commit()
+    installation.remove()
 
 
 async def test_detector(

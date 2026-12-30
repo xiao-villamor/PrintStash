@@ -16,6 +16,7 @@ from app.core.security import require_auth, require_user
 from app.db.models import Printer, PrinterProvider, PrinterRole, User
 from app.db.session import get_session
 from app.modules.identity.printer_rbac import require_printer_role
+from app.modules.printing.command_deadline import in_time
 from app.modules.printing.printer_inspection import (
     InvalidInspectionResponse,
     read_bed_mesh,
@@ -138,7 +139,7 @@ async def measure_printer_bed(
 ) -> ActiveBedMesh:
     response.headers["Cache-Control"] = "no-store"
     try:
-        mesh = read_bed_mesh(await provider.measure_bed())
+        mesh = read_bed_mesh(await in_time(provider.measure_bed()))
     except MachineControlError as exc:
         raise HTTPException(409, detail=exc.reason.value) from exc
     except ProviderError as exc:
@@ -188,7 +189,7 @@ async def send_klipper_command(
     payload: ConsoleCommand, provider: MoonrakerProvider = Depends(_console_provider)
 ) -> Response:
     try:
-        await provider.run_gcode(payload.command)
+        await in_time(provider.run_gcode(payload.command))
     except ProviderError as exc:
         raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     return Response(status_code=204)
