@@ -1164,7 +1164,8 @@ class PrinterHub:
             if prev_status != status or p.last_error != error:
                 p.updated_at = now
             p.status = status
-            p.last_seen_at = now
+            if status != PrinterStatus.OFFLINE:
+                p.last_seen_at = now
             p.last_error = error
             session.add(p)
             if status == PrinterStatus.OFFLINE and prev_status not in (
