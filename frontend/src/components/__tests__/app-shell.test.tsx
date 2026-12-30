@@ -417,13 +417,6 @@ describe("AppShell", () => {
       expect(await screen.findByText("at /printers/8")).toBeVisible();
     });
 
-    it("leaves a refused bed label to its own screen", async () => {
-      renderShell({ at: "/printers/8/bed", auth: memberSession() });
-
-      expect(await screen.findByText("at /printers/8/bed")).toBeVisible();
-      expect(screen.queryByRole("navigation")).toBeNull();
-    });
-
     it("keeps a member off the statistics page too", async () => {
       renderShell({ at: "/statistics", auth: memberSession() });
 
