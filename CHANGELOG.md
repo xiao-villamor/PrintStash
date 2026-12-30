@@ -49,6 +49,7 @@
 - **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
 - **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
 - **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.
+- **One window to print.** Sending and queueing use the same fields and the same size from a model, the Library and Printers, and **Add to queue** in Printers takes copies. It proposes a printer that is ready, shows its state, and says beside the button when the print goes or what is missing.
 - **Printer cards.** All have the same size and three parts: name, job and a foot with filaments, power and camera. Each state has its color. A printer that cannot be reached says so where its job was, with when it last answered and a button to check the connection.
 - **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
 - **Klipper dashboard.** Its panels line up and fit on one screen. **Pause** and **Cancel print…** sit at opposite ends, a material preset is marked only when the printer uses its temperatures, and during a print only `M600` can be chosen among the macros.

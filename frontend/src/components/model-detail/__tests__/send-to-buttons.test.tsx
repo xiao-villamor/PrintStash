@@ -330,6 +330,12 @@ beforeEach(() => {
   }));
 });
 
+async function chooseGroup(name: string) {
+  await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+  await userEvent.click(screen.getByRole("button", { name: "Target group" }));
+  await userEvent.click(await screen.findByRole("option", { name }));
+}
+
 describe("Printer status summary", () => {
   it("summarizes unavailable printers without listing machine names", () => {
     renderPanel({
@@ -427,7 +433,6 @@ describe("SendToQueue", () => {
       initialDeliveryMode: "queue",
       spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
     });
-    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
     await pickSpool(/PLA Red/);
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     expect(checkFleetCompatibility).toHaveBeenCalledWith(42, [7]);
@@ -628,11 +633,12 @@ describe("SendToQueue", () => {
       ),
     ).toBeInTheDocument();
   });
-  it("adds selected G-code to least-busy fleet queue", async () => {
+  it("lets the least busy printer of any group take the print", async () => {
     renderPanel();
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     await userEvent.click(screen.getByRole("radio", { name: "Add to queue" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
 
     await waitFor(() =>
@@ -641,6 +647,7 @@ describe("SendToQueue", () => {
           file_id: 42,
           strategy: "least_busy",
           printer_id: undefined,
+          target_group: null,
         }),
         requestId,
       ),
@@ -862,7 +869,6 @@ describe("SendToQueue", () => {
         initialDeliveryMode: "queue",
         spools: [aSpool({ selection_target: target })],
       });
-      fireEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
       await pickSpool(/PLA Red/, fireEvent.click);
       fireEvent.click(screen.getByRole("button", { name: "More copies" }));
 
@@ -957,7 +963,6 @@ describe("SendToQueue", () => {
           aSpool({ id: 15, filament_name: "PLA Blue", selection_target: target }),
         ],
       });
-      fireEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
       await pickSpool(/PLA Red/, fireEvent.click);
       expect(await screen.findByText(/#15.*PLA Blue.*Shelf B/)).toBeVisible();
       expect(
@@ -1180,7 +1185,6 @@ describe("SendToQueue", () => {
       initialDeliveryMode: "queue",
       spools: [aSpool({ selection_target: target })],
     });
-    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
     await pickSpool(/PLA Red/);
     if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
 
@@ -1238,9 +1242,8 @@ describe("SendToQueue", () => {
           spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
         });
         if (mode !== "send")
-          await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
-        if (mode === "batch")
-          await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+          if (mode === "batch")
+            await userEvent.click(screen.getByRole("button", { name: "More copies" }));
         if (mode === "send")
           await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
         await pickSpool(/PLA Red/);
@@ -1337,9 +1340,8 @@ describe("SendToQueue", () => {
         queryRetry: 1,
       });
       if (mode !== "send")
-        await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
-      if (mode === "batch")
-        await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+        if (mode === "batch")
+          await userEvent.click(screen.getByRole("button", { name: "More copies" }));
       await pickSpool(/PLA Red/);
       const submit = screen.getByRole("button", {
         name: mode === "send" ? "Send to printer" : "Add to queue",
@@ -1396,8 +1398,7 @@ describe("SendToQueue", () => {
       spools: [aSpool({ selection_target: target })],
     });
     await pickSpool(/PLA Red/);
-    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
-    await userEvent.selectOptions(screen.getByLabelText("Target group"), "Workshop");
+    await chooseGroup("Workshop");
     await userEvent.click(screen.getByRole("button", { name: "More copies" }));
     expect(screen.queryByText(/needs ~950g/)).toBeNull();
 
@@ -1534,7 +1535,6 @@ describe("SendToQueue", () => {
         initialDeliveryMode: "queue",
         spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
       });
-      await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
       await pickSpool(/PLA Red/);
       if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
       const submit = screen.getByRole("button", { name: "Add to queue" });
@@ -1580,7 +1580,6 @@ describe("SendToQueue", () => {
       spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
     });
     await userEvent.click(screen.getByRole("radio", { name: /Plate 02/ }));
-    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
     await pickSpool(/PLA Red/);
     if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
     await userEvent.click(
@@ -1667,7 +1666,6 @@ describe("SendToQueue", () => {
       ],
     });
     renderPanel({ open: true, initialDeliveryMode: "queue" });
-    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
     await userEvent.click(
       screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
     );
@@ -1704,7 +1702,6 @@ describe("SendToQueue", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     await userEvent.click(screen.getByRole("radio", { name: "Add to queue" }));
-    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
     expect(await screen.findByText("Print with a known material mismatch?")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
@@ -1728,7 +1725,7 @@ describe("SendToQueue", () => {
     await userEvent.clear(screen.getByLabelText("Copies"));
     await userEvent.type(screen.getByLabelText("Copies"), "3");
     await userEvent.click(screen.getByRole("radio", { name: "Rush" }));
-    await userEvent.selectOptions(screen.getByLabelText("Target group"), "Workshop");
+    await chooseGroup("Workshop");
     await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
 
     await waitFor(() =>
@@ -2387,22 +2384,30 @@ describe("Prepare print destination", () => {
     expect(enqueueFleetJob).not.toHaveBeenCalled();
   });
 
-  it.each(["send", "queue"] as const)(
-    "asks for a %s destination when several printers accept the revision",
-    async (mode) => {
-      prepare({
-        initialDeliveryMode: mode,
-        printers: [printer, aPrinter({ id: 9, name: "Second printer" })],
-      });
+  const several = [
+    aPrinter({ id: 9, name: "Second printer", status: "offline" }),
+    aPrinter({ ...printer, status: "ready" }),
+  ];
 
-      await userEvent.click(
-        await screen.findByRole("button", { name: mode === "send" ? "Destination" : "Printer" }),
-      );
-      for (const option of await screen.findAllByRole("option", { name: /printer/ })) {
-        expect(option).toHaveAttribute("aria-selected", "false");
-      }
-    },
-  );
+  it("asks for a send destination when several printers accept the revision", async () => {
+    prepare({ printers: several });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Destination" }));
+    for (const option of await screen.findAllByRole("option", { name: /printer/ })) {
+      expect(option).toHaveAttribute("aria-selected", "false");
+    }
+    expect(screen.getByRole("button", { name: "Send to printer" })).toHaveAccessibleDescription(
+      "Choose a printer to continue.",
+    );
+  });
+
+  it("proposes a ready printer for the queue with its state", async () => {
+    prepare({ initialDeliveryMode: "queue", printers: several });
+
+    expect(await screen.findByRole("button", { name: "Printer" })).toHaveTextContent(
+      "Farm printerready",
+    );
+  });
 
   it("keeps a cleared destination cleared when the printers refresh", async () => {
     const { client } = prepare();
@@ -2643,7 +2648,7 @@ describe("SendToButtons sliced archives", () => {
     const recorded = await screen.findByRole("region", { name: "Recorded printer slots" });
     expect(within(recorded).getByText("Moonraker reported Spoolman #7 (unverified)")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("radio", { name: "Target group" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
     expect(
       screen.queryByRole("region", { name: "Recorded printer slots" }),
     ).not.toBeInTheDocument();
@@ -2744,7 +2749,9 @@ describe("SendToButtons sliced archives", () => {
       filename: "project.gcode.3mf",
       plates: [2, 10],
     });
-    expect(await screen.findByRole("radio", { name: /^Plate 10/ })).toBeChecked();
+    expect(await screen.findByRole("group", { name: "Sliced plate" })).toHaveTextContent(
+      "Plate 10",
+    );
     await userEvent.click(screen.getByRole("radio", { name: /^Plate 02/ }));
     expect(screen.getByRole("radio", { name: /^Plate 02/ })).toBeChecked();
   });
@@ -2875,7 +2882,9 @@ describe("SendToButtons sliced archives", () => {
 
   it("selects the only available sliced plate", async () => {
     renderPanel({ open: true, filename: "project.gcode.3mf", plates: [10] });
-    expect(await screen.findByRole("radio", { name: /^Plate 10/ })).toBeChecked();
+    expect(await screen.findByRole("group", { name: "Sliced plate" })).toHaveTextContent(
+      "Plate 10",
+    );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Send to printer" })).toBeEnabled(),
     );

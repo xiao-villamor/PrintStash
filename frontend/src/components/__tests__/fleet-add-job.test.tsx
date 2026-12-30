@@ -75,7 +75,7 @@ function setup(
   };
 }
 async function selectRevision() {
-  await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+  await userEvent.click(screen.getByRole("button", { name: "Model" }));
   await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
   await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled());
@@ -83,14 +83,10 @@ async function selectRevision() {
 beforeEach(() => localStorage.clear());
 
 describe("Fleet Add to queue", () => {
-  it("shows the selected printer's routing hold in dispatch details", async () => {
+  it("shows the state of the chosen printer beside its name", async () => {
     setup({}, [aPrinter({ id: 8, name: "Workshop", status: "ready", drain_mode: true })]);
-    expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
-      "No new jobs",
-    );
-    await userEvent.click(screen.getByRole("radio", { name: "Rush" }));
-    expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
-      "Rush",
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent(
+      "WorkshopNo new jobs",
     );
   });
 
@@ -112,7 +108,7 @@ describe("Fleet Add to queue", () => {
 
   it("keeps automatic routing free of printer observation reads", async () => {
     const app = setup();
-    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
     await selectRevision();
 
     expect(
@@ -137,12 +133,12 @@ describe("Fleet Add to queue", () => {
         plate_metadata: [],
       }),
     });
-    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
     const save = screen.getByRole("button", { name: "Add to queue" });
     expect(save).toBeDisabled();
-    await userEvent.click(await screen.findByRole("radio", { name: "Plate 2" }));
+    await userEvent.click(await screen.findByRole("radio", { name: "Plate 02" }));
     await userEvent.click(save);
     await waitFor(() =>
       expect(
@@ -182,10 +178,10 @@ describe("Fleet Add to queue", () => {
       },
       [bambu],
     );
-    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
-    await userEvent.click(await screen.findByRole("radio", { name: "Plate 2" }));
+    await userEvent.click(await screen.findByRole("radio", { name: "Plate 02" }));
     await userEvent.selectOptions(await screen.findByLabelText("Bed leveling"), "Off");
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() =>
@@ -211,7 +207,7 @@ describe("Fleet Add to queue", () => {
               },
         ),
     });
-    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model" }));
     await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
@@ -229,7 +225,7 @@ describe("Fleet Add to queue", () => {
         capabilities: printerCapabilities({ accepted_print_formats: ["bgcode_binary"] }),
       }),
     ]);
-    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
     expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
@@ -239,7 +235,7 @@ describe("Fleet Add to queue", () => {
   it("sends administrator automatic routing to the existing queue owner", async () => {
     const app = setup();
     await selectRevision();
-    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     const command = app
@@ -267,9 +263,7 @@ describe("Fleet Add to queue", () => {
       await userEvent.click(screen.getByRole("radio", { name: "At a time" }));
       const at = inHours(8);
       fireEvent.change(screen.getByLabelText("Start at"), { target: { value: at } });
-      expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
-        `Start${startTime(new Date(at))}`,
-      );
+      expect(screen.getByText(`Starts ${startTime(new Date(at))}`)).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
 
       await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
@@ -342,7 +336,7 @@ describe("Fleet Add to queue", () => {
       8,
     );
     await selectRevision();
-    expect(screen.queryByRole("combobox", { name: "Routing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Destination" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
 
@@ -367,13 +361,13 @@ describe("Fleet Add to queue", () => {
       false,
       8,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Revision cannot be queued on this printer.",
-    );
+    expect(
+      await screen.findByText("This Revision cannot be queued on this printer."),
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
   });
 
@@ -651,8 +645,7 @@ describe("Fleet Add to queue", () => {
   it("restricts automatic routing to administrators", async () => {
     const app = setup({}, [printer], true);
     await selectRevision();
-    expect(screen.queryByRole("option", { name: "Least busy" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Default printer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Destination" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     expect(
@@ -765,7 +758,7 @@ describe("Fleet Add to queue", () => {
 
   it("leaves denied targets unavailable after choosing a revision", async () => {
     setup({}, [aPrinter({ ...printer, access: printerAccess({ can_print: false }) })]);
-    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(screen.getByRole("button", { name: "Model" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
     expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();

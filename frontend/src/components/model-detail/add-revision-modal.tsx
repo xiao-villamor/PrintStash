@@ -16,7 +16,7 @@ import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { formatBytes } from "@/lib/format";
 import type { ModelLibrarySource, ModelRead } from "@/types";
-import { ChoiceField } from "./choice-field";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";

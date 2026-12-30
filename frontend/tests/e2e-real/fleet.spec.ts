@@ -140,8 +140,8 @@ test.describe("fleet queue", () => {
     await current.getByRole("button", { name: "Add to queue" }).click();
     const addJob = page.getByRole("dialog", { name: "Add to queue" });
     await expect(addJob.getByText(printerName, { exact: true })).toBeVisible();
-    await addJob.getByRole("button", { name: "Revision" }).click();
-    const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+    await addJob.getByRole("button", { name: "Model", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Model", exact: true });
     await picker.getByRole("button", { name: modelName }).click();
     await picker.getByRole("button", { name: /Revision 1/ }).click();
     await addJob.getByText("Allow material or nozzle mismatch", { exact: true }).click();
@@ -324,8 +324,8 @@ test.describe("Klipper printer dashboard", () => {
         .getByRole("button", { name: "Add to queue" })
         .click();
       const addJob = page.getByRole("dialog", { name: "Add to queue" });
-      await addJob.getByRole("button", { name: "Revision" }).click();
-      const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+      await addJob.getByRole("button", { name: "Model", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "Model", exact: true });
       await picker.getByRole("button", { name: modelName }).click();
       await picker.getByRole("button", { name: /Revision 1/ }).click();
       await addJob.getByText("Allow material or nozzle mismatch", { exact: true }).click();

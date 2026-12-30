@@ -35,7 +35,7 @@ import {
 
 import { revisionStatusLabel } from "./presentation";
 import { RevisionResults } from "./revision-results";
-import { ChoiceField } from "./choice-field";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Modal } from "@/components/ui/modal";
 import { RevisionCompare, type ComparisonMode } from "./revision-compare";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";

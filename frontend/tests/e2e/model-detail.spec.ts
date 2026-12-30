@@ -65,9 +65,15 @@ test.describe("model detail route", () => {
       .getByRole("list", { name: "Revisions", exact: true })
       .locator("..")
       .boundingBox())!;
-    const sections = (await sidebar.locator(".model-detail-print-tabs nav").boundingBox())!;
+    const section = await sidebar
+      .locator(".model-detail-print-tabs nav")
+      .getByText("Revisions", { exact: true })
+      .evaluate(
+        (label) =>
+          label.getBoundingClientRect().x + parseFloat(getComputedStyle(label).paddingInlineStart),
+      );
     expect(tabs.x).toBeCloseTo(rows.x, 0);
-    expect(sections.x).toBeCloseTo(rows.x, 0);
+    expect(section).toBeCloseTo(rows.x, 0);
     expect(prepare.x + prepare.width).toBeCloseTo(tabs.x + tabs.width, 0);
     expect(add.x + add.width).toBeCloseTo(tabs.x + tabs.width, 0);
     expect(tabs.height).toBeLessThan(48);

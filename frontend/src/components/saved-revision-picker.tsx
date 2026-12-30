@@ -18,6 +18,7 @@ import {
 } from "@/features/printers/saved-revision";
 
 export function SavedRevisionPicker({
+  label = uiText("Revision"),
   emptyLabel,
   pickerOpen,
   onOpenChange,
@@ -25,6 +26,7 @@ export function SavedRevisionPicker({
   file,
   chosen,
 }: {
+  label?: string;
   emptyLabel?: string;
   pickerOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,9 +67,9 @@ export function SavedRevisionPicker({
       .includes(revisionTerm),
   );
   return (
-    <div className="grid grid-cols-1 gap-2">
-      <label className="text-field" htmlFor={revisionId}>
-        {uiText("Revision")}
+    <div className="grid grid-cols-1 gap-1.5">
+      <label className="text-field font-medium" htmlFor={revisionId}>
+        {label}
       </label>
       <DropdownMenu
         open={pickerOpen}
@@ -78,7 +80,7 @@ export function SavedRevisionPicker({
         portal
         align="start"
         role="dialog"
-        aria-label={uiText("Revision")}
+        aria-label={label}
         className="w-full min-w-0"
         contentClassName="w-[36rem] max-w-[calc(100vw-2rem)] overflow-hidden border border-border bg-popover text-popover-foreground shadow-lg"
         trigger={

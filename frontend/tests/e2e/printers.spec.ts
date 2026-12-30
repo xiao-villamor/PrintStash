@@ -284,6 +284,7 @@ test.describe("printer routes", () => {
   });
 
   test("preserves destination usability across send modes", async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.route("**/api/v1/printers", async (route) => {
       const response = await route.fetch();
@@ -374,25 +375,23 @@ test.describe("printer routes", () => {
     });
     await expect(compatibility).toHaveCSS("width", "24px");
     await expect(compatibility).toHaveCSS("height", "24px");
-    const group = queue.getByRole("combobox", { name: "Target group", exact: true });
-    await group.selectOption("Workshop");
-    await group.focus();
-    const groupLabel = (await queue.getByText("Target group", { exact: true }).boundingBox())!;
-    expect(groupLabel.y + groupLabel.height).toBeLessThan((await group.boundingBox())!.y);
-    await queue.getByRole("radio", { name: "Choose printer", exact: true }).click();
-    const queuedDestination = queue.getByRole("button", { name: "Destination", exact: true });
+    await queue.getByRole("radio", { name: "Group", exact: true }).click();
+    const group = queue.getByRole("button", { name: "Target group", exact: true });
+    await expect(group).toContainText("Any group");
+    await group.click();
+    await page.getByRole("option", { name: "Workshop", exact: true }).click();
+    await expect(group).toContainText("Workshop");
+    await queue.getByRole("radio", { name: "One printer", exact: true }).click();
+    const queuedDestination = queue.getByRole("button", { name: "Printer", exact: true });
     await queuedDestination.click();
-    await expect(picker.getByRole("option")).toHaveCount(1);
-    await workshop.click();
-    await expect(picker).toHaveCount(0);
+    const printers = page.getByRole("dialog", { name: "Printer", exact: true });
+    await expect(printers.getByRole("option")).toHaveCount(2);
+    await printers.getByRole("option", { name: /^Workshop printer/ }).click();
+    await expect(printers).toHaveCount(0);
     await expect(queuedDestination).toContainText("Workshop printer");
     await expect(queuedDestination).toBeFocused();
     await expect(queue.getByRole("radio", { name: /^Plate 02/ })).toBeChecked();
-    expect(
-      await queue
-        .locator(".queue-compose-body")
-        .evaluate((body) => body.scrollHeight - body.clientHeight),
-    ).toBeLessThanOrEqual(1);
+    await expect(compatibility).toBeInViewport({ ratio: 1 });
 
     await queue.getByRole("radio", { name: "Send now", exact: true }).click();
     await expect(directDestination).toHaveText(directSelection);
@@ -427,6 +426,7 @@ test.describe("printer routes", () => {
         },
       });
     });
+    const boxes = [];
     for (const route of ["/", "/printers?tab=queue"]) {
       await page.goto(route);
       const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
@@ -439,26 +439,29 @@ test.describe("printer routes", () => {
         await page.getByRole("button", { name: "Add to queue", exact: true }).first().click();
       }
       const dialog = page.getByRole("dialog", { name: "Add to queue", exact: true });
-      const details = dialog.getByRole("complementary", { name: "Dispatch details" });
-      await expect(details).toBeVisible();
-      await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(960);
-      await dialog.getByRole("radio", { name: "Choose printer", exact: true }).check();
-      await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+      await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(880);
+      boxes.push(await dialog.boundingBox());
+      await expect(dialog.getByRole("radio", { name: "One printer", exact: true })).toBeChecked();
+      const destination = dialog.getByRole("button", { name: "Printer", exact: true });
+      await destination.click();
       await page
-        .getByRole("dialog", { name: "Destination", exact: true })
+        .getByRole("dialog", { name: "Printer", exact: true })
         .getByRole("option", { name: /^Workshop printer\b/ })
         .click();
-      await expect(details.getByText("Workshop printer", { exact: true })).toBeVisible();
+      await expect(destination).toContainText("Workshop printer");
+      await expect(dialog.getByRole("spinbutton", { name: "Copies" })).toHaveValue("1");
       await dialog.getByRole("radio", { name: "Rush", exact: true }).check();
-      await expect(details.getByText("Rush", { exact: true })).toBeVisible();
       const mismatch = dialog.getByRole("checkbox", {
         name: "Allow material or nozzle mismatch",
       });
       await mismatch.click();
-      await expect(details.getByText("Allow mismatch", { exact: true })).toBeVisible();
+      await expect(mismatch).toBeChecked();
       const submit = dialog.getByRole("button", { name: "Add to queue", exact: true });
       await expect(submit).toBeInViewport();
       if (route === "/") {
+        await expect(submit).toHaveAccessibleDescription(
+          /^Goes ahead of the prints that are not urgent/,
+        );
         const receipt = page.waitForRequest(
           (request) => request.method() === "POST" && request.url().endsWith("/api/v1/fleet/queue"),
         );
@@ -470,10 +473,13 @@ test.describe("printer routes", () => {
           compatibility_policy: "allow_mismatch",
         });
       } else {
+        await expect(submit).toBeDisabled();
+        await expect(submit).toHaveAccessibleDescription("Choose a model to continue.");
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       }
       await expect(dialog).toHaveCount(0);
     }
+    expect(boxes[1]).toEqual(boxes[0]);
   });
 
   test("shares one visible radio control across print workflows", async ({ page }) => {
@@ -514,7 +520,6 @@ test.describe("printer routes", () => {
       const dialog = page.getByRole("dialog", { name: "Add to queue" });
       const label = "Allow material or nozzle mismatch";
       const checkbox = dialog.getByRole("checkbox", { name: label });
-      const details = dialog.getByRole("complementary", { name: "Dispatch details" });
       await expect(checkbox).toBeVisible();
       await expect(checkbox).not.toBeChecked();
       await expect(checkbox).toHaveCSS("width", "24px");
@@ -522,12 +527,10 @@ test.describe("printer routes", () => {
 
       await dialog.getByText(label, { exact: true }).click();
       await expect(checkbox).toBeChecked();
-      await expect(details.getByText("Allow mismatch", { exact: true })).toBeVisible();
 
       await checkbox.press("Space");
       await expect(checkbox).toBeFocused();
       await expect(checkbox).not.toBeChecked();
-      await expect(details.getByText("Require compatible material")).toBeVisible();
     });
   }
 
@@ -561,8 +564,8 @@ test.describe("printer routes", () => {
     await page.setViewportSize({ width: 800, height: 650 });
     await page.goto("/printers?tab=queue");
     await page.getByRole("button", { name: "Add to queue", exact: true }).first().click();
-    await page.getByText("Browse saved Revisions", { exact: true }).click();
-    const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+    await page.getByRole("button", { name: "Model", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Model", exact: true });
     await picker.getByRole("button", { name, exact: true }).click();
     await picker.getByRole("searchbox", { name: "Search revisions" }).fill(label);
     const revision = picker.getByRole("button", { name: new RegExp(label) });
@@ -573,7 +576,7 @@ test.describe("printer routes", () => {
     await revision.click();
     await expect(picker).toBeHidden();
     const dialog = page.getByRole("dialog", { name: "Add to queue" });
-    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Model", exact: true })).toContainText(name);
     await expect
       .poll(() =>
         dialog.locator(".queue-compose-body").evaluate((element) => {

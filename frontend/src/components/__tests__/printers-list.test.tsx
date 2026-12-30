@@ -1511,13 +1511,9 @@ describe("PrintersPage", () => {
     });
     const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
     await userEvent.click(queue.getByRole("button", { name: "Add to queue" }));
-    const destination = await screen.findByRole(
-      "button",
-      { name: "Destination" },
-      { timeout: 5000 },
-    );
+    const destination = await screen.findByRole("button", { name: "Printer" }, { timeout: 5000 });
     await userEvent.click(destination);
-    const targets = within(screen.getByRole("listbox", { name: "Destination" }));
+    const targets = within(screen.getByRole("listbox", { name: "Printer" }));
     expect(targets.getByRole("option", { name: /Voron 2.4/ })).toBeVisible();
     expect(targets.queryByRole("option", { name: /AD5X/ })).toBeNull();
   });

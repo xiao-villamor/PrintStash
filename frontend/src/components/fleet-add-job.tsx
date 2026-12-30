@@ -17,7 +17,6 @@ import {
   useQueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { ReportedSpoolmanHint } from "@/components/print-job-spools";
@@ -26,8 +25,6 @@ import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
 import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
-import { OptionPicker } from "@/components/ui/option-picker";
-import { RadioOption } from "@/components/ui/radio-option";
 import {
   useSavedRevision,
   revisionLabel,
@@ -36,17 +33,18 @@ import {
   type RevisionSelection,
 } from "@/features/printers/saved-revision";
 import { SavedRevisionPicker } from "@/components/saved-revision-picker";
+import { copyCount, plateFacts, printDialogSize, queueSummary } from "@/components/print-dialog";
 import {
+  PrintDialogColumns,
+  PrintDialogFooter,
   QueueCompatibilityField,
-  QueueDialogActions,
-  QueueDispatchDetails,
+  QueueCopiesField,
+  QueueDestinationField,
+  QueueFixedPrinter,
   QueuePriorityField,
-  QueueRevisionPanel,
-  QueueRoutingField,
-  QueueTargetGroupField,
 } from "@/components/queue-composer";
-import { providerLabel } from "@/lib/printer-providers";
-import { knownUiText } from "@/lib/locale";
+import { SlicedPlateField } from "@/components/sliced-plate-field";
+import { suggestPrinter } from "@/features/printers/suggested-printer";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { printHistoryChanged } from "@/features/library/model-detail";
@@ -66,7 +64,12 @@ import {
   type SpoolPlanEntry,
   type SpoolPlanNotice,
 } from "@/features/printers/spool-plan";
-import { checkFleetCompatibility, enqueueFleetJob, getPrintJobSpools } from "@/lib/api/fleet";
+import {
+  checkFleetCompatibility,
+  createFleetBatch,
+  enqueueFleetJob,
+  getPrintJobSpools,
+} from "@/lib/api/fleet";
 import { createRequestKeys } from "@/lib/request-key";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
@@ -80,6 +83,7 @@ import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type {
+  BatchCreate,
   CompatibilityPolicy,
   JobPriority,
   PrinterRead,
@@ -115,10 +119,6 @@ export interface RepeatableAttempt {
 // history, or logged by hand. Captures of outside prints have no revision.
 const REPEATABLE_SOURCES = new Set(["vault", "printer_history", "manual"]);
 const FINISHED_STATES = new Set<PrintJobState>(["completed", "failed", "cancelled"]);
-
-function takesJobs(printer: PrinterRead): boolean {
-  return !printer.drain_mode && !printer.start_block;
-}
 
 function canQueueAgain(job: RepeatableAttempt, printer: PrinterRead): boolean {
   return (
@@ -250,12 +250,15 @@ function AddJobForm({
   const [selection, setSelection] = useState<RevisionSelection | null>(null);
   const { query: chosen, file } = useSavedRevision(repeatRevision ?? selection, !!repeatRevision);
   const [chosenPlate, setChosenPlate] = useState<number | null>(null);
-  const repeatedPlate = repeatRevision ? repeatRevision.plateIndex : chosenPlate;
   const sliced = !!file && isSlicedRevision(file);
   const plates = useQuery(gcodePlatesOptions(sliced ? file.id : null));
+  const onlyPlate = sliced && plates.data?.plates.length === 1 ? plates.data.plates[0] : null;
+  const plateIndex = repeatRevision ? repeatRevision.plateIndex : (chosenPlate ?? onlyPlate);
   const plateReady = sliced
-    ? repeatedPlate !== null && plates.isSuccess && plates.data.plates.includes(repeatedPlate)
-    : repeatedPlate === null;
+    ? plateIndex !== null && plates.isSuccess && plates.data.plates.includes(plateIndex)
+    : plateIndex === null;
+  const [copiesText, setCopiesText] = useState("1");
+  const copies = copyCount(copiesText);
   const [strategy, setStrategy] = useState<RoutingStrategy>("manual");
   const fixedPrinter = printers.find((printer) => printer.id === fixedPrinterId);
   const effectiveStrategy = administrator && fixedPrinterId === undefined ? strategy : "manual";
@@ -274,49 +277,61 @@ function AddJobForm({
   const groups = Array.from(
     new Set(printable.flatMap((printer) => (printer.group ? [printer.group] : []))),
   ).sort();
+  const format = file ? printFormat(file) : null;
   const targets = printable.filter(
-    (printer) =>
-      (!group || printer.group === group) &&
-      (!file || printer.capabilities.accepted_print_formats.includes(printFormat(file))),
+    (printer) => !format || printer.capabilities.accepted_print_formats.includes(format),
   );
-  const requestedPrinterId = fixedPrinterId ?? printerId;
-  const target =
-    requestedPrinterId === null
-      ? (targets.find((printer) => printer.is_default && takesJobs(printer)) ??
-        targets.find(takesJobs) ??
-        targets[0])
-      : targets.find((printer) => printer.id === requestedPrinterId);
+  // Suggested once per format. A fleet refresh can withdraw the suggestion,
+  // but must never replace the printer the operator is reading.
+  const [suggestion, setSuggestion] = useState<{ format: typeof format; id: number } | null>(null);
+  if (suggestion?.format !== format || suggestion === null) {
+    const kept = targets.some((printer) => printer.id === suggestion?.id);
+    const next = kept ? suggestion?.id : suggestPrinter(targets)?.id;
+    if (next !== undefined) setSuggestion({ format, id: next });
+  }
+  const requestedPrinterId = fixedPrinterId ?? printerId ?? suggestion?.id;
+  const target = targets.find((printer) => printer.id === requestedPrinterId);
   const manualTarget = effectiveStrategy === "manual" ? target : undefined;
   const feedTargets =
-    manualTarget?.provider === "bambu_lan" && repeatedPlate != null ? [manualTarget] : [];
+    manualTarget?.provider === "bambu_lan" && plateIndex != null ? [manualTarget] : [];
   const feeds = useProjectFeeds(
-    `${file?.id}/${repeatedPlate}`,
+    `${file?.id}/${plateIndex}`,
     feedTargets,
-    repeatedPlate == null ? [] : (plates.data?.filaments_by_plate?.[repeatedPlate] ?? []),
+    plateIndex == null ? [] : (plates.data?.filaments_by_plate?.[plateIndex] ?? []),
   );
-  const startOptions = useStartOptions(`${file?.id}/${repeatedPlate}`, feedTargets);
+  const startOptions = useStartOptions(`${file?.id}/${plateIndex}`, feedTargets);
   const spoolPlan = useSpoolPlan({
     session,
     canReadSpools: administrator,
     canReadPrevious: administrator && manualTarget?.access.can_view === true,
     fileId: plateReady ? (file?.id ?? null) : null,
     printerId: manualTarget?.id ?? null,
-    plateIndex: repeatedPlate,
+    plateIndex: plateIndex,
     sourceJobId: repeatRevision?.sourceJobId ?? null,
   });
   const route: QueueRoute | null =
     file && plateReady
       ? {
           file_id: file.id,
-          plate_index: repeatedPlate ?? undefined,
+          plate_index: plateIndex ?? undefined,
           strategy: effectiveStrategy,
           printer_id: manualTarget?.id,
-          target_group: group || null,
+          target_group: (effectiveStrategy === "least_busy" && group) || null,
         }
       : null;
   const start = useQueueStart(route, () => setError(null));
+  // A batch holds one spool for the whole print, not one for each tool.
+  const splitsSpools =
+    copies !== null &&
+    copies > 1 &&
+    spoolPlan.payload.spool_plan?.some((entry) => entry.tool_index !== null) === true;
   const placement: Omit<QueueJobCreate, "start"> | null =
-    route && !feeds.invalid && !spoolPlan.blocked && (effectiveStrategy !== "manual" || target)
+    route &&
+    copies !== null &&
+    !splitsSpools &&
+    !feeds.invalid &&
+    !spoolPlan.blocked &&
+    (effectiveStrategy !== "manual" || target)
       ? {
           ...route,
           ...(manualTarget &&
@@ -332,10 +347,10 @@ function AddJobForm({
   const draft = start.queue(placement);
   const reservationInput =
     placement?.spool_selection_target && !feeds.loading && !pickerOpen
-      ? { ...placement, mode: "queue" as const }
+      ? { ...placement, mode: "queue" as const, quantity: copies ?? 1 }
       : null;
   const reservation = useReservationPreview(reservationInput);
-  const draftKey = draft && !pickerOpen && !feeds.loading ? JSON.stringify(draft) : null;
+  const draftKey = draft && !pickerOpen && !feeds.loading ? JSON.stringify([draft, copies]) : null;
   if (mismatchReview && mismatchReview.key !== draftKey) setMismatchReview(null);
   const latestDraft = useRef<symbol | null>(null);
   useLayoutEffect(() => {
@@ -351,33 +366,38 @@ function AddJobForm({
     mutationFn: async (command: {
       payload: QueueJobCreate;
       intent: QueueJobCreate;
+      copies: number;
       session: number;
       stockStillCurrent: () => boolean;
     }) => {
       requireSessionVersion(command.session);
       if (!command.stockStillCurrent()) throw new SpoolReviewRequired();
-      const result = await enqueueFleetJob(
-        command.payload,
-        requestKeys.keyFor(JSON.stringify([command.session, command.intent])),
+      const key = requestKeys.keyFor(
+        JSON.stringify([command.session, command.intent, command.copies]),
       );
+      const jobs =
+        command.copies > 1
+          ? (await createFleetBatch(copiesOf(command.payload, command.copies), key)).jobs
+          : [await enqueueFleetJob(command.payload, key)];
       requestKeys.settle();
       requireSessionVersion(command.session);
-      return result;
+      return jobs;
     },
-    onSuccess: (result, command) => {
+    onSuccess: (jobs, command) => {
       refreshFleet(client, command.session);
-      if (command.session === getSessionVersion()) printHistoryChanged(client, result.model_id);
+      if (command.session !== getSessionVersion()) return;
+      for (const id of new Set(jobs.map((job) => job.model_id))) printHistoryChanged(client, id);
     },
   });
   function close() {
     if (!submitting.current) onClose();
   }
-  const canSubmit = draftKey !== null;
   async function submit(review?: NonNullable<typeof mismatchReview>) {
     const submittedDraft = latestDraft.current;
     if (
       submitting.current ||
       !draft ||
+      copies === null ||
       draftKey === null ||
       submittedDraft === null ||
       feeds.loading ||
@@ -394,9 +414,9 @@ function AddJobForm({
       requireSessionVersion(session);
       if (!review && manualTarget) {
         const report =
-          repeatedPlate == null
+          plateIndex == null
             ? await checkFleetCompatibility(draft.file_id, [manualTarget.id])
-            : await checkFleetCompatibility(draft.file_id, [manualTarget.id], repeatedPlate);
+            : await checkFleetCompatibility(draft.file_id, [manualTarget.id], plateIndex);
         requireSessionVersion(session);
         if (latestDraft.current !== submittedDraft) return;
         const assessment = report.printers.find(
@@ -432,6 +452,7 @@ function AddJobForm({
         session,
         stockStillCurrent: spoolPlan.stockStillCurrent,
         intent: draft,
+        copies,
         payload: review
           ? { ...draft, compatibility_confirmation: review.mismatch.compatibility_confirmation }
           : draft,
@@ -442,7 +463,11 @@ function AddJobForm({
         void refreshReservations(client, session, closesDraft ? preview : undefined);
       if (lifecycle.isLive()) {
         toast.success(
-          uiText(saved.stock_held ? "reservations.queuedHeld" : "Added to fleet queue"),
+          saved.some((job) => job.stock_held)
+            ? uiText("reservations.queuedHeld")
+            : copies > 1
+              ? uiText("Created {value1}-copy batch", { value1: String(copies) })
+              : uiText("Added to fleet queue"),
         );
         if (closesDraft) onClose();
       }
@@ -465,27 +490,57 @@ function AddJobForm({
       if (session === getSessionVersion() && lifecycle.isLive()) setBusy(false);
     }
   }
-  const destination =
-    effectiveStrategy === "manual"
-      ? (target?.name ?? uiText("Choose printer"))
-      : effectiveStrategy === "default"
-        ? uiText("Default printer")
-        : uiText("Least busy");
+  const advice = useQueueAdvice(
+    file && plateReady && manualTarget
+      ? { fileId: file.id, printerId: manualTarget.id, plateIndex }
+      : null,
+  );
+  const estimate = sliced
+    ? plates.data?.plate_metadata?.find((plate) => plate.number === plateIndex)?.metadata
+    : file?.metadata;
+  const facts = file ? plateFacts(estimate, advice?.estimate?.corrected_seconds) : [];
+  // Read in the order of the form: the first thing missing is the one to fix.
+  function missing(): string | null {
+    if (!file && repeatRevision)
+      return uiText(
+        chosen.isFetching ? "Loading..." : "This Revision cannot be queued on this printer.",
+      );
+    if (!file) return uiText("queue.chooseModel");
+    if (sliced && plates.isPending) return uiText("Loading sliced plates…");
+    if (sliced && plates.isError) return uiText("Couldn’t load sliced plates");
+    if (!plateReady) return uiText("modelDetail.chooseSlicedPlate");
+    if (copies === null) return uiText("Enter a whole number of copies, at least 1.");
+    if (effectiveStrategy === "manual" && !target)
+      return uiText(
+        fixedPrinterId === undefined
+          ? "modelDetail.chooseQueuePrinter"
+          : "This Revision cannot be queued on this printer.",
+      );
+    if (feeds.loading) return uiText("Loading AMS feeds…");
+    if (feeds.problem) return feeds.problem;
+    if (spoolPlan.checkingPrevious) return uiText("spoolman.repeat.checking");
+    if (spoolPlan.blocked) return uiText("spoolman.selection.footer");
+    if (splitsSpools) return uiText("queue.copiesOneSpool");
+    return start.problem ? uiText(start.problem) : null;
+  }
+  const blocked = missing();
   return (
     <Modal
       open
       onClose={close}
       title={uiText("Add to queue")}
       dismissible={!busy}
-      className="print-task-dialog max-w-240"
-      bodyClassName="queue-compose-body flex-1 p-0"
+      {...printDialogSize}
       footer={
-        <QueueDialogActions
+        <PrintDialogFooter
+          blocked={blocked}
+          summary={queueSummary({ priority, start: start.planned, copies: copies ?? 1, facts })}
           busy={busy}
-          canSubmit={canSubmit}
           onClose={close}
-          submit={{ form: "fleet-add-job-form" }}
-        />
+          command={{ type: "submit", form: "fleet-add-job-form" }}
+        >
+          {busy ? uiText("Queuing…") : uiText("Add to queue")}
+        </PrintDialogFooter>
       }
     >
       <form
@@ -494,268 +549,218 @@ function AddJobForm({
           event.preventDefault();
           void submit();
         }}
-        className="queue-compose min-h-full"
       >
-        <fieldset disabled={busy} className="queue-compose-fields">
-          <QueueRevisionPanel>
-            {repeatRevision ? (
-              <div className="grid gap-2">
-                <p className="text-xs text-muted-foreground">{uiText("Revision")}</p>
-                {file && chosen.data ? (
-                  <p className="wrap-anywhere text-sm font-semibold">
-                    {chosen.data.name} · {revisionLabel(file)}
-                  </p>
-                ) : chosen.isFetching ? (
-                  <p role="status" className="text-sm">
-                    {uiText("Loading...")}
-                  </p>
-                ) : (
-                  <p role="alert" className="text-xs text-destructive">
-                    {chosen.isError
-                      ? userMessage(chosen.error)
-                      : uiText("This Revision cannot be queued on this printer.")}
-                  </p>
-                )}
-                {sliced && (
-                  <>
-                    <p className="text-sm">
-                      {uiText("Sliced plate")}: {repeatedPlate}
-                    </p>
-                    {plates.isPending ? (
+        <fieldset disabled={busy} className="min-w-0">
+          <PrintDialogColumns
+            error={error}
+            what={
+              <>
+                {repeatRevision ? (
+                  <div className="grid gap-2">
+                    <p className="text-xs text-muted-foreground">{uiText("Revision")}</p>
+                    {file && chosen.data ? (
+                      <p className="wrap-anywhere text-sm font-semibold">
+                        {chosen.data.name} · {revisionLabel(file)}
+                      </p>
+                    ) : chosen.isFetching ? (
                       <p role="status" className="text-sm">
-                        {uiText("Loading sliced plates…")}
+                        {uiText("Loading...")}
                       </p>
                     ) : (
-                      !plateReady && (
-                        <p role="alert" className="text-xs text-destructive">
-                          {plates.isError
-                            ? userMessage(plates.error)
-                            : uiText("This Revision cannot be queued on this printer.")}
-                        </p>
-                      )
+                      <p role="alert" className="text-xs text-destructive">
+                        {chosen.isError
+                          ? userMessage(chosen.error)
+                          : uiText("This Revision cannot be queued on this printer.")}
+                      </p>
                     )}
+                    {sliced && (
+                      <>
+                        <p className="text-sm">
+                          {uiText("Sliced plate")}: {plateIndex}
+                        </p>
+                        {plates.isPending ? (
+                          <p role="status" className="text-sm">
+                            {uiText("Loading sliced plates…")}
+                          </p>
+                        ) : (
+                          !plateReady && (
+                            <p role="alert" className="text-xs text-destructive">
+                              {plates.isError
+                                ? userMessage(plates.error)
+                                : uiText("This Revision cannot be queued on this printer.")}
+                            </p>
+                          )
+                        )}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <SavedRevisionPicker
+                    label={uiText("Model")}
+                    emptyLabel={uiText("queue.chooseModelPlaceholder")}
+                    pickerOpen={pickerOpen}
+                    onOpenChange={setPickerOpen}
+                    onChoose={(revision) => {
+                      setSelection(revision);
+                      setChosenPlate(null);
+                      spoolPlan.reset();
+                      setError(null);
+                    }}
+                    file={file}
+                    chosen={chosen}
+                  />
+                )}
+                {!repeatRevision && file && (
+                  <SlicedPlateField
+                    sliced={sliced}
+                    query={plates}
+                    value={plateIndex}
+                    facts={facts}
+                    onChange={(plate) => {
+                      setChosenPlate(plate);
+                      spoolPlan.reset();
+                      setError(null);
+                    }}
+                  />
+                )}
+                {spoolPlan.retryPrevious && (
+                  <ErrorState
+                    title={
+                      spoolPlan.reviewInventory
+                        ? uiText("Couldn't load Spoolman spools.")
+                        : undefined
+                    }
+                    message={
+                      spoolPlan.reviewInventory
+                        ? spoolmanErrorMessage(spoolPlan.inventory.error)
+                        : uiText("spoolman.repeat.unavailable")
+                    }
+                    retryLabel={uiText("Retry")}
+                    onRetry={spoolPlan.retryPrevious}
+                    actions={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          spoolPlan.continueWithoutSpools();
+                          setError(null);
+                        }}
+                      >
+                        {uiText("spoolman.repeat.continueWithoutSpools")}
+                      </Button>
+                    }
+                  />
+                )}
+                {spoolPlan.inventoryFailed &&
+                  !spoolPlan.checkingPrevious &&
+                  !spoolPlan.retryPrevious && (
+                    <ErrorState
+                      title={uiText("Couldn't load Spoolman spools.")}
+                      message={spoolmanErrorMessage(spoolPlan.inventory.error)}
+                      retryLabel={uiText("Retry")}
+                      onRetry={() => void spoolPlan.inventory.refetch()}
+                      retrying={spoolPlan.inventory.isFetching}
+                    />
+                  )}
+                {spoolPlan.field && (
+                  <PrintSpoolPlanField
+                    {...spoolPlan.field}
+                    onChange={(key, id) => {
+                      const current = spoolPlan.field;
+                      current?.onChange(key, id);
+                      setError(null);
+                      if (reservation.isEnabled && id !== null && current?.selection[key] === id)
+                        void reservation.refetch();
+                    }}
+                  />
+                )}
+                {reservationInput && (
+                  <ComposerReservationPreview
+                    query={reservation}
+                    printer={(id) => printers.find((printer) => printer.id === id)?.name}
+                    group={(effectiveStrategy === "least_busy" && group) || null}
+                  />
+                )}
+                {spoolPlan.previous && (
+                  <ReportedSpoolmanHint reported={spoolPlan.previous.reported} />
+                )}
+                {spoolPlan.mixed && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {uiText("spoolman.selection.mixed")}
+                  </p>
+                )}
+                {spoolPlan.choicesBlocked && !spoolPlan.field && !spoolPlan.retryPrevious && (
+                  <div className="space-y-2">
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {uiText("spoolman.selection.unavailable")}
+                    </p>
+                    <Button variant="outline" size="sm" onClick={spoolPlan.clear}>
+                      {uiText("spoolman.selection.clear")}
+                    </Button>
+                  </div>
+                )}
+              </>
+            }
+            whereTitle={uiText("Where to queue")}
+            where={
+              <>
+                {fixedPrinterId === undefined ? (
+                  <QueueDestinationField
+                    administrator={administrator}
+                    strategy={effectiveStrategy}
+                    onStrategyChange={(value) => {
+                      setStrategy(value);
+                      setError(null);
+                    }}
+                    printers={targets}
+                    printer={target}
+                    onPrinterChange={(value) => {
+                      setPrinterId(value);
+                      setError(null);
+                    }}
+                    groups={groups}
+                    group={group}
+                    onGroupChange={(value) => {
+                      setGroup(value);
+                      setError(null);
+                    }}
+                  >
+                    <QueueCopiesField value={copiesText} onChange={setCopiesText} />
+                  </QueueDestinationField>
+                ) : (
+                  <>
+                    {!repeatRevision && (
+                      <QueueCopiesField value={copiesText} onChange={setCopiesText} />
+                    )}
+                    {fixedPrinter && <QueueFixedPrinter printer={fixedPrinter} />}
                   </>
                 )}
-              </div>
-            ) : (
-              <SavedRevisionPicker
-                emptyLabel={uiText("Browse saved Revisions")}
-                pickerOpen={pickerOpen}
-                onOpenChange={setPickerOpen}
-                onChoose={(revision) => {
-                  setSelection(revision);
-                  setChosenPlate(null);
-                  spoolPlan.reset();
-                  setError(null);
-                }}
-                file={file}
-                chosen={chosen}
-              />
-            )}
-          </QueueRevisionPanel>
-          {!repeatRevision && sliced && (
-            <fieldset className="queue-compose-group">
-              <legend>{uiText("Sliced plate")}</legend>
-              {plates.isError ? (
-                <div role="alert">
-                  <span>{userMessage(plates.error)}</span>{" "}
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void plates.refetch()}
-                  >
-                    <RefreshCw className="h-4 w-4" aria-hidden />
-                    {uiText("Retry")}
-                  </Button>
-                </div>
-              ) : plates.isPending ? (
-                <p role="status">{uiText("Loading sliced plates…")}</p>
-              ) : (
-                <div className="queue-options queue-plates">
-                  {plates.data.plates.map((plate) => (
-                    <RadioOption
-                      key={plate}
-                      name="queue-plate"
-                      checked={chosenPlate === plate}
-                      onChange={() => {
-                        setChosenPlate(plate);
-                        spoolPlan.reset();
-                        setError(null);
-                      }}
-                    >
-                      {uiText("Plate {plate}", { plate })}
-                    </RadioOption>
-                  ))}
-                </div>
-              )}
-            </fieldset>
-          )}
-          {fixedPrinterId === undefined && (
-            <>
-              {administrator && (
-                <QueueRoutingField
-                  value={strategy}
-                  onChange={(value) => {
-                    setStrategy(value);
+                {manualTarget && (
+                  <QueueHistoryAdvice risk={advice?.risk ?? null} printerId={manualTarget.id} />
+                )}
+                {feeds.fields}
+                {startOptions.field}
+                {manualTarget?.access.can_view &&
+                  (((fixedPrinterId ?? printerId) != null &&
+                    manualTarget.provider === "moonraker") ||
+                    feeds.fields !== null ||
+                    (spoolPlan.field && spoolPlan.field.inventory.length > 0)) && (
+                    <PrinterRecordedSlots key={manualTarget.id} printerId={manualTarget.id} />
+                  )}
+                <QueuePriorityField value={priority} onChange={setPriority} />
+                <QueueStartField {...start.field} />
+                <QueueCompatibilityField
+                  checked={policy === "allow_mismatch"}
+                  onChange={(checked) => {
+                    setPolicy(checked ? "allow_mismatch" : "safe");
                     setError(null);
                   }}
                 />
-              )}
-              <QueueTargetGroupField
-                groups={groups}
-                value={group}
-                onChange={(value) => {
-                  setGroup(value);
-                  setPrinterId(null);
-                  setError(null);
-                }}
-              />
-              {effectiveStrategy === "manual" && (
-                <OptionPicker
-                  label={uiText("Destination")}
-                  searchPlaceholder={uiText("Search printers")}
-                  placeholder={uiText(targets.length ? "Choose printer" : "No compatible printers")}
-                  value={target?.id ?? null}
-                  options={targets.map((printer) => ({
-                    value: printer.id,
-                    label: printer.name,
-                    description: providerLabel(printer),
-                  }))}
-                  onChange={(value) => {
-                    setPrinterId(value);
-                    setError(null);
-                  }}
-                />
-              )}
-            </>
-          )}
-          {feeds.fields}
-          {startOptions.field}
-          {spoolPlan.checkingPrevious && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {uiText("spoolman.repeat.checking")}
-            </p>
-          )}
-          {spoolPlan.retryPrevious && (
-            <ErrorState
-              title={
-                spoolPlan.reviewInventory ? uiText("Couldn't load Spoolman spools.") : undefined
-              }
-              message={
-                spoolPlan.reviewInventory
-                  ? spoolmanErrorMessage(spoolPlan.inventory.error)
-                  : uiText("spoolman.repeat.unavailable")
-              }
-              retryLabel={uiText("Retry")}
-              onRetry={spoolPlan.retryPrevious}
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    spoolPlan.continueWithoutSpools();
-                    setError(null);
-                  }}
-                >
-                  {uiText("spoolman.repeat.continueWithoutSpools")}
-                </Button>
-              }
-            />
-          )}
-          {spoolPlan.inventoryFailed && !spoolPlan.checkingPrevious && !spoolPlan.retryPrevious && (
-            <ErrorState
-              title={uiText("Couldn't load Spoolman spools.")}
-              message={spoolmanErrorMessage(spoolPlan.inventory.error)}
-              retryLabel={uiText("Retry")}
-              onRetry={() => void spoolPlan.inventory.refetch()}
-              retrying={spoolPlan.inventory.isFetching}
-            />
-          )}
-          {spoolPlan.field && (
-            <PrintSpoolPlanField
-              {...spoolPlan.field}
-              onChange={(key, id) => {
-                const current = spoolPlan.field;
-                current?.onChange(key, id);
-                setError(null);
-                if (reservation.isEnabled && id !== null && current?.selection[key] === id)
-                  void reservation.refetch();
-              }}
-            />
-          )}
-          {reservationInput && (
-            <ComposerReservationPreview
-              query={reservation}
-              printer={(id) => printers.find((printer) => printer.id === id)?.name}
-              group={group || null}
-            />
-          )}
-          {spoolPlan.previous && <ReportedSpoolmanHint reported={spoolPlan.previous.reported} />}
-          {manualTarget?.access.can_view &&
-            ((requestedPrinterId !== null && manualTarget.provider === "moonraker") ||
-              feeds.fields !== null ||
-              (spoolPlan.field && spoolPlan.field.inventory.length > 0)) && (
-              <PrinterRecordedSlots key={manualTarget.id} printerId={manualTarget.id} />
-            )}
-          {spoolPlan.mixed && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {uiText("spoolman.selection.mixed")}
-            </p>
-          )}
-          {spoolPlan.choicesBlocked && !spoolPlan.field && !spoolPlan.retryPrevious && (
-            <div className="space-y-2">
-              <p role="status" className="text-sm text-muted-foreground">
-                {uiText("spoolman.selection.unavailable")}
-              </p>
-              <Button variant="outline" size="sm" onClick={spoolPlan.clear}>
-                {uiText("spoolman.selection.clear")}
-              </Button>
-            </div>
-          )}
-          <QueuePriorityField value={priority} onChange={setPriority} />
-          <QueueStartField {...start.field} />
-          <QueueCompatibilityField
-            checked={policy === "allow_mismatch"}
-            onChange={(checked) => {
-              setPolicy(checked ? "allow_mismatch" : "safe");
-              setError(null);
-            }}
+              </>
+            }
           />
         </fieldset>
-        <QueueDispatchDetails
-          model={file ? chosen.data?.name : undefined}
-          revision={file ? revisionLabel(file) : undefined}
-          destination={fixedPrinter?.name ?? destination}
-          destinationStatus={
-            target && effectiveStrategy === "manual"
-              ? target.drain_mode
-                ? uiText("printers.hold.noNewJobs")
-                : knownUiText(target.status)
-              : undefined
-          }
-          priority={priority}
-          start={start.planned}
-          policy={policy}
-          plate={repeatedPlate}
-        >
-          {file && target && effectiveStrategy === "manual" && (
-            <FleetQueueRisk
-              fileId={file.id}
-              printerId={target.id}
-              plateIndex={repeatedPlate ?? null}
-            />
-          )}
-          {fixedPrinterId !== undefined && file && !target && (
-            <p role="alert">{uiText("This Revision cannot be queued on this printer.")}</p>
-          )}
-        </QueueDispatchDetails>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
       </form>
       <ConfirmModal
         open={mismatchReview !== null && mismatchReview.key === draftKey}
@@ -771,7 +776,7 @@ function AddJobForm({
           <ul className="space-y-1 text-sm wrap-anywhere">
             {mismatchReviewFacts(
               `${revisionLabel(file)} · ${file.original_filename}`,
-              repeatedPlate,
+              plateIndex,
               [mismatchReview.mismatch],
               (id) => (manualTarget?.id === id ? manualTarget.name : undefined),
             ).map(({ key, text }) => (
@@ -784,17 +789,18 @@ function AddJobForm({
   );
 }
 
-function FleetQueueRisk({
-  fileId,
-  printerId,
-  plateIndex,
-}: {
-  fileId: number;
-  printerId: number;
-  plateIndex: number | null;
-}) {
-  const advice = useQueueAdvice({ fileId, printerId, plateIndex });
-  return <QueueHistoryAdvice risk={advice?.risk ?? null} printerId={printerId} />;
+/** The same print for every copy. A batch names its spool in the single fields. */
+function copiesOf({ spool_plan, ...payload }: QueueJobCreate, quantity: number): BatchCreate {
+  const spool = spool_plan?.[0];
+  return {
+    ...payload,
+    ...(spool && {
+      spool_id: spool.spool_id,
+      spool_name: spool.spool_name,
+      spool_filament_id: spool.spool_filament_id,
+    }),
+    quantity,
+  };
 }
 
 /**
@@ -980,7 +986,7 @@ function useSpoolPlan({
     }
   };
   const submitted = !active || !rows || blocked ? [] : planToSubmit(rows, selections);
-  const payload =
+  const payload: Pick<QueueJobCreate, "spool_plan" | "spool_selection_target"> =
     submitted.length > 0
       ? {
           spool_plan: submitted,

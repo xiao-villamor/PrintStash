@@ -132,10 +132,6 @@ function Headline({
   );
 }
 
-/**
- * What the completed prints of the report's days spent on filament: the very
- * reading Home and the Statistics overview show for the same days.
- */
 function FilamentCost({ cut }: { cut: ReportCut }) {
   const read = useReportRead(["filament", cut], (signal) =>
     getPrintStatistics({ from: cut.start, to: cut.end }, { signal }),
@@ -158,6 +154,84 @@ function FilamentCost({ cut }: { cut: ReportCut }) {
   );
 }
 
+function OutcomeTable({ totals, currency }: { totals: ReportTotals; currency: string }) {
+  const { attempts, by_outcome } = totals;
+  const count = attempts.cost_coverage.eligible;
+  const hasCosts = attempts.known_cost !== null;
+  const hasEnergy = attempts.energy.known_kwh !== null;
+  const outcomeCell =
+    "@max-[32rem]/costs:flex @max-[32rem]/costs:justify-between @max-[32rem]/costs:gap-3";
+  const outcomeLabel = "text-start text-muted-foreground @min-[32rem]/costs:hidden";
+  return (
+    <table className="w-full text-right text-sm tabular-nums">
+      <thead className="text-muted-foreground @max-[32rem]/costs:sr-only">
+        <tr>
+          <th scope="col" className="text-left font-normal">
+            {t("outcome")}
+          </th>
+          <th scope="col" className="font-normal">
+            {t("attempts")}
+          </th>
+          {hasCosts && (
+            <th scope="col" className="font-normal">
+              {t("attemptCost")}
+            </th>
+          )}
+          {hasEnergy && (
+            <th scope="col" className="font-normal">
+              {t("energy")}
+            </th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {outcomes.map((key) => {
+          const row = by_outcome[key];
+          const n = row.cost_coverage.eligible;
+          return (
+            <tr
+              key={key}
+              className="border-b @max-[32rem]/costs:grid @max-[32rem]/costs:gap-1 @max-[32rem]/costs:py-3"
+            >
+              <th scope="row" className="text-left font-medium @min-[32rem]/costs:py-3">
+                <span className={"me-2 inline-block size-2.5 rounded-full " + colors[key]} />
+                {t(key)}
+              </th>
+              <td className={outcomeCell}>
+                <span className={outcomeLabel} aria-hidden>
+                  {t("attempts")}
+                </span>
+                <span>
+                  {formatNumber(n)}{" "}
+                  <span className="text-muted-foreground">
+                    ({formatNumber(n / count, { style: "percent" })})
+                  </span>
+                </span>
+              </td>
+              {hasCosts && (
+                <td className={outcomeCell}>
+                  <span className={outcomeLabel} aria-hidden>
+                    {t("attemptCost")}
+                  </span>
+                  {formatMoney(row.known_cost, currency)}
+                </td>
+              )}
+              {hasEnergy && (
+                <td className={outcomeCell}>
+                  <span className={outcomeLabel} aria-hidden>
+                    {t("energy")}
+                  </span>
+                  {energyTotalText(row.energy.known_kwh)}
+                </td>
+              )}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export function PrintSummary({
   totals,
   cut,
@@ -165,7 +239,6 @@ export function PrintSummary({
 }: {
   totals: ReportTotals;
   cut: ReportCut;
-  /** Prints save their filament cost in this currency and no other. */
   workspaceCurrency: string | null;
 }) {
   const { currency } = cut;
@@ -178,11 +251,6 @@ export function PrintSummary({
   // Known costs include partial receipts. Dividing by the number of complete receipts would overstate the average.
   const complete = count > 0 && cost.n === count && attempts.known_cost !== null;
   if (!count) return null;
-  const hasCosts = attempts.known_cost !== null;
-  const hasEnergy = energy.known_kwh !== null;
-  const outcomeCell =
-    "@max-[32rem]/costs:flex @max-[32rem]/costs:justify-between @max-[32rem]/costs:gap-3";
-  const outcomeLabel = "text-start text-muted-foreground @min-[32rem]/costs:hidden";
   return (
     <>
       <div className="grid divide-border rounded-lg border bg-card @min-[36rem]/costs:grid-cols-2 @min-[66rem]/costs:grid-flow-col @min-[66rem]/costs:auto-cols-fr @min-[66rem]/costs:grid-cols-none @min-[66rem]/costs:divide-x">
@@ -228,74 +296,7 @@ export function PrintSummary({
                 />
               ))}
             </div>
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="text-muted-foreground @max-[32rem]/costs:sr-only">
-                <tr>
-                  <th scope="col" className="text-left font-normal">
-                    {t("outcome")}
-                  </th>
-                  <th scope="col" className="font-normal">
-                    {t("attempts")}
-                  </th>
-                  {hasCosts && (
-                    <th scope="col" className="font-normal">
-                      {t("attemptCost")}
-                    </th>
-                  )}
-                  {hasEnergy && (
-                    <th scope="col" className="font-normal">
-                      {t("energy")}
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {outcomes.map((key) => {
-                  const row = by_outcome[key];
-                  const n = row.cost_coverage.eligible;
-                  return (
-                    <tr
-                      key={key}
-                      className="border-b @max-[32rem]/costs:grid @max-[32rem]/costs:gap-1 @max-[32rem]/costs:py-3"
-                    >
-                      <th scope="row" className="text-left font-medium @min-[32rem]/costs:py-3">
-                        <span
-                          className={"me-2 inline-block size-2.5 rounded-full " + colors[key]}
-                        />
-                        {t(key)}
-                      </th>
-                      <td className={outcomeCell}>
-                        <span className={outcomeLabel} aria-hidden>
-                          {t("attempts")}
-                        </span>
-                        <span>
-                          {formatNumber(n)}{" "}
-                          <span className="text-muted-foreground">
-                            ({formatNumber(n / count, { style: "percent" })})
-                          </span>
-                        </span>
-                      </td>
-                      {hasCosts && (
-                        <td className={outcomeCell}>
-                          <span className={outcomeLabel} aria-hidden>
-                            {t("attemptCost")}
-                          </span>
-                          {formatMoney(row.known_cost, currency)}
-                        </td>
-                      )}
-                      {hasEnergy && (
-                        <td className={outcomeCell}>
-                          <span className={outcomeLabel} aria-hidden>
-                            {t("energy")}
-                          </span>
-                          {energyTotalText(row.energy.known_kwh)}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <OutcomeTable totals={totals} currency={currency} />
             {!complete && (
               <Link className={linkClass} href="/profiles?tab=printers">
                 {t("pricingHelp")}

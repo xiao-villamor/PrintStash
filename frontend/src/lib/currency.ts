@@ -16,7 +16,6 @@ export type { CurrencyOption } from "@printstash/domain/currency";
 /** Amounts arrive as decimal strings with up to six fractional digits. */
 type Amount = string | number;
 
-/** Whether `Intl` can name the currency; a stored code can be anything the user typed. */
 function namesCurrency(currency: string) {
   return /^[A-Z]{3}$/.test(currency);
 }
@@ -69,7 +68,6 @@ function decimal(value: Amount, options: Intl.NumberFormatOptions) {
   return (formatter.format as (value: Amount) => string)(value);
 }
 
-/** How many digits an amount shows, given the digits its currency uses. */
 function precision(value: Amount, digits: number, rate: boolean): Intl.NumberFormatOptions {
   const amount = Number(value);
   if (rate) return { minimumFractionDigits: digits, maximumFractionDigits: 6 };

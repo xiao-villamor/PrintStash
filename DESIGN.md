@@ -252,7 +252,8 @@ Change the shared owners for Statistics, cost reports and printer telemetry.
 
 Use `Button` and `buttonVariants`. Set size through `size` only. Choose at
 most one filled primary per task. As the next step changes, keep the controls
-in place and change emphasis. Explain a disabled primary beside it.
+in place and change emphasis. A disabled primary stays a grey button, and the
+words beside it say what is missing.
 
 - Use `default` for the next command, `outline` for secondary commands,
   Refresh, Retry and Cancel, and `ghost` for quiet actions such as Back.
@@ -279,6 +280,9 @@ in place and change emphasis. Explain a disabled primary beside it.
 
 ## Forms and overlays
 
+- Every way into a print is one dialog of one size, `printDialogSize`: what to
+  print at the left, where it goes at the right. `PrintDialogFooter` says what the
+  command will do or what it still needs. Propose a printer that is ready.
 - Use `FormField`, `Input`, `PasswordToggle`, `FieldErrors` and
   `useFormValidation`. Mark optional fields. Use `noValidate`, identify the
   invalid control and associate the error beneath it. Preserve drafts on
@@ -292,7 +296,8 @@ in place and change emphasis. Explain a disabled primary beside it.
   beside the name when it helps. Make the label clickable.
   Keep On/Off readable and check keyboard behavior.
 - Use native `select` for a plain list. Keep the shared customizable select
-  and native fallback. Use `OptionPicker` for searchable, growing choices.
+  and native fallback. Use `OptionPicker` for searchable, growing choices. Give
+  an option its state as a `badge`, so the chosen one shows it too.
   Use `dropdown-field` on custom triggers and `useComboboxNav` for listbox
   navigation. Open below when possible, above when needed.
 - Use `DropdownMenu` for actions and rich rows. Support arrow keys, outside

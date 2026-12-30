@@ -159,14 +159,16 @@ test.describe("Fleet navigation", () => {
     await page.goto("/printers?tab=queue");
     await page.getByRole("button", { name: "Añadir a la cola", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "Añadir a la cola" });
-    const routing = dialog.getByRole("group", { name: "Enrutamiento", exact: true });
+    const routing = dialog.getByRole("group", { name: "Destino", exact: true });
     await routing.scrollIntoViewIfNeeded();
     const label = routing.getByText("Impresora predeterminada", { exact: true });
     expect(
       await label.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)),
     ).toBeLessThan(2.1);
-    await routing.getByRole("radio", { name: "Menos ocupada" }).check();
-    await expect(routing.getByRole("radio", { name: "Menos ocupada" })).toBeChecked();
+    await routing.getByRole("radio", { name: "Grupo" }).check();
+    const group = dialog.getByRole("button", { name: "Grupo de destino" });
+    await group.scrollIntoViewIfNeeded();
+    await expect(group).toBeInViewport({ ratio: 1 });
     await dialog.getByRole("button", { name: "Cancelar" }).click();
     await expect(dialog).toBeHidden();
   });
@@ -281,13 +283,13 @@ test.describe("Fleet navigation", () => {
     await expect(recent).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("returns focus to the revision picker inside the queue dialog", async ({ page }) => {
+  test("returns focus to the model picker inside the queue dialog", async ({ page }) => {
     await page.goto("/printers?tab=queue");
     await page.getByRole("button", { name: "Add to queue", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "Add to queue" });
-    const trigger = dialog.getByRole("button", { name: "Revision", exact: true });
+    const trigger = dialog.getByRole("button", { name: "Model", exact: true });
     await trigger.click();
-    const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+    const picker = page.getByRole("dialog", { name: "Model", exact: true });
     await expect(picker.getByPlaceholder("Search models")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(picker).toBeHidden();

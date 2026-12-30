@@ -12,7 +12,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
+          "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-accent disabled:text-muted-foreground disabled:opacity-100",
         destructive:
           "border border-destructive bg-destructive-action text-destructive-action-foreground hover:bg-destructive-action-hover",
         /** An irreversible action offered beside ordinary ones: the neutral

@@ -211,7 +211,6 @@ describe("StatisticsPage", () => {
   });
 
   describe("the reporting period", () => {
-    /** The read of the last `days` local days, today included. */
     function lastDays(days: number) {
       const today = new Date();
       const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1 - days);

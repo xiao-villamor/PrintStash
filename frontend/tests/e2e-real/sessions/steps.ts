@@ -145,8 +145,8 @@ export async function draftQueueJob(page: Page, printer: PrinterRead, model: Mod
     .getByRole("button", { name: "Add to queue" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Add to queue" });
-  await dialog.getByRole("button", { name: "Revision" }).click();
-  const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+  await dialog.getByRole("button", { name: "Model", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Model", exact: true });
   await picker.getByRole("button", { name: model.name }).click();
   await picker.getByRole("button", { name: /Revision 1/ }).click();
   await dialog.getByText("Allow material or nozzle mismatch", { exact: true }).click();
