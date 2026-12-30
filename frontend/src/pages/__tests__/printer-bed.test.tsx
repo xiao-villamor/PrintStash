@@ -6,7 +6,7 @@ import PrinterBedRoute from "@/pages/printer-bed";
 import { json, renderApp } from "@/test-support/render";
 
 describe("PrinterBedRoute", () => {
-  it("reads the label of its address and nothing else", async () => {
+  it("reads only the label of its address", async () => {
     const { requests } = renderApp(<PrinterBedRoute />, {
       at: "/bed/k3y",
       routePath: "/bed/:token",

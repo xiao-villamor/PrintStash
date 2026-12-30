@@ -2,7 +2,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCALE_STORAGE_KEY } from "@/lib/locale";
-import { usePhoneLanguage } from "../phone-language";
+import { usePhoneLanguage } from "../use-phone-language";
 
 describe("usePhoneLanguage", () => {
   afterEach(() => {

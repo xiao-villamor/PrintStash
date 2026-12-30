@@ -324,7 +324,7 @@ describe("BedScreen", () => {
     expect(screen.getByRole("button", CONFIRM)).toBeEnabled();
   });
 
-  it("asks for an account when the label needs one, and comes back to it", async () => {
+  it("comes back to the label after the sign-in it asks for", async () => {
     function SignInPage() {
       return <p>Signing in for {useLocation().state.signInReturn}</p>;
     }

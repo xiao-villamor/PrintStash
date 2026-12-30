@@ -30,7 +30,7 @@ import { queueHoldLabel } from "@/lib/queue-holds";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { cn } from "@/lib/utils";
 import type { PrintVerdict } from "@/types";
-import { usePhoneLanguage } from "./phone-language";
+import { usePhoneLanguage } from "./use-phone-language";
 import { useBedText, type BedText } from "./text";
 import { useBed, useBedConfirmation, type Confirmation } from "./use-bed";
 import { bedView, nextStart, printTitle, type BedView, type NextStart } from "./view";
@@ -195,7 +195,7 @@ function VerdictChoice({
               aria-pressed={chosen}
               disabled={disabled}
               onClick={() => onChange(chosen ? null : verdict)}
-              className={cn(chosen && "bg-accent text-accent-foreground hover:bg-accent")}
+              className={cn(chosen && "bg-accent text-accent-foreground")}
             >
               <Icon className="size-4" aria-hidden />
               {label}

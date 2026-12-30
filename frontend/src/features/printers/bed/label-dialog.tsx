@@ -21,7 +21,6 @@ import "./label.css";
 
 type LabelledPrinter = Pick<PrinterRead, "id" | "name">;
 
-/** Without an address it shows how the label will look, with nothing to scan. */
 function BedLabel({ name, url, text }: { name: string; url: string | null; text: BedText }) {
   return (
     <div className="bed-label">
