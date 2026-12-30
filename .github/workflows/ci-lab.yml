@@ -1,0 +1,79 @@
+name: CI lab (temporary)
+on:
+  push:
+    branches: [perf/ci-feedback-time]
+permissions:
+  contents: read
+env:
+  OPENBLAS_NUM_THREADS: "1"
+concurrency:
+  group: ci-lab
+  cancel-in-progress: true
+jobs:
+  measure:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        include:
+          - { name: contract n4, dir: backend, run: "S=contract; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S -n 4" }
+          - { name: contract n8, dir: backend, run: "S=contract; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S -n 8" }
+          - { name: e2e-a n4, dir: backend, run: "S=e2e-a; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S -n 4" }
+          - { name: e2e-a n6, dir: backend, run: "S=e2e-a; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S -n 6" }
+          - { name: library-media n4, dir: backend, run: "S=integration-library-media; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S" }
+          - { name: library-media pyc, dir: backend, pyc: "1", run: "S=integration-library-media; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S" }
+          - { name: e2e-a pyc, dir: backend, pyc: "1", run: "S=e2e-a; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S -n 4" }
+          - { name: installations w1, dir: frontend, run: "pnpm test:e2e:installations" }
+          - { name: installations w2, dir: frontend, run: "pnpm test:e2e:installations --workers=2 --fully-parallel" }
+          - { name: installations w3, dir: frontend, run: "pnpm test:e2e:installations --workers=3 --fully-parallel" }
+          - { name: harness w2, dir: frontend, run: "pnpm test:e2e:harness --workers=2 --fully-parallel" }
+          - { name: harness w3, dir: frontend, run: "pnpm test:e2e:harness --workers=3 --fully-parallel" }
+          - { name: mesh w3, dir: frontend, run: "pnpm test:mesh --workers=3 --fail-on-flaky-tests" }
+          - { name: vitest forks, dir: frontend, run: "pnpm exec vitest run --shard=1/2" }
+          - { name: vitest threads, dir: frontend, run: "pnpm exec vitest run --shard=1/2 --pool=threads" }
+          - { name: vitest vmThreads, dir: frontend, run: "pnpm exec vitest run --shard=1/2 --pool=vmThreads" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          save-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.10"
+      - run: |
+          start=$(date +%s.%N)
+          uv sync --extra dev --extra full --frozen ${{ matrix.pyc && '--compile-bytecode' || '' }}
+          echo "SYNC $(echo "$(date +%s.%N) - $start" | bc)"
+        working-directory: backend
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.dir == 'frontend'
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.dir == 'frontend'
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - if: matrix.dir == 'frontend'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - working-directory: ${{ matrix.dir }}
+        run: |
+          read -r _ u0 n0 s0 i0 w0 _ < /proc/stat; start=$(date +%s)
+          status=0
+          ( ${{ matrix.run }} ) || status=$?
+          read -r _ u1 n1 s1 i1 w1 _ < /proc/stat
+          busy=$((u1-u0+n1-n0+s1-s0)); all=$((busy+i1-i0+w1-w0))
+          echo "LAB ${{ matrix.name }} | $(( $(date +%s)-start )) s | cpu $((100*busy/all))% | cores $(nproc) | exit $status"
+          exit $status
