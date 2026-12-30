@@ -149,17 +149,17 @@ def visit(session: Session, token: str, user: User | None) -> Visit:
     so what they do is not recorded as theirs.
     """
     found = session.exec(
-        select(PrinterBedLabel, Printer)
+        select(PrinterBedLabel.access, Printer)
         .join(Printer, col(PrinterBedLabel.printer_id) == col(Printer.id))
         .where(PrinterBedLabel.token_hash == token_digest(token), live(Printer))
     ).first()
     if found is None:
         raise _not_found()
-    label, printer = found
+    access, printer = found
     may_print = user is not None and role_allows(
         effective_printer_role(session, user, stored_id(printer)), PrinterRole.PRINT
     )
-    if label.access is BedLabelAccess.ACCOUNT and not may_print:
+    if access is BedLabelAccess.ACCOUNT and not may_print:
         if user is None:
             raise SignInRequired
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)

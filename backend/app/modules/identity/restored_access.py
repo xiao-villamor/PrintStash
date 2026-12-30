@@ -219,11 +219,12 @@ def _unlink_unknown_chats(
 def _drop_unknown_bed_labels(
     session: Session, known: frozenset[str]
 ) -> mcp_oauth.Survivors:
-    labels = session.exec(select(PrinterBedLabel)).all()
-    unknown = [label for label in labels if label.token_hash not in known]
-    for label in unknown:
-        session.delete(label)
-    session.flush()
+    labels = session.exec(select(PrinterBedLabel.token_hash)).all()
+    unknown = [digest for digest in labels if digest not in known]
+    for digests in batched(unknown, _BATCH, strict=False):
+        session.exec(
+            delete(PrinterBedLabel).where(col(PrinterBedLabel.token_hash).in_(digests))
+        )
     return mcp_oauth.Survivors(kept=len(labels) - len(unknown), revoked=len(unknown))
 
 
