@@ -44,7 +44,8 @@ for published builds.
 - If PrintStash reconnects late to a resumed Klipper print whose filament counter
   started again, part of its filament is missing from the cost.
 - A Bambu print that reports no remaining time is charged for the hours it stood
-  still.
+  still. So is one that never goes on after an outage, or that ends while PrintStash
+  has no connection to the printer.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - Sending or starting a print on an Elegoo Centauri needs room for one more

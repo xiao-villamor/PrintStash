@@ -910,7 +910,8 @@ def _apply_report(
     if new_state in _FINISHED_JOB_STATES:
         dispatch_leases.lock_stock_settlement(session, [job])
     reached = feed_changes.RunPosition.of(job)
-    changed = _fill_reported_fields(job, print_stats)
+    changed = session.is_modified(job)
+    changed |= _fill_reported_fields(job, print_stats)
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
     changed |= capture is not None

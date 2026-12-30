@@ -980,6 +980,23 @@ class TestTimeOff:
 
     @FAMILIES
     @pytest.mark.asyncio
+    async def test_leaves_out_an_outage_after_which_nothing_looks_different(
+        self, watched, reporting, wait
+    ):
+        """The first report repeats the stored progress, name and layer."""
+        printer = await self._half_printed(watched, reporting, wait)
+        wait(hours=10)
+        await watched.reconnect(printer)
+        await watched.lose()
+        await watched.reconnect(printer)
+        wait(hours=1)
+        printer.finish()
+        await watched.follow(printer)
+
+        assert self._charged_hours(watched) == pytest.approx(3, abs=0.02)
+
+    @FAMILIES
+    @pytest.mark.asyncio
     async def test_leaves_out_every_power_cut(self, watched, reporting, wait):
         printer = await self._half_printed(watched, reporting, wait)
         for _ in range(2):
