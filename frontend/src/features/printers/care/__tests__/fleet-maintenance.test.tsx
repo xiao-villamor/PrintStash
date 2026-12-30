@@ -220,7 +220,7 @@ describe("log service", () => {
       routes: { "POST /api/v1/fleet/printers/2/services": json([aMaintenanceLog()], 201) },
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Log service" }));
     const dialog = within(screen.getByRole("dialog", { name: "Log service" }));
     const save = dialog.getByRole("button", { name: "Save" });
     await userEvent.type(dialog.getByLabelText(/Something else/), " Part fan ");
@@ -249,7 +249,7 @@ describe("log service", () => {
     renderFleet([VORON], {
       routes: { "POST /api/v1/fleet/printers/1/services": json({ detail: "forbidden" }, 403) },
     });
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Log service" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Nozzle" }));
     await userEvent.type(screen.getByLabelText(/Service notes/), "Brass 0.4");
 
@@ -267,7 +267,7 @@ describe("plan maintenance", () => {
         "POST /api/v1/fleet/printers/1/maintenance-windows": json(aMaintenanceWindow(), 201),
       },
     });
-    await userEvent.click(screen.getByRole("button", { name: "Plan maintenance" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Plan maintenance" }));
     const dialog = within(screen.getByRole("dialog", { name: "Plan maintenance" }));
     await userEvent.type(dialog.getByLabelText(/What needs doing/), "Nozzle swap");
     await userEvent.type(dialog.getByLabelText("Starts"), "2026-12-30T11:00");

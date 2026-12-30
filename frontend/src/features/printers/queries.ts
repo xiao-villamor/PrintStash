@@ -60,7 +60,7 @@ export const printerKeys = {
 /** Everything about maintenance reads under one key, so one change refreshes it all. */
 export const careKeys = {
   all: ["fleet", "maintenance"] as const,
-  overview: ["fleet", "maintenance", "overview"] as const,
+  overview: queryKeys.fleetCare,
   services: (printerId: number | null) => ["fleet", "maintenance", "services", printerId] as const,
 };
 

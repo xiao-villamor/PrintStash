@@ -5,10 +5,12 @@ import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import {
   careLabel,
+  CareWords,
   DeleteRecordDialog,
   LogServiceDialog,
   PlanMaintenanceDialog,
   routingHoldText,
+  useCareText,
   useRecordDeletion,
   useRoutingActions,
   type RecordTarget,
@@ -91,17 +93,24 @@ function RoutingRow({ printer, onChanged }: { printer: PrinterRead; onChanged: (
 
 type DialogKind = "plan" | "log";
 
-/** Where new jobs go, what is planned and what was done on one printer. */
-export function PrinterMaintenancePanel({
-  printer,
-  onPrinterChanged,
-  actionsHost,
-}: {
+interface PrinterMaintenanceProps {
   printer: PrinterRead;
   onPrinterChanged: () => void;
   actionsHost: HTMLDivElement | null;
-}) {
+}
+
+/** Where new jobs go, what is planned and what was done on one printer. */
+export function PrinterMaintenancePanel(props: PrinterMaintenanceProps) {
   useUiLocale();
+  return (
+    <CareWords fallback={<p role="status">{uiText("Loading…")}</p>}>
+      <PrinterMaintenance {...props} />
+    </CareWords>
+  );
+}
+
+function PrinterMaintenance({ printer, onPrinterChanged, actionsHost }: PrinterMaintenanceProps) {
+  const text = useCareText();
   const maintenance = usePrinterMaintenance(printer.id);
   const deletion = useRecordDeletion();
   const [dialog, setDialog] = useState<{ kind: DialogKind; open: boolean; opened: number }>({
@@ -118,7 +127,7 @@ export function PrinterMaintenancePanel({
         createPortal(
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => show("plan")}>
-              {uiText("care.plan")}
+              {text("plan")}
             </Button>
             <Button size="sm" onClick={() => show("log")}>
               {uiText("Log service")}
@@ -165,7 +174,7 @@ export function PrinterMaintenancePanel({
         {maintenance.logs.map((row) => (
           <RecordRow
             key={row.id}
-            title={careLabel(row.category)}
+            title={careLabel(text, row.category)}
             detail={[
               parseApiInstant(row.performed_at)?.toLocaleDateString(currentLocale()),
               row.note,

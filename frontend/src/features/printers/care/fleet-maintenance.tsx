@@ -23,6 +23,8 @@ import {
 import { useRecordDeletion } from "./record-deletion";
 import { useRoutingActions } from "./routing";
 import { DonePanel, PlannedPanel, ServiceHistoryDialog, type DeleteRecord } from "./service-lists";
+import { useCareText } from "./text";
+import { CareWords } from "./words";
 
 type CareDialog =
   | { kind: "plan"; printerId: number | null }
@@ -51,21 +53,15 @@ function CareLoading() {
   );
 }
 
-/** What each printer needs, what is planned and what was done. */
-export function FleetMaintenance({
-  printers,
-  onPrintersChanged,
-}: {
+interface FleetMaintenanceProps {
   printers: readonly PrinterRead[];
   onPrintersChanged: () => void;
-}) {
+}
+
+/** What each printer needs, what is planned and what was done. */
+export function FleetMaintenance(props: FleetMaintenanceProps) {
   useUiLocale();
-  const { user } = useAuth();
-  const care = useFleetCare();
-  const [chosen, setChosen] = useState<number | null>(null);
-  const { state, show, close } = useCareDialog();
-  const deletion = useRecordDeletion();
-  if (printers.length === 0)
+  if (props.printers.length === 0)
     return (
       <EmptyState
         icon={Wrench}
@@ -74,6 +70,20 @@ export function FleetMaintenance({
         className="rounded-lg border border-border bg-card"
       />
     );
+  return (
+    <CareWords fallback={<CareLoading />}>
+      <FleetCareWorkspace {...props} />
+    </CareWords>
+  );
+}
+
+function FleetCareWorkspace({ printers, onPrintersChanged }: FleetMaintenanceProps) {
+  const text = useCareText();
+  const { user } = useAuth();
+  const care = useFleetCare();
+  const [chosen, setChosen] = useState<number | null>(null);
+  const { state, show, close } = useCareDialog();
+  const deletion = useRecordDeletion();
   const selected = printers.find((printer) => printer.id === chosen) ?? null;
   const printerId = selected?.id ?? null;
   const names = new Map(printers.map((printer) => [printer.id, printer.name]));
@@ -96,7 +106,7 @@ export function FleetMaintenance({
         </select>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => show({ kind: "plan", printerId })}>
-            {uiText("care.plan")}
+            {text("plan")}
           </Button>
           <Button size="sm" onClick={() => show({ kind: "log", printerId, due: [] })}>
             {uiText("Log service")}

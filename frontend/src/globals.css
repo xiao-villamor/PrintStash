@@ -315,9 +315,6 @@
       var(--scene-deviation-added)
     );
   }
-  .bg-deviation-added {
-    background-color: var(--scene-deviation-added);
-  }
   .bg-deviation-removed {
     background-color: var(--scene-deviation-removed);
   }
@@ -338,12 +335,6 @@
       color-mix(in srgb, var(--chart-1) 14%, transparent),
       color-mix(in srgb, var(--chart-1) 46%, transparent)
     );
-  }
-  .bg-chart-2-soft {
-    background-color: color-mix(in srgb, var(--chart-2) 14%, transparent);
-  }
-  .bg-chart-3-soft {
-    background-color: color-mix(in srgb, var(--chart-3) 14%, transparent);
   }
   .text-chart-2 {
     color: var(--chart-2);
@@ -614,19 +605,6 @@
   }
 }
 
-/* Smooth theme transitions — only active during the class swap, not on hovers.
-   Color properties only: box-shadow is not composited and this selector hits
-   every node in the document. */
-.theme-transitioning,
-.theme-transitioning *,
-.theme-transitioning *::before,
-.theme-transitioning *::after {
-  transition:
-    background-color var(--duration-slow) var(--ease-out),
-    border-color var(--duration-slow) var(--ease-out),
-    color var(--duration-fast) var(--ease-out) !important;
-}
-
 /* New thumbnail bytes fade even when decoding finishes before the first paint.
    Reused cache entries omit this class, so revisiting never hides an image. */
 @starting-style {
@@ -840,10 +818,7 @@
     animation: theme-icon-in var(--duration-fast) var(--ease-out);
   }
 
-  .slide-in-left,
-  .slide-up,
-  .animate-panel-in,
-  .pane-in {
+  .animate-panel-in {
     animation: content-settle var(--duration-slow) var(--ease-content-settle) backwards;
     transform-origin: center top;
   }
@@ -870,10 +845,6 @@
     animation: fade-in var(--duration-fast) var(--ease-library-enter) var(--duration-fast) both;
   }
 
-  .stagger-children > * {
-    animation-delay: 0ms;
-  }
-
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 8px);
   }
@@ -887,16 +858,13 @@
   .chart-sweep,
   .chart-note,
   .animate-card-in,
-  .slide-in-left,
-  .slide-up,
   .pop-in,
   .folder-in-forward,
   .folder-in-back,
   .animate-count-up,
   .animate-count-down,
   .animate-card-arrive,
-  .animate-panel-in,
-  .pane-in {
+  .animate-panel-in {
     animation: none;
   }
   .upload-drop-zone,
@@ -916,10 +884,6 @@
 
   .animate-theme-icon {
     animation: none;
-  }
-  /* Legacy stagger classes must not reintroduce a delay. */
-  .stagger-children > *:nth-child(n) {
-    animation-delay: 0ms;
   }
 }
 

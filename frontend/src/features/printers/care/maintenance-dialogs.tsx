@@ -13,6 +13,7 @@ import { toast } from "@/lib/toast";
 import type { CareInterval, MaintenanceCare, PrinterRead } from "@/types";
 
 import { CARES, careLabel } from "./care";
+import { useCareText } from "./text";
 
 type Change = Parameters<ReturnType<typeof useMaintenanceMutation>["mutateAsync"]>[0];
 
@@ -130,6 +131,7 @@ export function PlanMaintenanceDialog({
   printers,
   printerId,
 }: DialogProps & { printers: readonly PrinterRead[]; printerId: number | null }) {
+  const text = useCareText();
   useUiLocale();
   const { save, saving } = useSaved(onClose);
   const [printer, setPrinter] = useState(onlyPrinter(printers, printerId));
@@ -144,9 +146,9 @@ export function PlanMaintenanceDialog({
     <MaintenanceForm
       open={open}
       onClose={onClose}
-      title={uiText("care.plan")}
-      description={uiText("care.planHelp")}
-      action={uiText("care.planSave")}
+      title={text("plan")}
+      description={text("planHelp")}
+      action={text("planSave")}
       ready={complete}
       saving={saving}
       onSubmit={() => {
@@ -163,7 +165,7 @@ export function PlanMaintenanceDialog({
       }}
     >
       <PrinterField printers={printers} value={printer} onChange={setPrinter} />
-      <FormField label={uiText("care.whatToDo")} htmlFor={`${fields}-reason`} optional>
+      <FormField label={text("whatToDo")} htmlFor={`${fields}-reason`} optional>
         <Input
           id={`${fields}-reason`}
           value={reason}
@@ -215,6 +217,7 @@ export function LogServiceDialog({
   printerId: number | null;
   due: readonly MaintenanceCare[];
 }) {
+  const text = useCareText();
   useUiLocale();
   const { save, saving } = useSaved(onClose);
   const [today] = useState(() => localDay(new Date()));
@@ -251,7 +254,7 @@ export function LogServiceDialog({
     >
       <PrinterField printers={printers} value={printer} onChange={setPrinter} />
       <fieldset>
-        <legend className="mb-2 text-field font-medium">{uiText("care.whatWasDone")}</legend>
+        <legend className="mb-2 text-field font-medium">{text("whatWasDone")}</legend>
         <div className="flex flex-wrap gap-x-6 gap-y-3">
           {CARES.map((care) => (
             <label key={care} className="flex items-center gap-2 text-sm">
@@ -264,13 +267,13 @@ export function LogServiceDialog({
                   setCares(next);
                 }}
               />
-              {careLabel(care)}
+              {careLabel(text, care)}
             </label>
           ))}
         </div>
       </fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
-        <FormField label={uiText("care.somethingElse")} htmlFor={`${fields}-other`} optional>
+        <FormField label={text("somethingElse")} htmlFor={`${fields}-other`} optional>
           <Input
             id={`${fields}-other`}
             value={other}
@@ -313,6 +316,7 @@ export function CareIntervalsDialog({
   onClose,
   intervals,
 }: DialogProps & { intervals: readonly CareInterval[] }) {
+  const text = useCareText();
   useUiLocale();
   const { save, saving } = useSaved(onClose);
   const [drafts, setDrafts] = useState(() =>
@@ -324,8 +328,8 @@ export function CareIntervalsDialog({
     <MaintenanceForm
       open={open}
       onClose={onClose}
-      title={uiText("care.editIntervals")}
-      description={uiText("care.intervalsHelp")}
+      title={text("editIntervals")}
+      description={text("intervalsHelp")}
       action={uiText("Save")}
       ready={chosen.every(({ hours }) => hours !== null)}
       saving={saving}
@@ -338,9 +342,9 @@ export function CareIntervalsDialog({
       {drafts.map(({ care, hours }) => (
         <FormField
           key={care}
-          label={careLabel(care)}
+          label={careLabel(text, care)}
           htmlFor={`${fields}-${care}`}
-          error={validHours(hours) === null && uiText("care.intervalInvalid")}
+          error={validHours(hours) === null && text("intervalInvalid")}
         >
           <Input
             id={`${fields}-${care}`}

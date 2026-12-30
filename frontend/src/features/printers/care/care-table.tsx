@@ -13,6 +13,7 @@ import {
   type CareStatus,
 } from "./care";
 import { routingHoldText, type RoutingAction } from "./routing";
+import { useCareText, type CareText } from "./text";
 
 const SOON_SHARE = 0.88;
 
@@ -21,29 +22,30 @@ function barTone(share: number): string {
   return share >= SOON_SHARE ? "bg-foreground/80" : "bg-muted-foreground/60";
 }
 
-function everyText(interval: number): string {
-  return uiText("care.every", { hours: formatNumber(interval) });
+function everyText(text: CareText, interval: number): string {
+  return text("every", { hours: formatNumber(interval) });
 }
 
 function CareCell({ status: { care, interval, progress } }: { status: CareStatus }) {
+  const text = useCareText();
   const overdue = progress !== null && progress.share >= 1;
   return (
     <div className="min-w-0" data-care={care}>
       <p className="mb-1 text-xs text-muted-foreground @4xl/care:sr-only">
-        {careLabel(care)} · {everyText(interval)}
+        {careLabel(text, care)} · {everyText(text, interval)}
       </p>
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm tabular-nums">
         {progress ? (
           <>
             <span className={`font-semibold ${overdue ? "text-warning" : ""}`}>
-              {hoursLeftText(progress.hoursLeft)}
+              {hoursLeftText(text, progress.hoursLeft)}
             </span>
             <span className="text-xs text-muted-foreground">
-              {uiText("care.last", { date: shortDate(progress.lastDoneAt) })}
+              {text("last", { date: shortDate(progress.lastDoneAt) })}
             </span>
           </>
         ) : (
-          <span className="text-muted-foreground">{uiText("care.noRecord")}</span>
+          <span className="text-muted-foreground">{text("noRecord")}</span>
         )}
       </p>
       <span aria-hidden className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
@@ -59,12 +61,13 @@ function CareCell({ status: { care, interval, progress } }: { status: CareStatus
 }
 
 function PrinterSummary({ printer, printHours }: { printer: PrinterRead; printHours: number }) {
+  const text = useCareText();
   const hold = routingHoldText(printer);
   return (
     <div className="min-w-0">
       <h3 className="text-field font-semibold wrap-anywhere">{printer.name}</h3>
       <p className="text-xs text-muted-foreground tabular-nums">
-        {uiText("care.printHours", { hours: formatNumber(Math.round(printHours)) })}
+        {text("printHours", { hours: formatNumber(Math.round(printHours)) })}
         {printer.is_default && ` · ${uiText("Default printer")}`}
       </p>
       {hold !== null && <p className="text-xs text-muted-foreground wrap-anywhere">{hold}</p>}
@@ -90,6 +93,7 @@ function PrinterRow({
   printHours: number;
   actions: PrinterActions;
 }) {
+  const text = useCareText();
   return (
     <li className="relative grid gap-y-4 border-t border-border px-5 py-4 @4xl/care:col-span-full @4xl/care:grid-cols-subgrid @4xl/care:items-center">
       <div className="pr-28 @4xl/care:pr-0">
@@ -102,16 +106,16 @@ function PrinterRow({
         <Button
           size="sm"
           variant="outline"
-          aria-label={uiText("care.logOn", { printer: printer.name })}
+          aria-label={text("logOn", { printer: printer.name })}
           onClick={() => actions.onLog(printer, statuses)}
         >
-          {uiText("care.log")}
+          {text("log")}
         </Button>
         <SettingsRowMenu
           label={uiText("More actions for {value1}", { value1: printer.name })}
           disabled={actions.busy}
           items={[
-            { label: uiText("care.plan"), onSelect: () => actions.onPlan(printer) },
+            { label: text("plan"), onSelect: () => actions.onPlan(printer) },
             ...actions.routing(printer),
           ]}
         />
@@ -127,19 +131,22 @@ function CareHeader({
   intervals: readonly CareInterval[];
   onEditIntervals: (() => void) | null;
 }) {
+  const text = useCareText();
   return (
     <div className="flex min-h-14 items-center justify-between bg-plate px-5 py-2 @4xl/care:col-span-full @4xl/care:grid @4xl/care:grid-cols-subgrid">
       <h2 className="text-field font-semibold">{uiText("Printer")}</h2>
       {intervals.map(({ care, print_hours }) => (
         <div key={care} aria-hidden className="hidden @4xl/care:block">
-          <p className="text-field font-semibold">{careLabel(care)}</p>
-          <p className="text-xs text-muted-foreground tabular-nums">{everyText(print_hours)}</p>
+          <p className="text-field font-semibold">{careLabel(text, care)}</p>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {everyText(text, print_hours)}
+          </p>
         </div>
       ))}
       <div className="flex justify-end">
         {onEditIntervals && (
           <Button size="sm" variant="ghost" onClick={onEditIntervals}>
-            {uiText("care.editIntervals")}
+            {text("editIntervals")}
           </Button>
         )}
       </div>
@@ -159,6 +166,7 @@ export function CareTable({
   actions: PrinterActions;
   onEditIntervals: (() => void) | null;
 }) {
+  const text = useCareText();
   const cares = new Map(care.printers.map((entry) => [entry.printer_id, entry]));
   const rows = printers
     .map((printer) => {
@@ -174,7 +182,7 @@ export function CareTable({
     );
   return (
     <section
-      aria-label={uiText("care.needs")}
+      aria-label={text("needs")}
       className="@container/care min-w-0 overflow-hidden rounded-lg border border-border bg-card"
     >
       <div className="@4xl/care:grid @4xl/care:grid-cols-[minmax(9rem,1.2fr)_repeat(3,minmax(10rem,1fr))_max-content] @4xl/care:gap-x-8">

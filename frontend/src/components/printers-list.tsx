@@ -334,7 +334,7 @@ export function PrintersPage() {
               activeView === "queue"
                 ? "Route saved G-code and follow jobs across the fleet."
                 : activeView === "maintenance"
-                  ? "care.subtitle"
+                  ? "maintenance.subtitle"
                   : "Live activity, queued work and maintenance in one place.",
             )}
             actions={

@@ -24,7 +24,7 @@ class MaintenanceCare(StrEnum):
 class MaintenanceInterval(SQLModel, table=True):
     """The print hours someone chose between two rounds of one kind of care."""
 
-    __tablename__ = "maintenance_intervals"  # type: ignore[assignment]
+    __tablename__ = "maintenance_intervals"
     __table_args__ = (
         enum_check("care", MaintenanceCare),
         CheckConstraint("print_hours > 0", name="print_hours_positive"),

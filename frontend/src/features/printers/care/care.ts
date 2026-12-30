@@ -2,6 +2,8 @@ import { formatNumber, parseApiInstant } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import type { CareInterval, MaintenanceCare, MaintenanceLog, PrinterCares } from "@/types";
 
+import type { CareText } from "./text";
+
 export const CARES = [
   "lubrication",
   "belts",
@@ -14,9 +16,9 @@ function knownCare(category: string): MaintenanceCare | undefined {
 }
 
 /** The name of a kind of care, or what someone wrote for anything else. */
-export function careLabel(category: string): string {
+export function careLabel(text: CareText, category: string): string {
   const care = knownCare(category);
-  return care ? uiText(`care.${care}`) : category;
+  return care ? text(care) : category;
 }
 
 export interface CareStatus {
@@ -54,12 +56,10 @@ export function dueCares(statuses: readonly CareStatus[]): MaintenanceCare[] {
   return statuses.filter((status) => (status.progress?.share ?? 0) >= 1).map(({ care }) => care);
 }
 
-export function hoursLeftText(hoursLeft: number): string {
-  if (hoursLeft > 0) return uiText("care.inHours", { hours: formatNumber(Math.ceil(hoursLeft)) });
+export function hoursLeftText(text: CareText, hoursLeft: number): string {
+  if (hoursLeft > 0) return text("inHours", { hours: formatNumber(Math.ceil(hoursLeft)) });
   const overdue = Math.floor(-hoursLeft);
-  return overdue === 0
-    ? uiText("care.dueNow")
-    : uiText("care.overdue", { hours: formatNumber(overdue) });
+  return overdue === 0 ? text("dueNow") : text("overdue", { hours: formatNumber(overdue) });
 }
 
 function dateFormat(options: Intl.DateTimeFormatOptions) {
@@ -101,7 +101,7 @@ function dayName(date: Date): string {
 }
 
 /** "Tomorrow, 1:46 – 4:46 PM", or until when one that has begun lasts. */
-export function plannedTime(startsAt: string, endsAt: string): string {
+export function plannedTime(text: CareText, startsAt: string, endsAt: string): string {
   const start = parseApiInstant(startsAt);
   const end = parseApiInstant(endsAt);
   if (start === null || end === null) return uiText("Not recorded");
@@ -109,7 +109,7 @@ export function plannedTime(startsAt: string, endsAt: string): string {
   const instant = { month: "short", day: "numeric", ...time } as const;
   if (start.getTime() <= Date.now()) {
     const until = dateFormat(calendarDaysUntil(end) === 0 ? time : instant).format(end);
-    return uiText("care.nowUntil", { time: until });
+    return text("nowUntil", { time: until });
   }
   if (start.toDateString() === end.toDateString())
     return `${dayName(start)}, ${dateFormat(time).formatRange(start, end)}`;
@@ -125,11 +125,11 @@ interface Visit {
 }
 
 /** Records of one printer made at the same moment are one visit. */
-export function visits(records: readonly MaintenanceLog[]): Visit[] {
+export function visits(text: CareText, records: readonly MaintenanceLog[]): Visit[] {
   const found: Visit[] = [];
   for (const record of records) {
     const last = found.at(-1);
-    const label = careLabel(record.category);
+    const label = careLabel(text, record.category);
     if (last?.printerId === record.printer_id && last.performedAt === record.performed_at) {
       last.done.push(label);
       if (record.note && !last.notes.includes(record.note)) last.notes.push(record.note);

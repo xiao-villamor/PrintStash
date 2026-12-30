@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Input } from "@/components/ui/input";
-import { careKeys } from "@/features/printers/queries";
 import {
   confirmDurationCorrection,
   confirmMaintenanceWindow,
@@ -12,6 +11,7 @@ import {
 } from "@/lib/api/insights";
 import { userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
+import { queryKeys } from "@/lib/query-client";
 import { insightKeys } from "@/lib/queries/insights";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
@@ -46,7 +46,7 @@ export function MaintenanceConfirmation({
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: insightKeys }),
-        client.invalidateQueries({ queryKey: careKeys.overview }),
+        client.invalidateQueries({ queryKey: queryKeys.fleetCare }),
       ]);
       onClose();
     },

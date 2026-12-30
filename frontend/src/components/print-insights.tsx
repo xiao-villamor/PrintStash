@@ -1,7 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { InsightDayChart } from "@/components/insight-day-chart";
 import { MaintenanceConfirmation } from "@/components/insight-dialogs";
 import { InsightNotificationSettings } from "@/components/insight-notification-settings";
 import { InsightTable } from "@/components/insight-table";
@@ -9,6 +8,7 @@ import { StatsPanel } from "@/components/statistics/stats-panel";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   getCatalogInsights,
   getDurationInsights,
@@ -30,6 +30,10 @@ import { Link } from "@/lib/link";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { insightKeys } from "@/lib/queries/insights";
+
+const InsightDayChart = lazy(() =>
+  import("@/components/insight-day-chart").then((module) => ({ default: module.InsightDayChart })),
+);
 
 function percent(value: number) {
   return formatNumber(value, { style: "percent", maximumFractionDigits: 1 });
@@ -166,7 +170,11 @@ function InsightGroupPanel({ group }: { group: InsightGroup }) {
           onPick={setPickedId}
         />
       </StatsPanel>
-      {picked && <InsightDayChart finding={picked} subject={groupName(group)} />}
+      {picked && (
+        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          <InsightDayChart finding={picked} subject={groupName(group)} />
+        </Suspense>
+      )}
     </div>
   );
 }

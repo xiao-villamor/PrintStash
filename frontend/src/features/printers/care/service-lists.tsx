@@ -13,6 +13,7 @@ import type { MaintenanceWindow } from "@/types";
 
 import { careLabel, dateTile, plannedTime, shortDate, visits } from "./care";
 import type { RecordTarget } from "./record-deletion";
+import { useCareText } from "./text";
 
 const LATEST = 6;
 
@@ -68,10 +69,11 @@ export function PlannedPanel({
   printerName: (id: number) => string;
   onDelete: DeleteRecord;
 }) {
+  const text = useCareText();
   return (
-    <CarePanel title={uiText("care.planned")}>
+    <CarePanel title={text("planned")}>
       {windows.length === 0 ? (
-        <Nothing>{uiText("care.nothingPlanned")}</Nothing>
+        <Nothing>{text("nothingPlanned")}</Nothing>
       ) : (
         <ul>
           {windows.map((window) => {
@@ -98,7 +100,7 @@ export function PlannedPanel({
                   </h3>
                   <p className="text-xs text-muted-foreground wrap-anywhere">
                     {printerName(window.printer_id)} ·{" "}
-                    {plannedTime(window.starts_at, window.ends_at)} · {uiText("care.noNewJobs")}
+                    {plannedTime(text, window.starts_at, window.ends_at)} · {text("noNewJobs")}
                   </p>
                 </div>
                 <RecordMenu
@@ -128,16 +130,17 @@ export function DonePanel({
   printerName: (id: number) => string;
   onSeeAll: () => void;
 }) {
+  const text = useCareText();
   const services = useServices(printerId);
   const records = services.data?.pages.flatMap((page) => page.items) ?? [];
   const total = services.data?.pages[0]?.total ?? 0;
   return (
     <CarePanel
-      title={uiText("care.done")}
+      title={text("done")}
       action={
         total > 0 && (
           <Button size="sm" variant="ghost" onClick={onSeeAll}>
-            {uiText("care.seeAll", { count: formatNumber(total) })}
+            {text("seeAll", { count: formatNumber(total) })}
           </Button>
         )
       }
@@ -149,10 +152,10 @@ export function DonePanel({
           onRetry={() => void services.refetch()}
         />
       ) : records.length === 0 ? (
-        <Nothing>{uiText(services.isPending ? "Loading…" : "care.nothingDone")}</Nothing>
+        <Nothing>{services.isPending ? uiText("Loading…") : text("nothingDone")}</Nothing>
       ) : (
         <ul>
-          {visits(records)
+          {visits(text, records)
             .slice(0, LATEST)
             .map((visit) => (
               <li
@@ -195,6 +198,7 @@ export function ServiceHistoryDialog({
   printerName: (id: number) => string;
   onDelete: DeleteRecord;
 }) {
+  const text = useCareText();
   useUiLocale();
   const services = useServices(printerId);
   const records = services.data?.pages.flatMap((page) => page.items) ?? [];
@@ -207,7 +211,7 @@ export function ServiceHistoryDialog({
       className="max-w-2xl"
     >
       {records.length === 0 && (
-        <p className="text-sm text-muted-foreground">{uiText("care.nothingDone")}</p>
+        <p className="text-sm text-muted-foreground">{text("nothingDone")}</p>
       )}
       <ul className="divide-y divide-border">
         {records.map((record) => (
@@ -221,7 +225,7 @@ export function ServiceHistoryDialog({
             <div className="min-w-0 wrap-anywhere">
               <p>
                 <span className="font-semibold">{printerName(record.printer_id)}</span> ·{" "}
-                {careLabel(record.category)}
+                {careLabel(text, record.category)}
               </p>
               {record.note && (
                 <p className="text-xs whitespace-pre-wrap text-muted-foreground">{record.note}</p>

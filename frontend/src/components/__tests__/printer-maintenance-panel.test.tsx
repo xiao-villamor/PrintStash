@@ -74,19 +74,19 @@ async function confirmDeletion(name: string) {
 }
 
 describe("routing", () => {
-  it("offers a monitor no routing", () => {
+  it("offers a monitor no routing", async () => {
     renderPanel(aFlashforgePrinter({ id: 1 }));
 
-    expect(screen.getByText("Read-only")).toBeVisible();
+    expect(await screen.findByText("Read-only")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Set default" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
     expect(screen.queryByText("Accepting scheduled work")).toBeNull();
   });
 
-  it("lets a legacy monitor default be unset", () => {
+  it("lets a legacy monitor default be unset", async () => {
     renderPanel(aFlashforgePrinter({ id: 1, is_default: true }));
 
-    expect(screen.getByRole("button", { name: "Unset default" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Unset default" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
   });
 
@@ -108,7 +108,7 @@ describe("routing", () => {
       routes: { [WINDOWS]: json([]), [LOG]: json([]), [ROUTING]: json(printer) },
     });
 
-    await userEvent.click(screen.getByRole("button", { name: action }));
+    await userEvent.click(await screen.findByRole("button", { name: action }));
 
     await waitFor(() => expect(changed).toHaveBeenCalledOnce());
     const change = app.requests().find((request) => request.method === "PATCH");
@@ -122,18 +122,18 @@ describe("routing", () => {
       "bambu_commands_unauthorized",
       "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut. Um ohne sie zu drucken, sende die Datei und starte sie am Bildschirm des Druckers.",
     ],
-  ])("localizes the generated drain reason %s", (reason, label) => {
+  ])("localizes the generated drain reason %s", async (reason, label) => {
     renderPanel(aPrinter({ drain_mode: true, drain_reason: reason }), { locale: "de" });
 
-    expect(screen.getByText(label)).toBeVisible();
+    expect(await screen.findByText(label)).toBeVisible();
   });
 
   it.each(["Open", "Operator hold after job 1042 for service", "Operator hold after job 1042\n"])(
     "preserves the operator-written drain reason %j",
-    (reason) => {
+    async (reason) => {
       renderPanel(aPrinter({ drain_mode: true, drain_reason: reason }), { locale: "de" });
 
-      expect(screen.getByText(reason.trim()).textContent).toBe(reason);
+      expect((await screen.findByText(reason.trim())).textContent).toBe(reason);
     },
   );
 });
@@ -151,7 +151,7 @@ describe("records", () => {
       routes: { "POST /api/v1/fleet/printers/1/services": json([aMaintenanceLog()], 201) },
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Log service" }));
     const dialog = screen.getByRole("dialog", { name: "Log service" });
     expect(within(dialog).queryByRole("combobox", { name: "Printer" })).toBeNull();
     await userEvent.click(within(dialog).getByRole("checkbox", { name: "Belts" }));
@@ -206,7 +206,7 @@ describe("records", () => {
 
   it("keeps a draft while the records are read again", async () => {
     const app = renderPanel();
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Log service" }));
     await userEvent.type(screen.getByLabelText(/Service notes/), "Unsaved service details");
 
     await act(async () => app.client.invalidateQueries({ queryKey: ["printers"] }));
@@ -268,7 +268,7 @@ describe("records", () => {
       app
         .requests()
         .filter(({ method, url }) => method === "GET" && url.endsWith("/maintenance-log")).length;
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Log service" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Nozzle" }));
     await userEvent.type(screen.getByLabelText(/Service notes/), "Retained draft");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
