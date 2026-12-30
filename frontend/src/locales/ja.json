@@ -6749,7 +6749,6 @@
   "Clear revision filter": "リビジョンのフィルターを解除",
   "Failed to load print jobs.": "プリントジョブを読み込めませんでした。",
   "No matching jobs.": "一致するジョブはありません。",
-  "Frozen filament cost": "確定済みのフィラメントコスト",
   "Loading print jobs…": "プリントジョブを読み込んでいます…",
   "Failed to load printer history.": "プリンター履歴を読み込めませんでした。",
   "No finished jobs for this printer in this period.": "この期間にこのプリンターで完了したジョブはありません。",
@@ -7709,7 +7708,6 @@
   "costs.lots": "製造ロット",
   "costs.shipments": "発送",
   "costs.expenses": "経費",
-  "costs.reports": "レポート",
   "A receipt can contain up to {value1} expense lines.": "領収記録には最大{value1}件の経費明細を追加できます。",
   "Accept estimated amounts before closing the receipt.": "領収記録を確定する前に見積額を承認してください。",
   "Accept estimated amounts if present": "見積額がある場合は承認する",
@@ -8322,7 +8320,6 @@
   "costReports.viewPrints": "プリント",
   "costReports.viewTrends": "推移",
   "costReports.viewRecords": "記録",
-  "costReports.backToReport": "レポートに戻る",
   "costReports.periodTitle": "レポート期間",
   "costReports.presetThisMonth": "今月",
   "costReports.presetLastMonth": "先月",
@@ -8359,23 +8356,6 @@
   "costReports.noneAccepted": "合格なし",
   "costReports.costBreakdown": "コストの内訳",
   "costReports.otherCosts": "その他のコスト",
-  "costReports.reportDetails": "レポートの詳細",
-  "costReports.trendsNote": {
-    "other": "{count}日間の毎日の費用と電力使用量"
-  },
-  "costReports.recordsNote": {
-    "other": "元の記録 {count} 件"
-  },
-  "costReports.printsSomePriced": {
-    "other": "{count} 件中 {n} 件のプリントに価格がすべてあります"
-  },
-  "costReports.printsAllPriced": {
-    "other": "{count} 件すべてのプリントに価格があります"
-  },
-  "costReports.printsNonePriced": {
-    "other": "価格がすべてそろったプリントはありません。"
-  },
-  "costReports.noPrintsFinished": "この期間に完了したプリントはありません。",
   "costReports.closedCostNote": {
     "other": "この期間に締めたロット {count} 件"
   },
@@ -8404,7 +8384,7 @@
   "costReports.apply": "適用",
   "costReports.cancel": "キャンセル",
   "costReports.refresh": "レポートを更新",
-  "costReports.export": "CSV の ZIP をダウンロード",
+  "costReports.export": "ダウンロード",
   "costReports.asOf": "更新日時",
   "costReports.loading": "読み込み中…",
   "costReports.retry": "再試行",
@@ -8446,7 +8426,7 @@
   "costReports.postedCost": "計上額",
   "costReports.postedMinor": "個体への配分額",
   "costReports.manufacturingMinor": "製造コスト",
-  "costReports.attemptCost": "記録済みのプリントコスト",
+  "costReports.attemptCost": "合計費用",
   "costReports.costCoverage": "全コストを記録したプリント",
   "costReports.energyCoverage": "電力量の記録が完全なプリント",
   "costReports.attemptCoverage": "測定値のあるプリント",

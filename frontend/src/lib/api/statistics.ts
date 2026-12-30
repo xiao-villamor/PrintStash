@@ -48,16 +48,18 @@ interface PrinterPrintHistory {
   has_more: boolean;
 }
 
+export type PrinterPrintHistoryJob = PrintOutcomeFields & {
+  id: number;
+  filename: string;
+  revision: PrintedRevision | null;
+  state: FinishedPrintState;
+  failure_category: FailureCategory | null;
+  occurred_at: string;
+  cost: number | null;
+};
+
 interface PrintHistoryJobs {
-  items: (PrintOutcomeFields & {
-    id: number;
-    filename: string;
-    revision: PrintedRevision | null;
-    state: FinishedPrintState;
-    failure_category: FailureCategory | null;
-    occurred_at: string;
-    cost: number | null;
-  })[];
+  items: PrinterPrintHistoryJob[];
   has_more: boolean;
 }
 

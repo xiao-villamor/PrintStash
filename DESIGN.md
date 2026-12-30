@@ -89,7 +89,8 @@ layout owns the title. Give sections meaningful headings in reading order.
    a trailing chevron. Replace the local body, show Back with the parent name
    and focus the detail heading. Restore the originating row on return.
    Preserve filters, period, currency and list position. Keep addressable
-   report state in the URL. Prints, Trends and Records belong under Reports.
+   report state in the URL. Views someone moves between belong side by side in
+   the section switcher, as Prints, Trends and Records do in Costs.
    A short inspection of one source record can use a Modal over that list.
 
 A choice that changes the data in place is a filter. Use `RangeSegments` for a
@@ -191,7 +192,8 @@ Use consistent precision within a measure. Label the sort and expose its state.
   and explicit input units. Keep conversions out of labels.
 - Use `src/lib/electricity.ts` for readings, units and conversions everywhere.
   Show watts to one decimal and kWh to three, including trailing zeros and
-  the formatter’s below-resolution indication. Never append units in a screen
+  the formatter’s below-resolution indication. A total of 1 kWh or more in a
+  report takes one decimal (`formatEnergyTotal`). Never append units in a screen
   or translation or convert mW or mWh locally.
 
 ### Missing readings and panel states

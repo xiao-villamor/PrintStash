@@ -181,7 +181,7 @@ count and includes their completed count for context.
   Counts can be zero. A grouped result can omit a group with no eligible
   observations. Ratios expose their numerator and denominator and have a
   null value when the denominator is zero.
-- Frozen filament cost is the saved `cost` of the print. A later adjustment to a
+- Filament cost is the saved `cost` of the print. A later adjustment to a
   profile or rate does not change it. Effective filament grams can come from
   recorded usage or a slicer estimate. The dashboard distinguishes recorded
   and slicer-derived coverage. Total printed time uses recorded duration

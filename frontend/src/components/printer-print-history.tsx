@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { ErrorState } from "@/components/ui/error-state";
 import { inputClasses } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getMetricReport, type MetricReportRow } from "@/lib/api/analytics";
@@ -20,6 +21,7 @@ import {
   getPrinterPrintHistoryJobs,
   PRINT_HISTORY_PAGE_SIZE,
   type FinishedPrintState,
+  type PrinterPrintHistoryJob,
   type PrintedRevision,
   type PrintHistoryTotals,
 } from "@/lib/api/statistics";
@@ -129,6 +131,32 @@ function HistoryPagination({
   );
 }
 
+/** What the row leaves out of one print: when, which revision, and whether it came out well. */
+function PrintJobDialog({
+  job,
+  printerId,
+  facts,
+  onClose,
+}: {
+  job: PrinterPrintHistoryJob;
+  printerId: number;
+  facts: string;
+  onClose: () => void;
+}) {
+  return (
+    <Modal open onClose={onClose} title={job.filename} description={facts} className="max-w-120">
+      <div className="flex flex-col items-start gap-4 text-sm">
+        <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
+        <PrintPhoto
+          photo={finishPhotoOf({ ...job, finished_at: job.occurred_at }, printerId, job.filename)}
+          className="w-40"
+        />
+        <PrintReviewControl job={job} modelId={null} variant="prompt" />
+      </div>
+    </Modal>
+  );
+}
+
 type JobFilter = { revision: number | "unknown"; label: string } | null;
 
 function HistoryJobs({
@@ -153,6 +181,7 @@ function HistoryJobs({
     timeStyle: "short",
   });
   const revision = filter?.revision ?? null;
+  const [openId, setOpenId] = useState<number | null>(null);
   const result = useQuery({
     queryKey: [
       "print-stats",
@@ -172,6 +201,7 @@ function HistoryJobs({
       ),
   });
 
+  const opened = result.data?.items.find((job) => job.id === openId);
   return (
     <StatsPanel
       title={
@@ -249,12 +279,12 @@ function HistoryJobs({
                       {uiText("Status")}
                     </th>
                     <th scope="col" className="pl-2 pr-4 text-right font-medium">
-                      {uiText("Frozen filament cost")}
+                      {uiText("Filament cost")}
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {result.data.items.map((job) => (
+                  {result.data.items.map((job, index) => (
                     <tr key={job.id} className="border-t align-middle hover:bg-muted/50">
                       <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
                         <PrintPhoto
@@ -265,7 +295,14 @@ function HistoryJobs({
                           )}
                           className="float-right ml-3"
                         />
-                        {job.filename}{" "}
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          className="rounded-sm text-start hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                          onClick={() => setOpenId(job.id)}
+                        >
+                          {job.filename}
+                        </button>{" "}
                         <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
                       </td>
                       <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
@@ -275,7 +312,9 @@ function HistoryJobs({
                       <td className="px-2 py-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
-                          <PrintReviewControl job={job} modelId={null} variant="compact" />
+                          {(job.review || (offset === 0 && index === 0)) && (
+                            <PrintReviewControl job={job} modelId={null} variant="prompt" />
+                          )}
                           {job.failure_category && !job.review && (
                             <PrintFailureCategoryControl
                               jobId={job.id}
@@ -290,7 +329,7 @@ function HistoryJobs({
                           aria-hidden
                           className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
                         >
-                          {uiText("Frozen filament cost")}{" "}
+                          {uiText("Filament cost")}{" "}
                         </span>
                         {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
                       </td>
@@ -301,6 +340,20 @@ function HistoryJobs({
             </div>
           )}
           <HistoryPagination offset={offset} hasMore={result.data.has_more} onChange={setOffset} />
+          {opened && (
+            <PrintJobDialog
+              job={opened}
+              printerId={printerId}
+              facts={[
+                revisionLabel(opened.revision),
+                date.format(new Date(opened.occurred_at)),
+                opened.state === "completed" && costLabel(opened.cost, currency),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              onClose={() => setOpenId(null)}
+            />
+          )}
         </>
       ) : (
         <p role="status" className="px-4 py-6 text-sm text-muted-foreground">
@@ -345,7 +398,7 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
   const mine = causeCounts(printer.data);
   const everyone = causeCounts(fleet.data);
   const causes = [...(mine ?? new Map<string, number>())].sort((left, right) => right[1] - left[1]);
-  const largest = causes[0]?.[1] ?? 0;
+  const total = causes.reduce((sum, [, count]) => sum + count, 0);
   return (
     <StatsPanel title={uiText("stats.failureCauses")}>
       {printer.isPending ? (
@@ -379,7 +432,7 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
                 <div className="h-1.5 rounded-full bg-muted">
                   <ChartBar
                     className="h-1.5 rounded-full bg-destructive"
-                    style={{ width: `${(count / largest) * 100}%` }}
+                    style={{ width: `${(count / Math.max(fleetCount ?? total, count)) * 100}%` }}
                   />
                 </div>
               </li>
@@ -402,7 +455,7 @@ function revisionSortLabel(key: RevisionSort) {
     case "cancelled":
       return uiText("Cancelled");
     case "cost":
-      return uiText("Frozen filament cost");
+      return uiText("Filament cost");
   }
 }
 
@@ -473,7 +526,7 @@ function RevisionsPanel({
               {header("name", uiText("Revision"), "py-2.5 pl-4 pr-2", "start")}
               {header("rate", uiText("Success rate"), "w-2/5 px-2", "start")}
               {header("cancelled", uiText("Cancelled"), "px-2", "end")}
-              {header("cost", uiText("Frozen filament cost"), "px-2", "end")}
+              {header("cost", uiText("Filament cost"), "px-2", "end")}
               <th scope="col" className="pl-2 pr-4 @max-[44rem]/history:sr-only">
                 <span className="sr-only">{uiText("Print jobs")}</span>
               </th>
@@ -525,7 +578,7 @@ function RevisionsPanel({
                         aria-hidden
                         className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
                       >
-                        {uiText("Frozen filament cost")}{" "}
+                        {uiText("Filament cost")}{" "}
                       </span>
                       {costLabel(row.total_cost, currency)}
                     </div>
@@ -630,7 +683,7 @@ function PrinterReport({
             better: "neither",
           },
           {
-            label: uiText("Frozen filament cost"),
+            label: uiText("Filament cost"),
             note: totals.known_cost < totals.completed ? coverageLabel(totals) : undefined,
             value: costLabel(totals.total_cost, currency),
             change: null,

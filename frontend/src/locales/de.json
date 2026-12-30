@@ -6825,7 +6825,6 @@
   "Clear revision filter": "Revisionsfilter zurücksetzen",
   "Failed to load print jobs.": "Druckaufträge konnten nicht geladen werden.",
   "No matching jobs.": "Keine passenden Druckaufträge.",
-  "Frozen filament cost": "Beim Abschluss gespeicherte Filamentkosten",
   "Loading print jobs…": "Druckaufträge werden geladen …",
   "Failed to load printer history.": "Druckerverlauf konnte nicht geladen werden.",
   "No finished jobs for this printer in this period.": "Für diesen Drucker gibt es in diesem Zeitraum keine beendeten Druckaufträge.",
@@ -7793,7 +7792,6 @@
   "costs.lots": "Fertigungslose",
   "costs.shipments": "Sendungen",
   "costs.expenses": "Ausgaben",
-  "costs.reports": "Berichte",
   "A receipt can contain up to {value1} expense lines.": "Ein Beleg kann bis zu {value1} Ausgabenposten enthalten.",
   "Accept estimated amounts before closing the receipt.": "Akzeptiere die geschätzten Beträge, bevor du den Beleg abschließt.",
   "Accept estimated amounts if present": "Falls vorhanden, geschätzte Beträge akzeptieren",
@@ -8423,7 +8421,6 @@
   "costReports.viewPrints": "Drucke",
   "costReports.viewTrends": "Verlauf",
   "costReports.viewRecords": "Belege",
-  "costReports.backToReport": "Zurück zum Bericht",
   "costReports.periodTitle": "Berichtszeitraum",
   "costReports.presetThisMonth": "Dieser Monat",
   "costReports.presetLastMonth": "Letzter Monat",
@@ -8463,28 +8460,6 @@
   "costReports.noneAccepted": "Keine angenommen",
   "costReports.costBreakdown": "Kostenaufschlüsselung",
   "costReports.otherCosts": "Sonstige Kosten",
-  "costReports.reportDetails": "Berichtsdetails",
-  "costReports.trendsNote": {
-    "one": "Kosten und Energie für {count} Tag",
-    "other": "Tageskosten und Energie für {count} Tage"
-  },
-  "costReports.recordsNote": {
-    "one": "{count} Quelldatensatz",
-    "other": "{count} Quelldatensätze"
-  },
-  "costReports.printsSomePriced": {
-    "one": "{n} von {count} Druck vollständig bepreist",
-    "other": "{n} von {count} Drucken vollständig bepreist"
-  },
-  "costReports.printsAllPriced": {
-    "one": "{count} Druck vollständig bepreist",
-    "other": "Alle {count} Drucke vollständig bepreist"
-  },
-  "costReports.printsNonePriced": {
-    "one": "Kein Druck ist vollständig bepreist.",
-    "other": "Kein Druck ist vollständig bepreist."
-  },
-  "costReports.noPrintsFinished": "In diesem Zeitraum wurde kein Druck abgeschlossen.",
   "costReports.closedCostNote": {
     "one": "{count} Los in diesem Zeitraum abgeschlossen",
     "other": "{count} Lose in diesem Zeitraum abgeschlossen"
@@ -8515,7 +8490,7 @@
   "costReports.apply": "Anwenden",
   "costReports.cancel": "Abbrechen",
   "costReports.refresh": "Bericht aktualisieren",
-  "costReports.export": "CSV-ZIP herunterladen",
+  "costReports.export": "Herunterladen",
   "costReports.asOf": "Aktualisiert",
   "costReports.loading": "Wird geladen…",
   "costReports.retry": "Erneut versuchen",
@@ -8557,7 +8532,7 @@
   "costReports.postedCost": "Gebuchter Betrag",
   "costReports.postedMinor": "Auf Stücke verteilt",
   "costReports.manufacturingMinor": "Herstellungskosten",
-  "costReports.attemptCost": "Erfasste Druckkosten",
+  "costReports.attemptCost": "Gesamtkosten",
   "costReports.costCoverage": "Drucke mit vollständigen Kosten",
   "costReports.energyCoverage": "Drucke mit vollständigen Energiedaten",
   "costReports.attemptCoverage": "Drucke mit Messwerten",

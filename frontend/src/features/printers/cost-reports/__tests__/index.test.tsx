@@ -239,7 +239,7 @@ function renderCostReportsPanel(
     ...app,
     user,
     async ready() {
-      return screen.findByRole("button", { name: "Download CSV ZIP" });
+      return screen.findByRole("button", { name: "Download" });
     },
     /** Reads of the report itself, leaving out the lookups its rows make. */
     reads() {
@@ -342,7 +342,7 @@ describe("CostReportsPanel", () => {
       ),
     ).toHaveLength(2);
     await app.user.selectOptions(screen.getByLabelText("Indicator"), "attemptCost");
-    const table = within(screen.getByRole("table", { name: /^Recorded print cost/ }));
+    const table = within(screen.getByRole("table", { name: /^Total cost/ }));
     expect(table.getByRole("cell", { name: "0.00 EUR" })).toBeVisible();
     expect(table.getByRole("cell", { name: "—" })).toBeVisible();
     expect(table.getAllByRole("cell", { name: "1 of 2" })).toHaveLength(2);
@@ -988,13 +988,13 @@ describe("CostReportsPanel", () => {
 
     it("keeps the unpriced print cost unknown in the prints view", async () => {
       const app = renderCostReportsPanel({
+        view: "prints",
         routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), totals: quiet }) },
       });
       await app.ready();
-      await app.user.click(screen.getByRole("button", { name: reportText("viewPrints") }));
       // Without a price the headline stays unknown instead of reading zero.
       const [headline] = screen.getAllByText(reportText("attemptCost"));
-      expect(headline?.parentElement).toHaveTextContent(/^Recorded print cost—/);
+      expect(headline?.parentElement).toHaveTextContent(/^Total cost—/);
       expect(screen.getByText(reportText("estimatedEnergy"))).toBeVisible();
       expect(screen.getByText(reportText("manualEnergy"))).toBeVisible();
     });
@@ -1174,20 +1174,6 @@ describe("CostReportsPanel", () => {
         expect.stringMatching(/Other costs.*6\.00 EUR/),
         expect.stringMatching(/Material.*2\.00 EUR/),
       ]);
-    });
-
-    it.each([
-      { priced: { n: 0, eligible: 3 }, note: "No prints are fully priced." },
-      { priced: { n: 3, eligible: 3 }, note: "All 3 prints fully priced" },
-      { priced: { n: 1, eligible: 3 }, note: "1 of 3 prints fully priced" },
-      { priced: { n: 0, eligible: 0 }, note: "No prints finished in this period." },
-    ])("describes the prints detail as: $note", async ({ priced, note }) => {
-      const app = overview({
-        totals: { ...totals, attempts: { ...attempts, cost_coverage: priced } },
-      });
-      await app.ready();
-
-      expect(screen.getByRole("button", { name: "Prints" })).toHaveAccessibleDescription(note);
     });
   });
 

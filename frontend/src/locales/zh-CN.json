@@ -6749,7 +6749,6 @@
   "Clear revision filter": "清除修订版筛选条件",
   "Failed to load print jobs.": "无法加载打印任务。",
   "No matching jobs.": "没有匹配的任务。",
-  "Frozen filament cost": "打印完成时记录的耗材成本",
   "Loading print jobs…": "正在加载打印任务…",
   "Failed to load printer history.": "无法加载打印机历史记录。",
   "No finished jobs for this printer in this period.": "所选时段内，这台打印机没有已结束的任务。",
@@ -7709,7 +7708,6 @@
   "costs.lots": "生产批次",
   "costs.shipments": "发货",
   "costs.expenses": "费用",
-  "costs.reports": "报表",
   "A receipt can contain up to {value1} expense lines.": "一张成本凭据最多可包含 {value1} 条费用明细。",
   "Accept estimated amounts before closing the receipt.": "请先接受估算金额，再结清成本凭据。",
   "Accept estimated amounts if present": "接受可能包含的估算金额",
@@ -8322,7 +8320,6 @@
   "costReports.viewPrints": "打印",
   "costReports.viewTrends": "趋势",
   "costReports.viewRecords": "记录",
-  "costReports.backToReport": "返回报告",
   "costReports.periodTitle": "报告期间",
   "costReports.presetThisMonth": "本月",
   "costReports.presetLastMonth": "上月",
@@ -8359,23 +8356,6 @@
   "costReports.noneAccepted": "无合格",
   "costReports.costBreakdown": "成本明细",
   "costReports.otherCosts": "其他成本",
-  "costReports.reportDetails": "报告详情",
-  "costReports.trendsNote": {
-    "other": "{count} 天的每日成本和能耗"
-  },
-  "costReports.recordsNote": {
-    "other": "{count} 条原始记录"
-  },
-  "costReports.printsSomePriced": {
-    "other": "{count} 次打印中 {n} 次已完整计价"
-  },
-  "costReports.printsAllPriced": {
-    "other": "全部 {count} 次打印已完整计价"
-  },
-  "costReports.printsNonePriced": {
-    "other": "没有完整计价的打印。"
-  },
-  "costReports.noPrintsFinished": "此期间没有完成的打印。",
   "costReports.closedCostNote": {
     "other": "本期结算 {count} 个批次"
   },
@@ -8404,7 +8384,7 @@
   "costReports.apply": "应用",
   "costReports.cancel": "取消",
   "costReports.refresh": "刷新报告",
-  "costReports.export": "下载 CSV ZIP",
+  "costReports.export": "下载",
   "costReports.asOf": "更新时间",
   "costReports.loading": "正在加载…",
   "costReports.retry": "重试",
@@ -8446,7 +8426,7 @@
   "costReports.postedCost": "入账金额",
   "costReports.postedMinor": "分摊到各件",
   "costReports.manufacturingMinor": "制造成本",
-  "costReports.attemptCost": "已记录的打印成本",
+  "costReports.attemptCost": "总成本",
   "costReports.costCoverage": "成本记录完整的打印",
   "costReports.energyCoverage": "能耗数据完整的打印",
   "costReports.attemptCoverage": "有读数的打印",

@@ -14,7 +14,7 @@ import type {
 } from "@/lib/api/cost-reports";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { coverageText, energyText, valueText } from "./presentation";
+import { coverageText, energyText, energyTotalText, valueText } from "./presentation";
 import { label, reportText as t, type ReportMessage } from "./text";
 
 const linkClass = "text-sm font-medium underline underline-offset-4 focus-visible:outline-ring";
@@ -63,10 +63,11 @@ function Energy({ energy }: { energy: EnergyTotal }) {
   const sources = Object.entries(energy.by_source);
   const entries: [string, string][] = [];
   if (energy.measured_kwh !== null)
-    entries.push([t("measuredEnergy"), energyText(energy.measured_kwh)]);
+    entries.push([t("measuredEnergy"), energyTotalText(energy.measured_kwh)]);
   if (energy.estimated_kwh !== null)
-    entries.push([t("estimatedEnergy"), energyText(energy.estimated_kwh)]);
-  if (energy.manual_kwh !== null) entries.push([t("manualEnergy"), energyText(energy.manual_kwh)]);
+    entries.push([t("estimatedEnergy"), energyTotalText(energy.estimated_kwh)]);
+  if (energy.manual_kwh !== null)
+    entries.push([t("manualEnergy"), energyTotalText(energy.manual_kwh)]);
   if (energy.pending_review) entries.push([t("pendingReview"), valueText(energy.pending_review)]);
   if (!entries.length && !sources.length) return null;
   return (
@@ -75,7 +76,9 @@ function Energy({ energy }: { energy: EnergyTotal }) {
       {sources.length > 0 && (
         <p className="text-sm text-muted-foreground">
           {t("bySource")} ·{" "}
-          {sources.map(([source, amount]) => label(source) + " " + energyText(amount)).join(" · ")}
+          {sources
+            .map(([source, amount]) => label(source) + " " + energyTotalText(amount))
+            .join(" · ")}
         </p>
       )}
     </div>
@@ -154,7 +157,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
         />
         <Headline
           title={t("energy")}
-          value={energyText(energy.known_kwh)}
+          value={energyTotalText(energy.known_kwh)}
           note={coverageText(energy.coverage, "recorded")}
         />
         <Headline title={t("attempts")} value={valueText(count)} note={t("finishedClock")} />
@@ -238,7 +241,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
                           <span className={outcomeLabel} aria-hidden>
                             {t("energy")}
                           </span>
-                          {energyText(row.energy.known_kwh)}
+                          {energyTotalText(row.energy.known_kwh)}
                         </td>
                       )}
                     </tr>
@@ -339,7 +342,7 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
         </div>
       )}
       <p className="text-sm">
-        {t("energy")} · {energyText(data.energy.known_kwh)} ·{" "}
+        {t("energy")} · {energyTotalText(data.energy.known_kwh)} ·{" "}
         {coverageText(data.energy.coverage, "recorded")}
       </p>
       <Energy energy={data.energy} />

@@ -1,6 +1,6 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, RefreshCw, ChartLine } from "lucide-react";
+import { Download, RefreshCw, ChartLine } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -39,6 +39,7 @@ import { SetupChecklist } from "./setup";
 import { PrintSummary, Reconcile } from "./summary";
 import { ReportOverview } from "./overview";
 import { reportText as t, type ReportMessage } from "./text";
+import { reportView, reportViewLabel, type ReportView } from "./views";
 
 function Export({ cut }: { cut: ReportCut }) {
   const access = useReportAccess();
@@ -94,28 +95,17 @@ function Export({ cut }: { cut: ReportCut }) {
   );
 }
 
-const views = ["summary", "prints", "trends", "records"] as const;
-type ReportView = (typeof views)[number];
-
-const viewLabel = {
-  summary: "viewSummary",
-  prints: "viewPrints",
-  trends: "viewTrends",
-  records: "viewRecords",
-} as const satisfies Record<ReportView, ReportMessage>;
-
 /**
- * The applied report: the period and the report's actions, then the summary
- * that answers what the period cost. Prints, trends and records are the
- * detail behind it, opened from the summary and left with Back, like a lot,
- * so the report never stacks a third row of tabs under the Costs tabs.
+ * The applied report: the period and the report's actions, then the view that
+ * the Costs tabs chose. Every view reads the same report, so moving between
+ * them never asks for it again.
  */
 function Results({
   filters,
   period,
   view,
   gap,
-  onView,
+  onRecords,
   indicator,
   onIndicator,
 }: {
@@ -124,7 +114,8 @@ function Results({
   period: ReactNode;
   view: ReportView;
   gap: RecordGap | null;
-  onView: (view: ReportView, gap?: RecordGap) => void;
+  /** Opens the records, all of them or only those that leave a gap. */
+  onRecords: (gap: RecordGap | null) => void;
   indicator: string | null;
   onIndicator: (metric: ReportMessage) => void;
 }) {
@@ -132,24 +123,14 @@ function Results({
   const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
   const refresh = () => void query.refetch();
   const heading = useRef<HTMLHeadingElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const origin = useRef<ReportView | null>(null);
-  const shown = useRef({ view, gap });
-  // Opening a detail moves focus to its heading; Back returns it to the row
-  // that opened it. A report loaded straight onto a view keeps focus alone.
+  const shownGap = useRef(gap);
+  // The button that filters the records leaves the page with its view, so focus
+  // follows to the records. A view chosen in the tabs keeps focus on its tab.
   useEffect(() => {
-    if (shown.current.view === view && shown.current.gap === gap) return;
-    shown.current = { view, gap };
-    if (view !== "summary") heading.current?.focus();
-    else
-      body.current
-        ?.querySelector<HTMLElement>(`[data-report-view="${origin.current ?? ""}"]`)
-        ?.focus();
+    if (shownGap.current === gap) return;
+    shownGap.current = gap;
+    if (view === "records") heading.current?.focus();
   }, [view, gap]);
-  const open = (next: ReportView, filter?: RecordGap) => {
-    if (next !== "summary") origin.current = next;
-    onView(next, filter);
-  };
   // The period stays reachable while a read is pending or failed: a capacity
   // error asks for a shorter range, and a slow read can be superseded.
   const bar = <div className="flex flex-wrap items-center gap-3">{period}</div>;
@@ -172,23 +153,9 @@ function Results({
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {view !== "summary" && (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                type="button"
-                className="self-center pointer-coarse:h-11"
-                onClick={() => open("summary")}
-              >
-                <ArrowLeft className="size-4" aria-hidden />
-                {t("backToReport")}
-              </Button>
-              <h3 ref={heading} tabIndex={-1} className="text-base font-semibold outline-none">
-                {t(viewLabel[view])}
-              </h3>
-            </>
-          )}
+          <h3 ref={heading} tabIndex={-1} className="sr-only">
+            {t(reportViewLabel[view])}
+          </h3>
           {period}
           <p className="text-xs text-muted-foreground">
             {t("asOf")}{" "}
@@ -214,9 +181,7 @@ function Results({
         </div>
       </div>
       {view === "summary" ? (
-        <div ref={body}>
-          <ReportOverview report={query.data} onView={open} />
-        </div>
+        <ReportOverview report={query.data} />
       ) : days.length === 0 ? (
         <div role="status">
           <EmptyState icon={ChartLine} title={t("empty")} className="rounded-lg border bg-card" />
@@ -226,7 +191,7 @@ function Results({
           {view === "prints" && (
             <>
               <SetupChecklist
-                onRecords={(filter) => open("records", filter)}
+                onRecords={onRecords}
                 priced={totals.attempts.cost_coverage}
                 measured={totals.attempts.energy.coverage}
                 missing={query.data.attempts.map((attempt) => attempt.missing)}
@@ -244,7 +209,7 @@ function Results({
           )}
           {view === "records" && (
             <>
-              <References report={query.data} gap={gap} onClear={() => open("records")} />
+              <References report={query.data} gap={gap} onClear={() => onRecords(null)} />
               <Reconcile ledger={totals.ledger} currency={cut.currency} />
             </>
           )}
@@ -269,7 +234,7 @@ function Workspace({ currency }: { currency: string | null }) {
   const router = useRouter();
   const path = usePathname();
   const applied = draftFrom(params, currency);
-  const view = views.find((key) => key === params.get("report")) ?? "summary";
+  const view = reportView(params);
   const gap = params.get("reportGap");
   const [picking, setPicking] = useState(false);
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -321,9 +286,9 @@ function Workspace({ currency }: { currency: string | null }) {
           indicator={params.get("reportMetric")}
           onIndicator={(metric) => navigate((search) => search.set("reportMetric", metric))}
           gap={view === "records" && (gap === "review" || gap === "other") ? gap : null}
-          onView={(next, filter) =>
+          onRecords={(filter) =>
             navigate((search) => {
-              search.set("report", next);
+              search.set("report", "records");
               if (filter) search.set("reportGap", filter);
               else search.delete("reportGap");
             })

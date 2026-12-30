@@ -6825,7 +6825,6 @@
   "Clear revision filter": "Effacer le filtre de révision",
   "Failed to load print jobs.": "Impossible de charger les tâches d’impression.",
   "No matching jobs.": "Aucune tâche correspondante.",
-  "Frozen filament cost": "Coût du filament figé",
   "Loading print jobs…": "Chargement des tâches d’impression…",
   "Failed to load printer history.": "Impossible de charger l’historique de l’imprimante.",
   "No finished jobs for this printer in this period.": "Aucune tâche terminée pour cette imprimante pendant cette période.",
@@ -7793,7 +7792,6 @@
   "costs.lots": "Lots de production",
   "costs.shipments": "Expéditions",
   "costs.expenses": "Dépenses",
-  "costs.reports": "Rapports",
   "A receipt can contain up to {value1} expense lines.": "Un reçu peut contenir jusqu’à {value1} lignes de dépense.",
   "Accept estimated amounts before closing the receipt.": "Acceptez les montants estimés avant de clôturer le reçu.",
   "Accept estimated amounts if present": "Accepter les montants estimés, le cas échéant",
@@ -8423,7 +8421,6 @@
   "costReports.viewPrints": "Impressions",
   "costReports.viewTrends": "Tendances",
   "costReports.viewRecords": "Registres",
-  "costReports.backToReport": "Retour au rapport",
   "costReports.periodTitle": "Période du rapport",
   "costReports.presetThisMonth": "Ce mois-ci",
   "costReports.presetLastMonth": "Mois dernier",
@@ -8463,28 +8460,6 @@
   "costReports.noneAccepted": "Aucune acceptée",
   "costReports.costBreakdown": "Répartition du coût",
   "costReports.otherCosts": "Autres coûts",
-  "costReports.reportDetails": "Détails du rapport",
-  "costReports.trendsNote": {
-    "one": "Coûts et énergie sur {count} jour",
-    "other": "Coûts et énergie par jour sur {count} jours"
-  },
-  "costReports.recordsNote": {
-    "one": "{count} enregistrement source",
-    "other": "{count} enregistrements sources"
-  },
-  "costReports.printsSomePriced": {
-    "one": "{n} impression sur {count} entièrement chiffrée",
-    "other": "{n} impressions sur {count} entièrement chiffrées"
-  },
-  "costReports.printsAllPriced": {
-    "one": "{count} impression entièrement chiffrée",
-    "other": "Les {count} impressions entièrement chiffrées"
-  },
-  "costReports.printsNonePriced": {
-    "one": "Aucune impression n'est entièrement chiffrée.",
-    "other": "Aucune impression n'est entièrement chiffrée."
-  },
-  "costReports.noPrintsFinished": "Aucune impression terminée sur cette période.",
   "costReports.closedCostNote": {
     "one": "{count} lot clôturé sur la période",
     "other": "{count} lots clôturés sur la période"
@@ -8515,7 +8490,7 @@
   "costReports.apply": "Appliquer",
   "costReports.cancel": "Annuler",
   "costReports.refresh": "Actualiser le rapport",
-  "costReports.export": "Télécharger le ZIP de CSV",
+  "costReports.export": "Télécharger",
   "costReports.asOf": "Mis à jour",
   "costReports.loading": "Chargement…",
   "costReports.retry": "Réessayer",
@@ -8557,7 +8532,7 @@
   "costReports.postedCost": "Montant enregistré",
   "costReports.postedMinor": "Réparti entre les pièces",
   "costReports.manufacturingMinor": "Coût de fabrication",
-  "costReports.attemptCost": "Coût d’impression enregistré",
+  "costReports.attemptCost": "Coût total",
   "costReports.costCoverage": "Impressions avec coûts complets",
   "costReports.energyCoverage": "Impressions avec données d’énergie complètes",
   "costReports.attemptCoverage": "Impressions avec relevés",
