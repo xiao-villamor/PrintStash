@@ -837,7 +837,7 @@ test.describe("clean", () => {
 
   test("ends the services of a directory that was replaced under them", async ({ home }) => {
     const ports = portsOf(await start(home, { admin: ADMIN }));
-    execFileSync("rm", ["-rf", home]);
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     mkdirSync(home);
     writeFileSync(join(home, "written-later"), "");
     try {
