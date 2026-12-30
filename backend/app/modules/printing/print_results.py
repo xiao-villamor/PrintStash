@@ -30,6 +30,7 @@ from app.db.transactions import begin_write
 from app.modules.analytics.print_facts import print_outcome
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import filament as filament_svc
+from app.modules.printing.sent_files import is_print
 from app.modules.work import events
 from app.schemas.plates import GcodePlateMetadata
 
@@ -200,6 +201,7 @@ def withdraw_promotion(session: Session, file_id: int) -> bool:
             PrintJob.file_id == file_id,
             live(PrintJob),
             print_outcome() == PrintJobState.COMPLETED,
+            is_print(),
         )
         .limit(1)
     ).first()

@@ -25,6 +25,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.printing.fleet import require_printer
+from app.modules.printing.sent_files import is_print
 from app.schemas.fleet import MaintenanceLogRead, MaintenanceWindowRead
 from app.schemas.printer_care import (
     CareIntervalRead,
@@ -145,6 +146,7 @@ def _print_hours(
             col(PrintJob.printer_id).in_(printer_ids),
             live(PrintJob),
             col(PrintJob.state).in_(_ENDED),
+            is_print(),
         )
         .group_by(col(PrintJob.printer_id))
     )

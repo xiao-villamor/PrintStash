@@ -5,7 +5,7 @@ as they were. A downgrade writes the category as
 the note of a service that has none, because the previous release requires one.
 
 Revision ID: 717fedfefed1
-Revises: 8ed0949daf44
+Revises: 481f3aa1c441
 Create Date: 2026-12-29 20:03:33.979068
 
 """
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "717fedfefed1"
-down_revision: Union[str, Sequence[str], None] = "8ed0949daf44"
+down_revision: Union[str, Sequence[str], None] = "481f3aa1c441"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

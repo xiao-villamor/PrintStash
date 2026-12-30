@@ -18,7 +18,7 @@ import type { ModelPrintJobRead } from "@/types";
 
 import { formatPlateEstimate } from "./format-plate-estimate";
 import { jobInstant } from "./presentation";
-import { printJobErrorText, printTitle } from "./print-job-text";
+import { noPrintNote, printJobErrorText, printTitle } from "./print-job-text";
 
 const QueueAgain = lazy(() =>
   import("@/components/fleet-add-job").then((module) => ({
@@ -37,6 +37,7 @@ function printFacts(job: ModelPrintJobRead): string {
       formatPlateEstimate("estimated_time_s", job.actual_duration_s),
     job.filament_used_g !== null && formatPlateEstimate("filament_weight_g", job.filament_used_g),
     job.filament_cost !== null && !job.production_cost && formatCost(job.filament_cost),
+    noPrintNote(job),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -104,7 +105,7 @@ export function PrintDetailDialog({
         <div className="self-start empty:hidden">
           <PrintReviewControl job={job} modelId={modelId} variant="compact" />
         </div>
-        {job.failure_category && !job.review && (
+        {job.is_print && job.failure_category && !job.review && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground">{uiText("Failure category")}</span>
             <PrintFailureCategoryControl

@@ -95,6 +95,15 @@ describe("PrinterSettings", () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    { asks: true, labels: 1 },
+    { asks: false, labels: 0 },
+  ])("offers $labels bed label when waiting for a clear bed is $asks", ({ asks, labels }) => {
+    showSettings({}, aPrinter({ operator_release_required: asks }));
+
+    expect(screen.queryAllByRole("button", { name: "Bed label" })).toHaveLength(labels);
+  });
+
   it("keeps the save bar after the cards that save by themselves", () => {
     renderApp(
       <PrinterSettings

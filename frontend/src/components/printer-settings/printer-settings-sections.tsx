@@ -2,6 +2,7 @@ import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
+import { BedLabelSetting } from "@/features/printers/bed";
 import { uiText } from "@/lib/locale";
 import { PRINTER_MODEL_OPTIONS } from "@/lib/printer-providers";
 import type { PrinterRead } from "@/types";
@@ -129,12 +130,13 @@ export function PrinterNotesField({
 
 /** When the dispatcher may send work here. A dialog has no other section for the rest. */
 export function PrinterSchedulingSection({
+  printer,
   draft,
   edit,
   compact,
   disabled,
   onMaintenance,
-}: Omit<PrinterSettingsSectionProps, "printer"> & {
+}: PrinterSettingsSectionProps & {
   onMaintenance: (() => void) | undefined;
 }) {
   const fields = { draft, edit, compact, disabled };
@@ -165,6 +167,7 @@ export function PrinterSchedulingSection({
         onChange={(operatorReleaseRequired) => edit({ operatorReleaseRequired })}
         disabled={disabled}
       />
+      {!compact && <BedLabelSetting printer={printer} />}
     </PrinterSettingsSection>
   );
 }

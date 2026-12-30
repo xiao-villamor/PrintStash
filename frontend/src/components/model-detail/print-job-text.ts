@@ -14,6 +14,8 @@ export function knownState(job: ModelPrintJobRead) {
 
 /** "Failed on Rack 3". */
 export function printTitle(job: ModelPrintJobRead): string {
+  if (!job.is_print && job.state === "completed")
+    return uiText("modelDetail.sentTo", { printer: job.printer_name });
   const ended =
     job.state === "completed" ? uiText("Printed") : PRINT_JOB_PRESENTATION[job.state].label;
   return uiText("modelDetail.printOn", {
@@ -35,4 +37,9 @@ export function printJobErrorText(
   if (isMessageKey(key)) return uiText(key);
   if (/^\d+$/.test(error)) return uiText("printHistory.printerError", { code: error });
   return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+}
+
+/** A file that reached the printer, or did not, without anything being printed. */
+export function noPrintNote(job: ModelPrintJobRead): string | null {
+  return !job.is_print && job.finished_at !== null ? uiText("No print start recorded") : null;
 }

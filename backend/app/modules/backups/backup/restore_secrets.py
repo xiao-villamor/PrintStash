@@ -40,6 +40,7 @@ from app.db.models import (
     McpOAuthRecord,
     NotificationChannel,
     Printer,
+    PrinterBedLabel,
     ProviderConnection,
     StorageConnection,
     SystemConfig,
@@ -167,6 +168,7 @@ def _rules() -> tuple[_Rule, ...]:
         _Rule(SystemConfig, (_cleared("spoolman_api_key"),), _Named(lost.SPOOLMAN)),
         _printer_rule(),
         _Rule(OctoPrintKeyRequest, (_Drop(("app_token", "api_key")),)),
+        _Rule(PrinterBedLabel, (_Drop(("token",)),)),
         _Rule(
             PrinterCamera,
             (_Drop(("url", "stream_url", "credential")),),

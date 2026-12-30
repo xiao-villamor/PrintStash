@@ -42,7 +42,7 @@ export function RevisionResults({
   if (jobs === null) return <span className="text-muted-foreground">{uiText("Not recorded")}</span>;
   const printers = new Map<string, Map<State, number>>();
   for (const job of jobs) {
-    if (job.file_id !== fileId) continue;
+    if (job.file_id !== fileId || !job.is_print) continue;
     const counts = printers.get(job.printer_name) ?? new Map<State, number>();
     const state = knownState(job);
     counts.set(state, (counts.get(state) ?? 0) + 1);

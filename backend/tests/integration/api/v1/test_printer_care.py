@@ -115,6 +115,9 @@ class TestPrintHours:
                 {"hours": 1, "state": PrintJobState.PRINTING}, 0, id="still-printing"
             ),
             pytest.param({"hours": 1, "deleted_at": NOW}, 0, id="deleted-print"),
+            pytest.param(
+                {"hours": None, "start_requested_at": None}, 0, id="only-sent"
+            ),
         ],
     )
     def test_counts_what_the_printer_worked(self, read, printed, job, hours) -> None:

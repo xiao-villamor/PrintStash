@@ -197,6 +197,7 @@
     "app/modules/printing/feed_assignments.py",
     "app/modules/printing/feed_changes.py",
     "app/modules/printing/feed_fit.py",
+    "app/modules/printing/bed_labels.py",
     "app/modules/printing/filament.py",
     "app/modules/printing/filament_sync.py",
     "app/modules/printing/finish_photos.py",

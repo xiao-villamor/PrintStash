@@ -190,6 +190,9 @@ class FakeFtpsClient:
     def rename(self, source: str, destination: str) -> None:
         self.calls.append(("rename", source, destination))
 
+    def delete(self, remote_name: str) -> None:
+        self.calls.append(("delete", remote_name))
+
     def retrbinary(self, command: str, callback: Any) -> None:
         self.calls.append(("retrbinary", command))
         callback(self.download)

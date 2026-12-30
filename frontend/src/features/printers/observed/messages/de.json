@@ -123,7 +123,7 @@
   "remedy.provider_authentication_failed": "Der Drucker hat das gespeicherte Passwort oder den Schlüssel abgelehnt. Trage den aktuellen Wert in den Druckereinstellungen ein.",
   "remedy.bambu_access_code": "Der Drucker hat den Zugangscode abgelehnt. Lies den aktuellen Code am Bildschirm des Druckers in den Netzwerkeinstellungen ab und trage ihn hier in den Druckereinstellungen ein.",
   "remedy.bambu_serial_mismatch": "Unter dieser Adresse antwortet ein anderer Drucker. Prüfe Seriennummer und Adresse in den Druckereinstellungen.",
-  "remedy.bambu_developer_mode_off": "PrintStash kann diesen Drucker beobachten, aber keine Drucke senden. Aktiviere dafür LAN Only und Developer Mode am Drucker.",
+  "remedy.bambu_developer_mode_off": "PrintStash kann diesen Drucker beobachten, aber keine Drucke auf ihm starten. Aktiviere LAN Only und Developer Mode am Drucker, oder sende die Datei und starte sie an seinem Bildschirm.",
   "remedy.provider_timeout": "Der Drucker hat zu lange nicht geantwortet. Prüfe sein Netzwerksignal und wiederhole die Prüfung.",
   "remedy.provider_transport_error": "Die Verbindung brach ab, bevor der Drucker geantwortet hat. Prüfe, ob er eingeschaltet ist und die Adresse stimmt, und wiederhole die Prüfung.",
   "remedy.provider_invalid_response": "Die Antwort passt nicht zu dieser Art von Drucker. Prüfe Verbindungstyp und Adresse.",

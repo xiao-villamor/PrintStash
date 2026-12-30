@@ -1,7 +1,7 @@
 {
   "bambu_several_nozzles_unsupported": "PrintStash todavía no puede iniciar impresiones en impresoras Bambu Lab con varias boquillas.",
   "bambu_model_unknown": "PrintStash no reconoce este modelo de Bambu Lab y no puede iniciar impresiones en él. Comprueba el número de serie.",
-  "bambu_commands_unauthorized": "La impresora rechazó la orden. Activa LAN Only y Developer Mode en la impresora y vuelve a intentarlo.",
+  "bambu_commands_unauthorized": "La impresora rechazó la orden. Activa LAN Only y Developer Mode en la impresora y vuelve a intentarlo. Para imprimir sin ellos, envía el archivo e inícialo en la pantalla de la impresora.",
   "bambu_command_not_accepted": "La impresora no aceptó la orden. Comprueba que LAN Only y Developer Mode están activados y vuelve a intentarlo.",
   "bambu_command_outcome_unknown": "La impresora no confirmó la orden. Comprueba la impresora antes de volver a intentarlo.",
   "printer_command_in_progress": "La impresora sigue con otra orden. Espera a que termine.",
@@ -10,7 +10,7 @@
   "printer_file_list_too_large": "La impresora guarda demasiados archivos para que PrintStash lea su lista, así que no se inició nada. Borra archivos antiguos en la impresora y vuelve a intentarlo.",
   "printer_file_list_timeout": "La impresora tardó demasiado en listar sus archivos, así que la lista de aquí no cambió. Vuelve a intentarlo o deja menos carpetas en la impresora.",
   "bambu_state_unknown": "La impresora no ha informado de su estado, así que no se envió nada. Vuelve a intentarlo en un momento.",
-  "bambu_developer_mode_off": "Developer Mode está desactivado en la impresora, así que PrintStash no puede controlar sus impresiones ni sus archivos.",
+  "bambu_developer_mode_off": "Developer Mode está desactivado en la impresora, así que PrintStash no puede controlar sus impresiones ni borrar sus archivos.",
   "bambu_not_printing": "La impresora no está imprimiendo, así que no se envió nada.",
   "bambu_printing": "La impresora está imprimiendo. Elimina el archivo cuando termine.",
   "bambu_light_not_reported": "La impresora no informa de una luz de cámara.",
@@ -6930,6 +6930,7 @@
   "modelDetail.stateCount": "{count} {status}",
   "modelDetail.printedOn": "Resultados por impresora",
   "modelDetail.printOn": "{state} en {printer}",
+  "modelDetail.sentTo": "Enviado a {printer}",
   "Reason not given": "Sin motivo indicado",
   "modelDetail.print": "Impresión",
   "modelDetail.documentation": "Documentación",
@@ -9740,5 +9741,12 @@
   "care.nowUntil": "Ahora, hasta las {time}",
   "care.done": "Hecho",
   "care.nothingDone": "Nada registrado todavía.",
-  "care.seeAll": "Ver los {count}"
+  "care.seeAll": "Ver los {count}",
+  "bambu_ftps_storage_full": "La impresora no tiene espacio para este archivo. Libera espacio en su tarjeta de memoria o unidad USB y vuelve a enviarlo.",
+  "bambu_ftps_storage_unavailable": "La impresora no pudo guardar el archivo. Comprueba que tiene puesta la tarjeta de memoria o la unidad USB y vuelve a intentarlo.",
+  "bambu_ftps_connection_lost": "Se perdió la conexión con la impresora durante la transferencia. Revisa la impresora y vuelve a intentarlo.",
+  "bambu_ftps_server_rejected": "La impresora no completó la transferencia. Revisa su tarjeta de memoria o unidad USB y vuelve a intentarlo.",
+  "bambu_ftps_authentication_failed": "La impresora rechazó el código de acceso. Compruébalo en la pantalla de la impresora y en sus ajustes aquí.",
+  "printers.startOnItsScreen": "Inicia la impresión en la pantalla de la impresora.",
+  "printer.bedLabel": "Etiqueta de la cama"
 }

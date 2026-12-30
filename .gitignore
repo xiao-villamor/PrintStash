@@ -165,6 +165,7 @@ screenshots/gif-frames/
 !/docs/adr/0036-printer-grants.md
 !/docs/adr/0037-telegram-bot.md
 !/docs/adr/0038-failure-model.md
+!/docs/adr/0039-bed-labels.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

@@ -82,6 +82,7 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     finish_photo_id: null,
     review: null,
     can_review: false,
+    is_print: true,
     started_at: FROZEN_NOW,
     finished_at: FROZEN_NOW,
     created_at: FROZEN_NOW,
@@ -314,6 +315,42 @@ describe("PrintHistorySection", () => {
 
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       expect(screen.getByRole("button", { name: /^Failed on Voron/ })).toHaveFocus();
+    });
+
+    it.each([
+      { name: "only sent", job: { state: "completed", is_print: false }, notes: 1 },
+      { name: "not even sent", job: { state: "failed", is_print: false }, notes: 1 },
+      { name: "printed", job: { state: "completed", is_print: true }, notes: 0 },
+      {
+        name: "still in the queue",
+        job: { state: "queued", is_print: false, finished_at: null },
+        notes: 0,
+      },
+    ] as const)("notes a job without a print: $name", ({ job, notes }) => {
+      renderHistory({ jobs: [aPrintJob(job)] });
+
+      expect(screen.queryAllByText(/No print start recorded/)).toHaveLength(notes);
+    });
+
+    it.each([
+      { is_print: true, asked: 1 },
+      { is_print: false, asked: 0 },
+    ])("asks why a print failed, not an upload: $is_print", async ({ is_print, asked }) => {
+      renderHistory({
+        jobs: [aPrintJob({ state: "failed", failure_category: "unknown", is_print })],
+      });
+
+      const print = await openPrint();
+      expect(print.queryAllByRole("button", { name: /^Edit failure category/ })).toHaveLength(
+        asked,
+      );
+    });
+
+    it("names a file that was only sent as sent", () => {
+      renderHistory({ jobs: [aPrintJob({ state: "completed", is_print: false })] });
+
+      expect(screen.getByRole("button", { name: /^Sent to Voron/ })).toBeVisible();
+      expect(screen.queryByText(/^Printed on/)).toBeNull();
     });
 
     it("says so when nothing has been printed", async () => {

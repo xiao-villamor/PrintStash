@@ -1576,6 +1576,7 @@ def create_manual_print_job(
         ),
         plate_index=job.plate_index,
         batch_id=job.batch_id,
+        is_print=True,
         started_at=job.started_at,
         finished_at=job.finished_at,
         created_at=job.created_at,

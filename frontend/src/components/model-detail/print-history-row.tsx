@@ -9,7 +9,7 @@ import { uiText } from "@/lib/locale";
 import type { ModelPrintJobRead } from "@/types";
 
 import { jobInstant } from "./presentation";
-import { knownState, printJobErrorText, printTitle } from "./print-job-text";
+import { knownState, noPrintNote, printJobErrorText, printTitle } from "./print-job-text";
 import { PrintStateDot } from "./print-state-badge";
 
 function endReason(job: ModelPrintJobRead, observed: ObservedText | null): string | null {
@@ -41,7 +41,8 @@ export function PrintHistoryRow({
     timeAgo(jobInstant(job)),
     job.actual_duration_s !== null && formatDuration(job.actual_duration_s),
     job.filament_used_g !== null && formatGrams(job.filament_used_g),
-  ].filter((fact) => fact !== false);
+    noPrintNote(job),
+  ].filter(Boolean);
   return (
     <li className="border-t border-border first:border-t-0">
       <button

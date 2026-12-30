@@ -1,7 +1,7 @@
 {
   "bambu_several_nozzles_unsupported": "PrintStash ne peut pas encore lancer d’impressions sur les imprimantes Bambu Lab à plusieurs buses.",
   "bambu_model_unknown": "PrintStash ne reconnaît pas ce modèle Bambu Lab et ne peut pas y lancer d’impressions. Vérifiez le numéro de série.",
-  "bambu_commands_unauthorized": "L’imprimante a refusé la commande. Activez LAN Only et Developer Mode sur l’imprimante, puis réessayez.",
+  "bambu_commands_unauthorized": "L’imprimante a refusé la commande. Activez LAN Only et Developer Mode sur l’imprimante, puis réessayez. Pour imprimer sans eux, envoyez le fichier et lancez-le sur l’écran de l’imprimante.",
   "bambu_command_not_accepted": "L’imprimante n’a pas accepté la commande. Vérifiez que LAN Only et Developer Mode sont activés, puis réessayez.",
   "bambu_command_outcome_unknown": "L’imprimante n’a pas confirmé la commande. Vérifiez l’imprimante avant de réessayer.",
   "printer_command_in_progress": "L’imprimante exécute encore une autre commande. Attendez qu’elle se termine.",
@@ -10,7 +10,7 @@
   "printer_file_list_too_large": "L’imprimante contient trop de fichiers pour que PrintStash lise leur liste, donc rien n’a été lancé. Supprimez d’anciens fichiers sur l’imprimante, puis réessayez.",
   "printer_file_list_timeout": "L’imprimante a mis trop de temps à lister ses fichiers, donc la liste affichée ici n’a pas changé. Réessayez ou laissez moins de dossiers sur l’imprimante.",
   "bambu_state_unknown": "L’imprimante n’a pas indiqué son état, rien n’a donc été envoyé. Réessayez dans un instant.",
-  "bambu_developer_mode_off": "Developer Mode est désactivé sur l’imprimante : PrintStash ne peut contrôler ni ses impressions ni ses fichiers.",
+  "bambu_developer_mode_off": "Developer Mode est désactivé sur l’imprimante : PrintStash ne peut ni contrôler ses impressions ni supprimer ses fichiers.",
   "bambu_not_printing": "L’imprimante n’imprime pas, rien n’a donc été envoyé.",
   "bambu_printing": "L’imprimante est en cours d’impression. Supprimez le fichier une fois l’impression terminée.",
   "bambu_light_not_reported": "L’imprimante n’indique pas de lumière de chambre.",
@@ -6930,6 +6930,7 @@
   "modelDetail.stateCount": "{count} {status}",
   "modelDetail.printedOn": "Résultats par imprimante",
   "modelDetail.printOn": "{state} sur {printer}",
+  "modelDetail.sentTo": "Envoyé à {printer}",
   "Reason not given": "Motif non indiqué",
   "modelDetail.print": "Imprimer",
   "modelDetail.documentation": "Documentation",
@@ -9740,5 +9741,12 @@
   "care.nowUntil": "En cours, jusqu’à {time}",
   "care.done": "Fait",
   "care.nothingDone": "Rien de noté pour l’instant.",
-  "care.seeAll": "Tout voir ({count})"
+  "care.seeAll": "Tout voir ({count})",
+  "bambu_ftps_storage_full": "L’imprimante n’a plus de place pour ce fichier. Libérez de l’espace sur sa carte mémoire ou sa clé USB, puis renvoyez-le.",
+  "bambu_ftps_storage_unavailable": "L’imprimante n’a pas pu enregistrer le fichier. Vérifiez que sa carte mémoire ou sa clé USB est insérée, puis réessayez.",
+  "bambu_ftps_connection_lost": "La connexion à l’imprimante a été perdue pendant le transfert. Vérifiez l’imprimante, puis réessayez.",
+  "bambu_ftps_server_rejected": "L’imprimante n’a pas terminé le transfert. Vérifiez sa carte mémoire ou sa clé USB, puis réessayez.",
+  "bambu_ftps_authentication_failed": "L’imprimante a refusé le code d’accès. Vérifiez-le sur l’écran de l’imprimante et dans ses réglages ici.",
+  "printers.startOnItsScreen": "Lancez l’impression sur l’écran de l’imprimante.",
+  "printer.bedLabel": "Étiquette du plateau"
 }

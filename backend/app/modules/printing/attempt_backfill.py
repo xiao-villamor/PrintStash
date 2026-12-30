@@ -23,6 +23,7 @@ from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.printing import production_attempts
 from app.modules.printing.expenses import jobs as settlement_jobs
+from app.modules.printing.sent_files import prints_among
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 
 KIND = JobKind.PRINTING_BACKFILL
@@ -76,6 +77,7 @@ def advance(session: Session, *, limit: int = 100) -> int:
             )
         ).all()
     )
+    prints = prints_among(session, ids)
     created = []
     for job in page:
         if (
@@ -88,7 +90,7 @@ def advance(session: Session, *, limit: int = 100) -> int:
             job.started_at
             or job.provider_started_at
             or job.source in {"manual", "printer_history"}
-            or job.state == PrintJobState.COMPLETED
+            or (job.state == PrintJobState.COMPLETED and job.id in prints)
         ):
             continue
         attempt = production_attempts.historical_attempt(

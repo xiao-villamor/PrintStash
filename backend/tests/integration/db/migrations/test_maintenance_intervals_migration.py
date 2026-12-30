@@ -18,7 +18,7 @@ from alembic import command
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
 REVISION = "717fedfefed1"
-PREVIOUS = "8ed0949daf44"
+PREVIOUS = "481f3aa1c441"
 PRINTER = (
     "INSERT INTO printers (id, name, moonraker_url, status, provider, created_at,"
     " updated_at) VALUES (1, 'Voron', 'http://voron.local', 'offline', 'moonraker',"

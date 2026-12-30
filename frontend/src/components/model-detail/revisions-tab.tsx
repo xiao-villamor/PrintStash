@@ -104,7 +104,7 @@ function RevisionListRow({
   const summary = summarizePrintEstimate(file, estimates);
   const time = summary.kind === "single" || summary.kind === "plates" ? summary.time : null;
   const weight = summary.kind === "single" || summary.kind === "plates" ? summary.weight : null;
-  const prints = jobs?.filter((job) => job.file_id === file.id).length ?? null;
+  const prints = jobs?.filter((job) => job.file_id === file.id && job.is_print).length ?? null;
   const meta = [
     file.metadata?.material_type ?? null,
     time != null ? formatPlateEstimate("estimated_time_s", time) : null,

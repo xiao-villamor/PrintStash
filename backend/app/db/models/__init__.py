@@ -96,6 +96,8 @@ from .backups import (
 from .base import (
     SQLModel as SQLModel,
 )
+from .bed_labels import BedLabelAccess as BedLabelAccess
+from .bed_labels import PrinterBedLabel as PrinterBedLabel
 from .cameras import PrinterCamera as PrinterCamera
 from .cameras import PrinterCameraPermission as PrinterCameraPermission
 from .capacity import CapacityAdmissionEvent as CapacityAdmissionEvent

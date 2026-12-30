@@ -78,6 +78,7 @@ from app.db.models import (
     OwnedStorageObject,
     PassageVector,
     Printer,
+    PrinterBedLabel,
     PrinterDispatchGrant,
     PrinterFailureSettings,
     PrinterFile,
@@ -324,6 +325,12 @@ class MakeDiscoveredPrinter(Protocol):
         dismissed: bool = False,
         **overrides: Any,
     ) -> DiscoveredPrinter: ...
+
+
+class MakePrinterBedLabel(Protocol):
+    def __call__(
+        self, printer: Printer, *, token: str | None = None, **overrides: Any
+    ) -> PrinterBedLabel: ...
 
 
 class MakeOctoPrintKeyRequest(Protocol):
@@ -714,6 +721,7 @@ __all__ = [
     "MakePrinterDispatchGrant",
     "MakeDiscoveredPrinter",
     "MakeOctoPrintKeyRequest",
+    "MakePrinterBedLabel",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",

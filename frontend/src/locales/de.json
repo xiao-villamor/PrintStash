@@ -1,7 +1,7 @@
 {
   "bambu_several_nozzles_unsupported": "PrintStash kann auf Bambu-Lab-Druckern mit mehreren Düsen noch keine Drucke starten.",
   "bambu_model_unknown": "PrintStash erkennt dieses Bambu-Lab-Modell nicht und kann darauf keine Drucke starten. Prüfe die Seriennummer.",
-  "bambu_commands_unauthorized": "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut.",
+  "bambu_commands_unauthorized": "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut. Um ohne sie zu drucken, sende die Datei und starte sie am Bildschirm des Druckers.",
   "bambu_command_not_accepted": "Der Drucker hat den Befehl nicht angenommen. Prüfe, ob LAN Only und Developer Mode aktiviert sind, und versuche es erneut.",
   "bambu_command_outcome_unknown": "Der Drucker hat den Befehl nicht bestätigt. Sieh am Drucker nach, bevor du es erneut versuchst.",
   "printer_command_in_progress": "Der Drucker führt noch einen anderen Befehl aus. Warte, bis er fertig ist.",
@@ -10,7 +10,7 @@
   "printer_file_list_too_large": "Auf dem Drucker liegen zu viele Dateien, um die Liste zu lesen, daher wurde nichts gestartet. Lösche alte Dateien am Drucker und versuche es erneut.",
   "printer_file_list_timeout": "Der Drucker hat zu lange gebraucht, um seine Dateien aufzulisten, daher blieb die Liste hier unverändert. Versuche es erneut oder lass weniger Ordner auf dem Drucker.",
   "bambu_state_unknown": "Der Drucker hat seinen Status nicht gemeldet, deshalb wurde nichts gesendet. Versuche es gleich noch einmal.",
-  "bambu_developer_mode_off": "Developer Mode ist am Drucker ausgeschaltet, deshalb kann PrintStash seine Drucke und Dateien nicht steuern.",
+  "bambu_developer_mode_off": "Developer Mode ist am Drucker ausgeschaltet, deshalb kann PrintStash seine Drucke nicht steuern und seine Dateien nicht löschen.",
   "bambu_not_printing": "Der Drucker druckt nicht, deshalb wurde nichts gesendet.",
   "bambu_printing": "Der Drucker druckt gerade. Lösche die Datei, wenn er fertig ist.",
   "bambu_light_not_reported": "Der Drucker meldet kein Bauraumlicht.",
@@ -6930,6 +6930,7 @@
   "modelDetail.stateCount": "{count} {status}",
   "modelDetail.printedOn": "Ergebnisse je Drucker",
   "modelDetail.printOn": "{state} auf {printer}",
+  "modelDetail.sentTo": "An {printer} gesendet",
   "Reason not given": "Kein Grund angegeben",
   "modelDetail.print": "Druck",
   "modelDetail.documentation": "Dokumentation",
@@ -9740,5 +9741,12 @@
   "care.nowUntil": "Jetzt, bis {time}",
   "care.done": "Erledigt",
   "care.nothingDone": "Noch nichts erfasst.",
-  "care.seeAll": "Alle {count} ansehen"
+  "care.seeAll": "Alle {count} ansehen",
+  "bambu_ftps_storage_full": "Der Drucker hat keinen Platz mehr für diese Datei. Schaffe Platz auf seiner Speicherkarte oder seinem USB-Stick und sende sie erneut.",
+  "bambu_ftps_storage_unavailable": "Der Drucker konnte die Datei nicht speichern. Prüfe, ob seine Speicherkarte oder sein USB-Stick eingesteckt ist, und versuche es erneut.",
+  "bambu_ftps_connection_lost": "Die Verbindung zum Drucker brach während der Übertragung ab. Prüfe den Drucker und versuche es erneut.",
+  "bambu_ftps_server_rejected": "Der Drucker hat die Übertragung nicht abgeschlossen. Prüfe seine Speicherkarte oder seinen USB-Stick und versuche es erneut.",
+  "bambu_ftps_authentication_failed": "Der Drucker hat den Zugangscode abgelehnt. Prüfe ihn am Bildschirm des Druckers und hier in seinen Einstellungen.",
+  "printers.startOnItsScreen": "Starte den Druck am Bildschirm des Druckers.",
+  "printer.bedLabel": "Etikett fürs Druckbett"
 }

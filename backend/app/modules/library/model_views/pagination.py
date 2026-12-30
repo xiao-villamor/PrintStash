@@ -24,6 +24,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.analytics.print_facts import print_outcome
+from app.modules.printing.sent_files import is_print
 from app.schemas.models import (
     ModelFilters,
     ModelPageRead,
@@ -57,7 +58,7 @@ def _job_sort_stats():
             func.avg(PrintJob.actual_duration_s).label("average_duration_s"),
             func.sum(PrintJob.cost).label("total_cost"),
         )
-        .where(live(PrintJob))
+        .where(live(PrintJob), is_print())
         .group_by(col(PrintJob.model_id))
         .subquery("browse_job_stats")
     )
@@ -133,7 +134,7 @@ def narrowed_sort_value(sort: ModelSort, rank=None):
     def of_jobs(value):
         return (
             sa_select(value)
-            .where(live(PrintJob), col(PrintJob.model_id) == col(Model.id))
+            .where(live(PrintJob), col(PrintJob.model_id) == col(Model.id), is_print())
             .correlate(Model)
             .scalar_subquery()
         )

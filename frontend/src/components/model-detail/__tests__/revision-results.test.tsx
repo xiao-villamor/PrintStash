@@ -42,6 +42,7 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     finish_photo_id: null,
     review: null,
     can_review: false,
+    is_print: true,
     started_at: null,
     finished_at: null,
     created_at: "2026-01-01T00:00:00Z",

@@ -196,6 +196,20 @@ describe("RevisionsTab", () => {
     );
   });
 
+  it("counts no print for a file that was sent or could not be", () => {
+    const revision = aRevision();
+    const job = (id: number, state: "completed" | "failed", is_print: boolean) =>
+      aModelPrintJob({ id, file_id: revision.id, state, is_print });
+    renderRevisions({
+      revisions: [revision],
+      jobs: [job(1, "completed", true), job(2, "completed", false), job(3, "failed", false)],
+    });
+
+    const results = screen.getByRole("list", { name: "Results by printer" });
+    expect(within(results).getByRole("listitem")).toHaveTextContent(/^Workshop1 good$/);
+    expect(screen.getByText(/^1 print ·/)).toBeVisible();
+  });
+
   describe("keyboard revision selection", () => {
     it("moves revision focus with the arrow selection", async () => {
       const user = userEvent.setup();
