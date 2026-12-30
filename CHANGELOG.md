@@ -56,6 +56,7 @@
 - **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.
 - **Insights.** Each printer opens with what is wrong and what to do. Its findings are grouped by what they are compared with, and pressing one shows its prints day by day.
 - **Cost reports.** Summary, prints, trends and records sit in one row with lots, shipments and expenses, without opening and going back.
+- **One figure for each cost.** Filament cost is the same amount on Home, Statistics and Costs, and Total cost adds machine and power. The days start at your midnight on every screen, and money is written one way, such as $607.16.
 - **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
 
 ### Fixed

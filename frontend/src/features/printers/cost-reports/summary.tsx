@@ -9,11 +9,16 @@ import type {
   DeliveredTotals,
   EnergyTotal,
   ManufacturingTotals,
+  ReportCut,
   ReportTotals,
   TimeCoverage,
 } from "@/lib/api/cost-reports";
+import { getPrintStatistics } from "@/lib/api/statistics";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
+import { uiText } from "@/lib/locale";
+import { useReportRead } from "./access";
 import { coverageText, energyText, energyTotalText, valueText } from "./presentation";
 import { label, reportText as t, type ReportMessage } from "./text";
 
@@ -127,7 +132,43 @@ function Headline({
   );
 }
 
-export function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
+/**
+ * What the completed prints of the report's days spent on filament: the very
+ * reading Home and the Statistics overview show for the same days.
+ */
+function FilamentCost({ cut }: { cut: ReportCut }) {
+  const read = useReportRead(["filament", cut], (signal) =>
+    getPrintStatistics({ from: cut.start, to: cut.end }, { signal }),
+  );
+  const title = uiText("Filament cost");
+  if (read.isPending)
+    return (
+      <div className="grid min-w-0 content-start gap-1.5 p-4">
+        <span className="text-sm text-muted-foreground">{title}</span>
+        <Skeleton className="h-8 w-28" />
+      </div>
+    );
+  const cost = read.data?.total_cost ?? null;
+  return (
+    <Headline
+      title={title}
+      value={cost === null ? null : formatMoney(cost, cut.currency)}
+      note={read.isError ? t("filamentFailed") : uiText("Completed prints")}
+    />
+  );
+}
+
+export function PrintSummary({
+  totals,
+  cut,
+  workspaceCurrency,
+}: {
+  totals: ReportTotals;
+  cut: ReportCut;
+  /** Prints save their filament cost in this currency and no other. */
+  workspaceCurrency: string | null;
+}) {
+  const { currency } = cut;
   const { attempts, by_outcome, manufacturing } = totals;
   const [selected, setSelected] = useState<"allPrints" | (typeof outcomes)[number]>("allPrints");
   const scope = selected === "allPrints" ? attempts : by_outcome[selected];
@@ -145,10 +186,16 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
   return (
     <>
       <div className="grid divide-border rounded-lg border bg-card @min-[36rem]/costs:grid-cols-2 @min-[66rem]/costs:grid-flow-col @min-[66rem]/costs:auto-cols-fr @min-[66rem]/costs:grid-cols-none @min-[66rem]/costs:divide-x">
+        {currency === workspaceCurrency && <FilamentCost cut={cut} />}
         <Headline
           title={t("attemptCost")}
           value={attempts.known_cost === null ? null : formatMoney(attempts.known_cost, currency)}
-          note={coverageText(cost, "priced")}
+          note={
+            <span className="grid gap-0.5">
+              <span>{t("totalIncludes")}</span>
+              <span>{coverageText(cost, "priced")}</span>
+            </span>
+          }
         />
         <Headline
           title={t("perPrint")}

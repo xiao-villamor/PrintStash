@@ -186,6 +186,10 @@ _STATS_PERIODS: dict[str, Optional[int]] = {
     "all": None,
 }
 
+# A window up to this long reads day by day, a longer one month by month. Ninety
+# local days hold an extra hour when the clocks go back inside them.
+_DAILY_SPAN = timedelta(days=90, hours=1)
+
 
 @dataclass(frozen=True)
 class StatsWindow:
@@ -256,7 +260,7 @@ def print_statistics(session: Session, window: StatsWindow) -> PrintStatisticsRe
         top_printers=print_panels.top_printers(completed),
         cost_over_time=print_panels.cost_over_time(
             completed,
-            monthly=start_at is None or end_at - start_at > timedelta(days=90),
+            monthly=start_at is None or end_at - start_at > _DAILY_SPAN,
         ),
         outcomes=PrintOutcomesRead(
             failed=outcomes[PrintJobState.FAILED],

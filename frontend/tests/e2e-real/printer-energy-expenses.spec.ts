@@ -77,7 +77,7 @@ test.describe("Production expenses", () => {
     await page.getByRole("tab", { name: "Records", exact: true }).click();
     const ledger = page.getByRole("region", { name: "Reconcile costs" }).getByRole("row");
     await expect(ledger).toHaveCount(2);
-    await expect(ledger.nth(1)).toHaveAccessibleName(/^Period 1 14\.65 EUR/);
+    await expect(ledger.nth(1)).toHaveAccessibleName(/^Period 1 €14\.65/);
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download" }).click();
     expect((await download).suggestedFilename()).toBe("cost-report.zip");

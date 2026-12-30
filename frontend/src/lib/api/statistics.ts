@@ -1,11 +1,8 @@
 import { getJson, GetJsonOptions } from "@/lib/api/request";
 import type { FailureCategory, PrintOutcomeFields, PrintStatisticsRead } from "@/types";
 
-/** The server's own rolling periods, each ending when it reads. */
-export type StatsPeriod = "7d" | "30d" | "90d" | "1y" | "all";
-
-/** What a statistics read covers: a rolling period, or bounds with `to` exclusive. */
-export type StatsWindow = { period: StatsPeriod } | { from: string; to: string };
+/** What a statistics read covers: all history, or bounds with `to` exclusive. */
+export type StatsWindow = { period: "all" } | { from: string; to: string };
 
 function windowSearch(window: StatsWindow) {
   return "period" in window

@@ -88,9 +88,9 @@ test.describe("Statistics costs", () => {
     await calendar.getByLabel("Currency").fill("EUR");
     await calendar.getByRole("button", { name: "Apply" }).click();
     await page.getByRole("tab", { name: "Prints", exact: true }).click();
-    await expect(page.getByText("2.50 EUR", { exact: true })).toBeVisible();
+    await expect(page.getByText("€2.50", { exact: true })).toBeVisible();
     await expect(page.getByRole("row", { name: /Completed/ })).toContainText("3 (75%)");
-    await expect(page.getByRole("row", { name: /Failed/ })).toContainText("1.00 EUR");
+    await expect(page.getByRole("row", { name: /Failed/ })).toContainText("€1.00");
     const completed = page.getByRole("row", { name: /Completed/ });
     await completed.scrollIntoViewIfNeeded();
     await expect(completed).toBeInViewport({ ratio: 1 });

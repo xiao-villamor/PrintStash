@@ -231,7 +231,11 @@ function renderCostReportsPanel(
     {
       at: reportAt(view),
       ...rest,
-      routes: { [`GET ${path}?`]: (url) => json(payload(url)), ...rest.routes },
+      routes: {
+        [`GET ${path}?`]: (url) => json(payload(url)),
+        "GET /api/v1/models/stats/prints": json({ total_cost: 607.16 }),
+        ...rest.routes,
+      },
     },
   );
   const user = userEvent.setup();
@@ -330,8 +334,8 @@ describe("CostReportsPanel", () => {
     const summary = renderCostReportsPanel();
     await summary.ready();
     const lots = within(screen.getByRole("region", { name: "Closed lots" }));
-    expect(lots.getAllByText(reading("8.12 EUR"))[0]).toBeVisible();
-    expect(lots.getByText(/Includes 2\.12 EUR from 1 lot/)).toBeVisible();
+    expect(lots.getAllByText(reading("€8.12"))[0]).toBeVisible();
+    expect(lots.getByText(/Includes €2\.12 from 1 lot/)).toBeVisible();
     summary.unmount();
 
     const app = renderCostReportsPanel({ view: "trends" });
@@ -343,7 +347,7 @@ describe("CostReportsPanel", () => {
     ).toHaveLength(2);
     await app.user.selectOptions(screen.getByLabelText("Indicator"), "attemptCost");
     const table = within(screen.getByRole("table", { name: /^Total cost/ }));
-    expect(table.getByRole("cell", { name: "0.00 EUR" })).toBeVisible();
+    expect(table.getByRole("cell", { name: "€0.00" })).toBeVisible();
     expect(table.getByRole("cell", { name: "—" })).toBeVisible();
     expect(table.getAllByRole("cell", { name: "1 of 2" })).toHaveLength(2);
     expect(table.getAllByRole("row")).toHaveLength(3);
@@ -488,7 +492,7 @@ describe("CostReportsPanel", () => {
     await act(async () => delayed.resolve(json(payload(`${path}?currency=EUR`))));
     expect(signal?.aborted).toBe(true);
     expect(
-      within(screen.getByRole("region", { name: "Closed lots" })).getAllByText(reading("8 JPY"))[0],
+      within(screen.getByRole("region", { name: "Closed lots" })).getAllByText(reading("¥8"))[0],
     ).toBeVisible();
   });
 
@@ -687,11 +691,11 @@ describe("CostReportsPanel", () => {
     await app.ready();
     await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
     await app.user.click(await screen.findByText(reportText("receiptAtCut")));
-    expect(await screen.findByTitle("9.000001 EUR")).toHaveTextContent("9.00 EUR");
+    expect(await screen.findByTitle("€9.000001")).toHaveTextContent("€9.00");
     expect(
       screen.getByText("The G-code revision or plate changed. Review the material cost."),
     ).toBeVisible();
-    expect(screen.queryByText("99 EUR")).not.toBeInTheDocument();
+    expect(screen.queryByText("€99")).not.toBeInTheDocument();
     expect(app.requests().at(-1)?.url).toBe(historyPath);
   });
 
@@ -788,7 +792,7 @@ describe("CostReportsPanel", () => {
     await app.user.click(screen.getByText(/^Lot #20 · /));
     await app.user.click(await screen.findByText("Frozen lot receipt"));
     expect(await screen.findByText("Workshop lot")).toBeVisible();
-    expect(screen.getByTitle("4.061728 EUR")).toHaveTextContent("4.06 EUR");
+    expect(screen.getByTitle("€4.061728")).toHaveTextContent("€4.06");
   });
 
   it("opens an expense period without folding it into deliveries", async () => {
@@ -999,6 +1003,51 @@ describe("CostReportsPanel", () => {
       expect(screen.getByText(reportText("manualEnergy"))).toBeVisible();
     });
 
+    describe("filament cost", () => {
+      const statistics = "GET /api/v1/models/stats/prints";
+      const figure = async () =>
+        (await screen.findByText("Filament cost")).parentElement ?? document.body;
+
+      it("reads what the completed prints of the same days spent", async () => {
+        const app = renderCostReportsPanel({
+          view: "prints",
+        });
+        await app.ready();
+        await waitFor(async () =>
+          expect(await figure()).toHaveTextContent(/^Filament cost€607\.16Completed prints$/),
+        );
+        const read = (url: string) => new URL(url, "http://localhost").searchParams;
+        const report = read(app.requests().find(({ url }) => url.startsWith(`${path}?`))!.url);
+        const spent = read(app.requests().find(({ url }) => url.includes("stats/prints"))!.url);
+        expect([spent.get("from"), spent.get("to")]).toEqual([
+          report.get("start"),
+          report.get("end"),
+        ]);
+      });
+
+      it("says when it could not be read", async () => {
+        const app = renderCostReportsPanel({
+          view: "prints",
+          routes: { [statistics]: json({ detail: "unavailable" }, 503) },
+        });
+        await app.ready();
+        expect(await screen.findByText(reportText("filamentFailed"))).toBeVisible();
+        expect(await figure()).toHaveTextContent(/^Filament cost—/);
+      });
+
+      it("stays out of a report in another currency", async () => {
+        const app = renderCostReportsPanel(
+          {
+            at: "/statistics?report=prints&reportFrom=2026-03-07&through=2026-03-08&currency=JPY",
+          },
+          "EUR",
+        );
+        await app.ready();
+        expect(screen.getAllByText("Total cost")[0]).toBeVisible();
+        expect(screen.queryByText("Filament cost")).toBeNull();
+      });
+    });
+
     it("describes one outcome with its own coverage", async () => {
       const app = renderCostReportsPanel({ view: "prints" });
       await app.ready();
@@ -1079,7 +1128,7 @@ describe("CostReportsPanel", () => {
         },
       );
 
-      expect(await row(/^Brackets 8\.00 EUR 2\.00 EUR 5 pieces$/)).toBeVisible();
+      expect(await row(/^Brackets €8\.00 €2\.00 5 pieces$/)).toBeVisible();
       expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
         "Brackets",
         "Hooks",
@@ -1135,11 +1184,9 @@ describe("CostReportsPanel", () => {
         { "GET /api/v1/cost-lots/20": live(20, "Failed batch", 0) },
       );
 
-      expect(await row(/^Failed batch/)).toHaveTextContent("Failed batchLoss2.50 EURNone accepted");
+      expect(await row(/^Failed batch/)).toHaveTextContent("Failed batchLoss€2.50None accepted");
       expect(screen.getByText("No pieces were accepted in these lots.")).toBeVisible();
-      expect(
-        screen.getByText("Includes 2.50 EUR from 1 lot with no accepted pieces."),
-      ).toBeVisible();
+      expect(screen.getByText("Includes €2.50 from 1 lot with no accepted pieces.")).toBeVisible();
     });
 
     it("states what the period's cost is missing", async () => {
@@ -1171,8 +1218,8 @@ describe("CostReportsPanel", () => {
           .getAllByRole("listitem")
           .map((item) => item.textContent),
       ).toEqual([
-        expect.stringMatching(/Other costs.*6\.00 EUR/),
-        expect.stringMatching(/Material.*2\.00 EUR/),
+        expect.stringMatching(/Other costs.*€6\.00/),
+        expect.stringMatching(/Material.*€2\.00/),
       ]);
     });
   });

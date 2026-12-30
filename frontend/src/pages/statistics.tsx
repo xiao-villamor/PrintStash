@@ -60,7 +60,7 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
 import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 import type { CollectionStatRead, FilamentStatRead, PrintStatisticsRead } from "@/types";
@@ -69,7 +69,7 @@ const METRICS = [
   {
     id: "cost",
     get label() {
-      return uiText("Cost");
+      return uiText("Filament cost");
     },
   },
   {
@@ -319,7 +319,7 @@ function TimeSeriesCard({
     metric === "cost"
       ? currency === null
         ? t("stats.costUnavailable")
-        : formatCurrency(v, currency)
+        : formatMoney(v, currency)
       : metric === "filament"
         ? formatFilament(v)
         : String(Math.round(v));
@@ -638,7 +638,7 @@ function StatsContent({
   const weeklyFilament =
     stats.total_filament_g == null ? null : (stats.total_filament_g / periodDays) * 7;
   const money = (value: number | null | undefined) =>
-    value == null || currency === null ? "—" : formatCurrency(value, currency);
+    value == null || currency === null ? "—" : formatMoney(value, currency);
   const prints = (value: number) => formatNumber(value);
 
   const rankingCards = [
@@ -699,7 +699,7 @@ function StatsContent({
           nameLabel={uiText("Material")}
           measureLabel={uiText("Filament weight")}
           formatMeasure={formatFilament}
-          columns={[uiText("Prints"), uiText("Cost")]}
+          columns={[uiText("Prints"), uiText("Filament cost")]}
           rows={stats.top_filaments.map((filament: FilamentStatRead) => ({
             key: `${filament.material_type ?? ""}:${filament.material_brand ?? ""}`,
             name: filament.material_type ?? uiText("Unknown"),
@@ -722,7 +722,7 @@ function StatsContent({
           nameLabel={uiText("Collection")}
           measureLabel={uiText("Prints")}
           formatMeasure={prints}
-          columns={[uiText("Cost")]}
+          columns={[uiText("Filament cost")]}
           rows={stats.top_collections.map((collection: CollectionStatRead) => ({
             key: `${collection.collection_id ?? "unfiled"}:${collection.name}`,
             name: collection.name,
@@ -743,11 +743,11 @@ function StatsContent({
       <div hidden={section !== "overview"} className="space-y-4">
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 2xl:grid-cols-6">
           <MetricCard
-            label={uiText("Total cost")}
+            label={uiText("Filament cost")}
             value={
               currency === null
                 ? t("stats.costUnavailable")
-                : formatCurrency(stats.total_cost, currency)
+                : formatMoney(stats.total_cost, currency)
             }
           />
           <MetricCard

@@ -20,7 +20,7 @@ import {
 } from "@/features/printers/spool-display";
 import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
 import { useAuth } from "@/lib/auth-context";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { parseApiError } from "@/lib/errors";
 import { formatCost, formatNumber, formatPercent, timeAgo } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -131,7 +131,7 @@ function SpoolRow({ spool, currency }: { spool: SpoolRead; currency: string | nu
         ) : currency === null ? (
           formatCost(spool.cost_per_kg)
         ) : (
-          formatCurrency(spool.cost_per_kg, currency)
+          formatMoney(spool.cost_per_kg, currency)
         )}
       </td>
     </tr>

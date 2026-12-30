@@ -243,8 +243,8 @@ describe("PrintHistorySection", () => {
     });
 
     const print = await openPrint();
-    expect(print.getByText("Estimated partial cost · 0.25 EUR")).toBeVisible();
-    expect(print.getByText("Machine · 0.25 EUR")).toBeVisible();
+    expect(print.getByText("Estimated partial cost · €0.25")).toBeVisible();
+    expect(print.getByText("Machine · €0.25")).toBeVisible();
   });
 
   describe("listing prints", () => {

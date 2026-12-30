@@ -13,7 +13,7 @@ import {
   timeAgo,
   timeAgoShort,
 } from "@/lib/format";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { setLocale } from "@/lib/locale";
 afterEach(() => {
   vi.useRealTimers();
@@ -35,7 +35,7 @@ describe("localized display", () => {
       expect(formatCardDuration(1812)).toBe(short);
       expect(formatGrams(6.8)).toBe(`${decimal}g`);
       expect(formatNumber(6.8)).toBe(decimal);
-      expect(formatCurrency(1234.5, "EUR")).toBe(
+      expect(formatMoney(1234.5, "EUR")).toBe(
         new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(1234.5),
       );
       const instant = "2026-05-01T12:00:00Z";
@@ -77,7 +77,7 @@ describe("localized display", () => {
     vi.setSystemTime(new Date("2026-06-14T12:00:00Z"));
     expect(formatNumber(1.5)).toBe("1,5");
     expect(formatBytes(1536)).toBe("1,5 KB");
-    expect(formatCurrency(12.5, "EUR")).toBe("12,50 €");
+    expect(formatMoney(12.5, "EUR")).toBe("12,50 €");
     expect(timeAgoShort("2026-06-13T06:00:00Z")).toBe("ayer");
     expect(timeAgo("2026-05-01T12:00:00Z")).toBe("1 may");
     setLocale("en");

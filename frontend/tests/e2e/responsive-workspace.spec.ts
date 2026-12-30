@@ -662,7 +662,7 @@ test.describe("Workshop summaries", () => {
     await page.goto("/home");
     const cost = page
       .getByRole("region", { name: "Last 30 days" })
-      .getByText("Total cost", { exact: true });
+      .getByText("Filament cost", { exact: true });
     await expect(cost).toBeVisible();
     const summary = page.getByRole("region", { name: "Period summary" });
     expect(await summary.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(

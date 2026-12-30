@@ -184,9 +184,14 @@ Use consistent precision within a measure. Label the sort and expose its state.
   Preserve currency-specific precision, nonzero amounts below a minor unit and
   the extra digits of rates. Include the basis of a rate. Never total rounded
   display strings or combine currencies into one sum.
-- Show a currency code with each independent amount and each mixed-currency
-  row. In a single-currency table put the code once in a visible heading or
-  caption that clearly covers the values. Repeat it when that context is lost.
+- `formatMoney` writes every amount with its currency's sign where the reader's
+  language puts it, `$607.16` or `607,16 €`. In a single-currency table put the
+  code once in a visible heading or caption that clearly covers the values and
+  use `formatAmount` for the cells. Repeat the sign when that context is lost.
+- Two costs, two names. **Filament cost** is the filament of completed prints
+  and is the same figure on Home, Statistics and Costs for the same days.
+  **Total cost** adds machine, power and extras. Never call either one "Cost"
+  where both can be read.
   Use `Money` in `src/features/printers/cost-lots/presentation.tsx` for priced
   lot and ledger amounts. Its missing label means unpriced. Use
   `exactMoneyTitle` for supplementary precision only.

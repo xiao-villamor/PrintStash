@@ -229,21 +229,21 @@ test.describe("production costing", () => {
       expect(savedEstimate.estimate.pricing).toEqual({ margin_percent: 20, tax_percent: 10 });
       expect(savedEstimate.estimate.printer.name).toBe(`Machine ${name}`);
       const cost = page.getByLabel("Cost per piece");
-      const finalPrice = cost.getByText("4.55 USD", { exact: true });
+      const finalPrice = cost.getByText("$4.55", { exact: true });
       await expect(finalPrice).toBeVisible();
       await page.setViewportSize(PIXEL_9.viewport);
       await page.reload();
       await expect(printerChoice).toHaveValue(`printer-${printer.id}`);
       await finalPrice.scrollIntoViewIfNeeded();
       await expect(finalPrice).toBeInViewport({ ratio: 1 });
-      await expect(cost.getByText("3.31 USD to make · 0.83 USD profit per piece")).toBeVisible();
+      await expect(cost.getByText("$3.31 to make · $0.83 profit per piece")).toBeVisible();
       await expect(cost.getByText("Tax (10%)")).toBeVisible();
-      await expect(cost.getByText("0.41 USD", { exact: true })).toBeVisible();
+      await expect(cost.getByText("$0.41", { exact: true })).toBeVisible();
       await expect(cost.getByText("Expected reprints")).toBeVisible();
       const legend = cost
         .getByText("Additional hourly costs", { exact: true })
         .locator("xpath=../..");
-      await expect(legend.getByText("1.00 USD", { exact: true })).toBeVisible();
+      await expect(legend.getByText("$1.00", { exact: true })).toBeVisible();
       await expect(legend.getByText("30%")).toBeVisible();
       expect(
         await cost.evaluate((breakdown) => breakdown.scrollWidth <= breakdown.clientWidth),
@@ -425,10 +425,10 @@ test.describe("production costing", () => {
       await editor.getByLabel("Expected lifetime (print hours)").fill("1000");
       await editor.getByRole("button", { name: "Close", exact: true }).click();
       const hourlyCost = details.getByRole("status", { name: "Machine cost per print hour" });
-      await expect(hourlyCost).toHaveText("0.50 USD");
+      await expect(hourlyCost).toHaveText("$0.50");
       await opened.setViewportSize(PIXEL_9.viewport);
       await opened.reload();
-      await expect(hourlyCost).toHaveText("0.50 USD");
+      await expect(hourlyCost).toHaveText("$0.50");
       await hourlyCost.scrollIntoViewIfNeeded();
       await expect(hourlyCost).toBeInViewport({ ratio: 1 });
       await opened.screenshot({ path: testInfo.outputPath("profiles-after.png") });

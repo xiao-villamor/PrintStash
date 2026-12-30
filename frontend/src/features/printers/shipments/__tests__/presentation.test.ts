@@ -87,9 +87,9 @@ describe("shipment presentation", () => {
   it("formats posted minor units without a float", () => {
     const amount = (minor: string) =>
       formatMinorMoney(minor, allocation.currency, allocation.currency_exponent);
-    expect(amount("123456")).toBe("1,234.56 EUR");
-    expect(amount("-5")).toBe("-0.05 EUR");
-    expect(amount("-12345")).toBe("-123.45 EUR");
+    expect(amount("123456")).toBe("€1,234.56");
+    expect(amount("-5")).toBe("-€0.05");
+    expect(amount("-12345")).toBe("-€123.45");
   });
 
   it("names manufacturing, a known line, or a removed line", () => {

@@ -171,7 +171,7 @@ describe("cheapestStartText", () => {
     {
       label: "money when the power is known",
       answer: { ...start, saving_amount: 0.4 },
-      text: "Starts Tue 02:00, 0.40 EUR cheaper than starting now",
+      text: "Starts Tue 02:00, €0.40 cheaper than starting now",
     },
     {
       label: "only the time when the price now is unknown",

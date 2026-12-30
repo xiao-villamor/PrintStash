@@ -8,10 +8,9 @@ import type {
   ShipmentRead,
 } from "@/lib/api/shipments";
 import { creditLineName, lotName, ordinalLabel, shipmentText as text } from "./presentation";
-import { splitUnit } from "@/lib/statistics-readings";
 import { formatNumber } from "@/lib/format";
 import { Reading } from "@/components/statistics/figure";
-import { formatMinorMoney, formatMoney } from "@/lib/currency";
+import { formatAmount, formatMinorMoney, formatMoney, minorUnitsToDecimal } from "@/lib/currency";
 
 /** Posted minor units at the exponent the receipt was issued with. */
 function postedMoney(minor: string, allocation: ShipmentAllocation) {
@@ -108,7 +107,10 @@ function Allocation({ value }: { value: ShipmentAllocation }) {
   }
   // The column heading carries the currency once for the whole ledger.
   function figure(minor: bigint) {
-    return splitUnit(money(minor)).number;
+    return formatAmount(
+      minorUnitsToDecimal(minor.toString(), value.currency_exponent),
+      value.currency,
+    );
   }
   const cell = "px-3 py-3 text-right whitespace-nowrap tabular-nums";
   return (

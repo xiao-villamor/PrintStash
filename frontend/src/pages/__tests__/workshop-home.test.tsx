@@ -456,7 +456,7 @@ describe("Workshop Home", () => {
       ["Failed", "3"],
       ["Print time", "10h"],
       ["Filament used", "2.5 kg"],
-      ["Total cost", "€42.50"],
+      ["Filament cost", "€42.50"],
     ]) {
       expect(within(figures).getByText(label).parentElement).toHaveTextContent(value);
     }

@@ -103,8 +103,11 @@ function Results({
   onRecords,
   indicator,
   onIndicator,
+  currency,
 }: {
   filters: ReportFilters;
+  /** The workspace's own currency, whatever currency the report reads. */
+  currency: string | null;
   /** The period control, set in the report's bar. */
   period: ReactNode;
   view: ReportView;
@@ -188,7 +191,7 @@ function Results({
                 measured={totals.attempts.energy.coverage}
                 missing={query.data.attempts.map((attempt) => attempt.missing)}
               />
-              <PrintSummary totals={totals} currency={cut.currency} />
+              <PrintSummary totals={totals} cut={cut} workspaceCurrency={currency} />
             </>
           )}
           {view === "trends" && (
@@ -273,6 +276,7 @@ function Workspace({ currency }: { currency: string | null }) {
         <Results
           key={JSON.stringify(resolved.filters)}
           filters={resolved.filters}
+          currency={currency}
           period={period}
           view={view}
           indicator={params.get("reportMetric")}

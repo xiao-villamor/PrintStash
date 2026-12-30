@@ -26,7 +26,7 @@ import {
   type PrintedRevision,
   type PrintHistoryTotals,
 } from "@/lib/api/statistics";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
@@ -44,7 +44,7 @@ function focusJobsHeading(heading: HTMLElement | null) {
 
 function costLabel(cost: number | null, currency: string | null) {
   if (cost === null) return uiText("Unknown");
-  return currency === null ? uiText("stats.costUnavailable") : formatCurrency(cost, currency);
+  return currency === null ? uiText("stats.costUnavailable") : formatMoney(cost, currency);
 }
 
 function rateOf({ completed, failed }: PrintHistoryTotals) {
