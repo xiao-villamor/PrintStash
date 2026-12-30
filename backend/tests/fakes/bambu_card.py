@@ -34,6 +34,7 @@ class Quirk(Enum):
     FALSE_FAILURE = auto()
     CUT_UPLOAD = auto()
     FULL = auto()
+    FULL_HALFWAY = auto()
     NO_DRIVE = auto()
     CUT_DOWNLOAD = auto()
     DELETION_ANSWER_LOST = auto()
@@ -163,6 +164,10 @@ class _Session(socketserver.StreamRequestHandler):
                 if Quirk.CUT_UPLOAD in card.quirks:
                     card.files[path] = bytes(received[:1])
                     return False
+                if Quirk.FULL_HALFWAY in card.quirks:
+                    card.files[path] = bytes(received)
+                    self.reply("452 no space left")
+                    return None
             card.files[path] = bytes(received)
             if Quirk.SILENT_GOODBYE in card.quirks:
                 time.sleep(0.3)

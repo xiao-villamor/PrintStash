@@ -300,6 +300,7 @@ class SlowCard(FakeFtpsClient):
 
     def size(self, path):
         self.calls.append(("size", path))
+        self._fail_once("size")
         if path not in self.files:
             raise error_perm("550 no such file")
         return len(self.files[path])
@@ -450,3 +451,44 @@ class TestRefusedUpload:
             await _client(card).upload(source_file, "cube.gcode")
         assert refused.value.action_code == "bambu_ftps_storage_full"
         assert "cache/cube.gcode" not in card.files
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("step", "reply", "code"),
+        [
+            pytest.param(
+                "size",
+                error_perm("550 no such file"),
+                "bambu_ftps_not_found",
+                id="size-unknown",
+            ),
+            pytest.param(
+                "rename",
+                error_perm("553 name not allowed"),
+                "bambu_ftps_path_invalid",
+                id="name-refused",
+            ),
+        ],
+    )
+    async def test_blames_no_drive_for_a_file_it_took(
+        self, step, reply, code, source_file
+    ):
+        card = SlowCard(step, reply)
+        with pytest.raises(ProviderError) as refused:
+            await _client(card).upload(source_file, "cube.gcode")
+        assert refused.value.action_code == code
+        assert card.files == {}
+
+    @pytest.mark.asyncio
+    async def test_leaves_no_part_when_the_name_is_refused_on_a_new_connection(
+        self, source_file
+    ):
+        class Refusing(SlowCard):
+            def rename(self, source, destination):
+                raise error_perm("553 name not allowed")
+
+        card = Refusing("store", TimeoutError())
+        with pytest.raises(ProviderError) as refused:
+            await _client(card).upload(source_file, "cube.gcode")
+        assert refused.value.action_code == "bambu_ftps_path_invalid"
+        assert card.files == {}

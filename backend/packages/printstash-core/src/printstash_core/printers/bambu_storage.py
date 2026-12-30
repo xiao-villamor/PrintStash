@@ -8,10 +8,18 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
-from ftplib import FTP, FTP_TLS, all_errors, error_perm, error_temp
+from ftplib import (
+    FTP,
+    FTP_TLS,
+    all_errors,
+    error_perm,
+    error_proto,
+    error_reply,
+    error_temp,
+)
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, BinaryIO
 
 from .models import ProviderError
 
@@ -196,14 +204,35 @@ class ImplicitFTP_TLS(FTP_TLS):
     ) -> str:
         """Send a file and give the printer time to confirm it.
 
-        Some confirm a complete file only after more than 30 seconds.
+        Some confirm a complete file only after more than 30 seconds. A card
+        that fills up closes the data connection and says why on this one.
         """
         assert self.sock is not None
         self.sock.settimeout(_CONFIRMATION_SECONDS)
         try:
             return super().storbinary(cmd, fp, blocksize, callback, rest)
+        except OSError:
+            self._raise_refusal()
+            raise
         finally:
             self.sock.settimeout(self.timeout)
+
+    def _raise_refusal(self) -> None:
+        """Raise the answer to a transfer that broke, if it is a refusal.
+
+        OpenSSL keeps the failure of the data connection for this thread and
+        would report it here as well. A new TLS object makes it forget that.
+        """
+        assert self.sock is not None
+        self.context.wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO())
+        self.sock.settimeout(_GOODBYE_SECONDS)
+        try:
+            self.voidresp()
+        except (error_perm, error_temp) as answer:
+            if not _unconfirmed(answer):
+                raise
+        except OSError, EOFError, error_reply, error_proto:
+            return
 
 
 def _listed(ftp: FTP_TLS, path: str) -> list[tuple[bool, CardFile]]:
@@ -320,12 +349,15 @@ def _unconfirmed(exc: Exception) -> bool:
     return isinstance(exc, (OSError, EOFError))
 
 
-def _refused_upload(exc: Exception) -> ProviderError | None:
-    """Name the refusals that only make sense for a file being stored."""
-    if not isinstance(exc, (error_perm, error_temp)):
-        return None
-    code = _REFUSED_UPLOADS.get(str(exc)[:3])
-    return None if code is None else ftps_error(code, action_code=code)
+def _send(ftp: FTP_TLS, source: BinaryIO, part: str) -> None:
+    """Send the bytes, naming the refusals that only make sense for them."""
+    try:
+        ftp.storbinary(f"STOR {part}", source)
+    except (error_perm, error_temp) as exc:
+        code = _REFUSED_UPLOADS.get(str(exc)[:3])
+        if code is None:
+            raise
+        raise ftps_error(code, action_code=code) from exc
 
 
 def _discard(ftp: FTP_TLS, part: str) -> None:
@@ -352,7 +384,7 @@ def store_in_cache(
         ftp = connect()
         verified = False
         try:
-            ftp.storbinary(f"STOR {part}", source)
+            _send(ftp, source, part)
             remote_size = ftp.size(part)
             if remote_size is not None and remote_size != expected:
                 raise ftps_error(
@@ -365,8 +397,6 @@ def store_in_cache(
         except Exception as exc:
             if not _unconfirmed(exc):
                 _discard(ftp, part)
-                if (refused := _refused_upload(exc)) is not None:
-                    raise refused from exc
                 raise
             failure = exc
         finally:
@@ -377,7 +407,11 @@ def store_in_cache(
         raise failure from None
     try:
         if _size(ftp, part) == expected:
-            ftp.rename(part, final)
+            try:
+                ftp.rename(part, final)
+            except error_perm:
+                _discard(ftp, part)
+                raise
         elif not verified or _size(ftp, final) != expected:
             _discard(ftp, part)
             raise failure

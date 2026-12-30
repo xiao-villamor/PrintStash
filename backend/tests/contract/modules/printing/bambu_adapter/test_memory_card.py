@@ -82,6 +82,19 @@ class TestUpload:
 
         assert "cache/part.gcode.3mf" not in card.files
 
+    @pytest.mark.asyncio
+    async def test_hears_a_card_that_fills_up_while_the_file_is_sent(
+        self, card: FakeCard, printer, project
+    ):
+        project.write_bytes(PROJECT * 32)
+        card.quirks = {Quirk.FULL_HALFWAY}
+
+        with pytest.raises(ProviderError) as refused:
+            await printer.upload(project, "part.gcode.3mf")
+
+        assert refused.value.action_code == "bambu_ftps_storage_full"
+        assert (card.files, len(card.asked("STOR"))) == ({}, 1)
+
 
 class TestListFolder:
     @pytest.mark.asyncio
