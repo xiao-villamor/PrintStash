@@ -1,7 +1,7 @@
 import { CheckCircle2, ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { WaitingStatus } from "@/components/settings/waiting-status";
-import { QrCode } from "@/components/settings/telegram/qr-code";
+import { QrCode } from "@/components/qr-code";
 import type { TelegramText } from "@/components/settings/telegram/text";
 import { useTelegramPairing } from "@/components/settings/telegram/use-telegram-pairing";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,7 @@ export function TelegramPairingDialog({
       case "waiting":
         return (
           <>
-            <QrCode value={view.url} label={text("qr")} />
+            <QrCode value={view.url} label={text("qr")} className="size-56" />
             <Button asChild>
               <a href={view.url} target="_blank" rel="noopener noreferrer">
                 {text("open")}

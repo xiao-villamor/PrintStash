@@ -21,6 +21,9 @@ for published builds.
   bed only if the printer keeps a history PrintStash can read. On PrusaLink, or if
   that read fails, the queue may start the next print on top of the part. See
   [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- A [bed label](provider-support.md#bed-label) holds the address PrintStash was
+  open at when you printed it. Print it again if that address changes. Unless
+  it asks for an account, whoever has the label or a photo of it can confirm that bed.
 - Until a Creality CFS reconnects after a restart, the queue cannot see it and
   may start a file with several filaments.
 - PrintStash does not start prints on a stock Creality printer with a CFS

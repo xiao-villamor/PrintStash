@@ -51,6 +51,12 @@ describe("Workshop startup", () => {
     expect(signInReturn(href)).toBe(href);
   });
 
+  it("returns to the bed whose label was scanned", () => {
+    expect(landingAfterSignIn(1, "/bed/s5nqZWGg1Fo-jwoeN50hoQ")).toBe(
+      "/bed/s5nqZWGg1Fo-jwoeN50hoQ",
+    );
+  });
+
   it("strips an unsafe nested return while preserving the model destination", () => {
     expect(signInReturn("/models/5?return=https%3A%2F%2Fexample.test")).toBe("/models/5");
   });
@@ -66,6 +72,8 @@ describe("Workshop startup", () => {
     "/mcp/consent/example",
     "/api/v1/auth/logout",
     "/printers/2/stop",
+    "/bed/short",
+    "/bed/s5nqZWGg1Fo-jwoeN50hoQ/clear",
     "/models/1/../../home",
     "/?upload=1",
     "/?newCollection=1",

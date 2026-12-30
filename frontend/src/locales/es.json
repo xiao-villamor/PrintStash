@@ -9707,5 +9707,6 @@
   "alertReach.send": "Enviarlo a {channel}",
   "workshop.setup.backups": "Haz una copia cada noche",
   "workshop.setup.backupsHelp": "Se guarda una copia de la biblioteca en este equipo. En Ajustes puedes añadir otro lugar.",
-  "workshop.setup.backupsAction": "Activar"
+  "workshop.setup.backupsAction": "Activar",
+  "printer.bedLabel": "Etiqueta de la cama"
 }

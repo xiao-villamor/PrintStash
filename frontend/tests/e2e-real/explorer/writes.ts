@@ -4,7 +4,7 @@ import { parseSync, Visitor, type Argument, type Program, type Statement } from 
 const TRANSPORT = "lib/api/request.ts";
 const API = /^lib\/api\/(.*)\.tsx?$/;
 const SENDERS = new Set(["sendJson", "sendForm", "sendFormWithProgress", "sendAction"]);
-const REQUESTS = new Set(["requestApi", "requestPublicApi", "fetch"]);
+const REQUESTS = new Set(["requestApi", "requestPublicApi", "requestVisitorApi", "fetch"]);
 const SAFE = new Set(["GET", "HEAD"]);
 
 /** The sources of the web application, by their paths in `src`. */
