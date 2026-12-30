@@ -74,12 +74,17 @@ def install(checkout: Path) -> list[str]:
 
 
 def declare_hook(checkout: Path) -> None:
-    """Add the hook to the local settings, unless the checkout already has some."""
+    """Add the hook to the local settings, unless the checkout already has some.
+
+    A branch without the script allows every command. Python would exit with 2, which
+    Claude Code reads as a refusal.
+    """
     settings = checkout / ".claude" / "settings.local.json"
     if settings.exists():
         return
     script = shlex.quote(str(checkout / "scripts" / "agent_hooks" / "refuse_sleep.py"))
-    hook = {"type": "command", "command": f"python3 {script}", "timeout": 10}
+    command = f"[ ! -f {script} ] || python3 {script}"
+    hook = {"type": "command", "command": command, "timeout": 10}
     declared = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}
     settings.parent.mkdir(exist_ok=True)
     settings.write_text(json.dumps(declared, indent=2) + "\n", encoding="utf-8")

@@ -85,21 +85,32 @@ class TestWorktree:
 
     def test_the_declared_hook_refuses_a_waiting_command(self, repository):
         repository.make("fix/12-weight")
+
+        assert '"deny"' in self._hook(repository).stdout
+
+    def test_a_branch_without_the_hook_refuses_nothing(self, repository):
+        """Claude Code would read the exit status of a missing script as a refusal."""
+        repository.make("fix/12-weight")
+        checkout = repository.main.with_name("PrintStash-12-weight")
+        (checkout / "scripts/agent_hooks/refuse_sleep.py").unlink()
+
+        answer = self._hook(repository)
+
+        assert (answer.returncode, answer.stdout) == (0, "")
+
+    @staticmethod
+    def _hook(repository: Repository) -> subprocess.CompletedProcess[str]:
         checkout = repository.main.with_name("PrintStash-12-weight")
         settings = json.loads((checkout / ".claude/settings.local.json").read_text())
         [declared] = settings["hooks"]["PreToolUse"]
-
-        answer = subprocess.run(
+        assert declared["matcher"] == "Bash"
+        return subprocess.run(
             declared["hooks"][0]["command"],
             shell=True,
             input='{"tool_name": "Bash", "tool_input": {"command": "sleep 600"}}',
             capture_output=True,
             text=True,
-            check=True,
         )
-
-        assert declared["matcher"] == "Bash"
-        assert '"deny"' in answer.stdout
 
     def test_a_failed_install_is_named(self, repository):
         repository.tool("uv", "echo no network; exit 1")
