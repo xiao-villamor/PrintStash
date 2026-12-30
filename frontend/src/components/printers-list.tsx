@@ -62,7 +62,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/error-state";
 import { userMessage } from "@/lib/errors";
-import { EmptyState } from "@/components/ui/empty-state";
+import { NoMatchingPrinters, NoPrinters } from "@/components/printers-empty";
 import { Button } from "@/components/ui/button";
 import { FieldErrors } from "@/components/ui/field-errors";
 import { useFormValidation } from "@/lib/form-validation";
@@ -522,39 +522,15 @@ export function PrintersPage() {
                   onRetry={() => void printersQuery.refetch()}
                 />
               ) : printers.length === 0 ? (
-                <EmptyState
-                  icon={Printer3D}
-                  title={uiText("No printers configured yet.")}
-                  description={uiText("printers.emptyHelp")}
-                  action={
-                    user?.is_superuser ? (
-                      <Button size="xs" onClick={() => setAddOpen(true)}>
-                        {uiText("Add your first printer")}
-                      </Button>
-                    ) : undefined
-                  }
-                  className="animate-panel-in rounded-lg border border-border bg-card shadow-sm"
-                />
+                <NoPrinters onAdd={user?.is_superuser ? () => setAddOpen(true) : null} />
               ) : (
                 <div className="min-w-0">
                   {visiblePrinters.length === 0 ? (
-                    <EmptyState
-                      icon={Printer3D}
-                      title={uiText("No matching printers")}
-                      action={
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setHealthFilter(null);
-                            setSelectedGroup(null);
-                          }}
-                        >
-                          {uiText("Clear filters")}
-                        </Button>
-                      }
-                      className="rounded-lg border border-border bg-card"
+                    <NoMatchingPrinters
+                      onClear={() => {
+                        setHealthFilter(null);
+                        setSelectedGroup(null);
+                      }}
                     />
                   ) : grouped ? (
                     <div className="flex flex-wrap items-start gap-5 pt-2">

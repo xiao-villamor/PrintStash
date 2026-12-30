@@ -143,6 +143,66 @@ function runsLow(spool: SpoolRead): boolean {
   return fill !== null && isLowSpool(fill);
 }
 
+function SpoolTableHead() {
+  const { t } = useI18n();
+  return (
+    <thead className="@max-[56rem]/page:sr-only bg-muted/40 text-xs wrap-anywhere text-muted-foreground">
+      <tr className="text-start">
+        <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
+          {t("Spool")}
+        </th>
+        <th scope="col" className="px-3 py-2 text-start font-medium">
+          {t("Material")}
+        </th>
+        <th scope="col" className="w-36 px-3 py-2 text-start font-medium">
+          {t("Manufacturer")}
+        </th>
+        <th scope="col" className="px-3 py-2 text-start font-medium">
+          {t("Color")}
+        </th>
+        <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
+          {t("materials.storageLocation")}
+        </th>
+        <th scope="col" className="w-32 px-3 py-2 text-end font-medium">
+          {t("materials.remaining")}
+        </th>
+        <th scope="col" className="px-3 py-2 text-end font-medium">
+          {t("Cost per kg")}
+        </th>
+      </tr>
+    </thead>
+  );
+}
+
+function StockFilter({
+  lowOnly,
+  all,
+  low,
+  onChange,
+}: {
+  lowOnly: boolean;
+  all: number;
+  low: number;
+  onChange: () => void;
+}) {
+  const { t } = useI18n();
+  const router = useRouter();
+  return (
+    <Segmented
+      label={t("materials.stockLevel")}
+      value={lowOnly ? "low" : "all"}
+      options={[
+        { value: "all", label: `${t("All")} ${formatNumber(all)}` },
+        { value: "low", label: `${t("materials.runningLow")} ${formatNumber(low)}` },
+      ]}
+      onChange={(next) => {
+        onChange();
+        router.replace(next === "low" ? "/materials?stock=low" : "/materials");
+      }}
+    />
+  );
+}
+
 type StockSnapshot = { rows: SpoolRead[]; readAt: number };
 
 function Catalog({
@@ -161,7 +221,6 @@ function Catalog({
   const { t, locale } = useI18n();
   const titleId = useId();
   const rows = snapshot?.rows;
-  const router = useRouter();
   const lowOnly = useSearchParams().get("stock") === "low";
   const config = useVaultConfig({ retry: false });
   const currency = config.isError ? null : (config.data?.currency ?? null);
@@ -193,17 +252,11 @@ function Catalog({
           {snapshot && <Observation readAt={snapshot.readAt} failed={problem !== null} />}
         </div>
         {snapshot && sorted.length > 0 && (
-          <Segmented
-            label={t("materials.stockLevel")}
-            value={lowOnly ? "low" : "all"}
-            options={[
-              { value: "all", label: `${t("All")} ${formatNumber(sorted.length)}` },
-              { value: "low", label: `${t("materials.runningLow")} ${formatNumber(low.length)}` },
-            ]}
-            onChange={(next) => {
-              setVisible(PAGE_SIZE);
-              router.replace(next === "low" ? "/materials?stock=low" : "/materials");
-            }}
+          <StockFilter
+            lowOnly={lowOnly}
+            all={sorted.length}
+            low={low.length}
+            onChange={() => setVisible(PAGE_SIZE)}
           />
         )}
       </div>
@@ -258,31 +311,7 @@ function Catalog({
           )}
           <table aria-busy={loading} className="w-full table-fixed text-sm">
             <caption className="sr-only">{t("materials.inventory")}</caption>
-            <thead className="@max-[56rem]/page:sr-only bg-muted/40 text-xs wrap-anywhere text-muted-foreground">
-              <tr className="text-start">
-                <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
-                  {t("Spool")}
-                </th>
-                <th scope="col" className="px-3 py-2 text-start font-medium">
-                  {t("Material")}
-                </th>
-                <th scope="col" className="w-36 px-3 py-2 text-start font-medium">
-                  {t("Manufacturer")}
-                </th>
-                <th scope="col" className="px-3 py-2 text-start font-medium">
-                  {t("Color")}
-                </th>
-                <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
-                  {t("materials.storageLocation")}
-                </th>
-                <th scope="col" className="w-32 px-3 py-2 text-end font-medium">
-                  {t("materials.remaining")}
-                </th>
-                <th scope="col" className="px-3 py-2 text-end font-medium">
-                  {t("Cost per kg")}
-                </th>
-              </tr>
-            </thead>
+            <SpoolTableHead />
             <tbody>
               {loading
                 ? ["first", "second", "third"].map((row) => (
