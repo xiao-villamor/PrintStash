@@ -106,7 +106,6 @@ function Results({
   currency,
 }: {
   filters: ReportFilters;
-  /** The workspace's own currency, whatever currency the report reads. */
   currency: string | null;
   /** The period control, set in the report's bar. */
   period: ReactNode;

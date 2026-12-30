@@ -399,7 +399,6 @@ export function SendToButtons({
   ).sort();
   const queuePrinter = availablePrinters.find((printer) => printer.id === queuePrinterId);
   const queueGroup = routingStrategy === "least_busy" ? targetGroup : "";
-  // A chosen group can lose its last printer while the dialog is open.
   const missingGroup = queueGroup !== "" && !groups.includes(queueGroup);
 
   const plateFilaments = sliced

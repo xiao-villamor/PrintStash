@@ -281,8 +281,6 @@ function AddJobForm({
   const targets = printable.filter(
     (printer) => !format || printer.capabilities.accepted_print_formats.includes(format),
   );
-  // Suggested once per format. A fleet refresh can withdraw the suggestion,
-  // but must never replace the printer the operator is reading.
   const [suggestion, setSuggestion] = useState<{ format: typeof format; id: number } | null>(null);
   if (suggestion?.format !== format || suggestion === null) {
     const kept = targets.some((printer) => printer.id === suggestion?.id);
@@ -320,7 +318,6 @@ function AddJobForm({
         }
       : null;
   const start = useQueueStart(route, () => setError(null));
-  // A batch holds one spool for the whole print, not one for each tool.
   const splitsSpools =
     copies !== null &&
     copies > 1 &&
@@ -499,7 +496,6 @@ function AddJobForm({
     ? plates.data?.plate_metadata?.find((plate) => plate.number === plateIndex)?.metadata
     : file?.metadata;
   const facts = file ? plateFacts(estimate, advice?.estimate?.corrected_seconds) : [];
-  // Read in the order of the form: the first thing missing is the one to fix.
   function missing(): string | null {
     if (!file && repeatRevision)
       return uiText(
@@ -789,7 +785,6 @@ function AddJobForm({
   );
 }
 
-/** The same print for every copy. A batch names its spool in the single fields. */
 function copiesOf({ spool_plan, ...payload }: QueueJobCreate, quantity: number): BatchCreate {
   const spool = spool_plan?.[0];
   return {

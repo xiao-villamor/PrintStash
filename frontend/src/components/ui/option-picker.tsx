@@ -10,7 +10,6 @@ interface Option<T> {
   value: T;
   label: string;
   description?: string;
-  /** The state of the option, read in the list and again once it is chosen. */
   badge?: ReactNode;
   disabled?: boolean;
 }

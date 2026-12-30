@@ -62,7 +62,6 @@ export function PrintDialogFooter({
   command,
   children,
 }: {
-  /** What is missing; the command waits for it. */
   blocked: string | null;
   summary: string;
   busy: boolean;
@@ -141,11 +140,9 @@ export function QueueDestinationField({
   printer: PrinterRead | undefined;
   onPrinterChange: (id: number) => void;
   groups: readonly string[];
-  /** Empty lets every group take the print. */
   group: string;
   onGroupChange: (group: string) => void;
   disabled?: boolean;
-  /** Shown between the kind of destination and the destination itself. */
   children?: ReactNode;
 }) {
   return (

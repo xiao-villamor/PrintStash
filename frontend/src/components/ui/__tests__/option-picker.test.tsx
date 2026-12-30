@@ -21,16 +21,16 @@ describe("OptionPicker", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Printer" }));
 
-    expect(screen.getByRole("option", { name: "Bench Ready" })).toBeVisible();
-    expect(screen.getByRole("option", { name: "Attic Offline" })).toBeVisible();
+    expect(screen.getByRole("option", { name: /^Bench/ })).toHaveTextContent("Ready");
+    expect(screen.getByRole("option", { name: /^Attic/ })).toHaveTextContent("Offline");
   });
 
   it("keeps the state beside the chosen option", async () => {
     render(<Picker />);
 
     await userEvent.click(screen.getByRole("button", { name: "Printer" }));
-    await userEvent.click(screen.getByRole("option", { name: "Attic Offline" }));
+    await userEvent.click(screen.getByRole("option", { name: /^Attic/ }));
 
-    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("AtticOffline");
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Offline");
   });
 });

@@ -40,7 +40,6 @@ export function queueSummary({
   priority: JobPriority;
   start: string | null;
   copies: number;
-  /** What one copy takes. */
   facts: readonly string[];
 }) {
   const place = start

@@ -22,9 +22,7 @@ export function SlicedPlateField({
   sliced: boolean;
   query: UseQueryResult<GcodePlates>;
   value: number | null;
-  /** The estimate of the chosen plate, corrected by the printer's history. */
   facts: readonly string[];
-  /** The plate the reader was looking at before opening the dialog. */
   previewed?: number | null;
   onChange: (plate: number) => void;
   disabled?: boolean;
@@ -72,7 +70,6 @@ export function SlicedPlateField({
   );
 }
 
-/** The one plate a file has, shown as the same card a plate choice would use. */
 function SinglePlate({ label, facts }: { label: string; facts: readonly string[] }) {
   return (
     <fieldset className="min-w-0">
