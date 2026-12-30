@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { startsOnItsScreen } from "@/features/printers/bambu";
+import { startsOnItsScreen } from "@/features/printers/bambu/starts-on-its-screen";
 import {
   isSlicedRevision,
   printFormat,

@@ -68,6 +68,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/budget.ts",
   "src/features/printers/discovery/index.ts",
   "src/features/printers/bambu/index.ts",
+  "src/features/printers/bambu/starts-on-its-screen.ts",
   "src/features/printers/bed/index.ts",
   "src/features/printers/bed/screen.tsx",
   "src/features/printers/bambu/use-start-options.tsx",

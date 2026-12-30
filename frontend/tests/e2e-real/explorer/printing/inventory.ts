@@ -69,6 +69,7 @@ export const PRINTING_WRITES = {
   },
   "printer-card": {
     deleteCardFile: BAMBU,
+    printRecording: BAMBU,
   },
   "printer-controls": {
     setPrinterLight: BAMBU,

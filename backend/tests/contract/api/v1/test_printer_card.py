@@ -314,13 +314,6 @@ class TestDatabaseConnection:
         assert idle == [True]
 
 
-def test_operator_cannot_read_saved_recording(client, printer, operator):
-    response = client.get(
-        f"/api/v1/printers/{printer.id}/jobs/1/timelapse", headers=operator
-    )
-    assert response.status_code == 403
-
-
 @pytest.fixture
 def attempt(db_session, printer):
     from app.db.models import PrintJobState
@@ -335,27 +328,38 @@ def attempt(db_session, printer):
     )
 
 
-def test_refuses_a_second_selection(client, printer, attempt, auth_headers, emulated):
-    base = f"/api/v1/printers/{printer.id}"
-    path = f"{base}/jobs/{attempt.id}/timelapse"
-    [file] = client.get(f"{base}/card/timelapse", headers=auth_headers).json()
-    assert client.post(path, json=file, headers=auth_headers).status_code == 202
-    assert client.post(path, json=file, headers=auth_headers).status_code == 409
+class TestPrintTimelapses:
+    def test_operator_cannot_read_saved_recording(self, client, printer, operator):
+        response = client.get(
+            f"/api/v1/printers/{printer.id}/jobs/1/timelapse", headers=operator
+        )
+        assert response.status_code == 403
 
+    def test_refuses_a_second_selection(
+        self, client, printer, attempt, auth_headers, emulated
+    ):
+        base = f"/api/v1/printers/{printer.id}"
+        path = f"{base}/jobs/{attempt.id}/timelapse"
+        [file] = client.get(f"{base}/card/timelapse", headers=auth_headers).json()
+        assert client.post(path, json=file, headers=auth_headers).status_code == 202
+        assert client.post(path, json=file, headers=auth_headers).status_code == 409
 
-def test_rejects_an_oversize_recording(client, printer, attempt, auth_headers):
-    path = f"/api/v1/printers/{printer.id}/jobs/{attempt.id}/timelapse"
-    file = {
-        "name": VIDEO,
-        "size_bytes": 512 * 1024 * 1024 + 1,
-        "delete_etag": '"' + "a" * 64 + '"',
-    }
-    assert client.post(path, json=file, headers=auth_headers).status_code == 413
+    def test_rejects_an_oversize_recording(
+        self, client, printer, attempt, auth_headers
+    ):
+        path = f"/api/v1/printers/{printer.id}/jobs/{attempt.id}/timelapse"
+        file = {
+            "name": VIDEO,
+            "size_bytes": 512 * 1024 * 1024 + 1,
+            "delete_etag": '"' + "a" * 64 + '"',
+        }
+        assert client.post(path, json=file, headers=auth_headers).status_code == 413
 
-
-def test_recording_is_scoped_to_its_printer(client, attempt, auth_headers, db_session):
-    other = build_printer(
-        db_session, name="Another", provider=PrinterProvider.BAMBU_LAN
-    )
-    path = f"/api/v1/printers/{other.id}/jobs/{attempt.id}/timelapse"
-    assert client.get(path, headers=auth_headers).status_code == 404
+    def test_recording_is_scoped_to_its_printer(
+        self, client, attempt, auth_headers, db_session
+    ):
+        other = build_printer(
+            db_session, name="Another", provider=PrinterProvider.BAMBU_LAN
+        )
+        path = f"/api/v1/printers/{other.id}/jobs/{attempt.id}/timelapse"
+        assert client.get(path, headers=auth_headers).status_code == 404
