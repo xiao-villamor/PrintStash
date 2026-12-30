@@ -50,6 +50,18 @@ class TestPlan:
         assert backend in commands["Edited backend tests"]
         assert web in commands["Frontend rules and edited tests"]
 
+    def test_a_rule_waits_for_the_files_it_reads(self) -> None:
+        def rules(*changed: str) -> str:
+            [found] = [
+                c for c in preflight.plan([*changed]) if c.name == "Repository rules"
+            ]
+            return found.commands[0]
+
+        assert "test_first_test.py" in rules("APP-MAP.md")
+        assert "test_first_test.py" not in rules("docs/README.md")
+        assert "test_forbidden_imports.py" in rules("backend/app/main.py")
+        assert "test_forbidden_imports.py" not in rules("frontend/src/main.tsx")
+
     def test_type_checks_run_on_request(self) -> None:
         changed = ("backend/app/main.py", "frontend/src/main.tsx")
         every = {check.name for group in ci_checks.GROUPS.values() for check in group}
@@ -67,13 +79,18 @@ class TestDeclarations:
     @pytest.mark.parametrize(
         ("root", "rules"),
         [
-            (BACKEND_DIR, preflight.PYTHON_RULES),
+            (
+                BACKEND_DIR,
+                preflight.RULES + preflight.PYTHON_RULES + preflight.MAP_RULES,
+            ),
             (REPO_ROOT / "frontend", preflight.FRONTEND_RULES),
         ],
         ids=["backend", "frontend"],
     )
     def test_the_rules_exist(self, root: Path, rules: tuple[str, ...]) -> None:
-        assert [path for path in rules if not (root / path).is_file()] == []
+        assert [
+            path for path in rules if not (root / path.partition("::")[0]).is_file()
+        ] == []
 
 
 class TestHook:

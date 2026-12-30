@@ -1,17 +1,3 @@
-/**
- * Run specs of the general real suite against servers that stay up between runs.
- *
- *   pnpm test:e2e:warm tests/e2e-real/favorites.spec.ts
- *   pnpm test:e2e:warm --stop
- *
- * Most of a single spec is the wait for the API, Vite and the emulated printer. The first run
- * starts them and leaves them behind, and later runs begin at once. A change to anything they
- * loaded when they started replaces them first; Vite itself serves the edited `src`.
- *
- * Runs share one installation, so a spec can meet what an earlier run left. The suite in CI
- * always starts from an empty one, and decides. The servers leave after fifteen minutes without
- * a run.
- */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -91,7 +77,6 @@ async function answers(url: string): Promise<boolean> {
   }
 }
 
-/** Start the servers, publish their ports, and stay until they are idle or told to stop. */
 async function serve(): Promise<number> {
   const loaded = fingerprint();
   const ports = await selectPorts({});

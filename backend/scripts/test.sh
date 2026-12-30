@@ -127,8 +127,6 @@ add_paths() {
   fi
 }
 
-# Outside CI, one test file runs in a process that already imported the application,
-# and a longer run waits for its turn on the host. See scripts/warm_pytest.py.
 run_tests() {
   if [[ -n "${CI:-}" || ! -x .venv/bin/python ]]; then
     exec uv run pytest "$@"

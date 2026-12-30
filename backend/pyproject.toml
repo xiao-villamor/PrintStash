@@ -188,6 +188,9 @@ known_first_party = ["app", "printstash_native"]
 # The GPU experiment is tooling, not an application backend.
 optional_dependencies_dev_groups = ["dev", "gpu-pilot", "webgpu-pilot"]
 
+[tool.deptry.package_module_name_map]
+cadquery-ocp-novtk = "OCP"
+
 [tool.deptry.per_rule_ignores]
 # Runtime plugins/drivers are imported by their owning frameworks rather than
 # directly by application modules. Keep this allow-list narrow and auditable.

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import cache
 from pathlib import Path
 
 TESTS_ROOT = Path(__file__).resolve().parents[1]
@@ -178,6 +179,12 @@ def _all_test_modules() -> list[Path]:
     )
 
 
+@cache
+def _tree(module: Path) -> ast.Module:
+    """Most rules read every file, and parsing them all takes seconds."""
+    return ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+
+
 def _relative(path: Path) -> str:
     return str(path.relative_to(TESTS_ROOT.parent))
 
@@ -300,9 +307,7 @@ class TestSuiteHygiene:
         offenders = [
             f"{_relative(module)}::{node.name}"
             for module in _all_test_modules()
-            for node in ast.parse(
-                module.read_text(encoding="utf-8"), filename=str(module)
-            ).body
+            for node in _tree(module).body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name.startswith("test_")
         ]
@@ -317,9 +322,7 @@ class TestSuiteHygiene:
         missing = [
             _relative(module)
             for module in _all_test_modules()
-            if not ast.get_docstring(
-                ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
-            )
+            if not ast.get_docstring(_tree(module))
         ]
 
         assert not missing, (
@@ -366,7 +369,7 @@ class TestSuiteHygiene:
     def test_no_test_module_imports_another_test_module(self) -> None:
         offenders = []
         for module in _test_modules():
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            tree = _tree(module)
             offenders.extend(
                 f"{_relative(module)} imports {node.module}"
                 for node in ast.walk(tree)
@@ -401,7 +404,7 @@ class TestSuiteHygiene:
         """
         offenders: set[str] = set()
         for module in _factory_checked_modules():
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            tree = _tree(module)
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Call)
@@ -437,7 +440,7 @@ class TestSuiteHygiene:
         for module in _test_modules():
             if _is_allowed(module):
                 continue
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            tree = _tree(module)
             for node in tree.body:
                 if isinstance(node, ast.FunctionDef) and BUILDER_NAME.match(node.name):
                     definitions[node.name] = definitions.get(node.name, 0) + 1
@@ -474,7 +477,7 @@ class TestSuiteHygiene:
         """
         offenders = []
         for module in _all_test_modules():
-            tree = ast.parse(module.read_text(encoding="utf-8"))
+            tree = _tree(module)
             for node in ast.walk(tree):
                 if (
                     isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))

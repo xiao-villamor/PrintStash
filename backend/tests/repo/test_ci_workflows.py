@@ -1397,7 +1397,11 @@ class TestDeepSuite:
                 render(step["run"]).replace("./scripts/test.sh", "printf '%s\\n'"),
             ],
             cwd=REPO_ROOT / "backend",
-            env={**os.environ, **{k: render(v) for k, v in step["env"].items()}},
+            env={
+                **os.environ,
+                "LC_ALL": "C",
+                **{k: render(v) for k, v in step["env"].items()},
+            },
             capture_output=True,
             text=True,
         )

@@ -60,7 +60,6 @@ export default defineConfig({
     actionTimeout: 15_000,
     trace: "retain-on-first-failure",
   },
-  // `pnpm test:e2e:warm` keeps these servers between runs and names their ports.
   webServer:
     process.env.PLAYWRIGHT_REAL_WARM === "1" ? [] : realServers(installation, mockPrinterPort),
   projects: [{ name: "chromium", use: { ...DESKTOP_CHROMIUM } }],

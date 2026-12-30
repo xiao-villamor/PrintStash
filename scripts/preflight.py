@@ -32,16 +32,22 @@ SLOW = frozenset(
 )
 """They take minutes on a shared host. CI answers them in about one."""
 
-PYTHON_RULES = (
-    "tests/repo/test_ci_selection.py",
-    "tests/repo/test_first_test.py",
-    "tests/repo/test_forbidden_imports.py",
-    "tests/repo/test_frontend_enums.py",
+RULES = (
+    "tests/repo/test_ci_selection.py::TestMap",
     "tests/repo/test_public_documentation.py",
-    "tests/repo/test_test_hygiene.py",
     "tests/repo/test_workflow_guide.py",
 )
 """Rules over the text of the whole repository, documentation included."""
+
+PYTHON_RULES = (
+    "tests/repo/test_forbidden_imports.py",
+    "tests/repo/test_frontend_enums.py",
+    "tests/repo/test_test_hygiene.py",
+)
+"""Rules that only Python code can break."""
+
+MAP_RULES = ("tests/repo/test_first_test.py",)
+"""Rules over the workflows that `APP-MAP.md` lists."""
 
 FRONTEND_RULES = (
     "tests/repo/chart-and-electricity-consistency.test.ts",
@@ -79,10 +85,20 @@ def plan(changed: list[str], *, types: bool = False, root: Path = ROOT) -> list[
         checks += [
             c for c in GROUPS["python"] if c.commands[0].startswith("uv run --no")
         ]
+    rules = [*RULES]
+    if python:
+        rules += PYTHON_RULES
+    if "APP-MAP.md" in changed:
+        rules += MAP_RULES
     checks.append(
-        _tests("Repository rules", "backend", "uv run pytest -q -n 0", [*PYTHON_RULES])
+        _tests(
+            "Repository rules",
+            "backend",
+            "uv run pytest -q -n 3 --dist loadfile",
+            rules,
+        )
     )
-    if edited := [t for t in python_tests(changed, root) if t not in PYTHON_RULES]:
+    if edited := [test for test in python_tests(changed, root) if test not in rules]:
         checks.append(
             _tests("Edited backend tests", "backend", "./scripts/test.sh pr -q", edited)
         )

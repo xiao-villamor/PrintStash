@@ -1,10 +1,5 @@
 #!/bin/bash
 # Start the PrintStash dev stack
-#
-#   ./dev_start.sh              ports 8000 and 3000
-#   ./dev_start.sh --any-port   two free ports, so several checkouts run side by side
-#
-# PRINTSTASH_API_PORT and PRINTSTASH_WEB_PORT name the ports instead.
 set -e
 
 API_PORT="${PRINTSTASH_API_PORT:-8000}"

@@ -1,13 +1,12 @@
-import { globSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fingerprint, LOADED } from "../../scripts/warm-servers";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-
 /**
  * Servers that outlive a change would let a spec pass on code the checkout no longer has.
  */
+import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fingerprint, LOADED } from "../../scripts/warm-servers";
+
 describe("warm servers", () => {
   const frontend = resolve(import.meta.dirname, "../..");
   let root: string;
