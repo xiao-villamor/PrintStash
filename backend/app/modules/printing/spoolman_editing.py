@@ -4,6 +4,7 @@ The caller owns the complete operation's commit/rollback. A claim is not a save,
 and no process-local runtime settings are published by this database operation.
 """
 
+
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
