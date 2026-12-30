@@ -1,10 +1,13 @@
+import type { PlaywrightTestConfig } from "@playwright/test";
 import { backendShutdown, type realInstallation } from "./playwright-installation.ts";
+
+type Server = Extract<PlaywrightTestConfig["webServer"], readonly unknown[]>[number];
 
 /** The servers of the general real suite: the API, Vite and an emulated printer. */
 export function realServers(
   installation: ReturnType<typeof realInstallation>,
   mockPrinterPort: number,
-) {
+): (Server & { url: string })[] {
   const port = installation.PLAYWRIGHT_REAL_PORT;
   const apiBase = `http://127.0.0.1:${installation.PLAYWRIGHT_REAL_API_PORT}`;
   return [
