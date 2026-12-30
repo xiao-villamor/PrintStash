@@ -41,6 +41,8 @@ for published builds.
 - On Klipper, a print resumed after a power cut is two jobs when the firmware prints
   a generated file from zero, as QIDI does, or when its spool was verified. None of
   this has been tried on a printer.
+- If PrintStash reconnects late to a resumed Klipper print whose filament counter
+  started again, part of its filament is missing from the cost.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - An Elegoo Centauri accepts few connections at once. If PrintStash reports a

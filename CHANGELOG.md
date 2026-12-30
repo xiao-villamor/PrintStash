@@ -52,6 +52,7 @@
   - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
   - **Prusa ends nobody saw.** A print that ends while PrintStash is disconnected keeps its result when the gap is short, and otherwise says that its outcome is unknown instead of failed. An error at the printer ends its print.
   - **Queue after a failed Bambu print.** The queue goes on, and says when an error at the printer blocks it.
+  - **Cost of resumed prints.** A Klipper print that goes on after a power cut is charged once in cost reports and cost lots.
   - **Progress, reasons and names.** The queue and the printer page show the same progress. A failed print shows a readable reason or none, and Bambu prints show their name.
   - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
   - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.

@@ -337,6 +337,7 @@
     "app/modules/media/worker_bootstrap.py",
     "app/modules/media/worker_launch.py",
     "app/modules/media/worker_template.py",
+    "app/modules/printing/attempt_shares.py",
     "app/modules/printing/card_files.py",
     "app/modules/printing/command_deadline.py",
     "app/modules/printing/connection_checks.py",
