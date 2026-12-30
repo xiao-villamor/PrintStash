@@ -458,7 +458,7 @@ class TestQuickGate:
                 assert jobs[name]["if"] == _selected(name)
 
     def test_selection_compares_the_change_with_its_base(self) -> None:
-        checkout, proof, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
+        checkout, proof, step, *_ = _workflow("ci.yml")["jobs"]["select"]["steps"]
 
         assert checkout["with"]["fetch-depth"] == 2
         assert proof["id"] == "proven"
@@ -680,9 +680,11 @@ class TestQuickGate:
             self._proven_needs("backend:unit", "installations"), event="push"
         )
 
-    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-    def test_gate_accepts_a_proof_only_for_a_push(self, event: str) -> None:
-        assert not self._gate(self._proven_needs("installations"), event=event)
+    def test_gate_accepts_what_an_earlier_run_of_the_pull_request_proved(self) -> None:
+        assert self._gate(self._proven_needs("installations"), event="pull_request")
+
+    def test_gate_accepts_no_proof_for_a_merge_group(self) -> None:
+        assert not self._gate(self._proven_needs("installations"), event="merge_group")
 
     def test_gate_rejects_a_proof_without_its_run(self) -> None:
         needs = self._proven_needs("installations", run=None)
@@ -1395,7 +1397,11 @@ class TestDeepSuite:
                 render(step["run"]).replace("./scripts/test.sh", "printf '%s\\n'"),
             ],
             cwd=REPO_ROOT / "backend",
-            env={**os.environ, **{k: render(v) for k, v in step["env"].items()}},
+            env={
+                **os.environ,
+                "LC_ALL": "C",
+                **{k: render(v) for k, v in step["env"].items()},
+            },
             capture_output=True,
             text=True,
         )

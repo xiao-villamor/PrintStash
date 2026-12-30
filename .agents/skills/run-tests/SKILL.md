@@ -44,9 +44,11 @@ pnpm exec vitest run <affected test paths>
 pnpm exec vitest run <test file> -t '<test name>'  # one test
 pnpm lint && pnpm format:check && pnpm typecheck
 pnpm exec playwright test tests/e2e/thing.spec.ts
-pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.config.ts
+pnpm test:e2e:warm tests/e2e-real/thing.spec.ts  # servers stay up; end with --stop
 ```
 
+- Name one backend test file per run while you iterate. It starts from a
+  [loaded process](../../../CONTRIBUTING.md#focused-verification) in about a second.
 - `./scripts/test.sh --help` lists the other backend lanes.
 - If the scratch check reports insufficient space, follow its
   [volume guidance](../../../CONTRIBUTING.md#focused-verification).
@@ -62,8 +64,9 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
   optional extra: `uv sync --locked --extra dev --extra full`.
 - The format check covers the scope CI reads. Format only the other files you
   changed.
-- After committing, run the
-  [comment ratchet](../../../CONTRIBUTING.md#code-comments). CI refuses a new
+- After committing and before each push, run the
+  [preflight](../../../CONTRIBUTING.md#before-a-push) from the root. It includes the
+  [comment ratchet](../../../CONTRIBUTING.md#code-comments), which refuses a new
   prose comment in production code or tests. Required test headers, tool
   directives and safety justifications are allowed.
 - The [real browser suite](../create-tests/references/tests/playwright.md#run-the-real-suite-beside-other-work)

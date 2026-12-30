@@ -9,8 +9,8 @@ paths: a merge group and a manual run select everything. So does a pull request 
 another branch, whose checks stay when its base becomes `main` and its change grows.
 Neither the title, the labels nor the author of a change is read.
 
-A push to `main` selects everything but the jobs its pull request already passed on the
-same tree, which `scripts/ci_proven.py` names and `--proven` receives.
+Both a pull request into `main` and a push to it leave out what an earlier run already
+passed on the same files, which `scripts/ci_proven.py` names and `--proven` receives.
 
 A rule may leave a job out only when nothing that job runs can read the path.
 `backend/tests/repo/test_ci_selection.py` compares the map with the tree.
@@ -44,14 +44,42 @@ WORKFLOW_INPUTS = {
 }
 
 BACKEND_SUITES = {
-    "unit": "tests/unit",
-    "contract": "tests/contract",
     "e2e-a": "tests/e2e/test_[a-hj-m]*.py",
     "e2e-b": "tests/e2e/test_[in-z]*.py tests/e2e/scripts",
-    "integration-api-routes": (
-        "tests/integration/api/test_*.py tests/integration/api/v1/test_*.py"
-        " tests/integration/modules/search tests/integration/modules/similarity"
+    "integration-domains-b": (
+        "tests/integration/modules/notifications tests/integration/modules/printing"
+        " tests/integration/modules/sources tests/integration/modules/storage"
+        " tests/integration/modules/telegram"
+        " tests/integration/modules/work"
     ),
+    "contract": "tests/contract",
+    "integration-library-media": (
+        "tests/integration/modules/library tests/integration/modules/media"
+        " tests/integration/modules/derivatives"
+    ),
+    "repository": "tests/repo",
+    "integration-administration": (
+        "tests/integration/modules/administration tests/integration/modules/analytics"
+        " tests/integration/modules/backups tests/integration/modules/identity"
+        " tests/integration/modules/sharing"
+        " tests/integration/modules/inference"
+    ),
+    "integration-migrations-b": (
+        "tests/integration/db/migrations/test_m[!i]*.py"
+        " tests/integration/db/migrations/test_[n-ps-z]*.py"
+    ),
+    "integration-migrations-a": (
+        "tests/integration/db/migrations/test_[a-lqr]*.py"
+        " tests/integration/db/migrations/test_mi*.py"
+    ),
+    "integration-platform": (
+        "tests/integration/bootstrap tests/integration/core"
+        " tests/integration/db/test_*.py tests/integration/db/models"
+        " tests/integration/db/derived_objects tests/integration/main"
+        " tests/integration/postgres tests/integration/runtime"
+        " tests/integration/scripts tests/integration/worker"
+    ),
+    "unit": "tests/unit",
     "integration-api-domains": (
         "tests/integration/api/v1/auth tests/integration/api/v1/config"
         " tests/integration/api/v1/failure_alerts"
@@ -63,40 +91,15 @@ BACKEND_SUITES = {
         " tests/integration/api/v1/spoolman tests/integration/api/v1/storage"
         " tests/integration/api/v1/taxonomy tests/integration/modules/ingestion"
     ),
-    "integration-migrations-a": (
-        "tests/integration/db/migrations/test_[a-lqr]*.py"
-        " tests/integration/db/migrations/test_mi*.py"
+    "integration-api-routes": (
+        "tests/integration/api/test_*.py tests/integration/api/v1/test_*.py"
+        " tests/integration/modules/search tests/integration/modules/similarity"
     ),
-    "integration-migrations-b": (
-        "tests/integration/db/migrations/test_m[!i]*.py"
-        " tests/integration/db/migrations/test_[n-ps-z]*.py"
-    ),
-    "integration-platform": (
-        "tests/integration/bootstrap tests/integration/core"
-        " tests/integration/db/test_*.py tests/integration/db/models"
-        " tests/integration/db/derived_objects tests/integration/main"
-        " tests/integration/postgres tests/integration/runtime"
-        " tests/integration/scripts tests/integration/worker"
-    ),
-    "integration-library-media": (
-        "tests/integration/modules/library tests/integration/modules/media"
-        " tests/integration/modules/derivatives"
-    ),
-    "integration-administration": (
-        "tests/integration/modules/administration tests/integration/modules/analytics"
-        " tests/integration/modules/backups tests/integration/modules/identity"
-        " tests/integration/modules/sharing"
-        " tests/integration/modules/inference"
-    ),
-    "integration-domains-b": (
-        "tests/integration/modules/notifications tests/integration/modules/printing"
-        " tests/integration/modules/sources tests/integration/modules/storage"
-        " tests/integration/modules/telegram"
-        " tests/integration/modules/work"
-    ),
-    "repository": "tests/repo",
 }
 """The backend matrix: each suite is one job, and its paths are relative to `backend/`.
+
+The longest come first. More jobs than runners start at once, and one of the longest
+left for last decides when the whole result arrives.
 
 The ingestion recovery processes stay in another suite than the job engine.
 """
@@ -142,6 +145,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("scripts/printstash_orca_push.py", REPOSITORY | {"backend:unit"}),
     (".agents/*", REPOSITORY),
     (".claude/*", REPOSITORY),
+    (".githooks/*", REPOSITORY),
     (".github/*", REPOSITORY),
     ("catalogues/*", REPOSITORY),
     ("deploy/*", REPOSITORY),
@@ -187,6 +191,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ),
     ("frontend/nginx.conf", WEB | {"backend:e2e-a", "backend:e2e-b"}),
     ("frontend/security-headers.conf", WEB | {"backend:e2e-a", "backend:e2e-b"}),
+    ("frontend/scripts/real-servers.ts", WEB | JOURNEYS),
     ("frontend/scripts/capture.ts", WEB | {"browser-viewer"}),
     ("frontend/scripts/motion-audit/*", WEB | {"browser-viewer"}),
     ("frontend/tests/browser/*", WEB | {"browser-viewer"}),
@@ -381,6 +386,8 @@ def main() -> int:
         selected = select(changed) if args.into == "main" else EVERYTHING
         if args.into == "main":
             workflows = workflow_tests_changed(changed)
+            if args.proven:
+                selected = without_proven(selected, args.proven)
     elif args.event == "push" and args.proven:
         selected = without_proven(EVERYTHING, args.proven)
     elif args.event:
@@ -388,9 +395,10 @@ def main() -> int:
     else:
         parser.error("--event or --explain is required")
 
-    values = outputs(
-        selected, args.proven if args.event == "push" else None, workflows=workflows
+    accepted = args.event == "push" or (
+        args.event == "pull_request" and args.into == "main"
     )
+    values = outputs(selected, args.proven if accepted else None, workflows=workflows)
     print(f"Run mapped assertions: {workflows}")
     print(f"Runs: {', '.join(sorted(selected))}")
     print(f"Leaves out: {', '.join(sorted(EVERYTHING - selected)) or 'nothing'}")

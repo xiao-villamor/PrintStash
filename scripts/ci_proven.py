@@ -1,6 +1,9 @@
-"""Name the jobs a merged pull request already passed on the exact tree of a push.
+"""Name the jobs an earlier run already passed on the files a new run would read.
 
     python scripts/ci_proven.py --event push
+    python scripts/ci_proven.py --event pull_request
+
+A push proves nothing but what its pull request tested on the exact same tree.
 
 Squashing a branch that already holds the tip of `main` creates a commit with the tree
 its pull request tested. Running the same jobs on the same files again proves nothing,
@@ -11,6 +14,13 @@ was the branch itself, and the pushed tree equals the tree of its head. Anything
 an unexpected answer or an error of the API included, proves nothing: the push runs
 every job, as before. The runs of a fork prove nothing either, because its author could
 have written the workflow they ran.
+
+A new push to a pull request compares its merge with the merge each earlier run tested.
+A job that passed there is proven when `RULES` in `scripts/ci_selection.py` says it reads
+none of the files that differ. So fixing one failed suite does not repeat the others.
+Each run publishes the merge it tested as the name of an artifact, which expires after
+three days and ends the proof with it. `main` does not accept these: it repeats every
+job the last run of the pull request did not run itself.
 
 It writes `{"run": <url or null>, "targets": [...]}` to standard output, with the
 target names of `scripts/ci_selection.py`.
@@ -24,7 +34,10 @@ import subprocess
 import sys
 from collections.abc import Callable
 from fnmatch import fnmatchcase
+from urllib.parse import quote
 from urllib.request import Request, urlopen
+
+from ci_selection import EVERYTHING, select
 
 WORKFLOW = ".github/workflows/ci.yml"
 
@@ -47,6 +60,12 @@ JOB_NAMES = {
 """
 
 SUITE_NAME = re.compile(r"^Backend quick \(([a-z0-9-]+)\)$")
+KEPT_FOR_MAIN = {"frontend": ("Frontend checks and packages",)}
+"""Proven only between runs of a pull request, which save no cache."""
+
+TESTED = re.compile(r"^tested-merge-([0-9a-f]{40})$")
+EARLIER_RUNS = 8
+
 ALWAYS_SUITES = frozenset({"repository"})
 """It saves the Python cache of `main`."""
 
@@ -62,6 +81,7 @@ CACHE_SOURCES = (
 NOTHING = {"run": None, "targets": []}
 
 Api = Callable[[str], dict]
+Changes = Callable[[str], list[str]]
 
 
 def pull_request_number(subject: str) -> int | None:
@@ -70,10 +90,12 @@ def pull_request_number(subject: str) -> int | None:
     return int(found[1] or found[2]) if found else None
 
 
-def passed_targets(names: set[str]) -> list[str]:
+def passed_targets(
+    names: set[str], jobs_by_name: dict[str, tuple[str, ...]] = JOB_NAMES
+) -> list[str]:
     """The targets whose every job is among the ones that passed."""
     suites = {found[1] for name in names if (found := SUITE_NAME.match(name))}
-    jobs = {job for job, needed in JOB_NAMES.items() if names.issuperset(needed)}
+    jobs = {job for job, needed in jobs_by_name.items() if names.issuperset(needed)}
     return sorted(jobs | {f"backend:{suite}" for suite in suites - ALWAYS_SUITES})
 
 
@@ -115,6 +137,58 @@ def prove(
     return {"run": run["html_url"], "targets": passed_targets(passed)}
 
 
+def unaffected(changed: list[str]) -> frozenset[str]:
+    """The targets that read none of the changed files."""
+    return EVERYTHING - select(changed) if changed else EVERYTHING
+
+
+def prove_pull_request(
+    repository: str, branch: str, current: int, api: Api, changes: Changes
+) -> dict:
+    """What earlier runs of a branch already proved about the merge under test."""
+    listed = api(
+        f"actions/runs?branch={quote(branch, safe='')}&event=pull_request&per_page=30"
+    )["workflow_runs"]
+    earlier = [
+        run
+        for run in listed
+        if run["path"] == WORKFLOW
+        and run["head_branch"] == branch
+        and run["head_repository"]["full_name"] == repository
+        and run["id"] != current
+    ]
+    earlier.sort(key=lambda run: run["run_number"], reverse=True)
+    proven: set[str] = set()
+    newest = None
+    for run in earlier[:EARLIER_RUNS]:
+        artifacts = api(f"actions/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
+        merges = {
+            found[1]
+            for artifact in artifacts
+            if not artifact["expired"] and (found := TESTED.match(artifact["name"]))
+        }
+        if len(merges) != 1:
+            continue
+        try:
+            still = unaffected(changes(merges.pop()))
+        except subprocess.CalledProcessError:
+            continue
+        jobs = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]
+        passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
+        added = still.intersection(passed_targets(passed, JOB_NAMES | KEPT_FOR_MAIN))
+        if added - proven:
+            newest = newest or run["html_url"]
+            proven |= added
+    return {"run": newest, "targets": sorted(proven)} if proven else NOTHING
+
+
+def _changes(merge: str) -> list[str]:
+    """What differs between an earlier merge and the checkout."""
+    _git("fetch", "--quiet", "--no-tags", "--depth=1", "origin", merge)
+    listed = _git("diff", "--name-only", "--no-renames", "-z", merge, "HEAD")
+    return [path for path in listed.split("\0") if path]
+
+
 def fills_caches(paths: list[str]) -> bool:
     return any(fnmatchcase(path, source) for path in paths for source in CACHE_SOURCES)
 
@@ -146,9 +220,18 @@ def main() -> int:
     parser.add_argument("--event", required=True, help="what started the workflow")
     args = parser.parse_args()
     proven = NOTHING
-    if args.event == "push":
+    if args.event in {"push", "pull_request"}:
         try:
-            if fills_caches(
+            if args.event == "pull_request":
+                repository = os.environ["GITHUB_REPOSITORY"]
+                proven = prove_pull_request(
+                    repository,
+                    os.environ["GITHUB_HEAD_REF"],
+                    int(os.environ["GITHUB_RUN_ID"]),
+                    _api(repository),
+                    _changes,
+                )
+            elif fills_caches(
                 _git("diff", "--name-only", "--no-renames", "HEAD^1", "HEAD").split(
                     "\n"
                 )

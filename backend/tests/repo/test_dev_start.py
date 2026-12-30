@@ -38,10 +38,14 @@ def launch(tmp_path: Path):
         backend,
         """
         case "$*" in
-          -) exit "$PORT_CHECK" ;;
+          "- "*)
+            echo "$*" > "$OUT/requested"
+            if [ "$PORT_CHECK" != 0 ]; then exit "$PORT_CHECK"; fi
+            echo 4001 4002 ;;
           "-m app.db.migrate") touch "$OUT/prepared"; exit 0 ;;
           "-m uvicorn "*)
             if [ "$API_EXIT" != 0 ]; then exit "$API_EXIT"; fi
+            echo "$*" > "$OUT/backend.args"
             echo $$ > "$OUT/backend.pid"
             exec /bin/sleep 30 ;;
           *) exit 99 ;;
@@ -58,9 +62,9 @@ def launch(tmp_path: Path):
     stub(tmp_path / "frontend/node_modules/.bin/vite", frontend)
     children = []
 
-    def start(*, port_check=0, vite_exit=0, api_exit=0, pending=0):
+    def start(*arguments, port_check=0, vite_exit=0, api_exit=0, pending=0, **ports):
         proc = subprocess.Popen(
-            ["/bin/bash", origin],
+            ["/bin/bash", origin, *arguments],
             cwd=tmp_path,
             start_new_session=True,
             env={
@@ -70,6 +74,7 @@ def launch(tmp_path: Path):
                 "API_EXIT": str(api_exit),
                 "PENDING": str(pending),
                 "VITE_EXIT": str(vite_exit),
+                **ports,
             },
         )
         children.append(proc)
@@ -121,3 +126,30 @@ class TestDevStart:
         for server in ("backend", "frontend"):
             with pytest.raises(ProcessLookupError):
                 os.kill(int((tmp_path / f"{server}.pid").read_text()), 0)
+
+    @pytest.mark.parametrize(
+        ("arguments", "ports", "requested"),
+        [
+            pytest.param((), {}, "- 8000 3000", id="usual"),
+            pytest.param(("--any-port",), {}, "- 0 0", id="any"),
+            pytest.param(
+                (),
+                {"PRINTSTASH_API_PORT": "8100", "PRINTSTASH_WEB_PORT": "3100"},
+                "- 8100 3100",
+                id="named",
+            ),
+        ],
+    )
+    def test_both_servers_use_the_ports_it_found(
+        self, launch, tmp_path, arguments, ports, requested
+    ):
+        process = launch(*arguments, vite_exit=7, **ports)
+
+        assert process.wait(timeout=8) == 7
+        assert (tmp_path / "requested").read_text().strip() == requested
+        assert "--port 4001" in (tmp_path / "backend.args").read_text()
+        assert "--port 4002" in (tmp_path / "frontend.args").read_text()
+
+    def test_refuses_an_unknown_option(self, launch, tmp_path):
+        assert launch("--port").wait(timeout=8) == 2
+        assert not (tmp_path / "requested").exists()
