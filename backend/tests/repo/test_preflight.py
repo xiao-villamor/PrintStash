@@ -100,24 +100,66 @@ class TestDeclarations:
         ] == []
 
 
+class Push:
+    """A push from a linked checkout, where Git names the repository to its hooks."""
+
+    def __init__(self, root: Path) -> None:
+        self.remote, self.main, self.checkout = (
+            root / name for name in ("remote", "main", "checkout")
+        )
+        subprocess.run(["git", "init", "-q", "--bare", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.main], check=True)
+        self._git(self.main, "commit", "-q", "--allow-empty", "-m", "x")
+        self._git(self.main, "worktree", "add", "-q", "-b", "work", str(self.checkout))
+        (self.checkout / "scripts").mkdir()
+
+    def run(self, preflight: str) -> int:
+        (self.checkout / "scripts/preflight.py").write_text(preflight)
+        hooks = f"core.hooksPath={REPO_ROOT / '.githooks'}"
+        command = ("-c", hooks, "push", "-q", str(self.remote), "work")
+        return self._git(self.checkout, *command, check=False).returncode
+
+    def pushed(self) -> str:
+        return self._git(self.remote, "branch").stdout
+
+    def setting(self, name: str) -> str:
+        return self._git(self.main, "config", name).stdout.strip()
+
+    @staticmethod
+    def _git(directory: Path, *arguments: str, check: bool = True):
+        identity = ("-c", "user.name=a", "-c", "user.email=a@example.com")
+        return subprocess.run(
+            ["git", "-C", directory, *identity, *arguments],
+            check=check,
+            capture_output=True,
+            text=True,
+        )
+
+
+@pytest.fixture
+def push(tmp_path: Path) -> Push:
+    return Push(tmp_path)
+
+
 class TestHook:
-    def test_a_push_stops_at_a_failed_preflight(self, tmp_path: Path) -> None:
-        remote, checkout = tmp_path / "remote", tmp_path / "checkout"
-        subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "work", checkout], check=True)
-        (checkout / "scripts").mkdir()
-        (checkout / "scripts/preflight.py").write_text("raise SystemExit(3)\n")
-        identity = ["-c", "user.name=a", "-c", "user.email=a@example.com"]
-        git = ["git", "-C", checkout, *identity]
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
-        hooks = ["-c", f"core.hooksPath={REPO_ROOT / '.githooks'}"]
+    def test_a_push_stops_at_a_failed_preflight(self, push: Push) -> None:
+        assert push.run("raise SystemExit(3)\n") != 0
+        assert push.pushed() == ""
 
-        pushed = subprocess.run(
-            [*git, *hooks, "push", "-q", str(remote), "work"], capture_output=True
+    def test_a_push_continues_after_a_green_preflight(self, push: Push) -> None:
+        assert push.run("") == 0
+        assert "work" in push.pushed()
+
+    def test_a_repository_the_checks_create_is_not_the_one_pushed(
+        self, push: Push, tmp_path: Path
+    ) -> None:
+        """Git names its repository to a hook, and a test then turned that one bare."""
+        made = tmp_path / "made"
+        made.mkdir()
+
+        push.run(
+            f"import subprocess\nsubprocess.run(['git', 'init', '-q'], cwd={str(made)!r})\n"
         )
 
-        heads = subprocess.run(
-            ["git", "-C", remote, "branch"], check=True, capture_output=True
-        )
-        assert pushed.returncode != 0
-        assert heads.stdout == b""
+        assert push.setting("core.bare") == "false"
+        assert (made / ".git/HEAD").is_file()
