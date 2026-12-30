@@ -616,9 +616,14 @@ class PrinterHub:
                     PrinterProvider.OCTOPRINT,
                 )
             except Exception as exc:  # noqa: BLE001 — last-ditch
-                logger.exception(
-                    "printer worker[%s] subscribe crash: %s", printer_id, exc
-                )
+                if isinstance(exc, (ProviderError, OSError)):
+                    logger.warning(
+                        "printer worker[%s] subscribe lost: %s", printer_id, exc
+                    )
+                else:
+                    logger.exception(
+                        "printer worker[%s] subscribe crash: %s", printer_id, exc
+                    )
                 log.problem(exc)
                 await self._provider_offline(printer_id, str(exc))
                 await asyncio.sleep(reconnect_delay)

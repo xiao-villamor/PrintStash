@@ -314,6 +314,51 @@ class TestPrinterHubChaosReconnect:
         assert printer.last_error is None
         assert hub.snapshots[printer.id]["extruder"]["temperature"] == 22
 
+    @pytest.mark.parametrize(
+        ("error", "traceback"),
+        [
+            pytest.param(
+                ProviderError("raise3d_timeout", code="provider_timeout"),
+                False,
+                id="timeout",
+            ),
+            pytest.param(
+                ProviderError("moonraker websocket disconnected"),
+                False,
+                id="no-reason",
+            ),
+            pytest.param(ConnectionResetError("reset by peer"), False, id="socket"),
+            pytest.param(KeyError("state"), True, id="defect"),
+        ],
+    )
+    def test_a_lost_connection_is_not_logged_as_a_crash(
+        self, hub, db_session, make_printer, monkeypatch, caplog, error, traceback
+    ):
+        printer = make_printer(status=PrinterStatus.READY)
+        stop = asyncio.Event()
+
+        class LostClient:
+            async def query_status(self):
+                return {"result": {"status": {"webhooks": {"state": "ready"}}}}
+
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                raise error
+
+        async def backoff(delay):
+            stop.set()
+
+        hub._provider_builder = lambda _: LostClient()
+        monkeypatch.setattr("app.modules.printing.printer_hub.asyncio.sleep", backoff)
+
+        asyncio.run(hub._run_printer(printer.id, stop))
+
+        [record] = [r for r in caplog.records if "subscribe" in r.message]
+        assert (record.levelname, record.exc_info is not None) == (
+            ("ERROR", True) if traceback else ("WARNING", False)
+        )
+        db_session.refresh(printer)
+        assert printer.status == PrinterStatus.OFFLINE
+
     def test_the_queue_waits_for_history_before_the_status_says_ready(
         self, hub, db_session, make_printer, monkeypatch
     ):
