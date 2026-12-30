@@ -142,8 +142,8 @@ describe("PrinterDetailPage with a Flashforge printer", () => {
   it("adds nothing to the status tab of a printer without a station", async () => {
     await openPage([shelf]);
 
-    const setup = await screen.findByRole("region", { name: "Material setup" });
-    expect(setup).toHaveTextContent(/^Materials & toolsOpen materials$/);
+    expect(await screen.findByRole("region", { name: "Machine" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Material setup" })).toBeNull();
   });
 });
 
@@ -181,8 +181,8 @@ describe.each([
     it("adds nothing to the status tab without a station", async () => {
       await openPage([shelf], printer);
 
-      const setup = await screen.findByRole("region", { name: "Material setup" });
-      expect(setup).toHaveTextContent(/^Materials & toolsOpen materials$/);
+      expect(await screen.findByRole("region", { name: "Machine" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Material setup" })).toBeNull();
     });
   },
 );
