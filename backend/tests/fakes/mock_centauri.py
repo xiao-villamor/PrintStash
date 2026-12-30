@@ -27,6 +27,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from http import HTTPStatus
+from math import inf
 from types import SimpleNamespace
 from typing import Any, Callable
 
@@ -483,6 +484,8 @@ class SimulatedCC2Broker:
     ``max_clients`` one that fills up. It lets another one connect and refuses its
     registration. ``step`` replaces the
     usual sub-status, and ``exceptions`` lists the codes of the problems it reports.
+    ``reply_after`` is how many seconds the answer to a method takes, ``inf`` for one
+    that never comes, and ``methods`` is every request that arrived.
     """
 
     def __init__(
@@ -511,6 +514,8 @@ class SimulatedCC2Broker:
         self.sessions: list[_CC2Session] = []
         self.step: int | None = None
         self.exceptions: list[int] = []
+        self.reply_after: dict[int, float] = {}
+        self.methods: list[int] = []
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Let pycentauri's own connect reach this broker."""
@@ -645,13 +650,18 @@ class _CC2Session:
             return
         if not self._admitted or "method" not in request:
             return
-        result = self._broker.handle(request["method"], request["params"])
-        if result is None:
+        method = request["method"]
+        self._broker.methods.append(method)
+        result = self._broker.handle(method, request["params"])
+        delay = self._broker.reply_after.get(method, 0)
+        if result is None or delay == inf:
             return
-        self.deliver(
-            topic.replace("api_request", "api_response"),
-            {"id": request["id"], "method": request["method"], "result": result},
-        )
+        answer = {"id": request["id"], "method": method, "result": result}
+        response = topic.replace("api_request", "api_response")
+        if delay:
+            asyncio.get_running_loop().call_later(delay, self.deliver, response, answer)
+        else:
+            self.deliver(response, answer)
 
     def _register(self) -> None:
         limit = self._broker.max_clients

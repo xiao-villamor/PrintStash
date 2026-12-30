@@ -1,5 +1,6 @@
 """Inputs and receipts for per-piece production costing."""
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
@@ -202,6 +203,12 @@ class JobCostRates(BaseModel):
     electricity_per_hour: float | None = None
     electricity_per_kwh: float | None = None
     power_watts: float | None = None
+    stopped_seconds: int = Field(
+        default=0, description="How long the print stood still while nobody watched."
+    )
+    last_seen_printing: datetime | None = Field(
+        default=None, description="Before the printer came back without the print."
+    )
 
 
 class JobProductionCost(BaseModel):

@@ -15,7 +15,7 @@ export function useTelemetryRefresh(
   }, [cadence, refetch, reset]);
   useEffect(() => {
     if (!enabled) return;
-    let last = Date.now();
+    let last = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     function request() {
       if (timer !== undefined || document.hidden) return;
@@ -23,10 +23,10 @@ export function useTelemetryRefresh(
         () => {
           timer = undefined;
           if (document.hidden) return;
-          last = Date.now();
+          last = performance.now();
           latest.current.refetch();
         },
-        Math.max(0, last + latest.current.cadence - Date.now()),
+        Math.max(0, last + latest.current.cadence - performance.now()),
       );
     }
     function visible() {

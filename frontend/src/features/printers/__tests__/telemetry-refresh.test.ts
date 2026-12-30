@@ -123,6 +123,20 @@ describe("useTelemetryRefresh", () => {
     expect(refetch).not.toHaveBeenCalled();
   });
 
+  it("keeps its cadence after the clock is set back", async () => {
+    const { refetch } = follow();
+    await opened();
+    const setBack = Date.now() - 7_200_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(setBack);
+    try {
+      deliver({ type: "telemetry", printer_id: 5 });
+
+      await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("follows nothing while disabled", async () => {
     const factory = vi.fn<() => Promise<EventSocket>>(async () => socket);
     setEventSocketFactory(factory);

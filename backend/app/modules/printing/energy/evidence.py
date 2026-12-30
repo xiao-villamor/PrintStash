@@ -427,6 +427,7 @@ def summarize(session: Session, attempt: ProductionAttempt) -> EnergySummary:
             physical,
             provider_totals=_provider_totals(attempt),
             nominal_mw=_units(rates.get("power_watts"), 1_000),
+            printed_seconds=attempt.actual_duration_s,
         )
         selected = choice.selected
         summary = EnergySummary(

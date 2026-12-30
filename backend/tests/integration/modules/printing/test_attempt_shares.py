@@ -8,6 +8,7 @@ lots add up the attempts of a job.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -18,7 +19,7 @@ from printstash_core.printers import ProviderRun, RunOutcome
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
-from app.db.models import PrinterProvider, PrintJob, PrintJobState
+from app.db.models import Metadata, PrinterProvider, PrintJob, PrintJobState
 from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.models.production_attempts import ProductionAttempt
 from app.modules.printing import job_import, production_attempts
@@ -145,6 +146,15 @@ class Bench:
     def materials(self) -> list[float]:
         costs = [row.production_cost for row in self.attempts]
         return [cost["material"] for cost in costs if cost is not None]
+
+    def machines(self) -> list[float]:
+        costs = [row.production_cost for row in self.attempts]
+        return [cost["machine"] for cost in costs if cost is not None]
+
+    def cost(self) -> dict[str, Any]:
+        cost = self.job.production_cost
+        assert cost is not None
+        return cost
 
     def total(self) -> Share:
         return self.job.actual_duration_s, self.job.filament_used_mm
@@ -329,6 +339,71 @@ class TestResumedPrint:
         assert bench.shares() == [(1800, 500), (1900, 520)]
         assert bench.total() == (3700, 1020)
 
+    def test_a_counter_restored_after_the_first_report_counts_once(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 0)
+        bench.report("printing", 1802, 500)
+        bench.report("complete", 3600, 1000)
+
+        assert bench.shares() == [(1800, 500), (1800, 500)]
+        assert bench.total() == (3600, 1000)
+
+    def test_a_counter_restored_late_counts_once_for_a_print_nobody_sent(
+        self, watched: Bench
+    ) -> None:
+        watched.begin(1800, 500)
+        watched.cut()
+        watched.begin(1800, 0)
+        watched.report("printing", 1802, 500)
+        watched.report("complete", 3600, 1000)
+
+        watched.read_history(watched.kept(1, 1800, 500))
+
+        assert watched.shares() == [(1800, 500), (1800, 500)]
+        assert watched.total() == (3600, 1000)
+
+    def test_a_counter_missing_at_first_can_still_start_again(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, None)
+        bench.report("printing", 1801, 0)
+        bench.report("complete", 3600, 400)
+
+        assert bench.shares() == [(1800, 500), (1800, 400)]
+        assert bench.total() == (3600, 900)
+
+    def test_a_counter_that_drops_for_one_report_changes_nothing(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 500)
+        bench.report("printing", 0, 0)
+        bench.report("printing", 1802, 501)
+        bench.report("complete", 3600, 1000)
+
+        assert bench.shares() == [(1800, 500), (1800, 500)]
+        assert bench.total() == (3600, 1000)
+
+    def test_weights_add_up_when_the_material_is_corrected_between_parts(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        metadata = bench.session.exec(select(Metadata)).one()
+        metadata.material_type = "ABS"
+        bench.session.commit()
+
+        bench.begin(1800, 500)
+        bench.report("complete", 3600, 1000)
+
+        assert sum(bench.weights()) == pytest.approx(bench.job.filament_used_g)
+
     def test_a_second_cut_before_any_progress_adds_nothing(self, bench: Bench) -> None:
         bench.begin(1800, 500)
         bench.cut()
@@ -364,6 +439,28 @@ class TestResumedPrint:
         bench.report("complete", 3600, 1000)
 
         assert bench.shares() == [(1800, 500), (3600, 1000)]
+        assert bench.total() == (3600, 1000)
+
+    def test_a_retry_that_is_cut_goes_on_from_itself_only(self, bench: Bench) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 500)
+        bench.report("printing", 2000, 600)
+        bench.cut()
+        job = bench.job
+        rates = job.production_rates
+        production_attempts.retire_for_retry(bench.session, job)
+        job.state = PrintJobState.STARTED
+        job.error = None
+        job.production_rates = rates
+        bench.session.commit()
+        bench.begin(0, 0)
+        bench.report("printing", 900, 300)
+        bench.cut()
+        bench.begin(900, 300)
+        bench.report("complete", 3600, 1000)
+
+        assert bench.shares() == [(1800, 500), (200, 100), (900, 300), (2700, 700)]
         assert bench.total() == (3600, 1000)
 
 
@@ -436,6 +533,102 @@ class TestHistoryOfAResumedPrint:
 
         assert watched.shares() == [(1800, 500), (1800, 500)]
         assert watched.total() == (3600, 1000)
+
+    @pytest.mark.parametrize("millimetres", [500, None], ids=["counted", "never"])
+    def test_a_late_length_replaces_the_estimate_of_its_part(
+        self, bench: Bench, millimetres: float | None
+    ) -> None:
+        bench.begin(1800, None)
+        bench.cut()
+        bench.begin(1800, millimetres)
+        bench.report("complete", 3600, millimetres and 1000)
+
+        bench.read_history(
+            bench.kept(1, 1800, 500), bench.kept(2, 3600, 1000, ended=True)
+        )
+
+        assert bench.materials() == [0.0298, 0.0298]
+        assert bench.cost()["material"] == 0.0596
+        assert bench.weights() == [pytest.approx(1.49)] * 2
+
+    def test_a_late_part_the_counter_forgot_adds_its_cost(self, bench: Bench) -> None:
+        bench.begin(1800, None)
+        bench.cut()
+        bench.begin(1800, 0)
+        bench.report("complete", 3600, 400)
+
+        bench.read_history(bench.kept(1, 1800, 500))
+
+        assert bench.total() == (3600, 900)
+        assert bench.materials()[0] == pytest.approx(0.0298, abs=0.0001)
+        assert sum(bench.materials()) == pytest.approx(bench.cost()["material"])
+
+    def test_a_late_length_reaches_the_cost_report(
+        self, bench: Bench, cost_report: Report
+    ) -> None:
+        bench.begin(1800, None)
+        bench.cut()
+        bench.begin(1800, 500)
+        bench.report("complete", 3600, 1000)
+        bench.settle()
+
+        bench.read_history(bench.kept(1, 1800, 500))
+        bench.settle()
+
+        known = Decimal(cost_report()["totals"]["attempts"]["known_cost"])
+        assert known == Decimal(str(bench.cost()["total"]))
+
+    def test_a_trashed_print_keeps_its_parts_apart(self, watched: Bench) -> None:
+        watched.begin(1800, 500)
+        watched.cut()
+        watched.begin(1800, 500)
+        watched.cut()
+        watched.job.deleted_at = utcnow()
+        watched.session.commit()
+
+        watched.read_history(watched.kept(2, 3600, 1000, ended=True))
+        watched.read_history(watched.kept(1, 1800, 500))
+
+        assert watched.shares() == [(1800, 500), (1800, 500)]
+        assert watched.attempts[1].state is PrintJobState.COMPLETED
+
+
+class TestMeasuredEnergy:
+    def _finish(self, bench: Bench) -> tuple[ProviderRun, ProviderRun]:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 500)
+        bench.report("complete", 3600, 1000)
+        return (
+            replace(bench.kept(1, 1800, 500), energy_kwh=0.1),
+            replace(bench.kept(2, 3600, 1000, ended=True), energy_kwh=0.3),
+        )
+
+    @pytest.mark.parametrize("newest_first", [False, True], ids=["in-order", "back"])
+    def test_job_pays_for_the_energy_of_every_part(
+        self, bench: Bench, newest_first: bool
+    ) -> None:
+        runs = self._finish(bench)
+
+        for run in reversed(runs) if newest_first else runs:
+            bench.read_history(run)
+
+        assert [row.energy_kwh for row in bench.attempts] == [0.1, 0.3]
+        assert bench.job.energy_kwh == pytest.approx(0.4)
+        assert bench.cost()["machine"] == 1.7
+        assert sum(bench.machines()) == pytest.approx(1.7)
+
+    def test_a_part_without_a_meter_leaves_the_job_estimated(
+        self, bench: Bench
+    ) -> None:
+        first, last = self._finish(bench)
+
+        bench.read_history(replace(first, energy_kwh=None), last)
+
+        assert [row.energy_kwh for row in bench.attempts] == [None, 0.3]
+        assert bench.job.energy_kwh is None
+        assert bench.cost()["machine"] == 1.65
+        assert sum(bench.machines()) == pytest.approx(1.65)
 
 
 class TestCorrectedCost:
