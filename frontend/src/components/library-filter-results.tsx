@@ -17,6 +17,8 @@ import {
   Tags,
   type LucideIcon,
 } from "lucide-react";
+import { LibraryReadyFilter } from "@/components/library-browser/library-ready-filter";
+import type { ReadyFilter } from "@/types/ready-filter";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +50,7 @@ export interface LibraryFilterSource {
   printers: PrinterRead[];
   canViewPrinters: boolean;
   onChange: ChangeLibraryFilter;
+  onReadyChange?: (value: ReadyFilter | null) => void;
 }
 
 const ICONS = {
@@ -361,6 +364,10 @@ export function LibraryFilterResults({
   const { filters, onChange } = source;
   const needle = query.trim().toLocaleLowerCase();
   const matches = (label: string) => label.toLocaleLowerCase().includes(needle);
+  const ready =
+    !category && source.onReadyChange && matches(t("ready.title")) ? (
+      <LibraryReadyFilter value={filters.ready ?? null} onChange={source.onReadyChange} />
+    ) : null;
   const groups = filterGroups(source, t);
   const visible = groups.flatMap((group) => {
     if (category && category !== group.id) return [];
@@ -369,7 +376,8 @@ export function LibraryFilterResults({
   });
   return (
     <>
-      {visible.length === 0 && (
+      {needle && ready}
+      {!ready && visible.length === 0 && (
         <p role="status" className="px-3 py-5 text-sm text-muted-foreground">
           {t("library.filters.noMatches")}
         </p>
@@ -381,6 +389,7 @@ export function LibraryFilterResults({
             className={FILTER_LAYOUT.quickSection}
           >
             <h3 className={FILTER_LAYOUT.heading}>{t("library.filters.sectionQuick")}</h3>
+            {ready}
             {QUICK_FILTERS.map((id) => {
               const group = groups.find((item) => item.id === id);
               return group ? (

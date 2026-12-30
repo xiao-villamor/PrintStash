@@ -7,10 +7,12 @@ import { cn } from "@/lib/utils";
 export function PublicImage({
   path,
   placeholder,
+  alt = "",
   className,
 }: {
   path: string | null;
   placeholder: ReactNode;
+  alt?: string;
   className?: string;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
@@ -18,7 +20,7 @@ export function PublicImage({
   return (
     <img
       src={getAssetUrl(path)}
-      alt=""
+      alt={alt}
       loading="lazy"
       decoding="async"
       onError={() => setFailed(path)}

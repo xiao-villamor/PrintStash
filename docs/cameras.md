@@ -98,7 +98,9 @@ while it unloads the filament or finishes the print, before it moves the bed.
 
 The photo appears with the last job on the printer page, in the printer's
 **Jobs** tab, in the print you open from the Model's **Activity** and in Statistics. Select it to see
-it large. Seeing it needs camera access to that printer. Photos count as
+it large. These views require camera access. The [bed label](provider-support.md#bed-label)
+can separately share a preview until the bed is cleared. This is off by default.
+Photos count as
 storage, are included in backups and are deleted with their print.
 
 A notification channel sends the photo with print completed and print failed

@@ -19,6 +19,7 @@ export function PendingFilterResults({
     <div aria-busy="true">
       <div className={FILTER_LAYOUT.quickSection}>
         <h3 className={FILTER_LAYOUT.heading}>{t("library.filters.sectionQuick")}</h3>
+        <div className="relative h-9">{bar}</div>
         {QUICK_FILTERS.map((id) => {
           if (id === "favorites")
             return (

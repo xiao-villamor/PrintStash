@@ -172,8 +172,8 @@ def get_photo(
 def finish_photo_ids(session: Session, job_ids: Collection[int]) -> dict[int, int]:
     """The finish photo of each attempt that has one.
 
-    Carries no authority: a caller shows it only to people who may see the
-    printer's camera.
+    Callers must check camera access or the waiting print's bed label policy
+    before revealing a photo.
     """
     if not job_ids:
         return {}

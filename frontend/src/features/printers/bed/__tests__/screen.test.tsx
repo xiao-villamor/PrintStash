@@ -23,6 +23,7 @@ const plate: BedPrint = {
   ended: "completed",
   finished_at: null,
   has_image: false,
+  has_finish_photo: false,
   can_judge: true,
 };
 const following: BedNextPrint = {
@@ -94,6 +95,12 @@ describe("BedScreen", () => {
       "Starts once the bed is confirmed.",
     ))
       expect(line).toBeVisible();
+  });
+
+  it("shows the saved finish photo of the waiting print", async () => {
+    openScreen({ prints: [{ ...plate, has_finish_photo: true }], next_print: following });
+    const photo = await screen.findByRole("img", { name: "Photo of Bracket when it ended" });
+    expect(photo).toHaveAttribute("src", "/api/v1/bed-labels/k3y/prints/5/finish-photo");
   });
 
   it("shows the picture of each print that has one", async () => {

@@ -26,6 +26,7 @@ from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     BedLabelAccess,
+    BedPhotoAccess,
     DiscoveredPrinter,
     File,
     MaterialSource,
@@ -250,7 +251,12 @@ def build_octoprint_key_request(
 
 
 def build_printer_bed_label(
-    session: Session, printer: Printer, *, token: str | None = None, **overrides: Any
+    session: Session,
+    printer: Printer,
+    *,
+    token: str | None = None,
+    photo_access: BedPhotoAccess = BedPhotoAccess.HIDDEN,
+    **overrides: Any,
 ) -> PrinterBedLabel:
     """The label that works on *printer*. `token` is what its QR code carries."""
     reject_aliases(overrides, {"token_hash": "token"})
@@ -263,6 +269,7 @@ def build_printer_bed_label(
             printer_id=printer.id,
             token=token,
             token_hash=token_digest(token),
+            photo_access=photo_access,
             **overrides,
         ),
     )

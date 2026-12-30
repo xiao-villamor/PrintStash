@@ -619,6 +619,7 @@ class TestBuildPrinterBedLabel:
         visit = bed_labels.visit(db_session, label.token, None)
 
         assert visit.printer.id == printer.id
+        assert not visit.show_photos
 
 
 class TestBuildPrinterFile:

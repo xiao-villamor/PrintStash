@@ -600,6 +600,11 @@ def can_view(session: Session, user: User, printer_id: int) -> bool:
     )
 
 
+def require_manage(session: Session, user: User, printer_id: int) -> None:
+    _printer(session, printer_id)
+    _role(session, user, printer_id, manage=True)
+
+
 def require_view(session: Session, user: User, printer_id: int) -> None:
     """Refuse a printer's camera images to anyone without a camera grant."""
     _printer(session, printer_id)

@@ -191,6 +191,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       address={address}
       catalogs={catalogs}
       facets={facets}
+      onReadyChange={navigation.changeReady}
       activeCount={activeFilters.length - Number(!!address.query.trim())}
       onReset={() => navigation.clearFilters({ keepLocation: true })}
     />

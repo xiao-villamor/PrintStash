@@ -27,6 +27,7 @@ from app.db.models import (
     ApiKeyAccess,
     ArtifactDerivative,
     ArtifactProvenanceLink,
+    BedPhotoAccess,
     CaptureUploadSlot,
     Collection,
     CollectionPermission,
@@ -329,7 +330,12 @@ class MakeDiscoveredPrinter(Protocol):
 
 class MakePrinterBedLabel(Protocol):
     def __call__(
-        self, printer: Printer, *, token: str | None = None, **overrides: Any
+        self,
+        printer: Printer,
+        *,
+        token: str | None = None,
+        photo_access: BedPhotoAccess = ...,
+        **overrides: Any,
     ) -> PrinterBedLabel: ...
 
 

@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { upcomingStart } from "@/features/printers/start-schedule";
-import { bedPrintImage, type Bed, type BedPrint } from "@/lib/api/bed-labels";
+import { bedFinishPhoto, bedPrintImage, type Bed, type BedPrint } from "@/lib/api/bed-labels";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { formatDuration, timeAgo } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
@@ -243,6 +243,14 @@ function OnTheBed({
                   </span>
                 </p>
               </PrintLine>
+              {print.has_finish_photo && (
+                <PublicImage
+                  placeholder={null}
+                  path={bedFinishPhoto(token, print.id)}
+                  alt={uiText("Photo of {title} when it ended", { title: printTitle(print.name) })}
+                  className="mt-3 h-auto max-h-72 rounded-md"
+                />
+              )}
               {print.can_judge && (
                 <VerdictChoice
                   value={verdicts.get(print.id) ?? null}

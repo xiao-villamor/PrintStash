@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import {
   Activity,
   Bell,
+  Bot,
+  ChevronRight,
   CircleDollarSign,
   Cloud,
   Database,
@@ -73,6 +75,7 @@ import { FailureDetectorSettings } from "@/features/printers/failure-alerts";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale, type MessageKey } from "@/lib/i18n";
 import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
+import { Link } from "@/lib/link";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   ADMIN_SECTIONS,
@@ -102,6 +105,7 @@ const SECTION_ICONS = {
   "failure-alerts": ScanEye,
   spoolman: FilamentSpool,
   notifications: Bell,
+  telegram: Bot,
   design: Palette,
   gpu: Gpu,
   work: Activity,
@@ -126,6 +130,7 @@ const SECTION_KEYWORDS = {
   "failure-alerts": "failureAlerts.keywords",
   spoolman: "settings.keywords.spoolman",
   notifications: "settings.keywords.notifications",
+  telegram: "settings.keywords.telegram",
   design: "settings.keywords.design",
   gpu: "settings.keywords.gpu",
   work: "settings.keywords.work",
@@ -138,7 +143,7 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: ListedSection[] }[] = [
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search"] },
   {
     labelKey: "Integrations",
-    ids: ["energy", "printer-discovery", "failure-alerts", "spoolman", "notifications"],
+    ids: ["energy", "printer-discovery", "failure-alerts", "spoolman", "notifications", "telegram"],
   },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
@@ -165,6 +170,7 @@ const SETTINGS_SUBTITLES = {
   work: "settings.subtitle.work",
   libraries: "settings.subtitle.libraries",
   notifications: "settings.subtitle.notifications",
+  telegram: "settings.subtitle.telegram",
   sso: "settings.subtitle.sso",
   energy: "energy.settingsHint",
   "printer-discovery": "printerDiscovery.subtitle",
@@ -198,6 +204,33 @@ export function SettingsPanel() {
     if (moved) router.replace(PRICING_PAGE);
   }, [moved, router]);
   return moved ? null : <SettingsSections />;
+}
+
+function NotificationSettings({
+  section,
+  canEdit,
+}: {
+  section: "notifications" | "telegram";
+  canEdit: boolean;
+}) {
+  const { t } = useI18n();
+  const related = section === "notifications" ? "telegram" : "notifications";
+  return (
+    <div className="space-y-6">
+      {section === "notifications" ? (
+        <NotificationsPanel canEdit={canEdit} />
+      ) : (
+        <TelegramCard canEdit={canEdit} />
+      )}
+      <Link
+        href={`/settings?section=${related}`}
+        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        {t(SETTINGS_SECTION_LABELS[related])}
+        <ChevronRight className="size-4" aria-hidden />
+      </Link>
+    </div>
+  );
 }
 
 function SettingsSections() {
@@ -414,11 +447,8 @@ function SettingsSections() {
               </div>
             )}
 
-            {activeSection === "notifications" && (
-              <div className="space-y-6">
-                <TelegramCard canEdit={superuser} />
-                <NotificationsPanel canEdit={superuser} />
-              </div>
+            {(activeSection === "notifications" || activeSection === "telegram") && (
+              <NotificationSettings section={activeSection} canEdit={superuser} />
             )}
 
             {activeSection === "sso" && superuser && <OidcSettingsCard />}

@@ -3028,11 +3028,15 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "photo_access": {
+            "$ref": "#/components/schemas/BedPhotoAccess"
           }
         },
         "required": [
           "path",
           "access",
+          "photo_access",
           "created_at"
         ],
         "title": "BedLabelRead",
@@ -3043,6 +3047,10 @@
         "properties": {
           "access": {
             "$ref": "#/components/schemas/BedLabelAccess"
+          },
+          "photo_access": {
+            "$ref": "#/components/schemas/BedPhotoAccess",
+            "default": "hidden"
           }
         },
         "required": [
@@ -3124,6 +3132,15 @@
         "title": "BedNextPrint",
         "type": "object"
       },
+      "BedPhotoAccess": {
+        "enum": [
+          "hidden",
+          "camera",
+          "label"
+        ],
+        "title": "BedPhotoAccess",
+        "type": "string"
+      },
       "BedPrint": {
         "description": "A print that ended and still waits for somebody to clear the bed.",
         "properties": {
@@ -3147,6 +3164,10 @@
             ],
             "title": "Finished At"
           },
+          "has_finish_photo": {
+            "title": "Has Finish Photo",
+            "type": "boolean"
+          },
           "has_image": {
             "title": "Has Image",
             "type": "boolean"
@@ -3166,6 +3187,7 @@
           "ended",
           "finished_at",
           "has_image",
+          "has_finish_photo",
           "can_judge"
         ],
         "title": "BedPrint",
@@ -57506,6 +57528,57 @@
           }
         ],
         "summary": "Say that the bed is clear, and how each print came out",
+        "tags": [
+          "bed labels"
+        ]
+      }
+    },
+    "/api/v1/bed-labels/{token}/prints/{job_id}/finish-photo": {
+      "get": {
+        "operationId": "read_finish_photo_api_v1_bed_labels__token__prints__job_id__finish_photo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Finish photo of a print still on the bed",
         "tags": [
           "bed labels"
         ]

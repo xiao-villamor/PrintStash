@@ -23,7 +23,7 @@ import { uiText } from "@/lib/locale";
 import { useSearchParams } from "@/lib/navigation";
 import { getSessionVersion } from "@/lib/session-transport";
 import { useRequireAuth } from "@/lib/use-require-auth";
-import type { PrinterRead } from "@/types";
+import type { PrinterRead, PrintJobRead } from "@/types";
 import { PrinterCommandConfirmations } from "./printer-page/printer-command-confirmations";
 import { PrinterConfigTab } from "./printer-page/printer-config-tab";
 import { PrinterFileDeletionDialog } from "./printer-page/printer-file-deletion-dialog";
@@ -58,6 +58,22 @@ const PrinterDiagnosticsTab = lazy(() =>
 );
 
 const StableJobHistory = memo(PrinterJobHistory);
+
+function PrinterTelemetryTab({
+  printerId,
+  jobs,
+}: {
+  printerId: number;
+  jobs: readonly PrintJobRead[];
+}) {
+  return (
+    <div className="printer-workbench" data-layout="telemetry">
+      <div className="printer-workbench-column">
+        <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
+      </div>
+    </div>
+  );
+}
 
 interface PrinterDetailProps {
   printerId: number;
@@ -179,11 +195,9 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
             onAddJob={() => setAddJobOpen(true)}
           />
         )}
-        {tabs.active === "telemetry" && (
-          <div className="printer-workbench" data-layout="telemetry">
-            <div className="printer-workbench-column">
-              <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
-            </div>
+        {tabs.active === "telemetry" && <PrinterTelemetryTab printerId={printerId} jobs={jobs} />}
+        {tabs.active === "energy" && (
+          <div className="printer-workbench" data-layout="energy">
             <PrinterEnergyPanel printerId={printerId} canView={access.can_view} />
           </div>
         )}

@@ -18,6 +18,7 @@ export const SETTINGS_SECTION_LABELS = {
   "failure-alerts": "failureAlerts.title",
   spoolman: "settings.spoolman",
   notifications: "settings.notifications",
+  telegram: "settings.telegram",
   design: "settings.design",
   gpu: "settings.gpu",
   work: "settings.backgroundWork",

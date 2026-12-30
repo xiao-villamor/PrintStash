@@ -33,7 +33,7 @@
   "waiting": "En attente de Telegram",
   "expired": "Ce code a expiré.",
   "linked.person": "Votre Telegram est connecté.",
-  "linked.group": "Le groupe est connecté. Vous le trouverez dans Canaux.",
+  "linked.group": "Groupe connecté. Gérez son canal dans Notifications.",
   "unavailable": "Impossible de charger les paramètres de Telegram.",
   "error.telegram_token_refused": "Telegram ne reconnaît pas ce jeton. Copiez-le à nouveau depuis @BotFather.",
   "error.telegram_bot_in_use": "Un autre programme utilise déjà ce bot. Créez-en un nouveau pour PrintStash.",

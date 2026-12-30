@@ -92,6 +92,25 @@ def read_bed_print_image(
     return model_image_response(model, model.thumbnail_file_id, request)
 
 
+@router.get(
+    "/prints/{job_id}/finish-photo",
+    response_class=Response,
+    summary="Finish photo of a print still on the bed",
+)
+def read_finish_photo(
+    job_id: StoredID, visitor: Visitor, session: SessionDep
+) -> Response:
+    photo = bed_labels.finish_photo(session, visitor, job_id)
+    return Response(
+        photo.data,
+        media_type=photo.media_type,
+        headers={
+            "Cache-Control": PRIVATE_NO_STORE,
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.post(
     "/clear",
     dependencies=[Depends(RequestLimit("bed-label-clear", 30))],
@@ -121,14 +140,14 @@ def read_bed_label(
 def create_bed_label(
     printer_id: StoredID, payload: BedLabelWrite, user: UserDep, session: SessionDep
 ) -> BedLabelRead:
-    return bed_labels.issue(session, user, printer_id, payload.access)
+    return bed_labels.issue(session, user, printer_id, payload)
 
 
 @admin_router.patch("", summary="Change who may use the label that is printed")
 def change_bed_label(
     printer_id: StoredID, payload: BedLabelWrite, user: UserDep, session: SessionDep
 ) -> BedLabelRead:
-    return bed_labels.set_access(session, user, printer_id, payload.access)
+    return bed_labels.set_access(session, user, printer_id, payload)
 
 
 @admin_router.delete(

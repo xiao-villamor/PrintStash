@@ -3,11 +3,20 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Locator } from "@playwright/test";
+import { DESKTOP_CHROMIUM } from "../../playwright-desktop";
 import { FRONTEND } from "../harness/prepared";
 import { expect, test as base } from "../installations/fixtures";
 import { startLanContainer } from "../lan-container";
 import { collapseNavigationSidebar } from "../util";
-import { importPlate, job, OPERATOR, printerStatus, queuePlate, type Workshop } from "./workshop";
+import {
+  importPlate,
+  job,
+  OPERATOR,
+  printerStatus,
+  queuePlate,
+  read,
+  type Workshop,
+} from "./workshop";
 
 const IMAGE = "printstash-testkit:e2e";
 const REPOSITORY = resolve(FRONTEND, "..");
@@ -128,12 +137,18 @@ test.describe("The camera of a printer that prints", () => {
   test("keeps a photo of the finished print for the operator to judge", async ({
     site,
     machine,
+    browser,
   }, info) => {
     const installation = await site.install("workshop", OPERATOR);
     const page = await site.signIn(installation, OPERATOR);
     await collapseNavigationSidebar(page);
     const registered = await page.request.post("/api/v1/printers", {
-      data: { name: "Photographed printer", provider: "moonraker", moonraker_url: machine },
+      data: {
+        name: "Photographed printer",
+        operator_release_required: true,
+        provider: "moonraker",
+        moonraker_url: machine,
+      },
     });
     expect(registered.status(), await registered.text()).toBe(201);
     const workshop: Workshop = { installation, page, printer: await registered.json() };
@@ -154,6 +169,45 @@ test.describe("The camera of a printer that prints", () => {
     await expect
       .poll(async () => (await job(workshop, print.id)).finish_photo_id, { timeout: 60_000 })
       .toEqual(expect.any(Number));
+
+    await page.goto(`/printers/${id}`);
+    await expect(page.getByText("Remove the part. Release the bed", { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("bed-warning.png") });
+    await page.getByRole("button", { name: "Bed label", exact: true }).click();
+    const label = page.getByRole("dialog", { name: "Bed label" });
+    await expect(label.getByRole("radio", { name: "Hidden" })).toBeChecked();
+    await label.getByRole("radio", { name: "Anyone who can open this label" }).click();
+    await label.getByRole("button", { name: "Create label" }).click();
+    await expect(label.getByRole("img", { name: /QR code/ })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("label.png") });
+    const labelPath = `printers/${id}/bed-label`;
+    const { path } = await read<{ path: string }>(page, labelPath);
+    const visitor = await browser.newPage({ ...DESKTOP_CHROMIUM, serviceWorkers: "block" });
+    try {
+      await visitor.goto(`${installation.origin}${path}`);
+      const image = visitor.getByRole("img", { name: "Photo of Photographed tower when it ended" });
+      await expect.poll(() => filamentPixels(image)).toBeGreaterThan(200);
+      await visitor.screenshot({ path: info.outputPath("qr-photo.png") });
+      const url = await image.evaluate((img: HTMLImageElement) => img.src);
+      await label.getByRole("radio", { name: "People with camera access" }).click();
+      await expect
+        .poll(async () => (await read<{ photo_access: string }>(page, labelPath)).photo_access)
+        .toBe("camera");
+      expect((await visitor.request.get(url)).status()).toBe(404);
+      await visitor.reload();
+      await expect(visitor.getByRole("button", { name: "The bed is clear" })).toBeVisible();
+      await expect(image).toHaveCount(0);
+      await page.goto(path);
+      await expect
+        .poll(() =>
+          filamentPixels(
+            page.getByRole("img", { name: "Photo of Photographed tower when it ended" }),
+          ),
+        )
+        .toBeGreaterThan(200);
+    } finally {
+      await visitor.close();
+    }
 
     await page.goto(`/printers/${id}?tab=jobs&job=${print.id}`);
     const run = page.getByRole("complementary", { name: "Selected run" });

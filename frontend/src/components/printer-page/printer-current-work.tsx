@@ -238,7 +238,10 @@ function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: 
       <p className="text-xs text-warning">
         {uiText("printers.hold.partHelp")}{" "}
         {printer.access.can_print && (
-          <Link href="/printers?tab=queue&queue=recent" className="font-medium underline">
+          <Link
+            href="/printers?tab=queue&queue=recent"
+            className="whitespace-nowrap font-medium underline"
+          >
             {uiText("printers.releaseBed")}
           </Link>
         )}

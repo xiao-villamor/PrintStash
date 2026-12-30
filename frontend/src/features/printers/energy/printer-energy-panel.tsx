@@ -66,8 +66,6 @@ function PrinterEnergy({
   const last = energyDate(result?.last_success ?? null, locale);
   const due = energyDate(result?.next_due ?? null, locale);
 
-  // Two columns of the printer workbench: what the outlet measured, and how
-  // it is set up. The Telemetry tab's grid places them.
   return (
     <>
       <div className="printer-workbench-column">

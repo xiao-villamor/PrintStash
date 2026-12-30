@@ -8,9 +8,9 @@ function offeredTabs({ access, provider }: PrinterRead, cameras: PrinterCameras)
   const tabs: { key: PrinterTab; label: string }[] = [
     { key: "status", label: uiText("Status") },
     { key: "telemetry", label: uiText("Telemetry") },
-    { key: "files", label: uiText("Files") },
-    { key: "jobs", label: uiText("Jobs") },
   ];
+  if (access.can_view) tabs.push({ key: "energy", label: uiText("energy.title") });
+  tabs.push({ key: "files", label: uiText("Files") }, { key: "jobs", label: uiText("Jobs") });
   if (access.can_print || access.can_admin)
     tabs.push({ key: "materials", label: uiText("Materials & maintenance") });
   if (provider === "moonraker" && access.can_admin)
