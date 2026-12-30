@@ -66,7 +66,6 @@ function openDialog(printers: PrinterRead[] = [bench], routes: RouteTable = {}) 
   return {
     onClose,
     refresh: (rows: PrinterRead[]) => app.rerender(dialog(rows)),
-    /** What the queue was asked to do, by endpoint. */
     commands: () =>
       app
         .requestsWithMethod("POST")

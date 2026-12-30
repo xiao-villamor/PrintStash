@@ -186,8 +186,6 @@ _STATS_PERIODS: dict[str, Optional[int]] = {
     "all": None,
 }
 
-# A window up to this long reads day by day, a longer one month by month. Ninety
-# local days hold an extra hour when the clocks go back inside them.
 _DAILY_SPAN = timedelta(days=90, hours=1)
 
 
