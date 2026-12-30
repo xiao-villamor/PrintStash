@@ -1,0 +1,99 @@
+"""The check before a push finds what CI would refuse, and skips what a change cannot break.
+
+A check that `scripts/ci_checks.py` renames, or a rule file that moves, would leave the
+preflight silently: it would pass while CI fails.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.paths import BACKEND_DIR, REPO_ROOT
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+try:
+    import ci_checks
+    import preflight
+finally:
+    sys.path.remove(str(REPO_ROOT / "scripts"))
+
+
+def _names(*changed: str, types: bool = False) -> set[str]:
+    return {check.name for check in preflight.plan([*changed], types=types)}
+
+
+class TestPlan:
+    def test_a_document_runs_the_rules_without_a_linter(self) -> None:
+        names = _names("docs/README.md")
+
+        assert "Repository rules" in names
+        assert not names & {"Ruff", "Lint", "Frontend rules and edited tests"}
+
+    def test_each_side_runs_its_own_checks(self) -> None:
+        assert "Ruff" in _names("backend/app/main.py")
+        assert "Lint" not in _names("backend/app/main.py")
+        assert "Lint" in _names("frontend/src/main.tsx")
+        assert "Ruff" not in _names("frontend/src/main.tsx")
+
+    def test_edited_tests_run(self) -> None:
+        backend, web = (
+            "tests/unit/core/test_body_limit.py",
+            "src/lib/__tests__/analytics-values.test.ts",
+        )
+        checks = preflight.plan([f"backend/{backend}", f"frontend/{web}"])
+        commands = {check.name: check.commands[0] for check in checks}
+
+        assert backend in commands["Edited backend tests"]
+        assert web in commands["Frontend rules and edited tests"]
+
+    def test_type_checks_run_on_request(self) -> None:
+        changed = ("backend/app/main.py", "frontend/src/main.tsx")
+        every = {check.name for group in ci_checks.GROUPS.values() for check in group}
+
+        assert not _names(*changed) & preflight.SLOW
+        assert _names(*changed, types=True) >= every
+
+
+class TestDeclarations:
+    def test_the_slow_checks_exist(self) -> None:
+        every = {check.name for group in ci_checks.GROUPS.values() for check in group}
+
+        assert preflight.SLOW <= every
+
+    @pytest.mark.parametrize(
+        ("root", "rules"),
+        [
+            (BACKEND_DIR, preflight.PYTHON_RULES),
+            (REPO_ROOT / "frontend", preflight.FRONTEND_RULES),
+        ],
+        ids=["backend", "frontend"],
+    )
+    def test_the_rules_exist(self, root: Path, rules: tuple[str, ...]) -> None:
+        assert [path for path in rules if not (root / path).is_file()] == []
+
+
+class TestHook:
+    def test_a_push_stops_at_a_failed_preflight(self, tmp_path: Path) -> None:
+        remote, checkout = tmp_path / "remote", tmp_path / "checkout"
+        subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "work", checkout], check=True)
+        (checkout / "scripts").mkdir()
+        (checkout / "scripts/preflight.py").write_text("raise SystemExit(3)\n")
+        identity = ["-c", "user.name=a", "-c", "user.email=a@example.com"]
+        git = ["git", "-C", checkout, *identity]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        hooks = ["-c", f"core.hooksPath={REPO_ROOT / '.githooks'}"]
+
+        pushed = subprocess.run(
+            [*git, *hooks, "push", "-q", str(remote), "work"], capture_output=True
+        )
+
+        heads = subprocess.run(
+            ["git", "-C", remote, "branch"], check=True, capture_output=True
+        )
+        assert pushed.returncode != 0
+        assert heads.stdout == b""

@@ -52,6 +52,11 @@ A parallel lane starts as many workers as the selection and the host allow: none
 for one file, and fewer while other work keeps the host busy. CI takes every core.
 Add `-n 4` to choose the count yourself.
 
+Outside CI, the second run of a single file takes about a second and a half instead of
+six: it starts from a process that already imported the application and reloads it when
+its code changes. PRINTSTASH_TEST_WARM=0 turns that off. Longer runs wait for a turn, so
+that several checkouts do not slow each other down (scripts/heavy.py).
+
 Coverage is measured with branches on, so a guard clause whose false path never
 runs counts as half-covered rather than covered. Read the gap three ways:
 
@@ -122,11 +127,20 @@ add_paths() {
   fi
 }
 
+# Outside CI, one test file runs in a process that already imported the application,
+# and a longer run waits for its turn on the host. See scripts/warm_pytest.py.
+run_tests() {
+  if [[ -n "${CI:-}" || ! -x .venv/bin/python ]]; then
+    exec uv run pytest "$@"
+  fi
+  exec .venv/bin/python scripts/warm_pytest.py run -- "$@"
+}
+
 case "$lane" in
   pr)
     add_paths tests/unit tests/integration tests/contract tests/e2e tests/repo
     export PRINTSTASH_TEST_NO_EXTERNAL=1
-    exec uv run pytest "${parallel[@]}" -m "not slow and not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    run_tests "${parallel[@]}" -m "not slow and not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   image)
     exec uv run python -m tests.e2e.runtime_image "${pytest_args[@]}"
@@ -134,16 +148,16 @@ case "$lane" in
   fast)
     add_paths tests/unit tests/integration
     export PRINTSTASH_TEST_NO_EXTERNAL=1
-    exec uv run pytest "${parallel[@]}" -m "not slow and not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    run_tests "${parallel[@]}" -m "not slow and not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   contract)
     add_paths tests/contract
     export PRINTSTASH_TEST_NO_EXTERNAL=1
-    exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    run_tests "${parallel[@]}" -m "not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   e2e)
     add_paths tests/e2e
-    exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    run_tests "${parallel[@]}" -m "not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   critical|critical-release)
     require_results=""
@@ -151,14 +165,14 @@ case "$lane" in
       require_results=1
     fi
     if [[ "$has_target" == true ]]; then
-      exec uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale" "${pytest_args[@]}" ${require_results:+--critical-suite=all}
+      run_tests "${parallel[@]}" -m "critical and not coverage_gate and $not_scale" "${pytest_args[@]}" ${require_results:+--critical-suite=all}
     fi
     uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale and $non_resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"} ${require_results:+--critical-suite=ordinary}
     exec uv run pytest -m "critical and ($resource_expression)" tests ${pytest_args[@]+"${pytest_args[@]}"} ${require_results:+--critical-suite=resources}
     ;;
   full-ordinary)
     add_paths tests
-    exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    run_tests "${parallel[@]}" -m "not coverage_gate and $not_scale and $non_resource_expression" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   full-resources)
     add_paths tests
@@ -168,7 +182,7 @@ case "$lane" in
   full)
     add_paths tests
     if [[ "$has_target" == true ]]; then
-      exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale" ${pytest_args[@]+"${pytest_args[@]}"}
+      run_tests "${parallel[@]}" -m "not coverage_gate and $not_scale" ${pytest_args[@]+"${pytest_args[@]}"}
     fi
     uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale and $non_resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"}
     exec uv run pytest -m "$resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"}
@@ -199,7 +213,7 @@ case "$lane" in
     ;;
   affected)
     add_paths tests
-    exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale" --testmon ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    run_tests "${parallel[@]}" -m "not coverage_gate and $not_scale" --testmon-forceselect ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   serial)
     add_paths tests

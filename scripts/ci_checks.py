@@ -141,14 +141,16 @@ def run(check: Check, base: str, root: Path = ROOT) -> Result:
     )
 
 
-def run_all(checks: Iterable[Check], base: str, root: Path = ROOT) -> list[Result]:
+def run_all(
+    checks: Iterable[Check], base: str, root: Path = ROOT, at_once: int | None = None
+) -> list[Result]:
     """Every result, in the order the checks finish. A failure prints as it happens, so a
     check that hangs until the job ends hides no other."""
     checks = tuple(checks)
     if not checks:
         raise ValueError("no checks to run")
     results = []
-    with ThreadPoolExecutor(len(checks)) as pool:
+    with ThreadPoolExecutor(at_once or len(checks)) as pool:
         for future in as_completed(
             [pool.submit(run, check, base, root) for check in checks]
         ):

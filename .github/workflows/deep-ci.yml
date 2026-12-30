@@ -214,31 +214,31 @@ jobs:
       matrix:
         include:
           # Mirror the PR partitions so expensive suites stay split under coverage.
-          - suite: unit
-            lane: full-ordinary
-          - suite: contract
-            lane: full-ordinary
           - suite: e2e-a
             lane: full-ordinary
           - suite: e2e-b
             lane: full-ordinary
-          - suite: integration-api-routes
+          - suite: integration-domains-b
             lane: full-ordinary
-          - suite: integration-api-domains
-            lane: full-ordinary
-          - suite: integration-migrations-a
-            lane: full-ordinary
-          - suite: integration-migrations-b
-            lane: full-ordinary
-          - suite: integration-platform
+          - suite: contract
             lane: full-ordinary
           - suite: integration-library-media
             lane: full-ordinary
+          - suite: repository
+            lane: full-ordinary
           - suite: integration-administration
             lane: full-ordinary
-          - suite: integration-domains-b
+          - suite: integration-migrations-b
             lane: full-ordinary
-          - suite: repository
+          - suite: integration-migrations-a
+            lane: full-ordinary
+          - suite: integration-platform
+            lane: full-ordinary
+          - suite: unit
+            lane: full-ordinary
+          - suite: integration-api-domains
+            lane: full-ordinary
+          - suite: integration-api-routes
             lane: full-ordinary
           - suite: services-postgres-migrations-a
             lane: full-resources

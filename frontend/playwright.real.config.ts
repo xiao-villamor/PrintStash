@@ -1,5 +1,6 @@
 import { browserReporters } from "./tests/critical-reporter";
-import { backendShutdown, realInstallation, selectPorts } from "./scripts/playwright-installation";
+import { realInstallation, selectPorts } from "./scripts/playwright-installation";
+import { realServers } from "./scripts/real-servers";
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
@@ -10,7 +11,6 @@ import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 Object.assign(process.env, await selectPorts(process.env, true));
 const port = Number(process.env.PLAYWRIGHT_REAL_PORT);
 const apiPort = Number(process.env.PLAYWRIGHT_REAL_API_PORT);
-const apiBase = `http://127.0.0.1:${apiPort}`;
 // Standalone Moonraker + Spoolman emulator (backend/tests/fakes/mock_printer.py)
 // for fleet.spec.ts — a real, live printer with no physical hardware involved.
 const mockPrinterPort = Number(process.env.PLAYWRIGHT_MOCK_PRINTER_PORT);
@@ -60,31 +60,8 @@ export default defineConfig({
     actionTimeout: 15_000,
     trace: "retain-on-first-failure",
   },
-  webServer: [
-    {
-      command: "exec bash tests/e2e-real/scripts/start-backend.sh",
-      gracefulShutdown: backendShutdown,
-      url: `${apiBase}/api/v1/health`,
-      reuseExistingServer: false,
-      timeout: 240_000,
-      env: {
-        ...installation,
-        VAULT_SETUP_MODE: "trusted_network",
-      },
-    },
-    {
-      command: `VITE_API_URL=${apiBase} ./node_modules/.bin/vite --port ${port} --strictPort --host 127.0.0.1`,
-      url: `http://127.0.0.1:${port}`,
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
-    {
-      command: "bash tests/e2e-real/scripts/start-mock-printer.sh",
-      url: `http://127.0.0.1:${mockPrinterPort}/printer/info`,
-      reuseExistingServer: false,
-      timeout: 60_000,
-      env: { PLAYWRIGHT_MOCK_PRINTER_PORT: String(mockPrinterPort) },
-    },
-  ],
+  // `pnpm test:e2e:warm` keeps these servers between runs and names their ports.
+  webServer:
+    process.env.PLAYWRIGHT_REAL_WARM === "1" ? [] : realServers(installation, mockPrinterPort),
   projects: [{ name: "chromium", use: { ...DESKTOP_CHROMIUM } }],
 });

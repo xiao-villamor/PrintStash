@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Find what the pull request of a push already proved
+      - name: Find what an earlier run already proved
         id: proven
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -49,6 +49,17 @@ jobs:
         env:
           PROVEN: ${{ steps.proven.outputs.proven }}
         run: python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --into "$GITHUB_BASE_REF" --base HEAD^1 --proven "$PROVEN"
+      - name: Name the merge this run tests
+        if: github.event_name == 'pull_request'
+        run: echo "$GITHUB_SHA" > "$RUNNER_TEMP/tested-merge"
+      - name: Let the next run of this pull request compare with it
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-merge-${{ github.sha }}
+          path: ${{ runner.temp }}/tested-merge
+          retention-days: 3
+          overwrite: true
 
   static-python:
     name: Static checks (Python)
@@ -695,7 +706,7 @@ jobs:
             and $selected - $all == []
             and $rows - $suites == [] and ($rows | unique) == $rows
             and ($rows | index("repository")) != null
-            and ($proven.targets == [] or ($event == "push" and ($proven.run | type) == "string"))
+            and ($proven.targets == [] or (($event | IN("push", "pull_request")) and ($proven.run | type) == "string"))
             and ($event == "pull_request" or ($all - $selected - $proven_jobs == [] and $suites - $rows - $proven_suites == []))
             and all($all[] as $job | {job: $job, result: .[$job].result};
               .result == (if .job | IN($selected[]) then "success" else "skipped" end))
