@@ -90,6 +90,7 @@ import { formatNumber } from "@/lib/format";
 import { FleetCardJob } from "@/components/fleet-card-job";
 import { FleetSupplies } from "@/components/fleet-card-supplies";
 import { FleetMetrics } from "@/components/fleet-metrics";
+import { routingHold } from "@/features/printers/routing-hold";
 import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
 import {
   ArrowUpRight,
@@ -233,7 +234,9 @@ export function PrintersPage() {
     else target.set("tab", next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
-  const [queueView, setQueueView] = useState<FleetQueueView>("queued");
+  const [queueView, setQueueView] = useState<FleetQueueView>(
+    searchParams.get("queue") === "recent" ? "recent" : "queued",
+  );
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
   const canSeeQueue = Boolean(user?.is_superuser || permittedPrinters.length);
   const queuePrinters = useMemo(
@@ -678,18 +681,15 @@ function liveStatus(printer: PrinterRead, row: FleetPrinterRow | undefined): Pri
   return isPrinterStatus(row?.status) ? row.status : printer.status;
 }
 
-function routingHold(printer: PrinterRead, row: FleetPrinterRow | undefined) {
-  if (row?.maintenance) return uiText("Maintenance");
-  if (row?.pending_operator_release) return uiText("Operator release required");
-  if (row?.drain_mode ?? printer.drain_mode) return uiText("Draining");
-  return null;
+function holdOf(printer: PrinterRead, row: FleetPrinterRow | undefined) {
+  return routingHold(row ?? { drain_mode: printer.drain_mode });
 }
 
 function isReady(printer: PrinterRead, row: FleetPrinterRow | undefined) {
   return (
     liveStatus(printer, row) === "ready" &&
     row?.current_job_id == null &&
-    routingHold(printer, row) === null
+    holdOf(printer, row) === null
   );
 }
 
@@ -700,7 +700,7 @@ function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) 
     status === "offline" ||
     status === "unknown" ||
     row?.failure_suspected === true ||
-    routingHold(printer, row) !== null
+    holdOf(printer, row) !== null
   );
 }
 
@@ -733,7 +733,7 @@ function FleetPrinterCard({
   const status = liveStatus(printer, row);
   const monitoring = isMonitoringOnly(printer);
   const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
-  const hold = routingHold(printer, row);
+  const hold = holdOf(printer, row);
   const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedFeeds(row).length === 0;
   const model = printer.model_name || printer.detected_model;
   const Heading = grouped ? "h3" : "h2";
@@ -856,8 +856,11 @@ function FleetPrinterCard({
               )}
               {printer.last_error && (
                 <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>
-                  {uiText("Connection issue: ")}
-                  {printer.last_error}
+                  {status === "offline"
+                    ? uiText(
+                        "Could not connect to the printer. Check its address and network connection, then retry.",
+                      )
+                    : `${uiText("Connection issue: ")}${printer.last_error}`}
                 </p>
               )}
             </div>

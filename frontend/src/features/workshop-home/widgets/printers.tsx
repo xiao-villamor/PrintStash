@@ -11,7 +11,7 @@ import { SpoolMark } from "@/features/printers/spool-mark";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
 import { upcomingStart } from "@/features/printers/start-schedule";
 import { useAuth } from "@/lib/auth-context";
-import { formatDuration, formatNumber } from "@/lib/format";
+import { formatMinutes, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import type { FleetSummary, PrinterStatus } from "@/types";
@@ -193,7 +193,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
               </span>
               {row.remaining_minutes != null && (
                 <span>
-                  {t("workshop.timeLeft", { value1: formatDuration(row.remaining_minutes * 60) })}
+                  {t("workshop.timeLeft", { value1: formatMinutes(row.remaining_minutes) })}
                 </span>
               )}
             </span>

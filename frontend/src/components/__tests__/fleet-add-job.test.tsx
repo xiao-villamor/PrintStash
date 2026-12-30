@@ -86,12 +86,28 @@ describe("Fleet Add to queue", () => {
   it("shows the selected printer's routing hold in dispatch details", async () => {
     setup({}, [aPrinter({ id: 8, name: "Workshop", status: "ready", drain_mode: true })]);
     expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
-      "Draining",
+      "No new jobs",
     );
     await userEvent.click(screen.getByRole("radio", { name: "Rush" }));
     expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
       "Rush",
     );
+  });
+
+  it.each([
+    ["is stopped", { drain_mode: true }],
+    ["cannot start prints", { start_block: "bambu_several_nozzles_unsupported" }],
+  ] as const)("does not start on a printer that %s", async (_why, stopped) => {
+    const app = setup({}, [
+      aPrinter({ id: 2, name: "Stopped", is_default: true, ...stopped }),
+      printer,
+    ]);
+    await selectRevision();
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+
+    const command = app.requestsWithMethod("POST").find(({ url }) => url.endsWith("/fleet/queue"));
+    expect(JSON.parse(command?.body ?? "{}")).toMatchObject({ printer_id: 8 });
   });
 
   it("keeps automatic routing free of printer observation reads", async () => {

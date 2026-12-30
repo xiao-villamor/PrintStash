@@ -2812,6 +2812,15 @@ describe("PrinterDetailPage", () => {
       expect(screen.queryByText("0%", { exact: true })).not.toBeInTheDocument();
     });
 
+    it("leaves out the material and fan cards when the printer reports neither", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, provider: "octoprint" }) });
+      await pushSnapshot({ print_stats: { state: "standby" }, fan: undefined });
+
+      expect(await screen.findByRole("region", { name: "Machine" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Material setup" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Part cooling fan" })).toBeNull();
+    });
+
     it("retargets the fan rotor from reported output", async () => {
       renderPrinter();
       await pushSnapshot({ fan: { speed: 0 } });
@@ -2976,9 +2985,9 @@ describe("PrinterDetailPage", () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "bambu_lan" }) });
       await pushSnapshot({ print_stats: { state: "printing", remaining_minutes: 37 } });
       const job = within(screen.getByRole("region", { name: "Current job" }));
-      expect(job.getByText("37 min")).toBeVisible();
+      expect(job.getByText("37m")).toBeVisible();
       await pushUpdate({ print_stats: { remaining_minutes: 0 } });
-      expect(job.getByText("0 min")).toBeVisible();
+      expect(job.getByText("0m")).toBeVisible();
       await pushUpdate({ print_stats: { state: "complete" } });
       expect(job.queryByText("Time remaining")).not.toBeInTheDocument();
     });
@@ -3245,6 +3254,47 @@ describe("PrinterDetailPage", () => {
           "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
         ),
       ).toBeVisible();
+    });
+
+    it("asks for the finished part before the next print", async () => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/jobs": json([
+            aPrintJob({
+              id: 5,
+              printer_id: 4,
+              state: "completed",
+              operator_gate_state: "pending",
+              finished_at: "2026-01-01T00:01:00Z",
+            }),
+          ]),
+        },
+      });
+      await pushSnapshot(READY);
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(
+        await current.findByText(/Remove the finished part and release the bed/),
+      ).toBeVisible();
+      expect(current.queryByText("Ready")).not.toBeInTheDocument();
+      expect(current.getByRole("link", { name: "Release the bed" })).toHaveAttribute(
+        "href",
+        "/printers?tab=queue&queue=recent",
+      );
+    });
+
+    it("says why the queue sends nothing to a stopped printer", async () => {
+      renderPrinter({
+        printer: aPrinter({
+          id: 4,
+          drain_mode: true,
+          drain_reason: "bambu_commands_unauthorized",
+        }),
+      });
+      await pushSnapshot(READY);
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(current.getByText(/Turn on LAN Only and Developer Mode/)).toBeVisible();
     });
 
     it("keeps Bambu job history readable for viewers", async () => {

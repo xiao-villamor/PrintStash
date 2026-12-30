@@ -31,6 +31,11 @@ export const formatBytes = (value: number | null | undefined) =>
   display.formatBytes(value, currentLocale());
 export const formatDuration = (value: number | null | undefined) =>
   display.formatDuration(value, currentLocale());
+/** An estimate in whole minutes, without seconds nobody measured. */
+export const formatMinutes = (minutes: number) =>
+  minutes >= 60
+    ? formatDuration(minutes * 60)
+    : formatNumber(minutes, { style: "unit", unit: "minute", unitDisplay: "narrow" });
 export const formatCardDuration = (value: number | null | undefined) =>
   display.formatDuration(value, currentLocale(), {
     hour: uiText("card.durationHour"),

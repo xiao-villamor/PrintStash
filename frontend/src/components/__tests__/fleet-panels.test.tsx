@@ -405,7 +405,7 @@ describe("FleetQueuePanel", () => {
     });
     const map = within(screen.getByRole("region", { name: "Farm routing" }));
     expect(map.getByText("42%")).toBeInTheDocument();
-    expect(map.getByText("3 min remaining")).toBeInTheDocument();
+    expect(map.getByText("3m left")).toBeInTheDocument();
     expect(map.getByText("Available capacity")).toBeVisible();
     expect(map.queryByText("AD5X")).toBeNull();
     expect(map.getByText(/^All groups · \d+ printers$/)).toBeInTheDocument();
@@ -413,9 +413,9 @@ describe("FleetQueuePanel", () => {
     const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
     expect(board.getByText("1 of 2 printing")).toBeVisible();
     expect(board.getByRole("progressbar")).toHaveValue(42);
-    expect(board.getByText("3 min remaining")).toBeVisible();
+    expect(board.getByText("3m left")).toBeVisible();
     expect(board.getByTitle("花盆.3mf")).toHaveTextContent("花盆.3mf");
-    expect(board.getByText("Operator release required")).toBeVisible();
+    expect(board.getByText("Remove the finished part")).toBeVisible();
     await userEvent.click(board.getByRole("button", { name: first.name }));
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
     expect(list.getByText("next.gcode")).toBeVisible();
@@ -456,10 +456,10 @@ describe("FleetQueuePanel", () => {
     });
     const map = within(screen.getByRole("region", { name: "Farm routing" }));
     expect(map.getByText("Awaiting progress")).toBeInTheDocument();
-    expect(map.getByText("0 min remaining")).toBeInTheDocument();
+    expect(map.getByText("0m left")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Table" }));
     const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
-    expect(board.getByText("0 min remaining")).toBeVisible();
+    expect(board.getByText("0m left")).toBeVisible();
     expect(board.queryByRole("progressbar")).toBeNull();
   });
 
@@ -605,6 +605,36 @@ describe("FleetQueuePanel", () => {
     });
   });
 
+  it("numbers the waiting jobs by their turn, and an edit keeps it", async () => {
+    updateJob.mockResolvedValue(makeJob());
+    renderQueuePanel({
+      jobs: [
+        makeJob({ id: 1, queue_position: 3, remote_filename: "first.gcode" }),
+        makeJob({ id: 2, queue_position: 14, remote_filename: "second.gcode" }),
+        makeJob({ id: 3, queue_position: 20, priority: "low", remote_filename: "spare.gcode" }),
+      ],
+    });
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getAllByText(/^Position/).map(({ textContent }) => textContent)).toEqual([
+      "Position 1",
+      "Position 2",
+      "Position 1 · low",
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit second.gcode" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByDisplayValue("2")).toBeVisible();
+    await userEvent.selectOptions(dialog.getByLabelText("Priority"), "rush");
+    await userEvent.click(dialog.getByRole("button", { name: "Save job" }));
+
+    await waitFor(() =>
+      expect(updateJob).toHaveBeenCalledWith(2, {
+        priority: "rush",
+        expected_updated_at: "2026-07-15T00:00:00Z",
+      }),
+    );
+  });
+
   it("moving a queued job down calls updateFleetJob with the new queue position", async () => {
     updateJob.mockResolvedValue(makeJob());
     renderQueuePanel({
@@ -641,6 +671,32 @@ describe("FleetQueuePanel", () => {
         expected_updated_at: "2026-07-15T00:00:00Z",
       }),
     );
+  });
+
+  it.each([
+    [
+      "cannot start prints",
+      { start_block: "bambu_several_nozzles_unsupported" },
+      /several nozzles/,
+    ],
+    ["is read-only", {}, "This printer does not take queued prints. Choose another one."],
+  ] as const)("names the printer of a job when it %s", async (_why, over, reason) => {
+    const taken = makePrinter({
+      id: 2,
+      name: "H2D",
+      capabilities: { ...makePrinter().capabilities, can_start: false, can_upload: false },
+      ...over,
+    });
+    renderQueuePanel({
+      printers: [makePrinter(), taken],
+      jobs: [makeJob({ printer_id: 2, routing_strategy: "manual" })],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("combobox", { name: "Printer" })).toHaveDisplayValue("H2D");
+    expect(dialog.getByText(reason)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Save job" })).toBeDisabled();
   });
 
   it("deleting a queued job confirms then calls deleteFleetJob", async () => {

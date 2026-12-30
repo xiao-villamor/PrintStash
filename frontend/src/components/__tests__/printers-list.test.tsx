@@ -900,7 +900,7 @@ describe("PrinterCard", () => {
     expect(screen.getByText("current.gcode")).toBeVisible();
     expect(screen.getByText("42%")).toBeVisible();
     expect(screen.getByText("next.gcode")).toBeVisible();
-    expect(screen.getByText("Operator release required")).toBeVisible();
+    expect(screen.getByText("Remove the finished part")).toBeVisible();
     expect(screen.getByText("PLA")).toBeVisible();
     const feeds = screen.getByRole("region", { name: "Filaments" });
     expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
@@ -1083,6 +1083,26 @@ describe("PrinterCard", () => {
 
     expect(screen.getAllByRole("article")).toHaveLength(2);
     expect(screen.queryByText("No filament reported")).not.toBeInTheDocument();
+  });
+
+  it("says in words that a printer does not answer", () => {
+    renderPrintersPage({
+      printers: [
+        makePrinter({
+          status: "offline",
+          last_error: "transport error: All connection attempts failed",
+        }),
+      ],
+    });
+
+    expect(screen.getByText(/Could not connect to the printer/)).toBeVisible();
+    expect(screen.queryByText(/transport error/)).not.toBeInTheDocument();
+  });
+
+  it("opens the finished prints a printer page links to", () => {
+    renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=queue&queue=recent" });
+
+    expect(screen.getByRole("button", { name: "Recent" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens a feed's details with a link to change its spool", async () => {

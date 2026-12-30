@@ -56,6 +56,7 @@ export const WaitingJobs = memo(function WaitingJobs({
       printerNames={printerNames}
       busy={busy}
       batchAction={startAction}
+      position={(index) => queue.indices[index] + 1}
       actions={(job, index) => {
         const laneIndex = queue.indices[index];
         const laneSize = queue.sizes[job.priority ?? "normal"];
@@ -146,6 +147,7 @@ export function QueueSection({
   busy,
   actions,
   batchAction,
+  position,
   focusRow,
 }: {
   title: string;
@@ -156,6 +158,8 @@ export function QueueSection({
   busy: number | null;
   actions?: (job: PrintJobRead, index: number) => React.ReactNode;
   batchAction?: (firstWaiting: PrintJobRead) => React.ReactNode;
+  /** The turn of each waiting job. Without it the jobs carry their number. */
+  position?: (index: number) => number;
   focusRow?: (element: HTMLDivElement | null) => void;
 }) {
   useUiLocale();
@@ -187,10 +191,10 @@ export function QueueSection({
               : ""}
           </strong>
           <small>
-            {job.state === "queued"
-              ? uiText("Position {value1}", { value1: String(job.queue_position) })
-              : "#" + job.id}{" "}
-            · {knownUiText(job.priority ?? "normal")}
+            {position
+              ? uiText("Position {value1}", { value1: String(position(index)) })
+              : "#" + job.id}
+            {job.priority && job.priority !== "normal" && ` · ${knownUiText(job.priority)}`}
             {job.plate_index != null && " · " + uiText("Sliced plate") + " " + job.plate_index}
           </small>
         </div>
@@ -204,9 +208,13 @@ export function QueueSection({
                 uiText("Printer {value1}", { value1: String(job.printer_id) }))
               : uiText("Unassigned")}
           </strong>
-          <small>
-            {knownUiText(job.routing_strategy)}
-            {job.target_group && " · " + job.target_group}
+          <small className="empty:hidden">
+            {[
+              job.routing_strategy !== "manual" && knownUiText(job.routing_strategy),
+              job.target_group,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </small>
         </div>
       </div>
@@ -223,7 +231,9 @@ export function QueueSection({
       >
         <strong>
           <i />
-          {hasUnknownOutcome(job) ? uiText("Print outcome unknown") : knownUiText(job.state)}
+          <span className="first-letter:uppercase">
+            {hasUnknownOutcome(job) ? uiText("Print outcome unknown") : knownUiText(job.state)}
+          </span>
         </strong>
         {job.state === "queued" && upcomingStart(job.scheduled_start_at) && (
           <small>{upcomingStart(job.scheduled_start_at)}</small>
@@ -237,7 +247,7 @@ export function QueueSection({
         {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
           <small>{uiText("Spool replaced")}</small>
         )}
-        {job.operator_gate_state === "pending" && <small>{uiText("release needed")}</small>}
+        {job.operator_gate_state === "pending" && <small>{uiText("printers.hold.part")}</small>}
         {["printing", "paused"].includes(job.state) && (
           <div className="queue-register-progress">
             <progress aria-label={uiText("Progress")} max={1} value={job.progress} />

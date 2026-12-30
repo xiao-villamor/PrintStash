@@ -797,6 +797,11 @@ export function PrinterRecentRuns({
                     {dateValue(job.finished_at, "short")}
                     {elapsed !== null && ` · ${formatDuration(elapsed)}`}
                   </div>
+                  {job.state === "failed" && job.error && (
+                    <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">
+                      {printErrorText(job.error)}
+                    </p>
+                  )}
                   {job.production_cost && <PrintJobCost cost={job.production_cost} />}
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <PrintPhoto photo={finishPhotoOf(job, printerId, title)} />

@@ -3,7 +3,7 @@ import type { QueueEditDraft } from "@/components/fleet-queue-draft";
 import { Input, inputClasses } from "@/components/ui/input";
 import { QueueStartField } from "@/features/printers/start-field";
 import type { StartSchedule } from "@/features/printers/start-schedule";
-import { uiText } from "@/lib/locale";
+import { knownUiText, uiText } from "@/lib/locale";
 import { queueHoldLabel } from "@/lib/queue-holds";
 import type {
   CompatibilityPolicy,
@@ -29,6 +29,7 @@ export function QueueEditForm({
   job,
   draft,
   destinations,
+  assigned,
   feedFields,
   start,
   startChanged,
@@ -37,11 +38,16 @@ export function QueueEditForm({
   job: PrintJobRead;
   draft: QueueEditDraft;
   destinations: PrinterRead[];
+  /** The printer the job is on, which may not take queued prints. */
+  assigned: PrinterRead | undefined;
   feedFields: ReactNode;
   start: StartSchedule;
   startChanged: boolean;
   onChange: (draft: QueueEditDraft) => void;
 }) {
+  const unavailable = destinations.some((printer) => printer.id === assigned?.id)
+    ? undefined
+    : assigned;
   return (
     <div className="space-y-5">
       <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-4 bg-plate p-4 text-field">
@@ -75,12 +81,24 @@ export function QueueEditForm({
               onChange={(event) => onChange({ ...draft, printerId: event.target.value })}
             >
               <option value="">{uiText("Choose printer")}</option>
+              {unavailable && (
+                <option value={unavailable.id} disabled>
+                  {unavailable.name}
+                </option>
+              )}
               {destinations.map((printer) => (
                 <option key={printer.id} value={printer.id}>
                   {printer.name}
                 </option>
               ))}
             </select>
+            {draft.printerId === String(unavailable?.id) && (
+              <span className="block font-normal text-muted-foreground">
+                {unavailable?.start_block
+                  ? knownUiText(unavailable.start_block)
+                  : uiText("queue.printerTakesNoJobs")}
+              </span>
+            )}
           </label>
         )}
         <label className="block space-y-2 text-field font-medium">

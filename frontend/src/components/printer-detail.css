@@ -74,6 +74,10 @@
   border-top: 1px solid var(--border);
 }
 
+.printer-desk-heading + .printer-machine-facts > :first-child {
+  border-top: 0;
+}
+
 .printer-machine-facts dd {
   min-width: 0;
   overflow-wrap: anywhere;
