@@ -33,5 +33,13 @@
   "card.download": "{name} をダウンロード",
   "card.delete": "{name} を削除",
   "card.deleteTitle": "このファイルをプリンターから削除しますか？",
-  "card.deleteBody": "{name} をメモリーカードから削除します。この操作は元に戻せません。"
+  "card.deleteBody": "{name} をメモリーカードから削除します。この操作は元に戻せません。",
+  "video.title": "タイムラプス",
+  "video.hint": "メモリーカードから完成した動画を選択してください。最大 512 MiB のコピーを保存します。",
+  "video.save": "添付",
+  "video.saving": "コピーを保存中…",
+  "video.error": "保存できませんでした。録画が完了し、まだ添付されていないことを確認してください。",
+  "video.choose": "別の動画を選択",
+  "video.remove": "コピーを削除",
+  "video.confirm": "PrintStash のコピーのみを削除します。プリンターの元の動画は残ります。"
 }

@@ -1529,6 +1529,17 @@ only prints and videos directly in it, at most 1,000. It never opens another fol
 Prints outside `/cache` can be downloaded and deleted, not started. A deletion
 needs a confirmation. It is refused if the file changed after you saw the list.
 
+**Save a timelapse.** In the printer’s history, select a completed run and open
+**Timelapse**. Check the run number and time. Download a candidate to inspect
+it if needed, then choose **Attach**. Printer administrators can save one MP4
+or AVI up to 512 MiB per run. Wait for the recording to finish first. A changed
+file or interrupted transfer requires a new selection.
+
+Open **Timelapse** again to download the saved copy even without the card.
+Only printer administrators can access it. **Remove copy** lets you correct a
+selection and leaves the original on the card. Otherwise the copy stays until
+the print is permanently deleted. Attaching a video never starts recording.
+
 H2, P2S and X2D printers can store files in their internal memory. PrintStash
 reads only what the printer offers over FTPS, so those files may not appear.
 

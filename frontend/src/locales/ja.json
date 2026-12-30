@@ -9508,6 +9508,7 @@
   "ready.openList": "一覧をすべて開く",
   "workshop.widget.ready_to_print": "すぐに印刷可能",
   "workshop.about.ready_to_print": "空いているプリンターが、セット中のフィラメントで今すぐ印刷できるモデルです。",
+  "Save print timelapse": "タイムラプスを保存",
   "Photos of finished prints": "完了したプリントの写真",
   "Print photos": "プリントの写真",
   "Photo when a print ends": "プリント終了時に撮影",

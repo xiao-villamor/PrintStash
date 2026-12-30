@@ -59,6 +59,7 @@ def definitions() -> list[JobDefinition]:
         finish_photos,
         print_photos,
         slicer_queue,
+        timelapses,
     )
     from app.modules.printing import jobs as printing_jobs
     from app.modules.printing.discovery import jobs as discovery_jobs
@@ -114,6 +115,7 @@ def definitions() -> list[JobDefinition]:
         *failure_alert_jobs.definitions(),
         attempt_backfill.definition(),
         finish_photos.definition(),
+        timelapses.definition(),
         estimated_consumption.definition(),
         *identity_jobs.definitions(),
         *sharing_jobs.definitions(),

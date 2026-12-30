@@ -37,7 +37,7 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
-import { PrinterFileDownload } from "@/features/printers/bambu";
+import { PrinterFileDownload, PrintTimelapse } from "@/features/printers/bambu";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
 import {
   finishPhotoOf,
@@ -1109,6 +1109,17 @@ export function PrinterJobHistory({
                 ]}
               />
               <div className="printer-explorer-actions">
+                {printer.provider === "bambu_lan" &&
+                  printer.access.can_admin &&
+                  selected.job.state === "completed" && (
+                    <PrintTimelapse
+                      key={selected.job.id}
+                      printerId={printer.id}
+                      jobId={selected.job.id}
+                      filename={selected.title}
+                      date={dateValue(selected.job.finished_at)}
+                    />
+                  )}
                 <AttemptHistoryAction jobId={selected.job.id} />
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />

@@ -682,7 +682,13 @@ def prepare_purge_deletions(
             resource_id=resource_id,
             allow_unverified=confirm_storage_risk
             and (
-                kind not in {"multipart_model_cover", "model_cover", "print_photo"}
+                kind
+                not in {
+                    "multipart_model_cover",
+                    "model_cover",
+                    "print_photo",
+                    "print_timelapse",
+                }
                 or backend.capabilities.tier is not StorageTier.VERIFIED
             ),
         )

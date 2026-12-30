@@ -33,5 +33,13 @@
   "card.download": "Descargar {name}",
   "card.delete": "Eliminar {name}",
   "card.deleteTitle": "¿Eliminar este archivo de la impresora?",
-  "card.deleteBody": "{name} se eliminará de la tarjeta de memoria. No se puede deshacer."
+  "card.deleteBody": "{name} se eliminará de la tarjeta de memoria. No se puede deshacer.",
+  "video.title": "Vídeo time-lapse",
+  "video.hint": "Elige un vídeo terminado de la tarjeta. PrintStash guarda una copia de hasta 512 MiB.",
+  "video.save": "Adjuntar",
+  "video.saving": "Guardando una copia…",
+  "video.error": "No se pudo guardar el vídeo. Comprueba que esté completo y que no se haya adjuntado ya.",
+  "video.choose": "Elegir otro vídeo",
+  "video.remove": "Eliminar copia",
+  "video.confirm": "Solo se eliminará la copia de PrintStash. El original seguirá en la impresora."
 }

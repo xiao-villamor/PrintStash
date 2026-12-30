@@ -374,6 +374,7 @@ class JobKind(StrEnum):
     PRINTING_BACKFILL = "printing.backfill"
     PRINTING_DISCOVER = "printing.discover"
     PRINTING_FINISH_PHOTO = "printing.finish_photo"
+    PRINTING_TIMELAPSE = "printing.timelapse"
     PRINTING_SPOOL_ESTIMATE = "printing.spool_estimate"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"

@@ -45,6 +45,7 @@ from app.api.v1 import (
     print_photos,
     print_requests,
     print_reviews,
+    print_timelapses,
     printer_cameras,
     printer_card,
     printer_config_files,
@@ -117,6 +118,7 @@ api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
 api_router.include_router(printer_cameras.router)
 api_router.include_router(print_photos.router)
+api_router.include_router(print_timelapses.router)
 api_router.include_router(print_reviews.router)
 api_router.include_router(energy.router)
 api_router.include_router(energy_alerts.router)
