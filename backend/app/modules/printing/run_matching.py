@@ -298,7 +298,9 @@ def _belongs_to_older_run(job: PrintJob, report: RunReport) -> bool:
         return False
     age = report.age_for(job)
     if age is RunAge.UNKNOWN and job.state is PrintJobState.UPLOADING:
-        return not report.active and job.last_run_before_start is not None
+        return not report.active and (
+            job.start_requested_at is None or job.last_run_before_start is not None
+        )
     return age.another or (
         age is RunAge.LOOKS_PREVIOUS
         and (job.state is PrintJobState.UPLOADING or not report.active)

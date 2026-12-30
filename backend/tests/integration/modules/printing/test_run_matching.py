@@ -194,6 +194,20 @@ class TestEveryProvider:
 
         assert matched == job_id
 
+    def test_an_upload_does_not_take_the_result_of_the_print_before(
+        self, hub: PrinterHub, reprinted, waiting, provider: PrinterProvider
+    ) -> None:
+        printer_id = reprinted(provider)
+        job_id = waiting(printer_id, state=PrintJobState.UPLOADING, started_at=None)
+        before = _states(printer_id)
+
+        matched = _report(
+            hub, printer_id, "complete", **IDENTITIES[provider](EARLIER_PRINTS - 1)
+        )
+
+        assert matched != job_id
+        assert _states(printer_id) == before
+
     @pytest.mark.parametrize(
         "fields",
         [
