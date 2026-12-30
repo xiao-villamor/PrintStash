@@ -347,6 +347,27 @@ describe("SharePage", () => {
   });
 
   describe("a share with no mesh", () => {
+    it("shows the shared revision status in the visitor’s language", async () => {
+      renderShare({
+        locale: "es",
+        routes: {
+          "GET /api/v1/share/abc123": json(
+            sharedModel({
+              files: [
+                publicFile({
+                  file_type: "gcode",
+                  original_filename: "part.gcode",
+                  revision_status: "needs_test",
+                }),
+              ],
+            }),
+          ),
+        },
+      });
+
+      expect(await screen.findByText("Pendiente de prueba")).toBeVisible();
+    });
+
     it("says so rather than showing an empty viewer", async () => {
       // The recipient did not choose what was in it; an unexplained blank looks
       // like a failure rather than like a G-code-only share.

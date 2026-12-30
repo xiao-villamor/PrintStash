@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { MarkdownView } from "@/components/markdown-view";
 import { translate } from "@/lib/locale";
-import { revisionStatusLabel } from "@/components/model-detail/presentation";
+import { revisionStatusLabel } from "@/lib/revision-status";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 
