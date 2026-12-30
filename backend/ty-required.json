@@ -361,6 +361,7 @@
     "app/modules/printing/message_log.py",
     "app/modules/printing/octoprint_keys.py",
     "app/modules/printing/print_candidates.py",
+    "app/modules/printing/print_notices.py",
     "app/modules/printing/print_readiness.py",
     "app/modules/printing/printer_faults.py",
     "app/modules/printing/printer_files.py",

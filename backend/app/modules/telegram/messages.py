@@ -209,6 +209,8 @@ def _offers(
 def _title(delivery: NotificationDelivery, context: dict[str, object]) -> str:
     if delivery.event_type is NotificationEventType.PRINTER_NEEDS_YOU:
         return f"title.{PrinterNeed(context['need']).value}"
+    if context.get("outcome_unknown") is True:
+        return "title.outcome_unknown"
     return f"title.{delivery.event_type.value}"
 
 
@@ -251,7 +253,8 @@ def _facts(
     ]
     if any(measured):
         lines.append(" · ".join(part for part in measured if part))
-    lines += _why(locale, context.get("error"))
+    if not context.get("fault_code"):
+        lines += _why(locale, context.get("error"))
     summary = context.get("summary")
     if isinstance(summary, dict):
         counts = {key: summary.get(key, 0) for key in ("new", "worsened", "resolved")}

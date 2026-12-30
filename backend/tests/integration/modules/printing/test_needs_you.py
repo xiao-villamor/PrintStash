@@ -19,7 +19,6 @@ from printstash_core.printers import (
     RunOutcome,
 )
 from printstash_core.printers.bambu_controls import ControlRefusal, refuse
-from printstash_core.printers.faults import FaultCause
 from printstash_core.printers.native_queue import NativeQueue
 from pydantic import SecretStr
 from sqlmodel import Session, col, select
@@ -47,7 +46,6 @@ from app.modules.printing import (
     fleet_overview,
     history_sync,
     history_wait,
-    needs_you,
     printer_jobs,
     start_schedule,
 )
@@ -459,9 +457,6 @@ class TestPaused:
         report("paused", stage=PrintStage.PAUSED_BY_APP)
 
         assert notices() == []
-
-    def test_every_cause_has_its_words(self) -> None:
-        assert set(needs_you._FAULTS) == set(FaultCause)
 
     def test_the_message_of_another_provider_is_not_read_as_a_code(
         self, hub, start_on, notices

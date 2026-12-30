@@ -1,6 +1,7 @@
 {
   "title.print_completed": "印刷完了",
   "title.print_failed": "印刷失敗",
+  "title.outcome_unknown": "プリント結果不明",
   "title.print_cancelled": "印刷中止",
   "title.print_failure_suspected": "印刷が失敗している可能性があります",
   "title.printer_offline": "プリンターがオフラインです",
