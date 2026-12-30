@@ -631,14 +631,10 @@
   "Awaiting progress": "Awaiting progress",
   "Available capacity": "Available capacity",
   "{count} queued": "{count} queued",
-  "Manual assignment": "Manual assignment",
-  "Queue input": "Queue input",
   "No queued jobs": "No queued jobs",
   "Add a saved Revision": "Add a saved Revision",
   "Farm dispatcher": "Farm dispatcher",
   "Waiting for queued work": "Waiting for queued work",
-  "Queued job": "Queued job",
-  "Routing rule": "Routing rule",
   "Canvas controls": "Canvas controls",
   "Fit map": "Fit map",
   "Previous": "Previous",
@@ -9690,5 +9686,12 @@
   "queue.groupHint": "The least busy printer takes the print.",
   "queue.chooseModelPlaceholder": "Choose a model",
   "queue.chooseModel": "Choose a model to continue.",
-  "queue.copiesOneSpool": "Copies share one spool. Choose one copy to use a spool per tool."
+  "queue.copiesOneSpool": "Copies share one spool. Choose one copy to use a spool per tool.",
+  "queue.firstInLine": "First in line",
+  "queue.waitingFor": "Waiting for {printer}",
+  "queue.printerAway": "Offline. Prints when it is back",
+  "queue.printerBusy": "Another print is running",
+  "queue.goesTo": "Goes to {printer}",
+  "queue.waitsTurn": "Waits for its turn",
+  "queue.chosenByHand": "Chosen by hand"
 }

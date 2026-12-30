@@ -14,7 +14,7 @@
 
 import { anEditingBase } from "@/test-support/factories";
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,6 +105,7 @@ function makeJob(overrides: Partial<PrintJobRead> = {}): PrintJobRead {
     file_id: 10,
     model_id: 1,
     display_name: overrides.remote_filename ?? "bracket.gcode",
+    model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
     progress: 0,
@@ -150,6 +151,31 @@ function makeSummary(overrides: Partial<FleetSummary> = {}): FleetSummary {
     maintenance_printers: 0,
     attention_jobs: 0,
     printers: [],
+    ...overrides,
+  };
+}
+
+function makeRow(
+  overrides: Partial<FleetSummary["printers"][number]> = {},
+): FleetSummary["printers"][number] {
+  return {
+    printer_id: 1,
+    name: "Voron 2.4",
+    group: null,
+    status: "ready",
+    progress: null,
+    loaded_slots: [],
+    nozzle_diameter_mm: null,
+    current_job_id: null,
+    current_job_name: null,
+    current_priority: null,
+    next_job_id: null,
+    next_job_name: null,
+    next_priority: null,
+    drain_mode: false,
+    maintenance: false,
+    pending_operator_release: false,
+    failure_suspected: false,
     ...overrides,
   };
 }
@@ -429,6 +455,58 @@ describe("FleetQueuePanel", () => {
     expect(screen.queryByText(/vault-f5/)).toBeNull();
   });
 
+  it("names the jobs by their Model on the map, in the table and in the list", async () => {
+    const waiting = makeJob({
+      id: 6,
+      model_name: "Tool tray",
+      display_name: "tray_0.2mm_PLA.gcode",
+      printer_id: 1,
+    });
+    renderQueuePanel({
+      jobs: [waiting],
+      summary: makeSummary({
+        printers: [makeRow({ next_job_id: 6, next_job_name: "tray_0.2mm_PLA.gcode" })],
+      }),
+    });
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText("Tool tray")).toBeVisible();
+    expect(list.getByText("First in line")).toBeVisible();
+    const map = within(screen.getByRole("region", { name: "Farm routing" }));
+    expect(await map.findByText("Tool tray")).toBeInTheDocument();
+    expect(map.getByText("Goes to Voron 2.4")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Table" }));
+
+    const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
+    expect(board.getByText("Tool tray")).toBeVisible();
+    expect(screen.queryByText("tray_0.2mm_PLA.gcode")).toBeNull();
+  });
+
+  it("adds the file when two files of one Model wait", () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({ id: 1, file_id: 10, model_name: "Tool tray", display_name: "left.gcode" }),
+        makeJob({ id: 2, file_id: 11, model_name: "Tool tray", display_name: "right.gcode" }),
+      ],
+    });
+
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText("First in line · left.gcode")).toBeVisible();
+    expect(list.getByText("Position 2 · right.gcode")).toBeVisible();
+  });
+
+  it("opens in the view chosen last", async () => {
+    const summary = makeSummary({ printers: [makeRow()] });
+    renderQueuePanel({ summary });
+    expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Table" }));
+    cleanup();
+
+    renderQueuePanel({ summary });
+
+    expect(screen.getByRole("button", { name: "Table" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("switches the visible queue scope", async () => {
     renderQueuePanel({
       jobs: [
@@ -455,9 +533,9 @@ describe("FleetQueuePanel", () => {
   });
 
   it.each([
-    ["offline", "Waiting for the printer to come back online"],
-    ["printing", "Waiting for the current print to end"],
-    ["error", "Waiting for the printer to accept work"],
+    ["offline", ["Waiting for Voron 2.4", "Offline. Prints when it is back"]],
+    ["printing", ["Waiting for Voron 2.4", "Another print is running"]],
+    ["error", ["queued", "Waiting for the printer to accept work"]],
   ] as const)("says what a job waits for when its printer is %s", (status, words) => {
     const printer = makePrinter({ status });
     renderQueuePanel({
@@ -466,7 +544,7 @@ describe("FleetQueuePanel", () => {
     });
 
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
-    expect(list.getByText(words)).toBeVisible();
+    for (const text of words) expect(list.getByText(text)).toBeVisible();
   });
 
   it("clears an empty printer filter from the queue", async () => {
@@ -581,8 +659,9 @@ describe("FleetQueuePanel", () => {
       ],
     });
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
-    expect(list.getAllByText(/^Position/).map(({ textContent }) => textContent)).toEqual([
-      "Position 1",
+    const places = list.getAllByText(/^(First in line|Position)/);
+    expect(places.map(({ textContent }) => textContent)).toEqual([
+      "First in line",
       "Position 2",
       "Position 1 · low",
     ]);

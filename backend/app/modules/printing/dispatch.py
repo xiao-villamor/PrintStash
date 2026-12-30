@@ -621,6 +621,7 @@ def dispatch_receipt(
     file = job_names.job_files(session, reader, [job]).get(job.file_id)
     return PrintJobRead(
         display_name=job_names.display_name(job, file),
+        model_name=file.model_name if file is not None else None,
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(

@@ -55,7 +55,8 @@
 - **Printer cards.** All have the same size and three parts: name, job and a foot with filaments, power and camera. Each state has its color. A printer that cannot be reached says so where its job was, with when it last answered and a button to check the connection.
 - **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
 - **Klipper dashboard.** Its panels line up and fit on one screen. **Pause** and **Cancel print…** sit at opposite ends, a material preset is marked only when the printer uses its temperatures, and during a print only `M600` can be chosen among the macros.
-- **Forms.** Every field name has the same size and the same distance to its box.
+- **Forms.** Every field name has the same size and the same distance to its box, and text fields and lists share one fill and one edge in the whole app.
+- **Queue map.** Names stay at reading size however many printers you have, each print goes by its Model, and a waiting one says which printer it waits for and why. The queue opens in the view you chose last, map or table.
 - **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.
 - **Insights.** Each printer opens with what is wrong and what to do. Its findings are grouped by what they are compared with, and pressing one shows its prints day by day.
 - **Cost reports.** Summary, prints, trends and records sit in one row with lots, shipments and expenses, without opening and going back.

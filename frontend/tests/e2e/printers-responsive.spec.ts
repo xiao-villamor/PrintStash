@@ -228,7 +228,7 @@ test.describe("Fleet navigation", () => {
     expect((await map.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await map.click();
     const fit = routing.getByRole("button", { name: "Fit map" });
-    const destination = routing.getByRole("button", { name: new RegExp("Printing " + name) });
+    const destination = routing.locator('[data-id="printer-3"]').getByRole("button", { name });
     await expect(destination).toBeVisible();
     const label = destination.getByText(name, { exact: true });
     const typeSize = () =>

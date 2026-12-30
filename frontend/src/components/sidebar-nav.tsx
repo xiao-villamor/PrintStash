@@ -8,7 +8,7 @@ import {
   Inbox,
   Keyboard,
   LogIn,
-  MessageSquareText,
+  ClipboardList,
   Search,
   FileSliders,
   Trash2,
@@ -67,7 +67,7 @@ const requestsItem: NavItem = {
   id: "requests",
   href: "/requests",
   labelKey: "requests.title",
-  icon: MessageSquareText,
+  icon: ClipboardList,
 };
 
 const utilityItems: NavItem[] = [

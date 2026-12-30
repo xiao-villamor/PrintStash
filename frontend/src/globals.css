@@ -228,7 +228,8 @@
     --card-foreground: var(--foreground);
     --popover-foreground: var(--foreground);
     --accent-foreground: var(--foreground);
-    --field-surface: var(--card);
+    --field-surface: var(--muted);
+    --field-edge: var(--border-strong);
     --primary-soft: color-mix(in srgb, var(--ring) 40%, transparent);
     --chart-5: var(--destructive);
     --scene-overlay: var(--chart-1);
@@ -495,11 +496,11 @@
   }
 }
 
-/* Choice fields share a neutral trigger regardless of how their options open. */
+/* Choice fields share the fill and edge of text fields however their options open. */
 :is(select:not([multiple], [size]), .dropdown-field) {
-  border: 1px solid transparent;
+  border: 1px solid var(--field-edge);
   border-radius: var(--radius);
-  background-color: var(--surface-container-high);
+  background-color: var(--field-surface);
   box-shadow: none;
 }
 
@@ -508,7 +509,7 @@
     :open,
     [aria-expanded="true"]
   ) {
-  background-color: var(--surface-container-highest);
+  background-color: var(--accent);
 }
 
 :is(select:not([multiple], [size]), .dropdown-field):focus:not(:focus-visible) {
@@ -524,15 +525,6 @@
 
 :is(select:not([multiple], [size]), .dropdown-field)[aria-invalid="true"] {
   border-color: var(--destructive);
-}
-
-.matched-fields {
-  --field-surface: var(--surface-container-high);
-  --input: var(--border-strong);
-}
-
-.matched-fields .dropdown-field {
-  border-color: var(--input);
 }
 
 @layer components {

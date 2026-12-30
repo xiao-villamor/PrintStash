@@ -1387,6 +1387,7 @@ def list_jobs(
         PrintJobRead(
             **outcomes[stored_id(j)],
             display_name=job_names.display_name(j, file),
+            model_name=file.model_name if file is not None else None,
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
                 for row in assignments.get(stored_id(j), [])

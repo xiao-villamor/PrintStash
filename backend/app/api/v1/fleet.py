@@ -145,6 +145,7 @@ def _job_item(
 ) -> PrintJobRead:
     return PrintJobRead(
         display_name=job_names.display_name(job, file),
+        model_name=file.model_name if file is not None else None,
         progress=progress,
         stock_held=stock_held,
         review=review["review"] if review is not None else None,

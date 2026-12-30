@@ -619,14 +619,10 @@
   "Awaiting progress": "進捗を待っています",
   "Available capacity": "空き容量",
   "{count} queued": "キューに{count}件",
-  "Manual assignment": "手動割り当て",
-  "Queue input": "キュー入力",
   "No queued jobs": "キューにジョブはありません",
   "Add a saved Revision": "保存済みリビジョンを追加",
   "Farm dispatcher": "プリンター群ディスパッチャー",
   "Waiting for queued work": "キュー内のジョブを待っています",
-  "Queued job": "キュー内のジョブ",
-  "Routing rule": "振り分けルール",
   "Canvas controls": "キャンバス操作",
   "Fit map": "マップに合わせる",
   "Previous": "前へ",
@@ -9570,5 +9566,12 @@
   "queue.groupHint": "最も空いているプリンターが印刷します。",
   "queue.chooseModelPlaceholder": "モデルを選択",
   "queue.chooseModel": "続けるにはモデルを選択してください。",
-  "queue.copiesOneSpool": "複数部では 1 つのスプールを共有します。ツールごとにスプールを使うには 1 部にしてください。"
+  "queue.copiesOneSpool": "複数部では 1 つのスプールを共有します。ツールごとにスプールを使うには 1 部にしてください。",
+  "queue.firstInLine": "次にプリント",
+  "queue.waitingFor": "{printer}を待っています",
+  "queue.printerAway": "オフライン。復帰後にプリントします",
+  "queue.printerBusy": "別のプリントを実行中です",
+  "queue.goesTo": "{printer}でプリントします",
+  "queue.waitsTurn": "順番を待っています",
+  "queue.chosenByHand": "手動で選択"
 }

@@ -32550,6 +32550,18 @@
             "title": "Model Id",
             "type": "integer"
           },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Model of the printed file; null when the reader cannot see it.",
+            "title": "Model Name"
+          },
           "operator_decided_at": {
             "anyOf": [
               {
@@ -32779,6 +32791,7 @@
           "file_id",
           "model_id",
           "display_name",
+          "model_name",
           "remote_filename",
           "state",
           "progress",

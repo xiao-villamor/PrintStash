@@ -217,7 +217,7 @@ export function LibrarySearch({
       }}
     >
       <form
-        className={`@container/search-field flex h-9 min-w-0 items-center gap-1 rounded-md border border-input bg-field-surface px-1.5 hover:border-border-strong focus-within:border-muted-foreground ${sidebar ? "w-full shrink-0" : "flex-1"}`}
+        className={`@container/search-field flex h-9 min-w-0 items-center gap-1 rounded-md border border-field-edge bg-field-surface px-1.5 hover:border-input focus-within:border-muted-foreground ${sidebar ? "w-full shrink-0" : "flex-1"}`}
         role="search"
         onSubmit={(event) => {
           event.preventDefault();

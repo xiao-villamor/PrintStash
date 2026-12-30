@@ -10,6 +10,7 @@ module.exports = {
         plate: "var(--plate)",
         input: "var(--input)",
         "field-surface": "var(--field-surface)",
+        "field-edge": "var(--field-edge)",
         ring: "var(--ring)",
         background: "var(--background)",
         foreground: "var(--foreground)",

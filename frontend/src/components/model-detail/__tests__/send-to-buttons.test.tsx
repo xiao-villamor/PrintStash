@@ -82,6 +82,7 @@ const queuedJob: PrintJobRead = {
   file_id: 42,
   model_id: 1,
   display_name: "cube.gcode",
+  model_name: null,
   remote_filename: "cube.gcode",
   state: "queued",
   progress: 0,

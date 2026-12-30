@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from itertools import batched
 from pathlib import PurePosixPath
 
-from sqlalchemy import NotNullable
-from sqlmodel import Session, col, select
+from sqlalchemy import NotNullable, select
+from sqlmodel import Session, col
 
 from app.db.models import CollectionRole, File, FileType, Model, PrintJob, User
 from app.modules.identity import rbac
@@ -27,10 +27,11 @@ from app.modules.printing.revision_names import (
 
 @dataclass(frozen=True, slots=True)
 class JobFile:
-    """The file behind a job; ``name`` is None when the reader may not see it."""
+    """The file behind a job; both names are None when the reader may not see it."""
 
     file_type: FileType
     name: str | None
+    model_name: str | None
 
 
 def job_files(
@@ -39,11 +40,12 @@ def job_files(
     """The file of every job, read in bounded batches. No *reader* sees them all."""
     found: dict[int, JobFile] = {}
     for ids in batched({job.file_id for job in jobs}, 500, strict=False):
-        rows = session.exec(
+        rows = session.execute(
             select(
                 NotNullable(col(File.id)),
                 col(File.file_type),
                 col(File.original_filename),
+                col(Model.name),
                 col(Model.collection_id),
             )
             .join(Model, col(Model.id) == col(File.model_id))
@@ -56,11 +58,15 @@ def job_files(
             if reader is not None
             else {}
         )
-        for file_id, file_type, name, collection_id in rows:
+        for file_id, file_type, name, model_name, collection_id in rows:
             readable = reader is None or rbac.role_allows(
                 roles[collection_id], CollectionRole.VIEW
             )
-            found[file_id] = JobFile(file_type, name if readable else None)
+            found[file_id] = (
+                JobFile(file_type, name, model_name)
+                if readable
+                else JobFile(file_type, None, None)
+            )
     return found
 
 

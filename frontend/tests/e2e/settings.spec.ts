@@ -270,7 +270,7 @@ test.describe("settings route", () => {
         .evaluate((element) => element.scrollIntoView({ block: "center" }));
       await page.screenshot({ path: testInfo.outputPath(`appearance-${theme}.png`) });
       for (const dropdown of dropdowns) {
-        await checkFill(dropdown, "--surface-container-high");
+        await checkFill(dropdown);
       }
 
       await page.goto("/settings?section=sso");

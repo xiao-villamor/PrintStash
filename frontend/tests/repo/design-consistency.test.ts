@@ -72,6 +72,30 @@ describe("design consistency", () => {
     expect(offenders(/text-\[13px\]/)).toEqual([]);
   });
 
+  it("gives every field the same fill and edge", () => {
+    const files = [".tsx", ".ts", ".css"].flatMap((extension) => [
+      ...sourceFiles(root, extension),
+      ...sourceFiles(uiPackage, extension),
+    ]);
+    const fields = files.flatMap((file) =>
+      fs
+        .readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => line.includes("bg-field-surface"))
+        .map((line) => ({
+          file: path.relative(root, file),
+          edge: line.includes("border-field-edge"),
+        })),
+    );
+    expect(fields.length).toBeGreaterThan(10);
+    expect(fields.filter(({ edge }) => !edge)).toEqual([]);
+
+    const globals = fs.readFileSync(path.resolve(root, "globals.css"), "utf8");
+    const dropdown = /\.dropdown-field\)\s*\{[^}]*\}/.exec(globals)?.[0];
+    expect(dropdown).toContain("background-color: var(--field-surface)");
+    expect(dropdown).toContain("border: 1px solid var(--field-edge)");
+  });
+
   it("uses named z-index layers or local stacking (z-10/z-20), not ad hoc values", () => {
     expect(offenders(/\bz-(30|40|50|60|\[\d+\])\b/)).toEqual([]);
   });
@@ -483,6 +507,14 @@ describe("design consistency", () => {
         const text = rgb(css, "--muted-foreground");
         expect(ratio(text, rgb(css, "--accent"))).toBeGreaterThanOrEqual(4.5);
         expect(ratio(text, rgb(css, "--background"))).toBeGreaterThanOrEqual(4.5);
+      });
+
+      it(`keeps a field and its hint apart from the panel in the ${name} theme`, () => {
+        const fill = rgb(css, "--field-surface");
+        expect(fill).not.toEqual(rgb(css, "--card"));
+        expect(fill).not.toEqual(rgb(css, "--background"));
+        expect(ratio(rgb(css, "--foreground"), fill)).toBeGreaterThanOrEqual(7);
+        expect(ratio(rgb(css, "--muted-foreground"), fill)).toBeGreaterThanOrEqual(4.5);
       });
 
       it(`keeps primary-coloured text readable in the ${name} theme`, () => {

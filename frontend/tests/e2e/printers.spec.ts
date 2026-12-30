@@ -81,6 +81,10 @@ async function serveRoutedFarm(page: Page) {
   return farm;
 }
 
+/** A station of the map. The inspector lists the printers again beside it. */
+const station = (page: Page, name: RegExp) =>
+  page.locator(".react-flow__node").getByRole("button", { name });
+
 type FleetRow = FleetSummary["printers"][number];
 
 function aFleetRow(printer: PrinterRead, override?: Partial<FleetRow>): FleetRow {
@@ -654,7 +658,7 @@ test.describe("printer routes", () => {
     const toggle = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    const node = page.getByRole("button", { name: /Error ender/ });
+    const node = station(page, /ender Error/);
     await expect(node).toBeVisible();
     const error = node.getByText("Error", { exact: true });
     const destructive = await error.evaluate((element) => {
@@ -803,12 +807,12 @@ test.describe("printer routes", () => {
         '.routing-link-printing[data-id="dispatcher:printer-3"] .react-flow__edge-path',
       );
       await expect(waiting).toBeVisible();
-      await expect(page.getByRole("button", { name: /Ready ender/ })).toBeVisible();
+      await expect(station(page, /ender Ready/)).toBeVisible();
       await expect(liveRoute).toHaveCount(0);
       expect((await printingMark(machine)).drawn).toBe(false);
 
       farm.status = "printing";
-      await expect(page.getByRole("button", { name: /Printing ender/ })).toBeVisible();
+      await expect(station(page, /ender Printing/)).toBeVisible();
       await expect(waiting).toBeVisible();
       await expect(machine.getByRole("progressbar", { name: "Progress" })).toHaveJSProperty(
         "value",
@@ -881,7 +885,7 @@ test.describe("printer routes", () => {
     await expect(page.locator(".routing-link-printing")).toHaveCount(2);
 
     farm.status = "paused";
-    await expect(page.getByRole("button", { name: /paused ender/i })).toBeVisible();
+    await expect(station(page, /ender paused/i)).toBeVisible();
     await expect(page.locator(".routing-link-printing")).toHaveCount(0);
     await expect(page.locator('[data-id="dispatcher:printer-3"]')).toHaveClass(
       /routing-link-assigned/,
@@ -900,7 +904,7 @@ test.describe("printer routes", () => {
     farm.status = "printing";
     await page.goto("/printers?tab=queue");
     await collapseNavigationSidebar(page);
-    const machine = page.getByRole("button", { name: /Printing ender/ });
+    const machine = station(page, /ender Printing/);
     await expect(machine).toBeVisible();
     await machine.focus();
     await page.keyboard.press("Shift+Tab");
@@ -915,6 +919,49 @@ test.describe("printer routes", () => {
     await expect(page.getByRole("complementary", { name: "Route inspector" })).toContainText(
       "live-print.gcode",
     );
+  });
+
+  test("keeps printer names at reading size on the map of a large farm", async ({ page }) => {
+    const printers = Array.from({ length: 24 }, (_, index) =>
+      aPrinter({ id: index + 1, name: `Rack ${index + 1}` }),
+    );
+    const [first, last] = [printers[0], printers[23]];
+    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: printers }));
+    await page.route("**/api/v1/fleet/summary", async (route) => {
+      const response = await route.fetch();
+      const rows = printers.map((printer) => aFleetRow(printer));
+      await route.fulfill({ response, json: { ...(await response.json()), printers: rows } });
+    });
+    await page.goto("/printers?tab=queue");
+    await collapseNavigationSidebar(page);
+    const map = page.locator(".routing-scroll");
+    const name = map.getByText(first.name, { exact: true });
+    await expect(name).toBeInViewport({ ratio: 1 });
+    const drawnSize = await name.evaluate(
+      (element: HTMLElement) =>
+        (parseFloat(getComputedStyle(element).fontSize) * element.getBoundingClientRect().height) /
+        element.offsetHeight,
+    );
+    expect(drawnSize).toBeGreaterThanOrEqual(12);
+
+    const end = map.getByRole("button", { name: `${last.name} Ready`, exact: true });
+    await end.scrollIntoViewIfNeeded();
+    await expect(end).toBeInViewport({ ratio: 0.99 });
+  });
+
+  test("opens the queue in the view chosen last", async ({ page }) => {
+    await serveRoutedFarm(page);
+    await page.goto("/printers?tab=queue");
+    const routing = page.getByRole("region", { name: "Farm routing" });
+    const map = routing.getByRole("button", { name: "Map", exact: true });
+    const table = routing.getByRole("button", { name: "Table", exact: true });
+    await expect(map).toHaveAttribute("aria-pressed", "true");
+    await table.click();
+
+    await page.reload();
+
+    await expect(table).toHaveAttribute("aria-pressed", "true");
+    await expect(routing.getByRole("table", { name: "Farm dispatch" })).toBeVisible();
   });
 
   test("colors the fleet counts that need an operator’s attention", async ({ page }) => {
