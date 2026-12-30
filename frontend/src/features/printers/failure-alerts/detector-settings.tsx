@@ -223,7 +223,7 @@ function DetectorForm({
   }
 
   return (
-    <form className="grid gap-4 py-4" onSubmit={submit} autoComplete="off">
+    <form className="grid gap-4 pt-4" onSubmit={submit} autoComplete="off">
       <FormField label={t("failureAlerts.url")} htmlFor={`${id}-url`}>
         <Input
           id={`${id}-url`}

@@ -270,7 +270,7 @@ export function SpoolmanConnectCard({ canEdit }: { canEdit: boolean }) {
   return (
     <Localized>
       <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <div className="space-y-1 p-4 sm:p-5">
+        <div className="space-y-1 px-4 pb-1 pt-4 sm:px-5 sm:pt-5">
           {!canEdit ? (
             <p className="text-xs text-muted-foreground italic">
               {uiText("Only an administrator can configure Spoolman.")}

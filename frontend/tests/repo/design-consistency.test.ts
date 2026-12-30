@@ -180,7 +180,7 @@ describe("design consistency", () => {
         ].map(([, value]) => ({ file: path.relative(root, file), value: value.trim() })),
       );
 
-    it("uses regular, medium and semibold only", () => {
+    it("uses no weight besides regular, medium, semibold", () => {
       expect(
         found(/(?<![\w-])font-(?:thin|extralight|light|bold|extrabold|black|\[\d+\])(?![\w-])/),
       ).toEqual([]);
@@ -262,7 +262,7 @@ describe("design consistency", () => {
       expect(globals).toMatch(/\.lucide \*\s*\{[^}]*vector-effect:\s*non-scaling-stroke/);
     });
 
-    it("draws icons at 12, 16 or 20px, and larger only for a missing picture", () => {
+    it("keeps icons at 12, 16 or 20px unless they replace a missing picture", () => {
       const steps = new Set(["3", "4", "5", "6", "8", "10", "12"]);
       expect(
         tags
@@ -275,7 +275,7 @@ describe("design consistency", () => {
       ).toEqual([]);
     });
 
-    it("uses one icon for refreshing and one for leaving the app", () => {
+    it("uses a single icon per meaning", () => {
       const replaced = new Set(["RotateCw", "ExternalLink", "SquareArrowOutUpRight"]);
       expect(
         icons.filter(({ name }) => replaced.has(name)).map(({ file, name }) => `${file}: ${name}`),

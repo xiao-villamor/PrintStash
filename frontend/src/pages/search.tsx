@@ -38,12 +38,12 @@ import type { SearchSubjectType } from "@/types/search";
 const subjectTypes: SearchSubjectType[] = ["model", "collection", "multipart_model", "document"];
 
 type ResultType = SearchSubjectType | "all";
-const resultTypes: { value: ResultType; label: MessageKey }[] = [
-  { value: "all", label: "All" },
-  { value: "model", label: "vault.models" },
-  { value: "collection", label: "Collections" },
-  { value: "multipart_model", label: "vault.multipart" },
-  { value: "document", label: "vault.documents" },
+const resultTypes: { value: ResultType; name: MessageKey }[] = [
+  { value: "all", name: "All" },
+  { value: "model", name: "vault.models" },
+  { value: "collection", name: "Collections" },
+  { value: "multipart_model", name: "vault.multipart" },
+  { value: "document", name: "vault.documents" },
 ];
 
 type ResultView = "grid" | "list";
@@ -256,7 +256,7 @@ function SearchContent() {
               <Segmented
                 label={t("aiSearch.resultTypes")}
                 value={types.length > 1 ? undefined : (types[0] ?? "all")}
-                options={resultTypes.map(({ value, label }) => ({ value, label: t(label) }))}
+                options={resultTypes.map(({ value, name }) => ({ value, label: t(name) }))}
                 onChange={changeType}
               />
             }

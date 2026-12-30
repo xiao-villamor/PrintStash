@@ -110,7 +110,7 @@ describe("SidebarNav", () => {
       );
     });
 
-    it("opens Statistics from the rail and marks it as the current page", () => {
+    it("marks Statistics as the current page once opened from the rail", () => {
       renderNav({ at: "/statistics", auth: adminSession() });
 
       const link = screen.getByRole("link", { name: "Statistics" });

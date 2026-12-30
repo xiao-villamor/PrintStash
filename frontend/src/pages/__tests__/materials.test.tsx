@@ -788,7 +788,7 @@ describe("Materials", () => {
     }
   });
 
-  it("narrows the inventory to the spools running low and back", async () => {
+  it("narrows the inventory to the spools running low", async () => {
     const user = userEvent.setup();
     renderMaterials({
       at: "/materials?stock=low",
