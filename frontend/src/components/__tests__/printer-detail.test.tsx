@@ -2522,7 +2522,7 @@ describe("PrinterDetailPage", () => {
 
     it("bounds history refreshes while printing continues", async () => {
       const app = renderPrinter();
-      const clock = vi.spyOn(Date, "now").mockReturnValue(100000);
+      const clock = vi.spyOn(performance, "now").mockReturnValue(100000);
       try {
         await pushSnapshot(PRINTING);
         await waitFor(() => expect(app.client.isFetching()).toBe(0));
@@ -2536,6 +2536,25 @@ describe("PrinterDetailPage", () => {
         await waitFor(() => expect(reads()).toHaveLength(initial + 1));
       } finally {
         clock.mockRestore();
+      }
+    });
+
+    it("keeps refreshing history after the clock is set back", async () => {
+      const app = renderPrinter();
+      const wall = vi.spyOn(Date, "now").mockReturnValue(7_200_000);
+      const elapsed = vi.spyOn(performance, "now").mockReturnValue(100_000);
+      try {
+        await pushSnapshot(PRINTING);
+        await waitFor(() => expect(app.client.isFetching()).toBe(0));
+        const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+        const initial = reads().length;
+        wall.mockReturnValue(2_000);
+        elapsed.mockReturnValue(102_000);
+        await pushUpdate(PRINTING);
+        await waitFor(() => expect(reads()).toHaveLength(initial + 1));
+      } finally {
+        wall.mockRestore();
+        elapsed.mockRestore();
       }
     });
 
