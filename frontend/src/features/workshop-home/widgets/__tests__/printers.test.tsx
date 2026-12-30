@@ -137,7 +137,7 @@ describe("PrintersWidget", () => {
       expect.stringMatching(/^Galaxy · PLA/),
       expect.stringMatching(/^Slot 3 · PLA/),
     ]);
-    expect(await row(/^Printer 3/)).toHaveTextContent("None loaded");
+    expect(await row(/^Printer 3/)).toHaveTextContent("Not reported");
   });
 
   it("reads the fleet again after a failure", async () => {
