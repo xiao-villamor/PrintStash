@@ -26,7 +26,6 @@ from app.modules.printing import print_results, production_costing
 from app.schemas.production_costing import JobProductionCost
 
 _RESUMED_WITH = "resumed_with"
-# No extruder feeds filament this fast, so a counter that does was restored.
 _FASTEST_FEED_MM_S = 50
 
 

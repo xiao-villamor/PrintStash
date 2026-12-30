@@ -96,7 +96,6 @@ from .unattributed import ensure_unattributed_artifact
 logger = get_logger("app.modules.printing.printer_hub")
 
 _JOBS_READ_AT_ONCE = 50
-# How long a printer may take to restore its counters after a power cut.
 _COUNTERS_SETTLE = timedelta(minutes=1)
 PAUSE_TAKES_EFFECT_S = 120.0
 
@@ -1122,6 +1121,7 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
 
 
 def _began_just_now(job: PrintJob) -> bool:
+    """Whether a printer may still be restoring its counters after a power cut."""
     return (
         job.started_at is not None
         and ensure_utc(utcnow()) - ensure_utc(job.started_at) < _COUNTERS_SETTLE
