@@ -971,9 +971,10 @@ goes on after 5 minutes. This was tested against simulators, not tried on a prin
 
 ### Bed label
 
-A printer that waits for a clear bed has a **Bed label** in its settings. Select
-**Create label**, print it and stick it next to the printer. Whoever takes the part off
-scans it with a phone and selects **The bed is clear**.
+A printer that waits for a clear bed has a **Bed label** on its page, under **Current
+job**, and in its settings. Select **Create label**, print it and stick it next to the
+printer. Whoever takes the part off scans it with a phone and selects **The bed is
+clear**.
 
 Choose who can use it. You can change this later without printing another label:
 

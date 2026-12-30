@@ -5,6 +5,7 @@ import { CommandReceipt } from "@/components/printer-controls";
 import { PrinterProgress } from "@/components/printer-progress";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { identifyPrintJob } from "@/features/printers/artifact-identity";
+import { BedLabelButton } from "@/features/printers/bed";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import type { printerControlAvailability } from "@/features/printers/controls";
 import {
@@ -382,6 +383,9 @@ export function PrinterCurrentWork({
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {activeState && browseFiles}
+          {access.can_admin && printer.operator_release_required && (
+            <BedLabelButton printer={printer} size="xs" />
+          )}
           {access.can_print && (
             <Link
               href="/printers?tab=queue"

@@ -3477,6 +3477,55 @@ describe("PrinterDetailPage", () => {
       );
     });
 
+    it.each([
+      { moment: "a free bed", state: "standby" },
+      { moment: "a print", state: "printing" },
+    ])("offers the bed label during $moment", async ({ state }) => {
+      const { requests } = renderPrinter({
+        printer: aPrinter({ id: 4, name: "Voron", operator_release_required: true }),
+        routes: { "GET /api/v1/printers/4/bed-label": json(null) },
+      });
+      await pushSnapshot({ print_stats: { state, filename: "bracket.gcode" } });
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(requests().filter(({ url }) => url.endsWith("/bed-label"))).toEqual([]);
+
+      await userEvent.click(current.getByRole("button", { name: "Bed label" }));
+
+      expect(await screen.findByRole("button", { name: "Create label" })).toBeEnabled();
+    });
+
+    it("keeps the bed label open when a print starts", async () => {
+      renderPrinter({
+        printer: aPrinter({ id: 4, name: "Voron", operator_release_required: true }),
+        routes: { "GET /api/v1/printers/4/bed-label": json(null) },
+      });
+      await pushSnapshot(READY);
+      await userEvent.click(screen.getByRole("button", { name: "Bed label" }));
+      await screen.findByRole("button", { name: "Create label" });
+
+      await pushSnapshot({ print_stats: { state: "printing", filename: "bracket.gcode" } });
+
+      expect(screen.getByRole("dialog", { name: "Bed label" })).toBeVisible();
+    });
+
+    it.each([
+      { who: "a printer that does not wait for its bed", asks: false, admin: true },
+      { who: "somebody who cannot manage the printer", asks: true, admin: false },
+    ])("leaves out the bed label for $who", async ({ asks, admin }) => {
+      renderPrinter({
+        printer: aPrinter({
+          id: 4,
+          operator_release_required: asks,
+          access: printerAccess({ role: admin ? "admin" : "control", can_admin: admin }),
+        }),
+      });
+      await pushSnapshot(READY);
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(current.getByRole("button", { name: "Print history" })).toBeVisible();
+      expect(current.queryByRole("button", { name: "Bed label" })).not.toBeInTheDocument();
+    });
+
     it("says why the queue sends nothing to a stopped printer", async () => {
       renderPrinter({
         printer: aPrinter({
