@@ -21,6 +21,7 @@ from app.db.models import (
     PrinterProvider,
     PrintJob,
 )
+from app.modules.library import trash
 from app.modules.printing import printer_hub
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import build_file, build_model, build_printer
@@ -225,6 +226,18 @@ class TestScreenStart:
         run.run()
 
         assert (await watched.follow(run)).file_id != binned.id
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_leaves_a_model_in_the_trash_alone(
+        self, watched, db_session, project, reporting
+    ):
+        trash.soft_delete_model(db_session, db_session.get(Model, project.model_id))
+        run = BambuRun(reporting, OLD)
+        run.start_from_card(delivered(project))
+        run.run()
+
+        assert (await watched.follow(run)).file_id != project.id
 
     @pytest.mark.asyncio
     async def test_believes_the_address_over_a_name_that_fits(self, watched, project):

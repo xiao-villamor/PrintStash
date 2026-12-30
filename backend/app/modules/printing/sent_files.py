@@ -11,9 +11,10 @@ from collections.abc import Mapping
 
 from printstash_core.printers.bambu_run_start import extracted_plate
 from sqlalchemy import ColumnElement
-from sqlmodel import Session, col
+from sqlmodel import Session, col, select
 
-from app.db.models import PrintJob, PrintJobState
+from app.db.models import Model, PrintJob, PrintJobState
+from app.db.scopes import live
 from app.modules.media.sliced_gcode import is_sliced_filename
 from app.modules.printing.printer_reports import reported_text
 from app.modules.printing.revision_names import LibraryRevision, marked_revisions
@@ -61,7 +62,11 @@ def printed(
     Ask with the first report of the run: only that one carries the address.
     """
     name = _printed_file(print_stats)
-    return marked_revisions(session, [name]).get(name) if name else None
+    revision = marked_revisions(session, [name]).get(name) if name else None
+    if revision is None:
+        return None
+    kept = select(col(Model.id)).where(col(Model.id) == revision.model_id, live(Model))
+    return revision if session.exec(kept).first() is not None else None
 
 
 def evidence(revision: LibraryRevision) -> str:
