@@ -227,8 +227,6 @@ describe("LoginPage", () => {
     });
 
     it("marks both fields after a refusal, until one of them changes", async () => {
-      // A 401 cannot say which of the two was wrong, so both are marked and
-      // the banner names both.
       const user = userEvent.setup();
       renderLogin({
         auth: signedOut({

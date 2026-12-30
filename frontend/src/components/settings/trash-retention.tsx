@@ -5,7 +5,6 @@ import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-/** The server keeps deleted items for good when the window is negative. */
 const FOREVER = -1;
 const WINDOWS = [7, 30, 90, FOREVER];
 

@@ -673,7 +673,6 @@ describe("Workshop Home", () => {
     ]) {
       expect(within(setup).getByRole("link", { name })).toHaveAttribute("href", href);
     }
-    // A second account already exists, so inviting is no longer listed.
     expect(within(setup).queryByText("Invite people")).not.toBeInTheDocument();
     expect(within(setup).getAllByRole("listitem")).toHaveLength(5);
     // The steps say how to fill the library; its list says it is empty for now.
@@ -833,7 +832,6 @@ describe("Workshop Home", () => {
       "href",
       "/printers",
     );
-    // Without an editable collection there is nowhere to upload to.
     expect(within(welcome).queryByRole("link", { name: "Upload" })).not.toBeInTheDocument();
     expect(
       await within(welcome).findByText(

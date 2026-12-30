@@ -186,7 +186,6 @@ describe("design consistency", () => {
       ).toEqual([]);
       expect(
         declarations("font-weight").filter(
-          // fonts.css declares the range a variable font file covers.
           ({ file, value }) =>
             file !== "fonts.css" && /^\d|bold/.test(value) && !/^[456]00$/.test(value),
         ),

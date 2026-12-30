@@ -21,7 +21,6 @@ const knownColors: ReadonlyMap<string, MessageKey> = new Map([
 /** The colour picker's starting value when a material has no colour yet. */
 export const DEFAULT_FILAMENT_HEX = "#808080";
 
-/** The everyday name of a measured colour. The exact code stays beside it as `hex`. */
 function colorName(hex: string): MessageKey {
   const exact = knownColors.get(hex);
   if (exact) return exact;

@@ -363,8 +363,6 @@
   body {
     @apply bg-background text-foreground antialiased;
   }
-  /* Three weights carry the hierarchy: 400, 500 and 600. The browser's own
-     bold is 700, so the elements that would pull it in name theirs. */
   b,
   strong {
     font-weight: 600;
@@ -372,8 +370,6 @@
   th {
     font-weight: 500;
   }
-  /* One line for every icon: 12, 16 and 20px glyphs keep the stroke of the
-     16px one instead of scaling it with the drawing. */
   .lucide {
     width: 1rem;
     height: 1rem;

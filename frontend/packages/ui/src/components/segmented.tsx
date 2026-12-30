@@ -11,7 +11,6 @@ export function Segmented<T extends string>({
   className,
 }: {
   label: string;
-  /** Undefined when the current value is none of the options, or still loading. */
   value: T | undefined;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;

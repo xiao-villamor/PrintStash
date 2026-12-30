@@ -1,8 +1,3 @@
-/**
- * The first things Home says: the setup steps an administrator has left, read
- * from what the workshop already holds, and a member's tour of what they can
- * reach. Either can be put away, and the checklist leaves once it is done.
- */
 import { FolderClosed, Printer, Search, Upload, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";

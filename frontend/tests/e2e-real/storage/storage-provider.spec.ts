@@ -52,7 +52,6 @@ async function webdavRemoteHrefs(page: Page): Promise<string[]> {
 }
 
 async function previewExpiredTrashWithoutApproval(page: Page, modelName: string): Promise<void> {
-  // The list offers no zero-day window; the API still takes one.
   const saved = await page.request.put("/api/v1/config", { data: { trash_retention_days: 0 } });
   expect(saved.ok(), await saved.text()).toBe(true);
   await page.goto("/settings?section=trash");

@@ -52,7 +52,6 @@ export function LibrarySearch({
   onSearchCommit?: (query: string) => void;
   onRecentRemove?: (query: string) => void;
   onRecentClear?: () => void;
-  /** What the field found, read at its end. */
   trailing?: ReactNode;
 }) {
   const { t } = useI18n();

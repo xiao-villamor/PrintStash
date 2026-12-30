@@ -1576,7 +1576,6 @@ test.describe("settings", () => {
     await expect(retention).toBeEnabled();
     const originalRetention = await retention.inputValue();
     try {
-      // The list offers no zero-day window; the API still takes one.
       const expired = await page.request.put("/api/v1/config", {
         data: { trash_retention_days: 0 },
       });

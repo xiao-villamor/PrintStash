@@ -248,7 +248,6 @@
   border-top: 1px solid var(--border);
 }
 
-/* The row above already draws the rule between the fields and their actions. */
 .settings-preference-row + .settings-card-foot {
   border-top: 0;
 }

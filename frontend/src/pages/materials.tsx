@@ -39,7 +39,6 @@ import type { SpoolRead } from "@/types";
 
 const PAGE_SIZE = 50;
 
-/** A fact Spoolman does not hold: read as absent, never as the name of something. */
 function NotRecorded() {
   const { t } = useI18n();
   return (
