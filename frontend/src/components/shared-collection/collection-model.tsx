@@ -21,7 +21,7 @@ import { usePageScroll } from "@/lib/use-page-scroll";
 import type { SharedCollectionRead, SharedFileRead, SharedModelRead } from "@/types/sharing";
 import { SharedLinkFailure, SharedLinkLoading } from "./link-state";
 import { PrintRequestDialog } from "./print-request-dialog";
-import { PublicImage } from "./public-image";
+import { PublicImage } from "@/components/public-image";
 
 export function SharedCollectionModel({
   token,

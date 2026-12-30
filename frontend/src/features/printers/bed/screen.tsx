@@ -1,88 +1,100 @@
-import { CircleCheck, WifiOff, LockKeyhole, Printer, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  Box,
+  Check,
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  CircleQuestionMark,
+  LockKeyhole,
+  QrCode as LabelIcon,
+  ThumbsDown,
+  ThumbsUp,
+  WifiOff,
+  type LucideIcon,
+} from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { useState, type ReactNode } from "react";
 
+import { BrandMark } from "@/components/brand-mark";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { PublicImage } from "@/components/public-image";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { upcomingStart } from "@/features/printers/start-schedule";
+import { bedPrintImage, type Bed, type BedPrint } from "@/lib/api/bed-labels";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { formatDuration, timeAgo } from "@/lib/format";
-import { Link } from "@/lib/link";
 import { knownUiText, uiText } from "@/lib/locale";
-import { hasUnknownOutcome } from "@/lib/print-outcome";
 import { queueHoldLabel } from "@/lib/queue-holds";
-import type { PrinterStatus, PrintJobRead } from "@/types";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { cn } from "@/lib/utils";
+import type { PrintVerdict } from "@/types";
+import { usePhoneLanguage } from "./phone-language";
 import { useBedText, type BedText } from "./text";
-import { useBed, useBedConfirmation, type BedRead, type Confirmation } from "./use-bed";
-import type { BedView, FleetRow, NextPrint } from "./view";
+import { useBed, useBedConfirmation, type Confirmation } from "./use-bed";
+import { bedView, nextStart, printTitle, type BedView, type NextStart } from "./view";
 
-type ReadyBed = Extract<BedRead, { status: "ready" }>;
+type Verdicts = ReadonlyMap<number, PrintVerdict>;
 
-const STATUSES: readonly PrinterStatus[] = [
-  "ready",
-  "printing",
-  "paused",
-  "error",
-  "offline",
-  "unknown",
-];
-
-function Screen({ children }: { children: ReactNode }) {
+function Screen({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <main className="min-h-dvh bg-background text-foreground">
-      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-5 px-5 py-8">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+      <header className="mx-auto flex h-14 w-full max-w-md shrink-0 items-center gap-2.5 px-4">
+        <BrandMark className="size-5 shrink-0" />
+        <span className="text-sm font-semibold tracking-tight">PrintStash</span>
+      </header>
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-4 px-4 pb-6">
         {children}
-      </div>
-    </main>
+      </main>
+      {action && (
+        <footer className="sticky bottom-0 border-t border-border bg-card">
+          <div className="mx-auto grid w-full max-w-md gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+            {action}
+          </div>
+        </footer>
+      )}
+    </div>
   );
 }
 
-function Notice({
+function Message({
   icon: Icon,
   title,
+  tone = "neutral",
   children,
-  action,
 }: {
   icon: LucideIcon;
   title: string;
-  children: ReactNode;
-  action: ReactNode;
+  tone?: "neutral" | "success";
+  children?: ReactNode;
 }) {
   return (
-    <Screen>
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-        <Icon className="size-10 text-muted-foreground" strokeWidth={1.5} aria-hidden />
-        <h1 className="text-balance text-xl font-semibold">{title}</h1>
-        <p className="text-pretty text-base text-muted-foreground">{children}</p>
-      </div>
-      {action}
-    </Screen>
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center">
+      <span
+        className={cn(
+          "grid size-16 place-items-center rounded-full",
+          tone === "success" ? "bg-success text-success-foreground" : "bg-muted text-foreground",
+        )}
+      >
+        <Icon className="size-8" aria-hidden />
+      </span>
+      <h1 className="text-balance text-2xl font-semibold tracking-tight">{title}</h1>
+      {children && (
+        <div className="max-w-xs text-pretty text-base text-muted-foreground">{children}</div>
+      )}
+    </div>
   );
 }
 
-const wide = "h-12 w-full text-base";
+const ENDS = {
+  completed: { icon: CircleCheck, text: "ended.completed", tone: "text-success" },
+  failed: { icon: CircleAlert, text: "ended.failed", tone: "text-destructive" },
+  cancelled: { icon: CircleSlash, text: "ended.cancelled", tone: "text-muted-foreground" },
+  unknown: { icon: CircleQuestionMark, text: "ended.unknown", tone: "text-muted-foreground" },
+} as const satisfies Record<BedPrint["ended"], { icon: LucideIcon; text: string; tone: string }>;
 
-function LeaveLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Button asChild variant="outline" className={wide}>
-      <Link href={href}>{children}</Link>
-    </Button>
-  );
-}
-
-function endedText(print: PrintJobRead, text: BedText): string {
-  if (hasUnknownOutcome(print)) return text("ended.unknown");
-  switch (print.state) {
-    case "failed":
-      return text("ended.failed");
-    case "cancelled":
-      return text("ended.cancelled");
-    default:
-      return text("ended.completed");
-  }
-}
-
-function nextDetail(next: NextPrint, bedFirst: boolean, text: BedText): string | null {
+function nextDetail(next: NextStart, bedFirst: boolean, text: BedText): string | null {
   switch (next.kind) {
     case "none":
       return text("next.none");
@@ -107,205 +119,407 @@ function nextDetail(next: NextPrint, bedFirst: boolean, text: BedText): string |
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="grid gap-2 border-t border-border pt-4">
-      <h2 className="text-sm text-muted-foreground">{title}</h2>
-      {children}
-    </section>
+    <Card role="region" aria-label={title} className="min-w-0 p-4">
+      <h2 className="text-sm font-medium text-muted-foreground">{title}</h2>
+      <div className="mt-3">{children}</div>
+    </Card>
   );
 }
 
-function PrintName({ children }: { children: ReactNode }) {
-  return <p className="line-clamp-4 wrap-anywhere text-lg font-semibold">{children}</p>;
-}
-
-function ConfirmationResult({
-  confirmation,
-  waiting,
-  text,
+function PrintLine({
+  image,
+  name,
+  large = false,
+  children,
 }: {
-  confirmation: Confirmation | null;
-  waiting: boolean;
-  text: BedText;
+  image: string | null;
+  name: string;
+  large?: boolean;
+  children?: ReactNode;
 }) {
   return (
-    <div role="status">
-      {confirmation && (
-        <p className="mt-5 flex items-start gap-3 text-xl font-semibold">
-          <CircleCheck
-            className={`mt-0.5 size-6 shrink-0 ${confirmation === "confirmed" ? "text-success" : "text-muted-foreground"}`}
-            aria-hidden
-          />
-          {text(
-            confirmation === "confirmed"
-              ? "done.confirmed"
-              : waiting
-                ? "done.newer"
-                : "done.answered",
+    <div className="flex min-w-0 items-center gap-3">
+      <div
+        className={cn(
+          "grid shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground",
+          large ? "size-20" : "size-12",
+        )}
+      >
+        <PublicImage path={image} placeholder={<Box className="size-5" aria-hidden />} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p
+          className={cn(
+            "wrap-anywhere font-semibold leading-snug",
+            large ? "line-clamp-3 text-lg" : "line-clamp-2 text-base",
           )}
+        >
+          {printTitle(name)}
         </p>
-      )}
+        {children}
+      </div>
     </div>
   );
 }
 
-function WaitingPrints({ prints, text }: { prints: PrintJobRead[]; text: BedText }) {
+function VerdictChoice({
+  value,
+  onChange,
+  disabled,
+  text,
+}: {
+  value: PrintVerdict | null;
+  onChange: (value: PrintVerdict | null) => void;
+  disabled: boolean;
+  text: BedText;
+}) {
+  const choices = [
+    { verdict: "good", icon: ThumbsUp, label: text("verdict.good") },
+    { verdict: "bad", icon: ThumbsDown, label: text("verdict.bad") },
+  ] as const;
+  return (
+    <div role="group" aria-label={text("verdict.ask")} className="mt-4">
+      <p className="text-sm">
+        {text("verdict.ask")}{" "}
+        <span className="text-muted-foreground">({text("verdict.optional")})</span>
+      </p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {choices.map(({ verdict, icon: Icon, label }) => {
+          const chosen = value === verdict;
+          return (
+            <Button
+              key={verdict}
+              type="button"
+              size="lg"
+              variant="outline"
+              aria-pressed={chosen}
+              disabled={disabled}
+              onClick={() => onChange(chosen ? null : verdict)}
+              className={cn(chosen && "bg-accent text-accent-foreground hover:bg-accent")}
+            >
+              <Icon className="size-4" aria-hidden />
+              {label}
+            </Button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function OnTheBed({
+  token,
+  prints,
+  verdicts,
+  onJudge,
+  disabled,
+  text,
+}: {
+  token: string;
+  prints: readonly BedPrint[];
+  verdicts: Verdicts;
+  onJudge: (print: number, verdict: PrintVerdict | null) => void;
+  disabled: boolean;
+  text: BedText;
+}) {
   return (
     <Section title={text("waiting.title")}>
-      <ul className="grid gap-3">
-        {prints.map((print) => (
-          <li key={print.id}>
-            <PrintName>{print.display_name}</PrintName>
-            <p className="text-sm text-muted-foreground">
-              {endedText(print, text)}
-              {print.finished_at && ` · ${timeAgo(print.finished_at)}`}
-            </p>
-          </li>
-        ))}
+      <ul className="grid gap-4">
+        {prints.map((print) => {
+          const { icon: Icon, text: said, tone } = ENDS[print.ended];
+          return (
+            <li key={print.id} className="border-t border-border pt-4 first:border-t-0 first:pt-0">
+              <PrintLine
+                large
+                name={print.name}
+                image={print.has_image ? bedPrintImage(token, print.id) : null}
+              >
+                <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <Icon className={cn("size-4 shrink-0", tone)} aria-hidden />
+                  <span>
+                    <span>{text(said)}</span>
+                    {print.finished_at && ` · ${timeAgo(print.finished_at)}`}
+                  </span>
+                </p>
+              </PrintLine>
+              {print.can_judge && (
+                <VerdictChoice
+                  value={verdicts.get(print.id) ?? null}
+                  onChange={(verdict) => onJudge(print.id, verdict)}
+                  disabled={disabled}
+                  text={text}
+                />
+              )}
+            </li>
+          );
+        })}
       </ul>
     </Section>
   );
 }
 
 function CurrentPrint({
-  row,
+  bed,
   reported,
-  asks,
   text,
 }: {
-  row: FleetRow;
+  bed: Bed;
   reported: Extract<BedView, { kind: "busy" }>["reported"];
-  asks: boolean;
   text: BedText;
 }) {
-  const left = row.remaining_minutes ? formatDuration(row.remaining_minutes * 60) : null;
+  const left = bed.remaining_minutes ? formatDuration(bed.remaining_minutes * 60) : null;
   return (
     <Section title={text(`busy.${reported}`)}>
-      <PrintName>{row.current_job_name ?? uiText("Print name not reported")}</PrintName>
-      {left && (
-        <p className="text-sm text-muted-foreground">
-          {uiText("Time remaining")} · {left}
-        </p>
-      )}
-      <p className="text-base">{text(asks ? "busy.how" : "free.never")}</p>
+      <PrintLine large name={bed.current_name ?? uiText("Print name not reported")} image={null}>
+        {left && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {uiText("Time remaining")} · {left}
+          </p>
+        )}
+      </PrintLine>
+      <p className="mt-4 text-sm text-muted-foreground">
+        {text(bed.waits_for_release ? "busy.how" : "free.never")}
+      </p>
     </Section>
   );
 }
 
-function Bed({
-  read: { printer, row, bed, next },
+function NextInQueue({
+  token,
+  bed,
+  bedFirst,
+  text,
+}: {
+  token: string;
+  bed: Bed;
+  bedFirst: boolean;
+  text: BedText;
+}) {
+  const next = nextStart(bed);
+  const detail = nextDetail(next, bedFirst, text);
+  const upcoming = next.kind === "drained" || next.kind === "maintenance" ? null : bed.next_print;
+  return (
+    <Section title={text("next.title")}>
+      {upcoming ? (
+        <PrintLine
+          name={upcoming.name}
+          image={upcoming.has_image ? bedPrintImage(token, upcoming.id) : null}
+        >
+          <p className="mt-0.5 text-sm text-muted-foreground">{detail}</p>
+        </PrintLine>
+      ) : (
+        <p className="text-sm">{detail}</p>
+      )}
+    </Section>
+  );
+}
+
+function PrinterHeading({ bed }: { bed: Bed }) {
+  return (
+    <div className="flex min-w-0 items-start justify-between gap-3">
+      <h1 className="line-clamp-3 min-w-0 wrap-anywhere text-2xl font-semibold tracking-tight">
+        {bed.printer_name}
+      </h1>
+      <span className="mt-1.5 shrink-0">
+        <PrinterStatusBadge status={bed.status} />
+      </span>
+    </div>
+  );
+}
+
+function Answered({
+  bed,
+  confirmation,
+  token,
+  text,
+}: {
+  bed: Bed;
+  confirmation: Confirmation;
+  token: string;
+  text: BedText;
+}) {
+  return (
+    <>
+      <div role="status" className="flex flex-1 flex-col">
+        <Message
+          icon={Check}
+          tone={confirmation === "confirmed" ? "success" : "neutral"}
+          title={text(confirmation === "confirmed" ? "done.confirmed" : "done.answered")}
+        >
+          {bed.printer_name}
+        </Message>
+      </div>
+      <NextInQueue token={token} bed={bed} bedFirst={false} text={text} />
+    </>
+  );
+}
+
+function BedContent({
+  token,
+  bed,
   answer: { confirmation, pending, error, confirm },
   text,
 }: {
-  read: ReadyBed;
+  token: string;
+  bed: Bed;
   answer: ReturnType<typeof useBedConfirmation>;
   text: BedText;
 }) {
-  const waiting = bed.kind === "waiting";
-  const bedFirst = waiting || (bed.kind === "busy" && printer.operator_release_required);
-  const detail = nextDetail(next, bedFirst, text);
-  const mayConfirm = printer.access.can_print;
+  const [verdicts, setVerdicts] = useState<Verdicts>(() => new Map());
+  useDocumentTitle(bed.printer_name);
+  const view = bedView(bed);
+  if (confirmation && view.kind === "free")
+    return (
+      <Screen>
+        <Answered bed={bed} confirmation={confirmation} token={token} text={text} />
+      </Screen>
+    );
+  const waiting = view.kind === "waiting";
+
+  function judge(print: number, verdict: PrintVerdict | null) {
+    const judged = new Map(verdicts);
+    if (verdict === null) judged.delete(print);
+    else judged.set(print, verdict);
+    setVerdicts(judged);
+  }
+
+  const action = waiting && (
+    <>
+      {error ? (
+        <p role="alert" className="text-center text-sm text-destructive">
+          {parseApiError(error).status === 0 ? text("unanswered") : userMessage(error)}
+        </p>
+      ) : (
+        <p className="text-center text-sm text-muted-foreground">{text("waiting.how")}</p>
+      )}
+      <Button
+        size="lg"
+        className="w-full text-base"
+        loading={pending}
+        onClick={() =>
+          confirm(view.prints.map(({ id }) => ({ id, verdict: verdicts.get(id) ?? null })))
+        }
+      >
+        {!pending && <Check className="size-5" aria-hidden />}
+        {text("waiting.confirm")}
+      </Button>
+    </>
+  );
+
   return (
-    <Screen>
-      <div>
-        <header className="grid gap-2">
-          <h1 className="line-clamp-4 wrap-anywhere text-2xl font-semibold tracking-tight">
-            {printer.name}
-          </h1>
-          <div>
-            <PrinterStatusBadge
-              status={STATUSES.find((status) => status === row.status) ?? "unknown"}
+    <Screen action={action}>
+      <PrinterHeading bed={bed} />
+      <div role="status" className="empty:hidden">
+        {confirmation && (
+          <p className="flex items-start gap-2 text-sm">
+            <CircleCheck
+              className={cn(
+                "mt-0.5 size-4 shrink-0",
+                confirmation === "confirmed" ? "text-success" : "text-muted-foreground",
+              )}
+              aria-hidden
             />
-          </div>
-        </header>
-        <ConfirmationResult confirmation={confirmation} waiting={waiting} text={text} />
+            {text(confirmation === "confirmed" ? "done.confirmed" : "done.newer")}
+          </p>
+        )}
       </div>
-      {waiting && <WaitingPrints prints={bed.prints} text={text} />}
-      {bed.kind === "busy" && (
-        <CurrentPrint
-          row={row}
-          reported={bed.reported}
-          asks={printer.operator_release_required}
+      {waiting && (
+        <OnTheBed
+          token={token}
+          prints={view.prints}
+          verdicts={verdicts}
+          onJudge={judge}
+          disabled={pending}
           text={text}
         />
       )}
-      {bed.kind === "free" && !confirmation && (
+      {view.kind === "busy" && <CurrentPrint bed={bed} reported={view.reported} text={text} />}
+      {view.kind === "free" && (
         <Section title={text("free.title")}>
-          <p className="text-base">
-            {text(printer.operator_release_required ? "free.how" : "free.never")}
-          </p>
+          <p className="text-sm">{text(bed.waits_for_release ? "free.how" : "free.never")}</p>
         </Section>
       )}
-      <Section title={text("next.title")}>
-        {"name" in next && <PrintName>{next.name}</PrintName>}
-        {detail && <p className="text-base">{detail}</p>}
-      </Section>
-      <div className="mt-auto grid gap-3 pt-4">
-        {waiting && error && (
-          <p role="alert" className="text-base text-destructive">
-            {parseApiError(error).status === 0 ? text("unanswered") : userMessage(error)}
-          </p>
-        )}
-        {waiting && !mayConfirm && <p className="text-base">{text("waiting.viewOnly")}</p>}
-        {waiting && mayConfirm && (
-          <>
-            <p className="text-center text-sm text-muted-foreground">{text("waiting.how")}</p>
-            <Button
-              className="h-14 w-full text-base"
-              loading={pending}
-              onClick={() => confirm(bed.prints.map(({ id }) => id))}
-            >
-              {text("waiting.confirm")}
-            </Button>
-          </>
-        )}
-        <LeaveLink href={`/printers/${printer.id}`}>{text("open")}</LeaveLink>
-      </div>
+      <NextInQueue
+        token={token}
+        bed={bed}
+        bedFirst={waiting || (view.kind === "busy" && bed.waits_for_release)}
+        text={text}
+      />
+    </Screen>
+  );
+}
+
+function SignInFirst({ token, text }: { token: string; text: BedText }) {
+  const navigate = useNavigate();
+  return (
+    <Screen
+      action={
+        <Button
+          size="lg"
+          className="w-full text-base"
+          onClick={() => void navigate({ to: "/login", state: { signInReturn: `/bed/${token}` } })}
+        >
+          {uiText("Sign in")}
+        </Button>
+      }
+    >
+      <Message icon={LockKeyhole} title={text("signIn.title")}>
+        {text("signIn.how")}
+      </Message>
     </Screen>
   );
 }
 
 /** What the label on a printer opens on a phone. Nothing happens until the person confirms. */
-export function BedScreen({ printerId }: { printerId: number }) {
+export function BedScreen({ token }: { token: string }) {
+  usePhoneLanguage();
   const text = useBedText();
-  const read = useBed(printerId);
-  const answer = useBedConfirmation(read);
+  const read = useBed(token);
+  const answer = useBedConfirmation(token, read);
   if (!text || read.status === "loading")
     return (
       <Screen>
-        <div aria-busy="true" className="grid gap-5">
+        <div aria-busy="true" className="grid gap-4">
           <Skeleton className="h-8 w-3/4" />
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-52 w-full" />
+          <Skeleton className="h-28 w-full" />
         </div>
       </Screen>
     );
   switch (read.status) {
     case "gone":
+      return (
+        <Screen>
+          <Message icon={LabelIcon} title={text("gone.title")}>
+            {text("gone.how")}
+          </Message>
+        </Screen>
+      );
+    case "signedOut":
+      return <SignInFirst token={token} text={text} />;
     case "denied":
       return (
-        <Notice
-          icon={read.status === "gone" ? Printer : LockKeyhole}
-          title={text(`${read.status}.title`)}
-          action={<LeaveLink href="/">{text("home")}</LeaveLink>}
-        >
-          {text(`${read.status}.how`)}
-        </Notice>
+        <Screen>
+          <Message icon={LockKeyhole} title={text("denied.title")}>
+            {text("denied.how")}
+          </Message>
+        </Screen>
       );
     case "unreachable":
       return (
-        <Notice
-          icon={WifiOff}
-          title={text("unreachable.title")}
+        <Screen
           action={
-            <Button className={wide} variant="outline" onClick={read.retry}>
+            <Button size="lg" variant="outline" className="w-full" onClick={read.retry}>
               {uiText("Retry")}
             </Button>
           }
         >
-          {text("unreachable.how")}
-        </Notice>
+          <Message icon={WifiOff} title={text("unreachable.title")}>
+            {text("unreachable.how")}
+          </Message>
+        </Screen>
       );
     case "ready":
-      return <Bed read={read} answer={answer} text={text} />;
+      return <BedContent token={token} bed={read.bed} answer={answer} text={text} />;
   }
 }

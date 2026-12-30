@@ -1,0 +1,329 @@
+"""Confirm a clear bed from the label on the printer.
+
+Its token opens one printer and nothing else: what is on the bed, what comes next, how
+a print came out, and that the bed is clear. The printer's administrator chooses if the
+label is permission enough or the person has to sign in. The reasoning is in
+docs/adr/0039-bed-labels.md.
+"""
+
+import secrets
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from sqlmodel import Session, col, select
+
+from app.core.errors import ErrorKind, OperationError
+from app.core.opaque_tokens import token_digest
+from app.db.models import (
+    BedLabelAccess,
+    Model,
+    OperatorGateState,
+    Printer,
+    PrinterBedLabel,
+    PrinterRole,
+    PrintJob,
+    PrintJobState,
+    User,
+)
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.scopes import live
+from app.db.stored_ids import stored_id
+from app.db.transactions import begin_write
+from app.modules.administration import audit
+from app.modules.identity.printer_rbac import (
+    effective_printer_role,
+    require_printer_role,
+    role_allows,
+)
+from app.modules.printing import fleet, job_names, observations, print_reviews
+from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
+from app.modules.printing.fleet_summary import fleet_summary
+from app.schemas.bed_labels import (
+    MOST_PRINTS,
+    BedLabelRead,
+    BedNextPrint,
+    BedPrint,
+    BedPrintEnd,
+    BedRead,
+    ClearedPrint,
+)
+from app.schemas.fleet import FleetPrinterBoardRead, FleetSummary
+
+_TOKEN_BYTES = 16
+_UNSEEN_ENDS = frozenset({DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED})
+
+
+def _not_found() -> OperationError:
+    return OperationError("not_found", kind=ErrorKind.NOT_FOUND)
+
+
+def _read(label: PrinterBedLabel) -> BedLabelRead:
+    return BedLabelRead(
+        path=f"/bed/{label.token}", access=label.access, created_at=label.created_at
+    )
+
+
+def read(session: Session, user: User, printer_id: int) -> BedLabelRead | None:
+    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    label = session.get(PrinterBedLabel, printer_id)
+    return None if label is None else _read(label)
+
+
+def issue(
+    session: Session, user: User, printer_id: int, access: BedLabelAccess
+) -> BedLabelRead:
+    """Give the printer a new label. The one it had stops working."""
+    begin_write(session, immediate=True)
+    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    token = secrets.token_urlsafe(_TOKEN_BYTES)
+    label = session.merge(
+        PrinterBedLabel(
+            printer_id=printer_id,
+            token=token,
+            token_hash=token_digest(token),
+            access=access,
+            created_by=user.id,
+        )
+    )
+    session.flush()
+    receipt = _read(label)
+    _record(session, "printer.bed_label_created", printer_id, access=access)
+    return receipt
+
+
+def set_access(
+    session: Session, user: User, printer_id: int, access: BedLabelAccess
+) -> BedLabelRead:
+    """Change who may use the label. The printed one stays valid."""
+    begin_write(session, immediate=True)
+    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    label = session.get(PrinterBedLabel, printer_id)
+    if label is None:
+        raise _not_found()
+    label.access = access
+    session.add(label)
+    session.flush()
+    receipt = _read(label)
+    _record(session, "printer.bed_label_changed", printer_id, access=access)
+    return receipt
+
+
+def withdraw(session: Session, user: User, printer_id: int) -> None:
+    begin_write(session, immediate=True)
+    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    label = session.get(PrinterBedLabel, printer_id)
+    if label is None:
+        session.rollback()
+        return
+    session.delete(label)
+    session.flush()
+    _record(session, "printer.bed_label_removed", printer_id)
+
+
+def _record(session: Session, action: str, printer_id: int, **diff: str) -> None:
+    audit.record(
+        session,
+        action=action,
+        resource_type="printers",
+        resource_id=printer_id,
+        diff=diff,
+    )
+
+
+class SignInRequired(Exception):
+    """The label works, for a person who signs in."""
+
+
+@dataclass(frozen=True)
+class Visit:
+    """Somebody in front of a printer. ``user`` is None if nobody signed in."""
+
+    printer: Printer
+    user: User | None
+
+
+def visit(session: Session, token: str, user: User | None) -> Visit:
+    """Let the holder of a label in. A label that does not work is always a 404.
+
+    A signed-in person who may not print there uses an open label like anybody else,
+    so what they do is not recorded as theirs.
+    """
+    found = session.exec(
+        select(PrinterBedLabel, Printer)
+        .join(Printer, col(PrinterBedLabel.printer_id) == col(Printer.id))
+        .where(PrinterBedLabel.token_hash == token_digest(token), live(Printer))
+    ).first()
+    if found is None:
+        raise _not_found()
+    label, printer = found
+    may_print = user is not None and role_allows(
+        effective_printer_role(session, user, stored_id(printer)), PrinterRole.PRINT
+    )
+    if label.access is BedLabelAccess.ACCOUNT and not may_print:
+        if user is None:
+            raise SignInRequired
+        raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+    return Visit(printer, user if may_print else None)
+
+
+def _on_the_bed(session: Session, printer: Printer) -> list[PrintJob]:
+    return list(
+        session.exec(
+            select(PrintJob)
+            .where(
+                PrintJob.printer_id == stored_id(printer),
+                PrintJob.operator_gate_state == OperatorGateState.PENDING,
+                live(PrintJob),
+            )
+            .order_by(col(PrintJob.finished_at).desc(), col(PrintJob.id).desc())
+            .limit(MOST_PRINTS)
+        )
+    )
+
+
+def _ended(job: PrintJob) -> BedPrintEnd:
+    if job.state is PrintJobState.COMPLETED:
+        return BedPrintEnd.COMPLETED
+    if job.state is PrintJobState.CANCELLED:
+        return BedPrintEnd.CANCELLED
+    return BedPrintEnd.UNKNOWN if job.error in _UNSEEN_ENDS else BedPrintEnd.FAILED
+
+
+def _images(session: Session, jobs: Iterable[PrintJob]) -> dict[int, Model]:
+    """The Models that have a picture, by ID."""
+    models = session.exec(
+        select(Model).where(
+            col(Model.id).in_({job.model_id for job in jobs}),
+            live(Model),
+            col(Model.cover_filename).is_not(None)
+            | col(Model.thumbnail_file_id).is_not(None),
+        )
+    )
+    return {stored_id(model): model for model in models}
+
+
+def describe(session: Session, printer: Printer) -> BedRead:
+    printer_id = stored_id(printer)
+    summary = fleet_summary(
+        session, {printer_id}, snapshots=observations.snapshots(session, {printer_id})
+    )
+    [board] = FleetSummary.model_validate(summary).printers
+    ended = _on_the_bed(session, printer)
+    upcoming = (
+        None
+        if board.next_job_id is None
+        else session.get_one(PrintJob, board.next_job_id)
+    )
+    shown = ended if upcoming is None else [*ended, upcoming]
+    images = _images(session, shown)
+    return BedRead(
+        printer_name=printer.name,
+        status=printer.status,
+        waits_for_release=printer.operator_release_required,
+        has_current_print=board.current_job_id is not None,
+        current_name=board.current_job_name,
+        remaining_minutes=board.remaining_minutes,
+        paused_queue=board.drain_mode,
+        maintenance=board.maintenance,
+        prints=_prints(session, ended, images),
+        next_print=_next(board, upcoming, images),
+    )
+
+
+def _prints(
+    session: Session, ended: list[PrintJob], images: Mapping[int, Model]
+) -> list[BedPrint]:
+    files = job_names.job_files(session, None, ended)
+    reviews = print_reviews.for_jobs(
+        session, {stored_id(job): print_reviews.Run.of(job) for job in ended}
+    )
+    return [
+        BedPrint(
+            id=stored_id(job),
+            name=job_names.display_name(job, files.get(job.file_id)),
+            ended=_ended(job),
+            finished_at=job.finished_at,
+            has_image=job.model_id in images,
+            can_judge=_open(reviews[stored_id(job)]),
+        )
+        for job in ended
+    ]
+
+
+def _open(review: print_reviews.PrintReviewFields) -> bool:
+    return review["can_review"] and review["review"] is None
+
+
+def _next(
+    board: FleetPrinterBoardRead, job: PrintJob | None, images: Mapping[int, Model]
+) -> BedNextPrint | None:
+    if job is None or board.next_job_name is None:
+        return None
+    return BedNextPrint(
+        id=stored_id(job),
+        name=board.next_job_name,
+        has_image=job.model_id in images,
+        start_at=board.next_start_at,
+        hold_reason=job.hold_reason,
+        blocked_reason=job.blocked_reason,
+    )
+
+
+def pictured(session: Session, printer: Printer, job_id: int) -> Model:
+    """The Model of a print on the bed or in this printer's queue."""
+    job = session.get(PrintJob, job_id)
+    if (
+        job is None
+        or job.deleted_at is not None
+        or job.printer_id != printer.id
+        or not (
+            job.operator_gate_state is OperatorGateState.PENDING
+            or job.state is PrintJobState.QUEUED
+        )
+    ):
+        raise _not_found()
+    model = _images(session, [job]).get(job.model_id)
+    if model is None:
+        raise _not_found()
+    return model
+
+
+def clear(session: Session, visitor: Visit, prints: list[ClearedPrint]) -> bool:
+    """Confirm the bed for the prints that still wait. False if none did.
+
+    A verdict somebody already gave stays as it is.
+    """
+    printer_id = stored_id(visitor.printer)
+    by = None if visitor.user is None else stored_id(visitor.user)
+    begin_write(session, immediate=True)
+    verdicts = {item.id: item.verdict for item in prints}
+    waiting = session.exec(
+        select(PrintJob)
+        .where(
+            col(PrintJob.id).in_(verdicts),
+            PrintJob.printer_id == printer_id,
+            PrintJob.operator_gate_state == OperatorGateState.PENDING,
+            live(PrintJob),
+        )
+        .order_by(col(PrintJob.id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    if not waiting:
+        session.rollback()
+        return False
+    judged: set[int] = set()
+    for job in waiting:
+        verdict = verdicts[stored_id(job)]
+        if verdict is not None and print_reviews.record_first(
+            session, visitor.user, job, verdict
+        ):
+            judged.add(job.model_id)
+        fleet.release_bed(job, by=by)
+        session.add(job)
+    wake_dispatch_after_commit(session)
+    session.flush()
+    _record(session, "printer.bed_cleared_from_label", printer_id)
+    for model_id in judged:
+        print_reviews.published(model_id)
+    return True

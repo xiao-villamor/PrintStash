@@ -31,6 +31,8 @@ class TestRateLimiterIsolation:
             "login",
             "refresh",
             "pairing.claim",
+            "bed-label",
+            "bed-label-clear",
             "share",
             "shared-collection",
             "print-request",

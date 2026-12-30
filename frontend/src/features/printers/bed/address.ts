@@ -15,8 +15,8 @@ function isLoopback(hostname: string): boolean {
   );
 }
 
-/** The address a printer's label opens, on the host this browser reaches PrintStash at. */
-export function bedLabelAddress(printerId: number): LabelAddress {
-  const url = shareUrl(`/printers/${printerId}/bed`);
+/** The address a label opens, on the host this browser reaches PrintStash at. */
+export function bedLabelAddress(path: string): LabelAddress {
+  const url = shareUrl(path);
   return { url, onlyThisComputer: isLoopback(new URL(url).hostname) };
 }

@@ -245,13 +245,30 @@ export function requestPublicApi<T>(
   options: RequestInit = {},
   consume: (response: Response, context: RequestContext) => Promise<T> = handleResponse<T>,
 ): Promise<T> {
+  return requestOutsideSession(path, options, "omit", consume);
+}
+
+/**
+ * For a page that works with and without an account: the browser's session goes along, and
+ * a refusal is an answer for the page to show, never the end of that session.
+ */
+export function requestVisitorApi<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return requestOutsideSession(path, options, "same-origin", handleResponse<T>);
+}
+
+function requestOutsideSession<T>(
+  path: string,
+  options: RequestInit,
+  credentials: RequestCredentials,
+  consume: (response: Response, context: RequestContext) => Promise<T>,
+): Promise<T> {
   return withCallerRequest(async (context) => {
     const headers = new Headers(options.headers);
     headers.delete("Authorization");
     const response = await fetch(getUrl(path), {
       ...options,
       headers,
-      credentials: "omit",
+      credentials,
       signal: context.signal,
     });
     context.assertCurrent();

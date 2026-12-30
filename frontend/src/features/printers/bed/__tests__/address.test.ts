@@ -16,8 +16,8 @@ describe("bedLabelAddress", () => {
   ])("uses the address this browser has open at %s", (origin) => {
     openedAt(origin);
 
-    expect(bedLabelAddress(8)).toEqual({
-      url: `${origin}/printers/8/bed`,
+    expect(bedLabelAddress("/bed/k3y")).toEqual({
+      url: `${origin}/bed/k3y`,
       onlyThisComputer: false,
     });
   });
@@ -32,13 +32,13 @@ describe("bedLabelAddress", () => {
   ])("knows that no phone can open %s", (origin) => {
     openedAt(origin);
 
-    expect(bedLabelAddress(8).onlyThisComputer).toBe(true);
+    expect(bedLabelAddress("/bed/k3y").onlyThisComputer).toBe(true);
   });
 
-  it("carries nothing besides the printer", () => {
+  it("carries nothing besides the label", () => {
     openedAt("https://prints.example.com");
 
-    const { search, hash, username, password } = new URL(bedLabelAddress(8).url);
+    const { search, hash, username, password } = new URL(bedLabelAddress("/bed/k3y").url);
     expect([search, hash, username, password].join("")).toBe("");
   });
 });

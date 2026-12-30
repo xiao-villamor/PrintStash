@@ -1,67 +1,64 @@
 /**
- * A person at the machine acts on this screen with the part in hand. It may offer the
- * confirmation only for a bed that waits, and never claim one that did not happen.
+ * A person at the machine acts on this screen with the part in hand and without an account.
+ * It may offer the confirmation only for a bed that waits, and never claim one that did not
+ * happen.
  */
 import "@testing-library/jest-dom/vitest";
 import { onlineManager } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { Outlet, useLocation } from "@tanstack/react-router";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { aFleetRow, aPrinter, aPrintJob, printerAccess } from "@/test-support/factories";
-import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
-import type { FleetSummary, PrinterRead, PrintJobRead } from "@/types";
+import type { Bed, BedNextPrint, BedPrint } from "@/lib/api/bed-labels";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 import { BedScreen } from "../screen";
 
-const PRINTER = aPrinter({ id: 8, name: "Bench printer", operator_release_required: true });
-const DETAIL = "GET /api/v1/printers/8";
-const QUEUE = "GET /api/v1/fleet/queue";
-const SUMMARY = "GET /api/v1/fleet/summary";
-const DECISION = "/operator-decision";
-const RELEASED = JSON.stringify({ action: "release" });
+const BED = "GET /api/v1/bed-labels/k3y";
+const CLEAR = "POST /api/v1/bed-labels/k3y/clear";
 const CONFIRM = { name: "The bed is clear" };
 
-const plate = aPrintJob({
+const plate: BedPrint = {
   id: 5,
-  printer_id: 8,
-  display_name: "Bracket",
-  state: "completed",
-  operator_gate_state: "pending",
-});
-const following = aPrintJob({ id: 9, printer_id: 8, display_name: "Hinge" });
-const FOLLOWING = { next_job_id: 9, next_job_name: "Hinge" };
-
-type Workshop = {
-  jobs?: PrintJobRead[];
-  row?: Partial<FleetSummary["printers"][number]>;
-  printer?: Partial<PrinterRead>;
+  name: "Bracket.gcode",
+  ended: "completed",
+  finished_at: null,
+  has_image: false,
+  can_judge: true,
+};
+const following: BedNextPrint = {
+  id: 9,
+  name: "Hinge.gcode",
+  has_image: false,
+  start_at: null,
+  hold_reason: null,
+  blocked_reason: null,
 };
 
-function reads({ jobs = [], row = {}, printer = {} }: Workshop): RouteTable {
-  const board = {
-    total_printers: 1,
-    queued_jobs: 0,
-    active_jobs: 0,
-    draining_printers: 0,
-    maintenance_printers: 0,
-    attention_jobs: 0,
-    printers: [aFleetRow({ printer_id: 8, name: PRINTER.name, ...row })],
-  } satisfies FleetSummary;
-  return {
-    [DETAIL]: json({ ...PRINTER, ...printer }),
-    [QUEUE]: json(jobs),
-    [SUMMARY]: json(board),
-  };
-}
+const aBed = (fields: Partial<Bed> = {}): Bed => ({
+  printer_name: "Bench printer",
+  status: "ready",
+  waits_for_release: true,
+  has_current_print: false,
+  current_name: null,
+  remaining_minutes: null,
+  paused_queue: false,
+  maintenance: false,
+  prints: [],
+  next_print: null,
+  ...fields,
+});
 
-function openScreen(workshop: Workshop, routes: RouteTable = {}) {
-  return renderApp(<BedScreen printerId={8} />, {
-    auth: memberSession(),
-    routes: { ...reads(workshop), ...routes },
-  });
-}
+const reads = (fields: Partial<Bed>): RouteTable => ({ [BED]: json(aBed(fields)) });
+const clears = (confirmed: boolean): RouteTable => ({ [CLEAR]: json({ confirmed }) });
 
-const release = (id: number) => `POST /api/v1/fleet/queue/${id}${DECISION}`;
-const refused = (code: string, status = 409) => json({ detail: code }, status);
+const openScreen = (fields: Partial<Bed>, routes: RouteTable = {}) =>
+  renderApp(<BedScreen token="k3y" />, { routes: { ...reads(fields), ...routes } });
+
+const answer = (...prints: { id: number; verdict: "good" | "bad" | null }[]) => ({
+  method: "POST",
+  url: "/api/v1/bed-labels/k3y/clear",
+  body: JSON.stringify({ prints }),
+});
 
 const finds = (...texts: (string | RegExp)[]) =>
   Promise.all(texts.map((text) => screen.findByText(text)));
@@ -73,14 +70,21 @@ describe("BedScreen", () => {
   });
 
   it("changes nothing by being opened", async () => {
-    const { requests } = openScreen({ jobs: [plate, following], row: FOLLOWING });
+    const { requests } = openScreen({ prints: [plate], next_print: following });
     await screen.findByRole("button", CONFIRM);
 
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
   });
 
+  it("asks only for the bed of its label", async () => {
+    const { requests } = openScreen({ prints: [plate] });
+    await screen.findByRole("button", CONFIRM);
+
+    expect(new Set(requests().map(({ url }) => url))).toEqual(new Set(["/api/v1/bed-labels/k3y"]));
+  });
+
   it("shows the print on the bed with the one that starts next", async () => {
-    openScreen({ jobs: [plate, following], row: FOLLOWING });
+    openScreen({ prints: [plate], next_print: following });
 
     for (const line of await finds(
       "Bench printer",
@@ -92,76 +96,111 @@ describe("BedScreen", () => {
       expect(line).toBeVisible();
   });
 
+  it("shows the picture of each print that has one", async () => {
+    const { container } = openScreen({
+      prints: [{ ...plate, has_image: true }],
+      next_print: following,
+    });
+    await finds("Bracket");
+
+    expect(
+      [...container.querySelectorAll("img")].map((image) => image.getAttribute("src")),
+    ).toEqual(["/api/v1/bed-labels/k3y/prints/5/image"]);
+  });
+
   it.each([
-    { label: "failed", job: { state: "failed" as const, error: "heater" }, text: "Failed" },
-    { label: "cancelled", job: { state: "cancelled" as const }, text: "Cancelled" },
-    {
-      label: "vanished",
-      job: { state: "failed" as const, error: "provider_job_disappeared" },
-      text: "Ended, result unknown",
-    },
-  ])("says how a $label print ended", async ({ job, text }) => {
-    openScreen({ jobs: [{ ...plate, ...job }] });
+    { ended: "failed" as const, text: "Failed" },
+    { ended: "cancelled" as const, text: "Cancelled" },
+    { ended: "unknown" as const, text: "Ended, result unknown" },
+  ])("says how a $ended print ended", async ({ ended, text }) => {
+    openScreen({ prints: [{ ...plate, ended }] });
 
     for (const line of await finds(text)) expect(line).toBeVisible();
   });
 
   it("confirms the bed of the print it shows", async () => {
-    const { requestsWithMethod, route } = openScreen({ jobs: [plate, following], row: FOLLOWING });
+    const { requestsWithMethod, route } = openScreen({ prints: [plate], next_print: following });
     const confirm = await screen.findByRole("button", CONFIRM);
-    route({ [release(5)]: json(plate), ...reads({ jobs: [following], row: FOLLOWING }) });
+    route({ ...clears(true), ...reads({ next_print: following }) });
 
     await userEvent.click(confirm);
 
-    for (const line of await finds(
-      "Bed confirmed",
-      "Hinge",
-      "Starts as soon as the printer is ready.",
-    ))
+    expect(await screen.findByRole("heading", { name: "Bed confirmed" })).toBeVisible();
+    for (const line of await finds("Hinge", "Starts as soon as the printer is ready."))
       expect(line).toBeVisible();
     expect(screen.queryByRole("button", CONFIRM)).toBeNull();
+    expect(requestsWithMethod("POST")).toEqual([answer({ id: 5, verdict: null })]);
+  });
+
+  it.each([
+    { choice: "Well", verdict: "good" as const },
+    { choice: "Badly", verdict: "bad" as const },
+  ])("sends that the print came out $verdict", async ({ choice, verdict }) => {
+    const { requestsWithMethod, route } = openScreen({ prints: [plate] });
+    route({ ...clears(true) });
+
+    await userEvent.click(await screen.findByRole("button", { name: choice }));
+    expect(screen.getByRole("button", { name: choice })).toHaveAttribute("aria-pressed", "true");
+    expect(requestsWithMethod("POST")).toEqual([]);
+    await userEvent.click(screen.getByRole("button", CONFIRM));
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toEqual([answer({ id: 5, verdict })]));
+  });
+
+  it("takes an answer back when it is pressed again", async () => {
+    const { requestsWithMethod, route } = openScreen({ prints: [plate] });
+    route({ ...clears(true) });
+    const bad = await screen.findByRole("button", { name: "Badly" });
+
+    await userEvent.click(bad);
+    await userEvent.click(bad);
+    await userEvent.click(screen.getByRole("button", CONFIRM));
+
+    await waitFor(() =>
+      expect(requestsWithMethod("POST")).toEqual([answer({ id: 5, verdict: null })]),
+    );
+  });
+
+  it("does not ask about a print that somebody already judged", async () => {
+    openScreen({ prints: [{ ...plate, can_judge: false }] });
+
+    expect(await screen.findByRole("button", CONFIRM)).toBeEnabled();
+    expect(screen.queryByRole("group", { name: "How did it come out?" })).toBeNull();
+  });
+
+  it("confirms every print left on the bed with one press, each with its answer", async () => {
+    const older = { ...plate, id: 4, name: "Clip.gcode" };
+    const { requestsWithMethod, route } = openScreen({ prints: [plate, older] });
+    const [first] = await screen.findAllByRole("group", { name: "How did it come out?" });
+    await userEvent.click(within(first!).getByRole("button", { name: "Badly" }));
+    route({ ...clears(true), ...reads({}) });
+
+    await userEvent.click(screen.getByRole("button", CONFIRM));
+
+    expect(await screen.findByRole("heading", { name: "Bed confirmed" })).toBeVisible();
     expect(requestsWithMethod("POST")).toEqual([
-      { method: "POST", url: `/api/v1/fleet/queue/5${DECISION}`, body: RELEASED },
+      answer({ id: 5, verdict: "bad" }, { id: 4, verdict: null }),
     ]);
   });
 
   it("follows the next print once it starts", async () => {
-    const { route } = openScreen({ jobs: [plate, following], row: FOLLOWING });
+    const { route } = openScreen({ prints: [plate], next_print: following });
     const confirm = await screen.findByRole("button", CONFIRM);
-    const started = { status: "printing", current_job_id: 9, current_job_name: "Hinge" };
-    route({ [release(5)]: json(plate), ...reads({ row: started }) });
+    route({
+      ...clears(true),
+      ...reads({ status: "printing", has_current_print: true, current_name: "Hinge.gcode" }),
+    });
 
     await userEvent.click(confirm);
 
-    for (const line of await finds(
-      "Bed confirmed",
-      "Printing now",
-      "Hinge",
-      "No print is assigned to this printer.",
-    ))
+    for (const line of await finds("Bed confirmed", "Printing now", "Hinge"))
       expect(line).toBeVisible();
   });
 
-  it("confirms every print left on the bed with one press", async () => {
-    const older = { ...plate, id: 4, display_name: "Clip" };
-    const { requestsWithMethod, route } = openScreen({ jobs: [plate, older] });
-    const confirm = await screen.findByRole("button", CONFIRM);
-    for (const line of await finds("Bracket", "Clip")) expect(line).toBeVisible();
-    route({ [release(5)]: json(plate), [release(4)]: json(older), ...reads({}) });
-
-    await userEvent.click(confirm);
-
-    for (const line of await finds("Bed confirmed")) expect(line).toBeVisible();
-    expect(requestsWithMethod("POST").map(({ url }) => url)).toEqual([
-      `/api/v1/fleet/queue/5${DECISION}`,
-      `/api/v1/fleet/queue/4${DECISION}`,
-    ]);
-  });
-
   it("does not claim a bed that another phone confirmed first", async () => {
-    const { route } = openScreen({ jobs: [plate] });
+    const { route } = openScreen({ prints: [plate] });
     const confirm = await screen.findByRole("button", CONFIRM);
-    route({ [release(5)]: refused("operator_decision_not_pending"), ...reads({}) });
+    route({ ...clears(false), ...reads({}) });
 
     await userEvent.click(confirm);
 
@@ -172,37 +211,34 @@ describe("BedScreen", () => {
   });
 
   it("asks again when a newer print ended behind an old screen", async () => {
-    const newer = { ...plate, id: 6, display_name: "Knob" };
-    const { requestsWithMethod, route } = openScreen({ jobs: [plate] });
+    const newer = { ...plate, id: 6, name: "Knob.gcode" };
+    const { route } = openScreen({ prints: [plate] });
     const confirm = await screen.findByRole("button", CONFIRM);
-    route({ [release(5)]: refused("operator_decision_not_pending"), ...reads({ jobs: [newer] }) });
+    route({ ...clears(false), ...reads({ prints: [newer] }) });
 
     await userEvent.click(confirm);
 
     for (const line of await finds("Knob", /^Someone already took care of that print\./))
       expect(line).toBeVisible();
     expect(screen.getByRole("button", CONFIRM)).toBeEnabled();
-    expect(requestsWithMethod("POST").map(({ url }) => url)).toEqual([
-      `/api/v1/fleet/queue/5${DECISION}`,
-    ]);
   });
 
   it("follows a bed that another phone confirms while it is open", async () => {
-    const { route } = openScreen({ jobs: [plate] });
+    const { route } = openScreen({ prints: [plate] });
     await screen.findByRole("button", CONFIRM);
 
     route(reads({}));
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
 
-    expect(
-      await screen.findByText("This printer is not waiting for anyone.", {}, { timeout: 5_000 }),
-    ).toBeVisible();
+    expect(await screen.findByText("This printer is not waiting for anyone.")).toBeVisible();
     expect(screen.queryByRole("button", CONFIRM)).toBeNull();
   });
 
   it("keeps the button when PrintStash does not answer the confirmation", async () => {
     openScreen(
-      { jobs: [plate] },
-      { [release(5)]: () => Promise.reject(new TypeError("Failed to fetch")) },
+      { prints: [plate] },
+      { [CLEAR]: () => Promise.reject(new TypeError("Failed to fetch")) },
     );
 
     await userEvent.click(await screen.findByRole("button", CONFIRM));
@@ -212,28 +248,17 @@ describe("BedScreen", () => {
     expect(screen.queryByText("Bed confirmed")).toBeNull();
   });
 
-  it("shows an account that may only look who has to confirm", async () => {
-    const access = printerAccess({
-      role: "view",
-      can_print: false,
-      can_control: false,
-      can_admin: false,
-    });
-    openScreen({ jobs: [plate], printer: { access } });
-
-    for (const line of await finds("Bracket", /^Your account cannot confirm this bed\./))
-      expect(line).toBeVisible();
-    expect(screen.queryByRole("button", CONFIRM)).toBeNull();
-  });
-
   it.each([
-    { status: "printing", left: 80, texts: ["Printing now", /1h 20m/] },
-    { status: "paused", left: null, texts: ["Paused"] },
-    { status: "offline", left: null, texts: [/^The printer is not answering/] },
+    { status: "printing" as const, left: 80, texts: ["Printing now", /1h 20m/] },
+    { status: "paused" as const, left: null, texts: ["Paused"] },
+    { status: "offline" as const, left: null, texts: [/^The printer is not answering/] },
   ])("offers no confirmation while a print is $status", async ({ status, left, texts }) => {
     openScreen({
-      jobs: [plate],
-      row: { status, current_job_id: 6, current_job_name: "Knob", remaining_minutes: left },
+      prints: [plate],
+      status,
+      has_current_print: true,
+      current_name: "Knob.gcode",
+      remaining_minutes: left,
     });
 
     for (const line of await finds(
@@ -250,9 +275,11 @@ describe("BedScreen", () => {
     { asks: false, text: "Starts as soon as the printer is ready." },
   ])("tells during a print what the next one waits for: $text", async ({ asks, text }) => {
     openScreen({
-      printer: { operator_release_required: asks },
-      jobs: [following],
-      row: { ...FOLLOWING, status: "printing", current_job_id: 6, current_job_name: "Knob" },
+      waits_for_release: asks,
+      status: "printing",
+      has_current_print: true,
+      current_name: "Knob.gcode",
+      next_print: following,
     });
 
     for (const line of await finds("Knob", "Hinge", text)) expect(line).toBeVisible();
@@ -267,59 +294,88 @@ describe("BedScreen", () => {
   });
 
   it("says that the printer does not ask", async () => {
-    openScreen({ printer: { operator_release_required: false } });
+    openScreen({ waits_for_release: false });
 
     for (const line of await finds("This printer starts the next print without asking."))
       expect(line).toBeVisible();
-    expect(screen.queryByRole("button", CONFIRM)).toBeNull();
   });
 
   it.each([
-    { row: { drain_mode: true }, job: {}, text: "New prints are paused on this printer." },
-    { row: { maintenance: true }, job: {}, text: /^The printer is in maintenance/ },
-    { row: { status: "offline" }, job: {}, text: "Starts when the printer is back online." },
-    { row: { status: "error" }, job: {}, text: /clears the error on the printer\.$/ },
-    { row: {}, job: { hold_reason: "feed_slot_empty" }, text: "An assigned feed is empty." },
-    { row: { next_start_at: "2999-06-15T12:00:00Z" }, job: {}, text: /^Starts Jun 15/ },
-    { row: {}, job: { blocked_reason: "kept_for_scheduled_print" }, text: /another print/i },
-  ])("promises no start that something else holds back: $text", async ({ row, job, text }) => {
-    openScreen({ jobs: [plate, { ...following, ...job }], row: { ...FOLLOWING, ...row } });
+    { bed: { paused_queue: true }, next: {}, text: "New prints are paused on this printer." },
+    { bed: { maintenance: true }, next: {}, text: /^The printer is in maintenance/ },
+    {
+      bed: { status: "offline" as const },
+      next: {},
+      text: "Starts when the printer is back online.",
+    },
+    {
+      bed: { status: "error" as const },
+      next: {},
+      text: /clears the error on the printer\.$/,
+    },
+    { bed: {}, next: { hold_reason: "feed_slot_empty" }, text: "An assigned feed is empty." },
+    { bed: {}, next: { start_at: "2999-06-15T12:00:00Z" }, text: /^Starts Jun 15/ },
+    { bed: {}, next: { blocked_reason: "kept_for_scheduled_print" }, text: /another print/i },
+  ])("promises no start that something else holds back: $text", async ({ bed, next, text }) => {
+    openScreen({ prints: [plate], next_print: { ...following, ...next }, ...bed });
 
     for (const line of await finds(text)) expect(line).toBeVisible();
     expect(screen.queryByText("Starts once the bed is confirmed.")).toBeNull();
     expect(screen.getByRole("button", CONFIRM)).toBeEnabled();
   });
 
-  it.each([
-    { status: 403, code: "printer_permission_denied", title: "You cannot see this printer" },
-    {
-      status: 404,
-      code: "printer_not_found",
-      title: "This printer is no longer in PrintStash",
-    },
-  ])("explains a printer that answers $status", async ({ status, code, title }) => {
-    openScreen({ jobs: [plate] }, { [DETAIL]: refused(code, status) });
-
-    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Go to PrintStash" })).toHaveAttribute("href", "/");
+  it("asks for an account when the label needs one, and comes back to it", async () => {
+    function SignInPage() {
+      return <p>Signing in for {useLocation().state.signInReturn}</p>;
+    }
+    renderApp(<Outlet />, {
+      routes: { [BED]: json({ detail: "not_authenticated" }, 401) },
+      routerRoutes: [
+        { path: "/", element: <BedScreen token="k3y" /> },
+        { path: "/login", element: <SignInPage /> },
+      ],
+    });
+    expect(await screen.findByRole("heading", { name: "Sign in to use this label" })).toBeVisible();
     expect(screen.queryByRole("button", CONFIRM)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("Signing in for /bed/k3y")).toBeVisible();
+  });
+
+  it("explains an account that may not confirm this bed", async () => {
+    openScreen({}, { [BED]: json({ detail: "printer_permission_denied" }, 403) });
+
+    expect(
+      await screen.findByRole("heading", { name: "Your account cannot confirm this bed" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("explains a label that was replaced", async () => {
+    openScreen({}, { [BED]: json({ detail: "not_found" }, 404) });
+
+    expect(
+      await screen.findByRole("heading", { name: "This label no longer works" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("withdraws the button when a read fails", async () => {
-    const { route } = openScreen({ jobs: [plate] }, { [QUEUE]: json({}, 503) });
+    const { route } = openScreen({}, { [BED]: json({}, 503) });
     expect(
       await screen.findByRole("heading", { name: "No connection to PrintStash" }),
     ).toBeVisible();
     expect(screen.queryByRole("button", CONFIRM)).toBeNull();
 
-    route(reads({ jobs: [plate] }));
+    route(reads({ prints: [plate] }));
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", CONFIRM)).toBeEnabled();
   });
 
   it("withdraws the button while the phone is offline", async () => {
-    openScreen({ jobs: [plate] });
+    openScreen({ prints: [plate] });
     await screen.findByRole("button", CONFIRM);
 
     act(() => onlineManager.setOnline(false));

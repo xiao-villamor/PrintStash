@@ -961,10 +961,26 @@ goes on after 5 minutes. This was tested against simulators, not tried on a prin
 
 ### Bed label
 
-A printer that waits for a clear bed has a **Bed label** in its settings. Print it
-and stick it next to the printer. Whoever takes the part off scans it with a phone,
-signs in and selects **The bed is clear**. Scanning alone changes nothing, and only
-an account with the print role on that printer can confirm.
+A printer that waits for a clear bed has a **Bed label** in its settings. Select
+**Create label**, print it and stick it next to the printer. Whoever takes the part off
+scans it with a phone and selects **The bed is clear**.
+
+Choose who can use it. You can change this later without printing another label:
+
+- **Anyone with the label**: the code carries a random key for this printer alone, and
+  nobody signs in.
+- **Only people who sign in**: the phone asks for an account that can print on this
+  printer, and the decision is recorded in its name.
+
+The label opens one screen for that printer: its state, the prints on its bed, the
+current print and the next one. There a person can say how a print came out and confirm
+the bed. Scanning alone changes nothing. The label cannot pause or cancel a print, show
+the camera or open anything else, and it never replaces what somebody already said about
+a print.
+
+With **Anyone with the label**, a photo of it works too if the phone reaches PrintStash.
+Where strangers could confirm a bed that still holds a part, ask for an account. **New
+label** and **Remove label**, in the menu of the dialog, stop the printed one from working.
 
 The code holds the address PrintStash was open at when you printed it. Open
 PrintStash at an address that phones can reach first, and print the label again if

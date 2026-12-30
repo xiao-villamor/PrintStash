@@ -2971,6 +2971,86 @@
         "title": "BatchRouting",
         "type": "object"
       },
+      "BedClear": {
+        "additionalProperties": false,
+        "description": "The prints the person was shown, so one that ended since stays unconfirmed.",
+        "properties": {
+          "prints": {
+            "items": {
+              "$ref": "#/components/schemas/ClearedPrint"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Prints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prints"
+        ],
+        "title": "BedClear",
+        "type": "object"
+      },
+      "BedClearReceipt": {
+        "properties": {
+          "confirmed": {
+            "description": "False when somebody had already answered.",
+            "title": "Confirmed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "BedClearReceipt",
+        "type": "object"
+      },
+      "BedLabelAccess": {
+        "description": "Who may use a label: whoever has it, or only accounts that may print there.",
+        "enum": [
+          "label",
+          "account"
+        ],
+        "title": "BedLabelAccess",
+        "type": "string"
+      },
+      "BedLabelRead": {
+        "description": "The label that works now. ``path`` is what its QR code opens.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/BedLabelAccess"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "access",
+          "created_at"
+        ],
+        "title": "BedLabelRead",
+        "type": "object"
+      },
+      "BedLabelWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/BedLabelAccess"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "title": "BedLabelWrite",
+        "type": "object"
+      },
       "BedMeasurementAvailability": {
         "properties": {
           "supported": {
@@ -2982,6 +3062,205 @@
           "supported"
         ],
         "title": "BedMeasurementAvailability",
+        "type": "object"
+      },
+      "BedNextPrint": {
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "has_image": {
+            "title": "Has Image",
+            "type": "boolean"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "has_image",
+          "start_at",
+          "hold_reason",
+          "blocked_reason"
+        ],
+        "title": "BedNextPrint",
+        "type": "object"
+      },
+      "BedPrint": {
+        "description": "A print that ended and still waits for somebody to clear the bed.",
+        "properties": {
+          "can_judge": {
+            "description": "Whether nobody has said yet how it came out, and it can be said.",
+            "title": "Can Judge",
+            "type": "boolean"
+          },
+          "ended": {
+            "$ref": "#/components/schemas/BedPrintEnd"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "has_image": {
+            "title": "Has Image",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "ended",
+          "finished_at",
+          "has_image",
+          "can_judge"
+        ],
+        "title": "BedPrint",
+        "type": "object"
+      },
+      "BedPrintEnd": {
+        "enum": [
+          "completed",
+          "failed",
+          "cancelled",
+          "unknown"
+        ],
+        "title": "BedPrintEnd",
+        "type": "string"
+      },
+      "BedRead": {
+        "description": "One printer, for the person in front of it.",
+        "properties": {
+          "current_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Name"
+          },
+          "has_current_print": {
+            "title": "Has Current Print",
+            "type": "boolean"
+          },
+          "maintenance": {
+            "title": "Maintenance",
+            "type": "boolean"
+          },
+          "next_print": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BedNextPrint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paused_queue": {
+            "title": "Paused Queue",
+            "type": "boolean"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "prints": {
+            "items": {
+              "$ref": "#/components/schemas/BedPrint"
+            },
+            "title": "Prints",
+            "type": "array"
+          },
+          "remaining_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Minutes"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrinterStatus"
+          },
+          "waits_for_release": {
+            "description": "Whether the printer waits for its bed after every print.",
+            "title": "Waits For Release",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "printer_name",
+          "status",
+          "waits_for_release",
+          "has_current_print",
+          "current_name",
+          "remaining_minutes",
+          "paused_queue",
+          "maintenance",
+          "prints",
+          "next_print"
+        ],
+        "title": "BedRead",
         "type": "object"
       },
       "BindingRead": {
@@ -7906,6 +8185,31 @@
           "confirmation"
         ],
         "title": "CleanupRequest",
+        "type": "object"
+      },
+      "ClearedPrint": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ClearedPrint",
         "type": "object"
       },
       "CollectionCreate": {
@@ -56719,6 +57023,166 @@
         ]
       }
     },
+    "/api/v1/bed-labels/{token}": {
+      "get": {
+        "operationId": "read_bed_api_v1_bed_labels__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BedRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "The bed of the printer whose label was scanned",
+        "tags": [
+          "bed labels"
+        ]
+      }
+    },
+    "/api/v1/bed-labels/{token}/clear": {
+      "post": {
+        "operationId": "clear_bed_api_v1_bed_labels__token__clear_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BedClear"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BedClearReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Say that the bed is clear, and how each print came out",
+        "tags": [
+          "bed labels"
+        ]
+      }
+    },
+    "/api/v1/bed-labels/{token}/prints/{job_id}/image": {
+      "get": {
+        "operationId": "read_bed_print_image_api_v1_bed_labels__token__prints__job_id__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Picture of a print the label shows",
+        "tags": [
+          "bed labels"
+        ]
+      }
+    },
     "/api/v1/browser-pairings": {
       "get": {
         "operationId": "list_devices_api_v1_browser_pairings_get",
@@ -82446,6 +82910,217 @@
         "summary": "Update a printer",
         "tags": [
           "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/bed-label": {
+      "delete": {
+        "operationId": "remove_bed_label_api_v1_printers__printer_id__bed_label_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Stop the label of a printer from working",
+        "tags": [
+          "bed labels"
+        ]
+      },
+      "get": {
+        "operationId": "read_bed_label_api_v1_printers__printer_id__bed_label_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BedLabelRead"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Bed Label Api V1 Printers  Printer Id  Bed Label Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the label of a printer",
+        "tags": [
+          "bed labels"
+        ]
+      },
+      "patch": {
+        "operationId": "change_bed_label_api_v1_printers__printer_id__bed_label_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BedLabelWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BedLabelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Change who may use the label that is printed",
+        "tags": [
+          "bed labels"
+        ]
+      },
+      "post": {
+        "operationId": "create_bed_label_api_v1_printers__printer_id__bed_label_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BedLabelWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BedLabelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Make a new label. The previous one stops working",
+        "tags": [
+          "bed labels"
         ]
       }
     },

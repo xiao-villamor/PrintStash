@@ -41,6 +41,7 @@ from app.db.models import (
     McpOAuthRecord,
     NotificationChannel,
     NotificationDelivery,
+    PrinterBedLabel,
     RefreshToken,
     ShareLink,
     TelegramButton,
@@ -290,8 +291,25 @@ def _collection_link(vault: Vault, headers: dict[str, str]) -> Credential:
     )
 
 
+def _bed_label(vault: Vault, headers: dict[str, str]) -> Credential:
+    with vault.env.new_session() as session:
+        printer_id = stored_id(build_printer(session, "Bench"))
+    path = f"/api/v1/printers/{printer_id}/bed-label"
+    made = _ok(vault.client().post(path, headers=headers, json={"access": "label"}))
+    token = made["path"].removeprefix("/bed/")
+
+    def works() -> bool:
+        response = vault.client().get(f"/api/v1/bed-labels/{token}")
+        assert response.status_code in {200, 404}, response.text
+        return response.status_code == 200
+
+    return Credential(
+        token, works, lambda by: _ok(vault.client().delete(path, headers=by))
+    )
+
+
 OWNED = [_account_key, _library_key, _paired_browser]
-HANDED_OUT = [*OWNED, _share_link, _collection_link]
+HANDED_OUT = [*OWNED, _share_link, _collection_link, _bed_label]
 
 
 @dataclass
@@ -338,7 +356,14 @@ def _mcp_grant(vault: Vault, username: str = MEMBER) -> McpGrant:
 def _forget_everything_issued(vault: Vault) -> None:
     """Leave the database of a fresh installation, which issued none of these."""
     with vault.env.new_session() as session:
-        for table in (ApiKey, BrowserDevice, ShareLink, McpOAuthRecord, RefreshToken):
+        for table in (
+            ApiKey,
+            BrowserDevice,
+            PrinterBedLabel,
+            ShareLink,
+            McpOAuthRecord,
+            RefreshToken,
+        ):
             session.exec(delete(table))
         session.commit()
 
@@ -981,6 +1006,8 @@ class TestCloseRestoredAccess:
                 "mcp_grants_revoked": 0,
                 "telegram_chats_kept": 0,
                 "telegram_chats_revoked": 0,
+                "bed_labels_kept": 0,
+                "bed_labels_revoked": 1,
             }
         ]
         with vault.env.new_session() as session:

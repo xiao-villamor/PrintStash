@@ -19,6 +19,7 @@ describe("redact", () => {
     { text: "ws://127.0.0.1/api/v1/events/ws?ticket=one-use", secret: "one-use" },
     { text: "/api/v1/files/3?signature=abc&expires=1", secret: "abc" },
     { text: "/share/Zk39aLq0PwX7vbN2mR5t/files", secret: "Zk39aLq0PwX7vbN2mR5t" },
+    { text: "/bed/s5nqZWGg1Fo-jwoeN50hoQ", secret: "s5nqZWGg1Fo-jwoeN50hoQ" },
     { text: "http://user:pass@printer.local/", secret: "user:pass" },
   ])("hides the secret of $text", ({ text, secret }) => {
     expect(redact(text)).not.toContain(secret);

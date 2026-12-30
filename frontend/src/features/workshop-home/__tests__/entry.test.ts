@@ -51,8 +51,10 @@ describe("Workshop startup", () => {
     expect(signInReturn(href)).toBe(href);
   });
 
-  it("returns to the bed of the printer whose label was scanned", () => {
-    expect(landingAfterSignIn(1, "/printers/8/bed")).toBe("/printers/8/bed");
+  it("returns to the bed whose label was scanned", () => {
+    expect(landingAfterSignIn(1, "/bed/s5nqZWGg1Fo-jwoeN50hoQ")).toBe(
+      "/bed/s5nqZWGg1Fo-jwoeN50hoQ",
+    );
   });
 
   it("strips an unsafe nested return while preserving the model destination", () => {
@@ -70,8 +72,8 @@ describe("Workshop startup", () => {
     "/mcp/consent/example",
     "/api/v1/auth/logout",
     "/printers/2/stop",
-    "/printers/2/bed/release",
-    "/models/2/bed",
+    "/bed/short",
+    "/bed/s5nqZWGg1Fo-jwoeN50hoQ/clear",
     "/models/1/../../home",
     "/?upload=1",
     "/?newCollection=1",

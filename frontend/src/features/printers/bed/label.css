@@ -1,11 +1,11 @@
 .bed-label {
   display: grid;
   justify-items: center;
-  gap: 1.5mm;
-  width: 60mm;
-  padding: 3mm;
+  gap: 1mm;
+  width: 62mm;
+  padding: 4mm 4mm 3mm;
   border: 0.25mm solid currentColor;
-  border-radius: 2mm;
+  border-radius: 3mm;
   background: var(--paper);
   color: var(--ink-on-light);
   text-align: center;
@@ -25,14 +25,29 @@
 }
 
 .bed-label-code {
-  width: 48mm;
-  height: 48mm;
+  width: 50mm;
+  height: 50mm;
 }
 
 .bed-label-hint {
   text-wrap: balance;
-  font-size: 9pt;
+  font-size: 10pt;
+  font-weight: 500;
   line-height: 1.25;
+}
+
+.bed-label-brand {
+  display: flex;
+  align-items: center;
+  gap: 1mm;
+  margin-top: 1.5mm;
+  font-size: 7pt;
+  font-weight: 500;
+}
+
+.bed-label-mark {
+  width: 3mm;
+  height: 3mm;
 }
 
 .bed-label-sheet {

@@ -80,6 +80,7 @@ from tests.factories.protocols import (
     MakeOwnedStorageObject,
     MakePassageVector,
     MakePrinter,
+    MakePrinterBedLabel,
     MakePrinterCamera,
     MakePrinterDispatchGrant,
     MakePrinterFile,
@@ -297,6 +298,12 @@ def make_printer_dispatch_grant(db_session: Session) -> MakePrinterDispatchGrant
 def make_discovered_printer(db_session: Session) -> MakeDiscoveredPrinter:
     """A printer found on the network that nobody has added."""
     return _bound(factories.build_discovered_printer, db_session)
+
+
+@pytest.fixture
+def make_printer_bed_label(db_session: Session) -> MakePrinterBedLabel:
+    """The label that works on a printer."""
+    return _bound(factories.build_printer_bed_label, db_session)
 
 
 @pytest.fixture

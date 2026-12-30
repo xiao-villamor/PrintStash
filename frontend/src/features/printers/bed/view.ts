@@ -1,51 +1,49 @@
-import type { FleetSummary, PrintJobRead } from "@/types";
-
-export type FleetRow = FleetSummary["printers"][number];
+import type { Bed, BedPrint } from "@/lib/api/bed-labels";
 
 /** What a person in front of the printer can be told, and whether there is a bed to confirm. */
 export type BedView =
-  | { kind: "waiting"; prints: PrintJobRead[] }
+  | { kind: "waiting"; prints: BedPrint[] }
   | { kind: "busy"; reported: "printing" | "paused" | "silent" }
   | { kind: "free" };
 
-function busyState({ status, current_job_id }: FleetRow) {
+function busyState({ status, has_current_print }: Bed) {
   if (status === "printing" || status === "paused") return status;
-  if (current_job_id === null) return null;
+  if (!has_current_print) return null;
   return status === "offline" ? "silent" : "printing";
 }
 
 /** A printer that prints again has a free bed, whatever print was left unconfirmed. */
-export function bedView(row: FleetRow, jobs: readonly PrintJobRead[]): BedView {
-  const reported = busyState(row);
+export function bedView(bed: Bed): BedView {
+  const reported = busyState(bed);
   if (reported) return { kind: "busy", reported };
-  const prints = jobs.filter(
-    (job) => job.printer_id === row.printer_id && job.operator_gate_state === "pending",
-  );
-  return prints.length > 0 ? { kind: "waiting", prints } : { kind: "free" };
+  return bed.prints.length > 0 ? { kind: "waiting", prints: bed.prints } : { kind: "free" };
 }
 
 /** What the queue does with this printer once its bed is confirmed. */
-export type NextPrint =
-  | { kind: "none" | "drained" | "maintenance" }
-  | { kind: "ready" | "offline" | "error"; name: string }
-  | { kind: "scheduled"; name: string; at: string }
-  | { kind: "held" | "blocked"; name: string; code: string };
+export type NextStart =
+  | { kind: "none" | "drained" | "maintenance" | "ready" | "offline" | "error" }
+  | { kind: "scheduled"; at: string }
+  | { kind: "held" | "blocked"; code: string };
 
 const SETTLED_BY_THE_NEXT_PASS: ReadonlySet<string> = new Set([
   "bed_release_required",
   "printer_unavailable",
 ]);
 
-export function nextPrint(row: FleetRow, jobs: readonly PrintJobRead[]): NextPrint {
-  if (row.drain_mode) return { kind: "drained" };
-  if (row.maintenance) return { kind: "maintenance" };
-  if (row.next_job_id === null || row.next_job_name === null) return { kind: "none" };
-  const name = row.next_job_name;
-  const job = jobs.find(({ id }) => id === row.next_job_id);
-  if (job?.hold_reason) return { kind: "held", name, code: job.hold_reason };
-  if (row.next_start_at) return { kind: "scheduled", name, at: row.next_start_at };
-  if (row.status === "offline" || row.status === "error") return { kind: row.status, name };
-  if (job?.blocked_reason && !SETTLED_BY_THE_NEXT_PASS.has(job.blocked_reason))
-    return { kind: "blocked", name, code: job.blocked_reason };
-  return { kind: "ready", name };
+export function nextStart({ status, paused_queue, maintenance, next_print }: Bed): NextStart {
+  if (paused_queue) return { kind: "drained" };
+  if (maintenance) return { kind: "maintenance" };
+  if (next_print === null) return { kind: "none" };
+  const { hold_reason, start_at, blocked_reason } = next_print;
+  if (hold_reason) return { kind: "held", code: hold_reason };
+  if (start_at) return { kind: "scheduled", at: start_at };
+  if (status === "offline" || status === "error") return { kind: status };
+  if (blocked_reason && !SETTLED_BY_THE_NEXT_PASS.has(blocked_reason))
+    return { kind: "blocked", code: blocked_reason };
+  return { kind: "ready" };
+}
+
+/** The name without the extension a printer needs and a person does not. */
+export function printTitle(name: string): string {
+  return name.replace(/(?:\.gcode)?\.(?:gcode|bgcode|gco|g|3mf|ufp)$/i, "") || name;
 }

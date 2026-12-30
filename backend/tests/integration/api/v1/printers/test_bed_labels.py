@@ -1,0 +1,650 @@
+"""The label on a printer: what it opens, and for whom.
+
+Whoever stands at the machine scans it, says how the print came out and that the bed is
+clear, and the queue goes on. The label alone may be the permission, so it must open that
+one printer, show little, change nothing but the bed and the verdict, and stop working at
+once when an administrator replaces it. An administrator may also ask for an account: the
+printed label then opens nothing for anybody who could not release that bed anyway.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app.core.time import ensure_utc, utcnow
+from app.db.models import (
+    AuditLog,
+    File,
+    JobKind,
+    Model,
+    OperatorGateState,
+    Printer,
+    PrinterBedLabel,
+    PrinterRole,
+    PrinterStatus,
+    PrintJob,
+    PrintJobState,
+    PrintReview,
+    PrintVerdict,
+    RestoreHoldReason,
+    User,
+)
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.work.sources import idle_mark, mark_idle
+from tests.factories import (
+    a_gcode_artifact,
+    build_print_job,
+    build_printer,
+    build_user,
+)
+
+from ._helpers import grant_printer, user_headers
+
+TOKEN = "label-of-the-bench"
+BED = f"/api/v1/bed-labels/{TOKEN}"
+CLEAR = f"{BED}/clear"
+PENDING = OperatorGateState.PENDING
+OPEN = {"access": "label"}
+ACCOUNT = {"access": "account"}
+
+
+@pytest.fixture
+def printer(db_session: Session, make_printer_bed_label) -> Printer:
+    printer = build_printer(
+        db_session,
+        name="Bench",
+        moonraker_url="http://bench.local",
+        api_key="printer-secret",
+        operator_release_required=True,
+    )
+    make_printer_bed_label(printer, token=TOKEN)
+    return printer
+
+
+@pytest.fixture
+def ended(db_session: Session, printer: Printer, artifact: File) -> PrintJob:
+    return build_print_job(
+        db_session,
+        artifact,
+        printer=printer,
+        remote_filename="bracket.gcode",
+        state=PrintJobState.COMPLETED,
+        started_at=utcnow(),
+        finished_at=utcnow(),
+        operator_gate_state=PENDING,
+    )
+
+
+@pytest.fixture
+def artifact(db_session: Session) -> File:
+    return a_gcode_artifact(db_session)
+
+
+@pytest.fixture
+def operator(db_session: Session) -> User:
+    return build_user(db_session, "operator")
+
+
+def _queue_sleeps() -> bool:
+    until = idle_mark(JobKind.PRINTING_DISPATCH)
+    return until is not None and ensure_utc(until) > ensure_utc(utcnow())
+
+
+def _label(printer: Printer) -> str:
+    return f"/api/v1/printers/{printer.id}/bed-label"
+
+
+def _bed(client: TestClient) -> dict[str, Any]:
+    response = client.get(BED)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _clear(client: TestClient, *prints: PrintJob, **fields: Any):
+    return client.post(
+        CLEAR, json={"prints": [{"id": job.id, **fields} for job in prints]}
+    )
+
+
+class TestReadBed:
+    def test_shows_what_is_on_the_bed_and_what_comes_next(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        ended: PrintJob,
+        artifact: File,
+    ) -> None:
+        following = build_print_job(
+            db_session, artifact, printer=printer, remote_filename="hinge.gcode"
+        )
+
+        bed = _bed(client)
+
+        assert bed["printer_name"] == "Bench"
+        assert bed["prints"] == [
+            {
+                "id": ended.id,
+                "name": "bracket.gcode",
+                "ended": "completed",
+                "finished_at": bed["prints"][0]["finished_at"],
+                "has_image": False,
+                "can_judge": True,
+            }
+        ]
+        assert bed["next_print"]["id"] == following.id
+        assert bed["next_print"]["name"] == "hinge.gcode"
+
+    def test_shows_nothing_else_about_the_printer(
+        self, client: TestClient, printer: Printer, ended: PrintJob
+    ) -> None:
+        response = client.get(BED)
+
+        assert set(response.json()) == {
+            "printer_name",
+            "status",
+            "waits_for_release",
+            "has_current_print",
+            "current_name",
+            "remaining_minutes",
+            "paused_queue",
+            "maintenance",
+            "prints",
+            "next_print",
+        }
+        for private in ("bench.local", "printer-secret", TOKEN):
+            assert private not in response.text
+        assert "no-store" in response.headers["Cache-Control"]
+
+    @pytest.mark.parametrize(
+        ("state", "error", "said"),
+        [
+            (PrintJobState.CANCELLED, None, "cancelled"),
+            (PrintJobState.FAILED, "http://bench.local refused", "failed"),
+            (PrintJobState.FAILED, "provider_job_disappeared", "unknown"),
+            (PrintJobState.FAILED, "dispatch_outcome_unknown", "unknown"),
+        ],
+    )
+    def test_says_how_a_print_ended_without_its_error_text(
+        self,
+        client: TestClient,
+        db_session: Session,
+        ended: PrintJob,
+        state: PrintJobState,
+        error: str | None,
+        said: str,
+    ) -> None:
+        ended.state, ended.error = state, error
+        db_session.add(ended)
+        db_session.commit()
+
+        response = client.get(BED)
+
+        assert response.json()["prints"][0]["ended"] == said
+        assert "bench.local" not in response.text
+
+    def test_leaves_out_the_prints_of_other_printers(
+        self, client: TestClient, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        other = build_printer(db_session, name="Other", moonraker_url="http://other")
+        for state, gate in (
+            (PrintJobState.COMPLETED, PENDING),
+            (PrintJobState.QUEUED, OperatorGateState.NOT_REQUIRED),
+        ):
+            build_print_job(
+                db_session,
+                artifact,
+                printer=other,
+                state=state,
+                operator_gate_state=gate,
+            )
+
+        bed = _bed(client)
+
+        assert (bed["prints"], bed["next_print"]) == ([], None)
+
+    def test_a_removed_printer_reads_like_a_wrong_label(
+        self, client: TestClient, db_session: Session, printer: Printer
+    ) -> None:
+        printer.deleted_at = utcnow()
+        db_session.add(printer)
+        db_session.commit()
+
+        removed = client.get(BED)
+        wrong = client.get("/api/v1/bed-labels/nobody-made-this")
+
+        assert (removed.status_code, removed.json()) == (404, wrong.json())
+        assert wrong.status_code == 404
+
+    def test_the_label_opens_nothing_else(
+        self, client: TestClient, printer: Printer
+    ) -> None:
+        by = {"Authorization": f"Bearer {TOKEN}"}
+
+        for path in (f"/printers/{printer.id}", "/fleet/queue", "/models/browse"):
+            assert client.get(f"/api/v1{path}", headers=by).status_code == 401
+
+
+class TestClearBed:
+    def test_lets_the_queue_go_on(
+        self,
+        client: TestClient,
+        db_session: Session,
+        ended: PrintJob,
+    ) -> None:
+        mark_idle(JobKind.PRINTING_DISPATCH, seconds=30)
+
+        response = _clear(client, ended)
+
+        assert response.json() == {"confirmed": True}
+        db_session.refresh(ended)
+        assert ended.operator_gate_state is OperatorGateState.RELEASED
+        assert ended.operator_decided_at is not None
+        assert ended.operator_decided_by is None
+        assert not _queue_sleeps()
+        assert _bed(client)["prints"] == []
+
+    def test_leaves_a_trace_that_names_the_printer(
+        self, client: TestClient, db_session: Session, printer: Printer, ended: PrintJob
+    ) -> None:
+        _clear(client, ended)
+
+        [entry] = db_session.exec(
+            select(AuditLog).where(AuditLog.action == "printer.bed_cleared_from_label")
+        ).all()
+        assert (entry.resource_id, entry.actor_id) == (printer.id, None)
+
+    @pytest.mark.parametrize("verdict", list(PrintVerdict))
+    def test_keeps_how_the_print_came_out(
+        self,
+        client: TestClient,
+        db_session: Session,
+        ended: PrintJob,
+        verdict: PrintVerdict,
+    ) -> None:
+        _clear(client, ended, verdict=verdict.value)
+
+        review = db_session.get_one(PrintReview, ended.id)
+        assert (review.verdict, review.reviewed_by) == (verdict, None)
+
+    def test_never_replaces_what_somebody_with_an_account_said(
+        self, client: TestClient, db_session: Session, ended: PrintJob, operator: User
+    ) -> None:
+        db_session.add(
+            PrintReview(
+                job_id=ended.id, verdict=PrintVerdict.BAD, reviewed_by=operator.id
+            )
+        )
+        db_session.commit()
+        assert _bed(client)["prints"][0]["can_judge"] is False
+
+        response = _clear(client, ended, verdict="good")
+
+        assert response.json() == {"confirmed": True}
+        review = db_session.get_one(PrintReview, ended.id)
+        assert (review.verdict, review.reviewed_by) == (PrintVerdict.BAD, operator.id)
+
+    def test_an_account_that_may_not_print_there_leaves_no_name(
+        self, client: TestClient, db_session: Session, ended: PrintJob
+    ) -> None:
+        headers = user_headers(db_session, "passer-by")
+
+        response = client.post(
+            CLEAR, headers=headers, json={"prints": [{"id": ended.id}]}
+        )
+
+        assert response.json() == {"confirmed": True}
+        db_session.refresh(ended)
+        assert ended.operator_decided_by is None
+
+    def test_a_second_phone_is_told_that_it_was_not_the_one(
+        self, client: TestClient, ended: PrintJob
+    ) -> None:
+        _clear(client, ended)
+        mark_idle(JobKind.PRINTING_DISPATCH, seconds=30)
+
+        assert _clear(client, ended).json() == {"confirmed": False}
+        assert _queue_sleeps()
+
+    def test_a_print_that_ended_since_still_waits(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        ended: PrintJob,
+        artifact: File,
+    ) -> None:
+        newer = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            operator_gate_state=PENDING,
+        )
+
+        _clear(client, ended)
+
+        assert [job["id"] for job in _bed(client)["prints"]] == [newer.id]
+
+    def test_never_releases_a_print_of_another_printer(
+        self, client: TestClient, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        other = build_printer(db_session, name="Other", moonraker_url="http://other")
+        elsewhere = build_print_job(
+            db_session,
+            artifact,
+            printer=other,
+            state=PrintJobState.COMPLETED,
+            operator_gate_state=PENDING,
+        )
+
+        response = _clear(client, elsewhere, verdict="bad")
+
+        assert response.json() == {"confirmed": False}
+        db_session.refresh(elsewhere)
+        assert elsewhere.operator_gate_state is PENDING
+        assert db_session.get(PrintReview, elsewhere.id) is None
+
+    def test_never_lifts_the_hold_of_a_restored_print(
+        self, client: TestClient, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        restored = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            hold_reason=RestoreHoldReason.RESTORED,
+        )
+
+        assert _clear(client, restored).json() == {"confirmed": False}
+        db_session.refresh(restored)
+        assert restored.hold_reason is RestoreHoldReason.RESTORED
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {},
+            {"prints": []},
+            {"prints": [{"id": 0}]},
+            {"prints": [{"id": 1, "verdict": "great"}]},
+            {"prints": [{"id": 1}], "action": "hold"},
+            {"prints": [{"id": index} for index in range(1, 52)]},
+        ],
+    )
+    def test_refuses_a_malformed_answer(
+        self, client: TestClient, ended: PrintJob, body: dict[str, Any]
+    ) -> None:
+        assert client.post(CLEAR, json=body).status_code == 422
+
+    def test_a_withdrawn_label_confirms_nothing(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        ended: PrintJob,
+        auth_headers: dict[str, str],
+    ) -> None:
+        client.delete(_label(printer), headers=auth_headers)
+
+        assert _clear(client, ended).status_code == 404
+        db_session.refresh(ended)
+        assert ended.operator_gate_state is PENDING
+
+
+class TestBedPrintImage:
+    @pytest.fixture
+    def pictured(self, db_session: Session, artifact: File) -> File:
+        backend = get_backend()
+        key = backend.thumbnail_key(artifact.id)
+        backend.write_bytes(b"picture", key)
+        model = db_session.get_one(Model, artifact.model_id)
+        model.thumbnail_file_id, model.thumbnail_path = artifact.id, key
+        db_session.add(model)
+        db_session.commit()
+        return artifact
+
+    def test_shows_the_print_on_the_bed(
+        self, client: TestClient, ended: PrintJob, pictured: File
+    ) -> None:
+        assert _bed(client)["prints"][0]["has_image"] is True
+
+        response = client.get(f"{BED}/prints/{ended.id}/image")
+
+        assert response.content == b"picture"
+        assert str(pictured.id) not in response.headers.get("content-disposition", "")
+
+    def test_hides_the_prints_the_label_does_not_show(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        ended: PrintJob,
+        pictured: File,
+    ) -> None:
+        other = build_printer(db_session, name="Other", moonraker_url="http://other")
+        elsewhere = build_print_job(db_session, pictured, printer=other)
+        _clear(client, ended)
+
+        for job in (ended, elsewhere):
+            assert client.get(f"{BED}/prints/{job.id}/image").status_code == 404
+
+    def test_is_not_found_without_a_picture(
+        self, client: TestClient, ended: PrintJob
+    ) -> None:
+        assert client.get(f"{BED}/prints/{ended.id}/image").status_code == 404
+
+
+class TestBedLabel:
+    @pytest.fixture
+    def bare(self, db_session: Session) -> Printer:
+        return build_printer(db_session, name="Bare", moonraker_url="http://bare")
+
+    def test_is_made_once_and_shown_again(
+        self, client: TestClient, bare: Printer, auth_headers: dict[str, str]
+    ) -> None:
+        assert client.get(_label(bare), headers=auth_headers).json() is None
+
+        made = client.post(_label(bare), headers=auth_headers, json=OPEN)
+
+        assert made.status_code == 201
+        assert client.get(_label(bare), headers=auth_headers).json() == made.json()
+        token = made.json()["path"].removeprefix("/bed/")
+        assert client.get(f"/api/v1/bed-labels/{token}").json()["printer_name"] == (
+            "Bare"
+        )
+
+    def test_a_new_label_stops_the_one_before(
+        self, client: TestClient, printer: Printer, auth_headers: dict[str, str]
+    ) -> None:
+        client.post(_label(printer), headers=auth_headers, json=OPEN)
+
+        assert client.get(BED).status_code == 404
+
+    def test_can_be_taken_away_twice(
+        self, client: TestClient, printer: Printer, auth_headers: dict[str, str]
+    ) -> None:
+        for _ in range(2):
+            response = client.delete(_label(printer), headers=auth_headers)
+            assert response.status_code == 204
+
+        assert client.get(BED).status_code == 404
+
+    def test_keeps_its_secret_out_of_the_database_and_the_audit_log(
+        self,
+        client: TestClient,
+        db_session: Session,
+        bare: Printer,
+        auth_headers: dict[str, str],
+    ) -> None:
+        made = client.post(_label(bare), headers=auth_headers, json=OPEN).json()
+        token = made["path"].removeprefix("/bed/")
+
+        stored = db_session.connection().exec_driver_sql(
+            f"SELECT token, token_hash FROM {PrinterBedLabel.__tablename__}"
+        )
+        assert token not in str(stored.all())
+        entries = db_session.exec(select(AuditLog)).all()
+        assert "printer.bed_label_created" in {entry.action for entry in entries}
+        assert all(token not in entry.diff_json for entry in entries)
+
+    @pytest.mark.parametrize("body", [{}, {"access": "everyone"}, None])
+    def test_is_never_made_without_saying_who_may_use_it(
+        self,
+        client: TestClient,
+        bare: Printer,
+        auth_headers: dict[str, str],
+        body: dict[str, str] | None,
+    ) -> None:
+        response = client.post(_label(bare), headers=auth_headers, json=body)
+
+        assert response.status_code == 422
+        assert client.get(_label(bare), headers=auth_headers).json() is None
+
+    def test_there_is_nothing_to_change_before_it_is_made(
+        self, client: TestClient, bare: Printer, auth_headers: dict[str, str]
+    ) -> None:
+        response = client.patch(_label(bare), headers=auth_headers, json=ACCOUNT)
+
+        assert response.status_code == 404
+
+    @pytest.mark.parametrize("method", ["GET", "POST", "PATCH", "DELETE"])
+    @pytest.mark.parametrize(
+        ("role", "scope", "status"),
+        [
+            (PrinterRole.PRINT, "write", 403),
+            (PrinterRole.VIEW, "write", 403),
+            (None, "write", 403),
+            (PrinterRole.ADMIN, "read", 401),
+        ],
+    )
+    def test_belongs_to_the_printers_administrators(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        method: str,
+        role: PrinterRole | None,
+        scope: str,
+        status: int,
+    ) -> None:
+        headers = user_headers(db_session, "somebody", scope=scope)
+        if role is not None:
+            grant_printer(db_session, "somebody", printer, role)
+
+        response = client.request(
+            method,
+            _label(printer),
+            headers=headers,
+            json=ACCOUNT if method in {"POST", "PATCH"} else None,
+        )
+
+        assert response.status_code == status
+        assert TOKEN not in response.text
+        assert client.get(BED).status_code == 200
+
+    def test_a_busy_printer_says_so(
+        self, client: TestClient, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        printer.status = PrinterStatus.PRINTING
+        db_session.add(printer)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            remote_filename="running.gcode",
+            state=PrintJobState.PRINTING,
+        )
+
+        bed = _bed(client)
+
+        assert (bed["status"], bed["has_current_print"]) == ("printing", True)
+        assert bed["current_name"] == "running.gcode"
+
+
+class TestLabelThatAsksForAnAccount:
+    @pytest.fixture(autouse=True)
+    def closed(
+        self, client: TestClient, printer: Printer, auth_headers: dict[str, str]
+    ) -> None:
+        response = client.patch(_label(printer), headers=auth_headers, json=ACCOUNT)
+        assert response.json()["path"] == f"/bed/{TOKEN}"
+
+    def test_opens_nothing_for_a_phone_without_an_account(
+        self, client: TestClient, db_session: Session, ended: PrintJob
+    ) -> None:
+        for response in (
+            client.get(BED),
+            client.get(f"{BED}/prints/{ended.id}/image"),
+            _clear(client, ended, verdict="good"),
+        ):
+            assert response.status_code == 401
+            assert response.json() == {"detail": "not_authenticated"}
+        db_session.refresh(ended)
+        assert ended.operator_gate_state is PENDING
+        assert db_session.get(PrintReview, ended.id) is None
+
+    @pytest.mark.parametrize("role", [PrinterRole.VIEW, None])
+    def test_opens_nothing_for_an_account_that_may_not_print_there(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        ended: PrintJob,
+        role: PrinterRole | None,
+    ) -> None:
+        headers = user_headers(db_session, "somebody")
+        if role is not None:
+            grant_printer(db_session, "somebody", printer, role)
+
+        body = {"prints": [{"id": ended.id}]}
+        assert client.get(BED, headers=headers).status_code == 403
+        assert client.post(CLEAR, headers=headers, json=body).status_code == 403
+        db_session.refresh(ended)
+        assert ended.operator_gate_state is PENDING
+
+    def test_opens_nothing_for_a_key_that_may_only_read(
+        self, client: TestClient, db_session: Session, printer: Printer, ended: PrintJob
+    ) -> None:
+        headers = user_headers(db_session, "reader", scope="read")
+        grant_printer(db_session, "reader", printer, PrinterRole.PRINT)
+
+        response = client.post(
+            CLEAR, headers=headers, json={"prints": [{"id": ended.id}]}
+        )
+
+        assert response.status_code == 401
+
+    def test_lets_an_account_that_may_print_there_confirm_in_its_name(
+        self, client: TestClient, db_session: Session, printer: Printer, ended: PrintJob
+    ) -> None:
+        headers = user_headers(db_session, "somebody")
+        grant_printer(db_session, "somebody", printer, PrinterRole.PRINT)
+        somebody = db_session.exec(
+            select(User.id).where(User.username == "somebody")
+        ).one()
+
+        response = client.post(
+            CLEAR,
+            headers=headers,
+            json={"prints": [{"id": ended.id, "verdict": "bad"}]},
+        )
+
+        assert response.json() == {"confirmed": True}
+        db_session.refresh(ended)
+        assert ended.operator_decided_by == somebody
+        assert db_session.get_one(PrintReview, ended.id).reviewed_by == somebody
+
+    def test_a_wrong_label_does_not_ask_for_an_account(
+        self, client: TestClient
+    ) -> None:
+        assert client.get("/api/v1/bed-labels/nobody-made-this").status_code == 404
+
+    def test_can_be_opened_again_without_printing_another(
+        self, client: TestClient, printer: Printer, auth_headers: dict[str, str]
+    ) -> None:
+        client.patch(_label(printer), headers=auth_headers, json=OPEN)
+
+        assert _bed(client)["printer_name"] == "Bench"

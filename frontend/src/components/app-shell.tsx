@@ -55,7 +55,6 @@ const IMPORTS_WITHOUT_A_WAITER: ReadonlySet<string> = new Set([
 ]);
 
 const CHROMELESS_PREFIXES = ["/setup", "/login"];
-const SELF_EXPLAINING_SCREEN = /^\/printers\/[^/]+\/bed\/?$/;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   useSystemTheme();
@@ -66,7 +65,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, verified, externalSessionCheck } = useAuth();
   const { t } = useI18n();
   const chromeless = CHROMELESS_PREFIXES.some((p) => pathname.startsWith(p));
-  const bedScreen = SELF_EXPLAINING_SCREEN.test(pathname);
   const sessionRecovery = chromeless ? undefined : externalSessionCheck;
   const isVault = pathname === "/";
   const isHome = pathname === "/home";
@@ -77,13 +75,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const printerSearch = pathname === "/printers" ? new URLSearchParams(location.searchStr) : null;
   const focusedQueue = printerSearch?.get("tab") === "queue" && printerSearch.has("job");
   const printerRoute =
-    !focusedQueue && !bedScreen && (pathname === "/printers" || pathname.startsWith("/printers/"));
+    !focusedQueue && (pathname === "/printers" || pathname.startsWith("/printers/"));
   const materialsRoute = pathname === "/materials" || pathname === "/materials/";
   const printerMatch = /^\/printers\/(\d+)\/?$/.exec(pathname);
   const printerId = printerMatch ? Number(printerMatch[1]) : null;
-  const printers = usePrinters({
-    enabled: member && !isHome && !openHome && !focusedQueue && !bedScreen,
-  });
+  const printers = usePrinters({ enabled: member && !isHome && !openHome && !focusedQueue });
   const workshopFleet = useWorkshopFleet(false);
   const visiblePrinters = Array.isArray(printers.data) ? printers.data : [];
   const canBrowsePrinters = Boolean(
@@ -225,7 +221,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <Localized>
       <>
         <Toaster />
-        {chromeless || bedScreen ? (
+        {chromeless ? (
           children
         ) : (
           <LibraryStartupProvider key={user?.id ?? "signed-out"} active={isVault}>

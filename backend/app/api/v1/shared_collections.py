@@ -14,10 +14,10 @@ from sqlmodel import Session
 
 from app.api.admission import RequestLimit
 from app.api.artifact_responses import serve_stored_file
+from app.api.public_images import model_image_response
 from app.api.v1.files import (
     serve_artifact,
     stl_response,
-    thumbnail_response,
     viewer_mesh_response,
 )
 from app.core.security import require_user
@@ -25,7 +25,6 @@ from app.db.models import User
 from app.db.session import get_session
 from app.db.stored_ids import stored_id
 from app.modules.identity import share
-from app.modules.library import model_covers
 from app.modules.sharing import collection_links, print_requests, public_collections
 from app.modules.sharing.public_collections import SharedCollection
 from app.modules.storage.artifact_delivery import PRIVATE_NO_STORE, DeliveryPurpose
@@ -108,26 +107,7 @@ def get_shared_collection_thumbnail(
     )
     if found is None:
         raise HTTPException(status_code=404, detail="not_found")
-    if found.file_id is None:
-        from app.modules.media.thumbnail import PhotoSize, to_photo_webp
-
-        return Response(
-            content=to_photo_webp(
-                model_covers.content(found.model), size=PhotoSize.THUMBNAIL
-            ).data,
-            media_type="image/webp",
-            headers={
-                "Cache-Control": PRIVATE_NO_STORE,
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
-    return thumbnail_response(
-        found.file_id,
-        request,
-        thumbnail_path=found.model.thumbnail_path,
-        purpose=DeliveryPurpose.PUBLIC_SHARE,
-        stem="thumbnail",
-    )
+    return model_image_response(found.model, found.file_id, request)
 
 
 @router.get("/images/{name}", summary="An image of a shared collection's page")

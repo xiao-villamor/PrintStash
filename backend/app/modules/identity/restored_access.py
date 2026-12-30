@@ -4,8 +4,8 @@ A backup holds the credentials of the day it was taken. Sessions and one-time
 codes end with the restore. An API key, a paired browser, a share link or an MCP
 grant survives only if it still worked in the database being replaced, because
 nothing in the backup can tell that it was revoked since. The same goes for a linked
-Telegram chat, which controls printers. The reasoning is in
-docs/adr/0007-restored-access.md.
+Telegram chat, which controls printers, and for the bed label of a printer. The
+reasoning is in docs/adr/0007-restored-access.md.
 """
 
 import secrets
@@ -25,6 +25,8 @@ from app.db.models import (
     Model,
     NotificationChannel,
     NotificationDelivery,
+    Printer,
+    PrinterBedLabel,
     ProviderOAuthState,
     RefreshToken,
     ShareLink,
@@ -52,6 +54,7 @@ class UsableCredentials:
     share_links: frozenset[str]
     mcp_grants: mcp_oauth.LiveGrants
     telegram_chats: frozenset[tuple[int, int, str | None]]
+    bed_labels: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,8 @@ class ClosedAccess:
     mcp_grants_revoked: int
     telegram_chats_kept: int
     telegram_chats_revoked: int
+    bed_labels_kept: int
+    bed_labels_revoked: int
 
 
 def read_live(session: Session) -> UsableCredentials:
@@ -110,6 +115,13 @@ def read_live(session: Session) -> UsableCredentials:
             (chat.bot_id, chat.chat_id, username)
             for chat, username in _linked_chats(session)
         ),
+        bed_labels=frozenset(
+            session.exec(
+                select(PrinterBedLabel.token_hash)
+                .join(Printer, col(Printer.id) == col(PrinterBedLabel.printer_id))
+                .where(live(Printer))
+            )
+        ),
     )
 
 
@@ -147,6 +159,7 @@ def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
     )
     grants = mcp_oauth.carry_over_grants(session, replaced.mcp_grants, generation)
     chats = _unlink_unknown_chats(session, replaced.telegram_chats)
+    labels = _drop_unknown_bed_labels(session, replaced.bed_labels)
     return ClosedAccess(
         accounts_signed_out=accounts,
         refresh_tokens=refresh_tokens,
@@ -161,6 +174,8 @@ def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
         mcp_grants_revoked=grants.revoked,
         telegram_chats_kept=chats.kept,
         telegram_chats_revoked=chats.revoked,
+        bed_labels_kept=labels.kept,
+        bed_labels_revoked=labels.revoked,
     )
 
 
@@ -199,6 +214,17 @@ def _unlink_unknown_chats(
             delete(NotificationChannel).where(col(NotificationChannel.id).in_(ids))
         )
     return mcp_oauth.Survivors(kept=len(kept), revoked=len(unknown))
+
+
+def _drop_unknown_bed_labels(
+    session: Session, known: frozenset[str]
+) -> mcp_oauth.Survivors:
+    labels = session.exec(select(PrinterBedLabel)).all()
+    unknown = [label for label in labels if label.token_hash not in known]
+    for label in unknown:
+        session.delete(label)
+    session.flush()
+    return mcp_oauth.Survivors(kept=len(labels) - len(unknown), revoked=len(unknown))
 
 
 def _new_generation() -> int:

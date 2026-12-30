@@ -21,9 +21,11 @@ from typing import Any
 from printstash_core.printers.discovery import DiscoveryMethod
 from sqlmodel import Session
 
+from app.core.opaque_tokens import token_digest
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
+    BedLabelAccess,
     DiscoveredPrinter,
     File,
     MaterialSource,
@@ -32,6 +34,7 @@ from app.db.models import (
     NotificationEventType,
     OctoPrintKeyRequest,
     Printer,
+    PrinterBedLabel,
     PrinterDispatchGrant,
     PrinterFile,
     PrinterHistorySync,
@@ -237,6 +240,25 @@ def build_octoprint_key_request(
             address=address,
             api_key=f"granted-key-{index}" if allowed else None,
             expires_at=now + timedelta(minutes=-1 if expired else 5),
+            **overrides,
+        ),
+    )
+
+
+def build_printer_bed_label(
+    session: Session, printer: Printer, *, token: str | None = None, **overrides: Any
+) -> PrinterBedLabel:
+    """The label that works on *printer*. `token` is what its QR code carries."""
+    reject_aliases(overrides, {"token_hash": "token"})
+    token = token or f"bed-label-{nth('printer_bed_label')}"
+    overrides.setdefault("created_by", None)
+    overrides.setdefault("access", BedLabelAccess.LABEL)
+    return save(
+        session,
+        PrinterBedLabel(
+            printer_id=printer.id,
+            token=token,
+            token_hash=token_digest(token),
             **overrides,
         ),
     )
