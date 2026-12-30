@@ -250,6 +250,7 @@ in place and change emphasis. Explain a disabled primary beside it.
 - Keep at most two visible secondary actions per object. Move the rest to a
   named `DropdownMenu`. Put destructive actions last after a separator.
   Use `danger` before confirmation and filled `destructive` only to confirm.
+  The printer's Emergency stop is the one exception: filled, on every tab.
 - Use sentence-case verbs. Give success feedback a useful next action when
   there is one.
 - Keep an icon only where it is scanned faster than its label: navigation,
@@ -271,6 +272,9 @@ in place and change emphasis. Explain a disabled primary beside it.
   `useFormValidation`. Mark optional fields. Use `noValidate`, identify the
   invalid control and associate the error beneath it. Preserve drafts on
   failure. Show pending submission and prevent duplicate commands.
+- A label over its control is `text-field`, medium, 6px above it. `FormField` does
+  that. Give a label that wraps its control by hand the `field-label` class.
+- Show a page's save bar only while something is unsaved.
 - Use `Switch` for an on/off setting, `Checkbox` for independent options
   and `RadioOption` for visible single choices. Use `Segmented` to switch
   between two to five short, exclusive views of the same list, with the count

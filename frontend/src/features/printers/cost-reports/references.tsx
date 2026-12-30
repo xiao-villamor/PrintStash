@@ -656,7 +656,7 @@ export function References({
     <StatsPanel title={t("references")}>
       <div className="grid gap-3 p-4">
         <div className="grid gap-1">
-          <label htmlFor={selector} className="text-sm font-medium">
+          <label htmlFor={selector} className="text-field font-medium">
             {t("referenceType")}
           </label>
           <select

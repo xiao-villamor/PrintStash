@@ -38,7 +38,7 @@ test.describe("Changing the setup of an added printer", () => {
 
     await chooseSetup(shop, "Creality K2 family");
 
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(page.getByText("Printer settings saved", { exact: true })).toBeVisible();
     await page.goto(`/printers/${printer.id}`);
     await expect(machine.getByText("33 °C", { exact: true })).toBeVisible();
     expect(await storedSetup(shop)).toBe("creality_k2");
@@ -78,7 +78,7 @@ test.describe("Changing the setup of an added printer", () => {
     await expect(outcome).toHaveCount(0);
     await chooseSetup(shop, "Anycubic with Rinkhals");
 
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(page.getByText("Printer settings saved", { exact: true })).toBeVisible();
     expect(await storedSetup(shop)).toBe("anycubic_rinkhals");
     expect(starts(shop)).toEqual([uncertain.remote_filename]);
   });

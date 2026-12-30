@@ -96,7 +96,7 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
 
   return (
     <div className="min-w-0 space-y-1">
-      <label htmlFor={id} className="block text-sm font-medium">
+      <label htmlFor={id} className="block text-field font-medium">
         {label}
       </label>
       <DropdownMenu

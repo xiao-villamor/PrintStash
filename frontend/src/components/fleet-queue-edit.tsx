@@ -50,7 +50,7 @@ export function QueueEditForm({
       </dl>
       <fieldset className="space-y-4 border-t border-border pt-4">
         <legend className="pr-3 text-sm font-semibold">{uiText("Routing")}</legend>
-        <label className="block space-y-2 text-field font-medium">
+        <label className="field-label">
           {uiText("Routing")}
           <select
             className={inputClasses}
@@ -66,7 +66,7 @@ export function QueueEditForm({
           </select>
         </label>
         {draft.strategy === "manual" && (
-          <label className="block space-y-2 text-field font-medium">
+          <label className="field-label">
             {uiText("Printer")}
             <select
               className={inputClasses}
@@ -83,7 +83,7 @@ export function QueueEditForm({
             </select>
           </label>
         )}
-        <label className="block space-y-2 text-field font-medium">
+        <label className="field-label">
           {uiText("Target group")}
           <Input
             value={draft.targetGroup}
@@ -108,7 +108,7 @@ export function QueueEditForm({
       <fieldset className="space-y-4 border-t border-border pt-4">
         <legend className="pr-3 text-sm font-semibold">{uiText("Queue settings")}</legend>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block space-y-2 text-field font-medium">
+          <label className="field-label">
             {uiText("Priority")}
             <select
               className={inputClasses}
@@ -123,7 +123,7 @@ export function QueueEditForm({
               <option value="rush">{uiText("Rush")}</option>
             </select>
           </label>
-          <label className="block space-y-2 text-field font-medium">
+          <label className="field-label">
             {uiText("Queue position")}
             <Input
               type="number"
@@ -134,7 +134,7 @@ export function QueueEditForm({
             />
           </label>
         </div>
-        <label className="block space-y-2 text-field font-medium">
+        <label className="field-label">
           {uiText("Material compatibility")}
           <select
             className={inputClasses}

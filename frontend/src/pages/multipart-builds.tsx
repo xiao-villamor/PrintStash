@@ -606,7 +606,7 @@ function BuildPart({
         ))}
       </dl>
       <div className="grid gap-4 @min-[32rem]/part:grid-cols-2">
-        <label className="space-y-2">
+        <label className="field-label">
           {t("build.choice")}
           <select
             className={selectClass}
@@ -635,7 +635,7 @@ function BuildPart({
             ))}
           </select>
         </label>
-        <label className="space-y-2">
+        <label className="field-label">
           {t("build.revision")}
           <select
             className={selectClass}
@@ -728,7 +728,7 @@ function BuildPart({
                 }}
               />
             </FormField>
-            <label className="space-y-2">
+            <label className="field-label">
               {t("build.printer")}
               <select
                 className={selectClass}

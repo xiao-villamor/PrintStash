@@ -497,7 +497,7 @@ function MaterialEditor({
         : !inWorkspace && <div className="flex justify-end">{actions}</div>}
       {!editing && !loadedTarget && reviewContent}
       <div className="printer-materials-nozzle">
-        <label htmlFor={nozzleId} className="space-y-2 text-field font-medium text-foreground">
+        <label htmlFor={nozzleId} className="field-label">
           {uiText("Tool 0 nozzle diameter (mm)")}
           {state.tools.some((tool) => tool.tool_key === "tool0" && tool.source !== "manual") && (
             <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
@@ -679,7 +679,7 @@ function MaterialEditor({
             {reviewContent}
             <fieldset className="space-y-4 border-t border-border pt-4">
               <legend className="pr-3 text-sm font-semibold">{uiText("Feed state")}</legend>
-              <label className="block space-y-2 text-field font-medium">
+              <label className="field-label">
                 {uiText("Feed label")}
                 <Input
                   value={editing.label}
@@ -687,7 +687,7 @@ function MaterialEditor({
                   onChange={(event) => setEditing({ ...editing, label: event.target.value })}
                 />
               </label>
-              <label className="block space-y-2 text-field font-medium">
+              <label className="field-label">
                 {uiText("State")}
                 <select
                   className={selectClassName}
@@ -706,13 +706,15 @@ function MaterialEditor({
             <fieldset className="space-y-4 border-t border-border pt-4">
               <legend className="pr-3 text-sm font-semibold">{uiText("Material")}</legend>
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block space-y-2 text-field font-medium">
-                  {uiText("Material type")}
-                  {draft.state === "loaded" && !draft.material_type.trim() && (
-                    <span aria-hidden className="ms-2 text-xs font-normal text-muted-foreground">
-                      {uiText("Required")}
-                    </span>
-                  )}
+                <label className="field-label">
+                  <span>
+                    {uiText("Material type")}
+                    {draft.state === "loaded" && !draft.material_type.trim() && (
+                      <span aria-hidden className="ms-2 text-xs font-normal text-muted-foreground">
+                        {uiText("Required")}
+                      </span>
+                    )}
+                  </span>
                   <Input
                     value={draft.material_type}
                     disabled={disabled || editing.state !== "loaded"}
@@ -726,7 +728,7 @@ function MaterialEditor({
                     </span>
                   )}
                 </label>
-                <label className="block space-y-2 text-field font-medium">
+                <label className="field-label">
                   {uiText("Brand")}
                   <Input
                     value={draft.material_brand}
@@ -740,7 +742,7 @@ function MaterialEditor({
                     </span>
                   )}
                 </label>
-                <label className="block space-y-2 text-field font-medium">
+                <label className="field-label">
                   {uiText("Color")}
                   <div className="flex h-10 items-center gap-3 rounded-md border border-input bg-field-surface px-3">
                     <input

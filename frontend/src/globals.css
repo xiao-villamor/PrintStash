@@ -548,6 +548,14 @@
 }
 
 @layer components {
+  .field-label {
+    @apply grid grid-cols-[minmax(0,1fr)] content-start gap-1.5 text-field font-medium text-foreground;
+  }
+
+  .field-label :is(input, select, textarea) {
+    @apply font-normal;
+  }
+
   .field-option {
     @apply flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-field leading-4 text-popover-foreground hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none data-[active=true]:bg-popover-hover;
   }

@@ -234,7 +234,7 @@ export function SearchFilterControls({
             setAddOpen(false);
           }}
         >
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {uiText("Filter")}
             <select
               className={inputClasses}
@@ -310,7 +310,7 @@ export function SearchFilterControls({
               />
             </>
           ) : (
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {uiText("Filter value")}
               {choiceValues(addKey).length ? (
                 <select
@@ -352,7 +352,7 @@ export function SearchFilterControls({
             setEditing(null);
           }}
         >
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t(editing ? filterLabel(editing.key) : "aiSearch.activeFilters")}
             {editing?.key.includes("duration") && ` (${t("aiSearch.seconds")})`}
             {editing?.key === "print_outcome" || editing?.key === "printed" ? (

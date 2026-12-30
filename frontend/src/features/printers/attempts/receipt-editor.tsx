@@ -216,7 +216,7 @@ export function ReceiptEditor({
           </Disclosure>
         )}
         {fields.length > 0 && (
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {uiText("costs.chooseField")}
             <select
               className={inputClasses}
@@ -239,7 +239,7 @@ export function ReceiptEditor({
         <fieldset className="grid min-w-0 grid-cols-2 gap-3">
           <legend className="mb-2 text-sm font-medium">{text("Manual overrides")}</legend>
           {!receipt.currency && (
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {text("Currency")}
               <Input
                 value={manual.currency ?? ""}
@@ -278,7 +278,7 @@ export function ReceiptEditor({
           scope="attempt"
         />
         {receipt.state !== "closed" && (
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {text("Receipt action")}
             <select
               className={inputClasses}
@@ -312,7 +312,7 @@ export function ReceiptEditor({
             {text("Accept estimated amounts if present")}
           </label>
         )}
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {requiresReason ? text("Reason (required)") : text("Reason")}
           <textarea
             className={`${inputClasses} min-h-16 py-2`}

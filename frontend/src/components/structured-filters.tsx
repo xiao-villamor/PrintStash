@@ -115,7 +115,7 @@ export function StructuredFilters({
     : GROUPS;
   const uploadFields = (
     <div className="grid gap-2 py-1">
-      <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
+      <label className="field-label min-w-0">
         {uiText("After")}
         <Input
           type="date"
@@ -124,7 +124,7 @@ export function StructuredFilters({
           className={FILTER_INPUT}
         />
       </label>
-      <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
+      <label className="field-label min-w-0">
         {uiText("Before")}
         <Input
           type="date"

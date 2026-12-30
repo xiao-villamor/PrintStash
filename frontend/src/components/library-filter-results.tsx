@@ -417,7 +417,7 @@ export function LibraryFilterResults({
               {group.id === "uploaded" ? (
                 <div className="grid grid-cols-2 gap-2 px-2 py-2">
                   {(["uploaded_after", "uploaded_before"] as const).map((key) => (
-                    <label key={key} className="space-y-1 text-xs text-muted-foreground">
+                    <label key={key} className="field-label">
                       {t(key === "uploaded_after" ? "After" : "Before")}
                       <Input
                         type="date"

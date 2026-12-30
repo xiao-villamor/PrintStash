@@ -189,7 +189,7 @@ function SourceEditForm({
         </p>
       </div>
       <div className="space-y-1.5">
-        <label htmlFor={`${id}-link`} className="block text-sm font-medium">
+        <label htmlFor={`${id}-link`} className="block text-field font-medium">
           {uiText("Source link")}
         </label>
         <Input id={`${id}-link`} readOnly value={source.canonical_url} />
@@ -200,7 +200,7 @@ function SourceEditForm({
         const canRestore = field?.user_override_set && !restored.includes(name);
         return (
           <div key={name} className="space-y-1.5">
-            <label htmlFor={`${id}-${name}`} className="block text-sm font-medium">
+            <label htmlFor={`${id}-${name}`} className="block text-field font-medium">
               {label}
             </label>
             <Input

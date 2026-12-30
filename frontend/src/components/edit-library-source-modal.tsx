@@ -72,7 +72,7 @@ export function EditLibrarySourceModal({
   return (
     <Modal open onClose={onClose} title={uiText("Edit source")}>
       <form onSubmit={submit} className="space-y-4">
-        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <label className="field-label">
           {uiText("Source name")}
           <Input
             value={name}
@@ -82,7 +82,7 @@ export function EditLibrarySourceModal({
           />
         </label>
         {mounted ? (
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          <label className="field-label">
             {uiText("Mounted folder path")}
             <Input
               value={folder}
@@ -109,7 +109,7 @@ export function EditLibrarySourceModal({
                 </Link>
               </span>
             </div>
-            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <label className="field-label">
               {uiText("Path within connection (optional)")}
               <Input
                 value={path}
@@ -125,7 +125,7 @@ export function EditLibrarySourceModal({
             </label>
           </>
         )}
-        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <label className="field-label">
           {uiText("Collection layout")}
           <select
             className={inputClasses}
@@ -137,7 +137,7 @@ export function EditLibrarySourceModal({
             <option value="single">{uiText("Single collection (flat)")}</option>
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <label className="field-label">
           {uiText("Archive files")}
           <select
             className={inputClasses}

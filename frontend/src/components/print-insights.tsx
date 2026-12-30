@@ -104,7 +104,7 @@ function MaintenanceConfirmation({
       confirmLabel={uiText("Schedule window")}
     >
       <div className="space-y-3">
-        <label className="block text-sm">
+        <label className="field-label">
           {uiText("Start date")}
           <Input
             type="datetime-local"
@@ -112,7 +112,7 @@ function MaintenanceConfirmation({
             onChange={(event) => setStartsAt(event.target.value)}
           />
         </label>
-        <label className="block text-sm">
+        <label className="field-label">
           {uiText("End date")}
           <Input
             type="datetime-local"

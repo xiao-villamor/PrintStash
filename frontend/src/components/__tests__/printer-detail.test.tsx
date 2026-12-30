@@ -1474,6 +1474,44 @@ describe("PrinterDetailPage", () => {
       expect(stops(app)).toHaveLength(1);
     });
 
+    it.each([
+      "Telemetry",
+      "Files",
+      "Jobs",
+      "Materials & maintenance",
+      "Config",
+      "Diagnostics",
+      "Settings",
+    ])("is offered on the %s tab", async (tab) => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        routes: {
+          [`POST ${ENDPOINT}`]: json({ ok: true }),
+          "GET /api/v1/printers/4/energy": json({ detail: "missing" }, 404),
+          "GET /api/v1/printers/4/energy-alerts": json({ detail: "missing" }, 404),
+        },
+      });
+      await user.click(await screen.findByRole("tab", { name: tab }));
+
+      await confirm(user);
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("is withheld on every tab from someone who may only look", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: aPrinter({ id: 4, access: printerAccess({ can_control: false }) }),
+      });
+      const tabs = await screen.findAllByRole("tab");
+
+      for (const tab of tabs) {
+        await user.click(tab);
+        expect(screen.queryByRole("button", { name: "Emergency stop" })).not.toBeInTheDocument();
+      }
+    });
+
     it("sends a stop before the printer has reported anything", async () => {
       const user = userEvent.setup();
       const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ ok: true }) } });
@@ -2457,7 +2495,39 @@ describe("PrinterDetailPage", () => {
         act(() => FakeSocket.latest?.onclose?.());
 
         expect(printerHeading().getByText("unknown")).toBeVisible();
-        expect(printerHeading().getByText(/Reconnecting…/)).toBeVisible();
+        expect(printerHeading().getByText(/Last reading now/)).toBeVisible();
+        expect(printerHeading().queryByText(/Reconnecting…|Live/)).toBeNull();
+      },
+    );
+
+    it("dates the saved state in the heading until the printer reports", async () => {
+      const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      renderPrinter({
+        printer: aPrinter({ id: 4, status: "ready", last_seen_at: twoHoursAgo }),
+      });
+      await screen.findByRole("heading", { level: 1 });
+
+      expect(printerHeading().getByText("ready")).toBeVisible();
+      expect(printerHeading().getByText(/Moonraker · Last reading 2h ago/)).toBeVisible();
+
+      await pushSnapshot(PRINTING);
+
+      expect(printerHeading().getByText("Moonraker · Live")).toBeVisible();
+    });
+
+    it.each([
+      { status: "offline", last_seen_at: "2026-12-01T10:00:00Z" },
+      { status: "error", last_seen_at: "2026-12-01T10:00:00Z" },
+      { status: "unknown", last_seen_at: "2026-12-01T10:00:00Z" },
+      { status: "ready", last_seen_at: null },
+    ] as const)(
+      "claims no reading for a saved $status printer last tried at $last_seen_at",
+      async (saved) => {
+        renderPrinter({ printer: aPrinter({ id: 4, ...saved }) });
+        await screen.findByRole("heading", { level: 1 });
+
+        expect(printerHeading().getByText(saved.status)).toBeVisible();
+        expect(printerHeading().getByText("Moonraker")).toBeVisible();
       },
     );
 
@@ -3434,6 +3504,21 @@ describe("printer page connection lifetimes", () => {
     expect(screen.getAllByText(/Reconnecting…/)).not.toHaveLength(0);
     await act(async () => vi.advanceTimersByTimeAsync(3_000));
     expect(FakeSocket.instances).toHaveLength(2);
+    page.unmount();
+  });
+
+  it("ages the last reading while the connection stays lost", async () => {
+    const page = renderPrinter({
+      routes: { "POST /api/v1/printers/4/ws-ticket": json({ ticket: "t" }) },
+    });
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    act(() => FakeSocket.latest?.onclose?.());
+    expect(screen.getByText(/Last reading now/)).toBeVisible();
+
+    await act(async () => vi.advanceTimersByTimeAsync(150_000));
+
+    expect(screen.getByText(/Last reading 2m ago/)).toBeVisible();
     page.unmount();
   });
 

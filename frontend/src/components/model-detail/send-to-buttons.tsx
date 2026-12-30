@@ -1495,7 +1495,7 @@ export function SendToButtons({
                         <div className="min-w-0 space-y-1">
                           <label
                             htmlFor={`${copiesErrorId}-input`}
-                            className="block text-sm font-medium"
+                            className="block text-field font-medium"
                           >
                             {uiText("Copies")}
                           </label>

@@ -420,7 +420,7 @@ function ArchiveReview({
               )}
             </p>
             <fieldset className="space-y-3 rounded border border-border p-3" disabled={submitting}>
-              <legend className="px-1 text-sm font-medium">{uiText("Import as")}</legend>
+              <legend className="px-1 text-field font-medium">{uiText("Import as")}</legend>
               <div className="flex flex-wrap gap-4 text-sm">
                 <label className="flex items-center gap-2">
                   <input
@@ -443,7 +443,7 @@ function ArchiveReview({
               </div>
               {mode === "multipart" && (
                 <div className="space-y-3">
-                  <label className="block space-y-1 text-sm">
+                  <label className="field-label">
                     <span>{uiText("Multipart name")}</span>
                     <Input
                       value={groupName ?? defaultGroupName}
@@ -456,7 +456,7 @@ function ArchiveReview({
                       "Creates references to the selected Models after every required piece and guide has imported. Originals stay unchanged.",
                     )}
                   </p>
-                  <label className="block space-y-1 text-sm">
+                  <label className="field-label">
                     <span>{uiText("Multipart cover")}</span>
                     <select
                       value={cover ?? ""}
@@ -476,7 +476,7 @@ function ArchiveReview({
                     </select>
                   </label>
                   {[...selected].map((name) => (
-                    <label key={name} className="block space-y-1 text-sm">
+                    <label key={name} className="field-label">
                       <span className="break-all">
                         {uiText("Piece name: {value1}", { value1: name })}
                       </span>

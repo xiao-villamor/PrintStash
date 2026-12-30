@@ -373,10 +373,8 @@ export function AiSearchSetup({
             )}
           </fieldset>
           {path && (
-            <label className="block space-y-1.5 text-sm">
-              <span className="font-medium">
-                {t(path === "local" ? "AI model" : "aiSearch.modelOrServer")}
-              </span>
+            <label className="field-label">
+              <span>{t(path === "local" ? "AI model" : "aiSearch.modelOrServer")}</span>
               <select
                 className={`${SETTINGS_FIELD} flex w-full items-center`}
                 value={path === "local" ? (local?.id ?? "") : String(remote?.id ?? "")}

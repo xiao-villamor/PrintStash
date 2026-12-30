@@ -320,7 +320,7 @@ test.describe("production costing", () => {
       const picker = page.getByRole("combobox", { name: "Cost profile" });
       await picker.selectOption(String(profile.id));
       await page.getByRole("button", { name: "Save changes", exact: true }).click();
-      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      await expect(page.getByText("Printer settings saved", { exact: true })).toBeVisible();
       await page.reload();
       await expect(picker).toBeEnabled();
       await expect(picker).toHaveValue(String(profile.id));

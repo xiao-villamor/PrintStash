@@ -313,7 +313,7 @@ export function ModelTagsField({
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor={inputId} className="text-sm font-medium">
+              <label htmlFor={inputId} className="text-field font-medium">
                 {uiText("Find or create tag")}
               </label>
               <span id={statusId} role="status" className="text-sm text-muted-foreground">

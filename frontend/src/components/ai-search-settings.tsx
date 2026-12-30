@@ -138,7 +138,7 @@ function SettingsForm({
             <p className="max-w-prose text-xs leading-relaxed text-muted-foreground">
               {t("aiSearch.sparseHelp")}
             </p>
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.sparseModel")}
               <select
                 className={`${SETTINGS_FIELD} flex w-full items-center`}
@@ -206,7 +206,7 @@ function SettingsForm({
             )}
           </fieldset>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.lexicalBackend")}
               <select
                 className={`${SETTINGS_FIELD} flex w-full items-center`}
@@ -229,7 +229,7 @@ function SettingsForm({
                 ["rrf_k", "aiSearch.rankSmoothing", 1, 1000, 1],
               ] as const
             ).map(([field, label, min, max, step]) => (
-              <label key={field} className="space-y-1 text-sm">
+              <label key={field} className="field-label">
                 {t(label)}
                 <Input
                   type="number"
@@ -242,7 +242,7 @@ function SettingsForm({
                 />
               </label>
             ))}
-            <label className="space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.indexBudget")}
               <Input
                 type="number"
@@ -255,7 +255,7 @@ function SettingsForm({
                 }
               />
             </label>
-            <label className="space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.retention")}
               <Input
                 type="number"
@@ -268,7 +268,7 @@ function SettingsForm({
                 }
               />
             </label>
-            <label className="space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.queryTimeout")}
               <Input
                 type="number"
@@ -282,7 +282,7 @@ function SettingsForm({
                 }
               />
             </label>
-            <label className="space-y-1 text-sm">
+            <label className="field-label">
               {t("aiSearch.semanticFloor")}
               <Input
                 type="number"
@@ -297,7 +297,7 @@ function SettingsForm({
               />
             </label>
           </div>
-          <label className="mt-3 block space-y-1 text-sm">
+          <label className="field-label mt-3">
             {t("aiSearch.instanceTimezone")}
             <Input
               required
@@ -306,7 +306,7 @@ function SettingsForm({
               onChange={(event) => setDraft({ ...draft, timezone: event.target.value })}
             />
           </label>
-          <label className="mt-3 block space-y-1 text-sm">
+          <label className="field-label mt-3">
             {t("aiSearch.chatEndpoint")}
             <select
               className={`${SETTINGS_FIELD} flex w-full items-center`}

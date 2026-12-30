@@ -368,8 +368,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   </p>
                   <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
                     {SIZE_LIMITS.map(({ name, labelKey }) => (
-                      <label className="space-y-1" key={name}>
-                        <span className="block text-sm">{uiText(labelKey)}</span>
+                      <label className="field-label" key={name}>
+                        <span>{uiText(labelKey)}</span>
                         <div className="relative">
                           <Input
                             required
@@ -410,8 +410,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                       </label>
                     ))}
                     {LIMITS.map(({ name, labelKey, min }) => (
-                      <label className="space-y-1" key={name}>
-                        <span className="block text-sm">{uiText(labelKey)}</span>
+                      <label className="field-label" key={name}>
+                        <span>{uiText(labelKey)}</span>
                         <Input
                           required
                           type="number"
@@ -429,10 +429,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                       </label>
                     ))}
                   </div>
-                  <label className="block space-y-1">
-                    <span className="text-sm">
-                      {uiText("Folder for the copies (needs a restart)")}
-                    </span>
+                  <label className="field-label">
+                    <span>{uiText("Folder for the copies (needs a restart)")}</span>
                     <Input
                       required
                       value={policy.root}

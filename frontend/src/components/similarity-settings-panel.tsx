@@ -99,11 +99,13 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
             </div>
           </div>
           <div className="space-y-2">
-            <label className="block space-y-2 text-sm">
-              {t("similarity.threshold")}{" "}
-              <output className="font-mono tabular-nums">
-                {Math.round(draft.minimum_confidence * 100)}%
-              </output>
+            <label className="field-label">
+              <span>
+                {t("similarity.threshold")}{" "}
+                <output className="font-mono tabular-nums">
+                  {Math.round(draft.minimum_confidence * 100)}%
+                </output>
+              </span>
               <input
                 aria-label={t("similarity.threshold")}
                 type="range"
@@ -471,7 +473,7 @@ export function SimilaritySettingsPanel({
         )}
         {scope.kind === "models" && (
           <div className="space-y-3 border-b p-4">
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("similarity.selectModels")}
               <Input value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} />
             </label>

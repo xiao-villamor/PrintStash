@@ -629,7 +629,7 @@ export function UploadModal({
             <div ref={modeMotion} className={onboarding ? undefined : "upload-source-region"}>
               {onboarding ? (
                 <div className="space-y-3">
-                  <label htmlFor="setup-upload-file" className="block text-sm font-medium">
+                  <label htmlFor="setup-upload-file" className="block text-field font-medium">
                     {t("setup.chooseFile")}
                   </label>
                   <label
@@ -796,7 +796,7 @@ export function UploadModal({
                 <div>
                   <label
                     htmlFor="upload-model-name"
-                    className="upload-field-label block text-sm font-medium text-on-surface mb-2"
+                    className="upload-field-label block text-field font-medium text-on-surface mb-2"
                   >
                     {uiText("Model name")}
                   </label>

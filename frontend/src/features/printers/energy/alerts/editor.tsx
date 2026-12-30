@@ -145,7 +145,7 @@ export function AlertEditor({
           )}
           {settings.kind === "cost_deviation" && (
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">{t("reference")}</legend>
+              <legend className="text-field font-medium">{t("reference")}</legend>
               <p className="text-sm text-muted-foreground">{t("referenceHelp")}</p>
               {references.map((row, index) => (
                 <div className="flex flex-wrap items-end gap-2" key={row.id}>

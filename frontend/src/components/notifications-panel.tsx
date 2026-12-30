@@ -58,7 +58,7 @@ import type { NotificationsSettings, NotificationChannelUpdate } from "@/types";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const INPUT = SETTINGS_FIELD;
-const LABEL = "mb-1 block text-sm font-medium";
+const LABEL = "mb-1.5 block text-field font-medium";
 
 const EVENTS: { value: NotificationEvent; label: string }[] = [
   {

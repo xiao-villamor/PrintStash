@@ -188,7 +188,9 @@ export function AddGcodeRevisionModal({
           />
 
           <div className="space-y-1.5">
-            <span className="text-sm font-medium text-foreground">{uiText("G-code file")}</span>
+            <span className="block text-field font-medium text-foreground">
+              {uiText("G-code file")}
+            </span>
             {file ? (
               <div
                 onDragEnter={(event) => {
@@ -284,9 +286,11 @@ export function AddGcodeRevisionModal({
           )}
 
           <div className="grid gap-4">
-            <label className="space-y-1.5 text-sm font-medium text-foreground">
-              {uiText("Revision label ")}
-              <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+            <label className="field-label">
+              <span>
+                {uiText("Revision label ")}
+                <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+              </span>
               <Input
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
@@ -294,9 +298,11 @@ export function AddGcodeRevisionModal({
                 placeholder={uiText("e.g. Stronger walls")}
               />
             </label>
-            <label className="space-y-1.5 text-sm font-medium text-foreground">
-              {uiText("Notes ")}
-              <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+            <label className="field-label">
+              <span>
+                {uiText("Notes ")}
+                <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+              </span>
               <textarea
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}

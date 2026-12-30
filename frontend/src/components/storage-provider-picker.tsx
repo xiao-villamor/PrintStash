@@ -249,7 +249,7 @@ export function StorageProviderPicker(props: {
       ) &&
         (props.onboarding ? (
           <div className="space-y-2">
-            <label className="block space-y-2 text-field font-medium text-foreground">
+            <label className="field-label">
               {uiText("Provider")}
               <select
                 className={cn(

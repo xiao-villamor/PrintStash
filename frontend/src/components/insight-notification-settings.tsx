@@ -92,7 +92,7 @@ function SubscriptionEditor({ userId }: { userId: number }) {
       )}
       {channel && (
         <>
-          <label className="block text-sm">
+          <label className="field-label">
             {uiText("Notification channel")}
             <select
               className={inputClasses}

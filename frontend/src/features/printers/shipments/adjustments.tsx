@@ -116,7 +116,7 @@ function RangePicker({
                   {current ? ordinalLabel(current) : text("returnError")}
                 </span>
               </div>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {text("firstPiece")}
                 <Input
                   type="number"
@@ -127,7 +127,7 @@ function RangePicker({
                   onChange={(event) => change({ ...row, start: event.target.value })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {text("lastPiece")}
                 <Input
                   type="number"
@@ -168,7 +168,7 @@ function RangePicker({
         );
       })}
       {source.length > 0 && (
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {value.length ? text("addRange") : text("positionRange")}
           <select
             className={inputClasses}
@@ -312,7 +312,7 @@ export function CreditFields({
         return (
           <fieldset key={row.id} className="grid min-w-0 gap-3 border-t pt-4">
             <div className="grid items-end gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {text("creditLine")}
                 <select
                   className={inputClasses}

@@ -20,7 +20,7 @@ export function DecimalField({
   placeholder,
 }: DecimalFieldProps) {
   return (
-    <label className="grid gap-1 text-sm">
+    <label className="field-label">
       {label}
       <Input
         type="text"

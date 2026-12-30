@@ -57,6 +57,17 @@ describe("design consistency", () => {
     expect(offenders(/<(details|summary)\b/)).toEqual([]);
   });
 
+  it("sizes a label stacked over its control with field-label", () => {
+    const stacked =
+      /<label\b(?=[^>]*\b(?:space-y-|flex-col|grid gap-))(?![^>]*\b(?:field-label|cursor-action)\b)/g;
+    const found = sourceFiles(root).flatMap((file) =>
+      [...fs.readFileSync(file, "utf8").matchAll(stacked)].map(
+        ({ index }) => `${path.relative(root, file)}@${index}`,
+      ),
+    );
+    expect(found).toEqual([]);
+  });
+
   it("uses the text-field token, not text-[13px]", () => {
     expect(offenders(/text-\[13px\]/)).toEqual([]);
   });

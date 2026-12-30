@@ -119,7 +119,7 @@ function PlanApproval({
         </ul>
       )}
       <div className="space-y-1.5">
-        <label htmlFor="cleanup-approval-code" className="block text-sm font-medium">
+        <label htmlFor="cleanup-approval-code" className="block text-field font-medium">
           {uiText("Cleanup approval code")}
         </label>
         <code className="block break-all rounded-md border border-border bg-field-surface px-3 py-2 text-xs">

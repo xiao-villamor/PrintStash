@@ -299,7 +299,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
       className={modelDetail ? "min-w-0" : "min-w-0 basis-full border-t border-border pt-3"}
     >
       <div className="flex flex-wrap items-end gap-3">
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.allClasses")}
           <select
             className={inputClasses}
@@ -318,7 +318,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             ))}
           </select>
         </label>
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.current")}
           <select
             className={inputClasses}
@@ -339,11 +339,13 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             <option value="stale">{t("similarity.stale")}</option>
           </select>
         </label>
-        <label className="min-w-48 flex-1 space-y-1 text-xs">
-          {t("similarity.threshold")}{" "}
-          <output>
-            {threshold ?? Math.round((status.data?.selection.minimum_confidence ?? 0.9) * 100)}%
-          </output>
+        <label className="field-label min-w-48 flex-1">
+          <span>
+            {t("similarity.threshold")}{" "}
+            <output>
+              {threshold ?? Math.round((status.data?.selection.minimum_confidence ?? 0.9) * 100)}%
+            </output>
+          </span>
           <input
             type="range"
             min={50}
@@ -400,7 +402,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             )}
           </div>
         )}
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.allFormats")}
           <select
             className={`${inputClasses} w-auto`}
@@ -415,7 +417,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             ))}
           </select>
         </label>
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.allSources")}
           <select
             className={`${inputClasses} w-auto`}

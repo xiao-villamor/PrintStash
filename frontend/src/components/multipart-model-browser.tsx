@@ -1520,8 +1520,8 @@ function MultipartDetail({ id }: { id: number }) {
                     {t("multipart.linkedNotice")}
                   </p>
                 </div>
-                <label className="block space-y-1.5">
-                  <span className="text-sm font-medium">{t("multipart.name")}</span>
+                <label className="field-label">
+                  <span>{t("multipart.name")}</span>
                   <Input
                     value={model.name}
                     onChange={(event) => setDraft({ ...model, name: event.target.value })}
@@ -1529,7 +1529,7 @@ function MultipartDetail({ id }: { id: number }) {
                   />
                 </label>
                 <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">{t("multipart.tagsLabel")}</span>
+                  <span className="block text-field font-medium">{t("multipart.tagsLabel")}</span>
                   <EntityTagsDialog
                     entityLabel={model.name}
                     tags={model.tags}
@@ -1541,7 +1541,7 @@ function MultipartDetail({ id }: { id: number }) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">
+                  <span className="block text-field font-medium">
                     {t("multipart.collectionLabel")}
                   </span>
                   <DropdownMenu
@@ -1588,8 +1588,8 @@ function MultipartDetail({ id }: { id: number }) {
                     {t("multipart.collectionHelp")}
                   </span>
                 </div>
-                <label className="block space-y-1.5">
-                  <span className="text-sm font-medium">{t("multipart.descriptionLabel")}</span>
+                <label className="field-label">
+                  <span>{t("multipart.descriptionLabel")}</span>
                   <textarea
                     value={model.description ?? ""}
                     onChange={(event) => setDraft({ ...model, description: event.target.value })}
@@ -1600,7 +1600,9 @@ function MultipartDetail({ id }: { id: number }) {
                 </label>
                 <div className="space-y-3">
                   <div>
-                    <span className="block text-sm font-medium">{t("multipart.coverImage")}</span>
+                    <span className="block text-field font-medium">
+                      {t("multipart.coverImage")}
+                    </span>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {t("multipart.coverUploadHelp")}
                     </p>
@@ -1649,7 +1651,7 @@ function MultipartDetail({ id }: { id: number }) {
                     </p>
                   )}
                   <div className="space-y-1.5 border-t border-border pt-3">
-                    <label htmlFor="multipart-cover-image" className="block text-sm font-medium">
+                    <label htmlFor="multipart-cover-image" className="block text-field font-medium">
                       {t("multipart.coverImageUrl")}
                     </label>
                     <Input

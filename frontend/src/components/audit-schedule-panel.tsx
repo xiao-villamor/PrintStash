@@ -124,7 +124,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
             <div>
               <h5 className="text-sm font-semibold">{t("auditSchedule.when")}</h5>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <label className="space-y-1 text-sm">
+                <label className="field-label">
                   {t("auditSchedule.cadence")}
                   <select
                     className={inputClasses}
@@ -141,7 +141,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                   </select>
                 </label>
                 {policy.cadence === "weekly" ? (
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.weekday")}
                     <select
                       className={inputClasses}
@@ -158,7 +158,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                     </select>
                   </label>
                 ) : (
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.monthDay")}
                     <Input
                       type="number"
@@ -171,7 +171,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                     />
                   </label>
                 )}
-                <label className="space-y-1 text-sm">
+                <label className="field-label">
                   {t("auditSchedule.time")}
                   <Input
                     type="time"
@@ -180,7 +180,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                     required
                   />
                 </label>
-                <label className="space-y-1 text-sm">
+                <label className="field-label">
                   {t("auditSchedule.timezone")}
                   <Input
                     value={policy.timezone}
@@ -226,7 +226,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                   />
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.jitter")}
                     <Input
                       type="number"
@@ -238,7 +238,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                       }
                     />
                   </label>
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.lateness")}
                     <Input
                       type="number"
@@ -250,7 +250,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                       }
                     />
                   </label>
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.notifications")}
                     <select
                       className={inputClasses}
@@ -272,7 +272,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                       <option value="info">{t("auditSchedule.notifyInfo")}</option>
                     </select>
                   </label>
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.cooldown")}
                     <Input
                       type="number"
@@ -287,7 +287,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                       }
                     />
                   </label>
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.windowLength")}
                     <Input
                       type="number"
@@ -300,7 +300,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                       required
                     />
                   </label>
-                  <label className="space-y-1 text-sm">
+                  <label className="field-label">
                     {t("auditSchedule.bandwidth")}
                     <Input
                       type="number"

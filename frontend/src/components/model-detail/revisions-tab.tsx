@@ -871,7 +871,7 @@ export function RevisionsTab({
                           }
                         >
                           <div className="space-y-5">
-                            <label className="grid gap-2 text-sm">
+                            <label className="field-label">
                               {uiText("Revision label")}
                               <input
                                 value={revisionLabel}
@@ -891,7 +891,7 @@ export function RevisionsTab({
                               onChange={setRevisionStatus}
                               inline
                             />
-                            <label className="grid gap-2 text-sm">
+                            <label className="field-label">
                               {uiText("Notes")}
                               <textarea
                                 value={revisionNotes}

@@ -117,7 +117,7 @@ export function DraftFields({
   return (
     <div className="grid gap-4">
       <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]">
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           <span>
             {text("reference")} {uiText("(optional)")}
           </span>

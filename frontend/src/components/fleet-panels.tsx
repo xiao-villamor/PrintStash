@@ -1502,7 +1502,7 @@ export function FleetMaintenancePanel({
                 <dd className="font-medium">{selected?.name}</dd>
               </dl>
             ) : (
-              <label className="block space-y-2 text-field font-medium">
+              <label className="field-label">
                 {uiText("Printer")}
                 <select
                   className={inputClasses}
@@ -1530,7 +1530,7 @@ export function FleetMaintenancePanel({
                   {uiText("Maintenance window")}
                 </legend>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="block space-y-2 text-field font-medium">
+                  <label className="field-label">
                     {uiText("Starts")}
                     <Input
                       type="datetime-local"
@@ -1538,7 +1538,7 @@ export function FleetMaintenancePanel({
                       onChange={(event) => setStartsAt(event.target.value)}
                     />
                   </label>
-                  <label className="block space-y-2 text-field font-medium">
+                  <label className="field-label">
                     {uiText("Ends")}
                     <Input
                       type="datetime-local"
@@ -1547,7 +1547,7 @@ export function FleetMaintenancePanel({
                     />
                   </label>
                 </div>
-                <label className="block space-y-2 text-field font-medium">
+                <label className="field-label">
                   {uiText("Reason")}
                   <textarea
                     rows={3}
@@ -1566,7 +1566,7 @@ export function FleetMaintenancePanel({
               <fieldset className="space-y-4 border-t border-border pt-4">
                 <legend className="pr-3 text-sm font-semibold">{uiText("Service record")}</legend>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="block space-y-2 text-field font-medium">
+                  <label className="field-label">
                     {uiText("Date")}
                     <Input
                       type="date"
@@ -1574,12 +1574,12 @@ export function FleetMaintenancePanel({
                       onChange={(event) => setPerformedAt(event.target.value)}
                     />
                   </label>
-                  <label className="block space-y-2 text-field font-medium">
+                  <label className="field-label">
                     {uiText("Category")}
                     <Input value={category} onChange={(event) => setCategory(event.target.value)} />
                   </label>
                 </div>
-                <label className="block space-y-2 text-field font-medium">
+                <label className="field-label">
                   {uiText("Service notes")}
                   <textarea
                     rows={4}

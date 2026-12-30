@@ -50,7 +50,7 @@ export function SimilaritySearch({ modelId }: { modelId?: number }) {
         }}
       >
         {modelId === undefined && (
-          <label className="min-w-48 flex-1 space-y-1 text-sm">
+          <label className="field-label min-w-48 flex-1">
             {t("similarity.semanticPrompt")}
             <Input
               value={text}

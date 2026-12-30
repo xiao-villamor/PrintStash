@@ -560,7 +560,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                   </dl>
                 ) : (
                   <>
-                    <label className="block text-sm font-medium">
+                    <label className="field-label">
                       {uiText("Collection")}
                       <select
                         value={destination}
@@ -601,7 +601,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     )}
                     {destination === NEW_COLLECTION && (
                       <div>
-                        <label htmlFor={collectionNameId} className="block text-sm font-medium">
+                        <label htmlFor={collectionNameId} className="block text-field font-medium">
                           {t("inbox.collectionName")}
                         </label>
                         <Input
@@ -620,7 +620,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                         </p>
                       </div>
                     )}
-                    <label className="block text-sm font-medium">
+                    <label className="field-label">
                       <span>{t("inbox.tags")}</span>
                       <Input
                         className="mt-1.5"

@@ -32,7 +32,7 @@ function OutcomeField({ draft }: { draft: ResultDraft }) {
   const name = useId();
   return (
     <fieldset className="min-w-0">
-      <legend className="mb-1.5 text-sm font-medium">{uiText("Observed outcome")}</legend>
+      <legend className="mb-1.5 text-field font-medium">{uiText("Observed outcome")}</legend>
       <div className={cn("grid gap-2", draft.run ? "grid-cols-2" : "grid-cols-3")}>
         {(draft.run ? LISTED_OUTCOMES : UNLISTED_OUTCOMES).map((outcome) => (
           <label

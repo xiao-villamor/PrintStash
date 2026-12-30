@@ -286,7 +286,7 @@ export function VaultMigrationPanel() {
   const planExpired = run?.state === "planned" && instant(run.expires_at).getTime() <= now;
   const backupPicker = (
     <div className="space-y-2">
-      <label htmlFor="migration-backup" className="text-sm font-medium">
+      <label htmlFor="migration-backup" className="text-field font-medium">
         {t("migration.backup")}
       </label>
       <select
@@ -360,7 +360,7 @@ export function VaultMigrationPanel() {
             )}
             {runs.length > 1 && (
               <div className="border-b p-4">
-                <label htmlFor="migration-history" className="mb-2 block text-xs font-medium">
+                <label htmlFor="migration-history" className="mb-1.5 block text-field font-medium">
                   {t("migration.history")}
                 </label>
                 <select
@@ -405,7 +405,7 @@ export function VaultMigrationPanel() {
                   </h4>
                   <fieldset className="mt-3 space-y-3">
                     <div className="grid gap-3 sm:grid-cols-3">
-                      <label className="space-y-1 text-xs">
+                      <label className="field-label">
                         {t("migration.retentionDays")}
                         <Input
                           type="number"
@@ -416,7 +416,7 @@ export function VaultMigrationPanel() {
                           onChange={(event) => setRetentionDays(Number(event.target.value))}
                         />
                       </label>
-                      <label className="space-y-1 text-xs">
+                      <label className="field-label">
                         {t("migration.concurrency")}
                         <Input
                           type="number"
@@ -427,7 +427,7 @@ export function VaultMigrationPanel() {
                           onChange={(event) => setConcurrency(Number(event.target.value))}
                         />
                       </label>
-                      <label className="space-y-1 text-xs">
+                      <label className="field-label">
                         {t("migration.bandwidth")}
                         <Input
                           type="number"

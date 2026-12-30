@@ -1321,7 +1321,7 @@ function AdminLibrarySourcesPanel({
                   </p>
                 )}
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                  <label className="field-label">
                     {uiText("Source name")}
                     <input
                       className={INPUT}
@@ -1332,7 +1332,7 @@ function AdminLibrarySourcesPanel({
                       onChange={(e) => setName(e.target.value)}
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                  <label className="field-label">
                     {uiText("Source type")}
                     <select
                       className={INPUT}
@@ -1354,7 +1354,7 @@ function AdminLibrarySourcesPanel({
                     </select>
                   </label>
                   {sourceKind === "mounted" ? (
-                    <label className="flex flex-col gap-1 text-sm font-medium text-foreground sm:col-span-2">
+                    <label className="field-label sm:col-span-2">
                       {uiText("Mounted folder path")}
                       <input
                         className={INPUT}
@@ -1367,7 +1367,7 @@ function AdminLibrarySourcesPanel({
                     </label>
                   ) : (
                     <>
-                      <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                      <label className="field-label">
                         {uiText("Remote connection")}
                         <select
                           className={INPUT}
@@ -1395,7 +1395,7 @@ function AdminLibrarySourcesPanel({
                             ))}
                         </select>
                       </label>
-                      <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                      <label className="field-label">
                         {uiText("Path within connection (optional)")}
                         <input
                           className={INPUT}
@@ -1408,7 +1408,7 @@ function AdminLibrarySourcesPanel({
                       </label>
                     </>
                   )}
-                  <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                  <label className="field-label">
                     {uiText("Scan schedule")}
                     <ScheduleControl
                       value={scanSchedule}
@@ -1418,7 +1418,7 @@ function AdminLibrarySourcesPanel({
                     />
                   </label>
                   {sourceKind === "mounted" && (
-                    <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                    <label className="field-label">
                       {uiText("Real-time watching")}
                       <select
                         className={INPUT}
@@ -1434,7 +1434,7 @@ function AdminLibrarySourcesPanel({
                       </select>
                     </label>
                   )}
-                  <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
+                  <label className="field-label">
                     {uiText("Collection layout")}
                     <select
                       className={INPUT}
