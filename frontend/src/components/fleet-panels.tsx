@@ -1121,7 +1121,7 @@ export function FleetQueuePanel({
                         ? uiText("Queued")
                         : view === "active"
                           ? uiText("Active")
-                          : uiText("Recent");
+                          : uiText("queue.recent");
                     return (
                       <Button
                         key={view}
@@ -1242,7 +1242,7 @@ export function FleetQueuePanel({
                 <QueueSection
                   emptyState={emptyState}
                   emptyAction={emptyAction}
-                  title={uiText("Recent")}
+                  title={uiText("queue.recent")}
                   jobs={recent.filter(matchesFilters)}
                   printers={printerById}
                   busy={busy}

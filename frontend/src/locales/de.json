@@ -9707,5 +9707,8 @@
   "printers.filesNotListed": "PrintStash kann die Dateien auf diesem Drucker nicht auflisten.",
   "attempts.none": "Für diesen Auftrag ist kein Start erfasst.",
   "queue.waitingOffline": "Wartet, bis der Drucker wieder online ist",
-  "queue.waitingPrint": "Wartet auf das Ende des laufenden Drucks"
+  "queue.waitingPrint": "Wartet auf das Ende des laufenden Drucks",
+  "queue.recent": "Kürzlich beendet",
+  "printers.cannotConnect": "PrintStash erreicht ihn nicht. Prüfe Adresse und Netzwerk.",
+  "diagnostics.check": "Prüfung"
 }

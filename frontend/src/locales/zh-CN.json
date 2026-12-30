@@ -9584,5 +9584,8 @@
   "printers.filesNotListed": "PrintStash 无法列出这台打印机上的文件。",
   "attempts.none": "此任务没有启动记录。",
   "queue.waitingOffline": "等待打印机重新上线",
-  "queue.waitingPrint": "等待当前打印结束"
+  "queue.waitingPrint": "等待当前打印结束",
+  "queue.recent": "最近结束",
+  "printers.cannotConnect": "PrintStash 无法连接。请检查地址和网络。",
+  "diagnostics.check": "检查项"
 }

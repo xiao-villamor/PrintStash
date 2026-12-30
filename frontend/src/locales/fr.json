@@ -9707,5 +9707,8 @@
   "printers.filesNotListed": "PrintStash ne peut pas afficher les fichiers de cette imprimante.",
   "attempts.none": "Aucun lancement enregistré pour cette tâche.",
   "queue.waitingOffline": "En attente du retour en ligne de l’imprimante",
-  "queue.waitingPrint": "En attente de la fin de l’impression en cours"
+  "queue.waitingPrint": "En attente de la fin de l’impression en cours",
+  "queue.recent": "Récentes",
+  "printers.cannotConnect": "PrintStash ne la joint pas. Vérifiez son adresse et son réseau.",
+  "diagnostics.check": "Contrôle"
 }

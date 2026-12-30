@@ -857,9 +857,7 @@ function FleetPrinterCard({
               {printer.last_error && (
                 <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>
                   {status === "offline"
-                    ? uiText(
-                        "Could not connect to the printer. Check its address and network connection, then retry.",
-                      )
+                    ? uiText("printers.cannotConnect")
                     : `${uiText("Connection issue: ")}${printer.last_error}`}
                 </p>
               )}

@@ -1095,7 +1095,7 @@ describe("PrinterCard", () => {
       ],
     });
 
-    expect(screen.getByText(/Could not connect to the printer/)).toBeVisible();
+    expect(screen.getByText(/PrintStash cannot reach it/)).toBeVisible();
     expect(screen.queryByText(/transport error/)).not.toBeInTheDocument();
   });
 

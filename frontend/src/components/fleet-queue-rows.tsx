@@ -252,7 +252,7 @@ export function QueueSection({
                 uiText("Printer {value1}", { value1: String(job.printer_id) }))
               : uiText("Unassigned")}
           </strong>
-          <small className="empty:hidden">
+          <small className="first-letter:uppercase empty:hidden">
             {[
               job.routing_strategy !== "manual" && knownUiText(job.routing_strategy),
               job.target_group,

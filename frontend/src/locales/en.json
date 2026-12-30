@@ -9707,5 +9707,8 @@
   "printers.filesNotListed": "PrintStash cannot list the files on this printer.",
   "attempts.none": "No start recorded for this job.",
   "queue.waitingOffline": "Waiting for the printer to come back online",
-  "queue.waitingPrint": "Waiting for the current print to end"
+  "queue.waitingPrint": "Waiting for the current print to end",
+  "queue.recent": "Recent",
+  "printers.cannotConnect": "PrintStash cannot reach it. Check its address and network.",
+  "diagnostics.check": "Check"
 }

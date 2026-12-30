@@ -9584,5 +9584,8 @@
   "printers.filesNotListed": "PrintStash はこのプリンターのファイルを一覧表示できません。",
   "attempts.none": "このジョブの開始記録はありません。",
   "queue.waitingOffline": "プリンターがオンラインに戻るのを待っています",
-  "queue.waitingPrint": "実行中のプリントの終了を待っています"
+  "queue.waitingPrint": "実行中のプリントの終了を待っています",
+  "queue.recent": "最近終了",
+  "printers.cannotConnect": "PrintStash から接続できません。アドレスとネットワークを確認してください。",
+  "diagnostics.check": "チェック項目"
 }

@@ -139,7 +139,7 @@ export function PrinterDiagnosticsPanel({
               >
                 <thead>
                   <tr>
-                    <th scope="col">{uiText("Check")}</th>
+                    <th scope="col">{uiText("diagnostics.check")}</th>
                     <th scope="col">{uiText("Result")}</th>
                     {showDetail && <th scope="col">{uiText("Detail")}</th>}
                   </tr>
