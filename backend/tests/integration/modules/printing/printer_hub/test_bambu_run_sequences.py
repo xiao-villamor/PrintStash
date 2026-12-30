@@ -24,7 +24,8 @@ from app.db.models import (
     PrintTelemetrySummary,
     ProductionAttempt,
 )
-from app.modules.printing import printer_hub
+from app.modules.printing import printer_hub, run_reconciliation
+from app.modules.printing.expenses.attempt_costs import compose_attempt
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import (
     a_gcode_artifact,
@@ -890,6 +891,141 @@ class TestPowerCut:
         await watched.follow(printer)
 
         assert len(watched.others()) == 3
+
+
+class TestTimeOff:
+    """A print is charged for the time it printed, not for the time it stood still.
+
+    The printer gives the whole print 40 minutes, so little of it can go unseen.
+    """
+
+    RATES = {
+        "currency": "USD",
+        "machine_per_hour": 40,
+        "material_per_kg": None,
+        "slicer_seconds": None,
+        "slicer_grams": None,
+    }
+
+    @pytest.fixture
+    def wait(self, monkeypatch):
+        """Let time pass between two reports."""
+        now = utcnow()
+
+        def pass_time(**time):
+            nonlocal now
+            now += timedelta(**time)
+
+        monkeypatch.setattr(run_reconciliation, "utcnow", lambda: now)
+        return pass_time
+
+    async def _half_printed(self, watched, reporting, wait):
+        """Two hours on the printer, and then the connection is lost."""
+        watched.change(watched.new, production_rates=self.RATES)
+        printer = BambuRun(reporting, OLD)
+        printer.accept(NEW)
+        printer.prepare()
+        printer.run()
+        await watched.follow(printer)
+        wait(hours=2)
+        printer.print_layers(50)
+        await watched.follow(printer)
+        await watched.lose()
+        return printer
+
+    def _charged_hours(self, watched):
+        [attempt] = watched.attempts(watched.new)
+        charge = compose_attempt(attempt, None, energy_estimated=False)
+        machine = watched.new.production_cost["machine"]
+        assert float(str(charge.breakdown["machine"])) == pytest.approx(
+            machine, abs=0.02
+        )
+        return machine / self.RATES["machine_per_hour"]
+
+    @FAMILIES
+    @pytest.mark.parametrize("ending", ["finish", "cancel"])
+    @pytest.mark.asyncio
+    async def test_leaves_out_a_power_cut_that_ended_the_job(
+        self, watched, reporting, ending, wait
+    ):
+        printer = await self._half_printed(watched, reporting, wait)
+        wait(hours=3)
+        printer.power_cycle()
+        assert await watched.follow(printer) is PrintJobState.FAILED
+
+        wait(hours=1)
+        printer.go_on_after_power_cut(20)
+        await watched.follow(printer)
+        wait(hours=1)
+        getattr(printer, ending)()
+        await watched.follow(printer)
+
+        assert self._charged_hours(watched) == pytest.approx(3, abs=0.02)
+
+    @FAMILIES
+    @pytest.mark.parametrize("state", ["RUNNING", "PAUSE"])
+    @pytest.mark.asyncio
+    async def test_leaves_out_a_power_cut_the_job_stayed_open_in(
+        self, watched, reporting, state, wait
+    ):
+        printer = await self._half_printed(watched, reporting, wait)
+        wait(hours=3)
+        printer.go_on_after_power_cut(20, state=state)
+        await watched.follow(printer)
+        wait(hours=1)
+        printer.finish()
+        await watched.follow(printer)
+
+        assert self._charged_hours(watched) == pytest.approx(3, abs=0.02)
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_leaves_out_every_power_cut(self, watched, reporting, wait):
+        printer = await self._half_printed(watched, reporting, wait)
+        for _ in range(2):
+            await watched.lose()
+            wait(hours=3)
+            printer.power_cycle()
+            printer.go_on_after_power_cut(20)
+            await watched.follow(printer)
+        printer.finish()
+        await watched.follow(printer)
+
+        assert self._charged_hours(watched) == pytest.approx(2, abs=0.04)
+        assert watched.new.production_cost["estimated"]
+
+    @FAMILIES
+    @pytest.mark.asyncio
+    async def test_counts_the_part_printed_while_nobody_listened(
+        self, watched, reporting, wait
+    ):
+        """From 50 to 75 percent is 10 minutes, or 20 at the quietest speed."""
+        printer = await self._half_printed(watched, reporting, wait)
+        wait(minutes=20)
+        printer.print_layers(75)
+        await watched.reconnect(printer)
+        printer.finish()
+        await watched.follow(printer)
+
+        assert self._charged_hours(watched) == pytest.approx(2 + 1 / 3, abs=0.001)
+
+    @FAMILIES
+    @pytest.mark.parametrize("paused", [True, False], ids=["paused", "no-time-left"])
+    @pytest.mark.asyncio
+    async def test_keeps_the_whole_time_when_nothing_tells_it_apart(
+        self, watched, reporting, paused, wait
+    ):
+        printer = await self._half_printed(watched, reporting, wait)
+        if paused:
+            watched.change(watched.new, state=PrintJobState.PAUSED)
+        else:
+            printer.change(mc_remaining_time=0)
+        wait(hours=3)
+        await watched.reconnect(printer)
+        printer.finish()
+        await watched.follow(printer)
+
+        assert self._charged_hours(watched) == pytest.approx(5, abs=0.001)
 
 
 class TestReconnectBeforeTheStart:

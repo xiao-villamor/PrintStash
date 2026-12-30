@@ -399,9 +399,19 @@ def _reconcile_report(
                 case run_continuity.Resumption.NOT_SHOWN_YET:
                     return None
                 case run_continuity.Resumption.SAME_PRINT:
-                    job = _reopen(session, interrupted)
+                    job = _reopen(session, interrupted, report)
                 case run_continuity.Resumption.ANOTHER_PRINT:
                     pass
+    if (
+        job is not None
+        and job.state is PrintJobState.PRINTING
+        and report.bambu
+        and report.active
+        and report.printer_id not in memory.last_writes
+    ):
+        production_costing.leave_out(
+            job, run_continuity.stood_still(job, report, job.updated_at)
+        )
     if job is None:
         if report.state not in _EXTERNAL_RUN_STATES:
             return None
@@ -434,12 +444,15 @@ def _reconcile_report(
     return reconciled
 
 
-def _reopen(session: Session, vanished: PrintJob) -> PrintJob:
+def _reopen(session: Session, vanished: PrintJob, report: RunReport) -> PrintJob:
     """Take back the end of a print its printer goes on with."""
     assert vanished.id is not None
     job = production_attempts.lock_job(session, vanished.id)
     assert job is not None
+    stopped = run_continuity.stood_still(job, report, production_costing.last_seen(job))
+    production_costing.leave_out(job, stopped)
     job.finished_at = None
+    job.actual_duration_s = None
     job.error = None
     production_costing.restore_launch_cost(job)
     session.exec(
@@ -832,6 +845,8 @@ def _stage_disappeared_jobs(
         PRINT_JOB.enter(job, PrintJobState.FAILED)
         job.error = PROVIDER_JOB_DISAPPEARED
         job.finished_at = now
+        if printer is not None and printer.provider is PrinterProvider.BAMBU_LAN:
+            production_costing.remember_last_seen(job)
         job.updated_at = now
         production_costing.finish_job_cost(job)
         production_attempts.record(

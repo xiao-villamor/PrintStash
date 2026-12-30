@@ -140,6 +140,7 @@ class RunReport:
     display_name: str | None
     layer: int | None
     first_layer: int | None
+    progress: float
     printed_for: timedelta | None
     watched_job_id: int | None
 
@@ -178,6 +179,7 @@ class RunReport:
             display_name=reported_text(print_stats.get("external_display_name")),
             layer=telemetry_counter(print_stats.get("external_current_layer")),
             first_layer=telemetry_counter(print_stats.get("run_first_layer")),
+            progress=progress,
             printed_for=_printed_for(progress, print_stats.get("remaining_minutes")),
             watched_job_id=watched_job_id,
         )
