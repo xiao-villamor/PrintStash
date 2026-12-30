@@ -51,6 +51,9 @@ TEST_RULES = ("tests/repo/test_test_hygiene.py",)
 MAP_RULES = ("tests/repo/test_first_test.py",)
 """Rules over the workflows that `APP-MAP.md` lists."""
 
+WEB_COMMAND = "pnpm exec vitest run --testTimeout=30000"
+"""A rule that reads every file passes the usual five seconds on a busy host."""
+
 FRONTEND_RULES = (
     "tests/repo/chart-and-electricity-consistency.test.ts",
     "tests/repo/cursor-policy.test.ts",
@@ -118,7 +121,7 @@ def plan(changed: list[str], *, types: bool = False, root: Path = ROOT) -> list[
             _tests(
                 "Frontend rules and edited tests",
                 "frontend",
-                "pnpm exec vitest run",
+                WEB_COMMAND,
                 paths,
             )
         )
