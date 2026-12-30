@@ -2,7 +2,7 @@
 import { render, screen } from "@testing-library/react";
 import { encode } from "uqr";
 import { describe, expect, it } from "vitest";
-import { QrCode } from "@/components/settings/telegram/qr-code";
+import { QrCode } from "@/components/qr-code";
 
 const LINK = "https://t.me/workshop_bot?start=Zm9yLWEtdGVzdC1vbmx5LTAxMjM0NTY3";
 
