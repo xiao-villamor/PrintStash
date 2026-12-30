@@ -2,7 +2,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { externalSpoolLabel, groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import {
+  externalSpoolLabel,
+  groupSlots,
+  loadedSlotName,
+  reportedSlots,
+} from "@/features/printers/slot-banks";
 import { aMaterialSlot } from "@/test-support/factories";
 
 const tray = (key: string) => aMaterialSlot({ slot_key: key, source: "bambu_ams", label: key });
@@ -74,6 +79,23 @@ describe("groupSlots", () => {
       external: [external],
       other: [manual],
     });
+  });
+});
+
+describe("loadedSlotName", () => {
+  it.each([
+    ["ams:0:3", "A4", "A4", "AMS A · A4"],
+    ["ams:16:0", "AMS lite-1", "16-0", "AMS lite · Slot 1"],
+    ["creality_cfs:2:3", "T2C", "Slot 3", "CFS 2 · Slot 3"],
+    ["snapmaker_u1:0:2", "extruder1", "Toolhead 2", "Toolhead 2"],
+    ["happy_hare:0:1", "gate 0", "Gate 1", "Multi-material unit · Gate 1"],
+    ["elegoo_canvas:0:4", "3", "Slot 4", "Canvas 1 · Slot 4"],
+    ["creality_cfs:external", "ext", "External spool", "External spool"],
+    ["external", "vt_tray", "External spool", "External spool"],
+    ["shelf-feed", "Left feed", "Left feed", "Left feed"],
+    ["other:0:1", "Odd feed", "Odd feed", "Odd feed"],
+  ])("names %s by its place and by its unit", (slot_key, label, place, full) => {
+    expect(loadedSlotName({ slot_key, label })).toEqual({ place, full });
   });
 });
 

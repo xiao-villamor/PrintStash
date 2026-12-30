@@ -513,7 +513,7 @@ for published builds.
 - [Slicer uploads](slicers.md): Bambu Studio replaces spaces in names, so a source
   file with spaces is not recognized. PrusaSlicer needs **Label objects** and cuts
   names at 60 characters. Cura shows its own text for a refused upload.
-- Soft drain blocks new dispatches but deliberately never pauses or cancels an
+- **Stop new jobs** blocks new dispatches but deliberately never pauses or cancels an
   active print.
 - The default dispatcher uses the local database and asyncio. No Redis or
   external queue is required; horizontal multi-node scheduling is not a 0.11

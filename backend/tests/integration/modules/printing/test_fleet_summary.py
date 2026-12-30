@@ -28,6 +28,7 @@ from app.db.models import (
     PrintJobState,
 )
 from app.modules.printing import fleet_summary
+from app.modules.printing.materials import STATION_SOURCES
 from tests.factories import (
     a_gcode_artifact,
     build_failure_alert,
@@ -306,6 +307,66 @@ class TestFleetSummaryAttention:
         row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
 
         assert row["loaded_slots"] == []
+        assert row["loaded_material_slots"] == []
+
+    @pytest.mark.parametrize("source", sorted(STATION_SOURCES))
+    def test_shows_the_filament_a_station_reports_without_its_inventory_number(
+        self, db_session: Session, source: MaterialSource
+    ) -> None:
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, provider_material_sync_enabled=True
+        )
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key=f"{source.value}:0:1",
+            label="Slot 1",
+            source=source,
+            spool_id=41,
+        )
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key=f"{source.value}:0:2",
+            source=source,
+            state="empty",
+            material_type=None,
+        )
+
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
+
+        assert [
+            (slot["slot_key"], slot["material_type"], slot["spool_id"])
+            for slot in row["loaded_material_slots"]
+        ] == [(f"{source.value}:0:1", "PLA", None)]
+
+    @pytest.mark.parametrize(
+        ("status", "synced", "observed"),
+        [
+            pytest.param(PrinterStatus.OFFLINE, True, True, id="printer-is-offline"),
+            pytest.param(PrinterStatus.READY, False, True, id="sync-is-off"),
+            pytest.param(PrinterStatus.READY, True, False, id="never-observed"),
+        ],
+    )
+    def test_omits_a_station_report_that_is_no_longer_current(
+        self, db_session: Session, status: PrinterStatus, synced: bool, observed: bool
+    ) -> None:
+        printer = build_printer(
+            db_session, status=status, provider_material_sync_enabled=synced
+        )
+        slot = build_material_slot(
+            db_session,
+            printer,
+            slot_key="creality_cfs:1:1",
+            source=MaterialSource.CREALITY_CFS,
+        )
+        if not observed:
+            slot.observed_at = None
+            db_session.add(slot)
+            db_session.commit()
+
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
+
         assert row["loaded_material_slots"] == []
 
     def test_counts_a_failed_print_from_history_as_needing_attention(

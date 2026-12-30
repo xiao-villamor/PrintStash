@@ -246,6 +246,17 @@ describe("PrinterMaterials", () => {
         }),
       );
     });
+    it.each([
+      [[], 0],
+      [[aSlot()], 1],
+    ])("explains choosing a spool only beside a feed", async (slots, shown) => {
+      renderMaterials({ state: materialState({ slots }) });
+
+      expect(await screen.findByLabelText("Tool 0 nozzle diameter (mm)")).toBeVisible();
+      expect(screen.queryAllByText(/^Choosing a spool does not mark it as loaded/)).toHaveLength(
+        shown,
+      );
+    });
     it("waits for explicit loaded-feed confirmation", async () => {
       const view = renderMaterials({
         state: materialState({ slots: [aSlot({ state: "unknown" })] }),
@@ -368,10 +379,10 @@ describe("PrinterMaterials", () => {
 
       const loaded = await screen.findByRole("heading", { name: "Box 1 slot 1" });
       expect(loaded.parentElement).toHaveTextContent(
-        "Provider state · Unknown · Loaded · FilaMan #7 (unverified)",
+        "Reported by the printer · Unknown · Loaded · FilaMan #7 (unverified)",
       );
       const empty = screen.getByRole("heading", { name: "Box 1 slot 2" });
-      expect(empty.parentElement).toHaveTextContent("Provider state · Empty");
+      expect(empty.parentElement).toHaveTextContent("Reported by the printer · Empty");
       expect(empty.parentElement).not.toHaveTextContent("FilaMan");
       expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     });
@@ -395,7 +406,7 @@ describe("PrinterMaterials", () => {
       });
 
       const slot = await screen.findByRole("heading", { name: "CFS 1 slot A" });
-      expect(slot.parentElement).toHaveTextContent("Provider state · PLA · Loaded");
+      expect(slot.parentElement).toHaveTextContent("Reported by the printer · PLA · Loaded");
       expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     });
 

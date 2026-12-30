@@ -617,7 +617,7 @@ describe("Workshop Home", () => {
     expect(busy).toHaveTextContent("PETG");
     expect(paused).toHaveTextContent("Paused");
     expect(idle).toHaveTextContent("Next: Lid");
-    expect(idle).toHaveTextContent("None loaded");
+    expect(idle).toHaveTextContent("Not reported");
     expect(within(idle!).queryByRole("progressbar")).not.toBeInTheDocument();
   });
 

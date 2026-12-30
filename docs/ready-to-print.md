@@ -23,7 +23,7 @@ the full list.
 ## What counts as ready
 
 A printer is considered when it is online and idle, and is not in maintenance,
-in drain mode or waiting for its bed to be cleared. You also need permission to
+stopped for new jobs or waiting for its bed to be cleared. You also need permission to
 print on it, and permission to edit the Model's collection. If a print is
 scheduled on the printer, only Models that finish before that hour are offered.
 

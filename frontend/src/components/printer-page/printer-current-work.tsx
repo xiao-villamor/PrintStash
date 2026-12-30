@@ -14,14 +14,16 @@ import {
   PrintStageLine,
   useObservedText,
 } from "@/features/printers/observed";
+import { printErrorText } from "@/features/printers/print-error";
+import { drainReasonText } from "@/features/printers/routing-hold";
 import { SkipObject, SkippedObjects } from "@/features/printers/objects";
 import { finiteReading } from "@/features/printers/telemetry";
-import { formatDuration, formatNumber } from "@/lib/format";
+import { formatDuration, formatMinutes, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { knownUiText, uiMessage, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
-import type { PrinterRead, PrinterSnapshot } from "@/types";
+import type { PrinterRead, PrinterSnapshot, PrintJobRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
 import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
 import type { PrinterTabs } from "./use-printer-tabs";
@@ -148,7 +150,7 @@ function PrintProgress({
       {stats?.remaining_minutes != null && (
         <StatusMetric
           label={uiText("Time remaining")}
-          value={uiText("{value1} min", { value1: formatNumber(stats.remaining_minutes) })}
+          value={formatMinutes(stats.remaining_minutes)}
         />
       )}
       {t && finish && <StatusMetric label={t("finish.label")} value={finish} />}
@@ -181,6 +183,38 @@ function LastPrint({
   );
 }
 
+function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: boolean }) {
+  if (unreleased) {
+    return (
+      <p className="text-xs text-warning">
+        {uiText("printers.hold.partHelp")}{" "}
+        {printer.access.can_print && (
+          <Link href="/printers?tab=queue&queue=recent" className="font-medium underline">
+            {uiText("printers.releaseBed")}
+          </Link>
+        )}
+      </p>
+    );
+  }
+  const reason = printer.start_block
+    ? knownUiText(printer.start_block)
+    : printer.drain_mode && drainReasonText(printer.drain_reason);
+  return reason && <p className="break-words text-xs text-muted-foreground">{reason}</p>;
+}
+
+function LastJob({ job, title }: { job: PrintJobRead; title: string }) {
+  return (
+    <>
+      <p className="break-words text-xs text-muted-foreground">
+        {uiText("Last job")} · {title} · {knownUiText(job.state)}
+      </p>
+      {job.state === "failed" && job.error && (
+        <p className="text-xs text-muted-foreground wrap-anywhere">{printErrorText(job.error)}</p>
+      )}
+    </>
+  );
+}
+
 /**
  * The job on the machine, the one before it and the one after, with what may be done now.
  * Progress uses whichever clocks and counters the provider reports.
@@ -188,7 +222,7 @@ function LastPrint({
 export function PrinterCurrentWork({
   printer,
   telemetry,
-  work: { activeState, running, last, next, inventory },
+  work: { activeState, running, last, unreleased, next, inventory },
   commands,
   availability,
   tabs,
@@ -218,12 +252,10 @@ export function PrinterCurrentWork({
     <section aria-label={uiText("Current job")} className="printer-desk-section">
       <div className="printer-desk-heading">
         <h2>{uiText("Current job")}</h2>
-        <span>
-          {activeState
-            ? knownUiText(activeState)
-            : availability.readyIdle
-              ? uiText("Ready")
-              : connectionLabel(printer, telemetry.state)}
+        <span className="first-letter:uppercase">
+          {activeState && knownUiText(activeState)}
+          {availability.readyIdle && !unreleased && uiText("Ready")}
+          {!activeState && !telemetry.live && connectionLabel(printer, telemetry.state)}
         </span>
       </div>
       <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -238,18 +270,10 @@ export function PrinterCurrentWork({
           {running && running.title !== running.filename && (
             <p className="break-all text-xs text-muted-foreground">{running.filename}</p>
           )}
-          {!activeState && printer.start_block && (
-            <p className="break-words text-xs text-muted-foreground">
-              {knownUiText(printer.start_block)}
-            </p>
-          )}
+          {!activeState && <StartHold printer={printer} unreleased={unreleased} />}
           {activeState && <PrintStageLine snapshot={telemetry.snapshot} />}
           {activeState && <SkippedObjects snapshot={telemetry.snapshot} />}
-          {finished && (
-            <p className="break-words text-xs text-muted-foreground">
-              {uiText("Last job")} · {lastTitle} · {knownUiText(finished.state)}
-            </p>
-          )}
+          {finished && <LastJob job={finished} title={lastTitle ?? ""} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SkipObject

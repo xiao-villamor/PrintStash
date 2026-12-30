@@ -48,11 +48,32 @@ function namedByModel(label: string): { name: string; place: string } | null {
   return name && place ? { name, place } : null;
 }
 
-function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPosition | null {
-  const [, unit, position] =
-    /^(?:ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes|flashforge_station|elegoo_canvas):([^:]+):([^:]+)$/.exec(
-      slot_key,
-    ) ?? [];
+const STATION_KEY =
+  /^(ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes|flashforge_station|elegoo_canvas):([^:]+):([^:]+)$/;
+
+function stationOf(prefix: string): MaterialSlotRead["source"] | null {
+  switch (prefix) {
+    case "ams":
+      return "bambu_ams";
+    case "qidi_box":
+    case "creality_cfs":
+    case "snapmaker_u1":
+    case "happy_hare":
+    case "moonraker_lanes":
+    case "flashforge_station":
+    case "elegoo_canvas":
+      return prefix;
+    default:
+      return null;
+  }
+}
+
+function bankPosition({
+  source,
+  slot_key,
+  label,
+}: Pick<MaterialSlotRead, "source" | "slot_key" | "label">): BankPosition | null {
+  const [, , unit, position] = STATION_KEY.exec(slot_key) ?? [];
   if (!unit || !position) return null;
   const bank = `${source}:${unit}`;
   switch (source) {
@@ -139,6 +160,30 @@ export function externalSpoolLabel(
   return uiText("External spool {value1}", {
     value1: slot.slot_key === "external:254" ? "254" : "255",
   });
+}
+
+interface SlotName {
+  place: string;
+  full: string;
+}
+
+/** A loaded slot outside its bank: its place alone, and with the unit that holds it. */
+export function loadedSlotName({
+  slot_key,
+  label,
+}: Pick<MaterialSlotRead, "slot_key" | "label">): SlotName {
+  const source = stationOf(STATION_KEY.exec(slot_key)?.[1] ?? "");
+  const position = source && bankPosition({ source, slot_key, label });
+  if (position) {
+    return {
+      place:
+        source === "bambu_ams" ? amsTrayName(position.unit, position.position) : position.label,
+      full: source === "snapmaker_u1" ? position.label : `${position.name} · ${position.label}`,
+    };
+  }
+  const name =
+    slot_key === "external" || slot_key.endsWith(":external") ? uiText("External spool") : label;
+  return { place: name, full: name };
 }
 
 /** Slots worth showing: a Moonraker row only carries its spool reference. */

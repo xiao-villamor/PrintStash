@@ -187,6 +187,7 @@ describe("FilamentProfilesCard", () => {
                   name: "Bench printer",
                   loaded_material_slots: [
                     {
+                      slot_key: "feed-1",
                       label: "AMS 1",
                       material_type: "pla",
                       material_brand: "Prusament",
@@ -199,6 +200,7 @@ describe("FilamentProfilesCard", () => {
                   name: "Spare printer",
                   loaded_material_slots: [
                     {
+                      slot_key: "feed-2",
                       label: "AMS 2",
                       material_type: "PLA",
                       material_brand: "Generic",

@@ -1,7 +1,6 @@
 "use client";
 
-import { getErrorMessage } from "@/lib/errors";
-import { isMessageKey, knownUiText, uiText } from "@/lib/locale";
+import { knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useState } from "react";
@@ -13,6 +12,7 @@ import { PrintFailureCategoryControl } from "@/components/print-failure-category
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
 import { useObservedText } from "@/features/printers/observed/text";
+import { printErrorText } from "@/features/printers/print-error";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
@@ -45,12 +45,7 @@ interface RecordSession {
 }
 
 function printJobErrorText(job: ModelPrintJobRead, error: string): string {
-  if (job.source === "manual") return error;
-  const key = `printHistory.error.${error}`;
-  if (isMessageKey(key)) return uiText(key);
-  if (/^\d+$/.test(error)) return uiText("printHistory.printerError", { code: error });
-  // Printer history can carry a recorded diagnostic sentence or a stable code.
-  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+  return job.source === "manual" ? error : printErrorText(error);
 }
 
 function JobError({ job, error }: { job: ModelPrintJobRead; error: string }) {

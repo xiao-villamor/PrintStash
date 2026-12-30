@@ -900,7 +900,7 @@ describe("PrinterCard", () => {
     expect(screen.getByText("current.gcode")).toBeVisible();
     expect(screen.getByText("42%")).toBeVisible();
     expect(screen.getByText("next.gcode")).toBeVisible();
-    expect(screen.getByText("Operator release required")).toBeVisible();
+    expect(screen.getByText("Remove the finished part")).toBeVisible();
     expect(screen.getByText("PLA")).toBeVisible();
     const feeds = screen.getByRole("region", { name: "Filaments" });
     expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
@@ -1065,8 +1065,8 @@ describe("PrinterCard", () => {
     const card = screen
       .getAllByRole("article")
       .find((article) => within(article).queryByRole("link", { name: "Monitor" }));
-    expect(within(card!).getByText("No material slots reported.")).toBeVisible();
-    expect(screen.getAllByText("No material slots reported.")).toHaveLength(1);
+    expect(within(card!).getByText("No filament reported")).toBeVisible();
+    expect(screen.getAllByText("No filament reported")).toHaveLength(1);
   });
 
   it.each([
@@ -1082,7 +1082,27 @@ describe("PrinterCard", () => {
     });
 
     expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect(screen.queryByText("No material slots reported.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No filament reported")).not.toBeInTheDocument();
+  });
+
+  it("says in words that a printer does not answer", () => {
+    renderPrintersPage({
+      printers: [
+        makePrinter({
+          status: "offline",
+          last_error: "transport error: All connection attempts failed",
+        }),
+      ],
+    });
+
+    expect(screen.getByText(/PrintStash cannot reach it/)).toBeVisible();
+    expect(screen.queryByText(/transport error/)).not.toBeInTheDocument();
+  });
+
+  it("opens the finished prints a printer page links to", () => {
+    renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=queue&queue=recent" });
+
+    expect(screen.getByRole("button", { name: "Recent" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens a feed's details with a link to change its spool", async () => {
@@ -1437,8 +1457,8 @@ describe("PrintersPage", () => {
     expect(settings.getByLabelText("Printer serial")).toHaveValue("TEST-AD5X");
     expect(settings.getByLabelText("Check code")).toHaveValue("");
     expect(settings.getByLabelText("Notes")).toBeEnabled();
-    expect(settings.queryByText("Provider material sync")).toBeNull();
-    expect(settings.queryByText("Require operator release")).toBeNull();
+    expect(settings.queryByText("Read the loaded filament from the printer")).toBeNull();
+    expect(settings.queryByText("Wait until the bed is released")).toBeNull();
     expect(requestsWithMethod("POST")).toHaveLength(0);
     expect(requestsWithMethod("PATCH")).toHaveLength(0);
   });

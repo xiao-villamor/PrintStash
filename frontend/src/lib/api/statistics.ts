@@ -55,6 +55,7 @@ interface PrintHistoryJobs {
     revision: PrintedRevision | null;
     state: FinishedPrintState;
     failure_category: FailureCategory | null;
+    error: string | null;
     occurred_at: string;
     cost: number | null;
   })[];

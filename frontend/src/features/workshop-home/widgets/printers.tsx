@@ -6,11 +6,12 @@ import { Printer } from "lucide-react";
 import { useId } from "react";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { loadedSlotName } from "@/features/printers/slot-banks";
 import { SpoolMark } from "@/features/printers/spool-mark";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
 import { upcomingStart } from "@/features/printers/start-schedule";
 import { useAuth } from "@/lib/auth-context";
-import { formatDuration, formatNumber } from "@/lib/format";
+import { formatMinutes, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import type { FleetSummary, PrinterStatus } from "@/types";
@@ -192,7 +193,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
               </span>
               {row.remaining_minutes != null && (
                 <span>
-                  {t("workshop.timeLeft", { value1: formatDuration(row.remaining_minutes * 60) })}
+                  {t("workshop.timeLeft", { value1: formatMinutes(row.remaining_minutes) })}
                 </span>
               )}
             </span>
@@ -208,7 +209,11 @@ function PrinterRow({ row }: { row: FleetRow }) {
           <ul className="flex flex-wrap items-center gap-1.5">
             {slots.map((slot) => {
               const color = spoolDisplayColor(slot.color_hex);
-              const name = [slot.spool_name ?? slot.label, slot.material_type, color?.label]
+              const name = [
+                slot.spool_name ?? loadedSlotName(slot).full,
+                slot.material_type,
+                color?.label,
+              ]
                 .filter(Boolean)
                 .join(" · ");
               return (
@@ -216,7 +221,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
                   <SpoolMark color={color?.hex ?? null} percent={null} className="size-4" />
                   {slots.length <= 2 ? (
                     <span className="text-xs text-muted-foreground">
-                      {slot.material_type ?? slot.label}
+                      {slot.material_type ?? loadedSlotName(slot).place}
                     </span>
                   ) : (
                     <span className="sr-only">{name}</span>

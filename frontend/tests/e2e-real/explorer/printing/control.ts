@@ -180,7 +180,7 @@ export const controlActs: ActsOf<Changes> = {
     leaves: () => ({ page: "maintenance" }),
     asks: ({ printer }) => ({ do: "drain-printer", printer, on: true }),
     changes: () => [onPrinters()],
-    prepare: (page, { printer }, { twice }) => route(page, printer, "Soft drain", twice),
+    prepare: (page, { printer }, { twice }) => route(page, printer, "Stop new jobs", twice),
   },
   "undrain-printer": {
     does: "change",
@@ -190,7 +190,7 @@ export const controlActs: ActsOf<Changes> = {
     leaves: () => ({ page: "maintenance" }),
     asks: ({ printer }) => ({ do: "drain-printer", printer, on: false }),
     changes: () => [onPrinters()],
-    prepare: (page, { printer }, { twice }) => route(page, printer, "Resume routing", twice),
+    prepare: (page, { printer }, { twice }) => route(page, printer, "Take new jobs", twice),
   },
 };
 

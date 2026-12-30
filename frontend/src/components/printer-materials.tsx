@@ -115,7 +115,7 @@ function sourceLabel(slot: MaterialSlotRead): string {
       ? "Operator set"
       : slot.confidence === "externally_tracked"
         ? "Tracked spool"
-        : "Provider state",
+        : "materials.reportedByPrinter",
   );
 }
 
@@ -501,9 +501,7 @@ function MaterialEditor({
           {uiText("Tool 0 nozzle diameter (mm)")}
           {state.tools.some((tool) => tool.tool_key === "tool0" && tool.source !== "manual") && (
             <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
-              {uiText(
-                "Provider-reported nozzle is shown while fresh; saving creates the manual fallback.",
-              )}
+              {uiText("materials.nozzleHelp")}
             </span>
           )}
         </label>
@@ -546,7 +544,7 @@ function MaterialEditor({
             isError: false,
           }}
           reportsMaterials
-          heading={uiText("Provider state")}
+          heading={uiText("materials.reportedByPrinter")}
           slotInUse={slotInUse}
         />
       )}
@@ -646,11 +644,11 @@ function MaterialEditor({
           </p>
         )}
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {uiText(
-          "Selecting a tracked spool does not mark it loaded; use “Set as loaded” explicitly.",
-        )}
-      </p>
+      {slots.length > 0 && (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {uiText("materials.trackedSpoolHelp")}
+        </p>
+      )}
       {inWorkspace && <div className="flex justify-end border-t border-border pt-3">{actions}</div>}
       <Modal
         open={editing !== null}

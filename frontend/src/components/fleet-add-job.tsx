@@ -116,6 +116,10 @@ export interface RepeatableAttempt {
 const REPEATABLE_SOURCES = new Set(["vault", "printer_history", "manual"]);
 const FINISHED_STATES = new Set<PrintJobState>(["completed", "failed", "cancelled"]);
 
+function takesJobs(printer: PrinterRead): boolean {
+  return !printer.drain_mode && !printer.start_block;
+}
+
 function canQueueAgain(job: RepeatableAttempt, printer: PrinterRead): boolean {
   return (
     printer.access.can_print &&
@@ -278,7 +282,9 @@ function AddJobForm({
   const requestedPrinterId = fixedPrinterId ?? printerId;
   const target =
     requestedPrinterId === null
-      ? (targets.find((printer) => printer.is_default) ?? targets[0])
+      ? (targets.find((printer) => printer.is_default && takesJobs(printer)) ??
+        targets.find(takesJobs) ??
+        targets[0])
       : targets.find((printer) => printer.id === requestedPrinterId);
   const manualTarget = effectiveStrategy === "manual" ? target : undefined;
   const feedTargets =
@@ -725,7 +731,7 @@ function AddJobForm({
           destinationStatus={
             target && effectiveStrategy === "manual"
               ? target.drain_mode
-                ? uiText("Draining")
+                ? uiText("printers.hold.noNewJobs")
                 : knownUiText(target.status)
               : undefined
           }

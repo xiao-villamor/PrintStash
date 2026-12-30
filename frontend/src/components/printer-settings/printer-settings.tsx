@@ -73,8 +73,8 @@ export function PrinterSettings({
             className={compact ? "divide-y divide-border" : "space-y-4"}
           >
             <PrinterIdentitySection {...fields} />
-            {canEdit && <PrinterCostingSection {...fields} />}
             <PrinterConnectionSection {...fields} onDiagnostics={onDiagnostics} />
+            {canEdit && <PrinterCostingSection {...fields} />}
             {canSchedule && <PrinterSchedulingSection {...fields} onMaintenance={onMaintenance} />}
             {!compact && canSchedule && <PrinterSlicerSection printerId={form.printer.id} />}
             {(!compact || !canSchedule) && (

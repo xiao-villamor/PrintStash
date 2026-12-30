@@ -1,5 +1,6 @@
 "use client";
 
+import { loadedSlotName } from "@/features/printers/slot-banks";
 import { PrintInsights } from "@/components/print-insights";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
@@ -622,7 +623,7 @@ export function FilamentProfilesCard() {
               {
                 href: `/printers/${printer.printer_id}?tab=materials`,
                 name: printer.name,
-                detail: slots.map((slot) => slot.label).join(" · "),
+                detail: slots.map((slot) => loadedSlotName(slot).full).join(", "),
               },
             ]
           : [];

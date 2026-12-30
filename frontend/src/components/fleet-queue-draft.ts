@@ -10,9 +10,10 @@ export interface QueueEditDraft {
   compatibilityPolicy: CompatibilityPolicy;
   reselectedOverride?: boolean;
   queuePosition: string;
+  startedAt: number;
 }
 
-export function editDraft(job: PrintJobRead): QueueEditDraft {
+export function editDraft(job: PrintJobRead, position: number): QueueEditDraft {
   return {
     start: jobStartDraft(job),
     strategy: job.routing_strategy,
@@ -20,6 +21,7 @@ export function editDraft(job: PrintJobRead): QueueEditDraft {
     priority: job.priority ?? "normal",
     targetGroup: job.target_group ?? "",
     compatibilityPolicy: job.compatibility_policy ?? "safe",
-    queuePosition: String(job.queue_position),
+    queuePosition: String(position),
+    startedAt: position,
   };
 }

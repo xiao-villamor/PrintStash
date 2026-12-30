@@ -53,6 +53,7 @@
 }
 .printer-check-table tbody th {
   font-weight: 550;
+  overflow-wrap: break-word;
 }
 .printer-check-table tbody td:first-of-type {
   white-space: nowrap;

@@ -301,7 +301,7 @@ test.describe("Native LAN monitors", () => {
         const service = page.getByRole("region", { name: "Routing & service" });
         await expect(service.getByText("Read-only", { exact: true })).toBeVisible();
         await expect(service.getByRole("button", { name: "Set default" })).toHaveCount(0);
-        await expect(service.getByRole("button", { name: "Soft drain" })).toHaveCount(0);
+        await expect(service.getByRole("button", { name: "Stop new jobs" })).toHaveCount(0);
       });
 
       const moved = await test.step("Move the connection to a new endpoint", async () => {

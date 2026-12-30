@@ -451,6 +451,16 @@ class TestPrinterHubChaosReconnect:
 
 
 class TestPrinterHubMarkStatus:
+    def test_an_unreachable_printer_was_not_heard_from(
+        self, printer: Printer, hub, db_session: Session
+    ) -> None:
+        heard = printer.last_seen_at
+
+        hub._mark_status_db(printer.id, PrinterStatus.OFFLINE, "transport error")
+
+        db_session.refresh(printer)
+        assert (printer.status, printer.last_seen_at) == (PrinterStatus.OFFLINE, heard)
+
     def test_advances_last_seen_without_revising_an_unchanged_status(
         self, printer: Printer, hub, db_session: Session, monkeypatch
     ) -> None:
