@@ -32,6 +32,7 @@ from app.modules.ingestion.library_transfer import (
     library_export,
     library_import,
 )
+from app.modules.printing.sent_files import prints_among
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
     build_design_version,
@@ -105,6 +106,35 @@ class TestImportArchive:
             assert result2["imported_jobs"] == 0
         finally:
             archive_path.unlink(missing_ok=True)
+
+    @pytest.mark.parametrize("asked", [utcnow(), None])
+    def test_an_imported_failure_stays_what_it_was(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path, asked
+    ) -> None:
+        """A start that failed is a print. An upload that failed is not."""
+        user, _, file_row = seed_library(db_session, tmp_path)
+        build_print_job(
+            db_session,
+            file_row,
+            state=PrintJobState.FAILED,
+            start_requested_at=asked,
+        )
+        archive_path = library_export.create_archive(db_session, user)
+        try:
+
+            def _new_identity(manifest: dict) -> None:
+                manifest["models"][0]["hash"] = "f" * 64
+                manifest["models"][0]["slug"] = "imported"
+
+            rewrite_manifest(archive_path, _new_identity)
+            library_import.import_archive(db_session, archive_path, user)
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+        imported = db_session.exec(
+            select(PrintJob.id).join(Model).where(Model.hash == "f" * 64)
+        ).one()
+        assert prints_among(db_session, [imported]) == ({imported} if asked else set())
 
     @pytest.mark.parametrize("file_type", FileType)
     def test_brings_back_an_artifact_of_every_file_type(
