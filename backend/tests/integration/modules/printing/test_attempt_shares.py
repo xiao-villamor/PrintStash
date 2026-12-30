@@ -18,7 +18,7 @@ from printstash_core.printers import ProviderRun, RunOutcome
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
-from app.db.models import PrinterProvider, PrintJob, PrintJobState
+from app.db.models import Metadata, PrinterProvider, PrintJob, PrintJobState
 from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.models.production_attempts import ProductionAttempt
 from app.modules.printing import job_import, production_attempts
@@ -329,6 +329,71 @@ class TestResumedPrint:
         assert bench.shares() == [(1800, 500), (1900, 520)]
         assert bench.total() == (3700, 1020)
 
+    def test_a_counter_restored_after_the_first_report_counts_once(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 0)
+        bench.report("printing", 1802, 500)
+        bench.report("complete", 3600, 1000)
+
+        assert bench.shares() == [(1800, 500), (1800, 500)]
+        assert bench.total() == (3600, 1000)
+
+    def test_a_counter_restored_late_counts_once_for_a_print_nobody_sent(
+        self, watched: Bench
+    ) -> None:
+        watched.begin(1800, 500)
+        watched.cut()
+        watched.begin(1800, 0)
+        watched.report("printing", 1802, 500)
+        watched.report("complete", 3600, 1000)
+
+        watched.read_history(watched.kept(1, 1800, 500))
+
+        assert watched.shares() == [(1800, 500), (1800, 500)]
+        assert watched.total() == (3600, 1000)
+
+    def test_a_counter_missing_at_first_can_still_start_again(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, None)
+        bench.report("printing", 1801, 0)
+        bench.report("complete", 3600, 400)
+
+        assert bench.shares() == [(1800, 500), (1800, 400)]
+        assert bench.total() == (3600, 900)
+
+    def test_a_counter_that_drops_for_one_report_changes_nothing(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 500)
+        bench.report("printing", 0, 0)
+        bench.report("printing", 1802, 501)
+        bench.report("complete", 3600, 1000)
+
+        assert bench.shares() == [(1800, 500), (1800, 500)]
+        assert bench.total() == (3600, 1000)
+
+    def test_weights_add_up_when_the_material_is_corrected_between_parts(
+        self, bench: Bench
+    ) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        metadata = bench.session.exec(select(Metadata)).one()
+        metadata.material_type = "ABS"
+        bench.session.commit()
+
+        bench.begin(1800, 500)
+        bench.report("complete", 3600, 1000)
+
+        assert sum(bench.weights()) == pytest.approx(bench.job.filament_used_g)
+
     def test_a_second_cut_before_any_progress_adds_nothing(self, bench: Bench) -> None:
         bench.begin(1800, 500)
         bench.cut()
@@ -364,6 +429,28 @@ class TestResumedPrint:
         bench.report("complete", 3600, 1000)
 
         assert bench.shares() == [(1800, 500), (3600, 1000)]
+        assert bench.total() == (3600, 1000)
+
+    def test_a_retry_that_is_cut_goes_on_from_itself_only(self, bench: Bench) -> None:
+        bench.begin(1800, 500)
+        bench.cut()
+        bench.begin(1800, 500)
+        bench.report("printing", 2000, 600)
+        bench.cut()
+        job = bench.job
+        rates = job.production_rates
+        production_attempts.retire_for_retry(bench.session, job)
+        job.state = PrintJobState.STARTED
+        job.error = None
+        job.production_rates = rates
+        bench.session.commit()
+        bench.begin(0, 0)
+        bench.report("printing", 900, 300)
+        bench.cut()
+        bench.begin(900, 300)
+        bench.report("complete", 3600, 1000)
+
+        assert bench.shares() == [(1800, 500), (200, 100), (900, 300), (2700, 700)]
         assert bench.total() == (3600, 1000)
 
 

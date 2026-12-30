@@ -12,7 +12,7 @@ import math
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from printstash_core.printers.models import (
     telemetry_counter,
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     DispatchResolution,
     NotificationEventType,
@@ -96,6 +96,8 @@ from .unattributed import ensure_unattributed_artifact
 logger = get_logger("app.modules.printing.printer_hub")
 
 _JOBS_READ_AT_ONCE = 50
+# How long a printer may take to restore its counters after a power cut.
+_COUNTERS_SETTLE = timedelta(minutes=1)
 PAUSE_TAKES_EFFECT_S = 120.0
 
 _JOB_STATES = {
@@ -915,6 +917,14 @@ def _apply_report(
         job.finished_at = utcnow()
         if new_state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
+    if report.moonraker and _began_just_now(job):
+        changed |= attempt_shares.follow_restored_length(
+            attempt_shares.before_current(session, [job.id]).get(job.id, []),
+            {
+                Counter.DURATION: report.total_duration,
+                Counter.FILAMENT: report.filament_used_mm,
+            },
+        )
     if just_finished or (
         job.production_rates is not None
         and (pending_start is None or job.provider_started_at is not None)
@@ -1111,6 +1121,13 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
     return changed
 
 
+def _began_just_now(job: PrintJob) -> bool:
+    return (
+        job.started_at is not None
+        and ensure_utc(utcnow()) - ensure_utc(job.started_at) < _COUNTERS_SETTLE
+    )
+
+
 def _capture_job_measurements(
     session: Session,
     job: PrintJob,
@@ -1126,7 +1143,11 @@ def _capture_job_measurements(
     used_mm = reported_float(sample) if not isinstance(sample, bool) else None
     changed = False
     assert job.id is not None
-    earlier = attempt_shares.before_current(session, [job.id]).get(job.id, [])
+    earlier = (
+        attempt_shares.before_current(session, [job.id]).get(job.id, [])
+        if provider is PrinterProvider.MOONRAKER
+        else []
+    )
     if duration is not None:
         seconds = int(
             attempt_shares.whole_print(earlier, Counter.DURATION, int(duration))

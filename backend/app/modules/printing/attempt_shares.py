@@ -26,6 +26,8 @@ from app.db.models.production_attempts import ProductionAttempt
 from app.schemas.production_costing import JobProductionCost
 
 _RESUMED_WITH = "resumed_with"
+# No extruder feeds filament this fast, so a counter that does was restored.
+_FASTEST_FEED_MM_S = 50
 
 
 class Counter(StrEnum):
@@ -67,6 +69,30 @@ def mark_resumed(attempt: ProductionAttempt, readings: Readings) -> None:
         **(attempt.material_evidence or {}),
         _RESUMED_WITH: {counter.value: readings[counter] for counter in Counter},
     }
+
+
+def _was_restored(first: Readings, now: Readings) -> bool:
+    """Whether the filament counter moved further than an extruder can feed."""
+    length, seconds = now[Counter.FILAMENT], now[Counter.DURATION]
+    first_length, first_seconds = first[Counter.FILAMENT], first[Counter.DURATION]
+    if length is None or first_length is None:
+        return length is not None
+    if seconds is None or first_seconds is None or seconds < first_seconds:
+        return False
+    return length - first_length > (seconds - first_seconds + 1) * _FASTEST_FEED_MM_S
+
+
+def follow_restored_length(
+    earlier: Sequence[ProductionAttempt], readings: Readings
+) -> bool:
+    """Take a filament counter the printer restored after its first report."""
+    if not earlier or (said := _resumed_with(earlier[-1])) is None:
+        return False
+    first = {counter: said[counter] for counter in Counter}
+    if not _was_restored(first, readings):
+        return False
+    mark_resumed(earlier[-1], {**first, Counter.FILAMENT: readings[Counter.FILAMENT]})
+    return True
 
 
 def before_current(
@@ -117,16 +143,6 @@ def _added(whole: float | None, earlier: float) -> float | None:
     return None if whole is None else max(whole - earlier, 0)
 
 
-def _added_weight(
-    job: PrintJob, earlier: Sequence[ProductionAttempt], added_mm: float | None
-) -> float | None:
-    if job.filament_used_g is None:
-        return None
-    if job.filament_used_mm and added_mm is not None:
-        return job.filament_used_g * added_mm / job.filament_used_mm
-    return _added(job.filament_used_g, sum(row.filament_used_g or 0 for row in earlier))
-
-
 def _receipt(row: PrintJob | ProductionAttempt) -> JobProductionCost | None:
     if row.production_cost is None:
         return None
@@ -165,7 +181,9 @@ def take_share(
         added = _added(_figure(job, counter), _used(earlier, counter))
         if added is not None:
             _set_figure(attempt, counter, added)
-    attempt.filament_used_g = _added_weight(job, earlier, attempt.filament_used_mm)
+    attempt.filament_used_g = _added(
+        job.filament_used_g, sum(row.filament_used_g or 0 for row in earlier)
+    )
     attempt.filament_g_effective = _added(
         job.filament_g_effective,
         sum(row.filament_g_effective or row.filament_used_g or 0 for row in earlier),
