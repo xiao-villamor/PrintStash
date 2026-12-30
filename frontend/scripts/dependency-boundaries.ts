@@ -88,6 +88,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/loaded-filament.ts",
   "src/features/printers/materials.ts",
   "src/features/printers/saved-revision.ts",
+  "src/features/printers/suggested-printer.ts",
   "src/features/printers/settings-edit.ts",
   "src/features/printers/settings-review.tsx",
   "src/features/printers/print-error.ts",
