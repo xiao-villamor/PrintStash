@@ -529,7 +529,7 @@ class TestFirstTest:
         [
             ("", "No matching"),
             ("unknown action", "No matching"),
-            ("elegoo", "No matching"),
+            ("heater", "No matching"),
             ("→", "No matching"),
             ("missing/document_creation.py", "No matching"),
             ("library", "Ambiguous"),

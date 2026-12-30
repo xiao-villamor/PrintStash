@@ -1,4 +1,4 @@
-"""Read the unsolicited status stream on stock Creality LAN firmware."""
+"""Read the status stream and the print history of stock Creality LAN firmware."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
     aclosing,
+    asynccontextmanager,
     suppress,
 )
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol, Self
 from urllib.parse import urlsplit
 
@@ -19,7 +21,9 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.frames import CloseCode
 
+from .catalog import PROVIDER_DEFINITIONS
 from .dialing import printer_websocket
+from .history import HISTORY_UNANSWERED, HistoryPage, ProviderRun, RunOutcome
 from .models import (
     CHAMBER_SENSOR,
     FEED_MAPPING_UNSUPPORTED,
@@ -27,6 +31,7 @@ from .models import (
     FileRefusal,
     PrintCommandFailure,
     ProviderError,
+    ProviderId,
     StartRefusal,
     remaining_minutes,
     telemetry_counter,
@@ -71,6 +76,8 @@ _FIELDS = _MEASUREMENTS | {
 
 _GCODE_ROOTS = ("/usr/data/printer_data/gcodes", "/mnt/UDISK/printer_data/gcodes")
 _FILE_LISTINGS = {"retGcodeFileInfo", "retGcodeFileInfo2"}
+_HISTORY = "historyList"
+_OUTCOMES = {1: RunOutcome.COMPLETED, 0: RunOutcome.FAILED}
 _HEARTBEAT = "heart_beat"
 _ACKNOWLEDGEMENT = "ok"
 _FILE_LISTING_BYTES = 16 * 1024 * 1024
@@ -123,6 +130,18 @@ def _invalid_response() -> ProviderError:
     return ProviderError("creality_invalid_response", code="provider_invalid_response")
 
 
+class _BrokenHistory(ProviderError):
+    """An unreadable history message, which says nothing about the status."""
+
+    def __init__(self) -> None:
+        super().__init__("creality_invalid_history", code="provider_invalid_response")
+
+
+def _unreadable(raw: str | bytes) -> ProviderError:
+    text = raw if isinstance(raw, str) else raw.decode(errors="replace")
+    return _BrokenHistory() if f'"{_HISTORY}"' in text else _invalid_response()
+
+
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -133,8 +152,8 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _decode(raw: str | bytes) -> dict[str, object]:
     try:
         frame = json.loads(raw, object_pairs_hook=_unique_fields)
-    except ValueError, RecursionError:
-        raise _invalid_response() from None
+    except ValueError, RecursionError, ProviderError:
+        raise _unreadable(raw) from None
     if not isinstance(frame, dict):
         raise _invalid_response()
     if "state" in frame and (
@@ -160,8 +179,20 @@ async def _receive(socket: _Socket) -> dict[str, object]:
             return frame
 
 
+async def _receive_past_history(socket: _Socket) -> dict[str, object]:
+    """The next message, or nothing for a history that cannot be read.
+
+    Every client gets the history that any of them asked for.
+    """
+    try:
+        return await _receive(socket)
+    except _BrokenHistory:
+        return {}
+
+
 async def _readings(socket: _Socket) -> dict[str, object]:
-    frame = await _receive(socket)
+    """The status in the next message, or nothing when it brings none."""
+    frame = await _receive_past_history(socket)
     return {key: value for key, value in frame.items() if key in _FIELDS}
 
 
@@ -315,7 +346,47 @@ def _normalize(report: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _require_idle(frame: Mapping[str, object]) -> None:
+    if frame.get("state", 0) not in _INACTIVE:
+        raise ProviderError("creality_printing", code="provider_busy")
+
+
+def _ended_run(row: object) -> ProviderRun | None:
+    """One ended print, or None when its record cannot say how or when it ran.
+
+    A record keeps its zeros from the start of the print until its end is
+    written, so one without time used has no known result. A result of 0 covers a
+    cancel and a failure alike. Its ``id`` is the start time again and not the
+    ``printId`` of the status, so it is no run ID. Whether the time used includes
+    pauses is not known, which makes the end the earliest possible one.
+    """
+    if not isinstance(row, dict):
+        return None
+    try:
+        filename = _filename(row.get("filename"))
+    except ProviderError:
+        return None
+    started = telemetry_counter(row.get("starttime"))
+    seconds = telemetry_counter(row.get("usagetime"))
+    result = telemetry_counter(row.get("printfinish"))
+    if not filename or not started or not seconds or result not in _OUTCOMES:
+        return None
+    started_at = datetime.fromtimestamp(started, UTC)
+    used_mm = telemetry_number(row.get("usagematerial"))
+    return ProviderRun(
+        filename=filename,
+        started_at=started_at,
+        finished_at=started_at + timedelta(seconds=seconds),
+        outcome=_OUTCOMES[result],
+        status=str(result),
+        total_duration_s=seconds,
+        filament_used_mm=used_mm if used_mm is not None and used_mm >= 0 else None,
+    )
+
+
 class CrealityLanClient(MonitoringClient):
+    capabilities = PROVIDER_DEFINITIONS[ProviderId.CREALITY_LAN].capabilities
+
     def __init__(
         self,
         base_url: str,
@@ -424,6 +495,73 @@ class CrealityLanClient(MonitoringClient):
     async def query_status(self) -> dict[str, Any]:
         async with aclosing(self._stream()) as stream:
             return {"result": {"status": await anext(stream)}}
+
+    @asynccontextmanager
+    async def _idle_connection(self) -> AsyncGenerator[_Socket]:
+        """A connection of its own, so that no answer costs the monitor."""
+        try:
+            async with (
+                asyncio.timeout(self._timeout),
+                self._connection(self._timeout) as socket,
+            ):
+                greeting = await _receive(socket)
+                if "state" not in greeting:
+                    raise _invalid_response()
+                _require_idle(greeting)
+                yield socket
+        except TimeoutError:
+            raise ProviderError("creality_timeout", code="provider_timeout") from None
+        except WebSocketException, OSError, ValueError:
+            raise ProviderError(
+                "creality_transport_error", code="provider_transport_error"
+            ) from None
+
+    async def _history(self) -> list[object]:
+        """The rows of the history, or the silence of a printer that is still idle.
+
+        A printer that was switched off or began a print is silent too, so silence
+        counts only once the printer has greeted a new connection.
+        """
+        silent = False
+        try:
+            async with self._idle_connection() as socket:
+                await socket.send(
+                    json.dumps({"method": "get", "params": {"reqHistory": 1}})
+                )
+                silent = True
+                while True:
+                    frame = await _receive(socket)
+                    _require_idle(frame)
+                    if _HISTORY in frame:
+                        silent = False
+                        rows = frame[_HISTORY]
+                        if not isinstance(rows, list):
+                            raise _invalid_response()
+                        return rows
+        except ProviderError as exc:
+            if not silent or exc.code != "provider_timeout":
+                raise
+        async with self._idle_connection():
+            pass
+        raise ProviderError("creality_history_unanswered", code=HISTORY_UNANSWERED)
+
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        """Ended prints, oldest first, read only while the printer is idle.
+
+        A recorded K2 Pro left the requests sent during a print unanswered.
+        """
+        if limit < 1:
+            raise ValueError("history limit must be positive")
+        runs = sorted(
+            (
+                run
+                for row in await self._history()
+                if (run := _ended_run(row)) is not None
+                and (since is None or run.started_at > since)
+            ),
+            key=lambda run: run.started_at,
+        )
+        return HistoryPage(runs=tuple(runs[:limit]), complete=len(runs) <= limit)
 
     async def model_code(self) -> str | None:
         try:
@@ -560,7 +698,7 @@ async def _startable_path(socket: _Socket, name: str) -> str:
         try:
             async with wait:
                 while True:
-                    frame = await _receive(socket)
+                    frame = await _receive_past_history(socket)
                     _require_startable(frame)
                     if path := _listed_path(frame, name):
                         return path

@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.db.models import PrinterStatus, PrintJob, PrintJobState, SystemConfig
 from app.modules.backups.backup.creation import create_backup
-from app.modules.printing.jobs import wake_dispatch
+from app.modules.printing.dispatch_wake import wake_dispatch
 from tests.e2e._backup_helpers import sign_in
 from tests.e2e._jobs import settle
 from tests.factories import (

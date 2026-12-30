@@ -36,6 +36,7 @@ from app.db.models import (
     PrintBatch,
     Printer,
     PrinterDispatchLease,
+    PrinterHistorySync,
     PrinterMaterialSlot,
     PrinterProvider,
     PrinterRole,
@@ -63,6 +64,7 @@ from app.modules.media.sliced_gcode import (
 from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
+    history_wait,
     materials,
     print_reviews,
     print_spools,
@@ -152,19 +154,24 @@ def build_routing_snapshot(
     """Read the fleet for routing.
 
     ``refused`` names printers that just refused a start, before their recorded
-    status says why. They receive nothing, like one being dispatched to.
+    status says why. They receive nothing, like one being dispatched to or one
+    whose history may still tell of a part on its bed.
     """
     now = utcnow()
     printer_rows = session.exec(
-        select(Printer, PrinterDispatchLease.job_id)
+        select(Printer, PrinterDispatchLease.job_id, history_wait.unread(now))
         .outerjoin(
             PrinterDispatchLease,
             col(PrinterDispatchLease.printer_id) == col(Printer.id),
         )
+        .outerjoin(
+            PrinterHistorySync, col(PrinterHistorySync.printer_id) == col(Printer.id)
+        )
         .where(live(Printer))
         .order_by(col(Printer.id))
     ).all()
-    printers = tuple(printer for printer, _ in printer_rows)
+    printers = tuple(printer for printer, _, _ in printer_rows)
+    unread_ids = {int(row.id) for row, _, unread in printer_rows if unread and row.id}
     printer_ids = {int(row.id) for row in printers if row.id is not None}
     maintenance_ids = active_maintenance_ids(session, printer_ids, now)
     workload = session.exec(
@@ -186,7 +193,7 @@ def build_routing_snapshot(
     )
     dispatching_ids = dispatching_ids.union(
         int(printer.id)
-        for printer, lease_job in printer_rows
+        for printer, lease_job, _ in printer_rows
         if lease_job is not None and printer.id is not None
     )
     pending_release_ids = {
@@ -253,7 +260,9 @@ def build_routing_snapshot(
         printers=printers,
         active_maintenance_ids=maintenance_ids,
         active_counts=counts,
-        dispatching_printer_ids=dispatching_ids.union(refused),
+        dispatching_printer_ids=dispatching_ids.union(
+            refused, unread_ids - pending_release_ids
+        ),
         pending_release_ids=frozenset(pending_release_ids),
         slots_by_printer={key: tuple(value) for key, value in slots_by_printer.items()},
         tools_by_printer={key: tuple(value) for key, value in tools_by_printer.items()},
@@ -1595,7 +1604,7 @@ def resolve_active_job(
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
     if reached_the_printer:
-        dispatch_leases.hold_bed(job, printer, seen_running=True)
+        dispatch_leases.hold_bed(job, printer, part_left=True)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1632,7 +1641,7 @@ def resolve_dispatch(
         printer = (
             session.get(Printer, job.printer_id) if job.printer_id is not None else None
         )
-        dispatch_leases.hold_bed(job, printer, seen_running=True)
+        dispatch_leases.hold_bed(job, printer, part_left=True)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False

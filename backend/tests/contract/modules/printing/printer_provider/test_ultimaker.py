@@ -295,6 +295,35 @@ class TestUltiMaker:
             assert idle.filename is idle.progress is idle.print.run_id is None
             assert (await http.get("/api/v1/print_job")).status_code == 404
 
+    @pytest.mark.parametrize(
+        ("source", "stage"),
+        [
+            ("flowsensor", "paused_no_flow"),
+            ("gcode", "paused_by_file"),
+            ("unknown", None),
+        ],
+    )
+    async def test_says_who_paused_a_print(
+        self, printer: tuple[str, UltiMakerDevice], source, stage
+    ) -> None:
+        url, device = printer
+        device.status, device.pause_source = "paused", source
+
+        snapshot = await UltiMakerClient(url).query_status()
+
+        assert snapshot["result"]["status"]["print_stats"]["stage"] == stage
+
+    async def test_a_pause_sent_by_printstash_came_from_an_app(
+        self, printer: tuple[str, UltiMakerDevice]
+    ) -> None:
+        url, device = printer
+        await NativeQueue(UltiMakerConfig(url), "user:secret").pause()
+        device.advance()
+
+        status = (await UltiMakerClient(url).query_status())["result"]["status"]
+
+        assert status["print_stats"]["stage"] == "paused_by_app"
+
     async def test_rejects_bad_controls(
         self, printer: tuple[str, UltiMakerDevice]
     ) -> None:

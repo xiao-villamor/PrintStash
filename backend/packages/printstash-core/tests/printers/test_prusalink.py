@@ -194,6 +194,35 @@ class TestClientSetup:
         assert attempts[0] is None
         assert f'username="{USERNAME}"' in str(attempts[1])
 
+    @pytest.mark.asyncio
+    async def test_logs_in_again_once_the_printer_retires_its_challenge(self) -> None:
+        nonces = ["first", "second"]
+        seen: list[tuple[str | None, int]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            login = request.headers.get("authorization", "")
+            offered = next((nonce for nonce in nonces if nonce in login), None)
+            accepted = offered == nonces[0]
+            seen.append((offered, 200 if accepted else 401))
+            if accepted:
+                return httpx.Response(200, json={})
+            challenge = f'Digest realm="Printer", nonce="{nonces[0]}"'
+            return httpx.Response(401, headers={"WWW-Authenticate": challenge})
+
+        client = make_client(handler, auth_mode="digest")
+        await client.info()
+        await client.info()
+        nonces.reverse()
+        await client.info()
+
+        assert seen == [
+            (None, 401),
+            ("first", 200),
+            ("first", 200),
+            ("first", 401),
+            ("second", 200),
+        ]
+
     def test_strips_a_trailing_slash_from_the_configured_url(self) -> None:
         client = make_client(responding())
 

@@ -84,7 +84,7 @@ export function PrinterStatusRail({
           <PartCoolingFan speed={snapshot.fan?.speed} />
         </div>
       )}
-      <PrinterMaintenance snapshot={snapshot} />
+      <PrinterMaintenance printer={printer} snapshot={snapshot} />
       <ThisPrinter printer={printer} snapshot={snapshot} />
     </aside>
   );

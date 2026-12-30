@@ -9,7 +9,7 @@ from contextlib import nullcontext
 import httpx
 import pytest
 
-from printstash_core.printers import native_queue
+from printstash_core.printers import duet, native_queue
 from printstash_core.printers.models import (
     CrealityLanConfig,
     DuetConfig,
@@ -34,10 +34,14 @@ class AcceptingFlashForge:
         self.readings = list(readings)
         self.always = always
         self.starts = 0
+        self.controls: list[dict[str, str]] = []
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/printGcode":
             self.starts += 1
+            return httpx.Response(200, json={"code": 0})
+        if request.url.path == "/control":
+            self.controls.append(json.loads(request.content)["payload"]["args"])
             return httpx.Response(200, json={"code": 0})
         reading = self.readings.pop(0) if self.readings else self.always
         if reading is None:
@@ -58,17 +62,29 @@ class ScriptedDuet:
     CANCELLED = "cancelled"
     NO_RESULT = "idle"
 
-    def __init__(self, *readings: str | None, stuck_on: bytes | None = None) -> None:
+    def __init__(
+        self,
+        *readings: str | None,
+        stuck_on: bytes | None = None,
+        hangs_at: str | None = None,
+        farewell: int = 204,
+        reply: str = "",
+    ) -> None:
         self.readings = list(readings)
         self.stuck_on = stuck_on
+        self.hangs_at = hangs_at
+        self.farewell = farewell
+        self.reply = reply
         self.codes: list[bytes] = []
 
     async def answer(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == self.hangs_at:
+            await asyncio.Event().wait()
         match request.url.path:
             case "/machine/connect":
                 return httpx.Response(200, json={"sessionKey": "test-key"})
             case "/machine/disconnect":
-                return httpx.Response(204)
+                return httpx.Response(self.farewell)
             case "/machine/status":
                 reading = (
                     self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
@@ -79,7 +95,7 @@ class ScriptedDuet:
         self.codes.append(request.content)
         if request.content == self.stuck_on:
             await asyncio.Event().wait()
-        return httpx.Response(200, text="")
+        return httpx.Response(200, text=self.reply)
 
     def model(self, reading: str) -> dict[str, object]:
         if reading == self.NO_RESULT:
@@ -448,6 +464,70 @@ class TestNativeQueue:
         assert device.codes == codes
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "farewell",
+        [
+            pytest.param({"hangs_at": "/machine/disconnect"}, id="hangs"),
+            pytest.param({"farewell": 403}, id="refuses"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("command", "readings", "code"),
+        [
+            pytest.param("pause", ["processing", "paused"], b"M25", id="pause"),
+            pytest.param("start", ["idle"], b'M32 "0:/gcodes/a.gcode"', id="start"),
+        ],
+    )
+    async def test_a_confirmed_duet_command_outlives_a_failed_farewell(
+        self, monkeypatch, command, readings, code, farewell
+    ):
+        device = ScriptedDuet(
+            *readings, reply="File 0:/gcodes/a.gcode selected for printing", **farewell
+        )
+        monkeypatch.setattr(native_queue, "_POLL_S", 0)
+        monkeypatch.setattr(duet, "_FAREWELL_S", 0.05)
+
+        async with asyncio.timeout(5):
+            if command == "start":
+                await device.queue().start("a.gcode")
+            else:
+                await device.queue().pause()
+
+        assert device.codes == [code]
+
+    @pytest.mark.asyncio
+    async def test_an_unanswered_duet_command_stays_unconfirmed_after_a_farewell_hangs(
+        self, monkeypatch
+    ):
+        device = ScriptedDuet(
+            "processing", stuck_on=b"M25", hangs_at="/machine/disconnect"
+        )
+        monkeypatch.setattr(native_queue, "_DUET_DEADLINE_S", 0.05)
+        monkeypatch.setattr(duet, "_FAREWELL_S", 0.05)
+
+        with pytest.raises(ProviderError) as error:
+            async with asyncio.timeout(5):
+                await device.queue().pause()
+
+        assert error.value.code == "printer_command_unconfirmed"
+        assert device.codes == [b"M25"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["/machine/connect", "/machine/status"])
+    async def test_a_duet_that_hangs_before_a_control_receives_none(
+        self, monkeypatch, path
+    ):
+        device = ScriptedDuet("processing", hangs_at=path)
+        monkeypatch.setattr(native_queue, "_DUET_OPENING_S", 0.05)
+
+        with pytest.raises(ProviderError) as error:
+            async with asyncio.timeout(5):
+                await device.queue().pause()
+
+        assert error.value.code == "provider_transport_error"
+        assert device.codes == []
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["/v1/login", "/v1/printer/runningstatus"])
     async def test_an_unreachable_raise3d_receives_no_start(self, path):
         starts = []
@@ -581,3 +661,24 @@ class TestNativeQueue:
         await device.queue().cancel()
 
         assert not device.readings
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("resting", ["ready", "completed", "cancel"])
+    async def test_cancels_nothing_on_a_flashforge_without_a_print(self, resting):
+        device = AcceptingFlashForge(always=(resting, "part.gcode"))
+
+        with pytest.raises(ProviderError) as error:
+            await device.queue().cancel()
+
+        assert error.value.code == "provider_command_rejected"
+        assert device.controls == []
+
+    @pytest.mark.asyncio
+    async def test_sends_no_flashforge_cancel_without_a_reading(self):
+        device = AcceptingFlashForge()
+
+        with pytest.raises(ProviderError) as error:
+            await device.queue().cancel()
+
+        assert error.value.code == "provider_timeout"
+        assert device.controls == []

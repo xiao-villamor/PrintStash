@@ -278,6 +278,7 @@ class TestQueryStatus:
                 "status": {
                     "print_stats": {
                         "state": "printing",
+                        "stage": None,
                         "filename": "cube.gcode",
                         "message": "Printing",
                         "print_duration": 120,
@@ -287,6 +288,7 @@ class TestQueryStatus:
                         # No TaskId reported: a full snapshot clears the run.
                         "run_id": None,
                     },
+                    "faults": {"active": [], "maintenance": []},
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60.0},
                     "extruder": {"temperature": 214.5, "target": 215.0},

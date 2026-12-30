@@ -81,6 +81,36 @@ class TestProductionAttempts:
                 )
         assert work.instructions < 1500, (work.instructions, plans)
 
+    @pytest.mark.parametrize(
+        ("told", "expected"),
+        [
+            pytest.param(timedelta(seconds=-20), timedelta(seconds=-20), id="agrees"),
+            pytest.param(
+                timedelta(minutes=-10), timedelta(minutes=-10), id="seen-late"
+            ),
+            pytest.param(timedelta(days=-3), timedelta(0), id="was-behind"),
+            pytest.param(timedelta(hours=6), timedelta(0), id="was-ahead"),
+        ],
+    )
+    def test_a_window_starts_when_the_print_did(
+        self, db_session, make_printer, make_print_job, a_gcode_artifact, told, expected
+    ):
+        job = make_print_job(
+            a_gcode_artifact(),
+            printer=make_printer(),
+            state=PrintJobState.COMPLETED,
+            source="external",
+            started_at=START.replace(tzinfo=None),
+            finished_at=END.replace(tzinfo=None),
+            provider_started_at=(START + told).replace(tzinfo=None),
+            actual_duration_s=900,
+        )
+
+        attempt = production_attempts.record(db_session, job, end_observed=True)
+
+        assert attempt is not None
+        assert attempt.started_at == (START + expected).replace(tzinfo=None)
+
     def test_retry_clears_previous_execution(
         self,
         db_session: Session,

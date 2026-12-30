@@ -14,7 +14,7 @@ from app.db.session import get_session
 from app.modules.identity import rbac
 from app.modules.printing import fleet
 from app.modules.printing import multipart_builds as builds
-from app.modules.printing.jobs import wake_dispatch
+from app.modules.printing.dispatch_wake import wake_dispatch
 from app.schemas.multipart_builds import (
     BuildArchive,
     BuildConfirm,

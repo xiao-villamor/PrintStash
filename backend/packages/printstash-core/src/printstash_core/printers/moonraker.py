@@ -7,13 +7,13 @@ import json
 import logging
 import math
 import re
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from typing import Any, AsyncContextManager, Protocol, cast
-from urllib.parse import quote
 from weakref import WeakValueDictionary
 
 import httpx
@@ -22,7 +22,7 @@ from websockets.exceptions import WebSocketException
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import http_client, printer_websocket
-from .history import HistoryPage, LastRun, ProviderRun
+from .history import HistoryPage, LastRun
 from .material_stations import STATION_STATUS_KEY, StationTracker, StationUnread
 from .models import (
     CHAMBER_HEATER,
@@ -46,6 +46,8 @@ from .models import (
     telemetry_counter,
 )
 from .moonraker_errors import MoonrakerError
+from .moonraker_files import GCODE_FILES_PATH, gcode_path
+from .moonraker_history import ended_runs, is_open, is_same_job, listed_jobs
 from .moonraker_lanes import LANE_NAMESPACE, LanePace
 from .moonraker_objects import (
     EXCLUDE_OBJECT_OBJECTS,
@@ -54,16 +56,14 @@ from .moonraker_objects import (
     print_objects,
     run_start,
 )
+from .moonraker_restarts import PrintedFileTracker, had_printed_out
 from .moonraker_runs import (
     AnnouncedRun,
-    HistoryEntryError,
     IdleTracker,
     RunTracker,
     ShutdownTracker,
     history_start,
     may_still_print,
-    newest_job,
-    run_from_history_job,
 )
 from .moonraker_skipping import skip_object
 from .moonraker_spoolman import (
@@ -121,7 +121,6 @@ class _KlipperUnavailable(MoonrakerError):
     """Moonraker still answers, but Klipper has not come back behind it."""
 
 
-_GCODE_FILES_PATH = "/server/files/list?root=gcodes"
 _SD_BUSY = re.compile(r"""(["'])message\1:\s*(["'])SD busy\2""")
 
 _PRE_SEND_ERRORS = (
@@ -185,6 +184,7 @@ _LAST_RUN_HISTORY_TIMEOUT = 2.0
 _UNSEEN_END_READS = 5
 _UNSEEN_END_RETRY_S = 0.3
 _UNSEEN_END_TIMEOUT = 5.0
+_OPEN_JOB_RECHECK_S = 1.0
 _KLIPPER_NOT_READY = frozenset({"startup", "shutdown", "error"})
 _NOT_READY = "not_ready"
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
@@ -198,7 +198,8 @@ _COMMAND_LOCKS: WeakValueDictionary[
     tuple[asyncio.AbstractEventLoop, str], asyncio.Lock
 ] = WeakValueDictionary()
 
-_PRINT_COMMANDS_RUNNING: dict[str, object] = {}
+_PRINT_COMMANDS_RUNNING: dict[str, float] = {}
+"""The monotonic time until which each printer can be running a print command."""
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -581,10 +582,10 @@ class MoonrakerClient:
         return await self.query_configfile()
 
     async def list_gcode_files(self) -> dict[str, Any]:
-        return await self._request("GET", _GCODE_FILES_PATH)
+        return await self._request("GET", GCODE_FILES_PATH)
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        body = await self._request("GET", _GCODE_FILES_PATH, expected_status=200)
+        body = await self._request("GET", GCODE_FILES_PATH, expected_status=200)
         result = body.get("result")
         if "error" in body or not isinstance(result, list):
             raise _InvalidResponse("invalid Moonraker file listing")
@@ -595,10 +596,16 @@ class MoonrakerClient:
         return result
 
     async def delete_gcode_file(self, remote_filename: str) -> dict[str, Any]:
-        encoded = "/".join(quote(part, safe="") for part in remote_filename.split("/"))
-        return await self._request(
-            "DELETE",
-            "/server/files/gcodes/" + encoded.lstrip("/"),
+        return await self._request("DELETE", gcode_path(remote_filename))
+
+    async def had_printed_out(self, file: PrintedFileTracker) -> bool:
+        """Whether the print that Klipper left behind had nothing more to print."""
+        rest = file.rest()
+        return rest is not None and await had_printed_out(
+            rest,
+            self._http_client,
+            self.base_url + gcode_path(rest.filename),
+            self._headers(),
         )
 
     async def delete_file(self, remote_filename: str) -> dict[str, Any]:
@@ -682,12 +689,18 @@ class MoonrakerClient:
         return await self.cancel_print()
 
     async def _print_command(self, path: str) -> dict[str, Any]:
-        """Send one command that Moonraker answers when its macro has ended."""
-        command = object()
-        if _PRINT_COMMANDS_RUNNING.setdefault(self.base_url, command) is not command:
+        """Send one command that Moonraker answers when its macro has ended.
+
+        The macro goes on when the caller stops waiting for it, so the printer
+        stays taken for as long as an answer would have been awaited.
+        """
+        if self._print_command_running():
             raise _CommandInProgress()
+        _PRINT_COMMANDS_RUNNING[self.base_url] = math.inf
+        answer_due = running_until = 0.0
         try:
             async with self._command_lock():
+                answer_due = time.monotonic() + _PRINT_COMMAND_TIMEOUT
                 return await self._request(
                     "POST",
                     path,
@@ -699,11 +712,14 @@ class MoonrakerClient:
             if error.status_code is not None and error.status_code < 500:
                 raise
             raise _CommandUnconfirmed() from error
+        except asyncio.CancelledError:
+            running_until = answer_due
+            raise
         finally:
-            del _PRINT_COMMANDS_RUNNING[self.base_url]
+            _PRINT_COMMANDS_RUNNING[self.base_url] = running_until
 
     def _print_command_running(self) -> bool:
-        return self.base_url in _PRINT_COMMANDS_RUNNING
+        return time.monotonic() < _PRINT_COMMANDS_RUNNING.get(self.base_url, 0.0)
 
     @asynccontextmanager
     async def _control(self) -> AsyncGenerator[None]:
@@ -919,8 +935,7 @@ class MoonrakerClient:
     async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
         """Finished runs that started after ``since``, oldest first.
 
-        A print outlives a Moonraker that restarts, but its history job does not.
-        That job is left out while Klipper shows the print or does not answer.
+        The newest job is left out while its print may still go on.
         """
         if limit <= 0:
             raise ValueError("history limit must be positive")
@@ -928,34 +943,39 @@ class MoonrakerClient:
         if since is not None:
             params["since"] = since.timestamp()
         data = await self._request("GET", "/server/history/list", params=params)
-        result = data.get("result")
-        jobs = result.get("jobs") if isinstance(result, Mapping) else None
-        if not isinstance(jobs, list):
-            raise MoonrakerError("invalid Moonraker history: expected a job list")
-        if not all(isinstance(job, Mapping) for job in jobs):
-            raise MoonrakerError("invalid Moonraker history: expected job objects")
-        newest = newest_job(jobs)
-        outlived = (
-            newest is not None
-            and may_still_print(newest)
-            and await self._may_print(newest.get("filename"))
-        )
-        runs: list[tuple[float, ProviderRun]] = []
-        for job in jobs:
-            if outlived and job is newest:
-                continue
-            try:
-                run = run_from_history_job(job)
-            except HistoryEntryError as exc:
-                raise MoonrakerError(str(exc)) from exc
-            if run is not None:
-                runs.append((job["start_time"], run))
-        runs.sort(key=lambda entry: entry[0])
+        jobs = listed_jobs(data)
+        complete = len(jobs) < limit
+        if jobs and await self._may_go_on(jobs[-1], newest=complete):
+            jobs = jobs[:-1]
         return HistoryPage(
-            runs=tuple(run for _, run in runs),
-            complete=len(jobs) < limit,
+            runs=ended_runs(jobs),
+            complete=complete,
             total_runs=await self._total_jobs(),
         )
+
+    async def _may_go_on(self, job: Mapping[str, Any], *, newest: bool) -> bool:
+        """Whether the print of the last job on a page may not be over.
+
+        A print outlives a Moonraker that restarts, but its history job does not.
+        An open job is over once Klipper rests and Moonraker, which closes it a
+        moment later, has not done so.
+        """
+        if may_still_print(job):
+            return await self._may_print(job.get("filename"))
+        if not is_open(job):
+            return False
+        latest = await self.latest_history_job()
+        if latest is not None and not is_same_job(job, latest):
+            return newest
+        try:
+            state, _ = await self._shown_print()
+        except MoonrakerError:
+            return True
+        if state != "standby":
+            return True
+        await asyncio.sleep(_OPEN_JOB_RECHECK_S)
+        latest = await self.latest_history_job()
+        return latest is None or not (is_same_job(job, latest) and is_open(latest))
 
     async def _total_jobs(self) -> int | None:
         try:
@@ -1180,7 +1200,7 @@ class MoonrakerClient:
 
     async def measure_bed(self) -> dict[str, Any]:
         lock = self._command_lock()
-        if lock.locked():
+        if lock.locked() or self._print_command_running():
             raise MachineControlError(MachineControlConflict.BUSY)
         async with lock:
             try:
@@ -1269,6 +1289,7 @@ class _StatusSubscription:
         self._variant = VariantStatus(client.config.variant)
         self._objects = ObjectCounts()
         self._shutdown = ShutdownTracker()
+        self._file = PrintedFileTracker()
         self._idle = IdleTracker()
         self._station = StationTracker()
         self._lane_pace = LanePace()
@@ -1279,6 +1300,7 @@ class _StatusSubscription:
         self._variant = VariantStatus(self._client.config.variant)
         self._objects = ObjectCounts()
         self._shutdown = ShutdownTracker()
+        self._file = PrintedFileTracker()
         self._idle = IdleTracker()
         self._station.announce(await self._client.listed_objects())
         if self._station.may_have_qidi_box:
@@ -1323,6 +1345,7 @@ class _StatusSubscription:
             case "notify_status_update":
                 if isinstance(first, Mapping):
                     status = self._shutdown.read(first)
+                    self._file.observe(status)
                     await self._report_unseen_end(status)
                     self._runs.observe_status(status)
                     await self._report(status)
@@ -1337,6 +1360,7 @@ class _StatusSubscription:
                 await self._on_status({"material_slots": slots})
             case "notify_klippy_disconnected":
                 self._begin_outage("disconnected")
+                await self._report_printed_out()
             case "notify_klippy_ready":
                 await self.request()
             case _:
@@ -1353,10 +1377,23 @@ class _StatusSubscription:
         if not isinstance(status, Mapping) or not status:
             return
         status = self._shutdown.read(status)
+        self._file.observe(status)
         self._runs.observe_status(status)
         if self._runs.has_file:
             self._runs.observe_history_job(await self._client.latest_history_job())
         await self._report(status)
+
+    async def _report_printed_out(self) -> None:
+        """Say that a print ended when its own last lines restarted Klipper."""
+        if not await self._client.had_printed_out(self._file):
+            return
+        ended = {
+            "print_stats": {"state": "complete"},
+            "virtual_sdcard": {"progress": 1.0},
+        }
+        self._file.observe(ended)
+        self._runs.observe_status(ended)
+        await self._report(ended)
 
     async def _report_unseen_end(self, status: Mapping[str, Any]) -> None:
         """Say how a print ended when the macro that ended it also cleared it.

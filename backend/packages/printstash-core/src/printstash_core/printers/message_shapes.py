@@ -8,15 +8,11 @@ from __future__ import annotations
 
 from .bambu_ams import AmsModel
 from .bambu_device import DeveloperMode, firmware_version, signal_dbm
-from .bambu_faults import (
-    FaultCause,
-    FaultPart,
-    FaultSeverity,
-    MaintenanceTask,
-    code_word,
-    fault_code,
-)
+from .bambu_faults import code_word
+from .bambu_faults import fault_code as bambu_fault_code
 from .bambu_nozzles import NozzleSide, nozzle_state, packed_degrees
+from .elegoo_faults import fault_code as elegoo_fault_code
+from .faults import FaultCause, FaultPart, FaultSeverity, MaintenanceTask
 from .models import CHAMBER_SENSOR, PrinterLight, SpeedProfile
 from .print_stage import PrintStage
 from .redaction import Every, Flag, Number, OneOf, Reads, Record
@@ -32,6 +28,12 @@ _MATERIAL = OneOf(
     *("PAHT-CF", "PC", "PET-CF", "PP", "PPA-CF", "PPS", "PPS-CF", "PVA", "BVOH"),
     *("HIPS", "EVA", "PE", "PHA", ""),
 )
+
+
+def _fault_code(value: object) -> str | None:
+    return bambu_fault_code(value) or elegoo_fault_code(value)
+
+
 _HEATER = Record({"temperature": _DEGREES, "target": _DEGREES, "power": _FRACTION})
 _NOZZLE = Record(
     {"side": OneOf(*NozzleSide), "temperature": _DEGREES, "target": _DEGREES}
@@ -88,7 +90,7 @@ STATUS = Record(
                 "active": Every(
                     Record(
                         {
-                            "code": Reads(fault_code),
+                            "code": Reads(_fault_code),
                             "severity": OneOf(*FaultSeverity),
                             "part": OneOf(*FaultPart),
                             "cause": OneOf(*FaultCause),
@@ -99,7 +101,7 @@ STATUS = Record(
                 "maintenance": Every(
                     Record(
                         {
-                            "code": Reads(fault_code),
+                            "code": Reads(_fault_code),
                             "task": OneOf(*MaintenanceTask),
                         }
                     ),

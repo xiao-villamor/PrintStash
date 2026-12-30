@@ -7,6 +7,7 @@ from enum import StrEnum
 
 
 class PrintStage(StrEnum):
+    HEATING = "heating"
     BED_LEVELING = "bed_leveling"
     BED_HEATING = "bed_heating"
     BED_COOLING = "bed_cooling"
@@ -30,6 +31,9 @@ class PrintStage(StrEnum):
     PREPARING = "preparing"
     PAUSED_BY_USER = "paused_by_user"
     PAUSED_BY_FILE = "paused_by_file"
+    PAUSED_BY_APP = "paused_by_app"
+    PAUSED_BY_PRINTER = "paused_by_printer"
+    PAUSED_NO_FLOW = "paused_no_flow"
     PAUSED_FILAMENT_RUNOUT = "paused_filament_runout"
     PAUSED_COVER_OPEN = "paused_cover_open"
     PAUSED_NOZZLE_TEMPERATURE = "paused_nozzle_temperature"

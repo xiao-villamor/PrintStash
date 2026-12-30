@@ -745,6 +745,9 @@ class PrinterHistorySync(SQLModel, table=True):
 
     ``requested_at`` is the intent: the printer reconnected or finished a
     print, so its history may hold runs PrintStash has not recorded.
+    ``attempted_at`` is when the last read began. It is empty while a printer that
+    waits for its bed to be released has a mark no read has answered yet.
+    ``synced_at`` is when the last read that reached the end began.
     ``cursor`` is the printer-clock start of the newest run read, so the next
     read continues after it. ``cursor_run_id`` distinguishes runs when the
     clock rounds more than one start to the same microsecond.

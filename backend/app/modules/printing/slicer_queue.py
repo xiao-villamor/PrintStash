@@ -37,7 +37,7 @@ from app.modules.derivatives import policy
 from app.modules.identity import printer_rbac, rbac
 from app.modules.identity.auth import api_key_is_active
 from app.modules.printing import fleet, plate_reading, slicer_prints
-from app.modules.printing.jobs import wake_dispatch
+from app.modules.printing.dispatch_wake import wake_dispatch
 from app.modules.printing.slicer_prints import SlicerPrintRefusal
 from app.modules.work.contracts import (
     JobContext,

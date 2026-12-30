@@ -42,7 +42,7 @@ say **Macros unavailable** and **Console history unavailable**: the emulator has
 | Sign | Look at |
 | --- | --- |
 | The second job is not `queued` while the bed waits | `choose_printer`: it must refuse a printer with a pending release |
-| A job stays `queued` with nothing in its way | Its `blocked_reason`, then `dispatch_next`. An idle dispatcher looks again after 30 seconds, unless [`wake_dispatch`](../../../../backend/app/modules/printing/jobs.py) tells it to. |
+| A job stays `queued` with nothing in its way | Its `blocked_reason`, then `dispatch_next`. An idle dispatcher looks again after 30 seconds, unless [`wake_dispatch`](../../../../backend/app/modules/printing/dispatch_wake.py) tells it to. |
 | `started`, but no start in `commands` | `transfer_artifact`, then the backend log, whose path `diagnose` prints |
 | A start in `commands`, but the job never completes | `reconcile_run`, to which [`PrinterHub`](../../../../backend/app/modules/printing/printer_hub.py) passes each report |
 | Nothing happens after **Release** | `operator_decision`, then the `/operator-decision` request in `problems` |

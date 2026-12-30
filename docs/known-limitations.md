@@ -17,8 +17,10 @@ for published builds.
   by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
-- A print PrintStash learns about only from the printer's history does not hold
-  the bed. See [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- A print that starts and ends at the printer while PrintStash is away holds the
+  bed only if the printer keeps a history PrintStash can read. On PrusaLink, or if
+  that read fails, the queue may start the next print on top of the part. See
+  [waiting for the bed](provider-support.md#waiting-for-the-bed).
 - Until a Creality CFS reconnects after a restart, the queue cannot see it and
   may start a file with several filaments.
 - PrintStash does not start prints on a stock Creality printer with a CFS
@@ -31,6 +33,14 @@ for published builds.
   the printer's own fan. Operate the printer from a single application during
   manual motion.
 - The Creality K2, QIDI and Rinkhals setups have not been tried on a printer.
+- The reasons Elegoo and UltiMaker printers give for a stop, and finding Prusa
+  printers on the network, have not been tried on a printer.
+- After a power cut a Bambu print can still be recorded as two jobs, for example
+  when an X1, P2 or H2 loses the print's IDs or the cut comes in the first two
+  layers. A start that the printer drops without a code stays open.
+- On Klipper, a print resumed after a power cut is two jobs when the firmware prints
+  a generated file from zero, as QIDI does, or when its spool was verified. None of
+  this has been tried on a printer.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - An Elegoo Centauri accepts few connections at once. If PrintStash reports a
@@ -95,10 +105,13 @@ for published builds.
   support monitoring and Statistics. They cannot dispatch jobs or control
   printers. Their coverage comes from emulators and public protocol data.
 - Printer history sync recovers missed jobs on Moonraker, OctoPrint,
-  Elegoo Centauri and UltiMaker. For Bambu LAN, PrusaLink, Flashforge,
-  Creality LAN, Duet 3 SBC and Raise3D, a run that starts and ends while
-  PrintStash is away is not recorded. OctoPrint keeps only the
-  latest run of each file and reports a cancel as a failure. Runs a printer
+  Elegoo Centauri, UltiMaker and Creality LAN. For Bambu LAN, PrusaLink,
+  Flashforge, Duet 3 SBC and Raise3D, a run that starts and ends while
+  PrintStash is away is not recorded. The published Raise3D job calls give no
+  start time or outcome. OctoPrint keeps only the
+  latest run of each file and reports a cancel as a failure. Creality LAN also
+  reports a cancel as a failure and answers only while idle. Its history has not
+  been tried on a printer. Runs a printer
   only counts carry no file, time or outcome; the difference is logged, not
   recorded. Statistics has no separate energy chart yet; measured energy
   appears in a run's production cost.

@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from fastapi import Request, Response
 from printstash_core_testkit.print_sim import PrintSim
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
@@ -352,6 +353,48 @@ class TestBuddyPrintNames:
         finally:
             running.stop()
 
+    @pytest.mark.parametrize("storage_path", ["/usb", "/local"])
+    def test_logs_in_once_for_a_listing_of_many_folders(
+        self, storage_path: str
+    ) -> None:
+        stored = [f"SET{number}/part.gcode" for number in range(20)]
+        app, _sim = create_app(
+            auth_mode="digest",
+            username=USERNAME,
+            password=PASSWORD,
+            storage_path=storage_path,
+            stored=stored,
+        )
+        answers: list[int] = []
+
+        @app.middleware("http")
+        async def count(request: Request, call_next: Any) -> Response:
+            answer = await call_next(request)
+            answers.append(answer.status_code)
+            return answer
+
+        running = start_server(app)
+        try:
+            provider = get_provider_client(
+                printer_config(
+                    "MK4",
+                    provider=PrinterProvider.PRUSALINK,
+                    prusalink_url=running.base_url,
+                    prusalink_auth_mode="digest",
+                    prusalink_username=USERNAME,
+                    prusalink_password=PASSWORD,
+                ),
+                registry=REGISTRY,
+            )
+
+            files = asyncio.run(provider.list_files())
+
+            assert len(files) == len(stored) + 2
+            assert answers.count(401) == 1
+            assert answers.count(200) == len(stored) + 2
+        finally:
+            running.stop()
+
     def test_lists_files_in_folders(self) -> None:
         deep = f"parts/spare parts/{LONG_NAME}"
         app, _sim = create_app(api_key=API_KEY, storage_path="/usb", stored=[deep])
@@ -538,8 +581,6 @@ class TestOriginalBinaryAfterPreview:
     @pytest.mark.bgcode
     def test_preview_then_upload_preserves_bgcode_bytes(self, bgcode_binary, tmp_path):
         import hashlib
-
-        from fastapi import Request
 
         from app.core.config import _overlay
         from app.modules.media import toolpath

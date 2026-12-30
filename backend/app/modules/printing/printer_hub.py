@@ -33,6 +33,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.core.topology import shared_runtime, try_lease
+from app.core.worker_context import finish_in_thread
 from app.db.models import (
     JobKind,
     NotificationEventType,
@@ -48,6 +49,7 @@ from app.modules.printing import (
     dispatch_leases,
     finish_photos,
     history_sync,
+    history_wait,
     spool_consumption,
 )
 from app.modules.printing.energy import idle
@@ -64,6 +66,7 @@ from app.modules.printing.printer_provider import (
     status_from_reply,
 )
 from app.modules.printing.printer_reports import (
+    BAMBU_ID_FIELDS,
     LIVE_RUN_KEYS,
     MOONRAKER_MEASUREMENTS,
     NO_ACTIVE_JOB_STATES,
@@ -97,6 +100,7 @@ from .observations import LivePrintObservation
 logger = get_logger(__name__)
 
 
+_RUN_NAMES = (*BAMBU_ID_FIELDS, "external_display_name")
 _STATUS_WRITE_INTERVAL_S = 30.0
 _JOB_PROGRESS_WRITE_INTERVAL_S = 5.0
 _JOB_SYNC_BREAKER_THRESHOLD = 3
@@ -171,6 +175,7 @@ def _merge_frame(
             key in incoming
             and previous.get(key) is not None
             and incoming[key] != previous[key]
+            and not (key in BAMBU_ID_FIELDS and str(previous[key]) == "0")
             for key in LIVE_RUN_KEYS
             if key != "filename" or not display_update
         )
@@ -184,6 +189,8 @@ def _merge_frame(
                 "external_nozzle_diameter",
                 "remaining_minutes",
                 "run_first_seen_over",
+                "run_first_layer",
+                *(_RUN_NAMES if started else ()),
             )
             if "speed_factor" in snapshot.get("gcode_move", {}):
                 changes["gcode_move"] = {
@@ -280,7 +287,9 @@ class PrinterHub:
         self._unsettled_idle: set[int] = set()
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
+        self._ending: dict[int, asyncio.Task] = {}
         self._lock = asyncio.Lock()
+        self._reconciling = asyncio.Lock()
         self._last_status_write: Dict[int, tuple[PrinterStatus, str | None, float]] = {}
         self._job_sync_breakers: Dict[int, tuple[int, float]] = {}
         self._job_sync_db_locks: Dict[int, threading.Lock] = {}
@@ -336,6 +345,7 @@ class PrinterHub:
         await self.bus.publish(self._channel(printer_id), payload)
 
     async def add_printer(self, printer_id: int) -> None:
+        await self._wait_for_end(printer_id)
         async with self._lock:
             if printer_id in self.tasks:
                 return
@@ -355,6 +365,11 @@ class PrinterHub:
         async with self._lock:
             stop = self.stop_events.pop(printer_id, None)
             task = self.tasks.pop(printer_id, None)
+            if task is not None and task.done():
+                self._ended(printer_id, task)
+            elif task is not None:
+                self._ending[printer_id] = task
+                task.add_done_callback(partial(self._ended, printer_id))
             self._subscriptions.pop(printer_id, None)
             self._status_connections.pop(printer_id, None)
             self._usage.forget(printer_id)
@@ -376,16 +391,23 @@ class PrinterHub:
             stop.set()
         if task:
             task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("printer hub: worker exit error for %s", printer_id)
         for capture_task in capture_tasks:
             capture_task.cancel()
+        await self._wait_for_end(printer_id)
         if capture_tasks:
             await asyncio.gather(*capture_tasks, return_exceptions=True)
+
+    def _ended(self, printer_id: int, task: asyncio.Task) -> None:
+        self._ending.pop(printer_id, None)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error(
+                "printer hub: worker exit error for %s", printer_id, exc_info=error
+            )
+
+    async def _wait_for_end(self, printer_id: int) -> None:
+        """Wait for the last write of a connection that somebody is closing."""
+        if (ending := self._ending.get(printer_id)) is not None:
+            await asyncio.wait({ending})
 
     async def restart_printer(self, printer_id: int) -> None:
         await self.remove_printer(printer_id)
@@ -426,30 +448,35 @@ class PrinterHub:
         """Reacquire abandoned subscriptions and retire changed credentials."""
         from app.runtime.maintenance import restore_in_progress
 
-        if await asyncio.to_thread(restore_in_progress):
-            return
-        desired = await asyncio.to_thread(self._configured)
-        for pid, task in list(self.tasks.items()):
-            if (
-                task.done()
-                or pid not in desired
-                or (
-                    pid in self._subscriptions
-                    and self._subscriptions[pid] != desired[pid]
-                )
-            ):
-                await self.remove_printer(pid)
-        for pid in desired:
-            await self.add_printer(pid)
+        async with self._reconciling:
+            if await asyncio.to_thread(restore_in_progress):
+                return
+            desired = await asyncio.to_thread(self._configured)
+            for pid, task in list(self.tasks.items()):
+                if (
+                    task.done()
+                    or pid not in desired
+                    or (
+                        pid in self._subscriptions
+                        and self._subscriptions[pid] != desired[pid]
+                    )
+                ):
+                    await self.remove_printer(pid)
+            for pid in desired:
+                await self.add_printer(pid)
 
     async def stop_all(self) -> None:
+        """Return when no connection is left and none is writing any more.
+
+        They all end at once, because a stuck database holds each of them back.
+        """
         self._loop = None
         if self._refresh is not None:
             self._refresh.cancel()
-        async with self._lock:
-            ids = list(self.tasks.keys())
-        for pid in ids:
-            await self.remove_printer(pid)
+        async with self._reconciling:
+            await asyncio.gather(
+                *(self.remove_printer(pid) for pid in {*self.tasks, *self._ending})
+            )
 
     async def _run_printer(self, printer_id: int, stop: asyncio.Event) -> None:
         reconnect_delay = 1.0
@@ -526,6 +553,7 @@ class PrinterHub:
                     raise ProviderError(
                         "provider_invalid_response", code="provider_invalid_response"
                     )
+                await self._wait_for_history(printer_id)
                 if initial_status:
                     await self._handle_status(
                         printer_id,
@@ -577,6 +605,19 @@ class PrinterHub:
                         self._clear_live_print(printer_id)
                         self._runs.last_writes.pop(printer_id, None)
 
+    async def _wait_for_history(self, printer_id: int) -> None:
+        """Keep the queue off the bed before the status can say ready.
+
+        The read itself is requested once the live run is known, so that both
+        do not record the same print.
+        """
+        if printer_id in self._history_requested or not begin_mutating_operation():
+            return
+        try:
+            await finish_in_thread(history_wait.mark_unread, printer_id)
+        finally:
+            end_mutating_operation()
+
     async def _request_history_after_connect(self, printer_id: int) -> None:
         """Ask for a history read once per connection.
 
@@ -586,7 +627,7 @@ class PrinterHub:
         if printer_id in self._history_requested or not begin_mutating_operation():
             return
         try:
-            await asyncio.to_thread(history_sync.request_for, printer_id)
+            await finish_in_thread(history_sync.request_for, printer_id)
             self._history_requested.add(printer_id)
         except Exception:
             logger.exception(
@@ -607,7 +648,11 @@ class PrinterHub:
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
         if begin_mutating_operation():
             try:
-                await asyncio.to_thread(self._forget_snapshot, printer_id)
+                await finish_in_thread(self._forget_snapshot, printer_id)
+            except Exception:
+                logger.exception(
+                    "printer hub: failed to forget the snapshot of %s", printer_id
+                )
             finally:
                 end_mutating_operation()
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
@@ -646,7 +691,7 @@ class PrinterHub:
     ) -> None:
         if begin_mutating_operation():
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     self._persist_snapshot,
                     printer_id,
                     deepcopy(snap),
@@ -903,7 +948,7 @@ class PrinterHub:
             isinstance(slots, list) or isinstance(tools, list)
         ) and begin_mutating_operation():
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     record_material_report,
                     self._session_factory,
                     printer_id,
@@ -986,7 +1031,7 @@ class PrinterHub:
         if not begin_mutating_operation():
             return
         try:
-            await asyncio.to_thread(
+            await finish_in_thread(
                 record_station_report,
                 self._session_factory,
                 printer_id,
@@ -1030,7 +1075,7 @@ class PrinterHub:
                 else None
             )
             try:
-                await asyncio.to_thread(
+                await finish_in_thread(
                     self._mark_status_db, printer_id, status, error, interval
                 )
             except Exception:
@@ -1126,7 +1171,7 @@ class PrinterHub:
             writeback = self._sync_active_job_db
             if usage.observed is not None:
                 writeback = partial(writeback, usage=usage)
-            reconciled = await asyncio.to_thread(
+            reconciled = await finish_in_thread(
                 writeback, printer_id, ms_state, filename, progress, print_stats
             )
             self._job_sync_breakers.pop(printer_id, None)

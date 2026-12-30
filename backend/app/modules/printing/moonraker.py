@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Optional, cast
 
 import httpx
@@ -46,6 +48,11 @@ class _DynamicHttpClient:
 
     async def post(self, *args: Any, **kwargs: Any) -> httpx.Response:
         return await get_http_client().post(*args, **kwargs)
+
+    def stream(
+        self, method: str, url: str, *, headers: Mapping[str, str]
+    ) -> AbstractAsyncContextManager[httpx.Response]:
+        return get_http_client().stream(method, url, headers=headers)
 
     async def aclose(self) -> None:
         return None

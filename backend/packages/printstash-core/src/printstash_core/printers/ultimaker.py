@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncGenerator
@@ -22,6 +23,8 @@ from .models import (
     telemetry_number,
 )
 from .monitoring import PollingMonitor, monitor_address, poll_transport
+from .print_stage import PrintStage
+from .ultimaker_pause import PAUSE_SOURCE_PATH, pause_stage
 
 _RESULTS = {"Finished": "complete", "Aborted": "cancelled", "Failed": "error"}
 _PRINTER_STATES = {
@@ -45,6 +48,7 @@ _JOB_STATES = {
 
 
 _JOB_STATE_PATH = "/api/v1/print_job/state"
+_PAUSE_SOURCE_SECONDS = 2.0
 
 
 def ultimaker_address(value: str) -> httpx.URL:
@@ -147,11 +151,14 @@ def _hardware(printer: dict[str, object]) -> dict[str, dict[str, float | None]]:
     return readings
 
 
-def _job_status(machine: str, job: dict[str, object] | None) -> dict[str, Any]:
+def _job_status(
+    machine: str, job: dict[str, object] | None, stage: PrintStage | None = None
+) -> dict[str, Any]:
     if job is None or job.get("state") == "none":
         return {
             "print_stats": {
                 "state": machine,
+                "stage": None,
                 "filename": None,
                 "run_id": None,
                 "total_duration": None,
@@ -168,6 +175,7 @@ def _job_status(machine: str, job: dict[str, object] | None) -> dict[str, Any]:
     return {
         "print_stats": {
             "state": state,
+            "stage": stage,
             "filename": _filename(job.get("name")),
             "run_id": _run_id(job.get("uuid")),
             "total_duration": telemetry_counter(elapsed)
@@ -329,7 +337,21 @@ class UltiMakerClient(PollingMonitor):
             job = await self._get(transport, origin.join("/api/v1/print_job"))
             if job is not None and not isinstance(job, dict):
                 raise _invalid()
-        return {**_hardware(printer), **_job_status(machine, job)}
+            stage = None
+            if job is not None and job.get("state") == "paused":
+                stage = await self._pause_stage(transport, origin)
+        return {**_hardware(printer), **_job_status(machine, job, stage)}
+
+    async def _pause_stage(
+        self, transport: httpx.AsyncBaseTransport, origin: httpx.URL
+    ) -> PrintStage | None:
+        """Who paused the print. Without a prompt answer the print is still paused."""
+        try:
+            async with asyncio.timeout(_PAUSE_SOURCE_SECONDS):
+                source = await self._get(transport, origin.join(PAUSE_SOURCE_PATH))
+        except ProviderError, httpx.HTTPError, TimeoutError:
+            return None
+        return pause_stage(source)
 
     async def _history(self) -> tuple[ProviderRun, ...]:
         """Read a bounded snapshot before slicing the printer's newest-first history."""

@@ -17,15 +17,15 @@ import pytest
 from printstash_core.printers import PrintStage
 from printstash_core.printers.bambu_ams import AmsModel
 from printstash_core.printers.bambu_device import SpeedProfile
-from printstash_core.printers.bambu_faults import (
+from printstash_core.printers.bambu_nozzles import NozzleSide
+from printstash_core.printers.bambu_start_options import StartOption
+from printstash_core.printers.bambu_storage import CardFolder
+from printstash_core.printers.faults import (
     FaultCause,
     FaultPart,
     FaultSeverity,
     MaintenanceTask,
 )
-from printstash_core.printers.bambu_nozzles import NozzleSide
-from printstash_core.printers.bambu_start_options import StartOption
-from printstash_core.printers.bambu_storage import CardFolder
 
 from app.db.models import (
     DerivativeKind,

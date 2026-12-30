@@ -195,7 +195,9 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
         ),
         ProviderId.CREALITY_LAN: ProviderDefinition(
             provider_id=ProviderId.CREALITY_LAN,
-            capabilities=_capabilities(Capability.LIVE_STATUS),
+            capabilities=_capabilities(
+                Capability.LIVE_STATUS, Capability.PRINT_HISTORY
+            ),
             config_fields=(ConfigField("base_url", ConfigValueKind.URL),),
         ),
         ProviderId.FLASHFORGE: ProviderDefinition(

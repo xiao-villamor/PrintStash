@@ -264,6 +264,7 @@ def start(
     stale window.
     """
     global _runtime
+    from app.modules.printing.history_wait import mark_all_unread
     from app.modules.work import events
     from app.modules.work.jobs import jobs
 
@@ -281,6 +282,7 @@ def start(
         role=settings.process_role,
         lanes=list(catalog.lanes) if lanes is None else lanes,
     )
+    mark_all_unread()
     engine.launch(listen_lanes=lanes)
     if sole_api:
         retired = executors.retire_predecessors()
@@ -408,6 +410,7 @@ def after_restore() -> None:
     A process that held its work behind an interrupted restore starts it
     now, on the restored database.
     """
+    from app.modules.printing.history_wait import mark_all_unread
     from app.modules.work.service import supersede_restored
     from app.modules.work.submission import forget_queued_passes, nudge_all
 
@@ -427,6 +430,7 @@ def after_restore() -> None:
         role=settings.process_role,
         lanes=list(runtime.catalog.lanes) if lanes is None else lanes,
     )
+    mark_all_unread()
     runtime.engine.launch(listen_lanes=lanes)
     # The snapshot's "a pass is already queued" marks belong to the engine of
     # the process that took it; the reset engine will never run those passes.

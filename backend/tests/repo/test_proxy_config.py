@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 import yaml
 
+from app.modules.printing.command_deadline import COMMAND_DEADLINE_S
 from tests.paths import FIXTURES_DIR, REPO_ROOT
 
 # The regex location that lets mesh payloads out of the uncompressed JSON API.
@@ -312,6 +313,17 @@ class TestFrontendNginxConf:
         assert re.findall(r"proxy_\w+ [^;]+;", location) == re.findall(
             r"proxy_\w+ [^;]+;", general
         )
+
+    def test_a_printer_command_answers_before_a_proxy_gives_up(self) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        guide = (_root() / "docs" / "provider-support.md").read_text()
+        location = _api_location(conf, "/api/v1/printers/7/cancel")
+
+        shipped = re.search(r"proxy_read_timeout (\d+);", location)
+        advised = re.search(r"allow\s+at\s+least\s+(\d+)\s+seconds", guide)
+
+        assert shipped is not None and advised is not None
+        assert COMMAND_DEADLINE_S < min(int(shipped[1]), int(advised[1]))
 
     def test_pdf_worker_modules_revalidate_their_response_headers(self) -> None:
         """A corrected module MIME type must not stay stale in browser caches."""

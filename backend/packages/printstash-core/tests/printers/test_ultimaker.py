@@ -22,6 +22,7 @@ from printstash_core.printers.ultimaker import UltiMakerClient, ultimaker_addres
 BASE = "https://ultimaker.test:8443"
 PRINTER = "/api/v1/printer"
 JOB = "/api/v1/print_job"
+PAUSE_SOURCE = f"{JOB}/pause_source"
 RUN = "9806a3b2-e927-4324-9574-7898a65434cc"
 
 
@@ -49,6 +50,7 @@ class Wire:
                     "material": 50,
                 },
             ),
+            PAUSE_SOURCE: httpx.Response(404),
         }
 
     def get(self, request: httpx.Request) -> httpx.Response:
