@@ -2341,6 +2341,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, { supported: false });
     return;
   }
+  if (url.pathname === "/api/v1/printers/3/bed-label") {
+    sendJson(res, null);
+    return;
+  }
   if (url.pathname === "/api/v1/printers/3/bed-mesh") {
     sendJson(res, { state: "unconfigured" });
     return;

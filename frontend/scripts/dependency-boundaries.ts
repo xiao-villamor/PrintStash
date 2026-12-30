@@ -62,6 +62,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/work/queries.ts",
   "src/features/printers/artifact-identity.ts",
   "src/features/printers/cameras.ts",
+  "src/features/printers/care/index.ts",
   "src/features/printers/config-workspace.tsx",
   "src/features/printers/controls.ts",
   "src/features/printers/cost-workspace.tsx",
