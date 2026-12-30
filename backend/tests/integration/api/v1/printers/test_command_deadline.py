@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import selectors
+from collections.abc import Awaitable, Callable
+from math import inf
 
 import httpx
 import pytest
@@ -17,8 +19,13 @@ from printstash_core.printers.native_queue import NativeQueue
 
 from app.db.models import PrinterProvider
 from app.modules.printing import command_deadline
-from app.modules.printing.printer_provider import MoonrakerProvider
-from tests.factories import build_printer
+from app.modules.printing.printer_provider import (
+    ElegooCentauriProvider,
+    MoonrakerProvider,
+)
+from tests.factories import build_printer, printer_config
+from tests.fakes.mock_centauri import SimulatedCC2Broker
+from tests.fakes.print_sim import PrintSim
 
 SKIPPED = {"name": "cube", "filename": "cube.gcode", "started_at": None}
 
@@ -76,6 +83,92 @@ class _HangingDuet:
         self.codes.append(request.content)
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
+
+
+def _timed(command: Callable[[], Awaitable[object]]) -> tuple[str, float]:
+    """The error code of a command, or "ok", and the seconds a person waited."""
+
+    async def run() -> tuple[str, float]:
+        clock = asyncio.get_running_loop().time
+        begun = clock()
+        try:
+            await command_deadline.in_time(command())
+        except ProviderError as error:
+            return error.code, clock() - begun
+        return "ok", clock() - begun
+
+    with asyncio.Runner(loop_factory=_SkippingLoop) as runner:
+        return runner.run(run())
+
+
+STATUS = 1002
+CARBON_2_COMMANDS = [
+    pytest.param("pause", 1021, id="pause"),
+    pytest.param("resume", 1023, id="resume"),
+    pytest.param("cancel", 1022, id="cancel"),
+]
+
+
+class TestCarbon2:
+    """A Carbon 2 answers a command after the movement and the heating it takes."""
+
+    @pytest.fixture
+    def broker(self, monkeypatch) -> SimulatedCC2Broker:
+        sim = PrintSim(total_mm=1000.0, total_seconds=600.0, print_seconds=600.0)
+        sim.start("cube.gcode")
+        broker = SimulatedCC2Broker(sim)
+        broker.install(monkeypatch)
+        return broker
+
+    @pytest.fixture
+    def carbon_2(self, broker) -> ElegooCentauriProvider:
+        return ElegooCentauriProvider.build(
+            printer_config(
+                PrinterProvider.ELEGOO_CENTAURI,
+                elegoo_centauri_host="10.0.0.3",
+                elegoo_centauri_access_code=broker.access_code,
+                provider_variant="elegoo_centauri_carbon_2",
+            )
+        )
+
+    @pytest.mark.parametrize("status_after", [0, inf], ids=["at-work", "deaf"])
+    @pytest.mark.parametrize(("command", "method"), CARBON_2_COMMANDS)
+    def test_a_lost_answer_is_unconfirmed_within_half_a_minute(
+        self, broker, carbon_2, command, method, status_after
+    ):
+        broker.reply_after = {method: inf, STATUS: status_after}
+
+        code, seconds = _timed(getattr(carbon_2, command))
+
+        assert code == "printer_command_unconfirmed"
+        assert seconds <= 30
+        assert broker.methods.count(method) == 1
+
+    @pytest.mark.parametrize(
+        ("step", "seconds"),
+        [
+            pytest.param(None, 18, id="late"),
+            pytest.param(2401, 80, id="resuming"),
+            pytest.param(1045, 80, id="heating"),
+        ],
+    )
+    def test_waits_for_the_answer_while_the_printer_acts(
+        self, broker, carbon_2, step, seconds
+    ):
+        broker.step = step
+        broker.reply_after = {1023: seconds}
+
+        assert _timed(carbon_2.resume)[0] == "ok"
+
+    def test_a_command_that_never_ends_is_unconfirmed(self, broker, carbon_2):
+        broker.step = 2501
+        broker.reply_after = {1021: inf}
+
+        code, seconds = _timed(carbon_2.pause)
+
+        assert code == "printer_command_unconfirmed"
+        assert seconds < command_deadline.COMMAND_DEADLINE_S
+        assert broker.methods.count(1021) == 1
 
 
 class TestInTime:

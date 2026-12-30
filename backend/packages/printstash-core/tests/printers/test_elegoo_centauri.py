@@ -2261,27 +2261,36 @@ class TestWithConnection:
         assert connection.closed is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("lose", [_stays_silent, _loses_the_connection])
     @pytest.mark.parametrize("command", ["pause", "resume", "cancel"])
     async def test_a_lost_reply_to_another_command_is_unconfirmed(
-        self, short_waits, command: str
+        self, short_waits, command: str, lose
     ) -> None:
-        client = CarbonSocket(_stays_silent).client()
+        socket = CarbonSocket(lose)
 
         with pytest.raises(ElegooCentauriError) as error:
-            await getattr(client, command)()
+            await getattr(socket.client(), command)()
 
         assert error.value.code == "printer_command_unconfirmed"
+        assert len(socket.commands) == 1
 
     @pytest.mark.asyncio
-    async def test_a_command_that_could_not_be_addressed_is_a_transport_error(
+    async def test_a_command_that_never_left_is_a_transport_error(
         self, short_waits
     ) -> None:
         socket = CarbonSocket(_stays_silent, mainboard_id=None)
 
         with pytest.raises(ElegooCentauriError) as error:
-            await socket.client().cancel()
+            await socket.client().pause()
 
         assert (error.value.code, socket.commands) == ("provider_transport_error", [])
+
+    @pytest.mark.asyncio
+    async def test_a_refused_carbon_2_command_stays_definite(self) -> None:
+        with pytest.raises(ElegooCentauriError) as error:
+            await Carbon2Publisher({"error_code": 1010}).client().pause()
+
+        assert error.value.code == "provider_transport_error"
 
 
 class TestWithConnectionErrorPassThrough:
