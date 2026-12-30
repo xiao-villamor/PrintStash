@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test";
 
 import { useMockApi } from "./_setup";
+import { aModelListItem } from "../../src/test-support/factories";
 import { collapseNavigationSidebar } from "../e2e-real/util";
 import type { LibraryBrowsePage } from "../../src/types/library-browse";
 import type { MultipartModelCandidate, MultipartModelRead } from "../../src/types";
@@ -331,6 +332,46 @@ test.describe("multipart models", () => {
     await expect(saveChanges).toBeInViewport();
   });
 
+  for (const viewport of [
+    { width: 1920, height: 1080 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`keeps the buttons of a new set in view while parts are added at ${viewport.width}px`, async ({
+      page,
+    }) => {
+      const items = Array.from({ length: 24 }, (_, index) =>
+        aModelListItem({
+          id: index + 100,
+          name: `Gauge for the left arm of the office chair, size ${index + 1}`,
+        }),
+      );
+      await page.route("**/api/v1/models/page?**", (route) =>
+        route.fulfill({ json: { items, total: items.length, next_cursor: null } }),
+      );
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.goto("/");
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: "New multipart set", exact: true })
+        .click();
+      await page.setViewportSize(viewport);
+      const dialog = page.getByRole("dialog", { name: "New multipart set", exact: true });
+      const create = dialog.getByRole("button", { name: "Create multipart set" });
+      const parts = dialog.getByRole("region", { name: "Parts in this set" });
+      await dialog.getByLabel("Name", { exact: true }).fill("Office chair");
+      await dialog.getByRole("button", { name: items[0].name, exact: true }).click();
+      await expect(parts.getByText("1 of 100")).toBeVisible();
+      const [one, single] = [await dialog.boundingBox(), await parts.boundingBox()];
+      await dialog.getByRole("button", { name: "Select this page" }).click();
+      await expect(parts.getByText("24 of 100")).toBeVisible();
+      expect((await dialog.boundingBox())!.height).toBe(one!.height);
+      expect((await parts.boundingBox())!.height).toBe(single!.height);
+      await dialog.getByLabel("Description").fill("Print two of each. ".repeat(80));
+      await expect(create).toBeInViewport({ ratio: 1 });
+      await expect(create).toBeEnabled();
+    });
+  }
+
   test("preserves Models while creating fixed parts with alternatives", async ({ page }) => {
     let savedPayload: {
       name: string;
@@ -394,6 +435,7 @@ test.describe("multipart models", () => {
           name: string;
           description: string | null;
           collection_id: number | null;
+          parts: Array<{ name: string; choices: Array<{ model_id: number }> }>;
         };
         detail = {
           ...detail,
@@ -401,6 +443,18 @@ test.describe("multipart models", () => {
           description: payload.description,
           collection_id: payload.collection_id,
           collection: payload.collection_id === 1 ? "maraio" : null,
+          part_count: payload.parts.length,
+          model_count: payload.parts.length,
+          parts: payload.parts.map((part, index) => ({
+            id: index + 1,
+            name: part.name,
+            quantity: 1,
+            sort_order: index,
+            models: part.choices.map((choice, choiceIndex) => ({
+              ...candidates.find((candidate) => candidate.id === choice.model_id)!,
+              choice_id: choiceIndex + 1,
+            })),
+          })),
         };
         await route.fulfill({ json: detail });
         return;
@@ -480,16 +534,20 @@ test.describe("multipart models", () => {
     await page.getByLabel("Description").fill("A complete desk organiser");
     await page.getByRole("button", { name: "Collection", exact: true }).click();
     await page.getByRole("option", { name: /maraio/ }).click();
-    await page.getByRole("button", { name: "Create multipart set" }).click();
+    const create = page.getByRole("button", { name: "Create multipart set" });
+    await expect(create).toBeDisabled();
+    await expect(page.getByText("Pick at least one model.")).toBeVisible();
+    await page.getByRole("button", { name: "skadis_kitchen-roll_screw", exact: true }).click();
+    await create.click();
 
     await expect(page.getByRole("heading", { name: "Desk organiser" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add a part", exact: true })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     const horizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(horizontalOverflow).toBeLessThanOrEqual(0);
-    await page.getByRole("button", { name: "Add a part" }).click();
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
+    await page.getByRole("button", { name: "Add another part" }).click();
     await page.getByRole("button", { name: /Desk base/ }).click();
     await page
       .getByRole("dialog")
@@ -501,7 +559,7 @@ test.describe("multipart models", () => {
       .getByRole("dialog")
       .getByRole("button", { name: "Add parts (1)", exact: true })
       .click();
-    await page.locator("fieldset").nth(1).getByRole("button", { name: "Add variant" }).click();
+    await page.locator("fieldset").nth(2).getByRole("button", { name: "Add variant" }).click();
     await page.getByRole("button", { name: /Long handle/ }).click();
     await page
       .getByRole("dialog")
@@ -517,8 +575,9 @@ test.describe("multipart models", () => {
       collection_id: 1,
       cover_image_url: "https://images.example.test/desk-organiser.webp",
       parts: [
-        { name: "Part 1", choices: [{ model_id: 2 }] },
-        { name: "Part 2", choices: [{ model_id: 3 }, { model_id: 4 }] },
+        { name: "skadis_kitchen-roll_screw", choices: [{ model_id: 1 }] },
+        { name: "Part 2", choices: [{ model_id: 2 }] },
+        { name: "Part 3", choices: [{ model_id: 3 }, { model_id: 4 }] },
       ],
     });
     await expect(page.getByText("Choose one").first()).toBeVisible();

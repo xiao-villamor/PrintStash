@@ -36,6 +36,8 @@ the feature. Add a reusable token or primitive only when none fits.
   and `outline*` for layers, `field-surface` for text entry and `input` for
   field edges. Reserve `brand` and `brand-fold` for the mark. Keep
   `preview-image-matte` neutral across themes.
+- Where text and choice fields share a form row, wrap them in `matched-fields` so
+  that all of them get the same fill and edge.
 - Hover uses `bg-muted`, a text lift on tabs or `bg-popover-hover` in a menu.
   Selection uses
   `bg-accent text-accent-foreground`. Keep selected controls free of colored

@@ -54,7 +54,7 @@ function CollectionStrip({
           style={rowWidth > 0 ? { maxWidth: rowWidth } : undefined}
         >
           <h2 className="text-xs font-medium text-foreground">
-            {uiText("Library")} <span className="font-mono font-normal">{total}</span>
+            {uiText("Collections")} · {total}
           </h2>
           <Button
             type="button"
@@ -168,7 +168,7 @@ export function Subcollections({
   return (
     <section
       className={`library-subcollections mx-4 sm:mx-6 ${overview ? "library-subcollections-overview" : ""}`}
-      aria-label={uiText("Library")}
+      aria-label={uiText("Collections")}
     >
       <CollectionStrip
         total={collections.length}

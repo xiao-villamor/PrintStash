@@ -334,8 +334,8 @@ export function factsOf(address: string, snapshot: string): Shown {
   const reader = readerOf(pathname, searchParams);
   const { facts, absent, away }: Reading =
     reader && !covered ? reader(main ?? BLANK) : { facts: [], absent: [] };
-  const deep = find(page, "button", /^Include subfolders$/).some(({ states }) =>
-    states.includes("[pressed]"),
+  const deep = find(page, "option", /^With subfolders$/).some(({ states }) =>
+    states.includes("[selected]"),
   );
   const told = [...treeFacts(page), ...(main ? facts : [])];
   return { address, alerts, deep, absent, away, facts: told };

@@ -41,6 +41,8 @@
 - **Materials.** Spools show the name of their color, and **Running low** lists only the ones to buy.
 - **Settings.** Save has one name and one place, and a switch says when it has saved. Trash retention is a choice of 7, 30 or 90 days or Forever. Preview options use plain words.
 - **Selected items.** The background alone marks what is selected in the sidebar and in the revision list, without a bar at the side.
+- **Library bar.** A list beside the order says whether you see a folder with its subfolders or alone, and Ready and Needs test have the colors of their cards.
+- **New multipart set.** The description has room to grow, twelve parts fit at once, and the window keeps its size and its buttons however many you pick. It asks for a name and at least one model.
 - **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
 - **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
 - **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.

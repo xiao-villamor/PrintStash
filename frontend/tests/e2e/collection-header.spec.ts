@@ -33,7 +33,7 @@ test.describe("Collection header preview", () => {
     await page.goto("/");
     await collapseNavigationSidebar(page);
     const main = page.getByRole("main");
-    const cards = main.getByRole("region", { name: "Library", exact: true });
+    const cards = main.getByRole("region", { name: "Collections", exact: true });
     const create = cards.getByRole("button", { name: "New collection", exact: true });
     await expect(main.getByRole("button", { name: "New collection", exact: true })).toHaveCount(1);
     await expect(create).toBeVisible();
@@ -113,7 +113,7 @@ test.describe("Collection header preview", () => {
     await page.goto("/");
     await collapseNavigationSidebar(page);
     const main = page.getByRole("main");
-    const cards = main.getByRole("region", { name: "Library", exact: true });
+    const cards = main.getByRole("region", { name: "Collections", exact: true });
     const disclosure = cards.getByRole("button", { name: /^\d+ more$/ });
     const create = cards.getByRole("button", { name: "New collection", exact: true });
     await expect(disclosure).toBeVisible();

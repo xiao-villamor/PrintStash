@@ -26,7 +26,8 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { CollectionPicker } from "@/components/collection-picker";
 import {
-  SelectionBrowserToolbar,
+  SelectionBrowserActions,
+  SelectionBrowserSearch,
   SelectionBrowserViewport,
   SelectionBrowserBreadcrumbs,
   SelectionFolderCard,
@@ -633,22 +634,28 @@ function ArchiveReview({
                 )}
               </div>
             )}
-            <SelectionBrowserToolbar
+            <SelectionBrowserSearch
               query={query}
               onQueryChange={setQuery}
               searchLabel={uiText("Search ZIP files")}
-              summary={uiText("{value1} importable files in this ZIP", {
-                value1: String(importable.length),
-              })}
-              selectLabel={uiText("Select all {value1} ZIP files", {
-                value1: String(importable.length),
-              })}
-              clearLabel={uiText("Clear selection")}
-              selectDisabled={importable.length === 0 || selected.size === importable.length}
-              clearDisabled={selected.size === 0}
-              onSelectAll={() => setSelected(new Set(importable.map((entry) => entry.name)))}
-              onClear={() => setSelected(new Set())}
             />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/30 px-3 py-2">
+              <p className="text-xs text-muted-foreground">
+                {uiText("{value1} importable files in this ZIP", {
+                  value1: String(importable.length),
+                })}
+              </p>
+              <SelectionBrowserActions
+                selectLabel={uiText("Select all {value1} ZIP files", {
+                  value1: String(importable.length),
+                })}
+                clearLabel={uiText("Clear selection")}
+                selectDisabled={importable.length === 0 || selected.size === importable.length}
+                clearDisabled={selected.size === 0}
+                onSelectAll={() => setSelected(new Set(importable.map((entry) => entry.name)))}
+                onClear={() => setSelected(new Set())}
+              />
+            </div>
             <SelectionBrowserBreadcrumbs
               label={uiText("Browse ZIP folders")}
               items={[

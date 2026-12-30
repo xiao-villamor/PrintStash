@@ -1,4 +1,5 @@
 /** The models picked for a new multipart set, shown above the browser that picks them. */
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,13 @@ export function MultipartPartsSummary({
   onRemove: (modelId: number) => void;
 }) {
   const { t } = useI18n();
+  const row = useRef<HTMLUListElement>(null);
+  const shown = useRef(models.length);
+  useEffect(() => {
+    const list = row.current;
+    if (list && models.length > shown.current) list.scrollLeft = list.scrollWidth;
+    shown.current = models.length;
+  }, [models.length]);
   return (
     <section
       aria-labelledby="multipart-parts-summary"
@@ -31,19 +39,26 @@ export function MultipartPartsSummary({
         </p>
       </div>
       {models.length === 0 ? (
-        <p className="px-3 py-4 text-sm text-muted-foreground">{t("multipart.noPartsPicked")}</p>
+        <p className="flex h-21 items-center px-3 text-sm text-muted-foreground">
+          {t("multipart.noPartsPicked")}
+        </p>
       ) : (
-        <ul className="grid max-h-44 gap-2 overflow-y-auto p-2 sm:grid-cols-2 lg:grid-cols-3">
+        <ul ref={row} className="flex h-21 items-start gap-2 overflow-x-auto overflow-y-hidden p-2">
           {models.map((model) => (
             <li
               key={model.id}
-              className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card p-1.5 pr-1"
+              className="flex w-60 shrink-0 items-center gap-2 rounded-lg border border-border bg-card p-1.5 pr-1"
             >
               <span className="library-preview h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-border">
                 <Cover src={model.thumbnail_url} alt="" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{model.name}</span>
+                <span
+                  className="line-clamp-2 break-words text-field font-medium leading-tight"
+                  title={model.name}
+                >
+                  {model.name}
+                </span>
                 <span className="block truncate text-xs text-muted-foreground">
                   {model.collection_label ?? t("multipart.vaultOnly")}
                 </span>
