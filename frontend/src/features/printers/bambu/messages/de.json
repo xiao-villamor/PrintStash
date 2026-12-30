@@ -33,5 +33,13 @@
   "card.download": "{name} herunterladen",
   "card.delete": "{name} löschen",
   "card.deleteTitle": "Diese Datei vom Drucker löschen?",
-  "card.deleteBody": "{name} wird von der Speicherkarte gelöscht. Das lässt sich nicht rückgängig machen."
+  "card.deleteBody": "{name} wird von der Speicherkarte gelöscht. Das lässt sich nicht rückgängig machen.",
+  "video.title": "Zeitraffer",
+  "video.hint": "Wähle ein fertiges Video auf der Speicherkarte. PrintStash speichert eine Kopie bis 512 MiB.",
+  "video.save": "Anhängen",
+  "video.saving": "Kopie wird gespeichert…",
+  "video.error": "Speichern fehlgeschlagen. Prüfe, ob das Video vollständig und noch nicht angehängt ist.",
+  "video.choose": "Anderes Video wählen",
+  "video.remove": "Kopie löschen",
+  "video.confirm": "Nur die Kopie in PrintStash wird gelöscht. Das Original bleibt auf dem Drucker."
 }

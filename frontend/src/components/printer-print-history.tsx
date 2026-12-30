@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 
 import { printErrorText } from "@/features/printers/print-error";
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
+import { PrintTimelapse } from "@/features/printers/bambu";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
@@ -161,6 +162,7 @@ function PrintJobDialog({
 function HistoryJobRow({
   job,
   printerId,
+  canAttach,
   occurredAt,
   currency,
   asks,
@@ -169,6 +171,7 @@ function HistoryJobRow({
 }: {
   job: PrinterPrintHistoryJob;
   printerId: number;
+  canAttach: boolean;
   occurredAt: string;
   currency: string | null;
   asks: boolean;
@@ -191,6 +194,14 @@ function HistoryJobRow({
           {job.filename}
         </button>{" "}
         <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
+        {canAttach && job.state === "completed" && (
+          <PrintTimelapse
+            printerId={printerId}
+            jobId={job.id}
+            filename={job.filename}
+            date={occurredAt}
+          />
+        )}
       </td>
       <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
       <td className="whitespace-nowrap px-2 font-mono text-xs tabular-nums">{occurredAt}</td>
@@ -251,6 +262,7 @@ type JobFilter = { revision: number | "unknown"; label: string } | null;
 
 function HistoryJobs({
   printerId,
+  canAttach,
   range,
   endAt,
   currency,
@@ -258,6 +270,7 @@ function HistoryJobs({
   onClear,
 }: {
   printerId: number;
+  canAttach: boolean;
   range: StatsRange;
   endAt: string;
   currency: string | null;
@@ -371,6 +384,7 @@ function HistoryJobs({
                 <tbody>
                   {result.data.items.map((job, index) => (
                     <HistoryJobRow
+                      canAttach={canAttach}
                       key={job.id}
                       job={job}
                       printerId={printerId}
@@ -653,10 +667,12 @@ function RevisionsPanel({
 
 function PrinterReport({
   printerId,
+  canAttach,
   range,
   currency,
 }: {
   printerId: number;
+  canAttach: boolean;
   range: StatsRange;
   currency: string | null;
 }) {
@@ -750,6 +766,7 @@ function PrinterReport({
         <FailureCauses printerId={printerId} range={range} />
       </div>
       <HistoryJobs
+        canAttach={canAttach}
         key={`${endAt}:${filter?.revision ?? "all"}`}
         printerId={printerId}
         range={range}
@@ -815,6 +832,7 @@ export function PrinterPrintHistory({
       </div>
       {selected && (
         <PrinterReport
+          canAttach={selected.provider === "bambu_lan" && selected.access.can_admin}
           key={`${selected.id}:${statsRangeKey(range)}`}
           printerId={selected.id}
           range={range}

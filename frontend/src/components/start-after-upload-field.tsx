@@ -1,5 +1,5 @@
 import { PrintConfirmationField } from "@/components/queue-composer";
-import { startsOnItsScreen } from "@/features/printers/bambu";
+import { startsOnItsScreen } from "@/features/printers/bambu/starts-on-its-screen";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
 

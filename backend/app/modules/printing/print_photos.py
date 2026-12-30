@@ -13,7 +13,14 @@ from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import PrintJob, PrintPhoto, PrintPhotoKind, PrintPhotoType, User
+from app.db.models import (
+    PrintJob,
+    PrintPhoto,
+    PrintPhotoKind,
+    PrintPhotoType,
+    PrintTimelapse,
+    User,
+)
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.media.thumbnail import (
@@ -185,6 +192,11 @@ def owned_keys(
 ) -> list[tuple[str, bool, str, int]]:
     """The stored objects that leave with these attempts, as a purge names them."""
     backend = get_backend()
+    videos = session.exec(
+        select(PrintTimelapse)
+        .join(PrintJob, col(PrintJob.id) == col(PrintTimelapse.job_id))
+        .where(jobs, col(PrintTimelapse.sha256).is_not(None))
+    ).all()
     photos = session.exec(
         select(PrintPhoto)
         .join(PrintJob, col(PrintJob.id) == col(PrintPhoto.job_id))
@@ -199,6 +211,14 @@ def owned_keys(
         )
         for photo in photos
         if photo.id is not None
+    ] + [
+        (
+            backend.print_photo_key(video.job_id, video.token),
+            True,
+            "print_timelapse",
+            video.job_id,
+        )
+        for video in videos
     ]
 
 

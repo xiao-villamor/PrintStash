@@ -19404,6 +19404,7 @@
           "printing.backfill",
           "printing.discover",
           "printing.finish_photo",
+          "printing.timelapse",
           "printing.spool_estimate",
           "search.caption",
           "search.caption_queue",
@@ -39559,6 +39560,34 @@
         "title": "RecordedHeaterSample",
         "type": "object"
       },
+      "Recording": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "saving",
+              "ready",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "name",
+          "state"
+        ],
+        "title": "Recording",
+        "type": "object"
+      },
       "RedactedValidationError": {
         "oneOf": [
           {
@@ -41944,6 +41973,33 @@
           "generations"
         ],
         "title": "SearchStatus",
+        "type": "object"
+      },
+      "Selection": {
+        "properties": {
+          "delete_etag": {
+            "pattern": "^\"[a-f0-9]{64}\"$",
+            "title": "Delete Etag",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size_bytes",
+          "delete_etag"
+        ],
+        "title": "Selection",
         "type": "object"
       },
       "SemanticNeighbor": {
@@ -86692,6 +86748,248 @@
         "summary": "Read one camera photo of a print",
         "tags": [
           "print photos"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/jobs/{job_id}/timelapse": {
+      "get": {
+        "operationId": "recording_api_v1_printers__printer_id__jobs__job_id__timelapse_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Recording"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Recording Api V1 Printers  Printer Id  Jobs  Job Id  Timelapse Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check the recording for a print attempt",
+        "tags": [
+          "printers"
+        ]
+      },
+      "post": {
+        "operationId": "select_recording_api_v1_printers__printer_id__jobs__job_id__timelapse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save a selected memory card recording",
+        "tags": [
+          "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/jobs/{job_id}/timelapse/{token}": {
+      "delete": {
+        "operationId": "remove_recording_api_v1_printers__printer_id__jobs__job_id__timelapse__token__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove the saved copy of a recording",
+        "tags": [
+          "printers"
+        ]
+      },
+      "get": {
+        "operationId": "download_recording_api_v1_printers__printer_id__jobs__job_id__timelapse__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download the saved recording",
+        "tags": [
+          "printers"
         ]
       }
     },

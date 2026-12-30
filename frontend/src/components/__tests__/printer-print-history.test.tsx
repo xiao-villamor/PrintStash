@@ -261,4 +261,34 @@ describe("PrinterPrintHistory", () => {
         .map((row) => row.textContent),
     ).toEqual(["Clip · v1Clip.gcode", "Cube · v1Cube.gcode", "Hinge · v1Hinge.gcode"]);
   });
+
+  it("attaches the selected card video to the completed Bambu attempt", async () => {
+    const path = "/api/v1/printers/4/jobs/17/timelapse";
+    const file = { name: "run2.mp4", size_bytes: 1234, delete_etag: '"tag"' };
+    const { requests } = renderHistory({
+      "GET /api/v1/printers": json([aPrinter({ id: 4, provider: "bambu_lan", name: "X1C" })]),
+      [`GET ${HISTORY}/jobs`]: json({
+        items: [
+          {
+            id: 17,
+            filename: "Clip.gcode",
+            state: "completed",
+            revision: revision(2, "Clip"),
+            occurred_at: "2026-01-30T10:00:00Z",
+            cost: null,
+          },
+        ],
+        has_more: false,
+      }),
+      [`GET ${path}`]: json(null),
+      "GET /api/v1/printers/4/card/timelapse": json([file]),
+      [`POST ${path}`]: json({ token: "saved", name: file.name, state: "ready" }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Timelapse" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Attach" }));
+    expect(await screen.findByRole("button", { name: "Remove copy" })).toBeVisible();
+    expect(requests().some((r) => r.method === "POST" && r.body === JSON.stringify(file))).toBe(
+      true,
+    );
+  });
 });

@@ -7,10 +7,11 @@ tried on a printer.
 import httpx
 import pytest
 
-from app.db.models import FileType, PrinterProvider, PrinterStatus
+from app.db.models import FileType, PrinterProvider, PrinterStatus, PrintJobState
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_file, build_model, build_printer
+from tests.factories.printers import build_print_job
 from tests.factories.stock_reservations import build_sliced_demand
 from tests.fakes.bambu_printer import ACCESS_CODE, SERIAL, emulated_printer
 from tests.fixtures.three_mf_projects import build_sliced_project
@@ -143,3 +144,60 @@ class TestBambuCommands:
         assert saved.content == b"frames" * 1000
         assert removed.status_code == 204, removed.text
         assert (left.json(), card.files) == ([], {})
+
+
+class TestBambuTimelapses:
+    @pytest.mark.asyncio
+    async def test_saved_recording_survives_card_removal(
+        self, api, superuser_headers, e2e_db, work_engine, printer, emulated
+    ):
+        job = build_print_job(
+            e2e_db,
+            build_file(e2e_db, build_model(e2e_db)),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+        )
+        base = f"/api/v1/printers/{printer.id}"
+        path = f"{base}/jobs/{job.id}/timelapse"
+        emulated.card.folders.add("timelapse")
+        emulated.card.files["timelapse/demo.mp4"] = b"frames"
+        [file] = (
+            await api.get(f"{base}/card/timelapse", headers=superuser_headers)
+        ).json()
+        response = await api.post(path, json=file, headers=superuser_headers)
+        assert response.status_code == 202, response.text
+        work_engine.drain()
+        emulated.card.files.clear()
+        saved = (await api.get(path, headers=superuser_headers)).json()
+        assert saved["state"] == "ready", saved
+        url = f"{path}/{saved['token']}"
+        assert (await api.get(url, headers=superuser_headers)).content == b"frames"
+        assert (await api.delete(url, headers=superuser_headers)).status_code == 204
+        assert (await api.get(url, headers=superuser_headers)).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_changed_card_file_is_not_attached(
+        self, api, superuser_headers, e2e_db, work_engine, printer, emulated
+    ):
+        job = build_print_job(
+            e2e_db,
+            build_file(e2e_db, build_model(e2e_db)),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+        )
+        base = f"/api/v1/printers/{printer.id}"
+        path = f"{base}/jobs/{job.id}/timelapse"
+        emulated.card.folders.add("timelapse")
+        emulated.card.files["timelapse/demo.mp4"] = b"frames"
+        [file] = (
+            await api.get(f"{base}/card/timelapse", headers=superuser_headers)
+        ).json()
+        emulated.card.files["timelapse/demo.mp4"] = b"frames growing"
+        response = await api.post(path, json=file, headers=superuser_headers)
+        assert response.status_code == 202, response.text
+        work_engine.drain()
+        saved = (await api.get(path, headers=superuser_headers)).json()
+        assert saved["state"] == "failed", saved
+        assert (
+            await api.get(f"{path}/{saved['token']}", headers=superuser_headers)
+        ).status_code == 404

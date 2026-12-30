@@ -37,7 +37,7 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
-import { PrinterFileDownload } from "@/features/printers/bambu";
+import { PrinterFileDownload, PrintTimelapse } from "@/features/printers/bambu";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
 import {
   finishPhotoOf,
@@ -919,6 +919,28 @@ function PrinterJobRow({
   );
 }
 
+function RecordingAction({
+  printer,
+  job,
+  title,
+}: {
+  printer: PrinterRead;
+  job: PrintJobRead;
+  title: string;
+}) {
+  if (printer.provider !== "bambu_lan" || !printer.access.can_admin || job.state !== "completed")
+    return null;
+  return (
+    <PrintTimelapse
+      key={job.id}
+      printerId={printer.id}
+      jobId={job.id}
+      filename={title}
+      date={dateValue(job.finished_at)}
+    />
+  );
+}
+
 export function PrinterJobHistory({
   printer,
   jobs,
@@ -1109,6 +1131,7 @@ export function PrinterJobHistory({
                 ]}
               />
               <div className="printer-explorer-actions">
+                <RecordingAction printer={printer} job={selected.job} title={selected.title} />
                 <AttemptHistoryAction jobId={selected.job.id} />
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />

@@ -646,6 +646,7 @@ export type JobKind =
   | "printing.backfill"
   | "printing.slicer_queue"
   | "printing.finish_photo"
+  | "printing.timelapse"
   | "printing.spool_estimate"
   | "printing.energy_retention"
   | "printing.discover"

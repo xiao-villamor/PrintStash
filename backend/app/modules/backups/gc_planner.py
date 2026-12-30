@@ -46,6 +46,7 @@ from app.db.models import (
     Printer,
     PrintJob,
     PrintPhoto,
+    PrintTimelapse,
     RestoreMarker,
     StorageObjectState,
 )
@@ -181,6 +182,13 @@ def _photo_bytes(session: Session, jobs: ColumnElement[bool]) -> int:
             .select_from(PrintPhoto)
             .join(PrintJob, col(PrintJob.id) == col(PrintPhoto.job_id))
             .where(jobs)
+        ).one()
+    ) + int(
+        session.exec(
+            select(func.coalesce(func.sum(col(PrintTimelapse.size_bytes)), 0))
+            .select_from(PrintTimelapse)
+            .join(PrintJob, col(PrintJob.id) == col(PrintTimelapse.job_id))
+            .where(jobs, col(PrintTimelapse.sha256).is_not(None))
         ).one()
     )
 

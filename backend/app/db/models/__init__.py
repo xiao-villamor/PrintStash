@@ -467,6 +467,7 @@ from .telegram import TelegramPairing as TelegramPairing
 from .telegram import TelegramPeriod as TelegramPeriod
 from .telegram import TelegramTopic as TelegramTopic
 from .telegram import TelegramView as TelegramView
+from .timelapses import PrintTimelapse as PrintTimelapse
 from .types import (
     SENTINEL_FILE_HASH as SENTINEL_FILE_HASH,
 )

@@ -41,3 +41,20 @@ export function downloadPrinterFile(
     file.remote_filename.split("/").at(-1),
   );
 }
+
+export type Recording = { token: string; name: string; state: "saving" | "ready" | "failed" };
+
+export function printRecording(printer: number, job: number) {
+  const path = `/api/v1/printers/${printer}/jobs/${job}/timelapse`;
+  return {
+    read: (signal: AbortSignal) => requestApi<Recording | null>(path, { signal }),
+    save: (file: CardFileRead) =>
+      requestApi<Recording>(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(file),
+      }),
+    remove: (token: string) => requestApi<void>(`${path}/${token}`, { method: "DELETE" }),
+    download: (video: Recording) => downloadAuthenticatedFile(`${path}/${video.token}`, video.name),
+  };
+}

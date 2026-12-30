@@ -33,5 +33,13 @@
   "card.download": "下载 {name}",
   "card.delete": "删除 {name}",
   "card.deleteTitle": "从打印机删除此文件？",
-  "card.deleteBody": "{name} 将从存储卡中删除，且无法撤销。"
+  "card.deleteBody": "{name} 将从存储卡中删除，且无法撤销。",
+  "video.title": "延时摄影",
+  "video.hint": "从存储卡选择已录制完成的视频。PrintStash 将保存不超过 512 MiB 的副本。",
+  "video.save": "附加",
+  "video.saving": "正在保存副本…",
+  "video.error": "无法保存视频。请检查视频是否完整且尚未附加。",
+  "video.choose": "选择其他视频",
+  "video.remove": "删除副本",
+  "video.confirm": "只删除 PrintStash 中的副本，原视频仍保留在打印机上。"
 }
