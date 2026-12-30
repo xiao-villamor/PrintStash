@@ -455,7 +455,7 @@ describe("FleetQueuePanel", () => {
     expect(screen.queryByText(/vault-f5/)).toBeNull();
   });
 
-  it("names the jobs by their Model on the map, in the table and in the list", async () => {
+  it("names the jobs by their Model in every view", async () => {
     const waiting = makeJob({
       id: 6,
       model_name: "Tool tray",

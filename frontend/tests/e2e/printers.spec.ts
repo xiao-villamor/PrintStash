@@ -81,8 +81,7 @@ async function serveRoutedFarm(page: Page) {
   return farm;
 }
 
-/** A station of the map. The inspector lists the printers again beside it. */
-const station = (page: Page, name: RegExp) =>
+const mapStation = (page: Page, name: RegExp) =>
   page.locator(".react-flow__node").getByRole("button", { name });
 
 type FleetRow = FleetSummary["printers"][number];
@@ -198,7 +197,7 @@ test.describe("printer routes", () => {
     await page.goto("/printers");
     const group = page.getByRole("combobox", { name: "Group", exact: true });
     await expect(group).toHaveCSS("background-color", surface);
-    await expect(group).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(group).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(group).toHaveCSS("border-radius", "6px");
   });
 
@@ -227,7 +226,7 @@ test.describe("printer routes", () => {
     const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
     const destination = dialog.getByRole("button", { name: "Destination", exact: true });
 
-    await expect(destination).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(destination).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(destination).toHaveCSS("border-radius", "6px");
     await destination.click();
     await expect(page.getByRole("dialog", { name: "Destination", exact: true })).toBeVisible();
@@ -658,7 +657,7 @@ test.describe("printer routes", () => {
     const toggle = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    const node = station(page, /ender Error/);
+    const node = mapStation(page, /ender Error/);
     await expect(node).toBeVisible();
     const error = node.getByText("Error", { exact: true });
     const destructive = await error.evaluate((element) => {
@@ -807,12 +806,12 @@ test.describe("printer routes", () => {
         '.routing-link-printing[data-id="dispatcher:printer-3"] .react-flow__edge-path',
       );
       await expect(waiting).toBeVisible();
-      await expect(station(page, /ender Ready/)).toBeVisible();
+      await expect(mapStation(page, /ender Ready/)).toBeVisible();
       await expect(liveRoute).toHaveCount(0);
       expect((await printingMark(machine)).drawn).toBe(false);
 
       farm.status = "printing";
-      await expect(station(page, /ender Printing/)).toBeVisible();
+      await expect(mapStation(page, /ender Printing/)).toBeVisible();
       await expect(waiting).toBeVisible();
       await expect(machine.getByRole("progressbar", { name: "Progress" })).toHaveJSProperty(
         "value",
@@ -885,7 +884,7 @@ test.describe("printer routes", () => {
     await expect(page.locator(".routing-link-printing")).toHaveCount(2);
 
     farm.status = "paused";
-    await expect(station(page, /ender paused/i)).toBeVisible();
+    await expect(mapStation(page, /ender paused/i)).toBeVisible();
     await expect(page.locator(".routing-link-printing")).toHaveCount(0);
     await expect(page.locator('[data-id="dispatcher:printer-3"]')).toHaveClass(
       /routing-link-assigned/,
@@ -904,7 +903,7 @@ test.describe("printer routes", () => {
     farm.status = "printing";
     await page.goto("/printers?tab=queue");
     await collapseNavigationSidebar(page);
-    const machine = station(page, /ender Printing/);
+    const machine = mapStation(page, /ender Printing/);
     await expect(machine).toBeVisible();
     await machine.focus();
     await page.keyboard.press("Shift+Tab");

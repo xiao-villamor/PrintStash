@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import PurePosixPath
+from typing import TypedDict
 
 from sqlalchemy import NotNullable, select
 from sqlmodel import Session, col
@@ -31,6 +32,13 @@ class JobFile:
 
     file_type: FileType
     name: str | None
+    model_name: str | None
+
+
+class JobNames(TypedDict):
+    """The names an API answer gives a job."""
+
+    display_name: str
     model_name: str | None
 
 
@@ -120,6 +128,14 @@ def display_name(job: PrintJob, file: JobFile | None) -> str:
     if suffix.lower() == ".gcode.3mf" and stem.lower().endswith(".gcode"):
         stem = PurePosixPath(stem).stem
     return f"{stem}{plate}{suffix}"
+
+
+def shown_names(job: PrintJob, file: JobFile | None) -> JobNames:
+    """The names of *job*, without its Model when *file* is unknown or hidden."""
+    return JobNames(
+        display_name=display_name(job, file),
+        model_name=file.model_name if file is not None else None,
+    )
 
 
 def delivers(job: PrintJob, reported: str) -> bool:

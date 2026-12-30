@@ -38,6 +38,8 @@ the feature. Add a reusable token or primitive only when none fits.
 - Text and choice fields look alike everywhere: `field-surface` fills them and
   `field-edge` draws their edge. Take both from `inputClasses` or
   `dropdown-field`. An input inside a composite field stays transparent.
+- The queue map keeps its text at reading size. It grows with the printers up to
+  a limit and scrolls after that. It never shrinks to fit them.
 - Hover uses `bg-muted`, a text lift on tabs or `bg-popover-hover` in a menu.
   Selection uses
   `bg-accent text-accent-foreground`. Keep selected controls free of colored

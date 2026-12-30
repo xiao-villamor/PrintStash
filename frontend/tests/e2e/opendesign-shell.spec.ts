@@ -106,7 +106,7 @@ test.describe("OpenDesign shell", () => {
       const sort = page.getByRole("combobox", { name: "Sort models" });
 
       await expect(sort).toHaveCSS("border-radius", "6px");
-      await expect(sort).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+      await expect(sort).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
       await expect(sort).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     });
   }

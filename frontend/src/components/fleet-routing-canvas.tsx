@@ -166,14 +166,13 @@ interface Props {
   rows: Machine[];
   printers: PrinterRead[];
   jobs: PrintJobRead[];
-  /** Every job the page knows, to name what a printer reports. */
   listed: ReadonlyMap<number, PrintJobRead>;
   placeOf: (job: PrintJobRead) => string;
   onEdit: (job: PrintJobRead, printer?: PrinterRead) => void;
   onAdd?: () => void;
   onJobs: (id: string, active: boolean) => void;
 }
-export function FleetRoutingCanvas({
+export function RoutingMap({
   rows,
   printers,
   jobs,

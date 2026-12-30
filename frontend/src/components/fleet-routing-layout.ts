@@ -11,16 +11,15 @@ const wideHeight = 56;
 const wideProgress = 44;
 const wideGap = 10;
 const wideColumnGap = 72;
+const scrollbar = 16;
 
 export interface Stage {
   width: number;
   height: number;
 }
 
-/** The three columns side by side at reading size. The map grows with the farm instead of shrinking. */
 function wideLayout(stage: Stage, lanes: number, printers: readonly boolean[], zoom: number) {
-  // A farm taller than the stage scrolls, and its scrollbar takes part of the width.
-  const width = (stage.width || 1200) - 16;
+  const width = (stage.width || 1200) - scrollbar;
   const stationWidth = Math.min(290, (width - 2 * sidePadding - 2 * wideColumnGap) / 3);
   const gap = Math.min(200, (width - 2 * sidePadding - 3 * stationWidth) / 2);
   const span = 3 * stationWidth + 2 * gap;
@@ -34,7 +33,6 @@ function wideLayout(stage: Stage, lanes: number, printers: readonly boolean[], z
   const queue = lanes * (wideHeight + wideGap) - wideGap;
   const content = Math.max(farm, queue) + 2 * sidePadding;
   const height = Math.max(stage.height, content);
-  // A long farm runs past the stage, so the jobs stay with its first printers.
   const queueTop = Math.max(sidePadding, ((stage.height || height) - queue) / 2);
   const canvasWidth = Math.max(width, (span + 2 * sidePadding) * zoom);
   const canvasHeight = Math.max(stage.height, content * zoom);
@@ -63,7 +61,6 @@ function wideLayout(stage: Stage, lanes: number, printers: readonly boolean[], z
 export function routingLayout(
   stage: Stage,
   lanes: number,
-  /** For each printer, whether it shows the progress of a print. */
   running: readonly boolean[],
   zoom: number,
 ) {

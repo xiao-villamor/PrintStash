@@ -72,7 +72,7 @@ describe("design consistency", () => {
     expect(offenders(/text-\[13px\]/)).toEqual([]);
   });
 
-  it("gives every field the same fill and edge", () => {
+  it("draws every field with the shared tokens", () => {
     const files = [".tsx", ".ts", ".css"].flatMap((extension) => [
       ...sourceFiles(root, extension),
       ...sourceFiles(uiPackage, extension),
@@ -509,7 +509,7 @@ describe("design consistency", () => {
         expect(ratio(text, rgb(css, "--background"))).toBeGreaterThanOrEqual(4.5);
       });
 
-      it(`keeps a field and its hint apart from the panel in the ${name} theme`, () => {
+      it(`keeps the hint of a field readable on its fill in the ${name} theme`, () => {
         const fill = rgb(css, "--field-surface");
         expect(fill).not.toEqual(rgb(css, "--card"));
         expect(fill).not.toEqual(rgb(css, "--background"));

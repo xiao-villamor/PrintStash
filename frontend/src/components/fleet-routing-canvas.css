@@ -47,8 +47,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(238px, 19%, 310px);
 }
-/* The map keeps its text at reading size. It takes the height its printers need,
-   up to a limit, and scrolls beyond that. */
 .routing-stage {
   --map-least: clamp(365px, 39vh, 470px);
   height: clamp(var(--map-least), var(--map-height, 0px), max(var(--map-least), 70vh));

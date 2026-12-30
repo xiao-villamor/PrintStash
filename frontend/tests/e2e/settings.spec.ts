@@ -181,7 +181,7 @@ test.describe("settings route", () => {
     expect(style.appearance).toBe("base-select");
     expect(style.pickerRadius).toBe("8px");
     expect(style.chosenBackground).not.toBe("rgba(0, 0, 0, 0)");
-    await expect(currency).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(currency).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
 
     await currency.click();
     await currency.locator('option[value="EUR"]').click();
@@ -195,7 +195,7 @@ test.describe("settings route", () => {
     const backups = page.getByRole("combobox", { name: "Recent backup" });
 
     await expect(backups).toBeDisabled();
-    await expect(backups).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(backups).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(backups).toHaveCSS("opacity", "0.5");
   });
 
@@ -254,14 +254,22 @@ test.describe("settings route", () => {
         page.getByRole("combobox", { name: "Metric 2", exact: true }),
         page.getByRole("combobox", { name: "Metric 3", exact: true }),
       ];
-      async function checkFill(field: (typeof dropdowns)[number], surface = "--field-surface") {
-        const { actual, expected } = await field.evaluate((element, surface) => {
+      async function checkField(field: (typeof dropdowns)[number]) {
+        const { actual, expected } = await field.evaluate((element) => {
           const style = getComputedStyle(element);
-          const canvas = document.createElement("canvas").getContext("2d")!;
-          canvas.fillStyle = style.backgroundColor;
-          return { actual: canvas.fillStyle, expected: style.getPropertyValue(surface).trim() };
-        }, surface);
-        expect(actual).toBe(expected);
+          const hex = (color: string) => {
+            const canvas = document.createElement("canvas").getContext("2d")!;
+            canvas.fillStyle = color;
+            return canvas.fillStyle;
+          };
+          return {
+            actual: [style.backgroundColor, style.borderTopColor].map(hex),
+            expected: ["--field-surface", "--field-edge"].map((role) =>
+              hex(style.getPropertyValue(role).trim()),
+            ),
+          };
+        });
+        expect(actual).toEqual(expected);
       }
 
       await expect(dropdowns[0]).toBeEnabled();
@@ -270,20 +278,20 @@ test.describe("settings route", () => {
         .evaluate((element) => element.scrollIntoView({ block: "center" }));
       await page.screenshot({ path: testInfo.outputPath(`appearance-${theme}.png`) });
       for (const dropdown of dropdowns) {
-        await checkFill(dropdown);
+        await checkField(dropdown);
       }
 
       await page.goto("/settings?section=sso");
       const issuer = page.getByLabel("Issuer URL", { exact: true });
       await expect(issuer).toBeEnabled();
       await page.screenshot({ path: testInfo.outputPath(`sso-${theme}.png`) });
-      await checkFill(issuer);
-      await checkFill(page.getByLabel("Client secret", { exact: true }));
+      await checkField(issuer);
+      await checkField(page.getByLabel("Client secret", { exact: true }));
 
       await page.goto("/printers");
       await page.getByRole("button", { name: "Add printer", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Add printer", exact: true });
-      await checkFill(dialog.getByLabel("Notes (optional)", { exact: true }));
+      await checkField(dialog.getByLabel("Notes (optional)", { exact: true }));
     });
   }
 

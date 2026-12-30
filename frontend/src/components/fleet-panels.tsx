@@ -63,7 +63,7 @@ import {
   rememberQueueOverview,
   type QueueOverview,
 } from "@/lib/queue-map-preference";
-import { FleetRoutingCanvas } from "./fleet-routing-canvas";
+import { RoutingMap } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
 import { editDraft, type QueueEditDraft } from "./fleet-queue-draft";
 import { QueueEditForm } from "./fleet-queue-edit";
@@ -125,7 +125,6 @@ function FarmDispatchBoard({
   if (!rows.length) return null;
   const printing = rows.filter((row) => row.status === "printing").length;
   const laneCounts = new Map<number, number>();
-  const queuedById = new Map(queued.map((job) => [job.id, job]));
   for (const job of queued) {
     if (job.printer_id != null)
       laneCounts.set(job.printer_id, (laneCounts.get(job.printer_id) ?? 0) + 1);
@@ -160,7 +159,7 @@ function FarmDispatchBoard({
           {rows.map((row) => {
             const id = String(row.printer_id);
             const hold = routingHold(row);
-            const next = row.next_job_id != null ? queuedById.get(row.next_job_id) : null;
+            const next = row.next_job_id != null ? jobs.get(row.next_job_id) : null;
             const depth = laneCounts.get(row.printer_id) ?? 0;
             const running = row.status === "printing" || row.status === "paused";
             const review = !running && row.current_job_id != null;
@@ -1079,7 +1078,7 @@ export function FleetQueuePanel({
                   </div>
                 </header>
                 {mapView ? (
-                  <FleetRoutingCanvas
+                  <RoutingMap
                     rows={farmRows}
                     printers={destinations}
                     jobs={visible.jobs}

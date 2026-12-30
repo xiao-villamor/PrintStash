@@ -496,7 +496,6 @@
   }
 }
 
-/* Choice fields share the fill and edge of text fields however their options open. */
 :is(select:not([multiple], [size]), .dropdown-field) {
   border: 1px solid var(--field-edge);
   border-radius: var(--radius);
