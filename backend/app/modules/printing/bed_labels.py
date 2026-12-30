@@ -145,22 +145,17 @@ class Visit:
     """Whose Library access decides what is shown. An open label shows it to anybody."""
 
 
-def visit(
-    session: Session, token: str, user: User | None, *, writes: bool = False
-) -> Visit:
+def visit(session: Session, token: str, user: User | None) -> Visit:
     """Let the holder of a label in. A label that does not work is always a 404.
 
     A signed-in person who may not print there uses an open label like anybody else,
     so what they do is not recorded as theirs.
     """
-    label = (
+    found = session.exec(
         select(PrinterBedLabel.access, Printer)
         .join(Printer, col(PrinterBedLabel.printer_id) == col(Printer.id))
         .where(PrinterBedLabel.token_hash == token_digest(token), live(Printer))
-    )
-    if writes:
-        label = label.with_for_update(of=PrinterBedLabel)
-    found = session.exec(label).first()
+    ).first()
     if found is None:
         raise _not_found()
     access, printer = found
@@ -175,16 +170,26 @@ def visit(
     return Visit(printer, user if may_print else None, user if asks else None)
 
 
+def _lock_label(session: Session, token: str) -> None:
+    session.exec(
+        select(PrinterBedLabel.printer_id)
+        .where(PrinterBedLabel.token_hash == token_digest(token))
+        .with_for_update()
+    ).first()
+
+
 def _visit_to_write(session: Session, token: str, user: User | None) -> Visit:
     """Decide again inside the write: the label or the account may have ended since.
 
-    The label stays locked, so it cannot be withdrawn before the confirmation counts.
+    The label is locked first, because the wait for it is where the others can end, and
+    stays locked, so it cannot be withdrawn before the confirmation counts.
     """
     signed_in = None if user is None else (stored_id(user), user.auth_version)
     begin_write(session, immediate=True)
+    _lock_label(session, token)
     session.expire_all()
     if signed_in is None:
-        return visit(session, token, None, writes=True)
+        return visit(session, token, None)
     account = session.get(User, signed_in[0])
     works = (
         account is not None
@@ -192,7 +197,7 @@ def _visit_to_write(session: Session, token: str, user: User | None) -> Visit:
         and account.deleted_at is None
         and account.auth_version == signed_in[1]
     )
-    return visit(session, token, account if works else None, writes=True)
+    return visit(session, token, account if works else None)
 
 
 def _on_the_bed(session: Session, printer: Printer) -> list[PrintJob]:

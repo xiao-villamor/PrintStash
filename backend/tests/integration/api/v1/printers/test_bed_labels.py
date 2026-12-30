@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, update
 from sqlmodel import Session, select
@@ -219,6 +220,24 @@ class TestReadBed:
         client.get(BED)
 
         assert "/api/v1/bed-labels/[token]" in caplog.text
+        assert TOKEN not in caplog.text
+
+    def test_leaves_the_label_out_of_the_log_of_a_failure(
+        self,
+        app: FastAPI,
+        printer: Printer,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def broken(*_: object) -> None:
+            raise RuntimeError("broken")
+
+        monkeypatch.setattr(bed_labels, "describe", broken)
+
+        response = TestClient(app, raise_server_exceptions=False).get(BED)
+
+        assert response.status_code == 500
+        assert "unhandled request error" in caplog.text
         assert TOKEN not in caplog.text
 
     def test_leaves_out_the_prints_of_other_printers(
@@ -708,7 +727,7 @@ class TestLabelThatAsksForAnAccount:
 
         assert _bed(client)["printer_name"] == "Bench"
 
-    def test_shows_a_print_only_as_the_library_shows_it_to_that_account(
+    def test_shows_a_picture_only_to_who_may_see_the_model(
         self,
         client: TestClient,
         db_session: Session,
@@ -729,7 +748,9 @@ class TestLabelThatAsksForAnAccount:
             db_session,
             private,
             printer=printer,
-            remote_filename=f"SG__vault-f{private.id}-{private.sha256[:12]}.gcode",
+            remote_filename=(
+                f"Secret gear__vault-f{private.id}-{private.sha256[:12]}.gcode"
+            ),
             state=PrintJobState.COMPLETED,
             operator_gate_state=PENDING,
         )
@@ -745,7 +766,6 @@ class TestLabelThatAsksForAnAccount:
         grant_role(somebody.one(), shelf, CollectionRole.VIEW)
         shown = client.get(BED, headers=headers).json()["prints"][0]
         assert shown["has_image"] is True
-        assert shown["name"] != hidden["name"]
         assert client.get(image, headers=headers).content == b"picture"
 
 
@@ -809,6 +829,7 @@ class TestEndedWhileConfirming:
         ],
         ids=["role", "account", "sessions"],
     )
+    @pytest.mark.parametrize("waits_for_the_label", [False, True])
     def test_the_account_confirms_nothing(
         self,
         client: TestClient,
@@ -817,13 +838,24 @@ class TestEndedWhileConfirming:
         ended: PrintJob,
         auth_headers: dict[str, str],
         just_before_the_write,
+        monkeypatch: pytest.MonkeyPatch,
         change: Any,
         status: int,
+        waits_for_the_label: bool,
     ) -> None:
         client.patch(_label(printer), headers=auth_headers, json=ACCOUNT)
         headers = user_headers(db_session, "somebody")
         grant_printer(db_session, "somebody", printer, PrinterRole.PRINT)
-        just_before_the_write(lambda session: session.exec(change))
+        if waits_for_the_label:
+            lock = bed_labels._lock_label
+
+            def lock_late(session: Session, token: str) -> None:
+                lock(session, token)
+                session.exec(change)
+
+            monkeypatch.setattr(bed_labels, "_lock_label", lock_late)
+        else:
+            just_before_the_write(lambda session: session.exec(change))
 
         response = client.post(
             CLEAR, headers=headers, json={"prints": [{"id": ended.id}]}

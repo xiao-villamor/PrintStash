@@ -12,7 +12,7 @@ Confirming names the prints that the person saw. A print that ended since then k
 
 The token has 128 random bits, so nobody guesses it. Someone with a photo of the label can still confirm a bed that holds a part, and the next print would start on it. In a home that is as likely as somebody pressing the printer's own buttons. In a school or a shared workshop it is not acceptable.
 
-The label therefore says who may use it. With an account it opens only for people who could release that bed in the queue, and records their name. Its Library access also decides which names and pictures appear, while an open label shows them to anybody. The choice belongs to the stored label and not to its address, so changing it needs no new paper. No printer has a label until its administrator creates one, and a new label stops the old one at once.
+The label therefore says who may use it. With an account it opens only for people who could release that bed in the queue, and records their name. Pictures appear only for models that the account may see in the Library, while an open label shows them to anybody. The name a file had when it was sent appears in both cases, as it does in the queue. The choice belongs to the stored label and not to its address, so changing it needs no new paper. No printer has a label until its administrator creates one, and a new label stops the old one at once.
 
 ## Keep the token readable
 
