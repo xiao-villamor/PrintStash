@@ -25,6 +25,7 @@
 - **Creality K2, QIDI and Anycubic with Rinkhals.** Add them by name. Change the setup of a Moonraker printer in its Settings and keep its history. Not tried on a printer. [Printer setups](docs/provider-support.md#creality-k2-family)
 - **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
 - **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
+- **Bambu without Developer Mode.** Send a file and start it on the printer's screen. PrintStash links the print to the revision you sent. Not tried on a printer. [Send and start at the printer](docs/provider-support.md#send-a-file-and-start-it-at-the-printer)
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
 - **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
