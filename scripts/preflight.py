@@ -1,4 +1,4 @@
-"""Find in seconds what would turn a push red, before pushing it.
+"""Find in about a minute what would turn a push red, before pushing it.
 
     python3 scripts/preflight.py            # rules, ratchets, format, lint, edited tests
     python3 scripts/preflight.py --types    # also the type checks, which take minutes

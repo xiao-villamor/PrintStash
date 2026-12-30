@@ -128,12 +128,16 @@ Other agents, the maintainer's servers and their data live on the same machine.
 
 - **Checkout:** before the first edit, read `git status -sb`. When the branch,
   index or working tree holds work you did not create, leave all three as they
-  are and work in `git worktree add <path> -b <branch> origin/main`.
+  are and work in `python3 scripts/worktree.py <branch>`, which installs both sides.
 - **Scratch data** goes under the ignored `reports/`, with `TMPDIR` pointing
   there. `/tmp` is a small shared tmpfs.
 - **Processes:** stop a server by the PID that holds its port
   (`ss -ltnp 'sport = :<port>'`), never with `pkill -f`, which also matches your
   own shell. Start one that must outlive the turn with `setsid nohup`.
+- **Waiting:** `python3 scripts/wait_for.py` ends with a process, a log line or an
+  address, and fails when what it watches dies. Use it in place of `sleep` loops.
+- **Load:** prefix a heavy command of your own with `python3 scripts/heavy.py --`,
+  which waits for a turn on the host. `./scripts/test.sh` already does.
 - **Deleting:** look inside first. Uncommitted, unpushed and ignored files
   (`git status --short --ignored`) can be the only copy. Remove Docker resources
   by project or name, not with a host-wide prune.

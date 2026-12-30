@@ -86,7 +86,12 @@ Run `VITE_QUERY_DEVTOOLS=true pnpm dev` to show React Query Devtools.
 For an existing local setup, `mise run dev` installs the project dependencies
 and Chromium, checks ports 8000 and 3000, then prepares the database under
 `backend/_data` and starts Uvicorn and Vite. It stops if either port is in
-use. Ctrl+C shuts down the servers started by this run.
+use. Ctrl+C shuts down the servers started by this run. To run several checkouts
+side by side, `./dev_start.sh --any-port` finds two free ports and prints them.
+`PRINTSTASH_API_PORT` and `PRINTSTASH_WEB_PORT` choose them.
+
+`python3 scripts/worktree.py fix/123-spool-weight` makes a second checkout on a new
+branch from `origin/main`, with both sides installed and ready for tests.
 
 See [AGENTS.md](AGENTS.md) for repository conventions and verification guidance.
 
@@ -102,6 +107,13 @@ uv run ruff format <files you changed>
 uv run --locked python scripts/check_pyright.py
 uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 ```
+
+### Before a push
+
+After committing, `python3 scripts/preflight.py` runs what most often turns a pull
+request red, and only the parts your change can break: rules, ratchets, format, lint
+and the tests you edited. Add `--types` for the type checks. To run it before every
+push, `git config core.hooksPath .githooks`. `git push --no-verify` skips it once.
 
 ### What CI answers first
 
@@ -441,8 +453,15 @@ and stops with a message naming the prerequisite if it is not. There is nothing
 to configure. It is an error rather than a skip because a green run with those
 tests absent verified neither the dialect-sensitive SQL nor the upgrade path.
 
+Outside CI, a run of one test file leaves a process behind that has imported the
+application, so the next one starts at once. It loads the code again after a change
+and leaves after ten minutes without a run. `PRINTSTASH_TEST_WARM=0` turns it off, and
+`python scripts/warm_pytest.py stop` ends it. Longer runs take turns through
+`scripts/heavy.py`, so several checkouts do not overload one host.
+
 `affected` stores only local dependency metadata in the ignored `.testmondata`
-file. Treat it as a tight edit/test loop, not a substitute for `full`. Generic
+file. `python3 scripts/test_map.py` downloads the one recorded from `main` each day,
+so the first run is already a selection. Treat it as a tight edit/test loop, not a substitute for `full`. Generic
 S3 tests use SeaweedFS. The legacy MinIO-to-SeaweedFS migration helper can be
 rehearsed manually with `./scripts/test_minio_migration.sh` when needed.
 
@@ -549,6 +568,19 @@ must pass and only the jobs excluded by the Library selection may be skipped.
 Any other scope, stale result or incomplete evidence requires manual review.
 A candidate still needs independent regression and security checks. The
 command cannot publish, merge or prevent a later change to the base.
+
+### Repeat a real browser spec
+
+```bash
+cd frontend
+pnpm test:e2e:warm tests/e2e-real/favorites.spec.ts
+pnpm test:e2e:warm --stop
+```
+
+The first run starts the API, Vite and the emulated printer and leaves them running,
+and later runs skip that wait. A change to the backend replaces them. Runs share one
+database, so start again with `--stop` if a failure could come from an earlier run.
+The servers leave after fifteen minutes without a run.
 
 ### Compare CI timings
 

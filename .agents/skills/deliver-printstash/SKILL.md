@@ -17,6 +17,7 @@ workflow delivers through an open PR. Merging requires separate authorization.
    and run [applicable verification](../run-tests/SKILL.md).
    Keep user-facing release notes under Unreleased. Commit using the
    repository's configured identity.
+   Then run the [preflight](../../../CONTRIBUTING.md#before-a-push) until it passes.
 3. Push the branch to a writable remote. Create or update its single PR
    against upstream `main`, using [.github/PULL_REQUEST_TEMPLATE.md](../../../.github/PULL_REQUEST_TEMPLATE.md).
    Use `Closes #N` for a fully delivered issue and `Refs #N` for partial work.

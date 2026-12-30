@@ -87,7 +87,10 @@ tracked path to the jobs that can read it. The first matching rule decides, and 
 without a rule runs everything. A merge group and a manual run always run everything.
 A push to `main` runs everything except the jobs its own pull request already passed on
 the same tree, which [`scripts/ci_proven.py`](../../../../scripts/ci_proven.py) finds.
-Updating the branch with `main` before the squash is what makes the trees equal. To see
+Updating the branch with `main` before the squash is what makes the trees equal.
+A new push to a pull request also leaves out the jobs an earlier run of it passed, when
+`RULES` says they read none of the files that differ. A skipped job in a green run is
+one of those: the `select` job names the run that proved it. To see
 what a change selects:
 
 ```bash
@@ -102,7 +105,7 @@ starts from, and fails when a change to one of them would leave the job out. Add
 starting files of a job to its `READERS`.
 
 `BACKEND_SUITES` in `scripts/ci_selection.py` owns the ordinary backend paths for
-both PR and Deep CI. Balance the suites by measured job time. Keep their names in
+both PR and Deep CI. Balance the suites by measured job time and keep the longest first. Keep their names in
 `deep-ci.yml`, which also declares the resource-specific partitions.
 
 Pushes to `main` share one CI group. The active run finishes and only the newest
