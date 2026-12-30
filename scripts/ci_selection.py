@@ -119,8 +119,7 @@ BACKEND = frozenset(f"backend:{suite}" for suite in BACKEND_SUITES)
 EVERYTHING = BACKEND | (frozenset(JOBS) - {"backend"})
 
 REPOSITORY = frozenset({"backend:repository"})
-"""`tests/repo` reads the whole tree, documentation included, and its job also compares
-comments, sizes, types and private names with the base commit. Every change runs it."""
+"""`tests/repo` reads the whole tree, documentation included. Every change runs it."""
 
 WEB = REPOSITORY | {"frontend", "frontend-tests"}
 JOURNEYS = frozenset({"browser-smoke", "installations"})

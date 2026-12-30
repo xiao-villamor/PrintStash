@@ -661,7 +661,7 @@ test.describe("an installation in trouble", () => {
     }
   });
 
-  test("is not reset while backend/.env could redirect it", async () => {
+  test("is not reset while backend/.env could redirect it", { tag: "@alone" }, async () => {
     const outside = join(scratch, "outside.sqlite");
     dotenv = strayDotenv(BACKEND, outside);
     try {

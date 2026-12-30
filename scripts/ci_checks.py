@@ -142,7 +142,8 @@ def run(check: Check, base: str, root: Path = ROOT) -> Result:
 
 
 def run_all(checks: Iterable[Check], base: str, root: Path = ROOT) -> list[Result]:
-    """Every result, in the order the checks finish."""
+    """Every result, in the order the checks finish. A failure prints as it happens, so a
+    check that hangs until the job ends hides no other."""
     checks = tuple(checks)
     if not checks:
         raise ValueError("no checks to run")
@@ -152,19 +153,27 @@ def run_all(checks: Iterable[Check], base: str, root: Path = ROOT) -> list[Resul
             [pool.submit(run, check, base, root) for check in checks]
         ):
             result = future.result()
-            word = "FAILED" if result.status else "ok"
-            print(f"{word:6} {result.seconds:5.1f}s  {result.check.name}", flush=True)
+            announce(result, base)
             results.append(result)
     return results
 
 
-def report(results: Iterable[Result], base: str) -> int:
-    failed = [result for result in results if result.status]
-    for result in failed:
-        print(f"\n===== {result.check.name} (exit {result.status}) =====")
-        print(result.output.rstrip())
-        print(f"Repeat it: {command_line(result.check, base)}")
-        print(f"::error title={result.check.name}::{command_line(result.check, base)}")
+def announce(result: Result, base: str) -> None:
+    word = "FAILED" if result.status else "ok"
+    print(f"{word:6} {result.seconds:5.1f}s  {result.check.name}", flush=True)
+    if not result.status:
+        return
+    again = command_line(result.check, base)
+    print(f"===== {result.check.name} (exit {result.status}) =====")
+    print(result.output.rstrip())
+    print(f"Repeat it: {again}")
+    print(f"::error title={result.check.name}::{again}\n", flush=True)
+
+
+def exit_status(results: Iterable[Result]) -> int:
+    failed = [result.check.name for result in results if result.status]
+    if failed:
+        print(f"Failed: {', '.join(failed)}")
     return 1 if failed else 0
 
 
@@ -173,7 +182,7 @@ def main() -> int:
     parser.add_argument("group", choices=GROUPS)
     parser.add_argument("--base", default="HEAD^1", help="the commit a change is from")
     arguments = parser.parse_args()
-    return report(run_all(GROUPS[arguments.group], arguments.base), arguments.base)
+    return exit_status(run_all(GROUPS[arguments.group], arguments.base))
 
 
 if __name__ == "__main__":

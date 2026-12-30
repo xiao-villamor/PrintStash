@@ -62,14 +62,17 @@ class TestWorkerCount:
 
 class TestDecide:
     @pytest.mark.parametrize(
-        "environment",
-        [
-            pytest.param({"CI": "true"}, id="ci"),
-            pytest.param({"PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}, id="explicit"),
-        ],
+        "ci", [pytest.param({}, id="host"), pytest.param({"CI": "true"}, id="ci")]
     )
-    def test_leaves_the_count_to_xdist(self, suite, environment):
+    def test_leaves_an_explicit_count_to_xdist(self, suite, ci):
+        environment = {**ci, "PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}
+
         assert decide([str(suite)], environment) is None
+
+    def test_takes_every_logical_core_in_ci(self, suite):
+        available = len(os.sched_getaffinity(0))
+
+        assert decide([str(suite)], {"CI": "true"}) == available
 
     def test_a_lane_runs_one_file_without_workers(self):
         environment = {

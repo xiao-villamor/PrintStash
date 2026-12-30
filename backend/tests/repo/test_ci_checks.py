@@ -21,6 +21,42 @@ SCRIPT = REPO_ROOT / "scripts/ci_checks.py"
 BASE = "HEAD^1"
 
 
+COMMENT_TOOLS = (
+    "uv run --no-project --python 3.14"
+    " --with-requirements scripts/comment-requirements.txt python"
+)
+EXPECTED = {
+    "python": [
+        f"{COMMENT_TOOLS} scripts/test_check_comments.py"
+        f" && {COMMENT_TOOLS} scripts/check_comments.py --base 'HEAD^1'",
+        f"{COMMENT_TOOLS} scripts/test_check_sizes.py"
+        f" && {COMMENT_TOOLS} scripts/check_sizes.py --base 'HEAD^1'",
+        f"{COMMENT_TOOLS} scripts/test_check_effects.py"
+        f" && {COMMENT_TOOLS} scripts/check_effects.py --base 'HEAD^1'",
+        "cd backend && uv run --locked python"
+        " scripts/check_migrations.py --base 'HEAD^1'",
+        "cd backend && uv run --locked python"
+        " scripts/check_type_scope.py --base 'HEAD^1'",
+        "cd backend && uv run --locked python scripts/architecture.py --base 'HEAD^1'",
+        "cd backend && bash ../scripts/check_optional_dependencies.sh",
+        "cd backend && uv run ruff check app/ tests/",
+        "cd backend && uv run ruff format --check app/core app/db app/schemas"
+        " packages/printstash-core/src",
+        "cd backend && uv run deptry app/",
+        "cd backend && uv run --locked python scripts/check_pyright.py",
+        "cd backend && env UV_PROJECT_ENVIRONMENT=.venv-ty uv run --locked"
+        " --extra dev --extra full --extra gpu python scripts/check_ty.py --required",
+    ],
+    "web": [
+        "cd frontend && pnpm format:check",
+        "cd frontend && pnpm exec oxlint --deny-warnings",
+        "cd frontend && pnpm lint:types",
+        "cd frontend && pnpm typecheck",
+        "cd frontend && pnpm exec vite build && pnpm budget:startup",
+    ],
+}
+
+
 def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("ci_checks", SCRIPT)
     assert spec is not None and spec.loader is not None
@@ -41,38 +77,9 @@ def _check(name: str, *commands: str) -> object:
 
 
 class TestGroups:
-    @pytest.mark.parametrize(
-        ("group", "command"),
-        [
-            ("python", "scripts/check_comments.py --base 'HEAD^1'"),
-            ("python", "scripts/check_sizes.py --base 'HEAD^1'"),
-            ("python", "scripts/check_effects.py --base 'HEAD^1'"),
-            ("python", "scripts/check_migrations.py --base 'HEAD^1'"),
-            ("python", "scripts/check_type_scope.py --base 'HEAD^1'"),
-            ("python", "scripts/architecture.py --base 'HEAD^1'"),
-            ("python", "scripts/check_optional_dependencies.sh"),
-            ("python", "uv run ruff check app/ tests/"),
-            (
-                "python",
-                "uv run ruff format --check app/core app/db app/schemas"
-                " packages/printstash-core/src",
-            ),
-            ("python", "uv run deptry app/"),
-            ("python", "uv run --locked python scripts/check_pyright.py"),
-            (
-                "python",
-                "uv run --locked --extra dev --extra full --extra gpu"
-                " python scripts/check_ty.py --required",
-            ),
-            ("web", "pnpm format:check"),
-            ("web", "pnpm exec oxlint --deny-warnings"),
-            ("web", "pnpm lint:types"),
-            ("web", "pnpm typecheck"),
-            ("web", "pnpm exec vite build && pnpm budget:startup"),
-        ],
-    )
-    def test_keeps_every_check_of_the_gate(self, group: str, command: str) -> None:
-        assert [line for line in _lines(group) if line.endswith(command)] != []
+    @pytest.mark.parametrize("group", ["python", "web"])
+    def test_runs_exactly_the_checks_of_the_gate(self, group: str) -> None:
+        assert _lines(group) == EXPECTED[group]
 
     @pytest.mark.parametrize(
         ("script", "parts"),
@@ -114,17 +121,33 @@ class TestRunAll:
             _check("second", "echo broken-two >&2; exit 4"),
         ]
 
-        status = checks.report(checks.run_all(planted, BASE, tmp_path), BASE)
+        status = checks.exit_status(checks.run_all(planted, BASE, tmp_path))
 
         printed = capsys.readouterr().out
         assert status == 1
         assert "broken-one\nRepeat it: echo broken-one; exit 3" in printed
         assert "broken-two\nRepeat it: echo broken-two >&2; exit 4" in printed
 
+    def test_prints_a_failure_before_a_slower_check_ends(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        printed = tmp_path / "printed"
+        monkeypatch.setattr(checks, "announce", lambda result, base: printed.touch())
+        slow = "timeout 20 bash -c 'until [ -e printed ]; do sleep 0.05; done'"
+
+        results = checks.run_all(
+            [_check("slow", slow), _check("broken", "exit 3")], BASE, tmp_path
+        )
+
+        assert [(result.check.name, result.status) for result in results] == [
+            ("broken", 3),
+            ("slow", 0),
+        ]
+
     def test_passes_when_every_check_passes(self, tmp_path: Path) -> None:
         results = checks.run_all([_check("fine", "true")], BASE, tmp_path)
 
-        assert checks.report(results, BASE) == 0
+        assert checks.exit_status(results) == 0
 
     def test_stops_a_check_at_its_first_failed_command(self, tmp_path: Path) -> None:
         planted = _check("two steps", "exit 5", "touch reached")

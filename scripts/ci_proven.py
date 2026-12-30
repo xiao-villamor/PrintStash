@@ -48,7 +48,7 @@ JOB_NAMES = {
 
 SUITE_NAME = re.compile(r"^Backend quick \(([a-z0-9-]+)\)$")
 ALWAYS_SUITES = frozenset({"repository"})
-"""It compares the push with its parent, and saves the Python cache of `main`."""
+"""It saves the Python cache of `main`."""
 
 CACHE_SOURCES = (
     "*/uv.lock",

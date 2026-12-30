@@ -535,19 +535,18 @@ class TestQuickGate:
 
         assert not self._gate(needs, event=event)
 
-    def test_backend_tests_write_to_memory(self) -> None:
-        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
-        names = [step.get("name") for step in steps]
-        mount = steps[names.index("Keep test files in memory")]
-
-        assert names.index("Keep test files in memory") < names.index(
-            "Test backend once without external resources"
+    def test_edited_tests_may_create_a_process_namespace(self) -> None:
+        jobs = _workflow("ci.yml")["jobs"]
+        [suite], [early] = (
+            [
+                step["run"]
+                for step in jobs[job]["steps"]
+                if step.get("name") == "Prepare PID namespace qualification"
+            ]
+            for job in ("backend", "first-tests")
         )
-        assert "mount -t tmpfs" in mount["run"]
-        [root] = re.findall(r"TMPDIR=([^\"]+)", mount["run"])
-        assert len(root) <= len("/tmp"), "A Unix socket path holds 107 bytes."
-        assert "if" not in mount
-        assert "continue-on-error" not in mount
+
+        assert early == suite
 
     def test_backend_invocation_resolves_declared_targets(self) -> None:
         backend = REPO_ROOT / "backend"

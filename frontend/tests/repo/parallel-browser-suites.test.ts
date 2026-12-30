@@ -22,4 +22,13 @@ describe("parallel browser suites", () => {
 
     expect(config).toMatchObject({ fullyParallel: true, workers: 3 });
   });
+
+  it("runs a harness test that changes the checkout after the others", async () => {
+    const { default: config } = await import("../../playwright.harness.config");
+
+    expect(config.projects).toMatchObject([
+      { name: "chromium", grepInvert: /@alone/ },
+      { name: "alone", grep: /@alone/, dependencies: ["chromium"] },
+    ]);
+  });
 });

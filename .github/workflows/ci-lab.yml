@@ -7,27 +7,27 @@ permissions:
 env:
   OPENBLAS_NUM_THREADS: "1"
 concurrency:
-  group: ci-lab-4
-  cancel-in-progress: true
+  group: ci-lab-5
+  cancel-in-progress: false
 jobs:
   measure:
-    name: ${{ matrix.what }} ${{ matrix.disk }} ${{ matrix.os }} t${{ matrix.trial }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.suite }} w${{ matrix.workers }} ${{ matrix.disk }} t${{ matrix.trial }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04]
-        disk: [disk, memory]
-        what: [migrations]
+        suite: [integration-migrations-a, e2e-a]
+        workers: [2, 4]
+        disk: [disk]
         trial: [1, 2, 3]
         include:
-          - { os: ubuntu-latest, disk: disk, what: vitest, trial: 1 }
-          - { os: ubuntu-latest, disk: disk, what: vitest, trial: 2 }
-          - { os: ubuntu-latest, disk: disk, what: vitest, trial: 3 }
-          - { os: ubuntu-24.04, disk: disk, what: vitest, trial: 1 }
-          - { os: ubuntu-24.04, disk: disk, what: vitest, trial: 2 }
-          - { os: ubuntu-24.04, disk: disk, what: vitest, trial: 3 }
+          - { suite: e2e-a, workers: 4, disk: memory, trial: 1 }
+          - { suite: e2e-a, workers: 4, disk: memory, trial: 2 }
+          - { suite: e2e-a, workers: 4, disk: memory, trial: 3 }
+          - { suite: integration-migrations-a, workers: 4, disk: memory, trial: 1 }
+          - { suite: integration-migrations-a, workers: 4, disk: memory, trial: 2 }
+          - { suite: integration-migrations-a, workers: 4, disk: memory, trial: 3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,34 +39,19 @@ jobs:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
         working-directory: backend
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.what == 'vitest'
-        with:
-          version: 10
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.what == 'vitest'
-        with:
-          node-version: "24"
-      - if: matrix.what == 'vitest'
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
       - name: Mount and measure
         env:
           DISK: ${{ matrix.disk }}
-          WHAT: ${{ matrix.what }}
+          S: ${{ matrix.suite }}
+          PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ matrix.workers }}
         run: |
           if [ "$DISK" = memory ]; then
             sudo mkdir /t; sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs /t
             mkdir -p /t/data backend/tests/_data; sudo mount --bind /t/data backend/tests/_data; export TMPDIR=/t
           fi
           read -r _ u0 n0 s0 i0 w0 _ q0 st0 _ < /proc/stat; start=$(date +%s); status=0
-          if [ "$WHAT" = migrations ]; then
-            S=integration-migrations-a
-            ( cd backend; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S ) || status=$?
-          else
-            ( cd frontend; pnpm exec vitest run --shard=1/2 --maxWorkers=100% ) || status=$?
-          fi
+          ( cd backend; ./scripts/test.sh pr $(python3 ../scripts/ci_selection.py --backend-paths $S) -q --critical-suite=$S ) || status=$?
           read -r _ u1 n1 s1 i1 w1 _ q1 st1 _ < /proc/stat
           busy=$((u1-u0+n1-n0+s1-s0)); all=$((busy+i1-i0+w1-w0+st1-st0))
-          echo "LAB $WHAT $DISK ${{ matrix.os }} | $(( $(date +%s)-start )) s | cpu $((100*busy/all))% iowait $((100*(w1-w0)/all))% steal $((100*(st1-st0)/all))% | $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2) | exit $status"
+          echo "LAB $S w$PYTEST_XDIST_AUTO_NUM_WORKERS $DISK | $(( $(date +%s)-start )) s | cpu $((100*busy/all))% iowait $((100*(w1-w0)/all))% steal $((100*(st1-st0)/all))% | $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2) | exit $status"
           exit $status

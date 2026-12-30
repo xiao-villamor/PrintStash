@@ -129,6 +129,13 @@ jobs:
         env:
           UV_PYTHON: "3.14.10"
         run: uv sync --extra dev --extra full --frozen
+      - name: Prepare PID namespace qualification
+        if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --pid --fork /usr/bin/true
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: matrix.group == 'web'
         with:
@@ -220,13 +227,6 @@ jobs:
             true:success|false:skipped) ;;
             *) echo "Mapped test result does not match the selection" >&2; exit 1 ;;
           esac
-      - name: Keep test files in memory
-        run: |
-          sudo mkdir /t
-          sudo mount -t tmpfs -o size=9g,mode=1777 tmpfs /t
-          mkdir -p /t/data tests/_data
-          sudo mount --bind /t/data tests/_data
-          echo "TMPDIR=/t" >> "$GITHUB_ENV"
       - name: Test backend once without external resources
         env:
           SUITE: ${{ matrix.suite }}
