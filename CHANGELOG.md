@@ -46,6 +46,7 @@
 - **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
 - **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
 - **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.
+- **Printer cards.** All have the same size and three parts: name, job and a foot with filaments, power and camera. Each state has its color. A printer that cannot be reached says so where its job was, with when it last answered and a button to check the connection.
 - **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
 - **Forms.** Every field name has the same size and the same distance to its box.
 - **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.

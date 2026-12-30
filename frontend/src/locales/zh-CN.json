@@ -1564,7 +1564,6 @@
   "Custom model": "自定义型号",
   "Enter model name": "输入型号名称",
   "Save model": "保存型号",
-  "Connection issue: ": "连接问题： ",
   "Printer serial": "打印机序列号",
   "LAN access code": "局域网访问码",
   "Authentication": "身份验证",
@@ -1870,7 +1869,6 @@
   "Complete setup": "完成设置",
   "Connect a supported printer to send files directly from the Vault.": "连接支持的打印机，即可直接从仓库发送文件。",
   "Connection": "连接",
-  "Connection issue:": "连接问题：",
   "Control": "控制",
   "Cost / kg": "每公斤成本",
   "Create link": "创建链接",
@@ -9583,5 +9581,16 @@
   "queue.emptyHelp": "任务会在这里等待，直到有打印机空闲。",
   "maintenance.emptyHelp": "添加打印机后，这里会显示运行时长和保养任务。",
   "printers.emptyHelp": "连接打印机后，可查看其状态并发送打印任务。",
-  "build.emptyHelp": "打印计划会跟踪多部件套装中的各个部件。"
+  "build.emptyHelp": "打印计划会跟踪多部件套装中的各个部件。",
+  "fleetCard.unreachable": "无法连接此打印机",
+  "fleetCard.checkPower": "请确认打印机已开机并连接到您的网络。",
+  "fleetCard.checkSetup": "请检查其地址和密码。",
+  "fleetCard.checkConnection": "检查连接",
+  "fleetCard.lastSeen": "上次在线：{when}",
+  "fleetCard.neverSeen": "尚未连接过",
+  "fleetCard.noFilament": "无耗材信息",
+  "fleetCard.moreFilaments": {
+    "other": "另外 {count} 种耗材"
+  },
+  "fleetCard.next": "下一个"
 }

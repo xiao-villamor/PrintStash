@@ -265,8 +265,9 @@ in place and change emphasis. Explain a disabled primary beside it.
   `RefreshCw` reads again and `Power` restarts a machine.
 - Use a neutral `Badge` for a count or kind. Use `Chip` for state on a row or
   card, with a colored dot or icon and readable words. Use a dot and plain
-  text in a section heading. Preserve the printer-specific state icon in
-  `PrinterStatusBadge`. A numerical change uses `ChangeChip`.
+  text in a section heading. `PrinterStatusBadge` gives each printer state one
+  color: green ready, blue printing, amber paused, amber text offline and red
+  text error, so the two that need someone stand out. A numerical change uses `ChangeChip`.
 
 ## Forms and overlays
 

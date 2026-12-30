@@ -1,11 +1,11 @@
+import { WifiOff } from "lucide-react";
+
 import type { FleetPrinterRow } from "@/components/fleet-supplies";
-import { PrinterProgress } from "@/components/printer-progress";
 import { finishTime, useObservedText } from "@/features/printers/observed";
 import { formatNumber } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
-import type { PrinterStatus } from "@/types";
+import type { FleetPrinterTelemetry, PrinterStatus } from "@/types";
 
-/** What a printer of the fleet runs now, how far it is and when it ends. */
 export function FleetCardJob({
   row,
   status,
@@ -14,35 +14,70 @@ export function FleetCardJob({
   status: PrinterStatus;
 }) {
   const t = useObservedText();
-  const progress = row?.progress == null ? null : row.progress * 100;
   const finish = status === "printing" ? finishTime(row?.remaining_minutes) : null;
+  const name =
+    row?.current_job_name ??
+    (row?.current_job_id != null ? knownUiText(status) : row ? uiText("No active print") : "—");
   return (
-    <div className="min-w-0 flex-1 space-y-1.5">
-      <div className="flex min-h-5 items-center justify-between gap-2">
-        <span className="min-w-0 wrap-anywhere text-muted-foreground">{uiText("Current job")}</span>
-        {progress !== null && (
-          <span className="shrink-0 font-mono text-sm font-semibold tabular-nums">
-            {formatNumber(progress, { maximumFractionDigits: 0 })}%
-          </span>
-        )}
-      </div>
-      <p
-        className="min-h-[2lh] line-clamp-2 wrap-anywhere text-sm font-semibold"
-        title={row?.current_job_name ?? undefined}
-      >
-        {row?.current_job_name ??
-          (row?.current_job_id != null
-            ? knownUiText(status)
-            : row
-              ? uiText("No active print")
-              : "—")}
+    <div className="min-w-0 flex-1 space-y-0.5">
+      <p className="text-muted-foreground">{uiText("Current job")}</p>
+      <p className="truncate text-sm font-semibold" title={row?.current_job_name ?? undefined}>
+        {name}
       </p>
-      <div className="h-1.5">{progress !== null && <PrinterProgress value={progress} />}</div>
-      {t && finish && (
-        <p className="text-muted-foreground">
-          {t("finish.label")} <span className="font-mono tabular-nums">{finish}</span>
+      {(row?.progress != null || finish) && (
+        <p className="flex flex-wrap gap-x-2 text-muted-foreground">
+          {row?.progress != null && (
+            <span className="font-semibold tabular-nums text-foreground">
+              {formatNumber(row.progress * 100, { maximumFractionDigits: 0 })}%
+            </span>
+          )}
+          {t && finish && (
+            <span>
+              <span>{t("finish.label")}</span> <span className="tabular-nums">{finish}</span>
+            </span>
+          )}
         </p>
       )}
     </div>
+  );
+}
+
+export function FleetCardUnreachable({ status }: { status: PrinterStatus }) {
+  return (
+    <div className="min-w-0 flex-1 space-y-1">
+      <p className="flex items-center gap-2 text-sm font-semibold text-warning">
+        <WifiOff aria-hidden className="size-4 shrink-0" />
+        {uiText("fleetCard.unreachable")}
+      </p>
+      <p className="text-sm">
+        {uiText(status === "offline" ? "fleetCard.checkPower" : "fleetCard.checkSetup")}
+      </p>
+    </div>
+  );
+}
+
+export function FleetCardReadings({ telemetry }: { telemetry: FleetPrinterTelemetry }) {
+  const readings = [
+    { label: uiText("Nozzle"), value: telemetry.nozzle_c, unit: " °C" },
+    { label: uiText("Bed"), value: telemetry.bed_c, unit: " °C" },
+    {
+      label: uiText("Fan"),
+      value: telemetry.part_fan_speed == null ? null : telemetry.part_fan_speed * 100,
+      unit: "%",
+    },
+  ].flatMap(({ value, ...reading }) => (value == null ? [] : [{ ...reading, value }]));
+  if (!readings.length) return null;
+  return (
+    <dl className="grid w-28 shrink-0 content-start gap-y-0.5 border-s border-border ps-3">
+      {readings.map(({ label, value, unit }) => (
+        <div key={label} className="flex items-baseline justify-between gap-1.5">
+          <dt className="min-w-0 truncate text-muted-foreground">{label}</dt>
+          <dd className="font-mono font-medium whitespace-nowrap tabular-nums">
+            {formatNumber(value, { maximumFractionDigits: 0 })}
+            {unit}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

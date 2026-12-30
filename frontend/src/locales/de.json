@@ -1578,7 +1578,6 @@
   "Custom model": "Eigenes Modell",
   "Enter model name": "Modellnamen eingeben",
   "Save model": "Modell speichern",
-  "Connection issue: ": "Verbindungsproblem: ",
   "Printer serial": "Druckerseriennummer",
   "LAN access code": "LAN-Zugangscode",
   "Authentication": "Authentifizierung",
@@ -1884,7 +1883,6 @@
   "Complete setup": "Einrichtung abschließen",
   "Connect a supported printer to send files directly from the Vault.": "Verbinde einen unterstützten Drucker, um Dateien direkt aus dem Vault zu senden.",
   "Connection": "Verbindung",
-  "Connection issue:": "Verbindungsproblem:",
   "Control": "Steuerung",
   "Cost / kg": "Kosten / kg",
   "Create link": "Link erstellen",
@@ -9702,5 +9700,17 @@
   "queue.emptyHelp": "Aufträge warten hier, bis ein Drucker frei ist.",
   "maintenance.emptyHelp": "Betriebsstunden und Wartungsaufgaben erscheinen, sobald du einen Drucker hinzufügst.",
   "printers.emptyHelp": "Verbinde einen Drucker, um zu sehen, was er tut, und ihm Drucke zu senden.",
-  "build.emptyHelp": "Ein Build verfolgt die Teile eines mehrteiligen Sets."
+  "build.emptyHelp": "Ein Build verfolgt die Teile eines mehrteiligen Sets.",
+  "fleetCard.unreachable": "Dieser Drucker ist nicht erreichbar",
+  "fleetCard.checkPower": "Prüfe, ob er eingeschaltet und in deinem Netzwerk ist.",
+  "fleetCard.checkSetup": "Prüfe Adresse und Passwort.",
+  "fleetCard.checkConnection": "Verbindung prüfen",
+  "fleetCard.lastSeen": "Zuletzt gesehen: {when}",
+  "fleetCard.neverSeen": "Noch nie gesehen",
+  "fleetCard.noFilament": "Keine Filamentangaben",
+  "fleetCard.moreFilaments": {
+    "one": "{count} weiteres Filament",
+    "other": "{count} weitere Filamente"
+  },
+  "fleetCard.next": "Als Nächstes"
 }

@@ -1578,7 +1578,6 @@
   "Custom model": "Modèle personnalisé",
   "Enter model name": "Saisissez le nom du modèle",
   "Save model": "Enregistrer le modèle",
-  "Connection issue: ": "Problème de connexion : ",
   "Printer serial": "Numéro de série de l’imprimante",
   "LAN access code": "Code d’accès au réseau local",
   "Authentication": "Authentification",
@@ -1884,7 +1883,6 @@
   "Complete setup": "Terminer la configuration",
   "Connect a supported printer to send files directly from the Vault.": "Connectez une imprimante prise en charge pour envoyer des fichiers directement depuis la bibliothèque.",
   "Connection": "Connexion",
-  "Connection issue:": "Problème de connexion :",
   "Control": "Contrôle",
   "Cost / kg": "Coût au kilogramme",
   "Create link": "Créer un lien",
@@ -9702,5 +9700,17 @@
   "queue.emptyHelp": "Les travaux attendent ici qu’une imprimante soit libre.",
   "maintenance.emptyHelp": "Les heures et les tâches d’entretien apparaissent dès que vous ajoutez une imprimante.",
   "printers.emptyHelp": "Connectez une imprimante pour voir ce qu’elle fait et lui envoyer des impressions.",
-  "build.emptyHelp": "Une fabrication suit les pièces d’un ensemble multipartie."
+  "build.emptyHelp": "Une fabrication suit les pièces d’un ensemble multipartie.",
+  "fleetCard.unreachable": "Impossible de joindre cette imprimante",
+  "fleetCard.checkPower": "Vérifiez qu’elle est allumée et sur votre réseau.",
+  "fleetCard.checkSetup": "Vérifiez son adresse et son mot de passe.",
+  "fleetCard.checkConnection": "Vérifier la connexion",
+  "fleetCard.lastSeen": "Vue pour la dernière fois : {when}",
+  "fleetCard.neverSeen": "Pas encore vue",
+  "fleetCard.noFilament": "Pas d’info filament",
+  "fleetCard.moreFilaments": {
+    "one": "{count} autre filament",
+    "other": "{count} autres filaments"
+  },
+  "fleetCard.next": "Suivant"
 }

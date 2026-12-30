@@ -2515,21 +2515,24 @@ describe("PrinterDetailPage", () => {
       expect(printerHeading().getByText("Moonraker · Live")).toBeVisible();
     });
 
-    it.each([
-      { status: "offline", last_seen_at: "2026-12-01T10:00:00Z" },
-      { status: "error", last_seen_at: "2026-12-01T10:00:00Z" },
-      { status: "unknown", last_seen_at: "2026-12-01T10:00:00Z" },
-      { status: "ready", last_seen_at: null },
-    ] as const)(
-      "claims no reading for a saved $status printer last tried at $last_seen_at",
-      async (saved) => {
-        renderPrinter({ printer: aPrinter({ id: 4, ...saved }) });
+    it.each([{ status: "offline" }, { status: "error" }, { status: "unknown" }] as const)(
+      "dates the last contact of a saved $status printer",
+      async ({ status }) => {
+        const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+        renderPrinter({ printer: aPrinter({ id: 4, status, last_seen_at: twoHoursAgo }) });
         await screen.findByRole("heading", { level: 1 });
 
-        expect(printerHeading().getByText(saved.status)).toBeVisible();
-        expect(printerHeading().getByText("Moonraker")).toBeVisible();
+        expect(printerHeading().getByText(status)).toBeVisible();
+        expect(printerHeading().getByText(/Moonraker · Last reading 2h ago/)).toBeVisible();
       },
     );
+
+    it("claims no reading from a printer that never answered", async () => {
+      renderPrinter({ printer: aPrinter({ id: 4, status: "ready", last_seen_at: null }) });
+      await screen.findByRole("heading", { level: 1 });
+
+      expect(printerHeading().getByText("Moonraker")).toBeVisible();
+    });
 
     it("shows a reported outage in the heading until recovery", async () => {
       renderPrinter();

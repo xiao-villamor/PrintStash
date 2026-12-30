@@ -260,6 +260,17 @@ def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
     )
 
 
+def _answered(status: PrinterStatus, error: str | None) -> bool:
+    """Whether a status came from the printer, not from a failed attempt to reach it."""
+    match status:
+        case PrinterStatus.READY | PrinterStatus.PRINTING | PrinterStatus.PAUSED:
+            return True
+        case PrinterStatus.ERROR:
+            return error is None
+        case PrinterStatus.OFFLINE | PrinterStatus.UNKNOWN:
+            return False
+
+
 class PrinterHub:
     def __init__(
         self,
@@ -1101,7 +1112,8 @@ class PrinterHub:
             if prev_status != status or p.last_error != error:
                 p.updated_at = now
             p.status = status
-            p.last_seen_at = now
+            if _answered(status, error):
+                p.last_seen_at = now
             p.last_error = error
             session.add(p)
             if status == PrinterStatus.OFFLINE and prev_status not in (

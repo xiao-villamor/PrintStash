@@ -166,11 +166,15 @@ function LocationProbe() {
   return <output data-testid="location-search">{search}</output>;
 }
 
+function fleetCard(name: string) {
+  const card = screen.getByRole("link", { name }).closest("article");
+  if (!card) throw new Error(`No fleet card for ${name}`);
+  return card;
+}
+
 /** Opens a printer card's context menu, as a right click does. */
 function openCardMenu(name: string) {
-  const card = screen.getByRole("link", { name }).closest("article");
-  expect(card).not.toBeNull();
-  fireEvent.contextMenu(card!);
+  fireEvent.contextMenu(fleetCard(name));
 }
 
 async function chooseCardAction(name: string, action: string) {
@@ -905,7 +909,7 @@ describe("PrinterCard", () => {
     const feeds = screen.getByRole("region", { name: "Filaments" });
     expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
     expect(screen.queryByText(/#D42C2C/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Part cooling fan")).not.toBeInTheDocument();
+    expect(screen.queryByText("Fan")).not.toBeInTheDocument();
   });
 
   function cardRow(
@@ -1044,45 +1048,108 @@ describe("PrinterCard", () => {
     expect(within(unknown).queryByRole("meter")).not.toBeInTheDocument();
   });
 
-  it.each([
-    {
-      neighbour: "filament",
-      supplies: { loaded_material_slots: [tracked] },
-    },
-    {
-      neighbour: "only a nozzle",
-      supplies: { nozzle_diameter_mm: 0.4 },
-    },
-  ])("says a printer reports no filament beside one that reports $neighbour", ({ supplies }) => {
+  it("says when a printer reports no filament", () => {
     renderPrintersPage({
       printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
       summary: {
         ...EMPTY_FLEET_SUMMARY,
-        printers: [cardRow(supplies), cardRow({ printer_id: 2 })],
+        printers: [cardRow({ loaded_material_slots: [tracked] }), cardRow({ printer_id: 2 })],
       },
     });
 
-    const card = screen
-      .getAllByRole("article")
-      .find((article) => within(article).queryByRole("link", { name: "Monitor" }));
-    expect(within(card!).getByText("No material slots reported.")).toBeVisible();
-    expect(screen.getAllByText("No material slots reported.")).toHaveLength(1);
+    expect(within(fleetCard("Monitor")).getByText("No filament info")).toBeVisible();
+    expect(screen.getAllByText("No filament info")).toHaveLength(1);
+  });
+
+  it("links the feeds that do not fit to the printer's materials", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1 })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            loaded_material_slots: Array.from({ length: 16 }, (_, index) => ({
+              ...tracked,
+              slot_key: `tray${index}`,
+            })),
+          }),
+        ],
+      },
+    });
+
+    const feeds = within(screen.getByRole("region", { name: "Filaments" }));
+    expect(feeds.getAllByRole("button")).toHaveLength(4);
+    expect(feeds.getByRole("link", { name: "12 more filaments" })).toHaveAttribute(
+      "href",
+      "/printers/1?tab=materials",
+    );
   });
 
   it.each([
-    { fleet: "reports only nozzles", first: { nozzle_diameter_mm: 0.4 } },
-    { fleet: "reports nothing", first: {} },
-  ])("omits the filament notice when every printer $fleet", ({ first }) => {
+    { status: "offline", last_error: null, advice: "Check that it is on and on your network." },
+    {
+      status: "offline",
+      last_error: "transport error: [Errno -2]",
+      advice: "Check that it is on and on your network.",
+    },
+    {
+      status: "error",
+      last_error: "printer_auth: rejected",
+      advice: "Check its address and password.",
+    },
+  ] as const)(
+    "explains an unreachable printer saved as $status with $last_error",
+    ({ status, last_error, advice }) => {
+      renderPrintersPage({
+        printers: [makePrinter({ status, last_error })],
+        summary: {
+          ...EMPTY_FLEET_SUMMARY,
+          printers: [cardRow({ status, next_job_name: "a.gcode" })],
+        },
+      });
+
+      const card = within(fleetCard("Voron 2.4"));
+      expect(card.getByText("Can’t reach this printer")).toBeVisible();
+      expect(card.getByText(advice)).toBeVisible();
+      expect(card.getByText("a.gcode")).toBeVisible();
+      expect(card.queryByText("No active print")).toBeNull();
+      expect(card.queryByText(/transport error|printer_auth/)).toBeNull();
+    },
+  );
+
+  it("keeps the job of a printer that reports an error itself", () => {
     renderPrintersPage({
-      printers: [makePrinter({ id: 1 }), makePrinter({ id: 2, name: "Monitor" })],
+      printers: [makePrinter({ status: "error" })],
       summary: {
         ...EMPTY_FLEET_SUMMARY,
-        printers: [cardRow(first), cardRow({ ...first, printer_id: 2 })],
+        printers: [cardRow({ status: "error", current_job_id: 1, current_job_name: "lid.gcode" })],
       },
     });
 
-    expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect(screen.queryByText("No material slots reported.")).not.toBeInTheDocument();
+    expect(screen.getByText("lid.gcode")).toBeVisible();
+    expect(screen.queryByText("Can’t reach this printer")).toBeNull();
+  });
+
+  it.each([
+    { seen: "never", last_seen_at: null, text: "Not seen yet" },
+    { seen: "in January", last_seen_at: "2026-01-05T12:30:00Z", text: /^Last seen Jan 5, / },
+  ])("tells an unreachable printer was seen $seen", ({ last_seen_at, text }) => {
+    renderPrintersPage({ printers: [makePrinter({ status: "offline", last_seen_at })] });
+
+    expect(within(fleetCard("Voron 2.4")).getByText(text)).toBeVisible();
+  });
+
+  it.each([
+    { reader: "an administrator", can_admin: true, links: 1 },
+    { reader: "a viewer", can_admin: false, links: 0 },
+  ])("offers the connection check to $reader $links times", ({ can_admin, links }) => {
+    const access = { ...makePrinter().access, can_admin };
+    renderPrintersPage({ printers: [makePrinter({ status: "offline", access })] });
+
+    const checks = screen.queryAllByRole("link", { name: "Check connection" });
+    expect(checks.map((check) => check.getAttribute("href"))).toEqual(
+      Array.from({ length: links }, () => "/printers/1?tab=diagnostics"),
+    );
   });
 
   it("opens a feed's details with a link to change its spool", async () => {
@@ -1193,7 +1260,7 @@ describe("PrinterCard", () => {
 
     expect(screen.getByText("No active print")).toBeVisible();
     expect(screen.getByText("Nozzle").parentElement).toHaveTextContent("72 °C");
-    expect(screen.getByText("Part cooling fan").parentElement).toHaveTextContent("0%");
+    expect(screen.getByText("Fan").parentElement).toHaveTextContent("0%");
     expect(screen.queryByText("Bed", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText("Front feed")).toBeVisible();
   });

@@ -16,7 +16,6 @@ import {
   CameraViewer,
 } from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
-import { upcomingStart } from "@/features/printers/start-schedule";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
 import { uiText } from "@/lib/locale";
@@ -35,14 +34,7 @@ import {
 } from "@/features/printers/discovery";
 import { useOctoPrintKey } from "@/features/printers/octoprint-key";
 import { testPrinterConnection, type DiscoveredPrinter } from "@/lib/api/printer-discovery";
-import { Link } from "@/lib/link";
-import {
-  PrinterRead,
-  type FleetPrinterTelemetry,
-  type FleetSpoolLevel,
-  type PrinterCreate,
-  type PrinterStatus,
-} from "@/types";
+import { PrinterRead, type FleetSpoolLevel, type PrinterCreate } from "@/types";
 import { useObservedText } from "@/features/printers/observed";
 import { FLEET_LIVE_REFRESH_MS, usePrinterCatalogCommands } from "@/features/printers/queries";
 import { useFleetSpoolLevels, useFleetSummary, usePrinters } from "@/lib/queries";
@@ -53,9 +45,6 @@ import {
   PRINTER_SETUP_OPTIONS,
   asksForBedRelease,
   canSchedulePrinter,
-  isMonitoringOnly,
-  providerAddress,
-  providerLabel,
   setupProviderFields,
   type PrinterSetupKind,
 } from "@/lib/printer-providers";
@@ -81,32 +70,13 @@ import {
   FleetQueuePanel,
   type FleetQueueView,
 } from "@/components/fleet-panels";
-import {
-  usePrinterArtworkPreference,
-  type PrinterArtworkPreference,
-} from "@/lib/printer-card-display";
-import { printerArtwork } from "@/lib/orca-printer-images";
+import { usePrinterArtworkPreference } from "@/lib/printer-card-display";
 import { formatNumber } from "@/lib/format";
-import { FleetCardJob } from "@/components/fleet-card-job";
-import { FleetSupplies } from "@/components/fleet-card-supplies";
+import { FleetPrinterCard } from "@/components/fleet-printer-card";
 import { FleetMetrics } from "@/components/fleet-metrics";
-import { hasSupplies, loadedFeeds, type FleetPrinterRow } from "@/components/fleet-supplies";
-import {
-  ChevronRight,
-  Camera,
-  Check,
-  Fan,
-  Layers,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Search,
-  Settings,
-  Trash2,
-} from "lucide-react";
+import { isReady, liveStatus, needsAttention, STATUS_PRIORITY } from "@/lib/fleet-printer-state";
+import { Check, Layers, Plus, RefreshCw, Search } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
-import { PrinterStatusBadge } from "@/components/printer-status-badge";
 
 const FleetAddJobDialog = lazy(() =>
   import("./fleet-add-job").then((module) => ({ default: module.FleetAddJobDialog })),
@@ -122,17 +92,6 @@ const PrinterConnectionForm = lazy(() =>
     default: module.PrinterSettings,
   })),
 );
-
-// `satisfies` keeps the literal keys (so a status can't be misspelled here) while
-// still requiring every PrinterStatus to have an entry.
-const STATUS_PRIORITY = {
-  printing: 0,
-  paused: 1,
-  error: 2,
-  offline: 3,
-  ready: 4,
-  unknown: 5,
-} satisfies Record<PrinterStatus, number>;
 
 const FLEET_GROUPING_KEY = "printstash.fleet.group-printers";
 
@@ -315,15 +274,11 @@ export function PrintersPage() {
   }
 
   function renderCards(list: PrinterRead[]) {
-    const rows = list.map((printer) => fleetRows.get(printer.id));
-    const anyFeeds = rows.some((row) => loadedFeeds(row).length > 0);
-    const anySupplies = rows.some(hasSupplies);
-    return list.map((printer, index) => (
+    return list.map((printer) => (
       <FleetPrinterCard
         key={printer.id}
         printer={printer}
-        row={rows[index]}
-        showEmptyFeeds={anyFeeds || (anySupplies && !hasSupplies(rows[index]))}
+        row={fleetRows.get(printer.id)}
         levels={spoolLevels.get(printer.id) ?? NO_LEVELS}
         artworkPreference={artworkPreference}
         grouped={grouped}
@@ -657,311 +612,6 @@ function FleetCameraDialog({ printer, onClose }: { printer: PrinterRead; onClose
         <Skeleton className="aspect-video w-full" />
       )}
     </Modal>
-  );
-}
-
-function isPrinterStatus(value: string | undefined): value is PrinterStatus {
-  return value !== undefined && Object.hasOwn(STATUS_PRIORITY, value);
-}
-
-function liveStatus(printer: PrinterRead, row: FleetPrinterRow | undefined): PrinterStatus {
-  return isPrinterStatus(row?.status) ? row.status : printer.status;
-}
-
-function routingHold(printer: PrinterRead, row: FleetPrinterRow | undefined) {
-  if (row?.maintenance) return uiText("Maintenance");
-  if (row?.pending_operator_release) return uiText("Operator release required");
-  if (row?.drain_mode ?? printer.drain_mode) return uiText("Draining");
-  return null;
-}
-
-function isReady(printer: PrinterRead, row: FleetPrinterRow | undefined) {
-  return (
-    liveStatus(printer, row) === "ready" &&
-    row?.current_job_id == null &&
-    routingHold(printer, row) === null
-  );
-}
-
-function needsAttention(printer: PrinterRead, row: FleetPrinterRow | undefined) {
-  const status = liveStatus(printer, row);
-  return (
-    status === "error" ||
-    status === "offline" ||
-    status === "unknown" ||
-    row?.failure_suspected === true ||
-    routingHold(printer, row) !== null
-  );
-}
-
-function FleetPrinterCard({
-  printer,
-  row,
-  showEmptyFeeds,
-  levels,
-  artworkPreference,
-  grouped,
-  onSettings,
-  onCamera,
-  onRemove,
-  onEditModel,
-}: {
-  printer: PrinterRead;
-  row: FleetPrinterRow | undefined;
-  showEmptyFeeds: boolean;
-  levels: ReadonlyMap<string, FleetSpoolLevel>;
-  artworkPreference: PrinterArtworkPreference;
-  grouped: boolean;
-  onSettings: (printer: PrinterRead) => void;
-  onCamera?: () => void;
-  onRemove: (printer: PrinterRead) => void;
-  onEditModel: (printer: PrinterRead) => void;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
-  const menuOpener = useRef<HTMLAnchorElement | null>(null);
-  const status = liveStatus(printer, row);
-  const monitoring = isMonitoringOnly(printer);
-  const address = monitoring && printer.access.can_admin ? providerAddress(printer) : null;
-  const hold = routingHold(printer, row);
-  const emptyFeeds = Boolean(row) && showEmptyFeeds && loadedFeeds(row).length === 0;
-  const model = printer.model_name || printer.detected_model;
-  const Heading = grouped ? "h3" : "h2";
-  const artworkUrl = printerArtwork(artworkPreference === "model" ? model : null).imageUrl;
-  const itemClass =
-    "flex min-h-9 w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-accent focus-visible:outline-none";
-  const openMenu = (point: { x: number; y: number } | null, target: HTMLElement) => {
-    menuOpener.current = target.querySelector<HTMLAnchorElement>("a[href]");
-    setMenuPoint(point);
-    setMenuOpen(true);
-  };
-  return (
-    <DropdownMenu
-      open={menuOpen}
-      onOpenChange={setMenuOpen}
-      portal
-      align="start"
-      anchorPoint={menuPoint}
-      returnFocusRef={menuOpener}
-      className={
-        grouped ? "w-104 max-w-full shrink-0" : "row-span-2 grid min-w-0 grid-rows-subgrid gap-y-0"
-      }
-      aria-label={uiText("Printer actions")}
-      contentClassName="w-60 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-      trigger={
-        <article
-          onContextMenu={(event) => {
-            event.preventDefault();
-            openMenu(
-              event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null,
-              event.currentTarget,
-            );
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-              event.preventDefault();
-              openMenu(null, event.currentTarget);
-            }
-          }}
-          className={`group relative min-w-0 overflow-hidden rounded-lg border border-border bg-card text-card-foreground hover:border-border-strong motion-safe:transition-transform duration-fast ease-out motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.99] ${grouped ? "flex h-full flex-col" : "row-span-2 grid grid-rows-subgrid gap-y-0"}`}
-        >
-          <div
-            className={`@container/printer-card flex items-stretch only:row-span-2 ${emptyFeeds ? "" : "flex-1"}`}
-          >
-            {artworkPreference !== "off" && (
-              <PrinterCardArtwork key={artworkUrl} url={artworkUrl} model={model} />
-            )}
-            <div className="grid min-w-0 flex-1 grid-cols-1 content-start gap-3 px-4 py-4 text-xs">
-              <div className="grid min-w-0 gap-y-1">
-                <div className="flex min-w-0 items-start justify-between gap-3">
-                  <Heading className="min-w-0 wrap-anywhere text-lg font-semibold leading-tight tracking-tight">
-                    <Link
-                      href={`/printers/${printer.id}`}
-                      title={printer.name}
-                      className="after:absolute after:inset-0 after:z-10 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
-                    >
-                      {printer.name}
-                      <ChevronRight
-                        className="ml-1 inline size-4 align-text-top text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </Link>
-                  </Heading>
-                  <div className="flex max-w-1/2 shrink-0">
-                    <PrinterStatusBadge status={status} />
-                  </div>
-                </div>
-                <div className="flex min-w-0 items-start justify-between gap-3">
-                  <p className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
-                    {providerLabel(printer)}
-                    {monitoring && (
-                      <>
-                        {" · "}
-                        {uiText("Read-only")}
-                        {address && ` · ${address}`}
-                      </>
-                    )}
-                    {!grouped && printer.group ? ` · ${printer.group}` : ""}
-                  </p>
-                  {onCamera && (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="relative z-20 shrink-0"
-                      aria-label={uiText("View camera for {value1}", { value1: printer.name })}
-                      onClick={onCamera}
-                    >
-                      <Camera className="size-4" aria-hidden />
-                      {uiText("Camera")}
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <div className="@container/printer-details">
-                <div className="flex flex-col gap-3 @min-[18rem]/printer-details:flex-row @min-[18rem]/printer-details:items-start">
-                  <FleetCardJob row={row} status={status} />
-                  {row?.telemetry && <FleetTelemetryReadings telemetry={row.telemetry} />}
-                </div>
-              </div>
-              {(row?.next_job_name || hold) && (
-                <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-border pt-2.5">
-                  {row?.next_job_name && (
-                    <div className="flex min-w-0 items-baseline gap-2">
-                      <span className="shrink-0 text-muted-foreground">{uiText("Next job")}</span>
-                      <span className="truncate" title={row.next_job_name}>
-                        {row.next_job_name}
-                      </span>
-                      {upcomingStart(row.next_start_at) && (
-                        <span className="shrink-0 text-muted-foreground">
-                          {upcomingStart(row.next_start_at)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {hold && <p className="font-medium text-warning">{hold}</p>}
-                </div>
-              )}
-              {row?.failure_suspected && (
-                <p className="font-medium text-warning">{uiText("failureAlerts.alert")}</p>
-              )}
-              {printer.last_error && (
-                <p className="line-clamp-2 break-words text-destructive" title={printer.last_error}>
-                  {uiText("Connection issue: ")}
-                  {printer.last_error}
-                </p>
-              )}
-            </div>
-          </div>
-          {row && (emptyFeeds || hasSupplies(row)) && (
-            <FleetSupplies row={row} levels={levels} showEmptyFeeds={emptyFeeds} />
-          )}
-        </article>
-      }
-    >
-      <Link
-        href={`/printers/${printer.id}`}
-        role="menuitem"
-        className={itemClass}
-        onClick={() => setMenuOpen(false)}
-      >
-        <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
-        {uiText("Open page")}
-      </Link>
-      {printer.access.can_admin && (
-        <>
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass}
-            onClick={() => {
-              setMenuOpen(false);
-              onSettings(printer);
-            }}
-          >
-            <Settings className="size-4 text-muted-foreground" aria-hidden />
-            {uiText("Edit connection")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass}
-            onClick={() => {
-              setMenuOpen(false);
-              onEditModel(printer);
-            }}
-          >
-            <Pencil className="size-4 text-muted-foreground" aria-hidden />
-            {uiText("Set model")}
-          </button>
-          <div role="separator" className="my-1 border-t border-border" />
-          <button
-            type="button"
-            role="menuitem"
-            className={`${itemClass} text-destructive hover:bg-destructive/10 focus-visible:bg-destructive/10`}
-            onClick={() => {
-              setMenuOpen(false);
-              onRemove(printer);
-            }}
-          >
-            <Trash2 className="size-4" aria-hidden />
-            {uiText("Remove printer")}
-          </button>
-        </>
-      )}
-    </DropdownMenu>
-  );
-}
-
-function FleetTelemetryReadings({ telemetry }: { telemetry: FleetPrinterTelemetry }) {
-  const readings = [
-    { label: uiText("Nozzle"), value: telemetry.nozzle_c, unit: " °C" },
-    { label: uiText("Bed"), value: telemetry.bed_c, unit: " °C" },
-    {
-      label: uiText("Part cooling fan"),
-      value: telemetry.part_fan_speed == null ? null : telemetry.part_fan_speed * 100,
-      unit: "%",
-    },
-  ];
-  if (readings.every(({ value }) => value == null)) return null;
-
-  return (
-    <dl className="grid min-w-0 gap-y-1 border-border @min-[18rem]/printer-details:w-36 @min-[18rem]/printer-details:shrink-0 @min-[18rem]/printer-details:border-s @min-[18rem]/printer-details:ps-2">
-      {readings.map(({ label, value, unit }) =>
-        value == null ? null : (
-          <div key={label} className="flex items-baseline justify-between gap-1.5">
-            <dt className="min-w-0 wrap-anywhere text-muted-foreground">
-              {unit === "%" && (
-                <Fan
-                  aria-hidden="true"
-                  className="me-1 inline size-3 align-text-bottom transition-transform duration-fast ease-out motion-reduce:transition-none"
-                  style={{ transform: `rotate(${value * 2.7}deg)` }}
-                />
-              )}
-              {label}
-            </dt>
-            <dd className="whitespace-nowrap font-mono font-medium tabular-nums">
-              {formatNumber(value, { maximumFractionDigits: 0 })}
-              {unit}
-            </dd>
-          </div>
-        ),
-      )}
-    </dl>
-  );
-}
-
-function PrinterCardArtwork({ url, model }: { url: string; model: string | null | undefined }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className="grid min-h-36 w-20 shrink-0 place-items-center overflow-hidden border-e border-border bg-preview-image-matte px-1.5 py-2 dark:bg-muted @xs/printer-card:w-28 @lg/printer-card:w-36">
-      <img
-        src={failed ? printerArtwork(null).imageUrl : url}
-        alt={model ? uiText("{value1} printer", { value1: model }) : uiText("Printer")}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="h-36 w-full object-contain motion-safe:transition-transform duration-fast ease-out motion-safe:group-hover:-translate-y-1 motion-safe:group-active:scale-[0.98]"
-      />
-    </div>
   );
 }
 

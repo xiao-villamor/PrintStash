@@ -114,7 +114,7 @@ const FEEDS = ["PLA", "PETG", "TPU"].map((material, index) => ({
   remain_percent: 60,
 }));
 
-async function serveMixedFleet(page: Page, supplied = true) {
+async function serveMixedFleet(page: Page) {
   const queued = aPrinter({ id: 1, name: "Queued feeder", group: "Lab", status: "printing" });
   const feeder = aPrinter({ id: 2, name: "Idle feeder", group: "Lab" });
   const monitor = aFlashforgePrinter({ id: 3, name: "Monitor", group: "Lab", status: "printing" });
@@ -126,7 +126,7 @@ async function serveMixedFleet(page: Page, supplied = true) {
     last_error: "Connection refused",
   });
   const printers = [queued, feeder, monitor, offline];
-  const reported: Partial<FleetRow> = {
+  const supplies: Partial<FleetRow> = {
     loaded_material_slots: FEEDS,
     nozzle_diameter_mm: 0.4,
     power: {
@@ -136,7 +136,6 @@ async function serveMixedFleet(page: Page, supplied = true) {
       observed_at: "2026-01-01T00:00:00Z",
     },
   };
-  const supplies = supplied ? reported : {};
   const job = { current_job_id: 7, current_job_name: "planter.gcode", progress: 0.4 };
   const summary: FleetSummary = {
     total_printers: printers.length,
@@ -982,7 +981,7 @@ test.describe("printer routes", () => {
     { name: "ungrouped", grouped: "false" },
     { name: "grouped", grouped: "true" },
   ]) {
-    test(`leaves no gap in ${layout.name} cards without filament readings`, async ({
+    test(`gives every ${layout.name} card the same size, whatever it reports`, async ({
       page,
     }, testInfo) => {
       await serveMixedFleet(page);
@@ -992,56 +991,34 @@ test.describe("printer routes", () => {
       );
       await page.goto("/printers");
       await collapseNavigationSidebar(page);
-      const card = fleetCard(page, "Monitor");
-      const notice = card.getByText("No material slots reported.", { exact: true });
-      await expect(notice).toBeVisible();
+      const cards = page.getByRole("article");
+      await expect(cards).toHaveCount(4);
+      await expect(cards.getByText("Can’t reach this printer")).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`fleet-${layout.name}.png`) });
 
-      const frame = await boxOf(card);
-      const filler = await boxOf(notice);
-      const tallestContent = await boxOf(
-        page.getByText("Connection issue: Connection refused", { exact: true }),
+      const sizes = await cards.evaluateAll((elements) =>
+        elements.map((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return { width: Math.round(width), height, spills: element.scrollHeight > height };
+        }),
       );
 
-      expect(frame.height).toBe((await boxOf(fleetCard(page, "Queued feeder"))).height);
-      expect(frame.bottom - filler.bottom).toBeLessThanOrEqual(16);
-      expect(filler.y - tallestContent.bottom).toBeLessThanOrEqual(64);
+      expect(sizes).toEqual(sizes.map(() => ({ ...sizes[0], height: 226, spills: false })));
     });
   }
 
-  test("lines up the filament area across a row of cards", async ({ page }) => {
+  test("lines up the foot of every card in a row", async ({ page }) => {
     await serveMixedFleet(page);
     await page.goto("/printers");
     await collapseNavigationSidebar(page);
-    const areas = page.getByRole("article").getByRole("region", { name: "Filaments" });
-    await expect(areas).toHaveCount(4);
+    const feet = page.getByRole("article").locator("footer");
+    await expect(feet).toHaveCount(4);
 
-    const tops = await areas.evaluateAll((elements) =>
+    const tops = await feet.evaluateAll((elements) =>
       elements.map((element) => element.getBoundingClientRect().top),
     );
 
     expect(tops).toEqual(tops.map(() => tops[0]));
-  });
-
-  test("ends every card at its content when no printer reports supplies", async ({
-    page,
-  }, testInfo) => {
-    await serveMixedFleet(page, false);
-    await page.goto("/printers");
-    await collapseNavigationSidebar(page);
-    const offline = fleetCard(
-      page,
-      "Offline printer with a workshop label that needs several lines",
-    );
-    const issue = offline.getByText("Connection issue: Connection refused", { exact: true });
-    await expect(issue).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("fleet-without-supplies.png") });
-
-    const frame = await boxOf(offline);
-
-    expect(frame.bottom - (await boxOf(issue)).bottom).toBeLessThanOrEqual(18);
-    expect((await boxOf(fleetCard(page, "Monitor"))).height).toBe(frame.height);
-    await expect(page.getByText("No material slots reported.")).toHaveCount(0);
   });
 
   test("keeps the printer status in the top right corner of every card", async ({ page }) => {
@@ -1064,7 +1041,7 @@ test.describe("printer routes", () => {
       }),
     );
 
-    expect(corners).toEqual(corners.map(() => ({ top: 17, right: 17 })));
+    expect(corners).toEqual(corners.map(() => ({ top: 15, right: 17 })));
   });
 
   test("fleet cards contain telemetry when a job has a long filename", async ({ page }) => {
@@ -1206,8 +1183,7 @@ test.describe("printer routes", () => {
     await expect(card.getByText("Image: OrcaSlicer")).toHaveCount(0);
 
     const art = card.getByRole("img");
-    const fan = card.getByText("Part cooling fan", { exact: true });
-    const fanIcon = fan.locator("svg");
+    const fan = card.getByText("Fan", { exact: true });
     const image = await art.boundingBox();
     const identity = await card.getByRole("heading", { name: "ender" }).boundingBox();
     expect(image?.height).toBeGreaterThanOrEqual(120);
@@ -1216,10 +1192,8 @@ test.describe("printer routes", () => {
     expect(identity!.y).toBeLessThan(image!.y + image!.height);
     await page.mouse.move(image!.x + image!.width / 2, image!.y + image!.height / 2);
     await expect(art).not.toHaveCSS("translate", "none");
-    await expect(fanIcon).toHaveCSS("transition-property", /transform/);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(art).toHaveCSS("translate", "none");
-    await expect(fanIcon).toHaveCSS("transition-property", "none");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.mouse.click(image!.x + image!.width / 2, image!.y + image!.height / 2);
     await expect(page).toHaveURL(/\/printers\/3$/);
@@ -1252,7 +1226,7 @@ test.describe("printer routes", () => {
 
     await expect(fan).toBeVisible();
     await expect(card.getByText("0%", { exact: true })).toBeVisible();
-    await expect(second.getByText("Part cooling fan")).toHaveCount(0);
+    await expect(second.getByText("Fan")).toHaveCount(0);
     const reading = await fan.boundingBox();
     expect(reading).not.toBeNull();
     await page.mouse.click(reading!.x + reading!.width / 2, reading!.y + reading!.height / 2);
@@ -1260,7 +1234,7 @@ test.describe("printer routes", () => {
 
     await page.goBack();
     // A feed tile opens its details in place rather than leaving the fleet.
-    const feed = await card.getByText("Front feed").boundingBox();
+    const feed = await card.getByRole("button", { name: /Front feed/ }).boundingBox();
     expect(feed).not.toBeNull();
     await page.mouse.click(feed!.x + feed!.width / 2, feed!.y + feed!.height / 2);
     await expect(page.getByRole("dialog", { name: /Front feed/ })).toBeVisible();

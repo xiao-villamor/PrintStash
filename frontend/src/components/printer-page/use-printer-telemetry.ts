@@ -67,22 +67,8 @@ export function connectionLabel(printer: PrinterRead, telemetry: TelemetryState)
     : uiText("Reconnecting…");
 }
 
-/**
- * When this printer last told its state. The saved `last_seen_at` also moves on a failed
- * attempt, so it counts only while the saved status came from the printer.
- */
 export function lastReadingAt(printer: PrinterRead, { heardAt }: PrinterTelemetry): string | null {
-  if (heardAt !== null) return new Date(heardAt).toISOString();
-  switch (printer.status) {
-    case "ready":
-    case "printing":
-    case "paused":
-      return printer.last_seen_at;
-    case "offline":
-    case "error":
-    case "unknown":
-      return null;
-  }
+  return heardAt === null ? printer.last_seen_at : new Date(heardAt).toISOString();
 }
 
 /** Why nothing that depends on the printer's state may be started, once that state is gone. */

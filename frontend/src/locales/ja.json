@@ -1564,7 +1564,6 @@
   "Custom model": "カスタムモデル",
   "Enter model name": "モデル名を入力",
   "Save model": "モデルを保存",
-  "Connection issue: ": "接続の問題：",
   "Printer serial": "プリンターのシリアル番号",
   "LAN access code": "LANアクセスコード",
   "Authentication": "認証",
@@ -1870,7 +1869,6 @@
   "Complete setup": "セットアップを完了",
   "Connect a supported printer to send files directly from the Vault.": "対応するプリンターを接続すると、保管庫から直接ファイルを送信できます。",
   "Connection": "接続",
-  "Connection issue:": "接続の問題：",
   "Control": "制御",
   "Cost / kg": "kgあたりの費用",
   "Create link": "リンクを作成",
@@ -9583,5 +9581,16 @@
   "queue.emptyHelp": "プリンターが空くまで、ジョブはここで待機します。",
   "maintenance.emptyHelp": "プリンターを追加すると、稼働時間とメンテナンス作業が表示されます。",
   "printers.emptyHelp": "プリンターを接続すると、動作の確認とプリントの送信ができます。",
-  "build.emptyHelp": "ビルドは、マルチパートセットの部品を追跡します。"
+  "build.emptyHelp": "ビルドは、マルチパートセットの部品を追跡します。",
+  "fleetCard.unreachable": "このプリンターに接続できません",
+  "fleetCard.checkPower": "電源とネットワーク接続を確認してください。",
+  "fleetCard.checkSetup": "アドレスとパスワードを確認してください。",
+  "fleetCard.checkConnection": "接続を確認",
+  "fleetCard.lastSeen": "最終確認：{when}",
+  "fleetCard.neverSeen": "未確認",
+  "fleetCard.noFilament": "フィラメント情報なし",
+  "fleetCard.moreFilaments": {
+    "other": "他{count}本のフィラメント"
+  },
+  "fleetCard.next": "次"
 }

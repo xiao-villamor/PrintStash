@@ -1578,7 +1578,6 @@
   "Custom model": "Custom model",
   "Enter model name": "Enter model name",
   "Save model": "Save model",
-  "Connection issue: ": "Connection issue: ",
   "Printer serial": "Printer serial",
   "LAN access code": "LAN access code",
   "Authentication": "Authentication",
@@ -1884,7 +1883,6 @@
   "Complete setup": "Complete setup",
   "Connect a supported printer to send files directly from the Vault.": "Connect a supported printer to send files directly from the Vault.",
   "Connection": "Connection",
-  "Connection issue:": "Connection issue:",
   "Control": "Control",
   "Cost / kg": "Cost / kg",
   "Create link": "Create link",
@@ -9702,5 +9700,17 @@
   "materials.connect": "Connect Spoolman",
   "queue.emptyHelp": "Jobs wait here until a printer is free.",
   "maintenance.emptyHelp": "Service hours and tasks appear once you add a printer.",
-  "printers.emptyHelp": "Connect a printer to see what it is doing and send prints to it."
+  "printers.emptyHelp": "Connect a printer to see what it is doing and send prints to it.",
+  "fleetCard.unreachable": "Can’t reach this printer",
+  "fleetCard.checkPower": "Check that it is on and on your network.",
+  "fleetCard.checkSetup": "Check its address and password.",
+  "fleetCard.checkConnection": "Check connection",
+  "fleetCard.lastSeen": "Last seen {when}",
+  "fleetCard.neverSeen": "Not seen yet",
+  "fleetCard.noFilament": "No filament info",
+  "fleetCard.moreFilaments": {
+    "one": "{count} more filament",
+    "other": "{count} more filaments"
+  },
+  "fleetCard.next": "Next"
 }
