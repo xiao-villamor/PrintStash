@@ -927,6 +927,64 @@ class TestPrinterHubHandleStatus:
         asyncio.run(hub.detach(printer.id, websocket.send_json))
 
 
+class TestFailedStatusWrite:
+    @pytest.mark.asyncio
+    async def test_a_status_that_could_not_be_written_is_written_again(
+        self, hub, make_printer, db_session, monkeypatch
+    ):
+        """The queue would start on a printer whose error never reached the row."""
+        printer = make_printer(
+            provider=PrinterProvider.BAMBU_LAN, status=PrinterStatus.READY
+        )
+        write = hub._mark_status_db
+
+        def refuse_once(*_args):
+            monkeypatch.setattr(hub, "_mark_status_db", write)
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(hub, "_mark_status_db", refuse_once)
+        await hub._mark_status(printer.id, PrinterStatus.ERROR, error=None)
+
+        await hub._mark_status(printer.id, PrinterStatus.ERROR, error=None)
+
+        db_session.refresh(printer)
+        assert printer.status is PrinterStatus.ERROR
+
+
+class TestReadyAfterAPrint:
+    @pytest.mark.parametrize("end", ["complete", "error"])
+    @pytest.mark.asyncio
+    async def test_the_queue_never_sees_it_ready_before_its_bed_is_held(
+        self, hub, make_printer, db_session, monkeypatch, end
+    ):
+        """A print started at the printer has no queue claim that keeps others off."""
+        printer = make_printer(
+            provider=PrinterProvider.BAMBU_LAN, operator_release_required=True
+        )
+        write = hub._mark_status_db
+        takes_work = []
+
+        def look_after_writing(printer_id, *rest):
+            write(printer_id, *rest)
+            with hub._session_factory.session() as session:
+                takes_work.extend(fleet.printers_ready_for_work(session, [printer_id]))
+
+        monkeypatch.setattr(hub, "_mark_status_db", look_after_writing)
+
+        for state in ("printing", end):
+            await hub._handle_status(
+                printer.id,
+                {
+                    "print_stats": {"state": state, "filename": "cube.gcode"},
+                    "faults": {"active": [], "maintenance": []},
+                },
+                provider=printer.provider,
+            )
+
+        db_session.refresh(printer)
+        assert (printer.status, takes_work) == (PrinterStatus.READY, [])
+
+
 class TestStateMapping:
     def test_state_map_values(self):
         from app.modules.printing.printer_reports import (

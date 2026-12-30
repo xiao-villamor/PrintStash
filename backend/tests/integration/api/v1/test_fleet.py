@@ -239,16 +239,21 @@ class TestCreateQueueJobRouting:
         assert queued.json()["blocked_reason"] == "printer_reports_error"
 
     @pytest.mark.parametrize(
-        ("drained", "other"),
+        ("details", "other"),
         [
-            pytest.param(True, None, id="also-drained"),
-            pytest.param(False, PrinterStatus.PRINTING, id="another-printer-works"),
+            pytest.param({"drain_mode": True}, None, id="also-drained"),
+            pytest.param({}, PrinterStatus.PRINTING, id="another-printer-works"),
+            pytest.param(
+                {"last_error": "provider_config_invalid: no access code"},
+                None,
+                id="printstash-cannot-connect",
+            ),
         ],
     )
     def test_an_error_is_not_named_when_it_is_not_what_blocks(
-        self, client, auth_headers, db_session, make_printer, drained, other
+        self, client, auth_headers, db_session, make_printer, details, other
     ):
-        make_printer(status=PrinterStatus.ERROR, drain_mode=drained)
+        make_printer(status=PrinterStatus.ERROR, **details)
         if other is not None:
             make_printer(status=other)
         artifact = a_gcode_artifact(db_session, "Waits for something else")

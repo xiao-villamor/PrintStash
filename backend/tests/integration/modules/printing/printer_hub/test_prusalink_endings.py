@@ -164,6 +164,38 @@ class TestEndSeenAfterReconnecting:
             PROVIDER_JOB_DISAPPEARED
         ] * 2
 
+    @pytest.mark.parametrize("state", ["FINISHED", "STOPPED", "ERROR"])
+    async def test_a_print_started_meanwhile_leaves_the_outcome_unknown(
+        self, hub, printer, db_session, make_print_job, make_file, make_model, state
+    ):
+        """The end can be that of the new print, which no report has shown yet."""
+        await _answer(hub, printer, "PRINTING", job_id=7)
+        await hub._provider_offline(printer.id, "connection_lost")
+        started = make_print_job(
+            make_file(make_model(), filename="next.gcode"),
+            printer=printer,
+            state=PrintJobState.STARTED,
+        )
+
+        await _answer(hub, printer, state)
+
+        before, after = _printer_history(db_session, printer)
+        assert before.error == PROVIDER_JOB_DISAPPEARED
+        assert (after.id, after.state) == (started.id, PrintJobState.STARTED)
+
+    async def test_a_clock_set_back_leaves_the_outcome_unknown(
+        self, hub, printer, db_session, later
+    ):
+        """A gap that ends before it began was measured with two clocks."""
+        await _answer(hub, printer, "PRINTING", job_id=7)
+        await hub._provider_offline(printer.id, "connection_lost")
+        later(timedelta(hours=-1))
+
+        await _answer(hub, printer, "FINISHED")
+
+        [job] = _printer_history(db_session, printer)
+        assert job.error == PROVIDER_JOB_DISAPPEARED
+
     async def test_an_idle_printer_proves_no_result(self, hub, printer, db_session):
         await _answer(hub, printer, "PRINTING", job_id=7)
         await hub._provider_offline(printer.id, "connection_lost")
@@ -182,6 +214,64 @@ class TestEndSeenAfterReconnecting:
 
         [job] = _printer_history(db_session, printer)
         assert job.state is PrintJobState.PRINTING
+
+
+@pytest.fixture
+def fail_next_write(hub, monkeypatch):
+    """Make the database refuse the next report once, as a locked one does."""
+    write = hub._sync_active_job_db
+
+    def arm() -> None:
+        def refuse(*_args, **_kwargs):
+            monkeypatch.setattr(hub, "_sync_active_job_db", write)
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(hub, "_sync_active_job_db", refuse)
+
+    return arm
+
+
+@pytest.mark.asyncio
+class TestEndThatCouldNotBeWritten:
+    """The printer repeats its state, so the next report still tells the end."""
+
+    @pytest.mark.parametrize("lost", [True, False], ids=["after-a-gap", "watched"])
+    @pytest.mark.parametrize(
+        ("state", "outcome"),
+        [
+            ("FINISHED", PrintJobState.COMPLETED),
+            ("STOPPED", PrintJobState.CANCELLED),
+            ("ERROR", PrintJobState.FAILED),
+        ],
+    )
+    async def test_is_recorded_from_the_next_report(
+        self, hub, printer, db_session, fail_next_write, lost, state, outcome
+    ):
+        await _answer(hub, printer, "PRINTING", job_id=7)
+        if lost:
+            await hub._provider_offline(printer.id, "connection_lost")
+        fail_next_write()
+        await _answer(hub, printer, state)
+
+        await _answer(hub, printer, state)
+
+        [job] = _printer_history(db_session, printer)
+        assert (job.state, job.error) == (outcome, None)
+
+    async def test_is_not_replaced_by_the_end_of_a_later_print(
+        self, hub, printer, db_session, fail_next_write
+    ):
+        await _answer(hub, printer, "PRINTING", job_id=7)
+        await hub._provider_offline(printer.id, "connection_lost")
+        fail_next_write()
+        await _answer(hub, printer, "FINISHED")
+        fail_next_write()
+        await _answer(hub, printer, "PRINTING", job_id=8)
+
+        await _answer(hub, printer, "STOPPED")
+
+        [job] = _printer_history(db_session, printer)
+        assert job.state is not PrintJobState.CANCELLED
 
 
 @pytest.mark.asyncio
