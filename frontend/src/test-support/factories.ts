@@ -48,6 +48,7 @@ import type { PrintableModel, PrintablePage } from "@/types/printable";
  */
 
 import type {
+  FleetSummary,
   CollectionNodeRead,
   CollectionPage,
   CollectionRead,
@@ -325,6 +326,33 @@ export function aFlashforgePrinter(override?: Partial<PrinterRead>): PrinterRead
  * field, which is the drift this module exists to stop. If TypeScript complains
  * after a schema change, that complaint is the feature.
  */
+export function aFleetRow(
+  override?: Partial<FleetSummary["printers"][number]>,
+): FleetSummary["printers"][number] {
+  return {
+    printer_id: 1,
+    name: "Voron",
+    status: "ready",
+    progress: null,
+    remaining_minutes: null,
+    group: null,
+    loaded_slots: [],
+    nozzle_diameter_mm: 0.4,
+    current_job_id: null,
+    current_job_name: null,
+    current_priority: null,
+    next_job_id: null,
+    next_job_name: null,
+    next_priority: null,
+    next_start_at: null,
+    drain_mode: false,
+    maintenance: false,
+    pending_operator_release: false,
+    failure_suspected: false,
+    ...override,
+  };
+}
+
 export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
   return {
     id: 1,

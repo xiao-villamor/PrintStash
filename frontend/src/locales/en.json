@@ -9700,5 +9700,6 @@
   "alertReach.send": "Send it to {channel}",
   "workshop.setup.backups": "Back up every night",
   "workshop.setup.backupsHelp": "A copy of the library is kept on this computer. Settings can add another place.",
-  "workshop.setup.backupsAction": "Turn on"
+  "workshop.setup.backupsAction": "Turn on",
+  "printer.bedLabel": "Bed label"
 }

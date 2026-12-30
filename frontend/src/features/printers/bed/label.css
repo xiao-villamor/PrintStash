@@ -1,0 +1,59 @@
+.bed-label {
+  display: grid;
+  justify-items: center;
+  gap: 1.5mm;
+  width: 60mm;
+  padding: 3mm;
+  border: 0.25mm solid currentColor;
+  border-radius: 2mm;
+  background: var(--paper);
+  color: var(--ink-on-light);
+  text-align: center;
+}
+
+.bed-label-name {
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 100%;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-size: 13pt;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.bed-label-code {
+  width: 48mm;
+  height: 48mm;
+}
+
+.bed-label-hint {
+  text-wrap: balance;
+  font-size: 9pt;
+  line-height: 1.25;
+}
+
+.bed-label-sheet {
+  display: none;
+}
+
+@page bed-label {
+  margin: 5mm;
+}
+
+@media print {
+  body:has(> .bed-label-sheet) {
+    background: var(--paper);
+  }
+
+  body:has(> .bed-label-sheet) > :not(.bed-label-sheet) {
+    display: none !important;
+  }
+
+  .bed-label-sheet {
+    display: block;
+    page: bed-label;
+  }
+}

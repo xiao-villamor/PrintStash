@@ -15,7 +15,7 @@ const pages = new Set([
   "/library/similar",
 ]);
 const detailPath =
-  /^\/(?:models|multipart-models|documents|inbox|printers|builds|library\/similar)\/[1-9]\d*\/?$/;
+  /^\/(?:(?:models|multipart-models|documents|inbox|printers|builds|library\/similar)\/[1-9]\d*|printers\/[1-9]\d*\/bed)\/?$/;
 const actionParams = new Set(["upload", "newcollection", "redirect", "mcp_request"]);
 
 /** Only restorable, read-only app destinations can survive authentication. */
