@@ -171,7 +171,7 @@ describe("Upload from library", () => {
     expect(screen.queryAllByText("Start the print on the printer’s screen.")).toHaveLength(lines);
   });
 
-  it("says that the memory card is full and keeps the choice", async () => {
+  it("keeps the choice when the memory card is full", async () => {
     const user = userEvent.setup();
     renderApp(files({ ...printer, provider: "bambu_lan" }), {
       routes: {
