@@ -1,15 +1,16 @@
-import { judgedState } from "@/features/printers/outcomes";
 import { formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { currentLocale, uiText } from "@/lib/locale";
 import type { ModelPrintJobRead } from "@/types";
 
 import { PRINT_JOB_PRESENTATION } from "./presentation";
+import { knownState } from "./print-job-text";
 
-type State = ModelPrintJobRead["state"];
+type State = ReturnType<typeof knownState>;
 
 const OTHER_STATES = [
   "failed",
+  "unknown",
   "cancelled",
   "paused",
   "printing",
@@ -21,7 +22,8 @@ const OTHER_STATES = [
 function countLabel(state: State, count: number): string {
   if (state === "completed") return uiText("modelDetail.goodCount", { count });
   if (state === "failed") return uiText("modelDetail.failedCount", { count });
-  const { label } = PRINT_JOB_PRESENTATION[state];
+  const label =
+    state === "unknown" ? uiText("Print outcome unknown") : PRINT_JOB_PRESENTATION[state].label;
   return uiText("modelDetail.stateCount", {
     count: formatNumber(count),
     status: label.charAt(0).toLocaleLowerCase(currentLocale()) + label.slice(1),
@@ -42,7 +44,7 @@ export function RevisionResults({
   for (const job of jobs) {
     if (job.file_id !== fileId) continue;
     const counts = printers.get(job.printer_name) ?? new Map<State, number>();
-    const state = judgedState(job);
+    const state = knownState(job);
     counts.set(state, (counts.get(state) ?? 0) + 1);
     printers.set(job.printer_name, counts);
   }

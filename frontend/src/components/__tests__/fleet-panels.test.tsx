@@ -516,6 +516,20 @@ describe("FleetQueuePanel", () => {
     expect(list.getByText("Waiting for the printer to accept work")).toBeVisible();
   });
 
+  it("says that a job waits for the error on its printer", () => {
+    renderQueuePanel({ jobs: [makeJob({ blocked_reason: "printer_reports_error" })] });
+
+    expect(screen.getByText("Waiting until someone clears the error on the printer")).toBeVisible();
+  });
+
+  it("does not call a print failed when nobody saw how it ended", async () => {
+    renderQueuePanel({ jobs: [makeJob({ state: "failed", error: "provider_job_disappeared" })] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByText("Print outcome unknown")).toBeVisible();
+    expect(screen.queryByText("failed")).toBeNull();
+  });
+
   it("skips queued labels when a print starts", async () => {
     const job = makeJob();
     const label = vi.fn<() => string>(() => "bracket.gcode");

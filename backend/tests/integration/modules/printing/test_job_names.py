@@ -47,6 +47,13 @@ class TestDisplayName:
                 id="chinese",
             ),
             pytest.param(
+                f"cube__vault-f{{own}}-{SHA}.gcode.3mf",
+                None,
+                "花盆.GCODE.3MF",
+                "花盆.gcode.3mf",
+                id="sliced-project-in-capitals",
+            ),
+            pytest.param(
                 f"print-plate-2__vault-f{{own}}-{SHA}.gcode",
                 2,
                 "书架.3mf",
@@ -87,6 +94,65 @@ class TestDisplayName:
         job = make_job(f"cube__vault-f{{own}}-{SHA}.gcode")
 
         assert display_name(job, None) == "cube.gcode"
+
+    @pytest.mark.parametrize(
+        ("remote", "told", "expected"),
+        [
+            pytest.param(
+                "plate_1.gcode",
+                {"external_subtask_id": "1501", "external_display_name": "My vase"},
+                "My vase",
+                id="sent-from-the-cloud",
+            ),
+            pytest.param(
+                "plate_1.gcode",
+                {
+                    "external_gcode_file": "Metadata/plate_1.gcode",
+                    "external_display_name": "My vase",
+                },
+                "My vase",
+                id="started-on-the-screen",
+            ),
+            pytest.param(
+                "plate_1.gcode",
+                {
+                    "external_subtask_id": "1501",
+                    "external_display_name": f"cube__vault-f{{own}}-{SHA}.gcode.3mf",
+                },
+                "cube.gcode.3mf",
+                id="an-upload-of-ours-printed-again",
+            ),
+            pytest.param(
+                f"cube__vault-f{{own}}-{SHA}.gcode.3mf",
+                {
+                    "external_subtask_id": "1501",
+                    "external_display_name": f"cube__vault-f{{own}}-{SHA}",
+                },
+                "花盆.gcode.3mf",
+                id="sent-by-printstash",
+            ),
+            pytest.param(
+                "plate_1.gcode",
+                {"external_subtask_id": "1501"},
+                "plate_1.gcode",
+                id="no-name-given",
+            ),
+            pytest.param(
+                "Calibration/bed.gcode",
+                {"external_display_name": "bed.gcode"},
+                "Calibration/bed.gcode",
+                id="another-maker-keeps-the-folder",
+            ),
+        ],
+    )
+    def test_prefers_the_print_name_a_bambu_gives(
+        self, make_job, artifact, remote, told, expected
+    ) -> None:
+        job = make_job(remote)
+        for field, value in told.items():
+            setattr(job, field, value.format(own=artifact.id))
+
+        assert display_name(job, JobFile(FileType.GCODE, "花盆.gcode.3mf")) == expected
 
 
 class TestReportedName:

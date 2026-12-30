@@ -41,17 +41,28 @@ for published builds.
 - On Klipper, a print resumed after a power cut is two jobs when the firmware prints
   a generated file from zero, as QIDI does, or when its spool was verified. None of
   this has been tried on a printer.
+- If PrintStash reconnects late to a resumed Klipper print whose filament counter
+  started again, part of its filament is missing from the cost.
+- A Bambu print that reports no remaining time is charged for the hours it stood
+  still. So is one that never goes on after an outage, or that ends while PrintStash
+  has no connection to the printer.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
-- An Elegoo Centauri accepts few connections at once. If PrintStash reports a
-  connection error, close the Elegoo app or the slicer.
+- Sending or starting a print on an Elegoo Centauri needs room for one more
+  connection. If PrintStash reports a connection error, close the Elegoo app or the
+  slicer.
 - A Raise3D takes no new print until you close the finished one on its screen.
 - A Duet print ended by an emergency stop has no recorded result.
 - PrusaLink does not say which tool or MMU slot is printing.
+- If PrintStash loses a PrusaLink printer for five minutes or more and its print
+  ends meanwhile, the outcome is unknown. Totals still count it as failed.
+- Starting the next print on a Bambu that shows a failed one follows published
+  reports and has not been tried on a printer.
 - The two Elegoo Centauri Carbon setups cannot be exchanged. Add the printer again.
-- The slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge
-  station and Moonraker lanes are display only and have not been tried on a
-  printer. PrintStash does not choose or check filament from them.
+- The slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy
+  Hare or ACE unit, Snapmaker U1, Flashforge station and Moonraker lanes are
+  display only and have not been tried on a printer. PrintStash does not choose or
+  check filament from them. The CFS Mini and the external rack are not shown.
 - Telemetry history records only the active nozzle of a printer with several.
 - Skipping an object needs `[exclude_object]` and a file with labelled objects.
   Bambu Lab is not supported yet.

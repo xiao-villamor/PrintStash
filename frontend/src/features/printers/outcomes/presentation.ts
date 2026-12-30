@@ -1,5 +1,6 @@
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { uiText } from "@/lib/locale";
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { FailureCategory, PrintJobState, PrintReviewRead, PrintVerdict } from "@/types";
 
 /** The camera photo kept when a print ended. */
@@ -40,8 +41,13 @@ export function judgedState(job: JudgedPrint): PrintJobState {
 }
 
 /** The answer a question starts from. A failed or stopped print seldom left a good part. */
-export function suggestedVerdict({ state, review }: JudgedPrint): PrintVerdict | null {
+export function suggestedVerdict({
+  state,
+  error = null,
+  review,
+}: JudgedPrint & { error?: string | null }): PrintVerdict | null {
   if (review) return review.verdict;
+  if (hasUnknownOutcome({ state, error })) return null;
   return state === "failed" || state === "cancelled" ? "bad" : null;
 }
 

@@ -7,14 +7,17 @@ import inspect
 import json
 import logging
 import re
+import time
 from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
     Collection,
+    Generator,
     Mapping,
     Sequence,
 )
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from enum import IntEnum
 from math import isfinite
@@ -22,12 +25,15 @@ from pathlib import Path
 from typing import Any, Never, Protocol, cast
 
 from pycentauri.cc2 import CC2Printer
-from pycentauri.client import Printer, PrinterError
+from pycentauri.client import PrinterError, RequestTimeoutError
+from pycentauri.models import PrintStatus
 from websockets.exceptions import WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
 from .dialing import dial_host_async
+from .elegoo_canvas import CanvasWatch
 from .elegoo_faults import faults_of
+from .elegoo_sharing import CarbonPrinter, Heard, NotLent, SharedConnection
 from .elegoo_stage import stage_of
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
@@ -36,6 +42,7 @@ from .models import (
     ElegooCentauriConfig,
     FileRefusal,
     PrintArtifactFormat,
+    PrintCommandFailure,
     PrinterConfig,
     PrinterSnapshot,
     ProviderCapabilities,
@@ -60,6 +67,13 @@ class _StartOutcomeUnknown(ElegooCentauriError):
         super().__init__("dispatch_outcome_unknown", code="dispatch_outcome_unknown")
 
 
+class _CommandUnconfirmed(ElegooCentauriError):
+    def __init__(self) -> None:
+        super().__init__(
+            PrintCommandFailure.UNCONFIRMED, code=PrintCommandFailure.UNCONFIRMED
+        )
+
+
 class _FileNotVisible(ElegooCentauriError):
     """The printer answered a start that it cannot find the file.
 
@@ -74,6 +88,20 @@ _CARBON_FILE_NOT_FOUND = 2
 _CARBON_2_FILE_NOT_FOUND = 1021
 _FILE_VISIBLE_RETRIES = 5
 _FILE_VISIBLE_WAIT_S = 2.0
+
+_CARBON_2_ANSWER_S = 15.0
+_CARBON_2_LATE_ANSWER_S = 5.0
+_CARBON_2_STATUS_S = 5.0
+_AT_REST = frozenset(
+    {
+        PrintStatus.IDLE,
+        PrintStatus.PAUSED,
+        PrintStatus.STOPPED,
+        PrintStatus.COMPLETED,
+        PrintStatus.PRINTING,
+        PrintStatus.ERROR,
+    }
+)
 
 _CONNECTION_LOST = (OSError, asyncio.TimeoutError, WebSocketException)
 
@@ -383,16 +411,16 @@ def _sdcp_data(message: object) -> Mapping[str, Any]:
 def _cc2_refusal(error: Exception) -> int | None:
     """The error code the Carbon 2 answered the request itself with, if it did.
 
-    pycentauri exposes a rejected start through the error text for method 1020.
+    pycentauri exposes a rejected start or control through the error text.
     Unrecognized replies leave the outcome uncertain.
     """
     answer = isinstance(error, PrinterError) and re.fullmatch(
-        r"CC2 method 1020 returned error_code=([1-9][0-9]*)", str(error)
+        r"CC2 method [0-9]+ returned error_code=([1-9][0-9]*)", str(error)
     )
     return int(answer[1]) if answer else None
 
 
-def _start_ack(reply: object) -> int | None:
+def _ack(reply: object) -> int | None:
     ack = _sdcp_data(reply).get("Ack")
     return ack if type(ack) is int else None
 
@@ -437,14 +465,54 @@ def _stops_without_reason(
 
 class _Carbon2Printer(CC2Printer):
     registration_refusal: str | None = None
+    pushed_canvas: object = None
     _unexplained: tuple[dict[str, Any], ...] = ()
+    _admitted = False
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._heard = Heard()
+        self._answers = 0
+        self._silent_after: int | None = None
+
+    @property
+    def usable(self) -> bool:
+        """Whether the printer serves this client now.
+
+        The MQTT client reconnects by itself, and each time the printer has to
+        accept it again. A printer that forgot this client answers nothing, and
+        yet what it tells the others is heard here.
+        """
+        return (
+            not self._closed
+            and self._admitted
+            and self._heard.recently
+            and self._silent_after != self._answers
+        )
+
+    def borrowed(self, *, enable_control: bool) -> _BorrowedCarbon2:
+        return _BorrowedCarbon2(self, enable_control=enable_control)
+
+    def _on_connect(self, *args: Any, **kwargs: Any) -> None:
+        self._admitted = False
+        super()._on_connect(*args, **kwargs)
+
+    def _on_disconnect(self, *args: Any, **kwargs: Any) -> None:
+        self._admitted = False
+        super()._on_disconnect(*args, **kwargs)
 
     def _on_message(self, client: Any, userdata: Any, msg: Any) -> None:
         """Keep why the printer refused this client; pycentauri takes any reply as yes."""
         own = f"elegoo/{self._serial_number}/{self._request_id_prefix}"
         if msg.topic == f"{own}/register_response":
             self.registration_refusal = _registration_refusal(msg.payload)
+            self._admitted = self.registration_refusal is None
         super()._on_message(client, userdata, msg)
+
+    def _resolve_request(self, req_id: int, result: dict[str, Any]) -> None:
+        self._heard.now()
+        self._answers += 1
+        super()._resolve_request(req_id, result)
 
     def _fill_total_layer(self, payload: dict[str, Any]) -> None:
         """Preserve native measurements on this frame and skip the file-list lookup."""
@@ -467,6 +535,7 @@ class _Carbon2Printer(CC2Printer):
 
     def _apply_push(self, result: dict[str, Any]) -> None:
         """Hold a stop until the printer says why, or for a moment if it never does."""
+        self._heard.now()
         job = result.get("print_status")
         if self._unexplained and isinstance(job, Mapping) and "state" in job:
             self._release_stop({"state": job["state"]})
@@ -492,6 +561,7 @@ class _Carbon2Printer(CC2Printer):
 
     def _merge_push(self, result: dict[str, Any]) -> None:
         """Expire the previous job's readings before pycentauri merges the delta."""
+        self.pushed_canvas = result.get("canvas_info", self.pushed_canvas)
         if self._last_full_result is not None and self._latest_status is not None:
             previous = self._last_full_result.get("print_status")
             active = (
@@ -512,6 +582,36 @@ class _Carbon2Printer(CC2Printer):
                     ):
                         previous.pop(key, None)
         super()._apply_push(result)
+
+
+class _BorrowedCarbon2(_Carbon2Printer):
+    """The questions and commands of a client that has no connection of its own.
+
+    A question given up without an answer counts against the connection, unless it was
+    given up too soon to tell. An answer about the status stays here. Merged into what the lender follows, it
+    could show a print as over before the push that says why it ended.
+    """
+
+    def __init__(self, lender: _Carbon2Printer, *, enable_control: bool) -> None:
+        super().__init__(
+            lender.host,
+            enable_control=enable_control,
+            serial_number=lender._serial_number,
+            mainboard_id=lender.mainboard_id,
+        )
+        self._lender = lender
+
+    async def _cc2_request(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        before, asked = self._lender._answers, time.monotonic()
+        try:
+            return await self._lender._cc2_request(*args, **kwargs)
+        except RequestTimeoutError:
+            self._lender._silent_after = before
+            raise
+        except asyncio.CancelledError:
+            if time.monotonic() - asked >= _CARBON_2_STATUS_S:
+                self._lender._silent_after = before
+            raise
 
 
 class _CentauriConnection(Protocol):
@@ -540,6 +640,14 @@ Connector = Callable[[bool], Awaitable[_CentauriConnection]]
 AsyncAction = Callable[..., Awaitable[Any]]
 
 
+@contextmanager
+def _transport_errors() -> Generator[None]:
+    try:
+        yield
+    except (PrinterError, *_CONNECTION_LOST) as exc:
+        raise ElegooCentauriError(str(exc)) from exc
+
+
 async def _call_supported_kwargs(action: AsyncAction, *args: Any, **kwargs: Any) -> Any:
     """Call across the supported pycentauri range without guessing its version."""
 
@@ -553,6 +661,39 @@ async def _call_supported_kwargs(action: AsyncAction, *args: Any, **kwargs: Any)
         accepted = {parameter.name for parameter in parameters}
         kwargs = {key: value for key, value in kwargs.items() if key in accepted}
     return await action(*args, **kwargs)
+
+
+async def _carbon_2_answer(
+    connection: _CentauriConnection, command: Awaitable[Any]
+) -> Any:
+    """Wait for the answer to a command for as long as the printer acts on it.
+
+    A Carbon 2 answers when it has moved and heated, which takes over a minute, and
+    pycentauri waits 90 seconds for that. The status names the step meanwhile. A
+    printer at rest, or one that does not answer for its status either, has no
+    answer left to give.
+    """
+    answer = asyncio.ensure_future(command)
+    try:
+        await asyncio.wait({answer}, timeout=_CARBON_2_ANSWER_S)
+        acting = True
+        while acting and not answer.done():
+            acting = await _is_acting(connection)
+            await asyncio.wait({answer}, timeout=_CARBON_2_LATE_ANSWER_S)
+        if not answer.done():
+            raise TimeoutError
+        return await answer
+    finally:
+        answer.cancel()
+
+
+async def _is_acting(connection: _CentauriConnection) -> bool:
+    try:
+        async with asyncio.timeout(_CARBON_2_STATUS_S):
+            status = await _validated_status(connection.status())
+    except (ElegooCentauriError, PrinterError, *_CONNECTION_LOST):
+        return False
+    return getattr(status, "print_status", None) not in _AT_REST
 
 
 class ElegooCentauriClient:
@@ -575,6 +716,11 @@ class ElegooCentauriClient:
         self._connector = connector or self._connect
         self._live_connector = connector or self._connect_live
         self._logger = logger or logging.getLogger(__name__)
+        self._shared = SharedConnection()
+
+    def share(self, connection: SharedConnection) -> None:
+        """Lend or borrow the live connection together with other clients of this printer."""
+        self._shared = connection
 
     async def _connect_live(self, enable_control: bool) -> _CentauriConnection:
         """A connection kept open to follow the printer."""
@@ -606,7 +752,7 @@ class ElegooCentauriClient:
                 )
                 await self._require_registration(connection)
                 return cast(_CentauriConnection, connection)
-            connect = cast(AsyncAction, Printer.connect)
+            connect = cast(AsyncAction, CarbonPrinter.connect)
             return cast(
                 _CentauriConnection,
                 await _call_supported_kwargs(
@@ -658,15 +804,54 @@ class ElegooCentauriClient:
     ) -> Any:
         connection = await self._connector(enable_control)
         try:
-            return await action(connection)
-        except ElegooCentauriError:
-            raise
-        except PrinterError as exc:
-            raise ElegooCentauriError(str(exc)) from exc
-        except _CONNECTION_LOST as exc:
-            raise ElegooCentauriError(str(exc)) from exc
+            with _transport_errors():
+                return await action(connection)
         finally:
             await self._close_quietly(connection)
+
+    async def _question(
+        self, action: Callable[[_CentauriConnection], Awaitable[Any]]
+    ) -> Any:
+        """Ask over the live connection, or over a new one while there is none."""
+        try:
+            with _transport_errors():
+                return await self._shared.use(False, action)
+        except NotLent:
+            return await self._with_connection(False, action)
+
+    async def _control(
+        self, action: Callable[[_CentauriConnection], Awaitable[Any]]
+    ) -> dict[str, Any]:
+        """Send one command, over the live connection while there is one.
+
+        It is sent once. Only :class:`NotLent` proves that nothing left, so nothing
+        else is tried again over a new connection. A Carbon 2 that names an error
+        refused the command. Any other failure once it is on its way leaves the
+        outcome open, and so does a reply of the Carbon whose ``Ack`` is not the 0
+        that means success.
+        """
+        carbon_2 = self.model == "elegoo_centauri_carbon_2"
+
+        async def send(connection: _CentauriConnection) -> None:
+            await connection.wait_for_mainboard()
+            command = action(connection)
+            try:
+                reply = await (
+                    _carbon_2_answer(connection, command) if carbon_2 else command
+                )
+            except Exception as exc:
+                if _cc2_refusal(exc) is not None:
+                    raise
+                raise _CommandUnconfirmed() from exc
+            if not carbon_2 and _ack(reply) != 0:
+                raise _CommandUnconfirmed()
+
+        try:
+            with _transport_errors():
+                await self._shared.use(True, send)
+        except NotLent:
+            await self._with_connection(True, send)
+        return {"ok": True}
 
     async def info(self) -> dict[str, Any]:
         return {
@@ -691,7 +876,7 @@ class ElegooCentauriClient:
             status = await _validated_status(connection.status())
             return self.normalize_status(status, connection=connection)
 
-        return {"result": {"status": await self._with_connection(False, read)}}
+        return {"result": {"status": await self._question(read)}}
 
     async def query_snapshot(self) -> PrinterSnapshot:
         return PrinterSnapshot.from_legacy_payload(await self.query_status())
@@ -771,7 +956,7 @@ class ElegooCentauriClient:
                 return await self._cc2_history(connection)
             return await self._cc1_history(connection)
 
-        runs = await self._with_connection(False, read)
+        runs = await self._question(read)
         runs = sorted(
             (run for run in runs if since is None or run.started_at > since),
             key=lambda run: run.started_at,
@@ -888,7 +1073,7 @@ class ElegooCentauriClient:
                 if refusal is not None:
                     raise
                 raise _StartOutcomeUnknown() from exc
-            ack = _start_ack(reply)
+            ack = _ack(reply)
             if not carbon_2 and ack == _CARBON_FILE_NOT_FOUND:
                 raise _FileNotVisible()
             if ack != 0:
@@ -898,16 +1083,13 @@ class ElegooCentauriClient:
         return {"ok": True}
 
     async def pause(self) -> dict[str, Any]:
-        await self._with_connection(True, lambda connection: connection.pause())
-        return {"ok": True}
+        return await self._control(lambda connection: connection.pause())
 
     async def resume(self) -> dict[str, Any]:
-        await self._with_connection(True, lambda connection: connection.resume())
-        return {"ok": True}
+        return await self._control(lambda connection: connection.resume())
 
     async def cancel(self) -> dict[str, Any]:
-        await self._with_connection(True, lambda connection: connection.stop())
-        return {"ok": True}
+        return await self._control(lambda connection: connection.stop())
 
     async def run_gcode(self, script: str) -> dict[str, Any]:
         del script
@@ -929,26 +1111,45 @@ class ElegooCentauriClient:
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None:
+        """Follow the printer over one connection, lent to the other clients of it."""
         connection = await self._live_connector(False)
+        lending = (
+            self._shared.lend(connection)
+            if isinstance(connection, (CarbonPrinter, _Carbon2Printer))
+            else nullcontext()
+        )
+        canvas = CanvasWatch(
+            connection,
+            asyncio.get_running_loop().time,
+            carbon_2=isinstance(connection, _Carbon2Printer),
+        )
+        question: asyncio.Task[None] | None = None
         try:
-            updates = aiter(connection.watch())
-            while stop_event is None or not stop_event.is_set():
-                try:
-                    async with asyncio.timeout(_STATUS_UPDATE_TIMEOUT):
-                        status = await _validated_status(anext(updates))
-                except StopAsyncIteration:
-                    return
-                except TimeoutError as exc:
-                    # The CC2 watch can keep retrying internally after the broker drops.
-                    raise ElegooCentauriError(
-                        "Centauri status stream timed out"
-                    ) from exc
-                await on_status(self.normalize_status(status, connection=connection))
-        except PrinterError as exc:
-            raise ElegooCentauriError(str(exc)) from exc
-        except _CONNECTION_LOST as exc:
-            raise ElegooCentauriError(str(exc)) from exc
+            with _transport_errors(), lending:
+                updates = aiter(connection.watch())
+                while stop_event is None or not stop_event.is_set():
+                    try:
+                        async with asyncio.timeout(_STATUS_UPDATE_TIMEOUT):
+                            status = await _validated_status(anext(updates))
+                    except StopAsyncIteration:
+                        return
+                    except TimeoutError as exc:
+                        # The CC2 watch can keep retrying internally after the broker drops.
+                        raise ElegooCentauriError(
+                            "Centauri status stream timed out"
+                        ) from exc
+                    await on_status(
+                        self.normalize_status(status, connection=connection)
+                        | canvas.status(status)
+                    )
+                    if question is None or question.done():
+                        if question is not None:
+                            question.result()
+                        question = asyncio.create_task(canvas.ask())
         finally:
+            if question is not None:
+                question.cancel()
+                await asyncio.gather(question, return_exceptions=True)
             await self._close_quietly(connection)
 
     async def subscribe_snapshots(

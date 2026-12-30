@@ -24,7 +24,7 @@ export function usePrinterWork(
     activeState,
     hasActivePrint: activeState !== null || own.some((job) => ON_THE_PRINTER.includes(job.state)),
     running: activeState
-      ? identifyRunningPrint(printerId, snapshot.print_stats?.filename, jobs, inventory)
+      ? identifyRunningPrint(printerId, snapshot.print_stats, jobs, inventory)
       : null,
     last: own.find((job) => job.finished_at !== null),
     next: own

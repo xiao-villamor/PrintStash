@@ -1393,6 +1393,7 @@ def list_jobs(
             ],
             **j.model_dump(
                 exclude={
+                    "progress",
                     "artifact_capture_error_code",
                     *(() if current_user.is_superuser else ("production_cost",)),
                     "artifact_capture_error_message",

@@ -29,6 +29,7 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     failure_category: null,
     material_type: null,
     error: null,
+    fault: null,
     filament_used_g: null,
     actual_duration_s: null,
     filament_cost: null,

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  CircleHelp,
   CirclePause,
   CirclePlay,
   Clock,
@@ -53,6 +54,7 @@ import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { Link } from "@/lib/link";
 import { useSearchParams } from "@/lib/navigation";
 import { isArchivedPrintArtifact } from "@/lib/print-job-reproducibility";
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { PrinterFileRead, PrinterRead, PrintJobRead, PrintJobState } from "@/types";
 import "./printer-file-history.css";
 
@@ -91,10 +93,14 @@ const outcomeIcons = {
 } as const satisfies Record<PrintJobState, LucideIcon>;
 
 function JobOutcome({ job }: { job: PrintJobRead }) {
+  const unknown = hasUnknownOutcome(job);
   return (
     <span className="inline-flex flex-col items-start gap-1">
-      <StatePill icon={outcomeIcons[job.state]} destructive={job.state === "failed"}>
-        {uiText(outcomeLabels[job.state])}
+      <StatePill
+        icon={unknown ? CircleHelp : outcomeIcons[job.state]}
+        destructive={job.state === "failed" && !unknown}
+      >
+        {uiText(unknown ? "Print outcome unknown" : outcomeLabels[job.state])}
       </StatePill>
       {job.state === "completed" && job.started_at == null && (
         <span className="text-xs text-muted-foreground">{uiText("No print start recorded")}</span>

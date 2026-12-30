@@ -7,6 +7,7 @@ import { PrintJobSpools } from "@/components/print-job-spools";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { useObservedText } from "@/features/printers/observed/text";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { formatCost, timeAgo } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -58,6 +59,7 @@ export function PrintDetailDialog({
   onOpenRevision?: () => void;
 }) {
   useUiLocale();
+  const observed = useObservedText();
   const printer = usePrinters().data?.find((candidate) => candidate.id === job.printer_id);
   return (
     <Modal
@@ -89,7 +91,12 @@ export function PrintDetailDialog({
       }
     >
       <div className="flex flex-col gap-4 text-sm wrap-anywhere">
-        {job.error && <p className="text-error">{printJobErrorText(job, job.error)}</p>}
+        {job.error && (
+          <p className="text-error">
+            {printJobErrorText(job, job.error, observed)}{" "}
+            {job.fault && <span className="font-mono text-xs">{job.fault.code}</span>}
+          </p>
+        )}
         <PrintPhoto
           photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
           className="w-40"

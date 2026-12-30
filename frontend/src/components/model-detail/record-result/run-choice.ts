@@ -1,3 +1,4 @@
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { ModelPrintJobRead, PrintJobState } from "@/types";
 
 import { jobInstant } from "../presentation";
@@ -21,11 +22,13 @@ export function recordedRuns(jobs: readonly ModelPrintJobRead[], fileId: number 
 
 /**
  * What the dialog starts from: the one print still without an answer, if there is only one.
- * A failed print already says how it came out, so it waits for nobody.
+ * A failed print already says how it came out, so it waits for nobody, unless nobody saw it end.
  */
 export function defaultRunChoice(runs: readonly ModelPrintJobRead[]): RunChoice | null {
   const answerable = runs.filter((run) => run.can_review);
   if (answerable.length === 0) return "unlisted";
-  const unanswered = answerable.filter((run) => !run.review && run.state !== "failed");
+  const unanswered = answerable.filter(
+    (run) => !run.review && (run.state !== "failed" || hasUnknownOutcome(run)),
+  );
   return unanswered.length === 1 ? unanswered[0].id : null;
 }

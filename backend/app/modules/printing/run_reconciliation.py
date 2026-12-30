@@ -12,7 +12,7 @@ import math
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from printstash_core.printers.models import (
     telemetry_counter,
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     DispatchResolution,
     NotificationEventType,
@@ -44,8 +44,8 @@ from app.db.session import SessionFactory
 from app.db.transactions import begin_write
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
-from app.modules.notifications import notifications
 from app.modules.printing import (
+    attempt_shares,
     dispatch_leases,
     estimated_consumption,
     failure_categories,
@@ -55,13 +55,16 @@ from app.modules.printing import (
     history_sync,
     interrupted_runs,
     needs_you,
+    print_notices,
     print_results,
     production_attempts,
     production_costing,
+    prusalink_endings,
     run_continuity,
     run_matching,
     spool_consumption,
 )
+from app.modules.printing.attempt_shares import Counter
 from app.modules.printing.costing import job_metadata
 from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.expenses import jobs as settlement_jobs
@@ -93,6 +96,7 @@ from .unattributed import ensure_unattributed_artifact
 logger = get_logger("app.modules.printing.printer_hub")
 
 _JOBS_READ_AT_ONCE = 50
+_COUNTERS_SETTLE = timedelta(minutes=1)
 PAUSE_TAKES_EFFECT_S = 120.0
 
 _JOB_STATES = {
@@ -109,6 +113,7 @@ _FINISHED_JOB_STATES = (
     PrintJobState.CANCELLED,
     PrintJobState.FAILED,
 )
+_NAMELESS_ENDS = ("complete", "cancelled", "error")
 _EXTERNAL_RUN_STATES = ("printing", "paused", "complete", "cancelled", "error")
 
 _TERMINAL_EVENT: dict[PrintJobState, NotificationEventType] = {
@@ -198,20 +203,27 @@ def reconcile_run(
         begin_write(session, immediate=True)
         production_attempts.lock_printer(session, printer_id)
         if ms_state in NO_ACTIVE_JOB_STATES:
-            if _stage_disappeared_jobs(session, printer_id):
-                wake_dispatch_after_commit(session)
-                session.commit()
-            memory.active_jobs.pop(printer_id, None)
+            _end_disappeared_jobs(session, memory, printer_id)
             return None
         watched = None
         if not filename:
-            watched = _watched_terminal_job(
-                session, memory, printer_id, ms_state, print_stats
-            )
+            first_report = print_stats.get("_first_report")
+            if ms_state in _NAMELESS_ENDS and isinstance(
+                first_report, prusalink_endings.FirstReport
+            ):
+                watched = prusalink_endings.job_ended_in_gap(
+                    session, printer_id, first_report
+                )
+                if watched is None:
+                    _end_disappeared_jobs(session, memory, printer_id)
+            else:
+                watched = _watched_terminal_job(
+                    session, memory, printer_id, ms_state, print_stats
+                )
             if watched is None:
                 return None
             filename = watched.remote_filename
-            if ms_state == "cancelled":
+            if ms_state != "complete":
                 progress = watched.progress
         printer = session.get(Printer, printer_id)
         report = RunReport.from_print_stats(
@@ -387,9 +399,19 @@ def _reconcile_report(
                 case run_continuity.Resumption.NOT_SHOWN_YET:
                     return None
                 case run_continuity.Resumption.SAME_PRINT:
-                    job = _reopen(session, interrupted)
+                    job = _reopen(session, interrupted, report)
                 case run_continuity.Resumption.ANOTHER_PRINT:
                     pass
+    if (
+        job is not None
+        and job.state is PrintJobState.PRINTING
+        and report.bambu
+        and report.active
+        and report.printer_id not in memory.last_writes
+    ):
+        production_costing.leave_out(
+            job, run_continuity.stood_still(job, report, job.updated_at)
+        )
     if job is None:
         if report.state not in _EXTERNAL_RUN_STATES:
             return None
@@ -422,12 +444,15 @@ def _reconcile_report(
     return reconciled
 
 
-def _reopen(session: Session, vanished: PrintJob) -> PrintJob:
+def _reopen(session: Session, vanished: PrintJob, report: RunReport) -> PrintJob:
     """Take back the end of a print its printer goes on with."""
     assert vanished.id is not None
     job = production_attempts.lock_job(session, vanished.id)
     assert job is not None
+    stopped = run_continuity.stood_still(job, report, production_costing.last_seen(job))
+    production_costing.leave_out(job, stopped)
     job.finished_at = None
+    job.actual_duration_s = None
     job.error = None
     production_costing.restore_launch_cost(job)
     session.exec(
@@ -717,7 +742,7 @@ def _watched_terminal_job(
     print_stats: dict[str, object],
 ) -> PrintJob | None:
     """The watched job an outcome without a filename or an identity is about."""
-    if ms_state not in ("complete", "cancelled"):
+    if ms_state not in _NAMELESS_ENDS:
         return None
     job_id = memory.watched_job_id(printer_id)
     if job_id is None or bambu_identity(print_stats):
@@ -787,6 +812,13 @@ def _withdraw_provisional_start(
     )
 
 
+def _end_disappeared_jobs(session: Session, memory: RunMemory, printer_id: int) -> None:
+    if _stage_disappeared_jobs(session, printer_id):
+        wake_dispatch_after_commit(session)
+        session.commit()
+    memory.active_jobs.pop(printer_id, None)
+
+
 def _stage_disappeared_jobs(
     session: Session, printer_id: int, *, superseded: bool = False
 ) -> bool:
@@ -813,6 +845,8 @@ def _stage_disappeared_jobs(
         PRINT_JOB.enter(job, PrintJobState.FAILED)
         job.error = PROVIDER_JOB_DISAPPEARED
         job.finished_at = now
+        if printer is not None and printer.provider is PrinterProvider.BAMBU_LAN:
+            production_costing.remember_last_seen(job)
         job.updated_at = now
         production_costing.finish_job_cost(job)
         production_attempts.record(
@@ -828,12 +862,7 @@ def _stage_disappeared_jobs(
         dispatch_leases.release(session, job.id)
         if monitored and job.source == "external":
             continue
-        notifications.enqueue_for_event(
-            session,
-            NotificationEventType.PRINT_FAILED,
-            printer_id=printer_id,
-            job=job,
-        )
+        print_notices.tell(session, NotificationEventType.PRINT_FAILED, job)
     return True
 
 
@@ -881,7 +910,8 @@ def _apply_report(
     if new_state in _FINISHED_JOB_STATES:
         dispatch_leases.lock_stock_settlement(session, [job])
     reached = feed_changes.RunPosition.of(job)
-    changed = _fill_reported_fields(job, print_stats)
+    changed = session.is_modified(job)
+    changed |= _fill_reported_fields(job, print_stats)
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
     changed |= capture is not None
@@ -897,6 +927,14 @@ def _apply_report(
         job.finished_at = utcnow()
         if new_state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
+    if report.moonraker and _began_just_now(job):
+        changed |= attempt_shares.follow_restored_length(
+            attempt_shares.before_current(session, [job.id]).get(job.id, []),
+            {
+                Counter.DURATION: report.total_duration,
+                Counter.FILAMENT: report.filament_used_mm,
+            },
+        )
     if just_finished or (
         job.production_rates is not None
         and (pending_start is None or job.provider_started_at is not None)
@@ -1082,6 +1120,8 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
         and not 0 < progress < 1
     ):
         progress = job.progress
+    if new_state is PrintJobState.COMPLETED:
+        progress = 1.0
     if abs(progress - job.progress) > 1e-3:
         job.progress = progress
         changed = True
@@ -1089,6 +1129,14 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
         job.started_at = utcnow()
         changed = True
     return changed
+
+
+def _began_just_now(job: PrintJob) -> bool:
+    """Whether a printer may still be restoring its counters after a power cut."""
+    return (
+        job.started_at is not None
+        and ensure_utc(utcnow()) - ensure_utc(job.started_at) < _COUNTERS_SETTLE
+    )
 
 
 def _capture_job_measurements(
@@ -1105,14 +1153,23 @@ def _capture_job_measurements(
     sample = print_stats.get("filament_used")
     used_mm = reported_float(sample) if not isinstance(sample, bool) else None
     changed = False
+    assert job.id is not None
+    earlier = (
+        attempt_shares.before_current(session, [job.id]).get(job.id, [])
+        if provider is PrinterProvider.MOONRAKER
+        else []
+    )
     if duration is not None:
-        seconds = int(duration)
+        seconds = int(
+            attempt_shares.whole_print(earlier, Counter.DURATION, int(duration))
+        )
         if preserve_started_measurements and job.actual_duration_s is not None:
             seconds = max(seconds, job.actual_duration_s)
         if seconds != job.actual_duration_s:
             job.actual_duration_s = seconds
             changed = True
     if used_mm is not None and math.isfinite(used_mm) and used_mm >= 0:
+        used_mm = attempt_shares.whole_print(earlier, Counter.FILAMENT, used_mm)
         if preserve_started_measurements and job.filament_used_mm is not None:
             used_mm = max(used_mm, job.filament_used_mm)
         if used_mm != job.filament_used_mm:
@@ -1209,11 +1266,10 @@ def _record_change(
         history_sync.request(session, printer)
     event_type = _TERMINAL_EVENT.get(new_state)
     if event_type is not None:
-        notifications.enqueue_for_event(
+        print_notices.tell(
             session,
             event_type,
-            printer_id=job.printer_id,
-            job=job,
+            job,
             photo_owed=watched_live and finish_photos.request(session, job, printer),
         )
     if (

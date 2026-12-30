@@ -2529,6 +2529,28 @@ describe("PrinterDetailPage", () => {
     });
 
     it.each([
+      { provider: "bambu_lan", active: [], badge: "ready" },
+      {
+        provider: "bambu_lan",
+        active: [{ code: "0700_8011", severity: null, part: "ams", cause: null }],
+        badge: "error",
+      },
+      { provider: "moonraker", active: [], badge: "error" },
+    ] as const)(
+      "shows a $provider error with the faults $active as $badge",
+      async ({ provider, active, badge }) => {
+        renderPrinter({ printer: aPrinter({ id: 4, provider }) });
+
+        await pushSnapshot({
+          print_stats: { state: "error" },
+          faults: { active, maintenance: [] },
+        });
+
+        expect(printerHeading().getByText(badge)).toBeVisible();
+      },
+    );
+
+    it.each([
       { state: "ready", badge: "ready" },
       { state: "error", badge: "error" },
       { state: "shutdown", badge: "offline" },
@@ -2643,7 +2665,7 @@ describe("PrinterDetailPage", () => {
 
     it("bounds history refreshes while printing continues", async () => {
       const app = renderPrinter();
-      const clock = vi.spyOn(Date, "now").mockReturnValue(100000);
+      const clock = vi.spyOn(performance, "now").mockReturnValue(100000);
       try {
         await pushSnapshot(PRINTING);
         await waitFor(() => expect(app.client.isFetching()).toBe(0));
@@ -2657,6 +2679,25 @@ describe("PrinterDetailPage", () => {
         await waitFor(() => expect(reads()).toHaveLength(initial + 1));
       } finally {
         clock.mockRestore();
+      }
+    });
+
+    it("keeps refreshing history after the clock is set back", async () => {
+      const app = renderPrinter();
+      const wall = vi.spyOn(Date, "now").mockReturnValue(7_200_000);
+      const elapsed = vi.spyOn(performance, "now").mockReturnValue(100_000);
+      try {
+        await pushSnapshot(PRINTING);
+        await waitFor(() => expect(app.client.isFetching()).toBe(0));
+        const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+        const initial = reads().length;
+        wall.mockReturnValue(2_000);
+        elapsed.mockReturnValue(102_000);
+        await pushUpdate(PRINTING);
+        await waitFor(() => expect(reads()).toHaveLength(initial + 1));
+      } finally {
+        wall.mockRestore();
+        elapsed.mockRestore();
       }
     });
 
@@ -2799,6 +2840,34 @@ describe("PrinterDetailPage", () => {
 
       await pushUpdate({ print_stats: { state: "printing", filename: "next.gcode" } });
       expect(current.queryByRole("group", { name: "Did it come out well?" })).toBeNull();
+    });
+
+    it.each([
+      { given: { external_subtask_id: "812" }, title: "Benchy, 0.2 mm" },
+      { given: { external_task_id: "440" }, title: "Benchy, 0.2 mm" },
+      { given: { external_subtask_id: "999" }, title: "plate_1.gcode" },
+      { given: { external_subtask_id: "0" }, title: "plate_1.gcode" },
+    ])("titles a print reported as plate_1.gcode with $given", async ({ given, title }) => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/jobs": json([
+            aPrintJob({
+              printer_id: 4,
+              state: "printing",
+              remote_filename: "benchy-0a1b2c3d.gcode.3mf",
+              display_name: "Benchy, 0.2 mm",
+              external_task_id: "440",
+              external_subtask_id: given.external_subtask_id === "0" ? "0" : "812",
+            }),
+          ]),
+        },
+      });
+      await pushSnapshot({
+        print_stats: { state: "printing", filename: "plate_1.gcode", ...given },
+      });
+
+      const current = within(await screen.findByRole("region", { name: "Current job" }));
+      expect(await current.findByText(title)).toBeVisible();
     });
 
     it("uses a different file reported by the printer instead of the managed filename", async () => {

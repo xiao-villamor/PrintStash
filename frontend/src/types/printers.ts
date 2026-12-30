@@ -572,6 +572,8 @@ export interface PrinterSnapshot {
     total_duration?: number;
     remaining_minutes?: number | null;
     external_display_name?: string | null;
+    external_task_id?: string | null;
+    external_subtask_id?: string | null;
     external_nozzle_diameter?: number | null;
     external_plate_index?: number | null;
     external_current_layer?: number | null;
@@ -770,7 +772,8 @@ export type MaterialSource =
   | "snapmaker_u1"
   | "happy_hare"
   | "moonraker_lanes"
-  | "flashforge_station";
+  | "flashforge_station"
+  | "elegoo_canvas";
 
 /** What a slot's state rests on. Mirrors the backend enum. */
 export type MaterialPresenceBasis = "sensor" | "tag" | "declared" | "unknown";

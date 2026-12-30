@@ -20,6 +20,14 @@ from .contracts import (
     PrinterNeed,
     RenderError,
 )
+from .print_details import (
+    UNSEEN_END,
+    ended_unseen,
+    fault_words,
+    file_name,
+    happened_lines,
+    reason_lines,
+)
 
 # Kept configurable so consumers and contract tests can route Telegram traffic
 # through an egress proxy or fake Bot API.
@@ -56,6 +64,7 @@ _EVENT_COLORS: dict[NotificationEventType, int] = {
     NotificationEventType.PRINTER_OFFLINE: 0x95A5A6,
     NotificationEventType.PRINTER_NEEDS_YOU: 0xF39C12,
 }
+_UNSEEN_COLOR = 0xF39C12
 _NEEDS: dict[PrinterNeed, str] = {
     PrinterNeed.PAUSED: "Print paused",
     PrinterNeed.RELEASE_BED: "Clear the bed and release it",
@@ -91,6 +100,8 @@ def _event_type(context: NotificationContext) -> NotificationEventType:
 
 
 def _event_emoji(context: NotificationContext) -> str:
+    if ended_unseen(context):
+        return "⚠️"
     return _EVENT_EMOJI.get(_event_type(context), "🔔")
 
 
@@ -104,6 +115,8 @@ def _http_link(context: NotificationContext, key: str) -> str | None:
 
 def event_label(context: NotificationContext) -> str:
     """Return the human-facing label for the context's event type."""
+    if ended_unseen(context):
+        return UNSEEN_END
     return cast(
         str,
         _EVENT_LABELS.get(_event_type(context), context.get("event", "Event")),
@@ -124,9 +137,7 @@ def _fmt_duration(seconds: int | None) -> str | None:
 
 def _need(context: NotificationContext) -> list[str]:
     need = PrinterNeed(context["need"])
-    code = context.get("fault_code")
-    reasons = [context.get("cause"), f"printer error {code}" if code else None]
-    detail = ", ".join(reason for reason in reasons if reason)
+    detail = fault_words(context)
     lines = [f"What it needs: {_NEEDS[need]}{f' ({detail})' if detail else ''}"]
     if context.get("waiting"):
         lines.append(f"Prints waiting: {context['waiting']}")
@@ -165,21 +176,20 @@ def summary_lines(context: NotificationContext) -> list[str]:
         ]
     if context.get("event") == NotificationEventType.PRINTER_NEEDS_YOU.value:
         lines.extend(_need(context))
+    lines.extend(happened_lines(context))
     printer = context.get("printer_name") or context.get("printer_id")
     if printer:
         lines.append(f"Printer: {printer}")
     if context.get("model_name"):
         lines.append(f"Model: {context['model_name']}")
-    if context.get("filename"):
-        lines.append(f"File: {context['filename']}")
+    if name := file_name(context):
+        lines.append(f"File: {name}")
     duration = _fmt_duration(context.get("duration_s"))
     if duration:
         lines.append(f"Duration: {duration}")
     if context.get("filament_used_g"):
         lines.append(f"Filament: {round(float(context['filament_used_g']), 1)} g")
-    if context.get("error"):
-        lines.append(f"Error: {context['error']}")
-    return lines
+    return [*lines, *reason_lines(context)]
 
 
 def _title(context: NotificationContext) -> str:
@@ -234,7 +244,11 @@ def render_discord(
     ]
     embed: dict[str, Any] = {
         "title": f"{_event_emoji(context)} {_title(context)}",
-        "color": _EVENT_COLORS.get(event_type, 0x95A5A6),
+        "color": (
+            _UNSEEN_COLOR
+            if ended_unseen(context)
+            else _EVENT_COLORS.get(event_type, 0x95A5A6)
+        ),
         "footer": {"text": "PrintStash"},
     }
     model_url = _http_link(context, "model_url")
@@ -327,6 +341,8 @@ def render_ntfy(
     topic = _require(config, "topic", "ntfy")
     server = (config.get("server_url") or "https://ntfy.sh").rstrip("/")
     priority, tags = _EVENT_NTFY.get(_event_type(context), ("default", "bell"))
+    if ended_unseen(context):
+        tags = "warning"
     headers = {
         "Title": _header_safe(_title(context)),
         "Priority": priority,

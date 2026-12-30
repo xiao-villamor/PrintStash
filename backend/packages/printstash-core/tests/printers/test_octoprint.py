@@ -72,7 +72,7 @@ PRINTING_ENVELOPE = {
             "print_stats": {
                 "state": "printing",
                 "filename": "cube.gcode",
-                "message": "Printing",
+                "message": "",
                 "print_duration": 120,
                 "remaining_minutes": None,
             },
@@ -1261,7 +1261,49 @@ class TestStatusStateMapping:
 
         snapshot = await _client(handler).query_snapshot()
 
-        assert (snapshot.state, snapshot.print.message or None) == (expected, text)
+        assert snapshot.state == expected
+
+    @pytest.mark.parametrize(
+        ("text", "flags", "message"),
+        [
+            pytest.param("Printing", {"printing": True}, "", id="printing"),
+            pytest.param("Operational", {"operational": True}, "", id="ready"),
+            pytest.param("Error", {"error": True}, "", id="error-without-a-reason"),
+            pytest.param(
+                "Error: Heating failed",
+                {"error": True},
+                "Error: Heating failed",
+                id="firmware-error",
+            ),
+            pytest.param(
+                "Offline after error",
+                {"error": True, "closedOrError": True},
+                "Offline after error",
+                id="cable-pulled",
+            ),
+            pytest.param("Connecting", {}, "Connecting", id="connecting"),
+        ],
+    )
+    def test_gives_a_message_only_for_a_printer_that_stopped(
+        self, text: str, flags: dict[str, bool], message: str
+    ) -> None:
+        """OctoPrint always names the state, which says nothing about a failure."""
+        state = {"text": text, "flags": {"operational": bool(flags), **flags}}
+
+        status = OctoPrintClient._push_status({"state": state})
+
+        assert status["print_stats"]["message"] == message
+
+    def test_a_failed_print_forgets_the_text_before_it(self) -> None:
+        status = OctoPrintClient._event_status(
+            {"type": "PrintFailed", "payload": {"path": "a.gcode", "reason": "error"}}
+        )
+
+        assert status is not None
+        assert (status["print_stats"]["state"], status["print_stats"]["message"]) == (
+            "error",
+            "",
+        )
 
     def test_a_cable_pulled_by_push_is_no_firmware_error(self) -> None:
         flags = {"error": True, "closedOrError": True, "operational": False}

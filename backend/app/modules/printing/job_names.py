@@ -7,7 +7,7 @@ file behind it, and by the printer's name only when no file is known.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import PurePosixPath
@@ -17,7 +17,12 @@ from sqlmodel import Session, col, select
 
 from app.db.models import CollectionRole, File, FileType, Model, PrintJob, User
 from app.modules.identity import rbac
-from app.modules.printing.revision_names import VaultMarker, delivered_stem
+from app.modules.printing.printer_reports import bambu_identity, reported_text
+from app.modules.printing.revision_names import (
+    VaultMarker,
+    delivered_stem,
+    delivered_suffix,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,14 +68,32 @@ def reported_name(remote_name: str) -> str:
     """A printer's own name for a file, without the marker a delivery adds."""
     if VaultMarker.read(remote_name) is None:
         return remote_name
-    return f"{delivered_stem(remote_name)}{PurePosixPath(remote_name).suffix}"
+    return f"{delivered_stem(remote_name)}{delivered_suffix(remote_name)}"
+
+
+def _bambu_print_name(told: PrintJob | Mapping[str, object]) -> str | None:
+    """What a Bambu printer calls a print; its file can be just ``plate_1.gcode``."""
+
+    def field(name: str) -> str | None:
+        return reported_text(
+            told.get(name) if isinstance(told, Mapping) else getattr(told, name)
+        )
+
+    if not bambu_identity(told) and field("external_gcode_file") is None:
+        return None
+    return field("external_display_name")
+
+
+def running_name(filename: str, print_stats: Mapping[str, object]) -> str:
+    """The name of a print the printer reports and no job explains."""
+    return reported_name(_bambu_print_name(print_stats) or filename)
 
 
 def display_name(job: PrintJob, file: JobFile | None) -> str:
     """The Library name of the file and plate *job* was sent as.
 
     A job without a delivery name of ours, such as one started at the printer,
-    keeps the name the printer gave.
+    keeps the name the printer gave its print, or else its file.
     """
     marker = VaultMarker.read(job.remote_filename)
     if (
@@ -79,10 +102,13 @@ def display_name(job: PrintJob, file: JobFile | None) -> str:
         or file is None
         or file.name is None
     ):
-        return reported_name(job.remote_filename)
+        print_name = _bambu_print_name(job) if marker is None else None
+        return reported_name(print_name or job.remote_filename)
     plate = f"-plate-{job.plate_index}" if job.plate_index is not None else ""
-    suffix = PurePosixPath(job.remote_filename).suffix
-    return f"{PurePosixPath(file.name).stem}{plate}{suffix}"
+    stem, suffix = PurePosixPath(file.name).stem, delivered_suffix(job.remote_filename)
+    if suffix.lower() == ".gcode.3mf" and stem.lower().endswith(".gcode"):
+        stem = PurePosixPath(stem).stem
+    return f"{stem}{plate}{suffix}"
 
 
 def delivers(job: PrintJob, reported: str) -> bool:

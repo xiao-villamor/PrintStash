@@ -106,6 +106,7 @@ const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
   "happy_hare",
   "moonraker_lanes",
   "flashforge_station",
+  "elegoo_canvas",
 ]);
 
 function sourceLabel(slot: MaterialSlotRead): string {

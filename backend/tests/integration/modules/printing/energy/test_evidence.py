@@ -453,6 +453,37 @@ class TestEvidence:
             assert not result.requires_review
             assert result.energy_mwh == 1_000
 
+    def test_nominal_leaves_out_the_time_a_print_stood_still(
+        self, meter: Meter
+    ) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + 60 * MINUTE),
+            production_rates={"power_watts": 100},
+            actual_duration_s=900,
+        )
+        meter.session.commit()
+
+        assert summarize(meter.session, attempt).energy_mwh == 25_000
+
+    def test_the_meter_covers_each_part_of_a_resumed_print(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        parts = [
+            meter.attempt((START, START + 10 * MINUTE), state=PrintJobState.FAILED),
+            meter.attempt((START + 20 * MINUTE, START + 30 * MINUTE), ordinal=2),
+        ]
+        binding = meter.bind()
+        for minute, value in ((0, 0), (10, 5_000), (20, 5_100), (30, 12_100)):
+            meter.reading(binding, START + minute * MINUTE, value)
+        meter.session.commit()
+
+        assert [summarize(meter.session, part).energy_mwh for part in parts] == [
+            5_000,
+            7_000,
+        ]
+
     def test_nominal_uses_only_the_frozen_profile(self, meter: Meter) -> None:
         attempt = meter.attempt(
             (START, START + 15 * MINUTE), production_rates={"power_watts": 100}

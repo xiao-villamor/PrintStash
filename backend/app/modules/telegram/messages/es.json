@@ -1,6 +1,7 @@
 {
   "title.print_completed": "Impresión terminada",
   "title.print_failed": "Impresión fallida",
+  "title.outcome_unknown": "Resultado de impresión desconocido",
   "title.print_cancelled": "Impresión cancelada",
   "title.print_failure_suspected": "La impresión puede estar fallando",
   "title.printer_offline": "Impresora sin conexión",

@@ -69,6 +69,7 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     failure_category: null,
     material_type: "PLA",
     error: null,
+    fault: null,
     filament_used_g: 42,
     actual_duration_s: 3600,
     filament_cost: 1.2,
@@ -178,6 +179,33 @@ describe("PrintHistorySection", () => {
 
     expect(screen.getByText("Druckerfehler 1299")).toBeVisible();
   });
+
+  it.each([
+    [{ code: "0700_8003", part: "ams", cause: null } as const, "The AMS reports a problem."],
+    [
+      { code: "0700_8011", part: "ams", cause: "filament_runout" } as const,
+      "The filament ran out. Load another spool.",
+    ],
+    [{ code: "0C00_8001", part: null, cause: null } as const, "The printer reports a problem."],
+  ])("words the fault %j as the printer page does", async (fault, wording) => {
+    renderHistory({ jobs: [aPrintJob({ state: "failed", error: "50364419", fault })] });
+
+    expect(await screen.findByText(wording.slice(0, -1))).toBeVisible();
+    const print = await openPrint();
+    expect(print.getByText(new RegExp(`^${RegExp.escape(wording)}`))).toBeVisible();
+    expect(print.getByText(fault.code)).toBeVisible();
+    expect(screen.queryByText(/50364419/)).toBeNull();
+  });
+
+  it.each(["provider_job_disappeared", "dispatch_outcome_unknown"])(
+    "does not call a print failed when it ended with %s",
+    (error) => {
+      renderHistory({ jobs: [aPrintJob({ state: "failed", error })] });
+
+      expect(screen.getByText(/^Print outcome unknown on /)).toBeVisible();
+      expect(screen.queryByText(/^Failed/)).toBeNull();
+    },
+  );
 
   it.each([
     { source: "manual" as const, error: "operator_marked_failed" },
@@ -672,6 +700,23 @@ describe("PrintHistorySection", () => {
       await renderAsked({ jobs: [failed, finished] });
 
       expect(prints().getByRole("radio", { name: /PLA Red/ })).toBeChecked();
+    });
+
+    it("asks how a print ended when nobody saw its end", async () => {
+      const user = userEvent.setup();
+      const unseen = aPrintJob({ ...failed, error: "provider_job_disappeared" });
+      const app = await renderAsked({ jobs: [unseen], routes: REVIEWS });
+
+      expect(prints().getByRole("radio", { name: /Voron.*Print outcome unknown/ })).toBeChecked();
+      expect(screen.getByRole("radio", { name: "Failed" })).not.toBeChecked();
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(put(app)).toEqual([
+          { url: "/api/v1/print-jobs/43/review", body: { verdict: "good" } },
+        ]),
+      );
     });
 
     it("shows a print that never started without asking about it", async () => {

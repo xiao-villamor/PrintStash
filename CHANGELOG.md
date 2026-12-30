@@ -26,7 +26,7 @@
 - **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
 - **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
-- **More material stations.** The printer page shows the slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
@@ -72,8 +72,16 @@
   - **Bambu Lab reports.** They take effect in the order the printer sent them, so an older state no longer replaces a newer one.
   - **Klipper.** An emergency stop or heater fault ends the job with Klipper's reason, and nothing starts until Klipper is ready. Restarting Moonraker during a print no longer fails or duplicates the job. A print whose end G-code restarts the firmware is recorded as completed, and one that Moonraker 0.8 lost in a power cut no longer stays open. A print that Creality or Snapmaker firmware resumes after a power cut stays one job.
   - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
+  - **Prusa ends nobody saw.** A print that ends while PrintStash is disconnected keeps its result when the gap is short, and otherwise says that its outcome is unknown instead of failed. An error at the printer ends its print.
+  - **Queue after a failed Bambu print.** The queue goes on, and says when an error at the printer blocks it.
+  - **Notifications.** They use the name the queue shows, explain Bambu Lab and Elegoo error codes, and no longer call a print failed when nobody saw it end. [Webhook fields](docs/notifications.md#webhook-fields)
+  - **Cost of resumed prints.** A Klipper print that goes on after a power cut is charged once in cost reports and cost lots, with the energy of all its parts. A Bambu print is not charged for the hours it stood still.
+  - **Clock changes.** The printer page shows new readings at once after the server's clock is set back.
+  - **Silent Elegoo Centauri.** A command without an answer says that it is unconfirmed instead of asking you to repeat it. On a Carbon 2 at rest this takes about 25 seconds instead of 90.
+  - **Progress, reasons and names.** The queue and the printer page show the same progress. A failed print shows a readable reason or none, and Bambu prints show their name.
   - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
   - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.
+  - **Elegoo Centauri connections.** Pause, resume, cancel, status checks and most history reads use the connection PrintStash already has open, so they work when the printer accepts no more clients. A cancel the printer does not accept no longer closes the job.
   - **Creality LAN and Duet.** A cancelled print stays one job and ends when the printer has stopped. Duet starts are confirmed and running prints can be cancelled.
   - **UltiMaker.** Pause, resume and cancel work. A print that takes a while to stop is no longer recorded twice.
   - **Raise3D.** A start waits, without uploading, until the printer leaves the screen of its last print.

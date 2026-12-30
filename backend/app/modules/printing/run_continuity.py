@@ -9,7 +9,7 @@ the reports show it could not be a new one. ADR 0032 holds the reasons.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import Enum
 
 from app.core.time import ensure_utc
@@ -24,6 +24,10 @@ from app.modules.printing.run_matching import (
 
 _EARLY_LAYERS = 2
 """A new print shows layer 1, or 2 when a report is late."""
+
+_PROGRESS_STEP = 0.01
+_QUIETEST_PROFILE = 2
+"""The quiet speed profile takes twice the time of the normal one."""
 
 
 class Resumption(Enum):
@@ -80,6 +84,20 @@ def resumes(job: PrintJob, report: RunReport) -> Resumption:
     else:
         went_on = report.first_layer >= max(reached - 1, _EARLY_LAYERS + 1)
     return Resumption.SAME_PRINT if went_on else Resumption.ANOTHER_PRINT
+
+
+def stood_still(job: PrintJob, report: RunReport, since: datetime) -> timedelta:
+    """How much of the time since ``since`` this print cannot have printed in.
+
+    The printer tells how far it is and how long that takes. Without both, all
+    of the time may have been printing.
+    """
+    if report.printed_for is None:
+        return timedelta(0)
+    advanced = max(report.progress - job.progress, 0) + _PROGRESS_STEP
+    printing = report.printed_for / report.progress * advanced * _QUIETEST_PROFILE
+    away = ensure_utc(report.observed_at) - ensure_utc(since)
+    return max(away - printing, timedelta(0))
 
 
 def goes_on(job: PrintJob, report: RunReport) -> bool:

@@ -1,18 +1,35 @@
 import { getErrorMessage } from "@/lib/errors";
 import { isMessageKey, uiText } from "@/lib/locale";
+import type { ObservedText } from "@/features/printers/observed/text";
+import { judgedState } from "@/features/printers/outcomes";
+import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { ModelPrintJobRead } from "@/types";
 
 import { PRINT_JOB_PRESENTATION } from "./presentation";
 
+/** How a print ended, or `unknown` while neither the printer nor a person could say. */
+export function knownState(job: ModelPrintJobRead) {
+  return !job.review && hasUnknownOutcome(job) ? "unknown" : judgedState(job);
+}
+
 /** "Failed on Rack 3". */
 export function printTitle(job: ModelPrintJobRead): string {
+  const ended =
+    job.state === "completed" ? uiText("Printed") : PRINT_JOB_PRESENTATION[job.state].label;
   return uiText("modelDetail.printOn", {
-    state: job.state === "completed" ? uiText("Printed") : PRINT_JOB_PRESENTATION[job.state].label,
+    state: knownState(job) === "unknown" ? uiText("Print outcome unknown") : ended,
     printer: job.printer_name,
   });
 }
 
-export function printJobErrorText(job: ModelPrintJobRead, error: string): string {
+/** What went wrong, in the words the printer's own page uses when it named a fault. */
+export function printJobErrorText(
+  job: ModelPrintJobRead,
+  error: string,
+  observed: ObservedText | null,
+): string {
+  if (job.fault)
+    return observed?.(`fault.${job.fault.cause ?? job.fault.part ?? "printer"}`) ?? job.fault.code;
   if (job.source === "manual") return error;
   const key = `printHistory.error.${error}`;
   if (isMessageKey(key)) return uiText(key);

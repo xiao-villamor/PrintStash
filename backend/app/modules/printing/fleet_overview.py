@@ -103,7 +103,11 @@ def _attention_jobs(
         ~and_(
             col(PrintJob.hold_reason).is_(None),
             col(PrintJob.blocked_reason).in_(
-                ("printer_unavailable", "default_printer_unavailable")
+                (
+                    "printer_unavailable",
+                    "default_printer_unavailable",
+                    start_schedule.PRINTER_REPORTS_ERROR,
+                )
             ),
             func.coalesce(printers.c.status.in_(_RUNNING_STATES), false()),
         ),

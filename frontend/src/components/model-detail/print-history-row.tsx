@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 
-import { judgedState, printReviewLabel } from "@/features/printers/outcomes";
+import { useObservedText, type ObservedText } from "@/features/printers/observed/text";
+import { printReviewLabel } from "@/features/printers/outcomes";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatDuration, formatGrams, timeAgo } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -8,16 +9,16 @@ import { uiText } from "@/lib/locale";
 import type { ModelPrintJobRead } from "@/types";
 
 import { jobInstant } from "./presentation";
-import { printJobErrorText, printTitle } from "./print-job-text";
+import { knownState, printJobErrorText, printTitle } from "./print-job-text";
 import { PrintStateDot } from "./print-state-badge";
 
-function endReason(job: ModelPrintJobRead): string | null {
+function endReason(job: ModelPrintJobRead, observed: ObservedText | null): string | null {
   if (job.review) return printReviewLabel(job.review);
   if (job.state !== "failed" && job.state !== "cancelled") return null;
   const category = job.failure_category;
   if (category !== null && category !== "unknown" && category !== "user_cancelled")
     return failureCategoryLabel(category);
-  if (job.error) return printJobErrorText(job, job.error).replace(/[.。]$/, "");
+  if (job.error) return printJobErrorText(job, job.error, observed).replace(/[.。]$/, "");
   return job.state === "failed" ? uiText("Reason not given") : null;
 }
 
@@ -32,7 +33,7 @@ export function PrintHistoryRow({
   onOpen: () => void;
 }) {
   useUiLocale();
-  const reason = endReason(job);
+  const reason = endReason(job, useObservedText());
   const facts = [
     showRevision &&
       job.gcode_revision_number !== null &&
@@ -49,7 +50,7 @@ export function PrintHistoryRow({
         onClick={onOpen}
         className="flex w-full items-center gap-3 px-3.5 py-2 text-start transition-colors duration-press hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <PrintStateDot state={judgedState(job)} />
+        <PrintStateDot state={knownState(job)} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{printTitle(job)}</span>
           <span className="flex text-xs text-muted-foreground tabular-nums">

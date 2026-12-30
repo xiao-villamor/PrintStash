@@ -359,6 +359,14 @@ Bambu `.3mf` files, and refuses them.
   (`spool_slot0` to `spool_slot3`), the **Materials** tab shows that number as an
   unverified reference: FilaMan may use a different inventory. The API reports it
   as `external_spool_id`.
+- A QIDI Q2 lists its Boxes in another way, and its slots appear like those above.
+  Loaded and empty come from the filament switch of each slot alone. Material,
+  brand and color come from the Box, or from the saved numbers when the Box has
+  none. PrintStash shows no external spool and no FilaMan number for a Q2. While
+  the Box is off or starting, its last slots stay marked as stale. If one of
+  several Boxes is missing, every slot reads as unknown, because the printer
+  doesn't say which one. The published readings are from one Q2 with one Box.
+  Several Boxes, and other models that report this way, are unproven.
 - Moonraker on a printer with Happy Hare reports each gate, with its material,
   brand and color. An Anycubic ACE under Rinkhals publishes the same report and
   appears the same way, as a **Multi-material unit**. A gate reads as unknown
@@ -384,6 +392,26 @@ Bambu `.3mf` files, and refuses them.
   can start such a file. PrintStash does not keep the CFS serial number or RFID
   data, and does not show the external spool holder. This reader and the refusal
   follow a K2 capture and have not yet been tried on a live printer.
+- A Creality printer with stock firmware, on port 9999, reports the slots of its
+  CFS as **CFS 1** to **CFS 4**, slots A to D, with material, brand and color. The
+  external spool appears when the printer names its material. A slot is loaded
+  when the printer says it holds a spool, read by its tag or not, and empty when
+  it says so. The printer describes the CFS only when asked. PrintStash asks on
+  the connection it already holds, once a minute and soon after the printer
+  mentions a change. Without an answer the last slots stay marked as stale. A
+  printer that doesn't mention a CFS is never asked, and a CFS Mini or a spool
+  rack is not shown. PrintStash does not keep the serial numbers. Creality
+  publishes no meaning for the slot states: loaded and empty follow its slicer
+  source and public recordings. Starts with a CFS stay
+  refused. Not tried on a printer.
+- An Elegoo Centauri Carbon or Carbon 2 with a Canvas reports each slot, with its
+  material, brand and color, as **Canvas 1**. A slot is loaded or empty when the
+  printer says so. It doesn't say whether a sensor saw the filament. A slot nobody
+  set up shows no material. PrintStash asks on the connection it already holds, at
+  most once a minute. A Carbon is asked only after its own status says that a
+  Canvas is connected, and a Carbon 2 also reports each change by itself. An answer
+  PrintStash cannot read leaves the last slots marked as stale. Not tried on a
+  printer.
 - Moonraker on any other Klipper printer shows the lanes that AFC or a community
   firmware writes to Moonraker's `lane_data`, as **Filament lanes**. The list
   records what was entered, not what a sensor sees, so every lane reads as
@@ -405,13 +433,14 @@ Bambu `.3mf` files, and refuses them.
   [Flashforge's slicer source](https://github.com/FlashForge/Orca-Flashforge/blob/c45cc8216c184574c36873314ae7caea67c7a1ad/src/slic3r/GUI/FlashForge/FlashNetwork.h#L397-L418)
   and the [published recordings](#flashforge). This reader has not been tried on
   a printer.
-- The slots of a QIDI Box, a Happy Hare or ACE unit, a Snapmaker U1 and written
-  lanes play no part in compatibility checks, routing or spool selection, and
+- The slots of a QIDI Box, a CFS, a Canvas, a Happy Hare or ACE unit, a Snapmaker
+  U1 and written lanes play no part in compatibility checks, routing or spool selection, and
   aren't mapped to a slicer tool. A report PrintStash cannot read leaves the
   last slots marked as stale. PrintStash reads up to 64 slots and changes
   nothing on the printer. These readers follow the published interfaces and
   have not been tried on a printer.
-- PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
+- PrusaLink and OctoPrint feeds are manual in this release, and so are those of a
+  Centauri Carbon without a Canvas.
 
 **Prepare print** lists the filaments the print needs beside the slots of the
 chosen printer. A sliced 3MF gives the material, color and estimated weight for
@@ -883,6 +912,12 @@ These states also count as a print in progress:
   resonance testing. The same steps run from the printer's menu refuse a start
   until they end.
 - **OctoPrint:** a cancel that has not finished.
+
+A Bambu keeps showing `FAILED` until its next print. That is how the last print
+ended, and the printer takes a new one. PrintStash shows it as ready and goes on
+with the queue, still waiting for the bed when the printer is set to ask. While
+the printer reports an active fault, or does not say, nothing starts and the
+queued job says that someone has to clear the error. Not tried on a printer.
 
 An OctoPrint whose printer is off or not connected yet shows as offline. A queued
 job waits for it, and a direct start is refused with `printer_not_ready`. OctoPrint
@@ -1537,8 +1572,16 @@ Raw G-code commands and measured filament consumption are not supported.
 PrusaLink's job ID tells a reprint finished while PrintStash was disconnected
 apart from the previous run of the same file. PrusaLink keeps no job history, so
 a run that starts and ends while PrintStash is away is not recorded. It also
-forgets the job the moment a print ends, and then shows only Finished or
-Stopped. PrintStash can tell which job that was only if it was watching.
+forgets the job the moment a print ends, and then shows only Finished, Stopped
+or Error. PrintStash can tell which job that was only if it was watching, or if
+it lost sight of its one open job for less than five minutes, too short for
+another print. Any other end reads as **Print outcome unknown**, not as a failed
+print. A Raspberry Pi shows the result for about eleven seconds, Prusa's own
+firmware until someone dismisses it.
+
+An error at the printer without a job ends the print that was running as failed.
+An error that still names a job decides nothing, because the firmware also gives
+that answer for a state it does not know. Not tried on a printer.
 
 PrusaLink does not say which tool or MMU slot is printing. The temperature of a
 multi-tool XL is that of its active tool.
@@ -1567,6 +1610,7 @@ The socket reports OctoPrint's brief cancelling state and its print-done,
 cancelled and failed events, so a cancelled print is recorded as cancelled.
 OctoPrint keeps only the latest run of each file and counts a cancel as a
 failure, so history recovers at most one run per file, as completed or failed.
+A failed print shows a reason only when OctoPrint gives an error text.
 Physical-printer coverage is still expanding, so supervise first prints after
 adding or updating an OctoPrint device.
 
@@ -1619,9 +1663,20 @@ prints waiting until it ends.
 
 Both models accept few connections at once: a Carbon refuses the sixth, and
 owners report between two and four for a Carbon 2. The Elegoo app, the slicer and
-other tools count too. When the printer has no room, PrintStash reports a
-connection error and sends nothing. Close another client, or restart the printer
-if the error stays. None of this has been tried on a printer by this project.
+other tools count too. PrintStash keeps one connection open to follow the printer.
+Pause, resume, cancel, status checks and most history reads go over that same
+connection while the printer is heard on it. If it is down, each of them opens its
+own. Uploading and starting a print always open a second one, so they need room for
+one more client. So do a history read as PrintStash connects, a camera on the
+printer, and jobs when the worker runs in another process.
+
+A pause, resume or cancel is sent once. If its answer is lost, or a Carbon answers
+with anything but success, PrintStash says that the command is unconfirmed. Look at
+the printer before you press again.
+
+When the printer has no room, PrintStash reports a connection error and sends
+nothing. Close another client, or restart the printer if the error stays. None of
+this has been tried on a printer by this project.
 
 The printer page says what the printer does inside a print: homing, levelling the
 bed, heating, and on a Carbon 2 also loading or unloading filament. When a print
@@ -1702,6 +1757,7 @@ everything, with the old values nothing has replaced yet.
 | A code left from before a start is still in the first `RUNNING` reports | The H2D Pro log above |
 | A start without Developer Mode is repeated with `err_code` and no `result` | [Refused start](https://github.com/hapo31/pi_wedge/issues/10). Bambu publishes no text for this code |
 | `result` `FAIL` with the reason `ERROR STATE` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72) |
+| A new print accepted while the state is still `FAILED` | [Protocol notes](https://github.com/Doridian/OpenBambuAPI/issues/72), and three clients that start from it: [first](https://github.com/DMontgomery40/bambu-printer-mcp/pull/133), [second](https://github.com/polimero-app/melt/pull/81), [third](https://github.com/ypMrg/omarchy-bambu-companion/issues/11). None says what happens with an active fault |
 | `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
 | A print resumed after a power cut under its file name, first paused and then running | [A1 mini 01.08.01.00 log](https://github.com/kainpl/bamdude/issues/115). The layer went on from 25 to 26. The log does not show the IDs |
 | A file left on the card printed again from the start after a power cycle | [Owner's report from several A1](https://github.com/maziggy/bambuddy/issues/1542) |
@@ -1725,6 +1781,10 @@ is stored.
 | Carbon 2 messages at the end of a completed print | [Capture of one print](https://github.com/spooler-v2/spooler-v2/pull/66), firmware 02.01.01.13. The failed ending is built from the same report's description of the firmware |
 | Carbon 2 registration, its refusal and the states of a print | [Protocol notes](https://github.com/danielcherubini/elegoo-homeassistant/blob/5db6c8a2c0f06f33afc750cee1b870a49e95c91a/docs/CC2_PROTOCOL.md) |
 | Carbon 2 stays in its printing state while a Canvas swaps filament | [Owner's notes](https://github.com/runnane/elegoo-web/blob/8b80bbd07d3a903eece133dade1712eb7036edab/.github/lessons-learned.md), firmware 01.03.01.89. The notes also list code `1211` during a normal swap |
+| Carbon answers command 324 with its Canvas, also during a print | [Owner's report](https://github.com/bjan/pycentauri/issues/2), one printer on firmware 1.4.46 and 1.4.49 |
+| Carbon says in its status whether a Canvas is connected | [A client that reads it](https://github.com/spooler-v2/spooler-v2/blob/f4db9976a91dcca47b468e5536cc9f92172744fa/printers/cc1.py#L230). Only a status without a Canvas was found recorded |
+| Carbon 2 pushes the whole Canvas after each change | [Published messages](https://github.com/spooler-v2/spooler-v2/tree/f4db9976a91dcca47b468e5536cc9f92172744fa), firmware 02.01.01.13 |
+| Slot states 0 to 2, and the Canvas commands of both models | [Elegoo's SDK](https://github.com/ELEGOO-3D/elegoo-link/blob/ec2d2269b588608a1b9ccb4ff9627ddb758ea482/include/types/printer.h#L402) |
 | Names of the steps, and the list of codes in the Carbon 2 status | [elegoo-link](https://github.com/elegooofficial/elegoo-link/tree/ec2d2269b588608a1b9ccb4ff9627ddb758ea482), Elegoo's SDK, and the [Carbon firmware source](https://github.com/elegooofficial/CentauriCarbon/tree/e5c8dac7f8689a9a45e4153b80c6a6e3617f2b26) |
 | Meaning of the Carbon 2 codes | [Error page](https://wiki.elegoo.com/en/centauri-carbon-2-combo#error-code) on Elegoo's wiki, read in December 2026. It names no firmware, and has [one page](https://wiki.elegoo.com/en/centauri-carbon-2-combo/errorcode-109) and [another](https://wiki.elegoo.com/en/centauri-carbon-2-combo/errorcode109) for `109` |
 | Meaning of the Carbon print errors | [SDCP V3.0.0](https://github.com/cbd-tech/SDCP-Smart-Device-Control-Protocol-V3.0.0) |
@@ -1800,8 +1860,13 @@ Run `printstash_core_testkit.mock_creality` with `--trace`. The client reads
 the initial WebSocket greeting and subsequent changes. It sends only the answer
 to a heartbeat and, while the printer is idle, a request for its history. The HTTP advance endpoint controls the emulator. `--heartbeat 5`
 drops a connection that leaves a heartbeat unanswered, `--file PATH` lets it list
-and start a file, and `--cfs` reports a connected CFS. `--history` lists a
-finished, a stopped and an unresolved print. Those four are synthetic.
+and start a file, and `--cfs` connects a CFS that describes its slots when asked.
+`--history` lists a finished, a stopped and an unresolved print. Those four are synthetic. The shape of the CFS answer follows the
+[K2 Pro recording](https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k2-pro-cfs/events.ndjson),
+firmware 1.0.0, and a
+[sample with several units](https://github.com/bloodf/crealitycontrol/blob/d202650a03f6cf221c6298ef29d56904d753362c/tests/fixtures/multi_cfs_sample.json).
+How a slot without a color reads follows
+[Creality's slicer](https://github.com/CrealityOfficial/CrealityPrint/blob/1db0d6476cf7d2d79323806cea806fb04f306c6b/src/slic3r/GUI/print_manage/PrinterBoxFilamentPanel.cpp).
 Every client receives every message, including file lists it did not ask for, as in
 the [K3 recordings](https://github.com/HoffmanEngineering/printlog-bridge/issues/87).
 A start gets no reply and shows as state 9 first, as in the K2 Pro recording. A
@@ -1867,6 +1932,10 @@ and the missing `fan` object and Spoolman component from a
 [published K2 capture](https://github.com/sairaph/creality-k2-mcp/tree/25f789cc64b077db30c93f1742c44c9565b8585e/internal/moonraker/testdata).
 `--start-reply` can start the print and answer 400, as
 [Rinkhals](https://github.com/rinkhals-community/Rinkhals/tree/257d3f6/files/4-apps/home/rinkhals/apps/40-moonraker) does when it stops waiting.
+
+`--station qidi_box_extras` is a QIDI Q2 with one Box. Its shape follows the
+[readings of a Q2 owner](https://github.com/marcolivierarsenault/moonraker-home-assistant/pull/859),
+whose firmware version is not stated. Its values are invented.
 
 The emulator follows [Klipper](https://github.com/Klipper3d/klipper/tree/57330fa0a5b9e7d8ea73984a616f0a9f91470476/klippy)
 and [Moonraker](https://github.com/Arksine/moonraker/tree/44c800f5b01becb9d98e45ce5defc83baa16139f/moonraker)
@@ -1987,8 +2056,9 @@ duration that Klipper measured.
 
 A print that a Creality or Snapmaker printer resumes after a power cut stays one
 job, with an attempt for each part. PrintStash recognizes it by the elapsed time
-that these printers restore. The last attempt's duration and filament therefore
-include the earlier parts. The print stays two jobs when nothing links its parts:
+that these printers restore. The job holds the duration and filament of the whole
+print, and each attempt only what it added. The job shows measured energy when
+every part has it. The print stays two jobs when nothing links its parts:
 when the printer counts from zero or prints a generated file, as QIDI and the
 `plr-klipper` plugin do, when the printer sat idle after the cut for longer than
 it had printed, or when the job had a verified spool selection. This was not

@@ -853,6 +853,7 @@ def select_energy(
     provider_totals: Iterable[ProviderTotal] = (),
     provider_selector: tuple[str, str] | None = None,
     nominal_mw: int | None = None,
+    printed_seconds: int | None = None,
     correction: Correction | None = None,
 ) -> Selection:
     """Choose one complete source. Partial observations stay on the attribution."""
@@ -920,11 +921,12 @@ def select_energy(
         if power.complete and power.energy_mwh is not None:
             integrated = Candidate(Source.POWER, power.energy_mwh, power.segments)
         if nominal_mw is not None and attempt.window is not None:
+            printing = attempt.window.microseconds
+            if printed_seconds is not None:
+                printing = min(printing, printed_seconds * _US_PER_SECOND)
             nominal = Candidate(
                 Source.NOMINAL,
-                round_units(
-                    Fraction(nominal_mw * attempt.window.microseconds, _US_PER_HOUR)
-                ),
+                round_units(Fraction(nominal_mw * printing, _US_PER_HOUR)),
             )
     automatic = measured or provider or estimated or integrated or nominal
     candidates = [

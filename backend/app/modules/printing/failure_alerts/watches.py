@@ -27,7 +27,7 @@ from app.db.models.failure_alerts import (
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.scopes import live
-from app.modules.notifications.notifications import enqueue_for_event
+from app.modules.printing import print_notices
 from app.modules.printing.failure_alerts.detector import Detector
 from app.modules.printing.failure_alerts.smoothing import WARM_UP_S, Evidence
 from app.modules.work.contracts import WorkItem
@@ -319,12 +319,11 @@ def raise_alert(
     )
     session.add(alert)
     session.flush()
-    enqueue_for_event(
+    print_notices.tell(
         session,
         NotificationEventType.PRINT_FAILURE_SUSPECTED,
-        printer_id=watch.printer_id,
-        job=job,
-        event_context={"photo_id": photo_id, "alert_id": alert.id},
+        job,
+        details={"photo_id": photo_id, "alert_id": alert.id},
     )
     logger.info(
         "possible print failure job_id=%s printer_id=%s", job_id, watch.printer_id
