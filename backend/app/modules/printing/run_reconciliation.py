@@ -440,6 +440,7 @@ def _reconcile_report(
         pause_asked=report.state == "paused"
         and memory.take_asked_pause(report.printer_id),
     )
+    _end_replaced_jobs(session, memory, printer, report, job_id)
     memory.active_jobs[report.printer_id] = (report.filename, job_id)
     return reconciled
 
@@ -819,8 +820,42 @@ def _end_disappeared_jobs(session: Session, memory: RunMemory, printer_id: int) 
     memory.active_jobs.pop(printer_id, None)
 
 
+def _end_replaced_jobs(
+    session: Session,
+    memory: RunMemory,
+    printer: Printer | None,
+    report: RunReport,
+    job_id: int,
+) -> None:
+    """Close what was open when the printer turned out to print ``job_id``.
+
+    A printer prints one thing at a time. Unless its history can say how the
+    earlier print ended, nothing ever will.
+    """
+    if (
+        printer is None
+        or not report.active
+        or memory.active_jobs.get(report.printer_id) == (report.filename, job_id)
+        or history_sync.can_tell(session, printer)
+    ):
+        return
+    replaced = [
+        job.id
+        for job in PrinterJobs(session, report.printer_id).unfinished
+        if job.id != job_id and not report.run.names(job)
+    ]
+    if replaced and _stage_disappeared_jobs(
+        session, report.printer_id, replaced=replaced
+    ):
+        session.commit()
+
+
 def _stage_disappeared_jobs(
-    session: Session, printer_id: int, *, superseded: bool = False
+    session: Session,
+    printer_id: int,
+    *,
+    superseded: bool = False,
+    replaced: Sequence[int | None] | None = None,
 ) -> bool:
     active = select(PrintJob).where(
         PrintJob.printer_id == printer_id,
@@ -828,7 +863,9 @@ def _stage_disappeared_jobs(
         col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES),
         live(PrintJob),
     )
-    if superseded:
+    if replaced is not None:
+        active = active.where(col(PrintJob.id).in_(replaced))
+    elif superseded:
         active = active.where(PrintJob.source == "external")
     interrupted = session.exec(
         active.order_by(col(PrintJob.id)).with_for_update()
@@ -856,7 +893,8 @@ def _stage_disappeared_jobs(
             end_observed=False,
             terminal_usage=True,
         )
-        dispatch_leases.hold_bed(job, printer, part_left=not superseded)
+        if replaced is None:
+            dispatch_leases.hold_bed(job, printer, part_left=not superseded)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)

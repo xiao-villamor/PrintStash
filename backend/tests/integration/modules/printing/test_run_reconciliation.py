@@ -33,6 +33,7 @@ from app.db.models import (
     OperatorGateState,
     Printer,
     PrinterDispatchLease,
+    PrinterHistorySync,
     PrinterProvider,
     PrinterRole,
     PrintFailure,
@@ -447,6 +448,108 @@ class TestAnotherRun:
         first, second = _recorded_on(printer)
         assert (first.id, first.state) == (job.id, PrintJobState.PRINTING)
         assert (second.state, second.provider_job_id) == (PrintJobState.COMPLETED, "42")
+
+    @pytest.mark.parametrize("source", ["external", "vault"])
+    @pytest.mark.parametrize(
+        ("provider", "identity"),
+        [
+            pytest.param(
+                PrinterProvider.BAMBU_LAN, {"external_task_id": "42"}, id="bambu"
+            ),
+            pytest.param(PrinterProvider.PRUSALINK, {"run_id": "42"}, id="prusalink"),
+            pytest.param(PrinterProvider.DUET, {}, id="duet"),
+            pytest.param(PrinterProvider.FLASHFORGE, {}, id="flashforge"),
+            pytest.param(PrinterProvider.RAISE3D, {"run_id": "42"}, id="raise3d"),
+        ],
+    )
+    def test_the_next_print_ends_an_open_one_no_history_can_settle(
+        self,
+        hub: PrinterHub,
+        make_printer: MakePrinter,
+        running,
+        provider: PrinterProvider,
+        identity: dict[str, object],
+        source: str,
+    ) -> None:
+        printer = make_printer(provider=provider)
+        assert printer.id is not None
+        running(printer, provider_job_id="41", source=source)
+
+        hub._sync_active_job_db(printer.id, "printing", "next.gcode", 0.1, identity)
+
+        first, second = _recorded_on(printer)
+        assert (first.state, first.error, first.operator_gate_state) == (
+            PrintJobState.FAILED,
+            "provider_job_disappeared",
+            OperatorGateState.NOT_REQUIRED,
+        )
+        assert (second.state, second.remote_filename) == (
+            PrintJobState.PRINTING,
+            "next.gcode",
+        )
+
+    def test_a_started_job_ends_the_open_one_before_it(
+        self, hub: PrinterHub, bambu: Printer, running
+    ) -> None:
+        assert bambu.id is not None
+        running(bambu, external_task_id="41")
+        started = running(
+            bambu,
+            state=PrintJobState.STARTED,
+            source="vault",
+            remote_filename="next.gcode",
+            started_at=utcnow(),
+        )
+
+        hub._sync_active_job_db(bambu.id, "printing", "next.gcode", 0.1, {})
+
+        first, second = _recorded_on(bambu)
+        assert first.state is PrintJobState.FAILED
+        assert (second.id, second.state) == (started.id, PrintJobState.PRINTING)
+
+    @pytest.mark.parametrize(
+        ("sync", "state"),
+        [
+            pytest.param({}, PrintJobState.PRINTING, id="not-asked-yet"),
+            pytest.param(
+                {
+                    "attempted_at": utcnow(),
+                    "synced_at": utcnow(),
+                    "last_error": "provider_transport_error",
+                },
+                PrintJobState.PRINTING,
+                id="history",
+            ),
+            pytest.param(
+                {"attempted_at": utcnow(), "last_error": "history_unsupported"},
+                PrintJobState.FAILED,
+                id="no-history",
+            ),
+            pytest.param(
+                {"attempted_at": utcnow(), "last_error": "provider_transport_error"},
+                PrintJobState.FAILED,
+                id="never-answered",
+            ),
+        ],
+    )
+    def test_the_next_klipper_print_leaves_the_open_one_to_a_readable_history(
+        self,
+        hub: PrinterHub,
+        db_session: Session,
+        make_printer: MakePrinter,
+        running,
+        sync: dict[str, Any],
+        state: PrintJobState,
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.MOONRAKER)
+        assert printer.id is not None
+        db_session.add(PrinterHistorySync(printer_id=printer.id, **sync))
+        db_session.commit()
+        running(printer)
+
+        hub._sync_active_job_db(printer.id, "printing", "next.gcode", 0.1, {})
+
+        assert _recorded_on(printer)[0].state is state
 
     def test_moonraker_does_not_guess_between_two_copies(
         self, hub: PrinterHub, make_printer: MakePrinter, running
