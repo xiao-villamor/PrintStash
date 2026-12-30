@@ -46,6 +46,9 @@ for published builds.
 - A Bambu print that reports no remaining time is charged for the hours it stood
   still. So is one that never goes on after an outage, or that ends while PrintStash
   has no connection to the printer.
+- A Bambu print cancelled on the screen while PrintStash is away can be recorded as
+  failed. Failures of a Flashforge or a Raise3D are recorded with an unknown end, and
+  prints read from PrusaLink have no duration.
 - On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
   available.
 - Sending or starting a print on an Elegoo Centauri needs room for one more

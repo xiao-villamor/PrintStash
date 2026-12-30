@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- **Prints that end unseen.** A print whose end was missed is closed when the printer begins the next one. Sending the same file twice no longer skips the second print. An Elegoo Centauri print keeps its duration, its failure and a single record. Found with simulated printers of ten brands.
 - **Notifications after a network cut.** A notification sent while the network was down is tried again later. Before, PrintStash discarded it if it could not look up the address.
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
 - **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.
