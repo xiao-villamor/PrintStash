@@ -5,7 +5,7 @@ lets them in first, with an account if the label asks for one, and stays with th
 ``admin_router`` is where the printer's administrators make and withdraw the label.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Annotated
 
@@ -61,7 +61,7 @@ Writer = Annotated[User | None, Depends(_writer)]
 
 
 @contextmanager
-def _asking_for_an_account() -> Iterator[None]:
+def _asking_for_an_account() -> Generator[None]:
     try:
         yield
     except bed_labels.SignInRequired:

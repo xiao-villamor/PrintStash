@@ -118,7 +118,7 @@ def read_live(session: Session) -> UsableCredentials:
             for chat, username in _linked_chats(session)
         ),
         bed_labels={
-            digest: access
+            digest: BedLabelAccess(access)
             for digest, access in session.exec(
                 select(PrinterBedLabel.token_hash, PrinterBedLabel.access)
                 .join(Printer, col(Printer.id) == col(PrinterBedLabel.printer_id))
