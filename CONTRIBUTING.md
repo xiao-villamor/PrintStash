@@ -460,8 +460,9 @@ and leaves after ten minutes without a run. `PRINTSTASH_TEST_WARM=0` turns it of
 `scripts/heavy.py`, so several checkouts do not overload one host.
 
 `affected` stores only local dependency metadata in the ignored `.testmondata`
-file. `python3 scripts/test_map.py` downloads the one recorded from `main` each day,
-so the first run is already a selection. Treat it as a tight edit/test loop, not a substitute for `full`. Generic
+file. `python3 scripts/test_map.py` downloads the one recorded from `main` each day for
+the unit and integration tiers, so `./scripts/test.sh affected tests/unit
+tests/integration` selects from its first run. Treat it as a tight edit/test loop, not a substitute for `full`. Generic
 S3 tests use SeaweedFS. The legacy MinIO-to-SeaweedFS migration helper can be
 rehearsed manually with `./scripts/test_minio_migration.sh` when needed.
 

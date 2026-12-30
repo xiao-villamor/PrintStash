@@ -20,7 +20,7 @@ jobs:
   record:
     name: Record which tests run which code
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     defaults:
       run:
         working-directory: backend
