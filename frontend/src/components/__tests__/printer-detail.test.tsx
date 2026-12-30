@@ -686,7 +686,7 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
     });
 
-    it("prints a code once and names only the limits its table leaves out", async () => {
+    it("says nothing that its table already says", async () => {
       renderPrinter({
         at: "/?tab=diagnostics",
         routes: {
@@ -2862,7 +2862,7 @@ describe("PrinterDetailPage", () => {
       expect(screen.queryByText("0%", { exact: true })).not.toBeInTheDocument();
     });
 
-    it("leaves out the material and fan cards when the printer reports neither", async () => {
+    it("leaves out the cards of what the printer does not report", async () => {
       renderPrinter({ printer: aPrinter({ id: 4, provider: "octoprint" }) });
       await pushSnapshot({ print_stats: { state: "standby" }, fan: undefined });
 

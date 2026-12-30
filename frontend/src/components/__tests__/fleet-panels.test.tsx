@@ -620,7 +620,7 @@ describe("FleetQueuePanel", () => {
     });
   });
 
-  it("numbers the waiting jobs by their turn, and an edit keeps it", async () => {
+  it("numbers the waiting jobs by a turn that an edit keeps", async () => {
     updateJob.mockResolvedValue(makeJob());
     renderQueuePanel({
       jobs: [
